@@ -1,20 +1,15 @@
-//! Turns an online card into the parameters of `library.place_online`: the
-//! symbol, the footprint its own link names, the 3D model when one is kept on
-//! this computer, and the source and licence notices.
+//! Builds `library.place_online` parameters from an online card.
 //!
 //! # Rules
-//! - Runs on a worker; a frame never waits for it.
-//! - A symbol that inherits its pins from another file is read with that file.
-//! - A footprint or model that cannot be had does not stop the part: the
-//!   symbol alone is still placed, and the notice list says what was read.
-//! - Only parts of the open library carry the `Library/Name` sku this reads; a footprint
-//!   found on its own has `footprint:Library/Name` and is placed with a generic symbol
-//!   made from its pads (crates/library/src/online_import.rs).
+//! - Run on a worker. A frame never waits.
+//! - Read a symbol with the file it inherits pins from.
+//! - Place the symbol when a footprint or model is missing. Record what was read.
+//! - Open-library parts use a `Library/Name` sku. A lone footprint uses `footprint:Library/Name`.
 //!
 //! # Dependencies
-//! - crates/library/src/online_import.rs
-//! - crates/library/src/open_library.rs
-//! - crates/engine/src/online.rs (the command that takes the result)
+//! - crates/library/src/online_import.rs (import helpers)
+//! - crates/library/src/open_library.rs (`FOOTPRINT_SKU_PREFIX`)
+//! - crates/engine/src/online.rs (`library.place_online`)
 
 use pcbcraft_library::cad::{CadKind, CadRef, CadSource};
 use pcbcraft_library::online_import::{

@@ -1,22 +1,13 @@
-//! SolidCraft design file subset: plain JSON and stored ZIP containers.
-//!
-//! Context: sibling CAD interchange for board and part 3D (issue #729). This module
-//! reads and writes the fields PCBCraft needs (embedded meshes, components,
-//! occurrences, appearances, materials, metadata) without linking SolidCraft crates.
-//! Model space is millimetres, Z up, right-handed; the same frame as the board mesh.
-//!
+//! SolidCraft design file subset: plain JSON and stored ZIP containers. Issue #729.
 //! # Rules
-//! - Writers declare file format [`SUPPORTED_FORMAT`] (`solidcraft/22`).
-//! - Unknown JSON keys are kept in side maps so a read then write does not drop them.
-//! - Container blobs live at `blobs/{sha256}.{ext}`; mesh payloads use the `SCMESH01`
-//!   layout (magic, two u64 counts, little-endian f64 positions, u32 indices).
-//! - Container reads enforce at most [`MAX_CONTAINER_ENTRIES`] entries and
-//!   [`MAX_CONTAINER_EXPANDED`] bytes of expanded payload, refuse duplicate or unsafe
-//!   entry names, and verify each blob hash.
-//!
+//! - Read and write meshes, components, occurrences, appearances, materials, metadata.
+//! - Writers declare [`SUPPORTED_FORMAT`] (`solidcraft/22`). Frame is mm, Z up.
+//! - Keep unknown JSON keys in side maps across a read then write.
+//! - Blobs at `blobs/{sha256}.{ext}`.
+//! - `SCMESH01` is magic, two u64 counts, little-endian f64 positions, u32 indices.
+//! - Cap [`MAX_CONTAINER_ENTRIES`] and [`MAX_CONTAINER_EXPANDED`]. Refuse unsafe names. Check hashes.
 //! # Dependencies
-//! - crates/io/src/lib.rs
-//!
+//! - crates/io/src/lib.rs (io crate root)
 //! # Do not
 //! - Do not use `unwrap`, `expect`, or `panic!` in production paths.
 

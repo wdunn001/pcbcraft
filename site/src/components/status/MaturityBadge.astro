@@ -1,0 +1,32 @@
+---
+// Proof or maturity pill: colour plus the word. Never colour alone.
+// The snapshot on main records proof (tested / no-test), not Alpha, Beta or Stable.
+import { MATURITY_LABELS, PROOF_LABELS, type MaturityId, type ProofId } from '../../data/status-definitions';
+
+interface Props {
+  value: string;
+}
+const { value } = Astro.props;
+const proof = value in PROOF_LABELS ? PROOF_LABELS[value as ProofId] : null;
+const maturity = value in MATURITY_LABELS ? MATURITY_LABELS[value as MaturityId] : null;
+const label = maturity ?? proof ?? value;
+const tone = value === 'tested' || value === 'stable' || value === 'beta' ? 'mask' : 'muted';
+---
+
+<span class={`pill tone-${tone}`} title={`Proof: ${label}`}>{label}</span>
+
+<style>
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    font: 600 0.72rem/1.4 var(--pc-font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+  }
+  .tone-muted { color: var(--pc-muted); }
+  .tone-mask { color: var(--pc-mask); }
+</style>

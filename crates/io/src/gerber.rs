@@ -1,14 +1,14 @@
-//! RS-274X (Gerber X2 attributes) writers for one board side: copper, mask,
-//! paste and silkscreen. Zones, drills and the outline live in `gerber_files`.
+//! RS-274X writers for one board side: copper, mask, paste and silkscreen.
+//! Zones, drills and the outline live in `gerber_files`.
 //!
 //! Circles use the C aperture. Axis-aligned rect and oval pads use R and O.
-//! Other pads flash through an aperture macro with one outline primitive
-//! (code 4). Chamfered and custom outlines are exact; roundrect corners are
-//! chord approximated within `Pad::outline_error`.
+//! Other pads flash through an aperture macro with one outline primitive (code 4).
+//! Chamfered and custom outlines are exact.
+//! Roundrect corners are chord approximated within `Pad::outline_error`.
 //!
-//! Every writer here uses design coordinates as seen from the top of the
-//! board: x and y pass through unchanged and no side is mirrored, so all files
-//! of a package and its drill files share one coordinate system.
+//! Writers use design coordinates as seen from the top of the board.
+//! X and y pass through unchanged. No side is mirrored.
+//! Package files and drill files share one coordinate system.
 use crate::board_mesh::{graphic_layer, map_ring, pad_sides, thin_polyline};
 use crate::gerber_fidelity::{attach_gerber_md5_in_header, smd_aperture_function};
 use crate::silk_font;

@@ -1,4 +1,14 @@
-//! Stories for the unified Layers tree in the left aside (#756).
+//! End-to-end stories for the unified Layers tree: show and hide layers, focus, rename, inner
+//! copper pairs and drawn layers. Each `a_newcomer_*` test drives the real window like a
+//! first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
+//! - crates/ui-egui/src/e2e/board.rs
 use super::super::*;
 use super::board::right_click;
 use super::support::*;

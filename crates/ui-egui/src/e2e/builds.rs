@@ -1,3 +1,12 @@
+//! End-to-end stories for design builds: omitting parts and swapping packages for one build.
+//! Each `a_newcomer_*` test drives the real window like a first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
 
