@@ -68,7 +68,7 @@ jobs:
           else
             echo "site=false" >> "$GITHUB_OUTPUT"
           fi
-          code=$(printf '%s\n' "$changed" | grep -vE '^$|\.md$|^docs/|^LICENSE$|^NOTICE$|^\.github/ISSUE_TEMPLATE/' || true)
+          code=$(printf '%s\n' "$changed" | grep -vE '^$|\.md$|^docs/|^LICENSE-(APACHE|MIT)$|^NOTICE$|^\.github/ISSUE_TEMPLATE/' || true)
           if [ -n "$code" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else

@@ -441,7 +441,7 @@ jobs:
           name="pcbcraft-$VERSION-web"
           mkdir -p dist "stage/$name"
           cp -r apps/pcbcraft-web/dist/. "stage/$name/"
-          cp LICENSE NOTICE ATTRIBUTION.md "stage/$name/"
+          cp LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md "stage/$name/"
           (cd stage && zip -qr "../dist/$name.zip" "$name")
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
