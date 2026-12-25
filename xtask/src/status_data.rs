@@ -1,22 +1,8 @@
-//! `cargo xtask status-data`: the implementation status the website renders.
-//!
-//! Context: the status page must be computed, never typed. This module reads a cached
-//! snapshot of the tracker (issues, merged pull requests, CI runs, releases) from the
-//! fork, the feature list in `site/src/data/features.yaml`, `ROADMAP.md` and the Rust
-//! sources, and writes `site/src/data/status.json`. The snapshot is the only network
-//! product: `--refresh` rewrites it with `curl`, every other run works offline.
-//!
+//! `cargo xtask status-data` writes `site/src/data/status.json`.
 //! # Rules
-//! - The tracker is `wdunn001/pcbcraft` (`DEFAULT_REPO`). The old tracker is never read.
-//! - A state is Built only with a merged pull request and a green run (the first
-//!   completed green run on its merge commit or a later one); Released only with a
-//!   release published after the merge. Everything else comes from the Tags line.
-//! - A feature is `tested` only when a `test:` evidence name matches a `#[test]`
-//!   function in the sources; a name that matches nothing is listed in `missing_tests`.
-//! - Output is byte stable: no wall clock, sorted keys, sorted lists, one trailing newline.
-//! - No internal host, address or path reaches the output: every string is scrubbed and
-//!   a final guard fails the run if one survives.
-//! - Unknown tags, a missing Tags line and unmatched references are warnings, never errors.
+//! - Snapshot, features.yaml, ROADMAP.md and sources. `--refresh` uses `curl`. Tracker is `wdunn001/pcbcraft`.
+//!   Built needs merge and green CI. Released needs a release. `tested` matches `test:` to `#[test]`; misses use `missing_tests`.
+//!   Output is byte stable, sorted and scrubbed. Unknown tags, missing Tags and bad refs warn only.
 //!
 //! # Dependencies
 //! - site/src/data/status.schema.json
@@ -24,7 +10,6 @@
 //! - ROADMAP.md
 //! - xtask/src/status_schema.rs
 //! - xtask/tests/fixtures/status/snapshot.json
-//!
 //! # Do not
 //! - Call the network from a test or from a run without `--refresh`.
 //! - Count closed issues or promise dates; the page shows evidence only.

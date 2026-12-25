@@ -1,15 +1,11 @@
-//! A small JSON Schema checker for `site/src/data/status.schema.json`.
+//! JSON Schema checker for `site/src/data/status.schema.json`.
 //!
-//! Context: `cargo xtask status-data` validates its own output before writing it, and
-//! `--check` validates a file already on disk. xtask takes no schema crate, so this
-//! file implements only the keywords the status schema uses.
+//! `cargo xtask status-data` validates output before write; `--check` validates a file on disk.
 //!
 //! # Rules
-//! - Supported keywords: `type` (name or list), `enum`, `const`, `required`,
-//!   `properties`, `additionalProperties: false`, `items`, `minimum`, `oneOf`, `$ref`
-//!   (local `#/$defs/name` only) and `$defs`.
-//! - A keyword outside that list in the schema is an error, so the checker never
-//!   passes a document on a rule it did not read.
+//! - Keywords: `type`, `enum`, `const`, `required`, `properties`, `additionalProperties: false`,
+//!   `items`, `minimum`, `oneOf`, `$ref` (local `#/$defs/name` only) and `$defs`.
+//! - Any other keyword in the schema is an error.
 //!
 //! # Dependencies
 //! - site/src/data/status.schema.json

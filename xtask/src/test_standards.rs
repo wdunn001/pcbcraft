@@ -1,16 +1,9 @@
-//! `cargo xtask test-standards`: the mechanical part of docs/testing-standard.md.
-//!
-//! Reads every Rust file under `crates/` and `apps/` and reports, per rule:
-//! a `#[test]` that asserts nothing, an `#[ignore]` without a reason and an
-//! issue number, a clock, sleep, network or real user-folder use in test code,
-//! an unseeded random source in test code, and any golden-file variable other
-//! than `PCBCRAFT_BLESS`. The first four rules are ratcheted against
-//! `ci/test-standards-baseline.txt` (a count per rule and file may only fall);
-//! the bless rule has no baseline.
+//! `cargo xtask test-standards` enforces docs/testing-standard.md over `crates/` and `apps/`.
 //!
 //! # Rules
-//! - A rule is a plain token or shape check over text; nothing here compiles code.
-//! - `--bless` rewrites the baseline; it never adds a bless-variable exemption.
+//! - Scans for empty tests, bad `#[ignore]`, clock or network use, unseeded randomness and
+//!   golden vars other than `PCBCRAFT_BLESS`. Ratchets live in `ci/test-standards-baseline.txt`.
+//! - Checks are text-only; `--bless` rewrites the baseline, never bless-var exemptions.
 //!
 //! # Dependencies
 //! - docs/testing-standard.md

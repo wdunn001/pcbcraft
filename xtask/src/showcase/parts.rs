@@ -1,11 +1,9 @@
 //! Original symbols and footprints for the showcase sample project.
-//! Shapes are drawn from published package dimensions, not copied from a
-//! third-party library.
+//! Shapes use published package dimensions, not a third-party library.
 //!
 //! # Rules
-//! - Geometry is millimetres, y down, with pin angles counter-clockwise
-//!   (0 points the pin at the body on its right).
-//! - A symbol's pin numbers must equal its footprint's pad numbers.
+//! - Geometry is millimetres, y down; pin angles run counter-clockwise (0 at the body on the right).
+//! - A symbol pin number must equal its footprint pad number.
 //!
 //! # Dependencies
 //! - crates/library/src/lib.rs
