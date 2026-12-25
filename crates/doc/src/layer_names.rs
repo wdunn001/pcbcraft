@@ -1,21 +1,15 @@
-//! Copper layer names in the project file, aware of the board's stackup.
+//! Stackup-aware copper layer names in the project file.
 //!
-//! A copper layer is an index in memory. In the file it is a name: `F.Cu` for
-//! index 0, `B.Cu` for the last copper layer of the stackup, `In<i>.Cu` for
-//! the inner layer at index `i`. A 4-layer board therefore saves its bottom as
-//! `B.Cu`, not `In3.Cu`. Files written before this rule carry no
-//! `layer_naming` marker and keep the old index-derived reading, where `B.Cu`
-//! is always index 1, so every item of such a file lands on the same layer.
+//! Memory stores a copper layer as an index. Files store `F.Cu` for index 0, `B.Cu` for the last
+//! copper layer, and `In<i>.Cu` for inner layers. Files without `layer_naming` read `B.Cu` as index 1.
 //!
-//! Rules: the names only change inside `Project`'s own serde impls, through a
-//! thread-local context that [`Layer`]'s serde reads; a `Layer` serialized on
-//! its own (a command payload, one track) has no context and keeps the
-//! index-derived name. The names written are positional, so they always read
-//! back, whatever the rows of the stackup table are called.
+//! # Rules
+//! - Names change only inside `Project` serde impls via a thread-local context read by [`Layer`].
+//! - Standalone `Layer` serialization uses index-derived names.
+//! - Written names are positional. They read back regardless of stackup row names.
 //!
 //! # Dependencies
-//! - crates/doc/src/lib.rs#Layer
-//! - crates/doc/src/lib.rs#Project
+//! - crates/doc/src/lib.rs (Layer and Project)
 
 use serde::{Deserialize, Serialize, Serializer};
 use std::cell::Cell;

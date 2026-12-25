@@ -1,23 +1,17 @@
-//! Back-drill: a second, larger drill pass that removes the unused barrel of
-//! a via below (or above) the last layer the signal uses.
-//!
-//! A via may carry a `BackDrill`, and a net class may carry a default one.
-//! Nothing derived is saved: the drilled-out layers, the remaining stub and
-//! the conducting layers are computed from the spec, the via span and the
-//! stackup records.
+//! Back-drill: a larger drill pass removing unused via barrel copper past the last signal layer.
+//! Vias and net classes may carry a `BackDrill`; drilled layers, stub and conducting layers are derived.
 //!
 //! # Rules
-//! - `from` names the face the drill enters. The drill removes barrel copper on every span layer between that face and the must-not-cut layer, and never touches the must-not-cut layer or anything past it.
-//! - The stub is the stackup distance from the must-not-cut layer to the nearest drilled-out layer, in millimetres. It is unknown when the stackup carries no such rows.
-//! - A via with a hole of zero diameter cannot be back-drilled.
-//! - A class default applies to a member via only when it is valid for that via's span; otherwise the via is not back-drilled.
+//! - `from` names the entry face. Copper is removed on span layers strictly before the must-not-cut layer.
+//! - Stub length is the stackup distance from the must-not-cut layer to the nearest drilled layer in mm.
+//! - Zero-diameter via holes cannot be back-drilled. Class defaults apply only when valid for the via span.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Via`, `Layer`, `NetClass`, `Project::via_span`, `Project::board.layer_records`.
+//! - crates/doc/src/lib.rs (Via, Layer, NetClass, Project::via_span, Project::board.layer_records)
 //!
 //! # Do not
-//! - Store the stub or the drilled layers.
-//! - Treat a back-drilled layer as conducting; connectivity reads `Project::via_conducting_layers`.
+//! - Store the stub or drilled layers.
+//! - Treat back-drilled layers as conducting; connectivity reads `Project::via_conducting_layers`.
 
 use crate::{Layer, Project, Via};
 use serde::{Deserialize, Serialize};

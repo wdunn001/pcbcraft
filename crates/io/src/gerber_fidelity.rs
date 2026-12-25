@@ -91,7 +91,6 @@ pub(crate) fn smd_aperture_function(fp: &Footprint, pad: &Pad) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) fn pad_is_through(pad: &Pad) -> bool {
     pad.geometry.as_ref().is_some_and(|g| {
         g.pad_type == "thru_hole" || g.drill.is_some() || g.layers.iter().any(|l| l == "*.Cu")
@@ -100,25 +99,6 @@ pub(crate) fn pad_is_through(pad: &Pad) -> bool {
 
 pub(crate) fn copper_layer_is_back(p: &Project, layer: Layer) -> bool {
     layer.index() + 1 == p.copper_layer_count()
-}
-
-#[allow(dead_code)]
-pub(crate) fn copper_file_function(p: &Project, layer: Layer) -> String {
-    let index = layer.index() + 1;
-    let side = if layer.index() == 0 {
-        "Top"
-    } else if copper_layer_is_back(p, layer) {
-        "Bot"
-    } else {
-        "Inr"
-    };
-    format!("Copper,L{index},{side}")
-}
-
-#[allow(dead_code)]
-pub(crate) fn copper_gerber_basename(p: &Project, layer: Layer) -> String {
-    let name = p.layer_name(layer);
-    format!("pcb-{name}.gbr")
 }
 
 pub(crate) fn pad_copper_aperture_function(

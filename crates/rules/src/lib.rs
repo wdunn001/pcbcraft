@@ -106,6 +106,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("cutout_clearance", "error"),
     ("track_width", "error"),
     ("track_length", "error"),
+    ("net_too_long", "warning"),
     ("unrouted", "warning"),
     ("missing_footprint", "warning"),
     ("unassigned_via", "warning"),
@@ -168,6 +169,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("testpoint_coverage", "warning"),
     ("acute_angle", "warning"),
     ("track_radius", "error"),
+    ("probe_out_of_range", "warning"),
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -2394,6 +2396,37 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                 objects: vec![*net],
                 hint: None,
             });
+        }
+    }
+    if testpoint::probe_check_requested(project) {
+        result.extend(testpoint::coverage_findings(project));
+    }
+    if !project.rule_disabled("net_too_long") {
+        for class in &project.net_classes {
+            let Some(max) = class.max_length else {
+                continue;
+            };
+            for net in &class.nets {
+                let Some(length) = lengths.get(net) else {
+                    continue;
+                };
+                if *length <= max + 1e-9 {
+                    continue;
+                }
+                result.push(Finding {
+                    code: "net_too_long",
+                    severity: project.rule_severity("net_too_long", "warning"),
+                    message: format!(
+                        "{} routed to {:.3} mm, {} allows at most {:.3} mm",
+                        project.net_name(*net),
+                        length,
+                        class.name,
+                        max
+                    ),
+                    objects: vec![*net],
+                    hint: None,
+                });
+            }
         }
     }
     for net in &project.nets {

@@ -45,6 +45,8 @@ enum Act {
     SheetText,
     SheetShape(sheet_shape_tool::SheetShapeKind),
     Measure,
+    Probe,
+    Arrange,
 }
 
 /// One entry of the bar.
@@ -353,6 +355,29 @@ impl App {
             Act::Measure,
             true,
         );
+        if pcb {
+            push(
+                "tool-arrange",
+                "grid",
+                t!("toolbar.arrange"),
+                t!("toolbar.arrange.tip"),
+                false,
+                Act::Arrange,
+                false,
+            );
+        }
+        if pcb {
+            // The layout has no Add menu, and the strip folds into More when it is narrow.
+            push(
+                "tool-probe",
+                "focus",
+                t!("probe.tool"),
+                t!("probe.tool.layout.tip"),
+                matches!(self.tool, Tool::Probe),
+                Act::Probe,
+                false,
+            );
+        }
         if self.tab == Tab::Schematic {
             let menu = self.add_menu();
             if let Some(item) = out.iter_mut().find(|i| i.act == Act::Add) {
@@ -445,6 +470,14 @@ impl App {
                 ),
                 matches!(self.tool, Tool::NoConnect),
                 Act::NoConnect,
+            ),
+            entry(
+                "tool-probe",
+                "focus",
+                t!("probe.tool"),
+                t!("probe.tool.tip"),
+                matches!(self.tool, Tool::Probe),
+                Act::Probe,
             ),
             entry(
                 "tool-pad",
@@ -579,7 +612,28 @@ impl App {
                 self.sheet_shape_points.clear();
             }
             Act::Measure => self.arm_measure(),
+            Act::Probe => {
+                self.clear_wire_draft();
+                self.tool = Tool::Probe;
+            }
+            Act::Arrange => self.arrange_parts(),
         }
+    }
+
+    /// Run the annealing polish over the unlocked parts and say what happened.
+    ///
+    /// # Rules
+    /// - One engine command, one undo step; a refusal is shown as the engine's
+    ///   plain sentence and changes nothing.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/layout.rs (`layout.place_polish`)
+    fn arrange_parts(&mut self) {
+        let result = self.run_and_keep("layout.place_polish", json!({}));
+        if let Some(text) = result.get("message").and_then(Value::as_str) {
+            self.message = text.to_owned();
+        }
+        self.refresh();
     }
 
     /// The tool bar: tools that fit, then "More" for the rest, then the options.

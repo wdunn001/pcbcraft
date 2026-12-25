@@ -53,6 +53,7 @@ mod library;
 mod library_builtin;
 mod library_collection_file;
 mod library_dock;
+mod library_dock_passive;
 mod library_dock_series;
 mod library_online;
 mod library_quality;
@@ -79,6 +80,7 @@ mod plot_viewer;
 mod pour_panel;
 mod preferences;
 mod presence_bar;
+mod probe_tool;
 mod project_settings;
 mod project_status;
 mod properties;
@@ -574,6 +576,7 @@ fn tool_hint(tool: &Tool) -> String {
         Tool::Measure => {
             t!("board.tool_hint.lmb_click_two_points_to", common = common)
         }
+        Tool::Probe => t!("probe.tool_hint", common = common),
         Tool::Via => t!("board.tool_hint.lmb_via", common = common),
         Tool::Port => t!("schematic.port.tool_hint", common = common),
         Tool::Pad => t!("board.tool_hint.lmb_place_a_pad", common = common),
@@ -860,9 +863,6 @@ struct Preferences {
     /// Minimap look per tab (`layout`, `schematic`): pinned, width, opacity, position.
     #[serde(default)]
     minimap: std::collections::BTreeMap<String, minimap::MapPrefs>,
-    /// In-app tour progress; the browser build stores this in page storage.
-    #[serde(default)]
-    tour_replay: tour::playback::TourProgress,
     /// Interface scale, 0.75 to 2.0; 1.0 is normal size.
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
@@ -987,7 +987,6 @@ impl Default for Preferences {
             project_opened: Default::default(),
             reduced_motion: motion::os_prefers_reduced_motion(),
             minimap: Default::default(),
-            tour_replay: tour::playback::TourProgress::default(),
             ui_scale: a11y::DEFAULT_UI_SCALE,
             chamfer_corners: true,
             route_shove: false,
@@ -1171,6 +1170,8 @@ enum Tool {
     Fiducial,
     DrawLayer,
     Measure,
+    /// Put a virtual probe on a net or pin of the schematic.
+    Probe,
     Via,
     Port,
     Pad,
@@ -1313,8 +1314,6 @@ pub struct App {
     /// Embedded in-app tour definitions (#769).
     #[allow(dead_code)]
     tours: tour::data::Doc,
-    /// Active tour while steps are shown.
-    tour_playback: Option<tour::playback::Playback>,
     recent_designs: Vec<String>,
     /// The Files workspace: page, selection, pictures of recent projects.
     files_home: files_home::State,
@@ -1473,6 +1472,8 @@ pub struct App {
     ghost_paths: Option<(String, String, Vec<Vec<Point>>)>,
     /// Capture option: show the Add tool ghost without a pointer.
     capture_ghost: bool,
+    /// What the probes read at the last revision; `None` when there are no probes.
+    probe_reading: Option<probe_tool::ProbeReading>,
     canvas_rect: Rect,
     canvas_menu: Option<(egui::Pos2, canvas::CanvasMenuKind)>,
     message: String,
@@ -2189,7 +2190,6 @@ impl App {
                 &preferences.language,
             )),
             tours: tour::data::embedded_for_shell(),
-            tour_playback: None,
             preferences,
             recent_designs: pcbcraft_engine::recents::load_recent_paths(&config),
             files_home: files_home::State::default(),
@@ -2340,6 +2340,7 @@ impl App {
             ghost: None,
             ghost_paths: None,
             capture_ghost: false,
+            probe_reading: None,
             canvas_rect: Rect::NOTHING,
             canvas_menu: None,
             canvas_refusal: None,
@@ -2450,19 +2451,6 @@ impl App {
             || self.edit.dialog.open
             || self.edit.dialog.preview_open
     }
-    #[allow(dead_code)]
-    fn tour_shell_view(&self) -> tour::state::ShellView<'_> {
-        tour::state::ShellView {
-            offer_tours: self.preferences.offer_tours,
-            modal_open: self.tour_modal_open(),
-            file_busy: self.pending_source.is_some(),
-            tab: self.tab,
-            workspace: tour::WorkspaceId::from_tab(self.tab),
-            progress: &self.preferences.tour_progress,
-            first_launch_done: self.preferences.tour_first_launch_done,
-            tab_changed_at: self.tour.tab_changed_at(),
-        }
-    }
     fn tour_tick(&mut self) {
         if let Some(ws) = tour::WorkspaceId::from_tab(self.tab) {
             self.tour.note_workspace_visit(ws);
@@ -2563,6 +2551,7 @@ impl App {
             self.load_properties();
             self.load_panel_fields_from_project();
         }
+        self.ensure_probe_reading();
     }
     fn load_panel_fields_from_project(&mut self) {
         if !self.project.panel.enabled {

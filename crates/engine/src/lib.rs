@@ -44,6 +44,7 @@ mod pin_map;
 pub mod placement;
 mod plugins;
 mod power_port;
+mod probe;
 pub mod profiles;
 pub mod publication;
 pub mod recents;
@@ -174,6 +175,7 @@ fn pin_schema() -> Value {
 /// - crates/engine/src/layout.rs
 /// - crates/engine/src/publication.rs
 /// - crates/engine/src/sim.rs
+/// - crates/engine/src/probe.rs
 ///
 /// # Do not
 /// - Add an id here without a handler in one of the listed files.
@@ -461,7 +463,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "part.attach_source",
             "Record where a part came from on a placed component in one step: manufacturer, part number, datasheet link and the distributor's own order number are written as named properties (Manufacturer, MPN, Datasheet, and one property per distributor ending in SKU), and copied component and orderable records are stored on the project library",
             schema(
-                json!({"id":id_schema(),"manufacturer":{"type":"string","maxLength":256},"mpn":{"type":"string","maxLength":256},"datasheet":{"type":"string","maxLength":256},"distributor":{"type":"string","maxLength":48},"sku":{"type":"string","maxLength":256}}),
+                json!({"id":id_schema(),"manufacturer":{"type":"string","maxLength":256},"mpn":{"type":"string","maxLength":256},"datasheet":{"type":"string","maxLength":256},"distributor":{"type":"string","maxLength":48},"sku":{"type":"string","maxLength":256},"stock":{"type":"integer","minimum":0,"maximum":1000000000000u64},"retrieved_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64},"checked_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64}}),
                 &["id", "manufacturer", "mpn"],
             ),
         ),
@@ -3113,6 +3115,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(power_port::commands())
         .chain(tuning::commands())
         .chain(sim::commands())
+        .chain(probe::commands())
         .chain(datasheet_annotations::commands())
         .chain(datasheet_extract::commands())
         .chain(via_protection::commands())
@@ -3512,6 +3515,7 @@ impl Session {
             .unwrap_or_default();
         findings.extend(custom_findings(project));
         findings.extend(height_findings(project));
+        findings.extend(probe::findings(project));
         BoardChecks {
             design: Self::board_check_design(project),
             findings,
@@ -6195,40 +6199,10 @@ struct ZoneParams {
     layer: Layer,
     outline: Vec<Point>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct TeardropParams {
-    #[serde(default)]
-    net: Option<Id>,
-    #[serde(default)]
-    layer: Option<Layer>,
-    #[serde(default = "teardrop_depth")]
-    depth: f64,
-}
 fn resolve_library_path(p: &Project, path: &str) -> String {
     pcbcraft_io::resolve_library_path(p, path)
 }
 
-/// Default teardrop extension depth in millimetres when a command omits it.
-#[allow(dead_code)]
-fn teardrop_depth() -> f64 {
-    0.5
-}
-/// One track endpoint that lands on a pad or via: the junction point, the
-/// unit direction along the track, the copper radius at the junction, the
-/// track width, the track span, and the net and layer to tag the teardrop.
-#[allow(dead_code)]
-type Junction = (Point, (f64, f64), f64, f64, f64, Id, Layer);
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct TeardropRemoveParams {
-    #[serde(default)]
-    net: Option<Id>,
-    #[serde(default)]
-    layer: Option<Layer>,
-}
 /// Parameters of `library.link`: add or replace a nickname in the project library table.
 ///
 /// # Rules
@@ -6405,12 +6379,13 @@ struct WidthRulesParams {
     #[serde(default)]
     max_width: Option<f64>,
 }
-/// Parameters of `netclass.length_rules`: set target routed length and tolerance for a class.
+/// Parameters of `netclass.length_rules`: set target routed length, tolerance and maximum for a class.
 ///
 /// # Rules
 /// - Target length must be above 0 and at most 10000 mm when set.
 /// - Tolerance must be between 0 and 1000 mm when set; a tolerance without a target is refused.
-/// - At least one of target_length or length_tolerance must be sent.
+/// - Maximum length must be above 0 and at most 10000 mm when set, and not below the target.
+/// - At least one of target_length, length_tolerance or max_length must be sent.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -6423,7 +6398,6 @@ struct LengthRulesParams {
     #[serde(default)]
     length_tolerance: Option<f64>,
     #[serde(default)]
-    #[allow(dead_code)]
     max_length: Option<f64>,
 }
 #[derive(Deserialize)]
@@ -7274,12 +7248,6 @@ struct FindParams {
     #[serde(flatten)]
     filter: ComponentFilter,
 }
-/// Rows keyed by value, kind, footprint, requested property values and, when parts
-/// are listed apart, the reference.
-#[allow(dead_code)]
-type BomGroups =
-    std::collections::BTreeMap<(String, String, String, Vec<String>, String), Vec<String>>;
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ComplianceRuleSetParam {
@@ -7521,16 +7489,13 @@ struct AttachSourceParams {
     #[serde(default)]
     product_url: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    stock: String,
+    stock: Option<u64>,
     #[serde(default)]
     lifecycle: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    retrieved_at: u64,
+    retrieved_at: Option<u64>,
     #[serde(default)]
-    #[allow(dead_code)]
-    checked_at: u64,
+    checked_at: Option<u64>,
     #[serde(default)]
     description: String,
 }
@@ -7958,21 +7923,6 @@ fn drag_mode() -> route::Mode {
 enum TrackEnd {
     Start,
     End,
-}
-/// Parameters of `via.set_covering`: set or clear tent, plug or fill on one via.
-///
-/// # Rules
-/// - A via without a drilled hole cannot be tented, plugged or filled.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct ViaCoveringParams {
-    id: Id,
-    #[serde(default)]
-    covering: Option<pcbcraft_doc::ViaCovering>,
 }
 /// Parameters of `board.set_via_covering_default`: default covering for new vias on the board.
 ///
@@ -10556,6 +10506,7 @@ fn run_read_only(p: &Project, command: &str, params: &Value) -> Result<Value, Er
         "cam.isolation" => cam_isolation(p, params).map_err(Error::Invalid),
         "cam.isolation_paths" => cam_isolation_paths(p, params).map_err(Error::Invalid),
         "sim.dc" => sim::run_read(p, params),
+        c if probe::handles_read(c) => probe::run_read(p, c, params),
         c if snapmaker::handles(c) => snapmaker::run(p, c, params).map_err(Error::Invalid),
         c if layout::handles(c) => layout::run(p, c, params),
         c if publication::handles(c) => publication::run(p, params).map_err(Error::Invalid),
@@ -10733,11 +10684,66 @@ fn cam_isolation_paths(p: &Project, params: &Value) -> Result<Value, String> {
             )
         })
         .collect();
+    let findings = toolpath_gap_findings(p, &opts)?;
     let out = pcbcraft_io::isolation_gcode(p, &opts, &pcbcraft_io::CncProfile::default())?;
     Ok(json!({
         "paths": paths_json,
         "estimate_s": out.estimate_s,
+        "findings": findings,
     }))
+}
+
+/// Warnings for first-pass isolation rings of different copper regions that sit closer than
+/// the bit is wide, so their grooves overlap. Each names the place on the board in millimetres.
+/// The severity follows the project's `toolpath_gap` setting and `off` returns nothing.
+fn toolpath_gap_findings(
+    p: &Project,
+    opts: &pcbcraft_io::IsolationOptions,
+) -> Result<Vec<pcbcraft_rules::Finding>, String> {
+    if p.rule_disabled("toolpath_gap") {
+        return Ok(vec![]);
+    }
+    let mut first = opts.clone();
+    first.tool.passes = 1;
+    let rings = pcbcraft_io::isolation_toolpaths(p, &first)?;
+    let mut segments = Vec::new();
+    // The preview rings step a few microns apiece; keeping a point every eighth of the bit
+    // width keeps the pair check inside its segment limit and moves a gap by far less than
+    // a thousandth of a millimetre on straight runs.
+    let keep_every = (opts.tool.diameter_mm / 8.0).max(0.01);
+    for (index, full) in rings.iter().enumerate() {
+        let mut ring: Vec<pcbcraft_geom::Point> = Vec::new();
+        for pt in full {
+            if ring
+                .last()
+                .is_none_or(|last| last.distance(*pt) >= keep_every)
+            {
+                ring.push(*pt);
+            }
+        }
+        let path_id = u32::try_from(index).unwrap_or(u32::MAX);
+        let closing = ring.first().zip(ring.last());
+        for pair in ring.windows(2) {
+            segments.push(pcbcraft_rules::toolpath_gap::ToolpathSegmentRef {
+                from: [pair[0].x, pair[0].y],
+                to: [pair[1].x, pair[1].y],
+                path_id,
+            });
+        }
+        if let Some((start, end)) = closing {
+            segments.push(pcbcraft_rules::toolpath_gap::ToolpathSegmentRef {
+                from: [end.x, end.y],
+                to: [start.x, start.y],
+                path_id,
+            });
+        }
+    }
+    let diameter = opts.tool.diameter_mm;
+    let mut found = pcbcraft_rules::toolpath_gap::toolpath_gap_findings(&segments, diameter, 0.0);
+    for f in &mut found {
+        f.severity = p.rule_severity("toolpath_gap", "warning");
+    }
+    Ok(found)
 }
 
 fn run_command(
@@ -10753,10 +10759,14 @@ fn run_command(
         || snapmaker::handles(command)
         || layout::handles(command)
         || command == "sim.dc"
+        || probe::handles_read(command)
         || publication::handles(command)
         || firmware_plugin_handles(command)
     {
         return run_read_only(p, command, params);
+    }
+    if let Some(result) = probe::run(p, next, command, params) {
+        return result;
     }
     if let Some(result) = authoring::run(p, next, command, params) {
         return result;
@@ -12532,6 +12542,15 @@ fn run_command_part_3(
                         next.lifecycle = Some(kind);
                     }
                 }
+                if a.stock.is_some() {
+                    next.stock = a.stock;
+                }
+                if a.retrieved_at.is_some() {
+                    next.retrieved_at = a.retrieved_at;
+                }
+                if a.checked_at.is_some() {
+                    next.checked_at = a.checked_at;
+                }
                 if !a.sku.trim().is_empty() && !a.distributor.trim().is_empty() {
                     next.set_supplier(
                         a.distributor.trim(),
@@ -13287,8 +13306,17 @@ fn run_command_part_4(
                     "length tolerance must be between 0 and 1000 mm".into(),
                 ));
             }
-            if a.target_length.is_none() && a.length_tolerance.is_none() {
-                return Err(Error::Invalid("give a target length or a tolerance".into()));
+            if a.max_length
+                .is_some_and(|m| !m.is_finite() || m <= 0.0 || m > 10_000.0)
+            {
+                return Err(Error::Invalid(
+                    "max length must be above 0 and at most 10000 mm".into(),
+                ));
+            }
+            if a.target_length.is_none() && a.length_tolerance.is_none() && a.max_length.is_none() {
+                return Err(Error::Invalid(
+                    "give a target length, a tolerance or a max length".into(),
+                ));
             }
             let class = p
                 .net_classes
@@ -13302,12 +13330,23 @@ fn run_command_part_4(
                     "a length tolerance needs a target length".into(),
                 ));
             }
+            let max_length = a.max_length.or(class.max_length);
+            if max_length
+                .zip(target_length)
+                .is_some_and(|(max, target)| max < target)
+            {
+                return Err(Error::Invalid(
+                    "max length must not be below the target length".into(),
+                ));
+            }
             class.target_length = target_length;
             class.length_tolerance = length_tolerance;
+            class.max_length = max_length;
             Ok(json!({
                 "class": a.class,
                 "target_length": class.target_length,
                 "length_tolerance": class.length_tolerance,
+                "max_length": class.max_length,
             }))
         }
         "netclass.stub_rules" => {
@@ -23602,6 +23641,7 @@ fn run_command_part_23(
                 .netties
                 .retain(|t| t.id != a.id && t.net_a != a.id && t.net_b != a.id);
             p.board.texts.retain(|t| t.id != a.id);
+            p.probes.retain(|probe| probe.id != a.id);
             Ok(json!({"deleted":a.id}))
         }
         "track.set_width" => {
@@ -32936,6 +32976,105 @@ mod tests {
         ] {
             assert!(s.execute("net.set_impedance", bad, None).is_err());
         }
+        Ok(())
+    }
+    #[test]
+    fn netclass_max_length_is_stored_and_flags_longer_member_nets() -> Result<(), Error> {
+        let mut s = Session::default();
+        let sig = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let class = s.execute(
+            "netclass.add",
+            json!({"name":"FAST","clearance":0.2,"width":0.3,"nets":[sig]}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "track.add",
+            json!({"net":sig,"start":{"x":10.0,"y":10.0},"end":{"x":20.0,"y":10.0},"width":0.3}),
+            None,
+        )?;
+        fn too_long(s: &Session) -> Vec<String> {
+            s.checks()["drc"].as_array().map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter(|f| f["code"] == "net_too_long")
+                    .map(|f| f["message"].as_str().unwrap_or("").to_string())
+                    .collect()
+            })
+        }
+        let sent = s.execute(
+            "netclass.length_rules",
+            json!({"class":class,"max_length":12.0}),
+            None,
+        )?;
+        assert_eq!(sent["result"]["max_length"], 12.0);
+        assert!(
+            s.project
+                .net_classes
+                .iter()
+                .any(|c| c.id == class && c.max_length == Some(12.0)),
+            "the maximum is read back from the class"
+        );
+        assert!(too_long(&s).is_empty(), "10 mm is inside a 12 mm maximum");
+        s.execute(
+            "netclass.length_rules",
+            json!({"class":class,"max_length":8.0}),
+            None,
+        )?;
+        let messages = too_long(&s);
+        assert_eq!(messages.len(), 1, "10 mm is over an 8 mm maximum");
+        assert!(
+            messages[0].contains("10.000 mm") && messages[0].contains("at most 8.000 mm"),
+            "the message names the routed length and the maximum"
+        );
+        let finding = s.checks()["drc"]
+            .as_array()
+            .and_then(|a| a.iter().find(|f| f["code"] == "net_too_long").cloned())
+            .ok_or_else(missing)?;
+        assert_eq!(finding["severity"], "warning");
+        s.execute(
+            "rules.severity",
+            json!({"code":"net_too_long","severity":"off"}),
+            None,
+        )?;
+        assert!(too_long(&s).is_empty(), "an off check reports nothing");
+        s.execute(
+            "rules.severity",
+            json!({"code":"net_too_long","severity":"error"}),
+            None,
+        )?;
+        let finding = s.checks()["drc"]
+            .as_array()
+            .and_then(|a| a.iter().find(|f| f["code"] == "net_too_long").cloned())
+            .ok_or_else(missing)?;
+        assert_eq!(finding["severity"], "error");
+        s.execute(
+            "netclass.length_rules",
+            json!({"class":class,"target_length":6.0}),
+            None,
+        )?;
+        for params in [
+            json!({"class":class,"max_length":0.0}),
+            json!({"class":class,"max_length":-1.0}),
+            json!({"class":class,"max_length":10001.0}),
+            json!({"class":class,"max_length":5.0}),
+            json!({"class":class,"target_length":9.0}),
+        ] {
+            assert!(
+                s.execute("netclass.length_rules", params, None).is_err(),
+                "an out of range or below-target maximum is refused"
+            );
+        }
+        assert!(
+            s.project
+                .net_classes
+                .iter()
+                .any(|c| c.id == class && c.max_length == Some(8.0)),
+            "refusals leave the stored maximum alone"
+        );
+        assert!(s.project.validate().is_ok());
         Ok(())
     }
     #[test]
@@ -47188,7 +47327,7 @@ mod tests {
         );
         Ok(())
     }
-    #[allow(dead_code)]
+    #[test]
     fn via_set_span_updates_range() -> Result<(), Error> {
         let (mut s, net) = six_layer_session()?;
         let id = s.execute(
@@ -47295,6 +47434,168 @@ mod tests {
             "a batch of previews must not edit the project"
         );
         assert!(batch["results"][0]["paths"].is_array());
+        Ok(())
+    }
+
+    /// A board with two tracks of one net `gap_mm` apart (edge to edge) and the preview run on
+    /// it. One net keeps the preview clear of the separate net clearance refusal.
+    fn isolation_preview_with_gap(s: &mut Session, gap_mm: f64) -> Result<Vec<Value>, Error> {
+        s.execute(
+            "board.set_outline",
+            json!({"points":[[0.0,0.0],[40.0,0.0],[40.0,30.0],[0.0,30.0]]}),
+            None,
+        )?;
+        let first = s.execute("net.create", json!({"name":"A"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let y = 5.0 + 0.3 + gap_mm;
+        s.execute(
+            "track.add",
+            json!({"net":first,"start":[5.0,5.0],"end":[15.0,5.0],"width":0.3,"layer":"F.Cu"}),
+            None,
+        )?;
+        s.execute(
+            "track.add",
+            json!({"net":first,"start":[5.0,y],"end":[15.0,y],"width":0.3,"layer":"F.Cu"}),
+            None,
+        )?;
+        let out = s.execute(
+            "cam.isolation_paths",
+            json!({
+                "side":"top",
+                "tool":{"diameter_mm":0.4,"feed_mm_min":300.0,"plunge_mm_min":60.0,"depth_mm":0.08,"passes":1,"spindle_rpm":18000}
+            }),
+            None,
+        )?;
+        Ok(out["result"]["findings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    #[test]
+    fn cam_isolation_paths_warns_where_two_regions_leave_a_narrow_gap() -> Result<(), Error> {
+        let mut s = Session::default();
+        let found = isolation_preview_with_gap(&mut s, 0.6)?;
+        assert!(
+            !found.is_empty(),
+            "a 0.6 mm gap for a 0.4 mm bit is flagged"
+        );
+        assert_eq!(found[0]["code"], "toolpath_gap");
+        assert_eq!(found[0]["severity"], "warning");
+        assert!(
+            found[0]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("near")),
+            "the warning names the place on the board"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cam_isolation_paths_is_quiet_when_the_regions_are_far_apart() -> Result<(), Error> {
+        let mut s = Session::default();
+        let found = isolation_preview_with_gap(&mut s, 5.0)?;
+        assert!(found.is_empty(), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn cam_isolation_paths_gap_warning_follows_the_severity_setting() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.project
+            .rule_severity
+            .insert("toolpath_gap".into(), "error".into());
+        let raised = isolation_preview_with_gap(&mut s, 0.6)?;
+        assert!(!raised.is_empty());
+        assert_eq!(raised[0]["severity"], "error");
+        s.project
+            .rule_severity
+            .insert("toolpath_gap".into(), "off".into());
+        let off = s.execute(
+            "cam.isolation_paths",
+            json!({
+                "side":"top",
+                "tool":{"diameter_mm":0.4,"feed_mm_min":300.0,"plunge_mm_min":60.0,"depth_mm":0.08,"passes":1,"spindle_rpm":18000}
+            }),
+            None,
+        )?;
+        assert_eq!(off["result"]["findings"], json!([]));
+        Ok(())
+    }
+
+    /// A board with one track on each of two nets, `gap_mm` apart edge to edge, ready for a
+    /// 0.1 mm tool.
+    fn two_net_board(s: &mut Session, gap_mm: f64) -> Result<(), Error> {
+        s.execute(
+            "board.set_outline",
+            json!({"points":[[0.0,0.0],[40.0,0.0],[40.0,30.0],[0.0,30.0]]}),
+            None,
+        )?;
+        let first = s.execute("net.create", json!({"name":"A"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let second = s.execute("net.create", json!({"name":"B"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let y = 5.0 + 0.3 + gap_mm;
+        s.execute(
+            "track.add",
+            json!({"net":first,"start":[5.0,5.0],"end":[15.0,5.0],"width":0.3,"layer":"F.Cu"}),
+            None,
+        )?;
+        s.execute(
+            "track.add",
+            json!({"net":second,"start":[5.0,y],"end":[15.0,y],"width":0.3,"layer":"F.Cu"}),
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn fine_tool_params() -> Value {
+        json!({
+            "side":"top",
+            "tool":{"diameter_mm":0.1,"feed_mm_min":300.0,"plunge_mm_min":60.0,"depth_mm":0.08,"passes":1,"spindle_rpm":18000}
+        })
+    }
+
+    #[test]
+    fn cam_isolation_accepts_two_nets_one_millimetre_apart() -> Result<(), Error> {
+        let mut s = Session::default();
+        two_net_board(&mut s, 1.0)?;
+        let paths = s.execute("cam.isolation_paths", fine_tool_params(), None)?;
+        assert!(
+            paths["result"]["paths"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
+        let gcode = s.execute("cam.isolation", fine_tool_params(), None)?;
+        assert!(
+            gcode["result"]["files"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn cam_isolation_refuses_two_nets_closer_than_the_tool_with_the_true_gap() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        two_net_board(&mut s, 0.05)?;
+        for command in ["cam.isolation_paths", "cam.isolation"] {
+            let refused = s.execute(command, fine_tool_params(), None);
+            match refused {
+                Err(Error::Invalid(message)) => {
+                    assert!(message.contains("0.050 mm apart"), "{command}: {message}");
+                }
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "{command} should refuse a 0.05 mm gap, got {other:?}"
+                    )));
+                }
+            }
+        }
         Ok(())
     }
 
