@@ -1,3 +1,14 @@
+//! The `pcbcraft-cli` command line tool: project files, exports, tools and the MCP server.
+//!
+//! # Rules
+//! - Changes to a design go through engine commands or MCP tools.
+//! - Errors go to stderr and the exit code is 1.
+//!
+//! # Dependencies
+//! - crates/engine/src/lib.rs
+//! - crates/mcp/src/lib.rs
+//! - apps/pcbcraft-cli/src/providers.rs
+
 use pcbcraft_engine::{Command, Session};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -8,6 +19,7 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 mod providers;
 
+/// The word after the flag `key`, if the flag is present.
 fn option<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
     args.iter()
         .position(|a| a == key)
@@ -15,10 +27,12 @@ fn option<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
+/// True when the flag `key` is present.
 fn flag(args: &[String], key: &str) -> bool {
     args.iter().any(|a| a == key)
 }
 
+/// A new session, titled `name` when one is given.
 fn empty_session(name: Option<&str>) -> Result<Session, String> {
     let mut session = Session::default();
     session.config = pcbcraft_engine::user_config::UserConfig::from_environment();
@@ -30,6 +44,7 @@ fn empty_session(name: Option<&str>) -> Result<Session, String> {
     Ok(session)
 }
 
+/// Saves an empty project at `path`. Refuses to replace an existing file.
 fn write_new_project(path: &Path, name: Option<&str>) -> Result<(), String> {
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
@@ -39,6 +54,7 @@ fn write_new_project(path: &Path, name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// The starter script for `init`, in the format `run` reads.
 fn scaffold_build_json(name: Option<&str>) -> Value {
     let mut commands: Vec<Command> = Vec::new();
     if let Some(title) = name {
@@ -50,6 +66,10 @@ fn scaffold_build_json(name: Option<&str>) -> Value {
     json!({"commands": commands})
 }
 
+/// Creates a project directory and returns the path of its design file.
+///
+/// # Rules
+/// - A directory that holds files is refused unless `force` is set.
 fn init_project_directory(dir: &Path, name: Option<&str>, force: bool) -> Result<PathBuf, String> {
     if dir.exists() {
         if !dir.is_dir() {
@@ -83,6 +103,7 @@ fn init_project_directory(dir: &Path, name: Option<&str>, force: bool) -> Result
     Ok(design)
 }
 
+/// Reads the arguments and performs one action. `help` lists the actions.
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let action = args.first().map(String::as_str).unwrap_or("help");
@@ -289,6 +310,7 @@ See README.md and docs/mcp.md for schemas and examples."
     Ok(())
 }
 
+/// Runs the tool and turns an error into exit code 1.
 fn main() {
     if let Err(error) = run() {
         eprintln!("pcbcraft-cli: {error}");

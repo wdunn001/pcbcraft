@@ -28,11 +28,13 @@ mod browser_fetch;
 #[cfg(target_arch = "wasm32")]
 mod browser_keys;
 
+/// A native build of this crate only prints how to build the web app.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     eprintln!("Build the web app with trunk in apps/pcbcraft-web.");
 }
 
+/// Starts the app, then hides the loading view or shows the crash notice.
 #[cfg(target_arch = "wasm32")]
 fn main() {
     wasm_bindgen_futures::spawn_local(async {
@@ -49,6 +51,7 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 mod wasm_host;
 
+/// Mounts the file provider and starts eframe on the page's canvas.
 #[cfg(target_arch = "wasm32")]
 async fn start() -> Result<(), wasm_bindgen::JsValue> {
     use wasm_bindgen::JsCast;
@@ -182,6 +185,17 @@ impl eframe::App for WithFonts {
     }
 }
 
+/// Take the loading view off the page: the app has started and draws its own first frame.
+#[cfg(target_arch = "wasm32")]
+fn hide_loading_view() {
+    if let Some(view) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("web-loading"))
+    {
+        let _ = view.set_attribute("hidden", "");
+    }
+}
+
 /// Show the "PCBCraft stopped" notice with its reload button, hide the canvas.
 ///
 /// Called when the app fails to start after load and from the panic hook, so a
@@ -197,17 +211,6 @@ impl eframe::App for WithFonts {
 ///
 /// # Do not
 /// - Panic or return an error; this runs on the failure path and inside the panic hook.
-/// Take the loading view off the page: the app has started and draws its own first frame.
-#[cfg(target_arch = "wasm32")]
-fn hide_loading_view() {
-    if let Some(view) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id("web-loading"))
-    {
-        let _ = view.set_attribute("hidden", "");
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 fn show_crash_notice() {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -258,6 +261,7 @@ fn demo_session() -> pcbcraft_engine::Session {
     pcbcraft_engine::Session::sample().unwrap_or_default()
 }
 
+/// Largest recovery text read from browser storage, in bytes: 8 MiB.
 #[allow(dead_code)]
 fn pcbcraft_io_limit() -> usize {
     8 * 1024 * 1024
