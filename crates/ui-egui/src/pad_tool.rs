@@ -1,20 +1,16 @@
-//! The Pad tool and the pad rows of Properties: add a pad to the board, to a
-//! placed part or to the schematic, and change a placed pad.
+//! Pad tool and Properties pad rows: add a pad, or change a placed pad.
 //!
-//! Context: issue 1164. A free pad is a one-pad part made by the engine command
-//! `pad.add`; a pad of a placed part is changed by `pad.edit` and removed by
-//! `pad.remove`. This file draws the form for both and sends those commands.
-//! Local rules: the form edits a `PadFields` value; the Pad tool keeps one as
-//! its draft, the Pads section of a placed part builds one from each pad and
-//! sends only what the person changed. Every control has a tooltip and a plain
-//! label; nothing here paints a glyph from text.
+//! # Rules
+//! - A free pad is a one-pad part from `pad.add`. A placed pad uses `pad.edit` and `pad.remove`.
+//! - The form edits a `PadFields` value. The Pad tool keeps a draft. A placed part sends only changed fields.
+//! - Every control has a tooltip. Nothing here paints a glyph from text.
 //!
 //! # Dependencies
-//! - crates/engine/src/pads.rs for the commands.
-//! - crates/ui-egui/src/ui_kit/ (form_row, number_field, select, section).
+//! - crates/engine/src/pads.rs (`pad.add`, `pad.edit`, `pad.remove`)
+//! - crates/ui-egui/src/ui_kit/form_row.rs (also number_field, select, section)
 //!
 //! # Do not
-//! - Change the design here; every edit goes through `App::run`.
+//! - Change the design here. Every edit goes through `App::run`.
 use super::*;
 use crate::fonts;
 use crate::ui_kit::{

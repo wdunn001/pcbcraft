@@ -746,19 +746,15 @@ fn yes() -> bool {
     true
 }
 
-/// One vendor flavour of the bill of materials. Holds columns, headers, grouping,
-/// reference joins, file types and required part fields. Adding a format is adding
-/// a record to `crates/io/data/bom_flavours.json`, not code.
-///
+/// One vendor flavour of the bill of materials.
+/// A new format is a record in `crates/io/data/bom_flavours.json`.
 /// # Rules
-/// - `requires` and `requires_any` hold keys of [`PART_FIELDS`]; a test pins that.
+/// - `requires` and `requires_any` hold keys of [`PART_FIELDS`]. A test pins that.
 /// - A flavour with `verified` false says so in its `tip`.
-///
 /// # Dependencies
-/// - crates/io/data/bom_flavours.json
-///
+/// - crates/io/data/bom_flavours.json (columns, headers, grouping, required fields)
 /// # Do not
-/// - Name a company in the data file; describe the role instead.
+/// - Name a company in the data file. Describe the role instead.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BomFlavour {

@@ -1,18 +1,13 @@
-//! Design rules tab: the fabrication preset picker, one field per limit with the word
-//! for where its number came from, how strict each check is, and the checks you write.
+//! Design rules tab: fabrication preset picker, one field per limit, check strictness, custom checks.
 //!
-//! Context: ported from the held Rules tab PR (#37, `rules_fab.rs`), laid out as the
-//! `dialog-project-rules` mockup shows: a Copper card and a Drilling card side by side.
-//! Local rules: a limit the project does not carry reads "not set" with a button that
-//! records a sensible starting number; a preset writes all its numbers in one undo step
-//! (`rules.preset_apply`); a hand edit writes one key (`board.rules.set`). The origin
-//! word is "preset NAME" only while the number still equals the preset's own.
-//! The decoupling distance of #439 is not on main yet, so it has no row here.
+//! # Rules
+//! - A missing limit reads "not set". A button records a starting number.
+//! - A preset writes every number in one undo step (`rules.preset_apply`). A hand edit writes one key (`board.rules.set`).
+//! - The origin word is "preset NAME" while the number still equals the preset value.
 //!
 //! # Dependencies
 //! - crates/doc/src/fab.rs (`FabRules`, `fab_preset`, `fab_preset_list`)
-//! - crates/engine/src/lib.rs (`rules.preset_apply`, `board.rules.set`, `rules.severity`,
-//!   `checks.custom_add`, `checks.custom_remove`)
+//! - crates/engine/src/lib.rs (`rules.preset_apply`, `board.rules.set`, `rules.severity`, `checks.custom_add`, `checks.custom_remove`)
 //! - crates/ui-egui/src/lib.rs (`CUSTOM_MEASURES`, `custom_measure_line`, `human_code`)
 //!
 //! # Do not

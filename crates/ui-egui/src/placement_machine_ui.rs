@@ -1,24 +1,15 @@
-//! Pick and place machines in the window: the "Placement machine" section of a part's
-//! Properties, and the machine view in Manufacture, Machines.
-//!
-//! Context: a pick and place machine cares which nozzle picks which part. The profile
-//! (`Project.machine_profiles`) holds the nozzles and the rules; this file shows what
-//! the rules chose for each part and lets a person override it.
-//!
+//! Placement machine section of Properties. Machine view in Manufacture, Machines.
 //! # Rules
-//! - Every edit goes through an engine command: `component.field` for a part's
-//!   override, `machine.add` and `machine.set` for the profile, `placement_job.export`
-//!   for the job file.
-//! - An empty override property means "use the rule"; the section shows which one is in force.
-//! - Every control has a tooltip from the catalog (`machines.*`, `props.placement.*`).
+//! - `Project.machine_profiles` holds nozzles and rules. This file shows the choice per part. A person can override it.
+//! - An empty override means use the rule. Edits use `component.field`, `machine.add`, `machine.set`, `placement_job.export`.
 //!
 //! # Dependencies
-//! - crates/doc/src/placement_machine.rs (`plan_placement`, the field names)
-//! - crates/ui-egui/src/ui_kit/section.rs, form_row.rs, number_field.rs
-//! - crates/ui-egui/src/properties.rs and workspace.rs call into this file.
+//! - crates/doc/src/placement_machine.rs (`plan_placement`, field names)
+//! - crates/ui-egui/src/properties.rs (caller)
+//! - crates/ui-egui/src/workspace.rs (caller)
 //!
 //! # Do not
-//! - Keep a copy of the plan; compute it from `App::project` each frame.
+//! - Keep a copy of the plan. Compute it from `App::project` each frame.
 use super::*;
 use crate::ui_kit::{
     button::{Size, secondary_button},

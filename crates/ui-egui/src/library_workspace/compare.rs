@@ -1,17 +1,13 @@
-//! The Compare page: two or more open parts side by side, with what differs highlighted.
+//! Compares open parts side by side and marks rows that differ.
 //!
-//! Context: issues #699 and #713. The table is built by `rows`, a pure function over
-//! `PartFacts`, so the diff rule is tested without a window. The page draws it.
-//!
-//! Local rules: a row differs when its cells are not all equal, and a missing value counts as
-//! different from a value (the person is told "Not listed", never shown a blank). A row where
-//! every part lacks the value does not differ. Differences are shown with a word and an icon,
-//! never colour alone. Prices are cached values at the chosen quantity and carry their date in
-//! the note under the table.
+//! # Rules
+//! - Build the table with `rows` over `PartFacts`.
+//! - Treat a missing value as different from a listed value. Show "Not listed".
+//! - Mark a difference with a word and an icon.
+//! - The page shows cached prices at the chosen quantity. The note under the table prints their date.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/library_workspace/facts.rs
-//! - crates/ui-egui/src/library_workspace/overview.rs (`key_parameters`, `lifecycle_words`)
+//! - crates/ui-egui/src/library_workspace/facts.rs (`PartFacts`)
 //!
 //! # Do not
 //! - Convert a price between currencies.
