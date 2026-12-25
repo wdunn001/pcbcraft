@@ -2214,7 +2214,7 @@ pub(crate) mod tests {
             .iter()
             .find_map(|s| {
                 if let egui::Shape::Text(t) = &s.shape {
-                    if t.galley.text() == "Save symbol to project library" {
+                    if t.galley.text() == "Save" {
                         Some(t.pos + t.galley.size() / 2.0)
                     } else {
                         None
@@ -2449,7 +2449,7 @@ pub(crate) mod tests {
             ["1", "2", "3", "4"],
             "new pins get the next free numbers"
         );
-        tap(&ctx, &mut app, "Save symbol to project library")?;
+        tap(&ctx, &mut app, "Save")?;
         let session = shared.lock().map_err(|_| "session unavailable")?;
         assert_eq!(session.project.library.symbols[0].pins.len(), 4);
         Ok(())
@@ -2474,7 +2474,7 @@ pub(crate) mod tests {
     #[test]
     fn duplicating_the_preview_unit_copies_the_pins_into_a_second_unit() -> Result<(), String> {
         let (_shared, mut app, ctx) = editor("symbol-editor")?;
-        tap(&ctx, &mut app, "Duplicate preview unit")?;
+        tap(&ctx, &mut app, "Duplicate")?;
         let draft = draft_symbol(&app)?;
         assert_eq!(draft.pins.len(), 4, "the unit copy doubles the pins");
         assert!(
@@ -2518,7 +2518,7 @@ pub(crate) mod tests {
     fn edit_then_remove_on_a_saved_definition_round_trip_the_project_library() -> Result<(), String>
     {
         let (shared, mut app, ctx) = editor("symbol-editor")?;
-        tap(&ctx, &mut app, "Save symbol to project library")?;
+        tap(&ctx, &mut app, "Save")?;
         tap(&ctx, &mut app, "Collections")?;
         tap(&ctx, &mut app, "Edit")?;
         assert_eq!(

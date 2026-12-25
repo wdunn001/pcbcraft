@@ -308,7 +308,7 @@ fn a_newcomer_creates_a_new_part_in_the_library_tab() -> Result<(), String> {
         "with a new symbol to draw"
     );
     type_into(&ctx, &mut app, "textinput:Name", "Status LED")?;
-    tap_id(&ctx, &mut app, "button:Save symbol to project library")?;
+    tap_id(&ctx, &mut app, "button:Save")?;
     app.refresh();
     assert!(
         app.project

@@ -69,9 +69,19 @@ fn a_newcomer_records_the_finish_and_thickness_of_the_board() -> Result<(), Stri
     app.notes_thick = 1.2;
     app.notes_er = 4.2;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Set thickness")?;
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "Button Apply thickness",
+        egui::Modifiers::NONE,
+    )?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Set substrate")?;
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "Button Apply substrate",
+        egui::Modifiers::NONE,
+    )?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         (app.project.board.thickness - 1.2).abs() < 1e-9

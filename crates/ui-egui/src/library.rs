@@ -444,7 +444,13 @@ impl App {
                     }
                     if !supported {right.label(t!("library.collection_browser.inspection_available_unsupported_pin_graphic"));}
                 }
-            } else {right.label(t!("library.collection_browser.choose_an_entry_to_preview"));}
+            } else {
+                right
+                    .label(t!("library.collection_browser.choose_an_entry_to_preview"))
+                    .on_hover_text(t!(
+                        "library.collection_browser.choose_an_entry_to_preview.tip"
+                    ));
+            }
         });
         ui.separator();
         ui.hyperlink_to(
