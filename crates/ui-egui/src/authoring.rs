@@ -308,20 +308,17 @@ fn pad_shape_label(shape: &str) -> String {
         other => other.to_string(),
     }
 }
-/// Shape list for one pad, with the extra controls the chosen shape needs.
+/// Shape list for one pad, with extra controls per shape.
 ///
-/// Choosing chamfered starts a quarter-size cut on the top left corner
-/// (the usual pin 1 mark). Choosing custom starts from the pad's own
-/// rectangle so the outline is valid at once. Leaving a shape drops the
-/// data that only that shape uses.
+/// Chamfered adds a quarter cut on the top left (pin 1). Custom starts from
+/// the pad rectangle. Another shape clears data only the old shape used.
 ///
 /// # Rules
 /// - Every control has a tooltip and a screen reader name.
 /// - Outline problems show in red from `pcbcraft_library::custom_polygon_error`.
 ///
 /// # Dependencies
-/// - `crates/library/src/lib.rs` for `PadChamfer`, `ChamferCorners`,
-///   `MAX_PAD_POLYGON_VERTICES` and `custom_polygon_error`.
+/// - `crates/library/src/lib.rs` (`PadChamfer`, `ChamferCorners`, `MAX_PAD_POLYGON_VERTICES`, `custom_polygon_error`).
 /// - `crates/ui-egui/src/a11y.rs` for `name_control`.
 ///
 /// # Do not
@@ -1038,10 +1035,6 @@ impl App {
     }
 
     /// Library editor drawing canvas with toolbar and pan/zoom.
-    ///
-    /// Renders the main editing area where users place pins, pads, and graphics.
-    /// Includes the toolbar for tool selection and handles canvas interactions
-    /// like panning, zooming, and object placement.
     ///
     /// # Rules
     /// - The canvas occupies the remaining space after the toolbar.
@@ -1770,10 +1763,6 @@ impl App {
     }
     /// Full library editor page with property panel and canvas.
     ///
-    /// Shows the main editing interface with the property editor on the left
-    /// and the drawing canvas on the right. Handles save/load operations and
-    /// validates the draft before saving.
-    ///
     /// # Rules
     /// - If no draft is open, shows the create new item prompt.
     /// - Validation errors are shown before allowing save.
@@ -2402,10 +2391,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Get the current symbol draft from the editor.
-    ///
-    /// Returns the symbol definition if the draft is a symbol, or an error
-    /// if the draft is a footprint or does not exist.
+    /// Symbol draft from the library editor, cloned for tests.
     ///
     /// # Rules
     /// - Returns Err if no draft is open.
@@ -2427,11 +2413,7 @@ pub(crate) mod tests {
             })
             .unwrap_or_else(|| Err("there is no draft".to_string()))
     }
-    /// Create a fresh library editor test environment.
-    ///
-    /// Sets up a new App with the given editor kind (symbol or footprint),
-    /// opens the library editor page, and returns the session, app, and
-    /// egui context for test use.
+    /// Fresh library editor test setup for a symbol or footprint kind.
     ///
     /// # Rules
     /// - The app starts with no draft open.

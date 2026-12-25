@@ -1,23 +1,17 @@
 //! Stub length check: dead-end copper branches on classified nets.
+//! `drc` calls it once. It walks `Track` records: a curve counts once.
 //!
-//! Context: called once from `drc` in `lib.rs` with the same copper snapshot the
-//! clearance and airwire checks use. Works on `Track` records, not on the
-//! sampled `Copper` capsules, so a curved track counts once with its true
-//! `Track::length()`.
-//!
-//! Local rules:
-//! - Scope is one net on one copper layer, for nets in a class with `max_stub`.
-//! - An open stub is a chain of tracks that starts at a track end touching
-//!   nothing and runs to the first junction, pad, via or zone.
-//! - A test-point branch is a chain that ends on a pad and leaves a junction.
-//!   At a junction the two longest pad-ended or continuing arms are the main
-//!   run; every other pad-ended arm is a stub. Three equal arms on three pads
-//!   therefore report one of them.
+//! # Rules
+//! - Scope: one net on one copper layer, in a class with `max_stub`.
+//! - An open stub runs from a loose track end to a junction, pad, via or zone.
+//! - A test-point branch runs from a junction to a pad. The two longest
+//!   pad-ended or continuing arms are the main run. Other pad arms are stubs.
 //! - A limit of zero allows `ZERO_LIMIT_SLACK_MM` of rounding.
-//! - Via barrel stubs are checked in `backdrill_findings` below, only for vias with a back-drill setting; a via without one is not measured.
+//! - Via barrels: `backdrill_findings`, only for vias with a back-drill setting.
 //!
-//! Dependencies: `super::Copper`, `super::touching`, `super::inside` in
-//! `crates/rules/src/lib.rs`; `Track::length` in `crates/doc/src/lib.rs`.
+//! # Dependencies
+//! - crates/rules/src/lib.rs (`Copper`, `touching`, `inside`)
+//! - crates/doc/src/lib.rs (`Track::length`)
 use super::{Copper, Finding, inside, touching};
 use pcbcraft_doc::{Id, Layer, Project, Track};
 use pcbcraft_geom::Point;

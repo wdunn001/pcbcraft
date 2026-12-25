@@ -1,23 +1,11 @@
-//! Software renderer for the 3D tab: a depth-buffered, deferred triangle
-//! rasteriser with a studio look, returning an image for egui.
+//! Deferred triangle raster for the 3D tab with studio lighting for egui.
 //!
-//! Context: `board3d.rs` owns the camera and the mesh and calls [`render`] only
-//! when the picture would change (see `Frame` there). The mesh comes from
-//! `pcbcraft_io::board_mesh`; this file never edits it.
-//! Local rules: pass one writes a depth buffer and a triangle id per sample, so
-//! overdraw costs nothing to shade; pass two shades each visible sample in
-//! linear light, averages the samples of a pixel, then applies exposure, the
-//! ACES filmic curve and the sRGB transfer. Flat shading per triangle with a
-//! real depth buffer, so coplanar faces shade the same and nothing depends on
-//! triangle order. The lights follow the camera (a warm key from the upper
-//! right, a cool rim from behind, a soft fill and a faint bounce from below) so
-//! the board reads the same from every angle; shiny materials reflect a small
-//! procedural studio built from the same lights, which is what makes gold pads
-//! and tinned leads glint. Exposed pads: the mask sheet has openings over the
-//! pads, so copper shows there as plating (gold or tin); where mask lies
-//! directly over copper (tracks, pours) it is drawn a little lighter and
-//! warmer, the way copper shows through real mask. Silkscreen is clipped where
-//! the mask is open: ink over an exposed pad is skipped.
+//! `board3d.rs` calls [`render`] when the picture changes. Mesh input comes from
+//! `pcbcraft_io::board_mesh`. This file never edits the mesh.
+//!
+//! # Rules
+//! - Depth pass then shade, average, exposure, ACES filmic, sRGB. Order-independent.
+//! - Lights follow the camera. Mask openings show plating. Silk skips open pads.
 //!
 //! # Dependencies
 //! - crates/io/src/board_mesh.rs (`BoardMesh`, `PartKind`)

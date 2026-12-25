@@ -1,12 +1,9 @@
 //! The Properties aside built from kit sections and form rows.
 //!
-//! Context: the Layout mockup. A header (reference, kind), then collapsible sections
-//! GENERAL, POSITION, PINS and MANUFACTURING for a part, a GENERAL section for other
-//! objects and a BOARD / STACKUP pair for the board root, with the action buttons last.
-//! Local rules: every edit goes through an engine command (`component.value`,
-//! `footprint.move`, `footprint.rotate`, `footprint.flip`, `footprint.set_locked`,
-//! `board.resize`); a field commits on Enter or when it loses focus; every control has
-//! a tooltip from the catalog. The Sourcing section lives in `sourcing_panel.rs`.
+//! # Rules
+//! - A part shows GENERAL, POSITION, PINS, MANUFACTURING. Other objects show GENERAL. The board root shows BOARD, STACKUP.
+//! - Every edit goes through an engine command. A field commits on Enter or when it loses focus.
+//! - Every control has a catalog tooltip. The Sourcing section lives in `sourcing_panel.rs`.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/section.rs, form_row.rs, number_field.rs, segmented.rs

@@ -1,24 +1,13 @@
-//! Writer for SolidCraft design files: the board as a project of named, placed bodies.
-//!
-//! Context: SolidCraft is the owner's CAD app. A design there is a JSON document with
-//! components, occurrences (one rigid placement each), embedded mesh bodies, appearances
-//! and a free metadata map. Model space is millimetres, Z up, right-handed, exactly the
-//! frame of [`crate::BoardMesh`], so no axis conversion happens here.
-//!
+//! Writes the board as a SolidCraft design of named, placed bodies.
 //! # Rules
-//! - Written file format number is [`SOLIDCRAFT_FORMAT`]. Every newer SolidCraft upgrades it on open.
-//! - The board slab and any copper, mask and silk bodies live in the root component with
-//!   an identity placement. Each placed footprint is its own component named by its
-//!   reference designator, with one occurrence whose transform is the footprint frame.
-//! - Occurrence transforms are rigid. A loaded model's offset, scale and turn are
-//!   baked into the stored mesh, never into the occurrence.
-//! - Everything PCBCraft knows about a body is stored under [`SOLIDCRAFT_METADATA_KEY`]
-//!   and keyed by body name. The reference designator is the match key on re-import.
-//!
+//! - Format is [`SOLIDCRAFT_FORMAT`]. Frame matches [`crate::BoardMesh`] (mm, Z up).
+//! - Board bodies sit in the root. Each footprint is a component named by reference.
+//! - Transforms are rigid. Model pose bakes into the mesh.
+//! - Metadata uses [`SOLIDCRAFT_METADATA_KEY`] and is keyed by body name.
+//! - The reference designator is the match key on re-import. A change to either key breaks re-import.
 //! # Dependencies
-//! - crates/io/src/board_mesh.rs for [`BoardMesh`], [`MeshPart`] and [`crate::model_matrix`].
-//! - crates/doc/src/lib.rs for `Project` and `Footprint`.
-//!
+//! - crates/io/src/board_mesh.rs ([`BoardMesh`], [`MeshPart`], [`crate::model_matrix`])
+//! - crates/doc/src/lib.rs (`Project`, `Footprint`)
 //! # Do not
 //! - Do not read model files here; the caller applies [`crate::with_models`] to the mesh first.
 //! - Do not write nets, tracks or pad numbers; copper leaves as mesh only.
@@ -45,21 +34,16 @@ pub struct SolidcraftLayers {
     pub silk: bool,
 }
 
-/// Write the board as a SolidCraft design (plain JSON text).
-///
-/// The board slab and every placed part are always written. `layers` adds copper, mask
-/// and silk as bodies. `mesh` should come from [`crate::board_mesh`], with
-/// [`crate::with_models`] applied when model files are available.
-///
+/// Write the board as a SolidCraft design in plain JSON text.
 /// # Rules
-/// - Fails with a plain sentence on non-finite or out-of-range coordinates and on indices
-///   past the vertex list; nothing partial is returned.
-/// - Body names are unique: a part named like a board body gets the suffix ` (part)`.
+/// - Always write the board slab and every placed part. `layers` may add copper, mask, silk.
+/// - `mesh` comes from [`crate::board_mesh`]. Apply [`crate::with_models`] when files exist.
+/// - Fail on bad coordinates or indices past the vertex list. Return no partial text.
+/// - Body names are unique. A clash with a board body gets the suffix ` (part)`.
 /// # Dependencies
-/// - crates/io/src/board_mesh.rs
+/// - crates/io/src/board_mesh.rs (`BoardMesh`, `board_mesh`)
 /// # Do not
-/// - Do not change the key layout under [`SOLIDCRAFT_METADATA_KEY`] without bumping
-///   [`SOLIDCRAFT_SCHEMA`].
+/// - Do not change the key layout under [`SOLIDCRAFT_METADATA_KEY`] without bumping [`SOLIDCRAFT_SCHEMA`].
 pub fn solidcraft_board(
     project: &Project,
     mesh: &BoardMesh,

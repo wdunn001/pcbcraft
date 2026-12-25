@@ -31,7 +31,7 @@ const MAX_HITS: usize = 50_000;
 /// from filenames. Callers show it to the person loading the files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotHint {
-    /// The note, written by the parser.
+    /// Human-readable note, usually from a `G04` comment or a parser fallback.
     pub message: String,
 }
 
@@ -39,23 +39,23 @@ pub struct PlotHint {
 /// layers when previewing fabrication output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlotLayerKind {
-    /// Top copper layer.
+    /// Top copper, from X2 file function or the filename.
     FrontCopper,
-    /// Bottom copper layer.
+    /// Bottom copper, from X2 file function or the filename.
     BackCopper,
-    /// Board outline or mechanical edge layer.
+    /// Board outline or profile layer.
     Edge,
-    /// Drill drawing or map layer.
+    /// Drill map or guide layer.
     DrillMap,
-    /// Solder mask layer.
+    /// Soldermask or related mask layer.
     Mask,
-    /// Paste stencil layer.
+    /// Solder paste layer.
     Paste,
-    /// Silkscreen layer.
+    /// Silkscreen or legend layer.
     Silk,
-    /// Synthetic layer built from drill hits for preview.
+    /// Synthetic preview layer built from drill hits, not read from a Gerber file.
     DrillOverlay,
-    /// Filename did not match a known layer role.
+    /// Layer kind could not be guessed from metadata or the filename.
     Unknown,
 }
 
@@ -63,35 +63,35 @@ pub enum PlotLayerKind {
 /// millimetres; `function` is the attr_X attribute when the file carried one.
 #[derive(Clone, Debug)]
 pub struct PlotAperture {
-    /// Gerber D-code number.
+    /// D-code index from the `%ADD` macro.
     pub code: u32,
-    /// Template letter, such as `C`, `R` or `O`.
+    /// Macro letter from `%ADD`: `C` circle, `R` rectangle, `O` obround.
     pub template: String,
-    /// Parsed width in millimetres.
+    /// Parsed width in millimetres (diameter for a circle).
     pub width_mm: f64,
-    /// Parsed height in millimetres.
+    /// Parsed height in millimetres (equals width for a circle).
     pub height_mm: f64,
-    /// `FileFunction` attribute when the file declared one.
+    /// Aperture function from `%TA.AperFunction` when the file carried one.
     pub function: Option<String>,
 }
 
 /// One aperture flash at a point, named by its D-code.
 #[derive(Clone, Debug)]
 pub struct PlotFlash {
-    /// Centre x in millimetres.
+    /// Flash centre x in millimetres.
     pub x_mm: f64,
-    /// Centre y in millimetres.
+    /// Flash centre y in millimetres.
     pub y_mm: f64,
-    /// D-code used for this flash.
+    /// Active D-code when the `D03` flash was written.
     pub aperture: u32,
 }
 
 /// One draw (line or arc) between points, stroked with its aperture.
 #[derive(Clone, Debug)]
 pub struct PlotStroke {
-    /// Polyline vertices in millimetres.
+    /// Polyline vertices in millimetres, including arc segments as dense points.
     pub points: Vec<(f64, f64)>,
-    /// D-code used to stroke this path.
+    /// Active D-code when the `D01` draw was written.
     pub aperture: u32,
 }
 
@@ -103,30 +103,30 @@ pub struct PlotStroke {
 ///   over the cap is refused, not truncated.
 #[derive(Clone, Debug)]
 pub struct PlotLayer {
-    /// Filename or layer label from the archive.
+    /// Source filename, or a fixed label for a synthetic drill overlay layer.
     pub id: String,
-    /// Guessed role from the filename.
+    /// Guess of the layer role for preview grouping and tinting.
     pub kind: PlotLayerKind,
-    /// Preview colour as RGB 0..255.
+    /// RGB tint for preview, derived from `kind`.
     pub color: [u8; 3],
-    /// True when the layer used clear polarity overall.
+    /// True when `%TF.FilePolarity,Negative*%` was present in the file.
     pub polarity_negative: bool,
-    /// D-code table for this layer.
+    /// Every `%ADD` aperture parsed from the layer body.
     pub apertures: Vec<PlotAperture>,
-    /// Flash commands.
+    /// Every `D03` flash recorded while parsing.
     pub flashes: Vec<PlotFlash>,
-    /// Drawn strokes and arcs.
+    /// Every `D01` stroke recorded while parsing.
     pub strokes: Vec<PlotStroke>,
-    /// Filled region contours, each a closed ring in millimetres.
+    /// Filled region contours from `G36`/`G37` blocks, points in millimetres.
     pub regions: Vec<Vec<(f64, f64)>>,
     /// Per region, true when it was written with clear polarity (`%LPC*%`),
     /// that is a hole cut out of copper drawn before it.
     pub region_clear: Vec<bool>,
-    /// Total flash statements in the source file.
+    /// Count of `D03` operations in the raw file text.
     pub flash_count: usize,
-    /// Total draw statements in the source file.
+    /// Count of `D01` draw operations in the raw file text.
     pub draw_count: usize,
-    /// Non-fatal parse notes for this layer.
+    /// Non-fatal parse notes, such as missing X2 metadata.
     pub hints: Vec<PlotHint>,
 }
 

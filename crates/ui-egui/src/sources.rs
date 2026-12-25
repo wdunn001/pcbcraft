@@ -1,18 +1,9 @@
-//! Part sources in the library list: remote results appear beside local parts
-//! as cards with a source badge, stock, a price break and the source's credit.
-//! The one source today is the open library, behind `OpenLibrarySource`: it
-//! lists parts (`PartSource`) and imports them (`CadSource`).
+//! Part sources in the library list: remote cards sit beside local parts. The open library (`OpenLibrarySource`) lists and imports them.
 //!
 //! # Rules
-//! - The desktop app brings a blocking transport (`with_online_fetcher`), the
-//!   browser build a non-blocking one (`with_web_transport`); `CacheOnly` never
-//!   touches the network. Tests inject a recorded fetcher through
-//!   `App::use_open_source`.
-//! - With a browser transport a search is repeated every frame until the
-//!   transport has nothing waiting, and a transport that was refused by the
-//!   host's cross-origin rules shows its explanation instead of an empty list.
-//! - The line under the Online results says what is kept on this computer, how
-//!   old the oldest saved list is, and, offline, that only saved parts are shown.
+//! - Desktop uses `with_online_fetcher`. The browser uses `with_web_transport`. `CacheOnly` stays offline. Tests use `App::use_open_source`.
+//! - A browser search repeats each frame until the transport is idle. A cross-origin refusal shows its explanation.
+//! - The Online results line says what is kept locally. It says how old the oldest saved list is. Offline mode shows saved parts only.
 //!
 //! # Dependencies
 //! - crates/library/src/open_library.rs
