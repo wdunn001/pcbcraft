@@ -262,17 +262,18 @@ fn the_showcase_status_strip_reads_zero_and_the_variant_reads_its_three() -> Res
     Ok(())
 }
 
-/// `--tab checks` lands on Layout with the Findings sheet expanded.
+/// `--sheet` on startup expands the Findings panel on Layout.
 #[test]
-fn the_checks_start_option_opens_layout_with_the_sheet() -> Result<(), String> {
+fn the_sheet_flag_opens_layout_with_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, Some("checks"));
+    let mut app =
+        App::create(shared, Preferences::default(), None, Some("pcb")).with_capture_sheet(true);
     app.refresh();
     let ctx = egui::Context::default();
     for _ in 0..6 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    assert_eq!(app.tab, Tab::Pcb, "checks opens Layout");
+    assert_eq!(app.tab, Tab::Pcb, "--sheet stays on Layout");
     assert!(app.region().bottom_open, "the Findings sheet is expanded");
     assert_eq!(app.region().bottom_tab, "findings");
     Ok(())

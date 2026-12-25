@@ -1221,6 +1221,33 @@ fn a_newcomer_opens_settings_from_the_app_bar_with_the_keyboard_only() -> Result
 }
 
 #[test]
+fn no_checks_tab_remains() -> Result<(), String> {
+    use super::super::tour::anchor;
+    let (ctx, app) = practice_app();
+    for id in [
+        "shell.tab.files",
+        "shell.tab.schematic",
+        "shell.tab.layout",
+        "shell.tab.analyze",
+        "shell.tab.manufacture",
+        "shell.tab.library",
+    ] {
+        anchor::lookup(&ctx, id).ok_or_else(|| format!("the tab row is missing {id}"))?;
+    }
+    assert!(
+        anchor::lookup(&ctx, "shell.tab.checks").is_none(),
+        "there is no Checks tab anchor in the row"
+    );
+    assert!(
+        reject_retired_startup_tab(Some("checks")).is_err(),
+        "--tab checks is no longer accepted"
+    );
+    let _ = ctx;
+    let _ = app;
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_sees_library_after_manufacture_in_the_tab_bar() -> Result<(), String> {
     use super::super::tour::anchor;
     let (ctx, mut app) = practice_app();
@@ -1331,7 +1358,6 @@ fn unnamed_controls() -> Result<Vec<String>, String> {
             Tab::Pcb,
             Tab::Board3d,
             Tab::Rules,
-            Tab::Checks,
             Tab::Settings,
         ] {
             let (ctx, mut app) = practice_app();
@@ -1459,7 +1485,6 @@ fn reachable_names() -> Result<Vec<String>, String> {
             Tab::Pcb,
             Tab::Board3d,
             Tab::Rules,
-            Tab::Checks,
             Tab::Settings,
         ] {
             let (ctx, mut app) = practice_app();
@@ -1708,7 +1733,6 @@ fn a_newcomer_never_meets_a_control_too_small_to_hit() -> Result<(), String> {
         Tab::Pcb,
         Tab::Board3d,
         Tab::Rules,
-        Tab::Checks,
         Tab::Settings,
         Tab::PlotFiles,
     ] {
