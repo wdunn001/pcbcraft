@@ -6,7 +6,8 @@ Short inventory of behaviour on fork `main`. Open gaps are in
 
 ## Window
 
-One process, one window. Tabs: Schematic, PCB Layout, Libraries, Checks.
+One process, one window. Tabs: Files, Schematic, Layout, Analyze, Manufacture,
+Library.
 Project browser and properties stay docked. Dark default, optional light theme,
 persistent accent and grid. Zoom about the cursor, middle-button pan. A drag
 held against an edge of the canvas scrolls the view that way. The speed rises
@@ -47,12 +48,22 @@ do-not-populate sets and footprint swaps.
 Search and preview installed symbol and footprint libraries, including inherited
 definitions. Place, assign in bulk by reference wildcard, embed used geometry.
 Project-library editors for pins, pads and drawing primitives. `.pcbcraft-lib`
-round-trip. 3D model path is stored and exported; nothing renders the mesh yet.
+round-trip. The 3D view draws a part's model file, or a generated body when it
+has none.
 Per-footprint clearance and mask/paste margin overrides are stored; only the
 clearance is checked.
 
 Pad and unit limits, unsupported styles, and fixture licenses:
 [kicad-libraries.md](kicad-libraries.md).
+
+## DC voltage probes
+
+The Probe tool puts a probe on a schematic net or pin, or on a layout pad, track
+or via. The simulated DC voltage shows in a badge on the canvas and in the Scope
+table on the Analyze tab, where a probe can also be removed. A probe can carry a
+minimum and a maximum expected voltage, and the table then says whether the
+reading is in range. The same probes are reached through the commands described
+in [mcp.md](mcp.md).
 
 ## Checks and reports
 
@@ -68,8 +79,8 @@ File > Export > More… > Compliance data report writes it into the make folder.
 
 RS-274X Gerber (front/back copper, outline with cutouts), Excellon (including
 plated/unplated split and oval slots), solder mask and paste, stencil SVG with pad apertures, drill map,
-fabrication readme, netlist, BOM CSV, DXF, pick-and-place. Silkscreen layers
-are not written yet. PNG and SVG previews; plot report CSVs. Native project
+fabrication readme, netlist, BOM CSV, DXF, pick-and-place and silkscreen
+layers. PNG and SVG previews; plot report CSVs. Native project
 is `.pcbcraft`.
 
 ## Engine and MCP
@@ -78,5 +89,6 @@ Typed commands with JSON schemas, atomic batches, stable IDs, revision guards,
 32-step undo, validated saves. `pcbcraft-cli commands` lists the engine
 surface. MCP exposes those commands plus library search, recent files, inspect,
 export and rasters. Headless session or loopback bridge into the live desktop.
-The shared UI compiles to WebAssembly; browser host file open/save/export is
-not implemented.
+The shared UI compiles to WebAssembly. In the browser, Open picks a design
+file, Save and some exports download files, and the other exports need the
+desktop app.
