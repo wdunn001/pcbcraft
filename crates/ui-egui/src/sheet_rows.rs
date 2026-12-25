@@ -1,12 +1,9 @@
-//! The fixed rows of a schematic page (Symbols, Power symbols, Drawing, Title
-//! block): what selecting one shows in Properties, and what their menus do.
+//! Fixed rows of a schematic page: Symbols, Power symbols, Drawing, Title block.
+//! Selecting a row fills Properties. Menus apply actions from `layers_tree.rs`.
 //!
-//! Context: `layers_tree.rs` builds the rows and returns actions; the app calls
-//! the methods here to apply them. Every edit goes through a typed engine
-//! command (`schematic.set_page_setting`, `label.place`) so it is undoable and
-//! the assistant can do the same. Visibility and locks are view state kept in
-//! `Preferences::hidden_layers` and `TreeView::locked`, named by
-//! `layers_tree::page_row_name`.
+//! # Rules
+//! - Edits use `schematic.set_page_setting` or `label.place`.
+//! - Visibility and locks are view state in `Preferences::hidden_layers` and `TreeView::locked`, named by `layers_tree::page_row_name`.
 //!
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`schematic.set_page_setting`, `label.place`)

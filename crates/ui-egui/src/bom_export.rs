@@ -1,12 +1,9 @@
-//! The bill of materials as a table: rows for the preview, text for the file.
+//! BOM rows for preview and export shared by dialog, menu, and Manufacture.
 //!
-//! Context: issue #194. The Export dialog (`file_dialogs.rs`), the part right-click
-//! menu and the Manufacture outputs list all read their rows here, so what is
-//! previewed is what is written. Rows come from `pcbcraft_engine::bom_export`; this
-//! file only picks columns, applies a vendor flavour and writes text.
-//! Local rules: a flavour is data (`crates/io/data/bom_flavours.json`); nothing here
-//! may name a vendor. Option values arrive as the dialog's string map, keyed by the
-//! option labels in the registry.
+//! Rows come from `pcbcraft_engine::bom_export`; columns, flavour, and text here.
+//!
+//! # Rules
+//! - Flavours are data in `crates/io/data/bom_flavours.json`. Options use the dialog map. No vendor names.
 //!
 //! # Dependencies
 //! - crates/io/src/formats.rs (`BomFlavour`, `PART_FIELDS`, `bom_flavour`)
@@ -182,9 +179,6 @@ fn mount_of(project: &Project, reference: &str) -> String {
 }
 
 /// Build the rows for `options`.
-///
-/// Why: one place decides which parts, columns and headers a bill has, and which parts
-/// lack what the flavour needs.
 ///
 /// # Rules
 /// - Columns follow the flavour's order, then the project's own columns.

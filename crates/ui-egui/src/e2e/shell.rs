@@ -1,3 +1,13 @@
+//! End-to-end stories for the app shell: status strip, menus, tab bar, tool strip, language,
+//! accessibility names and help. Each `a_newcomer_*` test drives the real window like a
+//! first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
 

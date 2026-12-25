@@ -1,20 +1,12 @@
-//! The Edit page: the existing symbol and footprint editor, shown inside the Library tab.
+//! Shows the shared symbol and footprint editor in the Library tab.
 //!
-//! Context: issues #695 and #124. The editor of definitions lives in `authoring.rs`
-//! (`library_editor`) and keeps its draft in `App::library.editor`. This page loads the
-//! showing part's symbol or footprint into that draft and calls the same editor, so there is
-//! one editor and a fix to it fixes both places.
-//!
-//! Local rules: a built-in symbol is drawn by the app and has no file to edit, so editing it
-//! starts a new symbol with a plain note. Reading an installed symbol runs on a worker and
-//! the draft appears when it arrives.
+//! # Rules
+//! - Load the showing part into `App::library.editor`. Call `library_editor`.
+//! - Start a new symbol when the showing symbol is built in.
+//! - Read an installed symbol on a worker. Match pins to pads by number.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/authoring.rs (`Draft`, `library_editor`, `new_symbol`, `new_footprint`)
-//! - crates/ui-egui/src/library_dock.rs (`spawn_read`, `dock_card_footprint`)
-//!
-//! The pin map under the editor lists each symbol pin with the footprint pad it reaches (pins and
-//! pads meet by number) and lets the person pick another pad for a pin in the draft.
+//! - crates/ui-egui/src/authoring.rs (`Draft`, `library_editor`)
 //!
 //! # Do not
 //! - Copy editor code here.

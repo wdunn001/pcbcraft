@@ -1,18 +1,12 @@
-//! Artifact generation dispatch and content hashing.
-//!
-//! Turns an `Artifact` into bytes via the writers in this crate, and hashes
-//! the result for staleness checks. All pure except `write_generated`, the
-//! only disk access here.
-//!
+//! Turns an `Artifact` into bytes and hashes the result for staleness checks.
+//! `write_generated` is the only disk access in this file.
 //! # Rules
 //! - Kinds without a writer return a refusal naming the tracking issue.
 //! - Artifact paths never escape the output folder.
-//!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Artifact`, `Project` and the kind list.
-//!
+//! - crates/doc/src/lib.rs (`Artifact`, `Project`, kind list)
 //! # Do not
-//! - Add a per-kind branch in the engine; new kinds are added to `generate`.
+//! - Add a per-kind branch in the engine. New kinds go in `generate`.
 use pcbcraft_doc::{Artifact, Project};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

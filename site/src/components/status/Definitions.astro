@@ -1,0 +1,73 @@
+---
+// Definitions live here and in status-definitions.ts. The page does not retype the wording.
+import {
+  MATURITY_DESCRIPTIONS,
+  MATURITY_LABELS,
+  MILESTONE_GROUP_DESCRIPTIONS,
+  MILESTONE_GROUP_LABELS,
+  PLATFORM_TIERS,
+  PROOF_DESCRIPTIONS,
+  PROOF_LABELS,
+  STATE_DESCRIPTIONS,
+  STATE_LABELS,
+} from '../../data/status-definitions';
+---
+
+<details class="defs">
+  <summary title="Show the definitions used on this page">Definitions</summary>
+  <h3>Delivery state</h3>
+  <dl>
+    {Object.entries(STATE_LABELS).map(([id, label]) => (
+      <div>
+        <dt>{label}</dt>
+        <dd>{STATE_DESCRIPTIONS[id as keyof typeof STATE_DESCRIPTIONS]}</dd>
+      </div>
+    ))}
+  </dl>
+  <h3>Proof in this snapshot</h3>
+  <dl>
+    {Object.entries(PROOF_LABELS).map(([id, label]) => (
+      <div>
+        <dt>{label}</dt>
+        <dd>{PROOF_DESCRIPTIONS[id as keyof typeof PROOF_DESCRIPTIONS]}</dd>
+      </div>
+    ))}
+  </dl>
+  <h3>Maturity</h3>
+  <p>A feature is never shown as Beta or Stable unless the data proves it. This snapshot does not yet carry those levels.</p>
+  <dl>
+    {Object.entries(MATURITY_LABELS).map(([id, label]) => (
+      <div>
+        <dt>{label}</dt>
+        <dd>{MATURITY_DESCRIPTIONS[id as keyof typeof MATURITY_DESCRIPTIONS]}</dd>
+      </div>
+    ))}
+  </dl>
+  <h3>Now, Next, Later</h3>
+  <dl>
+    {Object.entries(MILESTONE_GROUP_LABELS).map(([id, label]) => (
+      <div>
+        <dt>{label}</dt>
+        <dd>{MILESTONE_GROUP_DESCRIPTIONS[id as keyof typeof MILESTONE_GROUP_DESCRIPTIONS]}</dd>
+      </div>
+    ))}
+  </dl>
+  <h3>Platform tiers</h3>
+  <dl>
+    {PLATFORM_TIERS.map((tier) => (
+      <div>
+        <dt>{tier.label}</dt>
+        <dd>{tier.summary} {tier.today}</dd>
+      </div>
+    ))}
+  </dl>
+</details>
+
+<style>
+  .defs { margin-top: 1rem; }
+  summary { cursor: pointer; font-weight: 600; }
+  dl { margin: 0 0 1rem; }
+  dl div { margin: 0.4rem 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0.15rem 0 0; color: var(--pc-muted); }
+</style>
