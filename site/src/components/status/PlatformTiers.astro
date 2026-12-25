@@ -1,0 +1,36 @@
+---
+// Platform tiers from the published wording. The snapshot does not carry per-platform rows.
+import { PLATFORM_TIERS } from '../../data/status-definitions';
+---
+
+<ul class="tiers">
+  {PLATFORM_TIERS.map((tier) => (
+    <li>
+      <h3>{tier.label}</h3>
+      <p>{tier.summary}</p>
+      <p class="today" title="Platforms in this tier today">{tier.today}</p>
+    </li>
+  ))}
+</ul>
+
+<style>
+  .tiers {
+    display: grid;
+    gap: 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (min-width: 48rem) {
+    .tiers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  li {
+    padding: 1rem 1.1rem;
+    background: var(--pc-surface);
+    border: 1px solid var(--pc-line);
+    border-radius: 8px;
+  }
+  h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
+  p { margin: 0 0 0.45rem; }
+  .today { color: var(--pc-muted); }
+</style>

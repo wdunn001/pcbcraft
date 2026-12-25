@@ -1,19 +1,13 @@
 //! Turn a SolidCraft design into a [`crate::model_load::LoadedModel`] for footprint 3D.
-//!
-//! Context: issue #733. Geometry comes from embedded meshes, STEP text on import
-//! features, or the container display cache when the design is parametric and warm-saved.
-//! Model space is millimetres, Z up, matching the board mesh.
-//!
 //! # Rules
-//! - Without a part name, meshes on the root component merge into one model.
-//! - With a part name, only that component's bodies are kept.
+//! - Geometry from embedded meshes, STEP text, or the warm-saved display cache. Issue #733.
+//! - No part name merges root meshes. A part name keeps that component only.
 //! - Body colours come from `appearances.bodies` keyed by mesh name.
-//! - PCBCraft footprint exports in `org.pcbcraft` metadata use the pad-plane frame;
-//!   callers keep identity placement on the footprint.
-//!
+//! - `org.pcbcraft` footprint exports use the pad-plane frame and identity placement.
 //! # Dependencies
-//! - crates/io/src/solidcraft_format.rs, crates/io/src/model_load.rs, crates/io/src/step_read.rs
-//!
+//! - crates/io/src/solidcraft_format.rs (design reader)
+//! - crates/io/src/model_load.rs (`LoadedModel`)
+//! - crates/io/src/step_read.rs (STEP text)
 //! # Do not
 //! - Do not link SolidCraft crates; only the documented subset is read.
 

@@ -1,9 +1,28 @@
+//! Commands that edit the project library: symbols, footprints, pads, pins and artwork.
+//!
+//! # Rules
+//! - `run` answers only ids listed by `commands()`; any other id returns `None` so the next module can try.
+//! - Placed copies keep their embedded definition until `symbol.refresh` or `footprint.refresh` runs.
+//!
+//! # Dependencies
+//! - crates/engine/src/lib.rs
+//! - crates/library/src/lib.rs
+//! - crates/geom/src/lib.rs
+
 use super::*;
 use pcbcraft_library::{
     FootprintDefinition, FootprintPad, Graphic, LandPatternDensity, LandPatternParams,
     SymbolDefinition, SymbolPin, UnitGraphic, generate_footprint,
 };
 
+/// Command specs for project-library edit, import, pad and pin tweaks, and IPC footprint generation.
+///
+/// # Rules
+/// - Each entry pairs an id with a JSON schema that validates its parameters.
+/// - Descriptions match the strings exposed to MCP and the UI.
+///
+/// # Dependencies
+/// - crates/engine/src/lib.rs
 pub(super) fn commands() -> Vec<CommandSpec> {
     [
         ("library.symbol.upsert","Create or replace a project-library symbol; existing placed definitions remain embedded",schema(json!({"definition":{"type":"object"},"notice":{"type":"string"}}),&["definition"])),
@@ -118,6 +137,14 @@ struct PlacePartParams {
     /// The schematic page the part goes on; Main when absent.
     sheet: Option<Id>,
 }
+/// Parameters of `library.symbol.upsert`: create or replace one project-library symbol.
+///
+/// # Rules
+/// - `definition` must pass `SymbolDefinition::validate`.
+/// - An optional `notice` is deduplicated into the library notice list.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SymbolParams {
@@ -163,18 +190,39 @@ struct PadRename {
     old: String,
     new: String,
 }
+/// Parameters of `library.footprint.renumber_pads`: map old pad numbers to new ones on a library footprint.
+///
+/// # Rules
+/// - `renames` holds 1 to 512 unique old numbers; targets must not collide with untouched pads.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenumberParams {
     name: String,
     renames: Vec<PadRename>,
 }
+/// Parameters of `library.footprint.generate_courtyard`: grow a courtyard rectangle around pads and artwork.
+///
+/// # Rules
+/// - `margin` must be finite and between the library minimum and 5 mm so validation passes.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CourtyardParams {
     name: String,
     margin: f64,
 }
+/// Parameters of `library.footprint.check`: read-only quality findings for a library footprint.
+///
+/// # Rules
+/// - Exactly one of `name` or inline `definition` must be given.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FootprintCheckParams {
@@ -259,6 +307,14 @@ fn pin_pad_part(
         .unwrap_or_else(|| pcbcraft_library::auto_fill(&symbol, &footprint));
     Ok((symbol, footprint, map))
 }
+/// Parameters of `library.footprint.generate`: IPC-style land pattern from family name and dimensions.
+///
+/// # Rules
+/// - `family` must be a supported generator id; `density` defaults to B when omitted.
+/// - `pitch` must be finite and between 0.1 and 25.4 mm.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GenerateFootprintCommandParams {
@@ -292,10 +348,18 @@ struct GenerateFootprintCommandParams {
     thermal: bool,
 }
 
+/// Default land-pattern density when `library.footprint.generate` omits `density` (`B`).
 fn default_density() -> String {
     "B".into()
 }
 
+/// Maps `library.footprint.generate` fields into `LandPatternParams` for IPC generation.
+///
+/// # Rules
+/// - Uses `body_z` as body length when `body_x` is not positive.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 fn land_pattern_params_from_command(a: &GenerateFootprintCommandParams) -> LandPatternParams {
     let mut params = LandPatternParams {
         name: a.name.clone(),
@@ -321,29 +385,66 @@ fn land_pattern_params_from_command(a: &GenerateFootprintCommandParams) -> LandP
     }
     params
 }
+/// Parameters of `library.footprint.upsert`: create or replace one project-library footprint.
+///
+/// # Rules
+/// - `definition` must pass `FootprintDefinition::validate`.
+/// - An optional `notice` is deduplicated into the library notice list.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FootprintParams {
     definition: FootprintDefinition,
     notice: Option<String>,
 }
+/// Parameters of `library.import_footprint_file` and `library.import_symbol_file`: one library file path on disk.
+///
+/// # Rules
+/// - The path must name a readable text file within IO size limits.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PathParams {
     path: String,
 }
+/// Parameters of `library.footprint.adopt` and `library.symbol.adopt`: copy a placed embedded definition into the library.
+///
+/// # Rules
+/// - `id` must be a component that carries the embedded symbol or footprint being adopted.
+/// - `name` is 1 to 128 bytes and becomes the library entry name.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AdoptParams {
     id: Id,
     name: String,
 }
+/// Parameters of `library.footprint.duplicate` and `library.symbol.duplicate`: deep-copy under a new name.
+///
+/// # Rules
+/// - Source and `new_name` are 1 to 128 bytes and must differ; `new_name` must not exist yet.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DuplicateParams {
     name: String,
     new_name: String,
 }
+/// Parameters of `library.footprint.pad_set`: add or replace one pad on a library footprint.
+///
+/// # Rules
+/// - Footprint `name` is 1 to 128 bytes; `pad.number` is 1 to 32 bytes and must validate.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PadSetParams {
@@ -473,6 +574,13 @@ struct SymbolGraphicClearParams {
     #[serde(default)]
     unit: Option<u32>,
 }
+/// Parameters of `library.symbol.pin_set`: add or replace one pin on a library symbol.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `pin.number` is 1 to 32 bytes and must validate.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinSetParams {
@@ -596,12 +704,26 @@ struct PinTurnParams {
     #[serde(default)]
     axis: Option<String>,
 }
+/// Parameters of `library.footprint.pad_remove`: delete one pad by number from a library footprint.
+///
+/// # Rules
+/// - Footprint must keep at least one pad after removal.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PadRemoveParams {
     name: String,
     pad: String,
 }
+/// Parameters of `library.footprint.pad_move`: slide one pad and its drill by a delta.
+///
+/// # Rules
+/// - `delta` must be finite and within 1000 mm; the shifted pad must stay valid.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PadMoveParams {
@@ -609,6 +731,13 @@ struct PadMoveParams {
     pad: String,
     delta: Point,
 }
+/// Parameters of `library.footprint.pad_rotate` and `library.footprint.pad_mirror`: turn or flip one pad.
+///
+/// # Rules
+/// - Rotate requires finite `degrees` and no `axis`; mirror requires `axis` `y` and no `degrees`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PadTurnParams {
@@ -619,11 +748,25 @@ struct PadTurnParams {
     #[serde(default)]
     axis: Option<String>,
 }
+/// Parameters of `library.import_footprint_dir` and `library.import_symbol_dir`: a folder of library files.
+///
+/// # Rules
+/// - The folder must hold at most 256 matching library text files.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DirParams {
     path: String,
 }
+/// Parameters of `library.footprint.set_model` and `library.footprint.link_companion_cad`: model path and transform.
+///
+/// # Rules
+/// - Fields are validated through `build_model` before the footprint is updated.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelParams {
@@ -693,6 +836,14 @@ struct EmbedModelParams {
     #[serde(default)]
     path: Option<String>,
 }
+/// Parameters of `library.footprint.set_rules`: local clearance and mask or paste margin overrides.
+///
+/// # Rules
+/// - At least one of `clearance`, `mask_margin`, or `paste_margin` must be set.
+/// - Each value must be finite and at most 100 mm.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RulesParams {
