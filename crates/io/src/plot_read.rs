@@ -31,7 +31,7 @@ const MAX_HITS: usize = 50_000;
 /// from filenames. Callers show it to the person loading the files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotHint {
-    /// Human-readable note, usually from a `G04` comment or a parser fallback.
+    /// The note, written by the parser.
     pub message: String,
 }
 
