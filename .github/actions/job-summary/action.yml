@@ -1,0 +1,31 @@
+# Writes one line about the finished job to the step summary: how long it took
+# and whether the Rust cache was an exact hit. The job's first step sets
+# PCB_JOB_STARTED. See docs/ci.md, "Duration and cache tracking".
+name: Job summary
+description: Record the job's duration and Rust cache result in the step summary
+
+inputs:
+  cache-hit:
+    description: The cache-hit output of the rust-cache step, empty when the job has none
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Record duration and cache result
+      shell: bash
+      env:
+        CACHE_HIT: ${{ inputs.cache-hit }}
+      run: |
+        duration="unknown"
+        if [ -n "${PCB_JOB_STARTED:-}" ]; then
+          seconds=$(( $(date +%s) - PCB_JOB_STARTED ))
+          duration="$(( seconds / 60 ))m $(( seconds % 60 ))s (${seconds}s)"
+        fi
+        case "$CACHE_HIT" in
+          true) cache="exact hit" ;;
+          false) cache="no exact hit (miss or partial restore)" ;;
+          *) cache="not used" ;;
+        esac
+        printf 'Job `%s`: duration %s, Rust cache %s.\n' "$GITHUB_JOB" "$duration" "$cache" >> "$GITHUB_STEP_SUMMARY"
