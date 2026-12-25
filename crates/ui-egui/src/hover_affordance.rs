@@ -1,5 +1,6 @@
 //! Animated hover outline for targets the active tool can act on.
-//! [`affordance_for`] builds [`Affordance`], [`paint`] and [`cursor_for`] from the resolved action.
+//! [`affordance_for`] returns a `Style` for the action. [`paint`] draws an [`Affordance`].
+//! [`cursor_for`] picks the cursor.
 //!
 //! # Rules
 //! - Glow over 120 ms, marching dash over 1.2 s; wire pins pulse; sibling net segments glow faintly.

@@ -1,6 +1,7 @@
 //! Import, Save as and Export in one dialog; format lists come from the registry.
 //! Recent, Common, More and other entry points preset format and options here. Registry owns
 //! labels, tips, extensions and options. BOM uses one format with a flavour in `bom_export.rs`.
+//! Option values are a string map keyed by the registry label; a Recent entry stores the same.
 //!
 //! # Dependencies
 //! - crates/io/src/formats.rs (`FORMATS`, `grouped`, `listed`, `for_path`)
