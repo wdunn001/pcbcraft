@@ -1,0 +1,43 @@
+# The setup every Rust job repeats: window-system packages, a job-private cargo
+# home and the pinned toolchain. The job checks out the repository first.
+name: Rust job setup
+description: Install window-system packages, give the job its own cargo home and install the Rust toolchain
+
+inputs:
+  packages:
+    description: Extra apt packages, separated by spaces
+    required: false
+    default: ""
+  toolchain:
+    description: Rust toolchain version
+    required: false
+    default: "1.99.1"
+  components:
+    description: Toolchain components, separated by commas
+    required: false
+    default: ""
+  targets:
+    description: Extra compilation targets, separated by commas
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install window-system packages
+      shell: bash
+      env:
+        EXTRA_PACKAGES: ${{ inputs.packages }}
+      # shellcheck disable=SC2086 # the package list is a word list
+      run: .github/scripts/install-linux-deps.sh $EXTRA_PACKAGES
+    # The runner containers share one /cargo volume. A sibling job's cache restore
+    # rewrites the registry under a running compile, which shows up as missing
+    # sources or a vanished rustc. Give each job its own cargo home.
+    - name: Use a job-private cargo home
+      shell: bash
+      run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}

@@ -1,0 +1,149 @@
+---
+// One milestone: roadmap-lines bar, then issue-state counts, then Now / Next / Later.
+import StateBadge from './StateBadge.astro';
+import {
+  BLOCKED_FLAG,
+  MILESTONE_GROUP_LABELS,
+  OWNER_UNTESTED_MARK,
+} from '../../data/status-definitions';
+import {
+  groupedIssues,
+  issuesForMilestone,
+  ownerUntestedMark,
+  roadmapForMilestone,
+  type StatusData,
+} from '../../lib/status';
+
+interface Props {
+  name: string;
+  data: StatusData;
+}
+const { name, data } = Astro.props;
+const lines = roadmapForMilestone(data.roadmap, name);
+const issues = issuesForMilestone(data.issues, name);
+const checked = lines.filter((line) => line.checked).length;
+const groups = groupedIssues(issues);
+const built = issues.filter((issue) => issue.state === 'built' || issue.state === 'released' || issue.state === 'awaiting-test');
+const stateCounts = issues.reduce<Record<string, number>>((acc, issue) => {
+  acc[issue.state] = (acc[issue.state] ?? 0) + 1;
+  return acc;
+}, {});
+---
+
+<article class="card">
+  <h3>{name}</h3>
+  <p class="meter-label" title="Roadmap lines checked in this milestone">
+    Roadmap lines: {checked} of {lines.length} checked
+  </p>
+  <div class="meter" role="img" aria-label={`${checked} of ${lines.length} roadmap lines checked`}>
+    <span class="fill" style={`width: ${lines.length ? (checked / lines.length) * 100 : 0}%`}></span>
+  </div>
+  <p class="meter-label" title="Issue counts by delivery state">
+    Issues:
+    {issues.length === 0
+      ? ' none tagged with this milestone'
+      : Object.entries(stateCounts)
+          .map(([state, n]) => `${n} ${state}`)
+          .join(', ')}
+  </p>
+  <div class="meter states" role="img" aria-label={`${issues.length} issues in this milestone`}>
+    {issues.length > 0 &&
+      Object.entries(stateCounts).map(([state, n]) => (
+        <span class={`seg s-${state}`} style={`width: ${(n / issues.length) * 100}%`} title={`${n} ${state}`}></span>
+      ))}
+  </div>
+
+  {
+    (['now', 'next', 'later'] as const).map((group) => (
+      <section class="group">
+        <h4>{MILESTONE_GROUP_LABELS[group]}</h4>
+        {groups[group].length === 0 ? (
+          <p class="empty">None</p>
+        ) : (
+          <ul>
+            {groups[group].map((issue) => (
+              <li>
+                <StateBadge state={issue.state} />
+                {issue.blocked && <span class="flag" title="This issue is blocked">{BLOCKED_FLAG}</span>}
+                <a href={issue.url} title={`Open issue ${issue.number}`}>{issue.title}</a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    ))
+  }
+
+  {
+    built.length > 0 && (
+      <section class="group">
+        <h4>Built or waiting</h4>
+        <ul>
+          {built.map((issue) => (
+            <li>
+              <StateBadge state={issue.state} />
+              {ownerUntestedMark(issue) && (
+                <span class="flag" title="Merged, and the owner has not run it">{OWNER_UNTESTED_MARK}</span>
+              )}
+              {issue.blocked && <span class="flag" title="This issue is blocked">{BLOCKED_FLAG}</span>}
+              <a href={issue.url} title={`Open issue ${issue.number}`}>{issue.title}</a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+
+  {
+    lines.length > 0 && (
+      <details>
+        <summary title="Show the roadmap lines for this milestone">Roadmap lines</summary>
+        <ul class="lines">
+          {lines.map((line) => (
+            <li>
+              <span class="check">{line.checked ? 'Checked' : 'Open'}</span>
+              {line.scope === 'subset' && <span class="flag" title="This line is a subset, not the full scope">Subset</span>}
+              <span>{line.text}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    )
+  }
+</article>
+
+<style>
+  .card {
+    padding: 1.1rem 1.15rem 1.25rem;
+    background: var(--pc-surface);
+    border: 1px solid var(--pc-line);
+    border-radius: 8px;
+  }
+  h3 { margin: 0 0 0.75rem; }
+  h4 { margin: 0.9rem 0 0.35rem; font-size: 1rem; }
+  .meter-label { margin: 0.35rem 0; color: var(--pc-muted); font-size: 0.92rem; }
+  .meter {
+    height: 0.55rem;
+    background: var(--pc-raised);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .meter .fill { display: block; height: 100%; background: var(--pc-mask); }
+  .meter.states { display: flex; }
+  .seg { display: block; height: 100%; }
+  .s-planned { background: var(--pc-muted); }
+  .s-ready { background: var(--pc-cyan); }
+  .s-in-progress { background: var(--pc-gold); }
+  .s-awaiting-test { background: var(--pc-copper); }
+  .s-built, .s-released { background: var(--pc-mask); }
+  .group ul, .lines { margin: 0; padding: 0; list-style: none; }
+  .group li, .lines li { display: flex; flex-wrap: wrap; gap: 0.4rem 0.55rem; align-items: baseline; margin: 0.35rem 0; }
+  .empty { margin: 0; color: var(--pc-muted); }
+  .flag {
+    font: 600 0.72rem/1.4 var(--pc-font-mono);
+    color: var(--pc-gold);
+  }
+  .check { font: 600 0.72rem/1.4 var(--pc-font-mono); color: var(--pc-muted); }
+  details { margin-top: 0.8rem; }
+  summary { cursor: pointer; }
+</style>
