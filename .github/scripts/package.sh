@@ -17,7 +17,7 @@ out=$(cd "$out" && pwd)
 name="pcbcraft-$version-$platform"
 stage="$(mktemp -d)/$name"
 mkdir -p "$stage"
-docs=(LICENSE NOTICE ATTRIBUTION.md README.md)
+docs=(LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md README.md)
 cp "${docs[@]}" "$stage/"
 mkdir -p "$stage/examples"
 cp examples/* "$stage/examples/"

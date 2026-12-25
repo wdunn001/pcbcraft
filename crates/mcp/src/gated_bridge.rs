@@ -9,8 +9,11 @@ use std::time::Duration;
 /// One tool call the desktop assistant gate must answer.
 #[derive(Debug)]
 pub struct ToolRequest {
+    /// Name of the tool the client asked for.
     pub name: String,
+    /// Arguments as the client sent them.
     pub args: Value,
+    /// Where the gate sends the tool result.
     pub reply: Sender<Value>,
 }
 

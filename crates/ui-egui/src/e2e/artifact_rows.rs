@@ -4,9 +4,14 @@ use super::super::*;
 use super::layers::pcb_app;
 use super::support::*;
 use crate::selection::{Level, Selection};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn add_plots(app: &mut App) -> Result<(Id, Id), String> {
-    let folder = std::env::temp_dir().join(format!("pcbcraftrows-{}", std::process::id()));
+    // `cargo test` runs these tests as threads of one process, so each call needs
+    // its own folder or one test removes the folder another is writing into.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("pcbcraftrows-{}-{call}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     app.make_dir = folder.to_string_lossy().into_owned();
     app.run(
