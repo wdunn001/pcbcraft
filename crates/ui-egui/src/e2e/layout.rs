@@ -1,3 +1,13 @@
+//! End-to-end stories for board placement: copy and freeze parts, edge docking, corner smoothing,
+//! length matching and auto-arrange. Each `a_newcomer_*` test drives the real window like a
+//! first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
 

@@ -2318,6 +2318,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "rules.crosstalk_limits",
+            "Set the limits of the parallel crosstalk and electrically long checks: the gap between parallel tracks in trace widths (default 3) and the share of the rise-time edge length above which a run is long (default one sixth); give one or both",
+            schema(
+                json!({"gap_widths":{"type":"number","minimum":1,"maximum":10,"description":"edge to edge gap in trace widths"},"edge_fraction":{"type":"number","minimum":0.05,"maximum":1,"description":"share of the rise-time edge length"}}),
+                &[],
+            ),
+        ),
+        (
             "erc.matrix_set",
             "Set one cell of the pin-type connection matrix used by ERC",
             schema(
@@ -4442,11 +4450,12 @@ pub(crate) fn allocate(next: &mut Id) -> Result<Id, Error> {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Parameters of `component.add`: place a new component on the board.
+/// Parameters of `component.add`: place a new schematic component from a palette kind.
 ///
 /// # Rules
-/// - `kind` must be `component`, `footprint`, or `schematic`.
-/// - Position must be within board bounds.
+/// - `kind` must be a known template kind or another valid component kind except `library`.
+/// - Optional reference is auto-numbered; optional rotation must be finite and is normalized mod 360.
+/// - Optional sheet id must exist when it is not the main page.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -4463,13 +4472,14 @@ struct Add {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-/// Parameters of `library.place`: place a component from a library file.
+/// Parameters of `component.place_library`: place one symbol loaded from a library file.
 ///
 /// # Rules
-/// - `path` must be a valid library file path.
-/// - `symbol` must exist in the library.
+/// - Path resolves through the project library table; the symbol name must exist in that file.
+/// - Optional sheet id must exist when it is not the main page.
 ///
 /// # Dependencies
+/// - crates/engine/src/library.rs
 /// - crates/doc/src/lib.rs
 struct PlaceLibrary {
     path: String,
@@ -4699,12 +4709,13 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
 fn footprint_locked(project: &pcbcraft_doc::Project, id: Id) -> bool {
     project.is_locked(id)
 }
-/// Parameters of `footprint.assign`: assign a footprint library file to a part.
+/// Parameters of `footprint.assign`: attach a library footprint file to one component.
 ///
 /// # Rules
-/// - The part id must exist; the path must resolve to a valid footprint file.
+/// - The component id must exist; the path resolves and must load a valid footprint.
 ///
 /// # Dependencies
+/// - crates/engine/src/library.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -4713,12 +4724,14 @@ struct AssignFootprint {
     id: Id,
     path: String,
 }
-/// Parameters of `footprint.assign_pattern`: assign a footprint pattern to multiple parts.
+/// Parameters of `footprint.assign_pattern`: assign one footprint to every matching reference.
 ///
 /// # Rules
-/// - The pattern string must match at least one part; the path must resolve to a valid footprint file.
+/// - Pattern is 1 to 64 bytes with `*` or `?`; path is 1 to 1024 bytes and must load a valid footprint.
+/// - Components whose pad numbers differ from the footprint are skipped; at least one assign is required.
 ///
 /// # Dependencies
+/// - crates/engine/src/library.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -4727,12 +4740,14 @@ struct AssignPatternParams {
     pattern: String,
     path: String,
 }
-/// Parameters of `symbol.refresh`: reload a component symbol from its library source.
+/// Parameters of `symbol.refresh`: reload a library symbol onto every matching placed component.
 ///
 /// # Rules
-/// - The component id must exist and reference a library symbol.
+/// - Path is 1 to 1024 bytes; symbol name is 1 to 64 bytes.
+/// - Skips components whose pin numbers or units would change; at least one assign is required.
 ///
 /// # Dependencies
+/// - crates/engine/src/library.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -4741,12 +4756,14 @@ struct RefreshSymbolParams {
     path: String,
     symbol: String,
 }
-/// Parameters of `footprint.refresh`: reload a footprint from its library source.
+/// Parameters of `footprint.refresh`: reload a footprint onto every matching placed component.
 ///
 /// # Rules
-/// - The footprint id must exist and reference a library footprint.
+/// - Send exactly one of `library` (table nickname) or `name` (project library footprint).
+/// - Skips components whose pad numbers would change; at least one assign is required.
 ///
 /// # Dependencies
+/// - crates/engine/src/library.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -4755,12 +4772,13 @@ struct RefreshFootprintParams {
     library: Option<String>,
     name: Option<String>,
 }
-/// Parameters of `table.assign`: assign a spreadsheet to a part for parameter synchronization.
+/// Parameters of `footprint.assign_table`: assign footprints from reference-to-path rows.
 ///
 /// # Rules
-/// - The part id must exist; the path must resolve to a valid spreadsheet file.
+/// - The table needs 1 to 64 rows; each reference is 1 to 64 bytes without wildcards.
 ///
 /// # Dependencies
+/// - crates/io/src/lib.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -4775,12 +4793,13 @@ struct AssignTableRow {
     reference: String,
     path: String,
 }
-/// Parameters of `file.assign`: attach a file reference to a part or footprint.
+/// Parameters of `footprint.assign_file`: load reference-to-footprint rows from a file and assign them.
 ///
 /// # Rules
-/// - The id must exist; the path must resolve to a valid file.
+/// - Path is 1 to 1024 bytes; file text is parsed as an assignment table.
 ///
 /// # Dependencies
+/// - crates/io/src/lib.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -5158,11 +5177,11 @@ fn assign_to(
     }
     Some(())
 }
-/// Parameters of `object.move`: move an object to an absolute position.
+/// Parameters of `component.move`: set absolute position for a component or one unit.
 ///
 /// # Rules
-/// - The id must exist; the position must be in range; locked objects are refused.
-/// - Unit index is 0-based and must be valid for multi-unit components.
+/// - The component id must exist; unit defaults to 1 for the body position.
+/// - A non-default unit index must match a unit row on the component.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5174,11 +5193,11 @@ struct Move {
     position: Point,
     unit: Option<u32>,
 }
-/// Parameters of `object.rotate`: rotate an object by a given number of degrees.
+/// Parameters of `component.rotate`: set rotation in degrees for a component or one unit.
 ///
 /// # Rules
-/// - The id must exist; degrees is a finite number; locked objects are refused.
-/// - Unit index is 0-based and must be valid for multi-unit components.
+/// - Degrees must be finite; the stored value is normalized with `rem_euclid(360)`.
+/// - Unit defaults to 1 for the body rotation.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5190,10 +5209,10 @@ struct Rotate {
     degrees: f64,
     unit: Option<u32>,
 }
-/// Parameters of `object.set_value`: set the value field of a component, track, via, or text.
+/// Parameters of `component.value`: replace the value string on one component.
 ///
 /// # Rules
-/// - The id must exist; the value is a plain string with no length limit.
+/// - The component id must exist.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5218,10 +5237,11 @@ struct SetKindParams {
     id: Id,
     kind: String,
 }
-/// Parameters of `object.set_name`: set the name field of a component, net, or layer.
+/// Parameters of `project.rename` and `net.create`: a plain name string.
 ///
 /// # Rules
-/// - The id must exist; the name is a plain string with no length limit.
+/// - `project.rename` stores the string as the project title.
+/// - `net.create` allocates a new net id and assigns `name`.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5231,10 +5251,11 @@ struct SetKindParams {
 struct Name {
     name: String,
 }
-/// Parameters of `object.set_meta`: set a metadata field on a project object.
+/// Parameters of `project.set_meta`: set one project-level metadata entry.
 ///
 /// # Rules
-/// - The id must exist; the key is 1 to 64 bytes; the value is a JSON value.
+/// - Key is 1 to 32 lowercase ASCII letters, digits or underscores; value fits 4 KiB.
+/// - Duplicate key and value is refused; at most 16 metadata entries on the project.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5245,10 +5266,12 @@ struct MetaParams {
     key: String,
     value: String,
 }
-/// Parameters of `parameter.set`: set a design parameter on a component, track, or via.
+/// Parameters of `parameter.set`: set a named design parameter and refresh every bound object.
 ///
 /// # Rules
-/// - The id must exist; the key is 1 to 64 bytes; the value is a JSON value.
+/// - Name must pass `valid_parameter_name`; value is finite within plus or minus 10000 mm.
+/// - Note fits 256 bytes; at most 128 parameters on the project.
+/// - Re-writes every object bound to the name in the same command.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5261,10 +5284,11 @@ struct ParameterSetParams {
     #[serde(default)]
     note: Option<String>,
 }
-/// Parameters of `parameter.remove`: remove a design parameter from a component, track, or via.
+/// Parameters of `parameter.remove`: drop a named parameter from the project table.
 ///
 /// # Rules
-/// - The id must exist; the key is 1 to 64 bytes.
+/// - The name must exist; when objects still bind to it, `unbind` must be true or the command is refused.
+/// - Clears bindings for that name before removing the parameter row.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5276,10 +5300,10 @@ struct ParameterRemoveParams {
     #[serde(default)]
     unbind: bool,
 }
-/// Parameters of `project.set_unit`: set the project measurement unit system.
+/// Parameters of `project.set_unit`: change the project unit label string.
 ///
 /// # Rules
-/// - Unit must be `mm` or `inches`.
+/// - Assigning the unit already in use is refused.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5302,12 +5326,14 @@ struct ProjectSetUnitParams {
 struct ProjectSetAutoSyncParams {
     auto_sync: bool,
 }
-/// Parameters of `project.archive_path`: set the path for project archive backups.
+/// Parameters of `project.export_archive` and `project.import_archive`: a filesystem path for a zip archive.
 ///
 /// # Rules
-/// - The path must be writable and resolvable.
+/// - Export writes a project zip with an atomic write; import replaces the whole project from zip bytes.
+/// - I/O errors surface as `Error::Invalid`.
 ///
 /// # Dependencies
+/// - crates/io/src/lib.rs
 /// - crates/doc/src/lib.rs
 ///
 #[derive(Deserialize)]
@@ -5365,10 +5391,10 @@ fn laser_job_mirror_default() -> String {
 fn laser_job_isolation_default() -> f64 {
     0.05
 }
-/// Parameters of `object.meta_key`: get or list metadata keys on a project object.
+/// Parameters of `project.clear_meta`: remove one project metadata entry by key.
 ///
 /// # Rules
-/// - The id must exist; the key is optional for listing all keys.
+/// - The key must exist in `Project::meta` or the command is refused.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5378,10 +5404,12 @@ fn laser_job_isolation_default() -> f64 {
 struct MetaKeyParams {
     key: String,
 }
-/// Parameters of `component.replace`: replace a component with a different part number.
+/// Parameters of `project.replace`: find and replace text across the project.
 ///
 /// # Rules
-/// - The id must exist; the new part number must resolve to a valid component definition.
+/// - `scope` is one of `all`, `components`, `nets`, `text`; any other value is refused.
+/// - A replacement equal to the search text is refused.
+/// - `dry_run` reports the hits without changing the project.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5400,10 +5428,11 @@ struct ReplaceParams {
 fn replace_all_scope() -> String {
     "all".into()
 }
-/// Parameters of `wire.connect`: create a wire connection between two endpoints.
+/// Parameters of `net.connect` and `net.disconnect`: a net id and a list of pin references.
 ///
 /// # Rules
-/// - Both endpoints must be valid pad or point references; the net must exist or be creatable.
+/// - `net.connect` assigns up to 128 pins on an existing net; pins already on another net are refused.
+/// - `net.disconnect` requires 1 to 128 pins that are currently on the net.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5414,10 +5443,10 @@ struct Connect {
     net: Id,
     pins: Vec<PinRef>,
 }
-/// Parameters of `copper.net`: assign a copper pour or plane to a net.
+/// Parameters of `copper.set_net`: move one track, via or zone to a different net.
 ///
 /// # Rules
-/// - The id must exist; the net name must be valid.
+/// - The copper id must exist; the net must exist; already on that net is refused.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -5679,11 +5708,26 @@ struct BusLabelSetParams {
 struct NoConnectParams {
     pin: PinRef,
 }
+/// Parameters of `net.unroute`: remove every track and via that carries one net.
+///
+/// # Rules
+/// - The net id must exist; the net must have at least one track or via or the command is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetUnrouteParams {
     net: Id,
 }
+/// Parameters of `track.cleanup`: remove zero-length segments and merge collinear tracks.
+///
+/// # Rules
+/// - Optional net and layer filters must name an existing net when set.
+/// - Stops with an error when too many segments would change at once.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TrackCleanupParams {
@@ -5692,29 +5736,68 @@ struct TrackCleanupParams {
     #[serde(default)]
     layer: Option<Layer>,
 }
+/// Parameters of `net.tie`: merge one net into another and delete the source net.
+///
+/// # Rules
+/// - Source and target must differ and both exist; every pin, wire, label and copper on the source moves to the target.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetTieParams {
     source: Id,
     target: Id,
 }
+/// Parameters of `net.swap`: exchange the names of two nets.
+///
+/// # Rules
+/// - The two net ids must differ and both must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetSwapParams {
     id_a: Id,
     id_b: Id,
 }
+/// Parameters of `pins.set_all_no_connect` and `pins.clear_all_no_connect`: one component id.
+///
+/// # Rules
+/// - `pins.set_all_no_connect` flags every unconnected pin on the component; skips pins already wired or flagged.
+/// - `pins.clear_all_no_connect` removes every no-connect flag on that component.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ComponentRef {
     component: Id,
 }
+/// Parameters of `output_job.add`: record a named output job with a list of export kinds.
+///
+/// # Rules
+/// - Name is 1 to 64 bytes after trim and unique.
+/// - Kinds must be known export kinds and at most the project kind limit; duplicates are dropped.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OutputJobAddParams {
     name: String,
     kinds: Vec<String>,
 }
+/// Parameters of `output_job.run`: write the files of one recorded output job to a directory.
+///
+/// # Rules
+/// - The command cannot run as a read-only call; the job name must exist; the directory path is 1 to 4096 bytes.
+/// - Linked artifacts for that job are exported when present; otherwise each job kind is rendered, including optional UV print settings.
+///
+/// # Dependencies
+/// - crates/engine/src/artifacts.rs
+/// - crates/io/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OutputJobRunParams {
@@ -5801,6 +5884,13 @@ fn default_yy1_side() -> String {
 fn default_yy1_layout() -> String {
     "native".into()
 }
+/// Parameters of `output_job.remove`: delete one recorded output job by name.
+///
+/// # Rules
+/// - The name must match an existing output job.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OutputJobRef {
@@ -5857,6 +5947,15 @@ struct ArtifactStaleParams {
     #[serde(default)]
     ids: Vec<Id>,
 }
+/// Parameters of `output_job.package`: write a zip package from a recorded job or a list of kinds.
+///
+/// # Rules
+/// - Path is 1 to 4096 bytes and names a file, not a folder.
+/// - A recorded job and an explicit kind list cannot both be given; an empty kind list uses the fabrication bundle.
+/// - An optional variant name must exist on the project.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OutputJobPackageParams {
@@ -6193,6 +6292,15 @@ struct NotchParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.place`: add a filled copper zone on one net and layer.
+///
+/// # Rules
+/// - The net must exist. The outline is a closed ring of 3 to 256 vertices with area.
+/// - Layer defaults to front copper; a `layer` string in params overrides the parsed value.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct ZoneParams {
     net: Id,
     #[serde(default = "front")]
@@ -6211,7 +6319,12 @@ fn resolve_library_path(p: &Project, path: &str) -> String {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-///
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibraryLinkParams {
+    name: String,
+    path: String,
+}
 /// Parameters of `library.unlink`: remove one nickname from the project library table.
 ///
 /// # Rules
@@ -6219,7 +6332,11 @@ fn resolve_library_path(p: &Project, path: &str) -> String {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-///
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibraryUnlinkParams {
+    name: String,
+}
 /// Parameters of `padstack.define`: create or replace a reusable pad copper and drill template.
 ///
 /// # Rules
@@ -6229,17 +6346,6 @@ fn resolve_library_path(p: &Project, path: &str) -> String {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LibraryLinkParams {
-    name: String,
-    path: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LibraryUnlinkParams {
-    name: String,
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PadstackDefineParams {
@@ -6259,7 +6365,11 @@ struct PadstackDefineParams {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-///
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PadstackRemoveParams {
+    name: String,
+}
 /// Parameters of `padstack.rename` and `padstack.duplicate`: rename or copy a padstack under a new name.
 ///
 /// # Rules
@@ -6268,7 +6378,12 @@ struct PadstackDefineParams {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-///
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PadstackRenameParams {
+    name: String,
+    new_name: String,
+}
 /// Parameters of `footprint.set_pad_stack`: reshape one placed pad to match a defined padstack.
 ///
 /// # Rules
@@ -6280,17 +6395,6 @@ struct PadstackDefineParams {
 /// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PadstackRemoveParams {
-    name: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PadstackRenameParams {
-    name: String,
-    new_name: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SetPadStackParams {
     id: Id,
     pad: String,
@@ -6298,6 +6402,14 @@ struct SetPadStackParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.cutout`: add a closed hole that removes copper from a zone.
+///
+/// # Rules
+/// - The zone id must exist. The outline follows the same closed-ring rules as `zone.place`.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct ZoneCutoutParams {
     zone: Id,
     outline: Vec<Point>,
@@ -6313,6 +6425,15 @@ struct StitchBounds {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `via.stitch`: fill a board rectangle with a grid of vias on one net.
+///
+/// # Rules
+/// - The net must exist. Diameter is finite, above 0 and at most 100 mm; drill is finite, at least 0 and smaller than the pad.
+/// - Spacing is 0.5 to 50 mm. Bounds must lie inside the board. The grid is at most 4096 vias.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct StitchParams {
     net: Id,
     bounds: StitchBounds,
@@ -6322,6 +6443,14 @@ struct StitchParams {
     #[serde(default = "default_stitch_spacing")]
     spacing: f64,
 }
+/// Parameters of `netclass.add`: create a net class with clearance, width and optional members.
+///
+/// # Rules
+/// - Name is 1 to 128 bytes and unique; clearance and width are finite, above 0 and at most 100 mm.
+/// - At most 256 nets; each net must exist and must not already belong to another class.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetClassParams {
@@ -6406,22 +6535,10 @@ struct StubRulesParams {
     class: Id,
     max_stub: Value,
 }
-/// Parameters of `netclass.clearance`: replace the clearance value on one net class.
+/// Parameters of `netclass.fast_signal`: mark whether class member nets count as fast signals.
 ///
 /// # Rules
-/// - Clearance must be finite, above 0, and at most 100 mm.
 /// - The class id must exist.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs
-///
-/// Parameters of `netclass.set`: rename a class or tune width, via and differential-pair defaults.
-///
-/// # Rules
-/// - At least one field must change; duplicate values for the class are refused.
-/// - Names are 1 to 128 bytes and must stay unique among classes.
-/// - Width, via outer, via drill, and pair width stay within documented mm limits; pair gap is at most 10 mm.
-/// - Via drill must stay smaller than the outer via diameter after merging with existing values.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -6456,12 +6573,30 @@ struct RadiusRulesParams {
     class: Id,
     min_radius: Value,
 }
+/// Parameters of `netclass.clearance`: replace the clearance value on one net class.
+///
+/// # Rules
+/// - Clearance must be finite, above 0, and at most 100 mm.
+/// - The class id must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClassClearanceParams {
     class: Id,
     clearance: f64,
 }
+/// Parameters of `netclass.set`: rename a class or tune width, via and differential-pair defaults.
+///
+/// # Rules
+/// - At least one field must change; duplicate values for the class are refused.
+/// - Names are 1 to 128 bytes and must stay unique among classes.
+/// - Width, via outer, via drill, and pair width stay within documented mm limits; pair gap is at most 10 mm.
+/// - Via drill must stay smaller than the outer via diameter after merging with existing values.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
@@ -6513,6 +6648,13 @@ struct ClassSetParams {
 struct ClassRemoveParams {
     class: Id,
 }
+/// Parameters of `net.set_length`: set routed-length target and tolerance on one net.
+///
+/// # Rules
+/// - Target and tolerance are finite millimetre values up to 100000 when set; tolerance needs a target.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetLengthParams {
@@ -6521,6 +6663,15 @@ struct NetLengthParams {
     target: Option<f64>,
     #[serde(default)]
     tolerance: Option<f64>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NetImpedanceParams {
+    id: Id,
+    #[serde(default)]
+    target: Option<f64>,
+    #[serde(default)]
+    tolerance_pct: Option<f64>,
 }
 /// Parameters of `netclass.assign_pattern`: bulk-assign nets whose names match a wildcard pattern.
 ///
@@ -6531,7 +6682,12 @@ struct NetLengthParams {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-///
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NetClassPatternParams {
+    class: Id,
+    pattern: String,
+}
 /// Parameters of `netclass.assign`: put one net into a class or clear its class.
 ///
 /// # Rules
@@ -6543,26 +6699,19 @@ struct NetLengthParams {
 /// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NetImpedanceParams {
-    id: Id,
-    #[serde(default)]
-    target: Option<f64>,
-    #[serde(default)]
-    tolerance_pct: Option<f64>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NetClassPatternParams {
-    class: Id,
-    pattern: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct NetClassAssignParams {
     net: Id,
     #[serde(default)]
     class: Option<Id>,
 }
+/// Parameters of `bom.export`: build the bill of materials as rows and CSV text.
+///
+/// # Rules
+/// - At most 16 field names, each 1 to 64 bytes; empty fields use the project's BOM columns.
+/// - At most 4096 component ids; `group` defaults to true.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BomParams {
@@ -6582,6 +6731,14 @@ fn bom_group_default() -> bool {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.severity`: set or clear the severity override for one check code.
+///
+/// # Rules
+/// - `code` is 1 to 32 bytes. `severity` is `error`, `warning` or `off` when present.
+/// - Omitting `severity` removes the override. At most 64 codes may hold an override.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct RuleSeverityParams {
     code: String,
     #[serde(default)]
@@ -6599,6 +6756,14 @@ struct RuleStitchMmParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RuleCrosstalkParams {
+    #[serde(default)]
+    gap_widths: Option<f64>,
+    #[serde(default)]
+    edge_fraction: Option<f64>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ErcMatrixSetParams {
     type_a: String,
     type_b: String,
@@ -6606,12 +6771,28 @@ struct ErcMatrixSetParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.exclude`: hide listed objects from one check code.
+///
+/// # Rules
+/// - `code` is 1 to 32 bytes. `ids` holds at most 256 entries, each an existing design object.
+/// - At most 64 codes may carry exclusions. Adding only ids already excluded is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct RuleExcludeParams {
     code: String,
     ids: Vec<Id>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.include`: restore objects that `rules.exclude` hid for one check code.
+///
+/// # Rules
+/// - `code` is 1 to 32 bytes. When `ids` is present it holds 1 to 256 entries.
+/// - Omitting `ids` clears every exclusion for that code. A code with no exclusions is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct RuleIncludeParams {
     code: String,
     #[serde(default)]
@@ -6619,6 +6800,14 @@ struct RuleIncludeParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.exclude_region`: skip one check code inside a rectangle.
+///
+/// # Rules
+/// - `code` is 1 to 32 bytes. Width and height are positive and at most 1000 mm; the rectangle stays within 1000 mm of the origin.
+/// - At most 64 codes, and 64 regions per code. An identical rectangle on the same code is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct RuleRegionParams {
     code: String,
     x: f64,
@@ -6626,6 +6815,15 @@ struct RuleRegionParams {
     width: f64,
     height: f64,
 }
+/// Parameters of `rules.include_region`: lift one or all region exclusions for a check code.
+///
+/// # Rules
+/// - `code` is 1 to 32 bytes and must already have region exclusions.
+/// - Omit `index` to drop every region for that code; a given index must be in range.
+/// - Removing the last region also drops the code from the exclusion map.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RuleRegionLiftParams {
@@ -6635,6 +6833,14 @@ struct RuleRegionLiftParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.panel`: preview a panel grid without writing project settings.
+///
+/// # Rules
+/// - Columns and rows are 1 to 32 and at most 1024 copies. Pitch is finite and not negative. Rail is 0 to 25 mm.
+/// - Rail defaults to 3 mm. The preview uses tab separation and does not store the grid.
+///
+/// # Dependencies
+/// - crates/doc/src/panel.rs
 struct PanelParams {
     columns: usize,
     rows: usize,
@@ -6659,6 +6865,14 @@ struct DrawingFrameSetParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `panel.set`: change stored panel grid fields; omitted fields stay.
+///
+/// # Rules
+/// - `separation` is `tab` or `v_score`. Field bounds are checked only when the panel is enabled.
+/// - Enabled panels keep 1 to 32 copies per side, at most 1024 copies, rail 0 to 25 mm, tab channel 1.6 to 2.0 mm.
+///
+/// # Dependencies
+/// - crates/doc/src/panel.rs
 struct PanelSetParams {
     #[serde(default)]
     enabled: Option<bool>,
@@ -6679,6 +6893,14 @@ struct PanelSetParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `panel.export`: write panel fabrication files into a directory.
+///
+/// # Rules
+/// - `directory` is 1 to 4096 bytes. Panel settings must already be enabled.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
+/// - crates/doc/src/panel.rs
 struct PanelExportParams {
     directory: String,
 }
@@ -6686,12 +6908,29 @@ struct PanelExportParams {
 fn default_rail() -> f64 {
     3.0
 }
+/// Parameters of `rules.area_set_height`: set or clear the height limit on one rule area.
+///
+/// # Rules
+/// - The area id must exist.
+/// - A given height is 0.1 to 100 mm; `null` clears the limit.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AreaHeightParams {
     id: Id,
     height: Option<f64>,
 }
+/// Parameters of `board.layer_add`: add a drawn user layer to the board.
+///
+/// # Rules
+/// - Name is 1 to 64 bytes and unique; a board holds at most 32 drawn layers.
+/// - Kind defaults to other; side defaults to top, and only a silk layer may sit on the bottom.
+/// - Optional dot pitch is 0.1 to 20 mm and dot size is 0.05 to 10 mm; perforation layers start dotted.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerAddParams {
@@ -6709,29 +6948,68 @@ struct LayerAddParams {
     #[serde(default)]
     side: Option<String>,
 }
+/// Parameters of `board.layer_delete`: remove one drawn user layer and its figures.
+///
+/// # Rules
+/// - The layer id must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerRefParams {
     layer: Id,
 }
+/// Parameters of `board.layer_rename`: rename one drawn user layer.
+///
+/// # Rules
+/// - The layer id must exist; the new name is 1 to 64 bytes and unique among drawn layers.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerNameParams {
     layer: Id,
     name: String,
 }
+/// Parameters of `board.layer_kind_set`: change the job kind of one drawn user layer.
+///
+/// # Rules
+/// - The layer id must exist.
+/// - Kind is cut, perforation, silk, mask, engrave, fabrication or other.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerKindParams {
     layer: Id,
     kind: String,
 }
+/// Parameters of `board.layer_dotted_set` and `board.layer_visible_set`: set the dotted or visible flag on one drawn layer.
+///
+/// # Rules
+/// - The layer id must exist.
+/// - `on` writes `dotted` or `visible` according to the command id.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerFlagParams {
     layer: Id,
     on: bool,
 }
+/// Parameters of `board.layer_line_add`: add a line figure to one drawn layer.
+///
+/// # Rules
+/// - Endpoints lie in -1000 to 2000 mm and are at least 0.001 mm apart.
+/// - The layer must exist and hold at most 512 figures.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerLineParams {
@@ -6741,6 +7019,14 @@ struct LayerLineParams {
     x2: f64,
     y2: f64,
 }
+/// Parameters of `board.layer_rect_add`: add a rectangle figure to one drawn layer.
+///
+/// # Rules
+/// - Width and height are 0.001 to 1000 mm; origin and opposite corner lie in -1000 to 2000 mm.
+/// - The layer must exist and hold at most 512 figures.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerRectParams {
@@ -6750,6 +7036,14 @@ struct LayerRectParams {
     width: f64,
     height: f64,
 }
+/// Parameters of `board.layer_circle_add`: add a circle figure to one drawn layer.
+///
+/// # Rules
+/// - Radius is 0.001 to 500 mm; the centre lies in -1000 to 2000 mm.
+/// - The layer must exist and hold at most 512 figures.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerCircleParams {
@@ -6758,12 +7052,28 @@ struct LayerCircleParams {
     y: f64,
     radius: f64,
 }
+/// Parameters of `board.layer_poly_add`: add a polyline figure to one drawn layer.
+///
+/// # Rules
+/// - The outline has 2 to 64 corners, each in -1000 to 2000 mm, and corners must be distinct.
+/// - The layer must exist and hold at most 512 figures.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerPolyParams {
     layer: Id,
     points: Vec<[f64; 2]>,
 }
+/// Parameters of `board.layer_text_add`: add a text figure to one drawn layer.
+///
+/// # Rules
+/// - Text is 1 to 128 bytes after trim; height defaults to 1 mm and must be 0.2 to 50 mm.
+/// - The origin lies in -1000 to 2000 mm; the layer must exist and hold at most 512 figures.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerTextParams {
@@ -6774,6 +7084,13 @@ struct LayerTextParams {
     #[serde(default)]
     size: Option<f64>,
 }
+/// Parameters of `board.layer_shape_delete`: remove one figure from a drawn layer by index.
+///
+/// # Rules
+/// - The layer must exist and `index` must be inside that layer's figure list.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerShapeParams {
@@ -6813,6 +7130,15 @@ fn art_range(x: f64, y: f64) -> Result<(), Error> {
         Err(Error::Invalid("layer figure is out of range".into()))
     }
 }
+/// Parameters of `rules.area_add`: add a rectangular rule area or keepout on the board.
+///
+/// # Rules
+/// - Clearance is finite, above 0 and at most 100 mm; the rectangle stays inside -1000 to 1000 mm with sides at most 1000 mm.
+/// - Optional name and footprint reference are 1 to 64 bytes; optional net must exist; optional max height is 0.1 to 100 mm.
+/// - A board holds at most 64 rule areas. `forbid` is parsed when present; `keepout` true stores a default keepout when `forbid` is absent.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
@@ -6861,6 +7187,13 @@ struct HelpTermParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `net.lengths`: report routed copper length and via count per net.
+///
+/// # Rules
+/// - An optional `net` must exist. Track endpoints must be finite. The command does not edit the project.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct NetLengthsParams {
     #[serde(default)]
     net: Option<Id>,
@@ -6877,12 +7210,27 @@ struct BoardSelectNetParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `net.chain`: walk a series of two-pin parts from one pin.
+///
+/// # Rules
+/// - `pin` is at most 16 bytes. The component and pin must exist.
+/// - The walk stops at an open pin, a branch, a part with more than two pins, a loop, or 2048 steps.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct NetChainParams {
     component: Id,
     pin: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.set_stackup`: set board thickness, permittivity, or both.
+///
+/// # Rules
+/// - At least one of `thickness` or `er` is required. Thickness is 0.2 to 100 mm. Permittivity is 1 to 20.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct StackupParams {
     #[serde(default)]
     thickness: Option<f64>,
@@ -6891,11 +7239,27 @@ struct StackupParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.set_drill_origin`: set the drill file origin on the board.
+///
+/// # Rules
+/// - The position is finite and each axis stays within 1000 mm of the board corner.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 struct DrillOriginParams {
     position: Point,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.set_outline`: replace the board edge with a polygon, optionally with arcs.
+///
+/// # Rules
+/// - 3 to 64 distinct vertices in range and in the first quadrant, with area at least 0.01.
+/// - `arcs` is empty or one entry per segment. A straight outline must not cross itself.
+///
+/// # Dependencies
+/// - crates/engine/src/layer_shape.rs
+/// - crates/doc/src/lib.rs
 struct OutlineParams {
     points: Vec<Point>,
     #[serde(default)]
@@ -6903,6 +7267,14 @@ struct OutlineParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.set_layer_record`: add or update one named stackup row.
+///
+/// # Rules
+/// - Name is 1 to 64 bytes after trim. Kind is a listed layer kind. Thickness is 0 to 100 mm.
+/// - Optional physical fields follow `check_physical`. At most 32 records. A copper-count drop is refused when copper still uses the lost layers.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct LayerRecordParams {
     name: String,
     kind: String,
@@ -6998,6 +7370,14 @@ impl LayerRecordParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.remove_layer_record` and `board.stackup_remove_layer`: name one stackup row.
+///
+/// # Rules
+/// - For `board.remove_layer_record`, the trimmed name is 1 to 64 characters and must match a stored row.
+/// - Removing copper that would drop the copper count is refused while that copper is still in use.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct LayerRecordNameParams {
     name: String,
 }
@@ -7024,6 +7404,14 @@ struct StackupRenameParams {
     name: String,
     new_name: String,
 }
+/// Parameters of `board.set_machining`: record edge plating and machining tolerances on the board.
+///
+/// # Rules
+/// - At least one of `edge_plating`, `drill_tolerance` or `edge_tolerance` is required.
+/// - Each given tolerance is finite and within 0 to 1 mm.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MachiningParams {
@@ -7042,6 +7430,15 @@ struct ConformalCoatKeepoutParams {
     side: String,
     polarity: String,
 }
+/// Parameters of `board.set_diffpair`: create or update a named differential pair.
+///
+/// # Rules
+/// - Name is nonempty after trim; the two nets are distinct, nonzero and present; gap is 0.02 to 10 mm.
+/// - Length tolerance is 0 to 100 mm; impedance is 1 to 2000 ohms and its tolerance is 0 to 1 and needs a target.
+/// - A board holds at most 64 pairs; a name clash with other nets is refused unless `id` names the pair to update.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiffPairParams {
@@ -7060,12 +7457,27 @@ struct DiffPairParams {
     #[serde(default)]
     id: Option<Id>,
 }
+/// Parameters of `board.rename_diffpair`: rename one differential pair.
+///
+/// # Rules
+/// - The pair id must exist; the new name is nonempty after trim and unique among pairs.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiffPairRenameParams {
     id: Id,
     name: String,
 }
+/// Parameters of `board.set_pair_rule` and `board.remove_pair_rule`: set or drop clearance between two nets.
+///
+/// # Rules
+/// - Set requires a finite clearance above 0 and at most 100 mm, two distinct nonzero nets that exist, and at most 64 pair rules for a new pair.
+/// - Remove refuses a clearance field and looks up the unordered net pair.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PairRuleParams {
@@ -7074,11 +7486,26 @@ struct PairRuleParams {
     #[serde(default)]
     clearance: Option<f64>,
 }
+/// Parameters of `bom.set_fields`: replace the bill of materials column list.
+///
+/// # Rules
+/// - The list has 1 to 16 fields; each key is nonempty, at most 64 bytes, and unique; each label is at most 64 bytes.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BomFieldsParams {
     fields: Vec<pcbcraft_doc::BomField>,
 }
+/// Parameters of `file.attach` and `file.remove`: attach or remove a named text file on the project.
+///
+/// # Rules
+/// - Attach: name is 1 to 128 bytes after trim; data is at most 256 KiB; a project holds at most 32 files unless the name already exists.
+/// - Remove: a reference image that still uses the file blocks the delete; the name must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileParams {
@@ -7086,6 +7513,14 @@ struct FileParams {
     #[serde(default)]
     data: String,
 }
+/// Parameters of `variant.create`: add a named assembly variant.
+///
+/// # Rules
+/// - Name is 1 to 64 bytes after trim and unique; a project holds at most 16 variants.
+/// - Optional note is at most 256 bytes; DNP ids are at most 512 and must name existing components.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantCreateParams {
@@ -7095,6 +7530,13 @@ struct VariantCreateParams {
     #[serde(default)]
     dnp: Vec<Id>,
 }
+/// Parameters of `variant.set_note`: set or clear the note on one variant.
+///
+/// # Rules
+/// - The variant name must exist; a given note is at most 256 bytes; an empty note is stored as none.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantNoteParams {
@@ -7102,6 +7544,14 @@ struct VariantNoteParams {
     #[serde(default)]
     note: Option<String>,
 }
+/// Parameters of `variant.set_dnp`: add or remove do-not-populate parts on one variant.
+///
+/// # Rules
+/// - The variant must exist; at most 512 ids, each naming an existing component.
+/// - `dnp` defaults to true; an empty id list with `dnp` true clears the list.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantDnpParams {
@@ -7110,6 +7560,14 @@ struct VariantDnpParams {
     #[serde(default)]
     dnp: Option<bool>,
 }
+/// Parameters of `variant.set_footprint` and `variant.clear_footprint`: swap or restore one component footprint on a variant.
+///
+/// # Rules
+/// - Set needs a footprint name of 1 to 128 bytes and a variant name of 1 to 64 bytes; both the variant and component must exist.
+/// - A variant holds at most 512 footprint swaps; clear refuses a footprint field and requires an existing swap.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantFootprintParams {
@@ -7118,6 +7576,13 @@ struct VariantFootprintParams {
     #[serde(default)]
     footprint: Option<String>,
 }
+/// Parameters of `variant.remove`: delete one assembly variant by name.
+///
+/// # Rules
+/// - The trimmed name must match an existing variant.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VariantNameParams {
@@ -7182,12 +7647,28 @@ struct ComponentsTableExportParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `items.update`: patch 1 to 128 tracks, vias or labels in one command.
+///
+/// # Rules
+/// - Each entry changes at least one property. Tracks take net, layer and width; vias take net, diameter and drill; labels take text, layer and size.
+/// - Width is above 0 and at most 100 mm. Text is 1 to 128 bytes. Size is 0.1 to 50 mm. Unknown ids or nets are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ItemsUpdateParams {
     items: Vec<UpdateItem>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
+/// Parameters of `items.find`: list board objects of one kind, optionally filtered.
+///
+/// # Rules
+/// - `kind` is track, via, zone, pad, footprint, text or component. An optional net must exist.
+/// - Layer filters tracks, zones and text. The command does not edit the project.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ItemFindParams {
     kind: String,
     #[serde(default)]
@@ -7197,32 +7678,53 @@ struct ItemFindParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `pad.table`: list placed pads with net, position, shape and drill.
+///
+/// # Rules
+/// - An optional `component` must exist. Rows sort by reference then pad number. The command does not edit the project.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct PadTableParams {
     #[serde(default)]
     component: Option<Id>,
 }
-/// Parameters for netlist commands: `netlist.export`, `netlist.import` and `netlist.import_session`.
+/// Parameters of `netlist.export`: list nets, member pins, and unconnected pins.
 ///
 /// # Rules
-/// - Export lists nets with member pins; optional net id filters to one net; read-only.
-/// - Import assigns pins to nets from a payload; limits on nets, pins and name length.
-/// - Import session reads a router file and applies the same import rules.
+/// - Optional net id filters to one net and must exist when set.
+/// - Read-only; does not mutate the project.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-/// - crates/io/src/lib.rs
-/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetlistExportParams {
     #[serde(default)]
     net: Option<Id>,
 }
+/// Parameters of `netlist.import`: assign component pins to nets from a JSON netlist.
+///
+/// # Rules
+/// - One to 256 nets with up to 4096 pins total; each net lists 1 to 128 pins with bounded names.
+/// - Unknown references, duplicate pin listings, and conflicting assignments are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetlistImportParams {
     nets: Vec<NetlistNet>,
 }
+/// Parameters of `netlist.import_session`: read a router session file and import its netlist.
+///
+/// # Rules
+/// - Path is 1 to 1024 bytes; parsed nets pass through the same rules as `netlist.import`.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/io/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SessionImportParams {
@@ -7242,6 +7744,14 @@ struct NetlistPin {
     reference: String,
     pin: String,
 }
+/// Parameters of `component.find`: optional reference, value and kind filters for a read-only search.
+///
+/// # Rules
+/// - At least one filter field must be set; reference patterns need `*` or `?` and fit 1 to 64 bytes.
+/// - Value and kind filters are exact matches within their length limits.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FindParams {
@@ -7474,6 +7984,14 @@ fn set_component_field(
         (None, None) => Err(Error::Invalid("component has no such field".into())),
     }
 }
+/// Parameters of `part.attach_source`: record manufacturer, MPN and distributor fields on one component.
+///
+/// # Rules
+/// - Manufacturer and MPN must be non-empty after trim; string fields have documented byte limits without control characters.
+/// - Writes named component fields and adds library records for the source part.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AttachSourceParams {
@@ -7560,6 +8078,14 @@ fn bounded_record_id(id: &str) -> Result<(), Error> {
     }
     Ok(())
 }
+/// Parameters of `component.field`: set or clear one named field on a component.
+///
+/// # Rules
+/// - Name the part by exactly one of `id` or `reference`; key is 1 to 64 bytes.
+/// - Value at most 256 bytes; omit or null to clear; at most 32 fields per component.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FieldParams {
@@ -7616,12 +8142,26 @@ struct ComplianceFindingMuteParams {
     manufacturer: Option<String>,
     reason: String,
 }
+/// Parameters of `component.reference`: change the reference designator on one component.
+///
+/// # Rules
+/// - Reference is 1 to 64 bytes and must stay unique among components.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReferenceParams {
     id: Id,
     reference: String,
 }
+/// Parameters of `net.rename`: change the name of one net.
+///
+/// # Rules
+/// - Name is 1 to 128 bytes and must stay unique among nets.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameParams {
@@ -7752,16 +8292,13 @@ struct AddPointParams {
     index: u32,
     position: Point,
 }
-/// Parameters for wire commands: `wire.remove_point`, `wire.move` and `wire.set_point`.
+/// Parameters of `wire.remove_point`: delete one vertex from a drawn wire.
 ///
 /// # Rules
-/// - Remove point requires at least two vertices remaining; labels block deletion.
-/// - Move translates all vertices by a delta; unchanged moves are refused.
-/// - Set point moves one vertex; it cannot duplicate a neighbour.
-/// - Junction labels on moved or removed points follow or block accordingly.
+/// - At least two vertices must remain; a junction label on the vertex blocks removal.
+/// - Index must be in range.
 ///
 /// # Dependencies
-/// - crates/doc/src/lib.rs
 /// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -7769,12 +8306,28 @@ struct RemovePointParams {
     id: Id,
     index: u32,
 }
+/// Parameters of `wire.move`: translate every vertex of one drawn wire.
+///
+/// # Rules
+/// - Delta must be in range; a move that leaves every vertex unchanged is refused.
+/// - Junction labels on the wire move with the vertices when they share the wire net.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireMoveParams {
     id: Id,
     delta: Point,
 }
+/// Parameters of `wire.set_point`: move one vertex of a drawn wire.
+///
+/// # Rules
+/// - Position must be in range and differ from the old vertex; neighbours cannot coincide.
+/// - Junction labels on that vertex follow the move when they share the wire net.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WirePointParams {
@@ -7954,18 +8507,41 @@ struct ViaSizeParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.set_layer`: move a zone and its cutouts to another copper layer.
+///
+/// # Rules
+/// - The zone id must exist. The target layer must resolve. Setting the layer the zone already uses is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZoneLayerParams {
     id: Id,
     layer: Layer,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.set_net`: bind an existing zone to another net without moving it.
+///
+/// # Rules
+/// - The zone and the net must exist. Binding the zone to the net it already uses is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZoneSetNetParams {
     id: Id,
     net: Id,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.set_point`: move one vertex of a zone outline or of one cutout.
+///
+/// # Rules
+/// - The zone must exist. `position` is in range. `index` is inside the chosen ring. A missing cutout index is refused.
+/// - Moving the first or last vertex keeps the ring closed, then the closed-outline check runs.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct ZonePointParams {
     id: Id,
     #[serde(default)]
@@ -7975,6 +8551,15 @@ struct ZonePointParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.insert_point`: add one vertex to a zone outline or to one cutout.
+///
+/// # Rules
+/// - The zone must exist. `position` is in range. The ring already holding 257 points is refused.
+/// - `index` is at most the last vertex. Inserting at 0 also updates the closing vertex.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct ZoneInsertParams {
     id: Id,
     #[serde(default)]
@@ -7984,6 +8569,14 @@ struct ZoneInsertParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.remove_point`: drop one vertex from a zone outline or from one cutout.
+///
+/// # Rules
+/// - The zone must exist. `index` cannot name the closing vertex. At least three vertices must remain.
+/// - After removal the last vertex is reset to the first, then the closed-outline check runs.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZoneRemoveParams {
     id: Id,
     #[serde(default)]
@@ -7992,12 +8585,27 @@ struct ZoneRemoveParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.set_fill`: pour a zone or leave only its outline.
+///
+/// # Rules
+/// - The zone must exist. Setting `filled` to the value the zone already holds is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZoneFillParams {
     id: Id,
     filled: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.pour`: set how a zone joins pads and vias and how it treats islands.
+///
+/// # Rules
+/// - The zone must exist. Connect values are `solid`, `relief` or `none`. Islands are `keep`, `remove` or `remove_below`.
+/// - Relief gap is 0.05 to 2 mm, spoke width 0.05 to 5 mm, spokes 2 or 4, and min width 0.05 to 5 mm when set.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZonePourParams {
     id: Id,
     #[serde(default)]
@@ -8019,9 +8627,23 @@ struct ZonePourParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.fill`: report the copper a zone actually pours, without editing it.
+///
+/// # Rules
+/// - The zone id must exist. Fill errors from the document layer are returned as invalid input.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ZoneFillQuery {
     id: Id,
 }
+/// Parameters of `component.mirror`: flip symbol geometry around a local axis.
+///
+/// # Rules
+/// - `axis` is `horizontal` or `vertical`; mirrored unit positions must stay in range.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MirrorParams {
@@ -8127,12 +8749,29 @@ fn mirror_primitive(
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `via.move`: move a placed via to a new position.
+///
+/// # Rules
+/// - `position` must be in range. The via id must exist. Diameter, drill, net and span stay as they were.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct PositionParams {
     id: Id,
     position: Point,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `zone.move` and `track.move`: shift an item by a delta.
+///
+/// # Rules
+/// - The item id must exist. Every moved vertex or endpoint must stay in range.
+/// - `zone.move` shifts the outline and every cutout together.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct DeltaParams {
     id: Id,
     delta: Point,
@@ -8155,15 +8794,10 @@ struct GraphicMoveParams {
 struct ObjectGroupParams {
     members: Vec<Id>,
 }
-/// Parameters for graphic grouping commands and linear dimensions.
+/// Parameters of `graphic.group`: tie existing graphics into one group.
 ///
 /// # Rules
-/// - Group ties 2 to 512 graphics; ids must exist, be unique and ungrouped.
-/// - A project defines at most 256 graphic groups.
-/// - Ungroup removes the group without deleting its graphics.
-/// - Translate moves every graphic in a group; vertices must stay in range.
-/// - Dimension adds a linear callout; layer is schematic or board.
-/// - Dimension offset defaults to 2 mm and must be within 100 mm.
+/// - Two to 512 unique graphics that are not already grouped; at most 256 groups per project.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -8172,17 +8806,39 @@ struct ObjectGroupParams {
 struct GraphicGroupParams {
     graphics: Vec<Id>,
 }
+/// Parameters of `graphic.ungroup`: delete a graphic group without deleting its members.
+///
+/// # Rules
+/// - The group id must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicGroupIdParams {
     id: Id,
 }
+/// Parameters of `graphic.translate`: move every graphic in one group by a delta.
+///
+/// # Rules
+/// - Group id must exist; every moved vertex must stay in range.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicTranslateParams {
     id: Id,
     delta: Point,
 }
+/// Parameters of `dimension.add`: add a linear dimension as a group of four graphics.
+///
+/// # Rules
+/// - Layer is schematic or board; ends must differ and stay in range.
+/// - Offset defaults to 2 mm and must be within 100 mm; room must remain under graphic and group caps.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DimensionParams {
@@ -8503,6 +9159,14 @@ struct ComponentFilter {
     #[serde(default)]
     kind: Option<String>,
 }
+/// Parameters of `footprint.find`: filter placed footprints by component criteria or lock state.
+///
+/// # Rules
+/// - When reference or value is set, wildcard and length rules match `component.find`.
+/// - Optional `locked` filters by the board footprint lock flag; an empty filter lists every placed footprint.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FootprintFindParams {
@@ -8580,6 +9244,14 @@ fn align_center(item: (Id, bool, f64, f64, f64, f64), axis_x: bool) -> f64 {
 fn default_stitch_spacing() -> f64 {
     1.0
 }
+/// Parameters of `board.resize`: replace the board outline with a rectangle of the given size.
+///
+/// # Rules
+/// - Width and height are finite and above zero.
+/// - The command also answers `board.set_rectangle`; outline arcs are cleared.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Resize {
@@ -8752,6 +9424,14 @@ fn apply_fab_limits(rules: &mut FabRules, a: &FabLimitsSetParams) -> Result<(), 
     Ok(())
 }
 
+/// Parameters of `board.rules.set`: set board clearance and/or fabrication minima.
+///
+/// # Rules
+/// - At least one of clearance or a fabrication minimum is required.
+/// - Clearance must pass the 0.001 to 100 mm fabrication range check.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BoardRulesSetParams {
@@ -8769,6 +9449,14 @@ impl BoardRulesSetParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.class_pair_set`: set clearance between two different net classes.
+///
+/// # Rules
+/// - The two class ids must differ and both must exist. Clearance is 0.001 to 100 mm.
+/// - An existing pair is updated. A new pair is refused once 64 pairs exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ClassPairSetParams {
     class_a: Id,
     class_b: Id,
@@ -8777,6 +9465,13 @@ struct ClassPairSetParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.class_pair_remove`: drop the clearance rule between two net classes.
+///
+/// # Rules
+/// - The two class ids must differ. A pair that is not stored is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct ClassPairRemoveParams {
     class_a: Id,
     class_b: Id,
@@ -8784,9 +9479,23 @@ struct ClassPairRemoveParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `rules.preset_apply`: replace board fabrication rules with a named preset.
+///
+/// # Rules
+/// - `name` is 1 to 64 bytes and must match a known fabrication preset.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct PresetApplyParams {
     name: String,
 }
+/// Parameters of `board.cutout.add`: add a circular cutout to the board.
+///
+/// # Rules
+/// - After the command, project validation requires a valid centre, a positive radius, and a circle strictly inside the board.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Cut {
@@ -8853,6 +9562,14 @@ struct ArrayParams {
     dx: f64,
     dy: f64,
 }
+/// Parameters of `components.reannotate`: renumber letter-prefixed references in placement order.
+///
+/// # Rules
+/// - `start` is 1 to 1000000; optional `prefix` is 1 to 16 ASCII letters.
+/// - `dry_run` lists planned renames without applying them.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReannotateParams {
@@ -8865,6 +9582,13 @@ struct ReannotateParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `board.set_finish`: set the board surface finish text.
+///
+/// # Rules
+/// - `finish` is 1 to 64 bytes.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct FinishParams {
     finish: String,
 }
@@ -11087,7 +11811,8 @@ fn run_command(
         | "erc.matrix_reset"
         | "rules.severity"
         | "rules.esd_max_distance_mm"
-        | "rules.stitch_distance_mm" => {
+        | "rules.stitch_distance_mm"
+        | "rules.crosstalk_limits" => {
             run_command_part_16(config, p, next, command, params, record_revision, mutating)
         }
         "rules.decoupling_set"
@@ -11545,6 +12270,7 @@ fn run_command_part_1(
             p.parameters.remove(&a.name);
             Ok(json!({"name": a.name, "released": users}))
         }
+        // parameter.list: lists every design parameter and what each one drives; params must be `{}`.
         "parameter.list" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -12773,6 +13499,7 @@ fn run_command_part_3(
             net.name = a.name;
             Ok(json!({"id": a.id}))
         }
+        // board.unroute: removes every track and via from the board; revision and undo apply as for any command.
         "board.unroute" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid("board.unroute takes an empty object".into()));
@@ -18840,6 +19567,7 @@ fn run_command_part_14(
             }
             Ok(json!({"changed": changed}))
         }
+        // drill.chart: count round and oval drilled holes by size; empty params only.
         "drill.chart" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid("drill.chart takes an empty object".into()));
@@ -18879,6 +19607,7 @@ fn run_command_part_14(
             }
             Ok(json!({"holes": holes, "total": total, "board_thickness": p.board.thickness}))
         }
+        // board.bounds: report front, back and overall copper extents; empty params only.
         "board.bounds" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid("board.bounds takes an empty object".into()));
@@ -19109,6 +19838,7 @@ fn run_command_part_15(
 ) -> Result<Value, Error> {
     let _ = (&config, &next, &record_revision, &mutating);
     match command {
+        // board.statistics: report footprint, track, via, zone and hole counts; empty params only.
         "board.statistics" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -19264,6 +19994,7 @@ fn run_command_part_15(
             }
             Ok(json!({"panel": p.panel}))
         }
+        // panel.clear: restore default panel settings on the project.
         "panel.clear" => {
             p.panel = pcbcraft_doc::PanelSettings::default();
             Ok(json!({"panel": p.panel}))
@@ -19408,6 +20139,7 @@ fn run_command_part_15(
             p.board.drill_origin = a.position;
             Ok(json!({"drill_origin": p.board.drill_origin}))
         }
+        // board.reset_drill_origin: put the drill origin back at the board corner; empty params only.
         "board.reset_drill_origin" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -19441,6 +20173,7 @@ fn run_command_part_15(
                 "area": area,
             }))
         }
+        // board.clear_outline: replace a custom outline with a rectangle of the current extent; empty params only.
         "board.clear_outline" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -19748,6 +20481,7 @@ fn run_command_part_16(
             p.board.layer_records = trial;
             Ok(json!({"name": name, "count": p.board.layer_records.len()}))
         }
+        // board.clear_layer_records: drop every stackup row and copper role; empty params only.
         "board.clear_layer_records" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -20040,6 +20774,7 @@ fn run_command_part_16(
             p.board.rules = Some(preset.rules);
             Ok(json!({"preset":a.name,"rules":p.board.rules}))
         }
+        // rules.preset_list: return the built-in fabrication preset names and rules.
         "rules.preset_list" => Ok(json!({"presets":fab_preset_list()})),
         "erc.matrix_set" => {
             let a: ErcMatrixSetParams = parse(params)?;
@@ -20138,6 +20873,32 @@ fn run_command_part_16(
             }
             p.stitch_distance_mm = a.distance_mm;
             Ok(json!({"stitch_distance_mm": a.distance_mm}))
+        }
+        "rules.crosstalk_limits" => {
+            let a: RuleCrosstalkParams = parse(params)?;
+            if a.gap_widths.is_none() && a.edge_fraction.is_none() {
+                return Err(Error::Invalid("give gap_widths or edge_fraction".into()));
+            }
+            if a.gap_widths.is_some_and(|v| !(1.0..=10.0).contains(&v)) {
+                return Err(Error::Invalid(
+                    "crosstalk gap must be 1 to 10 trace widths".into(),
+                ));
+            }
+            if a.edge_fraction.is_some_and(|v| !(0.05..=1.0).contains(&v)) {
+                return Err(Error::Invalid(
+                    "crosstalk edge fraction must be 0.05 to 1".into(),
+                ));
+            }
+            if let Some(v) = a.gap_widths {
+                p.crosstalk_gap_widths = v;
+            }
+            if let Some(v) = a.edge_fraction {
+                p.crosstalk_edge_fraction = v;
+            }
+            Ok(json!({
+                "gap_widths": p.crosstalk_gap_widths,
+                "edge_fraction": p.crosstalk_edge_fraction,
+            }))
         }
         _ => Err(Error::Invalid(format!("unknown command: {command}"))),
     }
@@ -20359,6 +21120,15 @@ fn run_command_part_17(
             }
         }
         "checks.custom_add" => {
+            /// Parameters of `checks.custom_add`: add a named check the designer defines.
+            ///
+            /// # Rules
+            /// - Name is 1 to 80 bytes after trim; a design holds at most 32 custom checks.
+            /// - `measure` is one of the five listed plain measures; `limit` is finite, above 0 and at most 100000.
+            /// - `severity` defaults to `warning` and must be `error` or `warning`.
+            ///
+            /// # Dependencies
+            /// - crates/doc/src/lib.rs
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct CustomAdd {
@@ -20414,6 +21184,13 @@ fn run_command_part_17(
             Ok(json!({"id": id}))
         }
         "checks.custom_remove" => {
+            /// Parameters of `checks.custom_remove`: delete one custom check by id.
+            ///
+            /// # Rules
+            /// - The id must match a check already on the design.
+            ///
+            /// # Dependencies
+            /// - crates/doc/src/lib.rs
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct CustomRemove {
@@ -20537,8 +21314,10 @@ fn run_command_part_17(
             }
             Ok(json!({"id": a.id}))
         }
+        // rules.profile_list: lists built-in interface rule profiles.
         "rules.profile_list" => Ok(profiles::profile_list()),
         "rules.profile_read" => profiles::profile_read(p, params).map_err(Error::Invalid),
+        // rules.profile_apply: applies one interface rule profile by id or path.
         "rules.profile_apply" => profiles::profile_apply(p, next, params).map_err(Error::Invalid),
         "plugins.list" => plugins::plugins_list(params).map_err(Error::Invalid),
         "plugins.export" => plugins::plugins_export(p, params).map_err(Error::Invalid),
@@ -20862,6 +21641,7 @@ fn run_command_part_18(
             p.board.machining = Some(notes.clone());
             Ok(json!({"machining": notes}))
         }
+        // board.clear_machining: drops machining notes; params must be an empty object.
         "board.clear_machining" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -21139,6 +21919,7 @@ fn run_command_part_18(
             p.bom_fields = a.fields;
             Ok(json!({"count": p.bom_fields.len()}))
         }
+        // bom.clear_fields: clears the bill of materials column list; params must be an empty object.
         "bom.clear_fields" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid(
@@ -22040,6 +22821,7 @@ fn run_command_part_20(
         "bom.export" => bom_export(p, params),
         "gerber.files" => gerber_export::run(p, params, mutating),
         "compliance.report" => compliance_report_write(p, params),
+        // board.sync: rebuilds board footprints from the schematic; refused on a board-only import.
         "board.sync" => {
             if params.as_object().is_none_or(|m| !m.is_empty()) {
                 return Err(Error::Invalid("board.sync takes an empty object".into()));

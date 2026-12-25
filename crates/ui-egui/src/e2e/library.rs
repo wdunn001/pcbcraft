@@ -1,3 +1,12 @@
+//! End-to-end stories for the Library tab: search, place parts, edit symbols and footprints,
+//! collections and export. Each `a_newcomer_*` test drives the real window like a first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
 use crate::authoring::Draft;
@@ -970,6 +979,24 @@ fn a_newcomer_adds_pins_and_shapes_to_a_symbol_and_makes_a_second_unit() -> Resu
     Ok(())
 }
 
+#[test]
+fn a_newcomer_hides_a_symbol_pin_from_the_schematic() -> Result<(), String> {
+    let (mut app, ctx) = editor_app("symbol-editor");
+    authoring::tests::clear_symbol_draft(&mut app);
+    tap_id(&ctx, &mut app, "button:Add pin")?;
+    tap_id(&ctx, &mut app, "button:Pin # · unit #")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let shown = |app: &App| -> Result<bool, String> {
+        Ok(symbol_draft(app)?.pins.iter().all(|pin| pin.visible))
+    };
+    assert!(shown(&app)?, "a new pin is drawn");
+    tap_id(&ctx, &mut app, "checkbox:Hide on the schematic")?;
+    assert!(!shown(&app)?, "ticking the box hides the pin line");
+    tap_id(&ctx, &mut app, "checkbox:Hide on the schematic")?;
+    assert!(shown(&app)?, "unticking it draws the pin again");
+    Ok(())
+}
+
 /// Click one entry of the pin form's style row by the words it shows.
 fn pick_pin_style(ctx: &egui::Context, app: &mut App, style: &str) -> Result<(), String> {
     let found = ["selectable", "button", "radiobutton"]
@@ -1017,6 +1044,85 @@ fn a_newcomer_picks_how_a_symbol_pin_is_drawn() -> Result<(), String> {
         count(&app, "inverted")?,
         inverted,
         "the pin no longer carries the earlier style"
+    );
+    Ok(())
+}
+
+/// The closed outlines the last frame painted, as screen points.
+fn painted_outlines(ctx: &egui::Context, app: &mut App) -> Vec<Vec<egui::Pos2>> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE)
+        .shapes
+        .into_iter()
+        .filter_map(|clipped| match clipped.shape {
+            egui::Shape::Path(path) if path.closed => Some(path.points),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_newcomer_marks_a_pin_as_a_clock() -> Result<(), String> {
+    let (shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    type_into(&ctx, &mut app, "textinput:Name", "Counter")?;
+    for _ in 0..3 {
+        tap_id(&ctx, &mut app, "button:Add pin")?;
+    }
+    // Three new pins share one spot; give the third its own so its wedge is its own.
+    if let Some(Draft::Symbol(def)) = app.library.editor.draft.as_mut() {
+        for (pin, y) in def.pins.iter_mut().zip([-2.54, 0.0, 2.54]) {
+            pin.position.y = y;
+        }
+    }
+    // Every open pin form has its own style row, so open only pin 3.
+    authoring::tests::tap(&ctx, &mut app, "Pin 3 · unit 1")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    pick_pin_style(&ctx, &mut app, "clock")?;
+    authoring::tests::tap(&ctx, &mut app, "Save symbol to project library")?;
+    let pin = {
+        let session = shared.lock().map_err(|_| "session unavailable")?;
+        let saved = session
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|s| s.name == "Counter")
+            .ok_or("the symbol was not saved")?;
+        saved
+            .pins
+            .iter()
+            .find(|p| p.number == "3")
+            .ok_or("pin 3 was not saved")?
+            .clone()
+    };
+    assert_eq!(pin.graphical_style, "clock", "pin 3 is saved as a clock");
+    let at = Point::new(20.0, 20.0);
+    app.tool_call(
+        "component.place_custom",
+        json!({"name": "Counter", "position": at}),
+    );
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let wedge = pin
+        .decoration_paths()
+        .into_iter()
+        .next()
+        .ok_or("a clock pin has a wedge")?;
+    let expected: Vec<egui::Pos2> = wedge
+        .iter()
+        .map(|p| crate::e2e::modifiers::screen_of(&app, at.offset(*p)))
+        .collect();
+    let outlines = painted_outlines(&ctx, &mut app);
+    assert!(
+        outlines.iter().any(|points| {
+            points.len() == expected.len()
+                && points
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.distance(*b) < 0.5)
+        }),
+        "the schematic draws the clock wedge at pin 3: wanted {expected:?}, got {outlines:?}"
     );
     Ok(())
 }

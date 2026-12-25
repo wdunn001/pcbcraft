@@ -1,22 +1,16 @@
-//! Words for tool modifiers: tooltip lines, the status hint, the context-menu
-//! hint and the Keys section of the preferences.
-//!
-//! The same command can appear in three places (toolbar tooltip, context menu
-//! hint, status bar while held). All three read the one resolver table in
-//! `tool_modifiers.rs`, so the words can never disagree with what a click does.
-//!
+//! Words for tool modifiers. Tooltip, menu hint and status bar read `tool_modifiers.rs`.
 //! # Rules
-//! - Text comes from the catalog (`modifier.*` keys in `crates/text/strings`).
-//! - Chord names follow the platform: Ctrl off macOS, Cmd on macOS, and Option
-//!   for Alt on macOS.
+//! - Text comes from `modifier.*` keys in `crates/text/strings/en.txt`.
+//! - Chord names follow the platform: Ctrl off macOS, Cmd on macOS, Option for Alt on macOS.
 //!
 //! # Dependencies
-//! - `crates/ui-egui/src/tool_modifiers.rs` bindings, rows and hotkeys.
-//! - `crates/ui-egui/src/canvas/gestures.rs` calls [`status_hint`].
-//! - `crates/ui-egui/src/preferences/keys.rs` calls [`keys_card`]; `lib.rs` calls [`tip`] and [`menu_rows`].
+//! - crates/ui-egui/src/tool_modifiers.rs (bindings, rows, hotkeys)
+//! - crates/ui-egui/src/canvas/gestures.rs (calls `status_hint`)
+//! - crates/ui-egui/src/preferences/keys.rs (calls `keys_card`)
+//! - crates/ui-egui/src/lib.rs (calls `tip` and `menu_rows`)
 //!
 //! # Do not
-//! - Hard-code a chord in a string; build it from the binding.
+//! - Hard-code a chord in a string. Build it from the binding.
 
 use crate::ui_kit::button::{self, Size};
 use crate::ui_kit::form_row::{FormWidth, form_row};

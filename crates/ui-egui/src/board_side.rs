@@ -161,22 +161,16 @@ impl App {
         Layer::from_index(self.project.copper_layer_count().max(2) - 1).unwrap_or(Layer::Back)
     }
 
-    /// Choose the side the Layout canvas looks at and draws on.
-    ///
-    /// Why: the Top | Bottom control and the console entry mean the same thing,
-    /// so they share one setter.
+    /// Layout canvas view side. The Top | Bottom control and the console share this setter.
     ///
     /// # Rules
     /// - Mirrors the camera and keeps the layout region flag in step.
-    /// - Moves the drawing target to the same kind of layer on that side:
-    ///   copper to the bottom copper, silkscreen to the bottom silkscreen, and
-    ///   back again for Top. Edge cuts and user layers stay where they are.
+    /// - Copper and silk targets follow the side. Edge cuts and user layers stay put.
     /// - A pinned layer view moves with the target.
     ///
     /// # Dependencies
     /// - `crates/ui-egui/src/draw_target.rs` `App::set_target`.
     /// - `crates/ui-egui/src/workspace.rs` `RegionLayout::bottom_side`.
-    ///
     /// # Do not
     /// - Touch the document; the side of a view is a display preference.
     pub(crate) fn set_view_side(&mut self, below: bool) {

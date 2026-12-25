@@ -1,17 +1,12 @@
-//! SolidCraft enclosure and assembly geometry for the 3D board view.
-//!
-//! Context: issue #735. Reads a design through [`crate::solidcraft_format`] and returns
-//! every body with its occurrence transform and appearance. The layer is editor-only and
-//! never enters fabrication outputs.
-//!
+//! SolidCraft enclosure geometry for the 3D board view. Issue #735.
 //! # Rules
-//! - When [`solidcraft_has_board_export_frame`] is true, placement stays identity.
-//! - Otherwise the project stores offset, scale and rotation in millimetres and degrees.
-//! - Meshes are merged into [`BoardMesh`] as `PartKind::Body` with family `enclosure`.
-//!
+//! - Read via [`crate::solidcraft_format`]. Return each body with transform and appearance.
+//! - Editor-only. Identity placement when [`solidcraft_has_board_export_frame`] is true.
+//! - Else store offset, scale, rotation. Merge meshes as `PartKind::Body`, family `enclosure`.
 //! # Dependencies
-//! - crates/io/src/solidcraft_format.rs, crates/io/src/board_mesh.rs, crates/doc/src/lib.rs
-//!
+//! - crates/io/src/solidcraft_format.rs (design reader)
+//! - crates/io/src/board_mesh.rs (`BoardMesh`)
+//! - crates/doc/src/lib.rs (`Project`, `BoardEnclosure`)
 //! # Do not
 //! - Do not link SolidCraft crates.
 
