@@ -138,7 +138,6 @@ for an unknown part, pin, pad or role, changes nothing.
 
 ## Not built yet
 
-- Rendering the datasheet PDF in the app (page navigation, zoom, search, selectable text).
 - Symbol and footprint canvases side by side on the Edit page; today one editor shows one at a time.
 - Auto-align of the model to the pads, and snapping.
 - Joining the open library part to a distributor listing for stock and price by part number.
@@ -155,7 +154,7 @@ Clicking a kind or source row narrows the cards, and the search box matches name
 
 Add machine opens a window to start from a library machine or a blank machine of one kind, name it, and choose whether it goes on the project and whether it is kept in My machines. The blank kinds are Pick and place, Laser (galvo), Laser (gantry), Mill, UV printer, Reflow oven and Other machine.
 
-A Reflow oven records its soldering area (the work area), rated power, top temperature, a plain description of the heating and the number of ready-made profiles. The built-in Puhui T-962A uses the figures in the maker's manual: 300 x 320 mm, 1500 W, up to 280 C, eight profiles and a 1 to 8 minute cycle. Its mains line and outside size are unverified and the machine note says so. Reflow profiles themselves are not modelled yet (issue 1646). Other machine records a name, maker, model, work area and a note for any machine that fits no kind. A machine with no output offers no job file in Manufacture.
+A Reflow oven records its soldering area (the work area), rated power, top temperature, a plain description of the heating and the number of ready-made profiles. The built-in Puhui T-962A uses the figures in the maker's manual: 300 x 320 mm, 1500 W, up to 280 C, eight profiles and a 1 to 8 minute cycle. Its mains line and outside size are unverified and the machine note says so. Reflow profiles are added, listed and removed with the `reflow.profile_add`, `reflow.profile_list` and `reflow.profile_remove` commands, and there is no panel for editing them yet. Other machine records a name, maker, model, work area and a note for any machine that fits no kind. A machine with no output offers no job file in Manufacture.
 
 In Manufacture, the Pick and place file row has a Machine dropdown fed by the library. Write job file is available when the machine's declared output dialect has a writer; it does not depend on a machine name. The commands behind all of this are `machine.library_list`, `machine.add`, `machine.install`, `machine.duplicate`, `machine.update_from_library`, `machine.library_save`, `machine.library_hide` and `machine.library_remove`; the job file command is `placement_job.export` (`placement_yy1.export` still works for one release).
 
