@@ -46,7 +46,7 @@ warn() {
 
 copy_docs() {
   local dest="$1" f
-  for f in README.md LICENSE NOTICE ATTRIBUTION.md; do
+  for f in README.md LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
     if [ -f "$ROOT/$f" ]; then cp "$ROOT/$f" "$dest/"; fi
   done
 }

@@ -1,3 +1,13 @@
+//! The desktop app: reads the arguments, opens a session and starts the window.
+//!
+//! # Rules
+//! - A bare path opens that design. A flag's value is never read as the path.
+//!
+//! # Dependencies
+//! - crates/engine/src/lib.rs
+//! - crates/mcp/src/lib.rs (`--control` bridge)
+//! - apps/pcbcraft/src/providers.rs
+
 mod distributor_http;
 mod host;
 // The transport behind the Library tab's Online source. Its background read and
@@ -59,6 +69,7 @@ const TAKES_A_VALUE: [&str; 15] = [
     "sheet-name",
 ];
 
+/// Parses the arguments, starts the control bridge when asked and runs the window.
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let option = |key: &str| {
@@ -228,6 +239,10 @@ fn wgpu_options() -> eframe::WgpuConfiguration {
     }
     config
 }
+/// The first window: the `WIDTHxHEIGHT` size asked for, or 1440 by 940.
+///
+/// # Rules
+/// - A size outside 400x300 to 4000x3000 falls back to the default.
 fn egui_viewport(size: Option<&str>) -> eframe::egui::ViewportBuilder {
     let size = size
         .and_then(|s| s.split_once('x'))

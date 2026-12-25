@@ -30,6 +30,7 @@ pub trait ProjectHost {
         let zip = pcbcraft_io::zip_named(entries)?;
         self.save_download(filename, &zip)
     }
+    /// Name to show for the open file, when the provider knows one.
     fn display_name(&self) -> Option<String> {
         None
     }
@@ -50,11 +51,14 @@ impl ProjectHost for NativeHost {
 
 /// In-memory host for unit tests and headless round-trip checks.
 pub struct MemHost {
+    /// Files that `pick_open` hands out, as name and bytes.
     pub open_queue: Vec<(String, Vec<u8>)>,
+    /// Files that were saved, as name and bytes.
     pub downloads: Vec<(String, Vec<u8>)>,
 }
 
 impl MemHost {
+    /// An empty host.
     pub fn new() -> Self {
         Self {
             open_queue: Vec::new(),
