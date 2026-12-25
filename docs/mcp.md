@@ -227,6 +227,45 @@ The `raster` kind writes six high-DPI
 PNGs (top and bottom copper, mask and legend). `panel.export` duplicates
 fabrication outputs for every copy when a panel grid is enabled.
 
+## Virtual probes
+
+A probe is a virtual instrument: a point on a net or pin of the design whose DC voltage the
+simulator reports. It touches no hardware. The schematic and the layout both place probes through
+`probe.add`: a click on a schematic pin or a layout pad names the pin (the pad number is the pin
+number of the same part), and a click on a wire, track or via names the net. `probe.add` takes exactly one of `net` or `pin` (a
+`component` id and pin number), an optional `reference` net (ground by default) and an optional
+`label` of up to 40 bytes, and returns the probe `id`. `probe.remove` takes an `id`. Each is one
+undoable step, a design holds at most 64 probes, and a refusal (an unknown net, pin or id, both
+or neither point, a repeated point, a probe measured against its own net) changes nothing.
+`probe.list` returns the probes with their point in words. `probe.read` runs the same solve as
+`sim.dc` and returns each probe's `volts` relative to its reference. When the solve cannot run,
+`solved` is false and `reason` is a plain sentence, and a probe on a net the solve does not reach
+has `volts` null and a `note`; no number is made up. Both read commands leave the revision alone.
+Probes are stored with the design, and a probe whose net or pin is deleted is dropped with it.
+The readings are DC only and follow the limits of `sim.dc`: two-pin R, V and I parts with a
+`sim.model` field, and a net named GND or 0 for ground.
+
+A probe can also say what it should read, which turns it into a behaviour test. The expected range
+is `min` and `max` in volts, both optional but at least one present, each a finite number from
+-1000 to 1000 with `min` not above `max`. `probe.add` takes it as an optional `expect` object, and
+`probe.expect` sets it later: give `id` with `min`, `max` or both, or with `target` and
+`tolerance_percent` (0 to 100, a share of the target's size; stored as `min` and `max`, so
+`target` 5 with `tolerance_percent` 5 becomes 4.75 to 5.25), or give `id` with `clear` true to
+remove it. Setting replaces the earlier range, each call is one undoable step, and a refusal (an
+unknown id, no bounds, `min` above `max`, a value out of bounds, a target without a tolerance, a
+range given both ways, clearing a probe that has none) changes nothing. `probe.list` returns each
+probe's `expect`. `probe.read` adds to each probe a `status` and a plain `status_reason`: `pass`
+when the reading is inside the range (a reading on a bound passes), `fail` when it is outside, and
+`unchecked` when the probe has no range or the solve could not run or did not reach its net, in
+which case the reason says why and no number is made up. A probe that fails raises the finding
+`probe_out_of_range`, a warning by default, naming the probe, the reading and the range; it is
+listed with the other findings in the findings panel, on the Checks page and in `checks`, a
+severity set with `rules.severity` applies to it, `off` hides it, and no finding is raised while
+the solve cannot run. An assistant can set expectations from a datasheet or from the intent of a
+rail (for example 3.3 V within 5 percent on the supply of a part), place the probes, and read back
+`pass` or `fail` through these same commands, with nothing added for it. The check is DC only and
+follows `sim.dc`.
+
 ## Limits
 
 MCP messages are capped at 1 MiB. The live bridge is loopback-only trusted

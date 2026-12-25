@@ -868,6 +868,9 @@ impl App {
             self.paint_board(&painter, rect, camera, &visible);
         }
         self.paint_edit_overlay(&painter, rect, camera);
+        if matches!(self.tab, Tab::Schematic | Tab::Pcb) {
+            self.probe_badges(ui, rect, camera);
+        }
         self.paint_affordance(&painter, rect, camera);
         let text = match &self.tool {
             Tool::Select => t!("board.canvas.select"),
@@ -895,6 +898,8 @@ impl App {
             Tool::Fiducial => t!("board.canvas.assembly_mark_click_a_clear"),
             Tool::DrawLayer => t!("board.canvas.draw_shape_pick_the_layer"),
             Tool::Measure => t!("board.canvas.measure_click_two_points"),
+            Tool::Probe if self.tab == Tab::Pcb => t!("probe.canvas_hint.layout"),
+            Tool::Probe => t!("probe.canvas_hint"),
             Tool::Via => t!("board.canvas.via"),
             Tool::Port => t!("schematic.add.hint_port"),
             Tool::Pad => t!("board.canvas.pad_click_to_place"),
@@ -1671,19 +1676,22 @@ impl App {
             .filter(|c| crate::page_scope::in_view(&sheet, page, c.sheet))
             .filter(|c| !self.sheet_row_hidden(c.id))
         {
-            for pin in &c.pins {
-                let Some(d) = c.pin_position(&pin.number).map(|p| p.distance(pos)) else {
-                    continue;
-                };
-                if d * (zoom as f64) < 12.0 && best.as_ref().is_none_or(|(b, _)| d < *b) {
-                    best = Some((
-                        d,
-                        PinRef {
-                            component: c.id,
-                            pin: pin.number.clone(),
-                            unit: None,
-                        },
-                    ));
+            for view in c.schematic_views() {
+                let unit = view.library_symbol.as_ref().map(|s| s.unit).unwrap_or(1);
+                for pin in &view.pins {
+                    let Some(d) = view.pin_position(&pin.number).map(|p| p.distance(pos)) else {
+                        continue;
+                    };
+                    if d * (zoom as f64) < 12.0 && best.as_ref().is_none_or(|(b, _)| d < *b) {
+                        best = Some((
+                            d,
+                            PinRef {
+                                component: c.id,
+                                pin: pin.number.clone(),
+                                unit: Some(unit),
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -1756,7 +1764,7 @@ impl App {
     /// The wire whose path passes nearest the click, within a fingertip's
     /// width; curved wires are checked along their bow too. Wires on a locked
     /// Layers tree row are skipped.
-    fn pick_track(&self, pos: Point, zoom: f32) -> Option<Id> {
+    pub(super) fn pick_track(&self, pos: Point, zoom: f32) -> Option<Id> {
         let mut best: Option<(f64, Id)> = None;
         for track in &self.project.board.tracks {
             if !self.id_allowed(track.id) || !self.pcb_object_shown(track.id) {
@@ -1950,6 +1958,11 @@ impl App {
                 }
             }
             Tool::Measure => self.measure_click(pos, zoom),
+            Tool::Probe => {
+                if matches!(self.tab, Tab::Schematic | Tab::Pcb) {
+                    self.probe_click(pos, zoom);
+                }
+            }
             Tool::Place(kind) => {
                 let params = self.on_current_page(json!({"kind":kind,"position":snap(pos)}));
                 self.run("component.add", params)
