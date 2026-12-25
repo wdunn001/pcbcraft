@@ -12,19 +12,33 @@ optional. Clone and first-run steps:
 ## The pipeline (`.github/workflows/ci.yml`)
 
 Every job runs one `cargo xtask` command or one build, so a failure reproduces
-with the same command. Jobs run on self-hosted runners, picked by two runner
+with the same command. Jobs run on self-hosted runners, picked by runner
 labels. The small jobs (change detection, the site checks, the final result) use
-one label. The Rust jobs and the deploy use the other label.
+`pcbcraft`. The Rust jobs and the deploy use `pcbcraft-laptop`. On
+`refs/heads/main`, change detection and the final result use `pcbcraft-main`, a
+runner reserved for `main`, so a run on `main` never waits behind pull requests to
+start or to report. If that runner is offline, those two jobs queue until it
+returns.
 The gate runs on pull requests, on pushes to `main`, in the merge queue and on
 manual dispatch. A new push to a pull request cancels its older run. Runs on
 `main`, in the merge queue and by hand are never cancelled. Every commit on
 `main` keeps its own result. The deploy (see below) waits for it.
 
-A draft pull request runs Lint, the site checks when they apply and the result
-job. The Clippy, Licenses, test, build and E2E jobs wait until the pull request is
-marked ready. The first job, **Changes**, lists the files the change touches. When
-only Markdown, `docs/`, licence files or issue templates changed, every Rust job
-is skipped (Clippy and Licenses included). Lint still runs. The **Site** job runs
+A draft pull request runs stage 1 (Lint, Clippy, Licenses), the site checks when
+they apply and the result job. The test, wasm build and E2E jobs wait until the
+pull request is marked ready. The first job, **Changes**, lists the files the change
+touches. When only Markdown, `docs/`, licence files or issue templates changed,
+the Rust jobs are skipped on a pull request. Lint still runs.
+
+**Licenses and advisories** runs on a pull request only when a `Cargo.toml`,
+`Cargo.lock`, `deny.toml` or `ci.yml` changes. It runs on every run of `main`, the
+merge queue and manual dispatch. The nightly "Security advisories" job catches
+advisories published without a code change. The unit tests do not wait for this
+job; a failure still fails **CI result**.
+
+The two native builds (Linux and Windows x86_64) do not run on pull requests. A
+change that only breaks a release link shows on `main`. To check one before the
+merge, run the workflow by hand on the branch. The **Site** job runs
 when `site/`, `docs/` or `ci.yml` changed. The last job, **CI result**, always
 runs, fails if any job failed or was cancelled, and is the one required check.
 A skipped job does not fail it.
@@ -34,26 +48,49 @@ A skipped job does not fail it.
 | 0 | Changes | a shell step | Decides which of the other jobs run |
 | 1 | Lint | `cargo xtask lint` (add `--json` for a per-step result array), then on pull requests `cargo xtask changeset require` | No committed conflict markers, every workflow file parses and every `needs:` names a job, rustfmt, workspace lint policy, crate dependency layers, the documentation standard (`docs check`), the text catalog (`strings check`). Then the change file rule (see below) |
 | 1 | Clippy | `cargo xtask clippy` | Clippy with `-D warnings` on all targets |
-| 1 | Licenses and advisories | `cargo xtask deny` | `deny.toml`: licence allow list, RustSec advisories, yanked crates, unknown sources |
+| 1 | Licenses and advisories | `cargo xtask deny` | `deny.toml`: licence allow list, RustSec advisories, yanked crates, unknown sources. On pull requests only when dependencies, the policy or `ci.yml` change |
 | 2 | Unit tests | `cargo xtask test` | Workspace tests with cargo-nextest (profile `ci`, JUnit report uploaded) plus doctests |
 | 3 | Check (wasm) | `cargo xtask wasm-check`, `cargo xtask wasm-deps` | The browser crates check for wasm32, wasm clippy blocks `std::time` clocks; the portable crates pass `cargo check` for wasm32 and the shared library revision is reported |
 | 3 | Build (wasm) | `cargo xtask wasm-bundle` | Trunk release build with hashed file names, without wasm-opt (see below), then the headless first-frame smoke. Uploads `web-dist` |
-| 3 | Build (Linux x86_64) | `cargo build --release --locked -p pcbcraft -p pcbcraft-cli` | The desktop app and CLI link. Uploads `linux-x86_64` |
+| 3 | Build (Linux x86_64) | `cargo build --release --locked -p pcbcraft -p pcbcraft-cli` | The desktop app and CLI link. Runs on `main`, in the merge queue and on manual dispatch. Uploads `linux-x86_64` |
 | 3 | Build (Windows x86_64) | `cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p pcbcraft -p pcbcraft-cli` | Cross-compiled on a Linux runner. Runs on `main`, in the merge queue and on manual dispatch, after the unit tests pass. Uploads `windows-x86_64` |
 | 4 | E2E | `cargo xtask e2e` | Every `a_newcomer_*` story and a walk of every page (see below) |
 | - | Site | the `npm run` checks in `site/` | Contrast, features, changelog reader, docs map, Astro check, build, links, content security policy, and a browser accessibility check |
 | - | CI result | none | The single required check |
 
-Licenses and advisories, Clippy and Lint gate the unit tests. The two wasm jobs,
-the Linux build and E2E wait only for Lint and Clippy. They run side by side
+Clippy and Lint gate the unit tests. The two wasm jobs,
+the Linux build and E2E also wait only for Lint and Clippy. They run side by side
 instead of one stage after the other. The "stage" numbers are a reading order,
 not a chain. The wasm work is two jobs (Check and Build) so the dev-profile checks
 run while the release bundle compiles. The browser smoke runs once, in Build
 (wasm), on the bundle it uploads.
 
-Each Rust job uses its own cargo home inside the job. Two jobs on one runner
-cannot rewrite each other's registry. The unit and E2E jobs move the build output
+The Rust jobs in `ci.yml` and `nightly.yml` share their setup through the composite
+action `.github/actions/rust-setup`: window system packages (`packages` adds more),
+a job private cargo home, and the Rust toolchain (`toolchain`, `components`,
+`targets`). Change the pinned Rust version there and in the workflows that do not
+use it (`cd.yml`, `release.yml`, `build-dist.yml`). Those check out an older commit
+or a tag that may not contain the action. Two jobs on one runner
+cannot rewrite each other's registry, because each has its own cargo home. The unit and E2E jobs move the build output
 to a larger disk when the runner's work folder is small.
+
+### Duration and cache tracking
+
+Each job in `ci.yml` (except CI result), and each self-hosted job in `nightly.yml`,
+ends by writing one line to its step summary: how long it took and whether the Rust
+cache was an exact hit (`.github/actions/job-summary`). The time runs from the
+job's first step, so it leaves out the queue wait and the cache save after the last
+step. "No exact hit" covers both a miss and a partial restore from an older key.
+
+`scripts/ci-job-durations.sh` reports the median duration and median queue wait of
+each job over recent runs, from the GitHub Actions API (`gh` signed in, one request
+per run read):
+
+```sh
+scripts/ci-job-durations.sh                     # last 20 completed CI runs
+scripts/ci-job-durations.sh -e push -b main     # runs of main only
+scripts/ci-job-durations.sh -w nightly.yml -n 10
+```
 
 ### Web bundle: with and without wasm-opt
 
@@ -213,6 +250,10 @@ lines. The tracker is `wdunn001/pcbcraft`.
   network. Rewrite the golden with `STATUS_BLESS=1 cargo test -p xtask status`.
 - Pull requests merged before the tracker moved name old issue numbers; the generator
   maps them through each issue's "Migrated from" line.
+- The website page `/status/` reads `site/src/data/status.json`. Sample data in
+  `site/src/data/status.sample.json` is used only when that file is missing and
+  `SITE_STATUS_SAMPLE=1`. The Site job builds the page, then `npm run test:status`
+  reads `dist/status/index.html`.
 
 ## Seeing UI changes
 
