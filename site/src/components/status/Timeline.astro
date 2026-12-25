@@ -1,0 +1,75 @@
+---
+// Two-line chart of roadmap lines in scope against lines built. No smoothing or forecast.
+import { TIMELINE_MISSING } from '../../data/status-definitions';
+import type { TimelinePoint } from '../../lib/status';
+
+interface Props {
+  points: TimelinePoint[];
+}
+const { points } = Astro.props;
+const width = 640;
+const height = 220;
+const pad = 28;
+const maxY = Math.max(1, ...points.map((p) => Math.max(p.lines_in_scope, p.lines_built)));
+const x = (i: number) => pad + (points.length <= 1 ? 0 : (i * (width - pad * 2)) / (points.length - 1));
+const y = (n: number) => height - pad - (n / maxY) * (height - pad * 2);
+const scopeLine = points.map((p, i) => `${x(i)},${y(p.lines_in_scope)}`).join(' ');
+const builtLine = points.map((p, i) => `${x(i)},${y(p.lines_built)}`).join(' ');
+---
+
+<section>
+  <p class="count" title="How many daily points the chart uses">{points.length} data points. No forecast.</p>
+  {points.length === 0 ? (
+    <p>{TIMELINE_MISSING}</p>
+  ) : (
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-labelledby="timeline-title" class="chart" data-points={points.length}>
+      <title id="timeline-title">Roadmap lines in scope and lines built, one point per day</title>
+      <polyline fill="none" stroke="currentColor" class="scope" stroke-width="2" points={scopeLine} data-count={points.length}></polyline>
+      <polyline fill="none" stroke="currentColor" class="built" stroke-width="2" points={builtLine} data-count={points.length}></polyline>
+    </svg>
+  )}
+  <div class="scroll">
+    <table>
+      <caption>Same numbers as the chart</caption>
+      <thead>
+        <tr>
+          <th scope="col">Date</th>
+          <th scope="col">Lines in scope</th>
+          <th scope="col">Lines built</th>
+        </tr>
+      </thead>
+      <tbody>
+        {points.length === 0 ? (
+          <tr>
+            <td colspan="3">No points</td>
+          </tr>
+        ) : (
+          points.map((point) => (
+            <tr data-date={point.date} data-scope={point.lines_in_scope} data-built={point.lines_built}>
+              <td>{point.date}</td>
+              <td>{point.lines_in_scope}</td>
+              <td>{point.lines_built}</td>
+            </tr>
+          ))
+        )}
+      </tbody>
+    </table>
+  </div>
+  {points.length > 0 && (
+    <p class="legend">
+      <span class="scope">Lines in scope</span>
+      <span class="built">Lines built</span>
+    </p>
+  )}
+</section>
+
+<style>
+  .count { color: var(--pc-muted); }
+  .chart { width: 100%; height: auto; color: var(--pc-text); background: var(--pc-surface); border: 1px solid var(--pc-line); border-radius: 8px; }
+  .scope { color: var(--pc-cyan); stroke: var(--pc-cyan); }
+  .built { color: var(--pc-mask); stroke: var(--pc-mask); }
+  .scroll { overflow-x: auto; margin-top: 1rem; }
+  table { width: 100%; border-collapse: collapse; background: var(--pc-surface); }
+  th, td { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--pc-line); text-align: left; }
+  .legend { display: flex; gap: 1.2rem; }
+</style>
