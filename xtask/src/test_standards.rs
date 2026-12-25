@@ -1,8 +1,10 @@
 //! `cargo xtask test-standards` enforces docs/testing-standard.md over `crates/` and `apps/`.
 //!
 //! # Rules
-//! - Scans for empty tests, bad `#[ignore]`, clock or network use, unseeded randomness and
-//!   golden vars other than `PCBCRAFT_BLESS`. Ratchets live in `ci/test-standards-baseline.txt`.
+//! - Scans for empty tests, clock or network use and unseeded randomness.
+//! - An `#[ignore]` needs both a reason and an issue number.
+//! - The only golden file variable is `PCBCRAFT_BLESS`.
+//! - A baseline count in `ci/test-standards-baseline.txt` may only fall.
 //! - Checks are text-only; `--bless` rewrites the baseline, never bless-var exemptions.
 //!
 //! # Dependencies

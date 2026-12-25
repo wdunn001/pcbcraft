@@ -1,15 +1,15 @@
-//! `cargo xtask status-data` writes `site/src/data/status.json`.
+//! `cargo xtask status-data` writes `site/src/data/status.json` from tracker, sources and ROADMAP.md.
 //! # Rules
-//! - Snapshot, features.yaml, ROADMAP.md and sources. `--refresh` uses `curl`. Tracker is `wdunn001/pcbcraft`.
-//!   Built needs merge and green CI. Released needs a release. `tested` matches `test:` to `#[test]`; misses use `missing_tests`.
-//!   Output is byte stable, sorted and scrubbed. Unknown tags, missing Tags and bad refs warn only.
-//!
+//! - Only `DEFAULT_REPO` is read, never the old tracker. `--refresh` uses `curl`.
+//! - Built needs a merge and the first green run on its merge commit or a later one.
+//! - Released needs a release published after the merge. Other states come from the Tags line.
+//! - `tested` needs a `test:` name that matches a `#[test]`. Misses go to `missing_tests`.
+//! - Output is byte stable and sorted. Unknown tags and bad references only warn.
+//! - A final guard fails the run if an internal host, address or path survives.
 //! # Dependencies
 //! - site/src/data/status.schema.json
 //! - site/src/data/features.yaml
-//! - ROADMAP.md
 //! - xtask/src/status_schema.rs
-//! - xtask/tests/fixtures/status/snapshot.json
 //! # Do not
 //! - Call the network from a test or from a run without `--refresh`.
 //! - Count closed issues or promise dates; the page shows evidence only.
