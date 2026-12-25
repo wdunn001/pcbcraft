@@ -27,12 +27,11 @@ const MAX_OPS: usize = 1_000_000;
 const MAX_APERTURES: usize = 64;
 const MAX_HITS: usize = 50_000;
 
-/// A directive carried in Gerber file comments, such as a layer name or
-/// polarity note; the reader keeps them so callers can inspect the intent of
-/// the file.
+/// A note the parser wrote about a file, such as that layer names were guessed
+/// from filenames. Callers show it to the person loading the files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotHint {
-    /// Text carried in a Gerber comment or parser note.
+    /// The note, written by the parser.
     pub message: String,
 }
 
@@ -60,13 +59,13 @@ pub enum PlotLayerKind {
     Unknown,
 }
 
-/// One D-code aperture with its raw template text and parsed size in
+/// One D-code aperture with its template letter and parsed size in
 /// millimetres; `function` is the attr_X attribute when the file carried one.
 #[derive(Clone, Debug)]
 pub struct PlotAperture {
     /// Gerber D-code number.
     pub code: u32,
-    /// Raw `%ADD` definition text from the file.
+    /// Template letter, such as `C`, `R` or `O`.
     pub template: String,
     /// Parsed width in millimetres.
     pub width_mm: f64,

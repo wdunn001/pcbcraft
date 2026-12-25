@@ -195,7 +195,7 @@ pub struct MeshPart {
     pub kind: PartKind,
     /// Viewer id, unique among parts of the same kind.
     pub name: String,
-    /// Footprint reference when this part is one placed component.
+    /// Component id when this part is one placed component.
     pub component: Option<Id>,
     /// Package family of a parametric body, such as `chip` or `soic`.
     pub family: Option<String>,
