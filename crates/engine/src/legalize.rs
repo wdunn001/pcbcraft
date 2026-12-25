@@ -255,7 +255,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: "placement.legalize",
-            description: "Move overlapping parts to remove courtyard overlaps and edge violations with the smallest moves; locked parts never move; snap to a grid; deterministic with the same input giving the same result",
+            description: "Move overlapping parts to remove courtyard overlaps and edge violations with the smallest moves; locked parts never move; snap to a grid; deterministic with the same input giving the same result; returns moved parts, unresolved pairs, and a message when a locked or out-of-scope part keeps a pair overlapping",
             input_schema: schema(
                 json!({
                     "scope": scope::schema(),
@@ -267,7 +267,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "layout.legalize.plan",
-            description: "Return the plan of moves the legalizer would make without applying them; the result lists parts to move and their target positions plus any pairs that cannot be cleared",
+            description: "Return the plan of moves the legalizer would make without applying them; the result lists parts to move and their target positions plus any pairs that cannot be cleared, and a message when a locked or out-of-scope part keeps a pair overlapping",
             input_schema: schema(
                 json!({
                     "scope": scope::schema(),
@@ -293,6 +293,44 @@ pub(super) fn run(
     }
 }
 
+fn footprint_reference(p: &Project, f: &Footprint) -> String {
+    p.component(f.component)
+        .map(|c| c.reference.clone())
+        .unwrap_or_else(|| format!("footprint {}", f.id))
+}
+
+fn is_fixed(p: &Project, scope: &Scope, f: &Footprint) -> bool {
+    f.locked == Some(true) || !scope.contains(p, f)
+}
+
+/// Plain message when an unresolved pair includes a locked or out-of-scope footprint.
+fn unresolved_message(p: &Project, scope: &Scope, unresolved: &[(Id, Id)]) -> Option<String> {
+    let mut refs: Vec<String> = Vec::new();
+    for &(a_id, b_id) in unresolved {
+        let (Some(a), Some(b)) = (footprint_by_id(p, a_id), footprint_by_id(p, b_id)) else {
+            continue;
+        };
+        if is_fixed(p, scope, a) || is_fixed(p, scope, b) {
+            for r in [footprint_reference(p, a), footprint_reference(p, b)] {
+                if !refs.contains(&r) {
+                    refs.push(r);
+                }
+            }
+        }
+    }
+    if refs.is_empty() {
+        return None;
+    }
+    let names = match refs.as_slice() {
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        _ => refs.join(", "),
+    };
+    Some(format!(
+        "Could not clear overlap between {names} because a part is locked or outside the scope; unlock one of them to allow moving."
+    ))
+}
+
 fn legalize(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: LegalizeParams = super::parse(params)?;
     let scope = Scope::from_value(p, &a.scope)?;
@@ -302,6 +340,7 @@ fn legalize(p: &mut Project, params: &Value) -> Result<Value, Error> {
         ));
     }
     let plan = plan_moves(p, &scope, a.max_passes, a.grid);
+    let message = unresolved_message(p, &scope, &plan.unresolved);
     let mut moved = Vec::new();
     for (fid, pos) in &plan.moves {
         let Some(f) = p
@@ -323,7 +362,11 @@ fn legalize(p: &mut Project, params: &Value) -> Result<Value, Error> {
         .into_iter()
         .map(|(a, b)| json!({"a": a, "b": b}))
         .collect::<Vec<_>>();
-    Ok(json!({"moved": moved, "unresolved": unresolved, "passes": plan.passes}))
+    let mut result = json!({"moved": moved, "unresolved": unresolved, "passes": plan.passes});
+    if let Some(msg) = message {
+        result["message"] = Value::String(msg);
+    }
+    Ok(result)
 }
 
 fn legalize_plan(p: &Project, params: &Value) -> Result<Value, Error> {
@@ -335,6 +378,7 @@ fn legalize_plan(p: &Project, params: &Value) -> Result<Value, Error> {
         ));
     }
     let plan = plan_moves(p, &scope, a.max_passes, a.grid);
+    let message = unresolved_message(p, &scope, &plan.unresolved);
     let moves: Vec<Value> = plan
         .moves
         .into_iter()
@@ -345,7 +389,11 @@ fn legalize_plan(p: &Project, params: &Value) -> Result<Value, Error> {
         .into_iter()
         .map(|(a, b)| json!({"a": a, "b": b}))
         .collect();
-    Ok(json!({"moves": moves, "unresolved": unresolved, "passes": plan.passes}))
+    let mut result = json!({"moves": moves, "unresolved": unresolved, "passes": plan.passes});
+    if let Some(msg) = message {
+        result["message"] = Value::String(msg);
+    }
+    Ok(result)
 }
 
 /// Compute the bounding box of a footprint in world coordinates.

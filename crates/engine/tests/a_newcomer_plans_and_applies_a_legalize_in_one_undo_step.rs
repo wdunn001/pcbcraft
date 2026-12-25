@@ -168,3 +168,86 @@ fn plan_shows_locked_parts_will_not_move() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn locked_overlap_is_reported_with_a_plain_message() -> Result<(), String> {
+    let mut s = Session::default();
+    s.project.auto_sync = false;
+    let _ = make_overlapping(&mut s)?;
+    for f in &mut s.project.board.footprints {
+        f.locked = Some(true);
+    }
+    let before: Vec<(u64, f64, f64)> = s
+        .project
+        .board
+        .footprints
+        .iter()
+        .map(|f| (f.id, f.position.x, f.position.y))
+        .collect();
+
+    for cmd in ["layout.legalize.plan", "placement.legalize"] {
+        let result = run(&mut s, cmd, json!({"scope": {"layers": ["F.Cu"]}}))?;
+        let unresolved = result["result"]["unresolved"]
+            .as_array()
+            .ok_or_else(|| format!("{cmd} result has no unresolved array"))?;
+        assert_eq!(
+            unresolved.len(),
+            1,
+            "{cmd} should report the locked overlapping pair in unresolved"
+        );
+        let msg = result["result"]["message"]
+            .as_str()
+            .ok_or_else(|| format!("{cmd} result has no plain message"))?;
+        assert!(
+            msg.contains("R1") && msg.contains("R2"),
+            "{cmd} message should name both overlapping references, got: {msg}"
+        );
+        assert!(
+            msg.to_lowercase().contains("unlock"),
+            "{cmd} message should tell the user to unlock one of them, got: {msg}"
+        );
+    }
+
+    for (f, (id, x, y)) in s.project.board.footprints.iter().zip(&before) {
+        assert_eq!(f.id, *id, "footprint id should not change");
+        assert_eq!(
+            f.position.x, *x,
+            "locked footprint {} x should not move",
+            f.id
+        );
+        assert_eq!(
+            f.position.y, *y,
+            "locked footprint {} y should not move",
+            f.id
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_solvable_overlap_has_no_message() -> Result<(), String> {
+    let mut s = Session::default();
+    s.project.auto_sync = false;
+    let _ = make_overlapping(&mut s)?;
+
+    let plan_result = run(
+        &mut s,
+        "layout.legalize.plan",
+        json!({"scope": {"layers": ["F.Cu"]}}),
+    )?;
+    assert!(
+        plan_result["result"].get("message").is_none(),
+        "a solvable plan should not include a message"
+    );
+
+    let apply_result = run(
+        &mut s,
+        "placement.legalize",
+        json!({"scope": {"layers": ["F.Cu"]}}),
+    )?;
+    assert!(
+        apply_result["result"].get("message").is_none(),
+        "a solvable legalize should not include a message"
+    );
+    Ok(())
+}
