@@ -505,6 +505,7 @@ jobs:
       - run: npm run test:docs-map
       - run: npm run check
       - run: npm run build
+      - run: npm run test:status
       - run: npm run test:links
       - run: npm run test:csp
       # The browser check needs playwright-core and axe-core next to a Chromium build.

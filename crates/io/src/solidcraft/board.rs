@@ -83,7 +83,17 @@ pub fn solidcraft_board(
         if !wanted {
             continue;
         }
-        let merged = merge(mesh.parts.iter().filter(|p| p.kind == kind));
+        // Assembly marks are copper in the exchange model.
+        let mark = match kind {
+            PartKind::CopperTop => Some(PartKind::MarkTop),
+            PartKind::CopperBottom => Some(PartKind::MarkBottom),
+            _ => None,
+        };
+        let merged = merge(
+            mesh.parts
+                .iter()
+                .filter(|p| p.kind == kind || Some(p.kind) == mark),
+        );
         if merged.indices.is_empty() {
             continue;
         }

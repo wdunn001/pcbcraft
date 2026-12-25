@@ -24,6 +24,7 @@ use crate::parametric_body::ParametricBody;
 pub use board_mesh_bench::bench_project_600_parts;
 use pcbcraft_doc::{ArtKind, ArtShape, Footprint, Id, Layer, Pad, Project};
 use pcbcraft_geom::Point;
+use pcbcraft_geom::poly::{Region, difference};
 use pcbcraft_library::Model3D;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -58,6 +59,10 @@ pub enum PartKind {
     Board,
     CopperTop,
     CopperBottom,
+    /// Optical assembly marks on the top face, kept apart from the copper so they stand out.
+    MarkTop,
+    /// Optical assembly marks on the bottom face.
+    MarkBottom,
     MaskTop,
     MaskBottom,
     SilkTop,
@@ -72,6 +77,8 @@ impl PartKind {
             Self::Board => "board",
             Self::CopperTop => "copper_top",
             Self::CopperBottom => "copper_bottom",
+            Self::MarkTop => "mark_top",
+            Self::MarkBottom => "mark_bottom",
             Self::MaskTop => "mask_top",
             Self::MaskBottom => "mask_bottom",
             Self::SilkTop => "silk_top",
@@ -401,8 +408,11 @@ struct Warnings {
 }
 impl Warnings {
     fn note(&mut self, message: &'static str) {
+        self.add(message, 1);
+    }
+    fn add(&mut self, message: &'static str, n: usize) {
         let count = self.counts.entry(message).or_insert(0);
-        *count = count.saturating_add(1);
+        *count = count.saturating_add(n);
     }
     fn finish(self) -> Vec<String> {
         self.counts
@@ -565,6 +575,84 @@ fn usable_holes(outer: &[Point], holes: Vec<Vec<Point>>, skipped: &mut usize) ->
         }
     }
     kept.into_iter().map(|(h, _)| h).collect()
+}
+/// One surface to extrude: a counter-clockwise outline and the holes inside it.
+type Surface = (Vec<Point>, Vec<Vec<Point>>);
+
+/// Apply cut-outs to an outline before it is extruded. Each ring is paired with
+/// true when it is a cut-out.
+///
+/// A cut-out that crosses the outline or overlaps another ring is merged with
+/// every ring it touches and subtracted from the outline, which may leave a
+/// notch or split the surface. Other rings stay as holes, in their given order.
+///
+/// # Dependencies
+/// - crates/geom/src/poly.rs (`difference`)
+fn carve(outline: &[Point], rings: Vec<(Vec<Point>, bool)>) -> Vec<Surface> {
+    let bounds: Vec<(Point, Point)> = rings.iter().map(|(r, _)| ring_bounds(r)).collect();
+    let touch = |i: usize, j: usize| {
+        i != j && bounds_overlap(&bounds[i], &bounds[j]) && rings_conflict(&rings[i].0, &rings[j].0)
+    };
+    let mut merged = vec![false; rings.len()];
+    let mut queue: Vec<usize> = (0..rings.len())
+        .filter(|&i| {
+            let (ring, cutout) = &rings[i];
+            *cutout
+                && (!ring.iter().all(|p| point_in_polygon(outline, *p))
+                    || edges_conflict(outline, ring)
+                    || (0..rings.len()).any(|j| touch(i, j)))
+        })
+        .collect();
+    for &i in &queue {
+        merged[i] = true;
+    }
+    while let Some(i) = queue.pop() {
+        for (j, taken) in merged.iter_mut().enumerate() {
+            if !*taken && touch(i, j) {
+                *taken = true;
+                queue.push(j);
+            }
+        }
+    }
+    let mut cut: Region = vec![];
+    let mut free: Vec<Vec<Point>> = vec![];
+    for ((ring, _), taken) in rings.into_iter().zip(merged) {
+        if taken {
+            cut.push(vec![ring]);
+        } else {
+            free.push(ring);
+        }
+    }
+    if cut.is_empty() {
+        return vec![(outline.to_vec(), free)];
+    }
+    let mut surfaces: Vec<Surface> = difference(&[vec![outline.to_vec()]], &cut)
+        .iter()
+        .filter_map(|piece| {
+            let (outer, inner) = piece.split_first()?;
+            Some((
+                clean_ring(outer)?,
+                inner.iter().filter_map(|r| clean_ring(r)).collect(),
+            ))
+        })
+        .collect();
+    let mut outside = vec![];
+    for ring in free {
+        let home = ring.first().and_then(|p| {
+            surfaces
+                .iter()
+                .position(|(outer, _)| point_in_polygon(outer, *p))
+        });
+        match home {
+            Some(i) => surfaces[i].1.push(ring),
+            None => outside.push(ring),
+        }
+    }
+    // A ring outside every surface is left for `prism` to report as not cut.
+    if let Some(first) = surfaces.first_mut() {
+        first.1.extend(outside);
+    }
+    surfaces
 }
 fn convex(ring: &[Point]) -> bool {
     (0..ring.len()).all(|i| {
@@ -769,8 +857,10 @@ impl Builder<'_> {
             None => match triangulate(outer, &[]) {
                 Some((v, t)) => {
                     if !holes.is_empty() {
-                        warnings
-                            .note("polygons with holes could not be triangulated; holes ignored");
+                        warnings.add(
+                            "holes were left out because their surface could not be triangulated",
+                            holes.len(),
+                        );
                     }
                     (false, v, t)
                 }
@@ -819,7 +909,7 @@ impl Builder<'_> {
 fn board_part_materials(kind: PartKind, gold_finish: bool) -> (MaterialClass, MaterialClass) {
     match kind {
         PartKind::Board => (MaterialClass::Ceramic, MaterialClass::Ceramic),
-        PartKind::CopperTop | PartKind::CopperBottom => {
+        PartKind::CopperTop | PartKind::CopperBottom | PartKind::MarkTop | PartKind::MarkBottom => {
             if gold_finish {
                 (MaterialClass::GoldContact, MaterialClass::GoldContact)
             } else {
@@ -1426,10 +1516,17 @@ pub fn board_mesh_with_dir(
             drills.extend(clean_ring(&circle_ring(hole.position, hole.diameter / 2.0)));
         }
     }
-    for cut in &p.board.cutouts {
-        drills.extend(clean_ring(&circle_ring(cut.center, cut.radius)));
-    }
-    let slab_holes = drills;
+    let cutouts: Vec<Vec<Point>> = p
+        .board
+        .cutouts
+        .iter()
+        .filter_map(|cut| clean_ring(&circle_ring(cut.center, cut.radius)))
+        .collect();
+    let slab_holes: Vec<(Vec<Point>, bool)> = drills
+        .into_iter()
+        .map(|ring| (ring, false))
+        .chain(cutouts.into_iter().map(|ring| (ring, true)))
+        .collect();
 
     if layers.board {
         let (cap, wall) = board_part_materials(PartKind::Board, gold_finish);
@@ -1439,7 +1536,11 @@ pub fn board_mesh_with_dir(
             cap,
             wall,
         );
-        if !b.prism(&outline, slab_holes.clone(), 0.0, thickness, &mut warnings)? {
+        let mut built = false;
+        for (outer, holes) in carve(&outline, slab_holes.clone()) {
+            built |= b.prism(&outer, holes, 0.0, thickness, &mut warnings)?;
+        }
+        if !built {
             return Err("the board outline could not be triangulated".into());
         }
         parts.push(b.part);
@@ -1478,10 +1579,6 @@ pub fn board_mesh_with_dir(
                 let hole = (via.drill > 0.0).then(|| circle_ring(via.position, via.drill / 2.0));
                 b.prism(&ring, hole.into_iter().collect(), z0, z1, &mut warnings)?;
             }
-            for f in p.board.fiducials.iter().filter(|f| f.layer == side) {
-                let ring = circle_ring(f.position, f.diameter / 2.0);
-                b.prism(&ring, vec![], z0, z1, &mut warnings)?;
-            }
             if top {
                 for tie in &p.board.netties {
                     let (s, c) = tie.rotation.to_radians().sin_cos();
@@ -1510,6 +1607,24 @@ pub fn board_mesh_with_dir(
             }
             if !b.part.indices.is_empty() {
                 parts.push(b.part);
+            }
+            let kind = if top {
+                PartKind::MarkTop
+            } else {
+                PartKind::MarkBottom
+            };
+            let mut marks = new_builder(
+                MeshPart::new(kind, kind.name().into()),
+                &mut budget,
+                cap,
+                wall,
+            );
+            for f in p.board.fiducials.iter().filter(|f| f.layer == side) {
+                let ring = circle_ring(f.position, f.diameter / 2.0);
+                marks.prism(&ring, vec![], z0, z1, &mut warnings)?;
+            }
+            if !marks.part.indices.is_empty() {
+                parts.push(marks.part);
             }
         }
     }
@@ -1544,10 +1659,17 @@ pub fn board_mesh_with_dir(
                     }
                 }
             }
+            // A mark is bare copper, so the mask is open over it.
+            let side = if top { Layer::Front } else { Layer::Back };
+            for f in p.board.fiducials.iter().filter(|f| f.layer == side) {
+                let ring = circle_ring(f.position, f.diameter / 2.0 + MASK_MARGIN);
+                openings.extend(clean_ring(&ring));
+            }
             if holes.len() + openings.len() > MAX_HOLES_PER_POLYGON {
                 warnings.note("mask sheets had too many openings; pad openings were left out");
             } else {
-                holes.extend(openings);
+                // An opening over its own pad drill takes the drill with it.
+                holes.extend(openings.into_iter().map(|ring| (ring, true)));
             }
             let (cap, wall) = board_part_materials(kind, gold_finish);
             let mut b = new_builder(
@@ -1556,7 +1678,9 @@ pub fn board_mesh_with_dir(
                 cap,
                 wall,
             );
-            b.prism(&outline, holes, z0, z1, &mut warnings)?;
+            for (outer, inner) in carve(&outline, holes) {
+                b.prism(&outer, inner, z0, z1, &mut warnings)?;
+            }
             parts.push(b.part);
         }
     }
@@ -1969,6 +2093,182 @@ mod tests {
         let caps = 2 * (4 + 36 + 24 + 12 + 2 * 3);
         let walls = 4 * (4 + 36 + 24 + 12);
         assert_eq!(slab.positions.len(), caps + walls);
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    /// True when a top face triangle of the slab lies over `at`.
+    fn covered(slab: &MeshPart, at: Point) -> bool {
+        let top = slab.positions.iter().map(|v| v[2]).fold(f64::MIN, f64::max);
+        slab.indices.as_chunks::<3>().0.iter().any(|t| {
+            let v = t.map(|i| slab.positions[i as usize]);
+            let [a, b, c] = v.map(|p| Point::new(p[0], p[1]));
+            v.iter().all(|p| close(p[2], top))
+                && [cross(a, b, at), cross(b, c, at), cross(c, a, at)]
+                    .iter()
+                    .all(|side| *side > 0.0)
+        })
+    }
+
+    #[test]
+    fn a_cutout_inside_the_outline_leaves_no_top_face_over_its_centre() -> Check {
+        let mut p = base();
+        p.board.cutouts.push(Cutout {
+            id: 201,
+            center: Point::new(11.0, 13.0),
+            radius: 4.0,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(11.1, 13.2)));
+        assert!(covered(slab, Point::new(25.1, 13.2)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_cutout_that_crosses_the_outline_notches_the_board_and_mask() -> Check {
+        let mut p = base();
+        // An L shape: the upper right quarter of the board is missing.
+        p.board.outline = Some(
+            [
+                (0.0, 0.0),
+                (40.0, 0.0),
+                (40.0, 20.0),
+                (20.0, 20.0),
+                (20.0, 30.0),
+                (0.0, 30.0),
+            ]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec(),
+        );
+        p.board.cutouts.push(Cutout {
+            id: 201,
+            center: Point::new(20.0, 25.0),
+            radius: 3.0,
+        });
+        let mesh = board_mesh(
+            &p,
+            MeshLayers {
+                board: true,
+                mask: true,
+                ..slab_only()
+            },
+        )?;
+        for kind in [PartKind::Board, PartKind::MaskTop, PartKind::MaskBottom] {
+            let surface = part(&mesh, kind)?;
+            assert!(!covered(surface, Point::new(18.1, 25.2)), "{kind:?}");
+            assert!(covered(surface, Point::new(5.1, 25.2)), "{kind:?}");
+        }
+        // The outline is 1000 mm^2 and half of the 36 sided circle lies inside it.
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(
+            // The boolean works on a nanometre grid.
+            (volume(slab) - (1000.0 - polygon_area(3.0, 36) / 2.0) * 1.6).abs() < 1e-3,
+            "{}",
+            volume(slab)
+        );
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn a_cutout_that_overlaps_a_mounting_hole_cuts_both() -> Check {
+        let mut p = base();
+        p.board.cutouts.push(Cutout {
+            id: 201,
+            center: Point::new(10.0, 10.0),
+            radius: 3.0,
+        });
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(14.0, 10.0),
+            diameter: 3.0,
+            end: None,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(8.1, 10.2)), "the cutout is open");
+        assert!(!covered(slab, Point::new(14.6, 10.2)), "the hole is open");
+        assert!(covered(slab, Point::new(20.1, 10.2)));
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hole_inside_a_cutout_is_cut_without_a_warning() -> Check {
+        let mut p = base();
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(10.0, 10.0),
+            diameter: 1.0,
+            end: None,
+        });
+        p.board.cutouts.push(Cutout {
+            id: 203,
+            center: Point::new(10.0, 10.0),
+            radius: 2.0,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        assert!(!covered(
+            part(&mesh, PartKind::Board)?,
+            Point::new(11.6, 10.2)
+        ));
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn a_surface_that_loses_its_holes_warns_with_how_many() -> Check {
+        // 400 holes of 36 corners pass the merged vertex limit of one surface.
+        let outer =
+            [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)].map(|(x, y)| Point::new(x, y));
+        let holes: Vec<Vec<Point>> = (0..400)
+            .map(|i| {
+                let at = Point::new(f64::from(i % 20) * 4.5 + 5.0, f64::from(i / 20) * 4.5 + 5.0);
+                circle_ring(at, 2.0)
+            })
+            .collect();
+        let mut budget = Budget { triangles: 0 };
+        let mut warnings = Warnings::default();
+        let mut b = new_builder(
+            MeshPart::new(PartKind::Board, "board".into()),
+            &mut budget,
+            MaterialClass::MouldCompound,
+            MaterialClass::MouldCompound,
+        );
+        assert!(b.prism(&outer, holes, 0.0, 1.6, &mut warnings)?);
+        assert_eq!(
+            warnings.finish(),
+            vec!["400 holes were left out because their surface could not be triangulated"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_assembly_mark_on_each_side_makes_one_part_on_each_side() -> Check {
+        let mut p = base();
+        for (id, x, layer) in [(201, 8.0, Layer::Front), (202, 20.0, Layer::Back)] {
+            p.board.fiducials.push(pcbcraft_doc::Fiducial {
+                id,
+                position: Point::new(x, 10.0),
+                diameter: 1.0,
+                layer,
+            });
+        }
+        let mesh = board_mesh(&p, MeshLayers::default())?;
+        for (kind, z0) in [
+            (PartKind::MarkTop, p.board.thickness),
+            (PartKind::MarkBottom, -COPPER_THICKNESS),
+        ] {
+            assert_eq!(mesh.parts.iter().filter(|m| m.kind == kind).count(), 1);
+            let (lo, hi) = part(&mesh, kind)?.bounds().ok_or("an empty mark")?;
+            assert!(close(lo[2], z0) && close(hi[2], z0 + COPPER_THICKNESS));
+        }
+        assert!(
+            mesh.parts
+                .iter()
+                .all(|m| !matches!(m.kind, PartKind::CopperTop | PartKind::CopperBottom))
+        );
         assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
         Ok(())
     }
@@ -2721,6 +3021,17 @@ mod tests {
                 > part(&without, PartKind::Board)?.positions.len(),
             "the showcase mounting holes are cut into the 3D slab"
         );
+        for hole in &p.board.holes {
+            let slab = part(&with_holes, PartKind::Board)?;
+            // Slightly off centre, so the point does not sit on a triangle edge.
+            let at = Point::new(hole.position.x + 0.013, hole.position.y + 0.017);
+            assert!(!covered(slab, at), "hole {} is covered", hole.id);
+            assert!(
+                covered(part(&without, PartKind::Board)?, at),
+                "without its hole the board is solid at {}",
+                hole.id
+            );
+        }
         Ok(())
     }
 }
