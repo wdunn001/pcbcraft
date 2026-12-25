@@ -1,0 +1,33 @@
+---
+// State pill: colour plus the state word. Never colour alone.
+import { STATE_LABELS, STATE_TONES, type StateId } from '../../data/status-definitions';
+
+interface Props {
+  state: string;
+}
+const { state } = Astro.props;
+const id = (state in STATE_LABELS ? state : 'unlinked') as StateId;
+const label = STATE_LABELS[id] ?? state;
+const tone = STATE_TONES[id] ?? 'muted';
+---
+
+<span class={`pill tone-${tone}`} title={`Delivery state: ${label}`}>{label}</span>
+
+<style>
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.55rem;
+    font: 600 0.72rem/1.4 var(--pc-font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+  }
+  .tone-muted { color: var(--pc-muted); }
+  .tone-cyan { color: var(--pc-cyan); }
+  .tone-gold { color: var(--pc-gold); }
+  .tone-copper { color: var(--pc-copper); }
+  .tone-mask { color: var(--pc-mask); }
+</style>

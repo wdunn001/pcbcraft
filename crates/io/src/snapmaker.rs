@@ -275,21 +275,17 @@ fn check_axis(
 }
 
 /// Rewrites one generic G-code file as a Snapmaker file.
-///
-/// Why: the machine rejects files without the header and spins at the wrong speed when
-/// handed RPM. The header numbers must come from the body that follows.
-///
 /// # Rules
-/// Drops generator preamble, `M2`, `M5` and `M400` lines and adds the profile ones.
-/// Refuses `G2`/`G3`, `G91`, `M0`, `M6`, an `M3` without a speed, a coordinate outside
-/// `[0, work]` on X and Y or deeper than the work height on Z, and spindle percent outside
-/// the profile range. `file_total_lines` counts every line of the returned text.
-///
+/// - Header is required. Header numbers come from the following body.
+/// - Drop preamble, `M2`, `M5`, `M400`. Add the profile lines.
+/// - Refuse `G2`, `G3`, `G91`, `M0`, `M6`, `M3` with no speed.
+/// - Refuse X or Y outside `[0, work]`. Refuse Z past work height.
+/// - Refuse spindle percent outside the profile. Count every returned line.
 /// # Dependencies
-/// `crates/io/src/cam.rs`, `crates/io/src/cam_drill.rs` produce the input.
-///
+/// - crates/io/src/cam.rs (generic mill G-code)
+/// - crates/io/src/cam_drill.rs (generic drill G-code)
 /// # Do not
-/// Add timestamps or anything else that changes between runs.
+/// - Add timestamps or anything else that changes between runs.
 pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, String> {
     let mut body: Vec<String> = Vec::new();
     let mut bounds = Bounds {

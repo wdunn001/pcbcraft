@@ -1,24 +1,16 @@
-//! Board tab: finish and the layer table (the shape cards live in `board_shape.rs`).
-//!
-//! Context: mockup `dialog-project-board`. Finish and the plated edge are board
-//! facts; the stackup card edits the recorded layer rows (material, thickness, Dk, Df,
-//! copper weight) and the number of copper layers.
-//! Local rules: layer rows are written with `board.set_layer_record`, which wants name,
-//! kind and thickness on every call, so `record_params` always sends all three.
-//! The copper count changes only through `board.stackup_add_pair` and
-//! `board.stackup_remove_layer`, which keep copper already drawn on its layer.
-//!
+//! Board tab: finish and the layer table. Shape cards live in `board_shape.rs`.
+//! # Rules
+//! - Finish and the plated edge are board facts.
+//! - The stackup card edits material, thickness, Dk, Df, copper weight.
+//! - `board.set_layer_record` wants name, kind, thickness on every call. `record_params` sends all three.
+//! - Copper count changes only through `board.stackup_add_pair` and `board.stackup_remove_layer`. Drawn copper stays on its layer.
+//! - Corner treatment on export is left out. The old styles rebuilt a rectangle from width and height. A free-form outline has neither.
 //! # Dependencies
-//! - crates/doc/src/lib.rs (`LayerRecord`), crates/doc/src/material.rs (`MATERIALS`)
-//! - crates/engine/src/lib.rs (`board.set_finish`, `board.set_stackup`,
-//!   `board.set_machining`, `board.set_layer_record`, `board.remove_layer_record`,
-//!   `board.stackup_add_pair`, `board.stackup_remove_layer`, `board.clear_layer_records`)
-//!
-//! Corner treatment (None, Round, Chamfer on export) is not offered: the old corner styles
-//! only rebuilt a rectangle from a width and a height, which no free-form outline has.
-//!
+//! - crates/doc/src/lib.rs (`LayerRecord`)
+//! - crates/doc/src/material.rs (`MATERIALS`)
+//! - crates/engine/src/lib.rs (`board.set_layer_record`, `board.stackup_add_pair`, `board.stackup_remove_layer`)
 //! # Do not
-//! - Compute outline vertices here; the engine owns the geometry.
+//! - Compute outline vertices here. The engine owns the geometry.
 use super::{NUMBER_WIDTH, SELECT_WIDE, SELECT_WIDTH, mm_spec, note, num, secondary};
 use crate::ui_kit::button::{self, Size};
 use crate::ui_kit::card::{card, card_flush};

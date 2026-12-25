@@ -1,0 +1,148 @@
+// Status page tests. They read the built HTML so a missing table row or an empty pill fails.
+// Context: CI builds the site, then runs `npm run test:status`.
+// Rules: wording comes from status-definitions.ts. Timeline numbers come from the snapshot.
+// Do not: compare a helper to itself.
+
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  NO_RELEASE_NOTICE,
+  OWNER_UNTESTED_MARK,
+  STATE_LABELS,
+} from '../../data/status-definitions.ts';
+import {
+  isStale,
+  loadStatusData,
+  ownerUntestedMark,
+  releaseNotice,
+  timelinePoints,
+} from '../../lib/status-core.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const siteRoot = join(here, '..', '..', '..');
+const builtPage = join(siteRoot, 'dist', 'status', 'index.html');
+const fixtureJson = join(here, 'timeline.fixture.json');
+
+function readBuilt(path: string) {
+  assert.ok(existsSync(path), `${path} is missing. Build the site before this test.`);
+  return readFileSync(path, 'utf8');
+}
+
+function pillTexts(html: string) {
+  return [...html.matchAll(/<span\b[^>]*class="[^"]*\bpill\b[^"]*"[^>]*>([^<]*)<\/span>/g)].map(
+    (match) => match[1].trim(),
+  );
+}
+
+function timelineRows(html: string) {
+  return [...html.matchAll(/<tr\b[^>]*data-date="([^"]+)"[^>]*data-scope="([^"]+)"[^>]*data-built="([^"]+)"[^>]*>/g)].map(
+    (match) => ({
+      date: match[1],
+      lines_in_scope: Number(match[2]),
+      lines_built: Number(match[3]),
+    }),
+  );
+}
+
+function chartPointCount(html: string) {
+  const svg = html.match(/<svg\b[^>]*data-points="(\d+)"[^>]*>/);
+  if (!svg) return 0;
+  return Number(svg[1]);
+}
+
+describe('state_pill_has_text_label', () => {
+  it('renders every state word in a pill on the built page', () => {
+    const html = readBuilt(builtPage);
+    const texts = pillTexts(html);
+    assert.ok(texts.length > 0, 'the built page has no pills');
+    for (const text of texts) {
+      assert.ok(text.length > 0, 'a pill has no text label');
+    }
+    for (const label of Object.values(STATE_LABELS)) {
+      assert.ok(texts.includes(label), `legend is missing the pill text ${label}`);
+    }
+  });
+});
+
+describe('no_release_shows_the_notice', () => {
+  it('says No release yet when the snapshot has no release', () => {
+    assert.equal(releaseNotice(null), NO_RELEASE_NOTICE);
+    assert.equal(releaseNotice(''), NO_RELEASE_NOTICE);
+    assert.equal(releaseNotice('v0.1.0'), 'v0.1.0');
+    const html = readBuilt(builtPage);
+    const data = loadStatusData();
+    if (!data.source.latest_release) {
+      assert.ok(html.includes(NO_RELEASE_NOTICE), 'built page is missing No release yet');
+    }
+  });
+});
+
+describe('stale_banner_after_seven_days', () => {
+  it('marks a snapshot older than seven days as stale', () => {
+    const data = { stale: false, generated_at: '2026-10-29T23:00:00Z' };
+    assert.equal(isStale(data, new Date('2026-11-06T23:00:01Z')), true);
+    assert.equal(isStale(data, new Date('2026-11-05T22:00:00Z')), false);
+    assert.equal(isStale({ stale: true, generated_at: '2026-12-25T00:00:00Z' }, new Date('2026-12-25T01:00:00Z')), true);
+  });
+});
+
+describe('timeline_table_matches_chart_points', () => {
+  it('keeps the built table in step with the snapshot and the chart', () => {
+    const html = readBuilt(builtPage);
+    const points = timelinePoints(loadStatusData());
+    const rows = timelineRows(html);
+    assert.equal(rows.length, points.length);
+    assert.deepEqual(rows, points);
+    assert.equal(chartPointCount(html), points.length);
+    if (points.length === 0) {
+      assert.ok(html.includes('No points'), 'empty timeline is missing the No points row');
+    }
+  });
+
+  it('renders fixture points as matching chart and table rows', () => {
+    const outDir = join(siteRoot, 'dist-status-fixture');
+    rmSync(outDir, { recursive: true, force: true });
+    try {
+      execFileSync('npx', ['astro', 'build', '--outDir', outDir], {
+        cwd: siteRoot,
+        env: { ...process.env, SITE_STATUS_JSON: fixtureJson },
+        stdio: 'inherit',
+      });
+      const html = readBuilt(join(outDir, 'status', 'index.html'));
+      const points = timelinePoints(JSON.parse(readFileSync(fixtureJson, 'utf8')));
+      const rows = timelineRows(html);
+      assert.equal(points.length, 2);
+      assert.deepEqual(rows, points);
+      assert.equal(chartPointCount(html), points.length);
+      const scope = html.match(/<polyline\b[^>]*class="[^"]*\bscope\b[^"]*"[^>]*data-count="(\d+)"/);
+      const built = html.match(/<polyline\b[^>]*class="[^"]*\bbuilt\b[^"]*"[^>]*data-count="(\d+)"/);
+      assert.equal(Number(scope?.[1]), points.length);
+      assert.equal(Number(built?.[1]), points.length);
+      for (const point of points) {
+        assert.ok(html.includes(`>${point.date}<`), `table is missing ${point.date}`);
+        assert.ok(html.includes(`>${point.lines_in_scope}<`), `table is missing ${point.lines_in_scope}`);
+        assert.ok(html.includes(`>${point.lines_built}<`), `table is missing ${point.lines_built}`);
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('owner_untested_built_item_shows_the_mark', () => {
+  it('marks a built issue the owner has not run', () => {
+    assert.equal(ownerUntestedMark({ state: 'built', owner_tested: false }), OWNER_UNTESTED_MARK);
+    assert.equal(ownerUntestedMark({ state: 'built', owner_tested: true }), null);
+    assert.equal(ownerUntestedMark({ state: 'ready', owner_tested: false }), null);
+    const html = readBuilt(builtPage);
+    const data = loadStatusData();
+    const needsMark = data.issues.some((issue) => ownerUntestedMark(issue));
+    if (needsMark) {
+      assert.ok(html.includes(OWNER_UNTESTED_MARK), 'built page is missing the owner mark');
+    }
+  });
+});
