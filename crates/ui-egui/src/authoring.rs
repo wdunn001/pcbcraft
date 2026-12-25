@@ -1962,6 +1962,14 @@ impl App {
                                         .on_hover_text(pin_style_tip(s));
                                 }
                             }).response.named("Pin graphical style");
+                            let mut hidden = !pin.visible;
+                            if ui
+                                .checkbox(&mut hidden, t!("library.library_editor.pin_hidden"))
+                                .on_hover_text(t!("library.library_editor.pin_hidden.tip"))
+                                .changed()
+                            {
+                                pin.visible = !hidden;
+                            }
                             if ui
                                 .button(t!("library.library_editor.delete_pin"))
                                 .on_hover_text(t!("library.library_editor.delete_pin.tip"))
