@@ -29,6 +29,7 @@ export const NAV: NavItem[] = [
 export const MORE: NavItem[] = [
   { label: 'About', path: 'about/' },
   { label: 'Brand', path: 'brand/' },
+  { label: 'Status', path: 'status/' },
   { label: 'License', path: 'license/' },
 ];
 

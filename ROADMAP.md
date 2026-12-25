@@ -41,7 +41,7 @@ issue can stay open after its line is ticked while follow-up slices remain.
 - [x] Plated through-hole pads, circular/oval offset drills, front/back pad bridges
 - [x] Library writers: `library.export` and footprint export that keeps pads, 3D model and extra nodes (#125)
 - [ ] Interactive canvas library drawing (#124) and the Libraries tab Export actions (#289)
-- [ ] Repeated common pins across symbol units (#126) (the model accepts common power pins across units and a test covers it; the story for a quad part is missing)
+- [x] Repeated common pins across symbol units (#17): a quad part draws its supply pins on every unit and keeps one net and one pad for each number
 - [x] Place SMD parts on the bottom side: Flip to bottom and Flip to top from the Layout right-click menu (#129; `footprint.flip`, e2e `board_side`)
 - [x] Graphical pin styles on project-library symbols (#127)
 - [x] Unplated footprint holes and board mounting holes/slots (#128)

@@ -1,0 +1,59 @@
+---
+// Feature table from the snapshot. Scrolls inside its own box on a narrow screen.
+import StateBadge from './StateBadge.astro';
+import MaturityBadge from './MaturityBadge.astro';
+import type { StatusFeature } from '../../lib/status';
+
+interface Props {
+  features: StatusFeature[];
+}
+const { features } = Astro.props;
+---
+
+<div class="scroll" title="Feature table. Scroll sideways on a narrow screen.">
+  <table>
+    <caption class="sr-only">Features in this snapshot, with state and proof</caption>
+    <thead>
+      <tr>
+        <th scope="col">Feature</th>
+        <th scope="col">Area</th>
+        <th scope="col">State</th>
+        <th scope="col">Proof</th>
+        <th scope="col">Issues</th>
+      </tr>
+    </thead>
+    <tbody>
+      {features.map((feature) => (
+        <tr>
+          <th scope="row">{feature.title}</th>
+          <td>{feature.area}</td>
+          <td><StateBadge state={feature.state} /></td>
+          <td><MaturityBadge value={feature.proof} /></td>
+          <td>{feature.issues.length === 0 ? 'None linked' : feature.issues.map((n) => `#${n}`).join(', ')}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .scroll {
+    overflow-x: auto;
+    max-width: 100%;
+    border: 1px solid var(--pc-line);
+    border-radius: 8px;
+  }
+  table {
+    width: 100%;
+    min-width: 36rem;
+    border-collapse: collapse;
+    background: var(--pc-surface);
+  }
+  th, td {
+    padding: 0.65rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid var(--pc-line);
+    vertical-align: top;
+  }
+  thead th { color: var(--pc-muted); font-size: 0.85rem; }
+</style>

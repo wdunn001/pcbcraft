@@ -43,6 +43,8 @@ const FR4_SRGB: [u8; 3] = [186, 158, 102];
 const PACKAGE_SRGB: [u8; 3] = [24, 25, 28];
 const GOLD_SRGB: [u8; 3] = [217, 164, 65];
 const TIN_SRGB: [u8; 3] = [201, 205, 211];
+/// Assembly marks: dark magenta, far from gold and tin in lightness and from the mask in hue.
+const MARK_SRGB: [u8; 3] = [146, 16, 112];
 const PICKED_SRGB: [u8; 3] = [255, 170, 30];
 const EXPOSURE: f32 = 1.15;
 
@@ -233,6 +235,7 @@ fn surface(
             metal: if look.gold { 0.92 } else { 0.95 },
             rough: if look.gold { 0.27 } else { 0.40 },
         },
+        PartKind::MarkTop | PartKind::MarkBottom => plastic(lin3(MARK_SRGB), 0.7),
         PartKind::MaskTop | PartKind::MaskBottom => plastic(mats.mask, 0.62),
         PartKind::SilkTop | PartKind::SilkBottom => plastic(mats.silk, 0.63),
         PartKind::Lead => Surface {
@@ -409,7 +412,10 @@ pub(super) fn render(
         };
         let pi = (part as *const MeshPart as usize - parts_at) / part_size;
         let is_mask = matches!(part.kind, PartKind::MaskTop | PartKind::MaskBottom);
-        let is_copper = matches!(part.kind, PartKind::CopperTop | PartKind::CopperBottom);
+        let is_copper = matches!(
+            part.kind,
+            PartKind::CopperTop | PartKind::CopperBottom | PartKind::MarkTop | PartKind::MarkBottom
+        );
         let is_silk = matches!(part.kind, PartKind::SilkTop | PartKind::SilkBottom);
         let solid_outward = !matches!(part.kind, PartKind::Body | PartKind::Lead);
         let cam: Vec<Option<(f64, f64, f64, V)>> = positions
@@ -777,6 +783,20 @@ fn blur(map: &mut [u8], w: usize, h: usize) {
         for x in 1..w - 1 {
             let i = y * w + x;
             map[i] = ((mid[i - w] + mid[i] + mid[i + w]) / 9) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+
+    #[test]
+    fn an_assembly_mark_stands_out_from_gold_and_tin_copper() {
+        let colour = |c: [u8; 3]| egui::Color32::from_rgb(c[0], c[1], c[2]);
+        for copper in [GOLD_SRGB, TIN_SRGB] {
+            let ratio = crate::contrast::contrast_ratio(colour(MARK_SRGB), colour(copper));
+            assert!(ratio >= 3.0, "contrast against {copper:?} is {ratio:.2}");
         }
     }
 }
