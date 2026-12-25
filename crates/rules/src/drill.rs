@@ -1,19 +1,17 @@
 //! Drill overlap check: two holes that touch or cut into each other.
+//! `drc` calls it once. It runs without `Board.rules`: overlapping drills
+//! cannot be made. Preset hole spacing limits are a separate check.
 //!
-//! Context: called once from `drc` in `lib.rs`, next to the fabrication
-//! checks, and not gated on `Board.rules`: overlapping drills are never
-//! manufacturable. Spacing against the preset limits (`hole_to_hole_via`,
-//! `hole_to_hole_pad`) is a separate check and is not repeated here.
-//!
-//! Local rules:
+//! # Rules
 //! - Every drill is a capsule: vias, pad drills (round or oval, plated or
-//!   not) and mounting holes or slots.
-//! - A pad is walked once, so its front and back copper never count as two
-//!   holes; two pads of one footprint are compared with each other.
+//!   unplated) and mounting holes or slots.
+//! - A pad is walked once. Its front and back copper count as one hole.
+//! - Two pads of one footprint are compared with each other.
 //! - A via with no drill is an unplated blind hole and is skipped.
 //!
-//! Dependencies: `crates/doc/src/lib.rs` (`Pad::drill_capsule`, `Hole`, `Via`),
-//! `crates/geom/src/lib.rs` (`segment_distance`).
+//! # Dependencies
+//! - crates/doc/src/lib.rs (`Pad::drill_capsule`, `Hole`, `Via`)
+//! - crates/geom/src/lib.rs (`segment_distance`)
 use super::Finding;
 use pcbcraft_doc::{FabRules, Id, Project};
 use pcbcraft_geom::{Point, segment_distance};

@@ -1,17 +1,12 @@
-//! The Vendors page: cached prices and stock per supplier, and where the data comes from.
+//! Shows cached supplier prices and stock for one part.
 //!
-//! Context: issues #695 and #699. No live supplier connection exists yet, so every price here
-//! is a cached answer and carries its date. With no connection the page says so in one plain
-//! notice. Supplier numbers typed on a placed part show as rows with no price.
-//!
-//! Local rules: money is never converted; a missing value reads "Not listed"; nothing here
-//! reads the network. Supplier numbers edit through the Sourcing rows of Properties
-//! (`supplier_rows`), so every edit is one undo step.
+//! # Rules
+//! - Show cached prices with their date. Say when no supplier is connected.
+//! - Never convert money. Read a missing value as "Not listed".
+//! - Edit supplier numbers through `supplier_rows`.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/library_workspace/facts.rs
 //! - crates/ui-egui/src/sourcing_panel.rs (`supplier_rows`)
-//! - crates/ui-egui/src/library.rs (`Browser` sources)
 //!
 //! # Do not
 //! - Fetch prices from a frame.

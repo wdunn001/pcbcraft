@@ -5,8 +5,9 @@
 //!
 //! Local rules:
 //! - Only nets in a class with `rise_time` participate.
-//! - Parallel runs closer than three trace widths (edge to edge) with coupled
-//!   length above one sixth of the rise-time edge length are reported.
+//! - Parallel runs closer than `Project::crosstalk_gap_widths` trace widths (edge to
+//!   edge, 3 by default) with coupled length above `Project::crosstalk_edge_fraction`
+//!   of the rise-time edge length (one sixth by default) are reported.
 //! - Total routed length above that same edge fraction is reported as
 //!   electrically long. Without a rise time, neither check runs for the net.
 //! - Every copper layer in the stackup is scanned. A trace on an inner layer is stripline:
@@ -20,8 +21,6 @@ use pcbcraft_geom::{Point, segment_distance};
 use crate::Finding;
 
 const DEFAULT_COPPER_MM: f64 = 0.035;
-const THREE_W: f64 = 3.0;
-const EDGE_FRACTION: f64 = 1.0 / 6.0;
 /// Sine of the largest angle still treated as parallel.
 const PARALLEL_SIN: f64 = 0.05;
 
@@ -73,8 +72,8 @@ fn edge_length_mm(project: &Project, rise_time: f64, width: f64, layer: Layer) -
     Some(tr_ps / out.delay)
 }
 
-fn electrically_long_limit(edge: f64) -> f64 {
-    edge * EDGE_FRACTION
+fn electrically_long_limit(project: &Project, edge: f64) -> f64 {
+    edge * project.crosstalk_edge_fraction
 }
 
 fn parallel_overlap(a: Point, b: Point, c: Point, d: Point) -> Option<f64> {
@@ -159,14 +158,14 @@ pub(crate) fn parallel_crosstalk_findings(project: &Project) -> Vec<Finding> {
                     continue;
                 }
                 let ref_width = a.width.max(b.width);
-                if gap + 1e-6 >= THREE_W * ref_width {
+                if gap + 1e-6 >= project.crosstalk_gap_widths * ref_width {
                     continue;
                 }
                 let width_for_edge = ref_width;
                 let Some(edge) = edge_length_mm(project, rise_time, width_for_edge, layer) else {
                     continue;
                 };
-                let coupled_limit = electrically_long_limit(edge);
+                let coupled_limit = electrically_long_limit(project, edge);
                 if overlap <= coupled_limit + 1e-9 {
                     continue;
                 }
@@ -228,7 +227,7 @@ pub(crate) fn parallel_crosstalk_findings(project: &Project) -> Vec<Finding> {
         let Some(edge) = edge_length_mm(project, rise_time, width, layer) else {
             continue;
         };
-        let limit = electrically_long_limit(edge);
+        let limit = electrically_long_limit(project, edge);
         if routed <= limit + 1e-9 {
             continue;
         }

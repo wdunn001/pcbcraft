@@ -1,20 +1,15 @@
-//! Net classes tab: the list of classes with their rules, the nets each one holds and the
-//! class-to-class gap table.
+//! Net classes tab: class rules, the nets each class holds, the class-to-class gap table.
 //!
-//! Context: ported from the held Rules tab PR (#37): per-class via and pair numbers, each
-//! with an origin word, and the gap table between two classes. The old Rules tab showed
-//! one class per box with a Tune button; here every number is a field that writes on its
-//! own, so there is no draft state to lose.
-//! Local rules: `netclass.set` keeps the via hole under the pad and the engine refuses a
-//! bad value with a message the dialog shows; a net is in at most one class.
+//! # Rules
+//! - Each class has via and pair numbers with an origin word. Every number writes on its own. A net is in at most one class.
+//! - `netclass.set` keeps the via hole under the pad. The engine refuses a bad value with a message.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`NetClass`, `ClassPairRule`)
-//! - crates/engine/src/lib.rs (`netclass.add`, `netclass.set`, `netclass.clearance`,
-//!   `netclass.remove`, `netclass.assign`, `rules.class_pair_set`, `rules.class_pair_remove`)
+//! - crates/engine/src/lib.rs (`netclass.add`, `netclass.set`, `netclass.clearance`, `netclass.remove`, `netclass.assign`, `rules.class_pair_set`, `rules.class_pair_remove`)
 //!
 //! # Do not
-//! - Offer a pair of one class with itself; the engine refuses it.
+//! - Offer a pair of one class with itself. The engine refuses it.
 use super::{NAME_WIDTH, SELECT_WIDTH, ghost, mm_spec, note, num, secondary};
 use crate::ui_kit::card::card;
 use crate::ui_kit::chip::chip;

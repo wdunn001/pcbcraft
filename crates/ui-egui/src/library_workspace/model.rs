@@ -1,28 +1,17 @@
-//! The 3D model page: the part on a small board, its model file, and how the model is aligned
-//! to the footprint.
+//! Shows a part model on a small board and edits its alignment.
 //!
-//! Context: issues #698, #702 (pad overlay) and #706 (transform editor). The viewport is the
-//! board renderer (`board3d::viewport`) over a one-part project built from the footprint, so
-//! the picture is what the board will show. The model's offset, rotation and scale are edited
-//! through `library.footprint.set_model`, one undo step each. A top view with the pads drawn
-//! over the model's outline shows whether the two line up. The file card also imports a
-//! SolidCraft part as the component 3D model, and Reimport re-reads the file while keeping
-//! the offset, rotation and scale already set.
-//!
-//! Local rules: a footprint that is in this project's library can be edited here. A footprint
-//! from a read-only library shows read-only, but the project can override that with a toggle
-//! to allow editing model transforms for library footprints. A part with no model file shows
-//! the generated body. Nothing is read from the network. Replacing a file keeps the current
-//! transform, and a Reimport never changes the transform.
+//! # Rules
+//! - Draw with `board3d::viewport` over a one-part project from the footprint.
+//! - Edit offset, rotation and scale with `library.footprint.set_model`.
+//! - A project-library footprint can be edited here. A read-only library footprint stays read-only unless `allow_library_footprint_edits` is on.
+//! - Keep the transform on reimport.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/board3d.rs (`viewport`, `View3d`)
-//! - crates/engine/src/authoring.rs (`library.footprint.set_model`, `library.footprint.clear_model`)
-//! - crates/io/src/board_mesh.rs (`model_matrix`, the placement the renderer applies)
 //!
 //! # Do not
-//! - Write a model transform into a library file; only the project library is edited.
-//! - Re-align the model on reimport; alignment is a separate tool.
+//! - Write a model transform into a library file. Only the project library is edited.
+//! - Re-align the model on reimport. Alignment is a separate tool.
 use super::*;
 use crate::ui_kit::button::ghost_button;
 use crate::ui_kit::card::card;

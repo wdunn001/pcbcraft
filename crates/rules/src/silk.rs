@@ -1,21 +1,17 @@
-//! Silkscreen checks: ink over a pad opening, and ink too close to one.
+//! Silkscreen checks: ink over a pad opening, or too close to one.
+//! `drc` calls it once. It reads `board.texts` and drawn `ArtKind::Silk`
+//! layers. Library footprint silk belongs to the fabrication limits check.
 //!
-//! Context: called once from `drc` in `lib.rs`. Reads `board.texts` and drawn
-//! `ArtKind::Silk` layers; library footprint silk belongs to the fabrication
-//! limits check and is not examined here.
-//!
-//! Local rules:
-//! - `silk_over_pad` needs no limit: ink that touches a pad opening is always
-//!   an error. `silk_to_copper` uses `FabRules.silk_to_pad`, or
-//!   `DEFAULT_SILK_TO_PAD_MM` when the board has no fabrication rules.
+//! # Rules
+//! - `silk_over_pad` is always an error. It needs no limit.
+//! - `silk_to_copper` uses `FabRules.silk_to_pad`, else `DEFAULT_SILK_TO_PAD_MM`.
 //! - The pad opening is the pad outline grown by the footprint's mask margin.
-//! - Board text boxes are estimated from the glyph height and the character
-//!   count at `TEXT_ADVANCE` times the height per character. The estimate is
-//!   conservative, and the message says so.
-//! - Drawn silk art has no side and prints on the top, like the plotters.
+//! - Text boxes are estimated high from glyph height and `TEXT_ADVANCE`.
+//! - Drawn silk art has no side and prints on the top.
 //!
-//! Dependencies: `crates/doc/src/lib.rs` (`BoardText`, `ArtLayer`, `Pad`),
-//! `crates/doc/src/fab.rs` (`FabRules`), `crates/geom/src/lib.rs`.
+//! # Dependencies
+//! - crates/doc/src/lib.rs (`BoardText`, `ArtLayer`, `Pad`)
+//! - crates/doc/src/fab.rs (`FabRules`)
 use super::Finding;
 use pcbcraft_doc::{ArtKind, ArtShape, Id, Layer, Pad, Project};
 use pcbcraft_geom::{Point, point_in_polygon, segment_distance};
