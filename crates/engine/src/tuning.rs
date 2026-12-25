@@ -63,7 +63,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: "net.impedance",
-            description: "Report the estimated single-ended microstrip impedance of each routed net from its widest track, the recorded stackup and the recorded copper thickness, with effective permittivity and delay per millimetre; a net in a differential pair also reports its differential impedance at the pair gap. With target (ohms) it also reports the width that would meet it by bisection on the same model, and target_diff does the same for the differential impedance",
+            description: "Report the estimated single-ended microstrip impedance of each routed net from its widest track, the recorded stackup and the recorded copper thickness, with effective permittivity, delay per millimetre, calculation method and percent uncertainty; a net in a differential pair also reports its differential impedance at the pair gap with its method and percent uncertainty. With target (ohms) it also reports the width that would meet it by bisection on the same model, and target_diff does the same for the differential impedance",
             input_schema: schema(
                 json!({"net":id_schema(),"target":{"type":"number","minimum":1,"maximum":1000},"target_diff":{"type":"number","minimum":1,"maximum":2000}}),
                 &[],
@@ -71,7 +71,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "impedance.calc",
-            description: "Pure impedance calculator for one geometry, touching nothing in the design: microstrip, coupled (edge-coupled pair, reports odd, even and differential), or stripline (strip centred between two planes, height is the plane to plane spacing); height and er default to the board stackup; with target it also solves the width by bisection",
+            description: "Pure impedance calculator for one geometry, touching nothing in the design: microstrip, coupled (edge-coupled pair, reports odd, even and differential), or stripline (strip centred between two planes, height is the plane to plane spacing); height and er default to the board stackup; every result includes the calculation method and its percent uncertainty; with target it also solves the width by bisection",
             input_schema: schema(
                 json!({"geometry":{"type":"string","enum":["microstrip","coupled","stripline"]},"width":{"type":"number","exclusiveMinimum":0,"maximum":100},"gap":{"type":"number","exclusiveMinimum":0,"maximum":100,"description":"edge to edge gap of a coupled pair, millimetres"},"height":{"type":"number","exclusiveMinimum":0,"maximum":100},"thickness":{"type":"number","minimum":0,"maximum":1},"er":{"type":"number","minimum":1,"maximum":100},"target":{"type":"number","minimum":1,"maximum":2000,"description":"ohms; differential for a coupled pair"}}),
                 &["geometry", "width"],
@@ -309,6 +309,7 @@ pub(super) fn run(
     })
 }
 
+/// Estimate routed net impedance and differential pair impedance with method and uncertainty.
 fn net_impedance(p: &Project, params: &Value) -> Result<Value, Error> {
     let a: ImpedanceParams = parse(params)?;
     if a.net.is_some_and(|id| !p.nets.iter().any(|n| n.id == id)) {
@@ -403,6 +404,7 @@ fn net_impedance(p: &Project, params: &Value) -> Result<Value, Error> {
     }))
 }
 
+/// Compute impedance, method and percent uncertainty for one trace geometry.
 fn calc(p: &Project, params: &Value) -> Result<Value, Error> {
     let a: CalcParams = parse(params)?;
     let height = a.height.unwrap_or(p.board.thickness);
