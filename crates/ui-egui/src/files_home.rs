@@ -4,7 +4,6 @@
 //! # Rules
 //! - Import and Export use the File menu registry and `file_dialogs.rs`; metadata loads on a worker.
 //! - Project settings use `project_settings/`; strings use `files.*` keys in the catalog.
-//!
 //! # Dependencies
 //! - crates/ui-egui/src/workspace.rs, files_home/home.rs, shape_cards.rs, tree.rs, props.rs
 //! - crates/ui-egui/src/file_dialogs.rs, crates/engine/src/recents.rs

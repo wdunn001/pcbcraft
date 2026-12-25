@@ -1,6 +1,5 @@
 //! Embedded fonts, the five-size type scale and call-site helpers.
 //! Plex Sans and JetBrains Mono load from `crates/ui-egui/assets/fonts/`; `theme.rs` calls `apply_text_styles`.
-//!
 //! # Rules
 //! - Roles map to caption 11, mono 12, body 13, title 16 and display 22 only.
 //! - CJK fonts load on demand via [`add_fallback`].
