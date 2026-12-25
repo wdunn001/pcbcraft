@@ -78,7 +78,7 @@ $Stage = Join-Path $TargetDir "windows-package\$Arch"
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 Copy-Item (Join-Path $Bin 'pcbcraft.exe'), (Join-Path $Bin 'pcbcraft-cli.exe') $Stage
-foreach ($f in 'LICENSE', 'NOTICE', 'ATTRIBUTION.md') { Copy-Item (Join-Path $Root $f) $Stage }
+foreach ($f in 'LICENSE-APACHE', 'LICENSE-MIT', 'NOTICE', 'ATTRIBUTION.md') { Copy-Item (Join-Path $Root $f) $Stage }
 
 $Icon = if ($env:PCBCRAFT_ICONS) { Join-Path $env:PCBCRAFT_ICONS 'pcbcraft.ico' } else { Join-Path $Root 'assets/icons/app/windows/exports/pcbcraft.ico' }
 if (-not (Test-Path $Icon)) { throw "Missing package icon: $Icon" }
@@ -100,7 +100,7 @@ $Portable = Join-Path $TargetDir "windows-package\pcbcraft-$DistTag-windows-$Arc
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage '*.exe') $Portable
-foreach ($f in 'README.md', 'LICENSE', 'NOTICE', 'ATTRIBUTION.md') { Copy-Item (Join-Path $Root $f) $Portable }
+foreach ($f in 'README.md', 'LICENSE-APACHE', 'LICENSE-MIT', 'NOTICE', 'ATTRIBUTION.md') { Copy-Item (Join-Path $Root $f) $Portable }
 $Zip = Join-Path $Dist "pcbcraft-$DistTag-windows-$Arch-portable.zip"
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $Portable -DestinationPath $Zip

@@ -1,16 +1,14 @@
-//! Everything on one net, answered by query from the lists the project
-//! already stores.
+//! Query all schematic and board items belonging to one net from existing project lists.
 //!
-//! A net is its connections, not a list of its own: schematic wires, labels
-//! and pins, and board tracks, vias, pads and zones. Nothing here is saved, so
-//! a project file is identical with or without this module.
+//! A net is defined by its wires, labels, pins, tracks, vias, pads, and zones.
+//! Nothing here is saved to the project file.
 //!
 //! # Rules
 //! - Read only; never cache a result on the project.
-//! - A via counts for every copper layer in its span, as `Project::via_span_layers` gives it.
+//! - A via counts for every copper layer in `Project::via_span_layers`.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Project`, `Track`, `Via`, `CopperZone`, `Footprint`, `Wire` and `Label`.
+//! - crates/doc/src/lib.rs (Project, Track, Via, CopperZone, Footprint, Wire, Label)
 //!
 //! # Do not
 //! - Add a field to `Project` to hold these results.
