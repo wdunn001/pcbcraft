@@ -22,6 +22,7 @@
     "test:features": "node --test scripts/check-features.mjs",
     "test:changelog": "node --test scripts/check-changelog.mjs",
     "test:docs-map": "node --test scripts/check-docs-map.mjs",
+    "test:status": "node --experimental-strip-types --test src/components/status/status.test.ts",
     "test:csp": "node scripts/check-csp.mjs"
   },
   "dependencies": {

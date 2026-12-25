@@ -135,19 +135,19 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: ./.github/actions/rust-setup
         with:
-          toolchain: 1.99.1
           components: llvm-tools-preview
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
           tool: cargo-nextest,cargo-llvm-cov
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: coverage
           save-if: false
@@ -159,6 +159,11 @@ jobs:
           path: target/coverage
           if-no-files-found: ignore
           retention-days: 14
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   a11y:
     name: Accessibility
@@ -166,19 +171,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-setup
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: false
       - run: cargo xtask a11y
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   # The pull request job builds the web bundle without wasm-opt. This one builds it
   # the way release and deploy do, with wasm-opt, so that path cannot rot.
@@ -189,17 +198,13 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - name: Use a job-private cargo home
-        shell: bash
-        run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: ./.github/actions/rust-setup
         with:
-          toolchain: 1.99.1
           targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
         with:
@@ -212,7 +217,8 @@ jobs:
         with:
           path: ~/.cache/trunk
           key: trunk-tools-${{ runner.os }}-${{ steps.wasm-opt.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: wasm-optimized
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -224,6 +230,11 @@ jobs:
       - run: cargo xtask wasm-bundle --optimize
       - name: Report the bundle size
         run: ls -l apps/pcbcraft-web/dist/*_bg.wasm
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   i18n:
     name: Localization
@@ -231,19 +242,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-setup
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: false
       - run: cargo xtask i18n
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   test-standards:
     name: Test standards
@@ -251,19 +266,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-setup
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: xtask
           save-if: false
       - run: cargo xtask test-standards
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   msrv:
     name: Minimum Rust version
@@ -271,25 +290,31 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
       - name: Read rust-version from Cargo.toml
         id: msrv
         run: echo "version=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: ./.github/actions/rust-setup
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: msrv
           save-if: false
       - run: cargo xtask msrv
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
   screenshots:
     name: UI screenshots
@@ -297,15 +322,14 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Note the start time
+        run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install window-system packages
-        run: .github/scripts/install-linux-deps.sh
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-setup
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: screenshots
           save-if: false
@@ -327,3 +351,8 @@ jobs:
           path: screenshots
           if-no-files-found: warn
           retention-days: 30
+      - name: Job summary
+        if: ${{ always() }}
+        uses: ./.github/actions/job-summary
+        with:
+          cache-hit: ${{ steps.cache.outputs.cache-hit }}
