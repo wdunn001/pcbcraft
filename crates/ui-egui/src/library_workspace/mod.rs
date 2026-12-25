@@ -92,8 +92,6 @@ pub(crate) struct State {
     pub(crate) page: Page,
     /// Sources page: the key of the row shown in Properties.
     pub(crate) sources_selected: Option<String>,
-    /// Sources page: the Add source button asks the folder box to take focus on the next frame.
-    pub(crate) sources_focus_add: bool,
     /// Alternates page: the manufacturer typed for a new second source.
     pub(crate) alt_manufacturer: String,
     /// Alternates page: the part number typed for a new second source.
@@ -140,7 +138,6 @@ impl Default for State {
             active: Active::Part(0),
             page: Page::Overview,
             sources_selected: None,
-            sources_focus_add: false,
             alt_manufacturer: String::new(),
             alt_mpn: String::new(),
             alt_symbol: String::new(),

@@ -31,7 +31,6 @@ pub(super) struct Browser {
     pub(super) error: String,
     pub(super) sources: Option<Value>,
     pub(super) source_filter: String,
-    pub(super) new_source: String,
     pub(super) notice: String,
     pub(super) quality: super::library_quality::Quality,
 }
@@ -91,7 +90,6 @@ impl Browser {
                         );
                         self.sources = Some(json!({"sources": v["sources"].clone()}));
                         self.catalog = None;
-                        self.new_source.clear();
                     }
                     "library.remove_folder" => {
                         self.notice = t!(
@@ -330,14 +328,12 @@ impl App {
                 .response
                 .on_hover_text(t!("library.collection_browser.library_source.tip"))
                 .named("Library source");
-            ui.horizontal(|ui| {
-                ui.label(t!("library.collection_browser.library_path"));
-                ui.add(crate::targets::text_field(&mut self.library.path).desired_width(480.0))
-                    .named(&t!("library.collection_browser.library_path"))
-                    .on_hover_text(t!(
-                        "library.collection_browser.the_collection_the_search_box.tip"
-                    ));
-            });
+            if !self.library.path.is_empty() {
+                ui.label(t!(
+                    "library.collection_browser.chosen_collection",
+                    path = self.library.path.as_str()
+                ));
+            }
             ui.horizontal(|ui| {
                 let response = ui
                     .add(

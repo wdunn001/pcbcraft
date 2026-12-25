@@ -36,6 +36,10 @@ pub(crate) enum Purpose {
     SaveLibrary,
     /// Add a folder of collections as a library source.
     AddSource,
+    /// Write selected symbols to one library file.
+    ExportSymbol,
+    /// Write selected footprints into a folder.
+    ExportFootprint,
     /// Pick an earlier fabrication package ZIP for the revision notes.
     PreviousPackage,
 }
@@ -55,8 +59,8 @@ impl Purpose {
     fn kind(self) -> Kind {
         match self {
             Self::LoadLibrary => Kind::File,
-            Self::SaveLibrary => Kind::Save,
-            Self::AddSource => Kind::Folder,
+            Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
+            Self::AddSource | Self::ExportFootprint => Kind::Folder,
             Self::PreviousPackage => Kind::File,
         }
     }
@@ -64,6 +68,8 @@ impl Purpose {
     fn extension(self) -> &'static str {
         match self {
             Self::PreviousPackage => PACKAGE_EXTENSION,
+            Self::ExportSymbol => "kicad_sym",
+            Self::ExportFootprint => LIBRARY_EXTENSION,
             _ => LIBRARY_EXTENSION,
         }
     }
@@ -72,6 +78,8 @@ impl Purpose {
             Self::LoadLibrary => t!("chooser.title.load_library"),
             Self::SaveLibrary => t!("chooser.title.save_library"),
             Self::AddSource => t!("chooser.title.add_source"),
+            Self::ExportSymbol => t!("chooser.title.export_symbol"),
+            Self::ExportFootprint => t!("chooser.title.export_footprint"),
             Self::PreviousPackage => t!("chooser.title.previous_package"),
         }
     }
@@ -204,12 +212,14 @@ impl App {
         let start = make_folder.or(beside_design).unwrap_or_else(home_dir);
         let chooser = &mut self.chooser;
         chooser.purpose = Some(purpose);
-        chooser.name = format!("library.{LIBRARY_EXTENSION}");
+        chooser.name = match purpose {
+            Purpose::ExportSymbol => "symbols.kicad_sym".into(),
+            _ => format!("library.{LIBRARY_EXTENSION}"),
+        };
         chooser.enter(start);
     }
 
     /// True while the chooser is on screen.
-    #[cfg(test)]
     pub(crate) fn chooser_open(&self) -> bool {
         self.chooser.purpose.is_some()
     }

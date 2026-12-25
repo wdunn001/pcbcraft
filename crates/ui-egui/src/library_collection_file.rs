@@ -74,6 +74,7 @@ impl App {
                 self.library
                     .request(ctx, "library.add_folder", json!({"path": pick.path}));
             }
+            Purpose::ExportSymbol | Purpose::ExportFootprint => self.library_export_done(&pick.path),
             Purpose::PreviousPackage => {
                 self.edit.dialog.previous_package = pick.path;
             }
