@@ -429,7 +429,7 @@ fn wasm_check() -> Result<(), String> {
     for package in WASM_PACKAGES {
         clippy_args.extend(["-p", package]);
     }
-    clippy_args.extend(["--lib", "--", "-D", "warnings"]);
+    clippy_args.extend(["--lib", "--bins", "--", "-D", "warnings"]);
     run_env(
         "cargo",
         &clippy_args,

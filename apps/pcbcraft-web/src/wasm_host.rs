@@ -10,7 +10,7 @@ use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, HtmlInputElement, Url};
 const OPEN_ACCEPT: &str = ".pcbcraft,.zip,.pcbcraft-lib,.kicad_sym,.kicad_mod";
 
 thread_local! {
-    static PENDING_OPEN: RefCell<Option<(String, Vec<u8>)>> = RefCell::new(None);
+    static PENDING_OPEN: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
 /// Read one picked or dropped file and park its bytes for `pick_open`.
@@ -83,7 +83,7 @@ impl WasmHost {
     }
 
     pub fn trigger_open(&self) {
-        let _ = self.input.click();
+        self.input.click();
     }
 }
 
@@ -108,7 +108,7 @@ impl ProjectHost for WasmHost {
         array.copy_from(bytes);
         let parts = js_sys::Array::new();
         parts.push(&array.buffer());
-        let mut bag = BlobPropertyBag::new();
+        let bag = BlobPropertyBag::new();
         bag.set_type("application/octet-stream");
         let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &bag)
             .map_err(|_| "could not build download blob")?;
