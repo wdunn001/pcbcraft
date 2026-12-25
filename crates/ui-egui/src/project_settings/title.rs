@@ -1,13 +1,9 @@
-//! Title block tab: the title, company, author, revision, date and paper size that every
-//! sheet of the schematic carries.
+//! Title block tab: title, company, author, revision, date, paper size for every schematic sheet.
 //!
-//! Context: the values live in the project's metadata (`Project::meta`), keyed by
-//! lower-case name; the schematic sheet reads `title`, `revision`, `date` and `paper`
-//! (`crates/ui-egui/src/canvas/sheet.rs`). Company and author travel with the file for
-//! exports and are not drawn yet.
-//! Local rules: a field writes when the person leaves it with a changed value, so a
-//! title typed letter by letter is one undo step; an emptied field clears its key; the
-//! engine refuses to record the same value twice, so nothing is sent when unchanged.
+//! # Rules
+//! - Values live in `Project::meta` under lower-case keys. The sheet reads `title`, `revision`, `date`, `paper`.
+//! - Company and author travel with the file for exports. The sheet leaves those two fields undrawn.
+//! - A field writes when the person leaves it with a changed value. An emptied field clears its key.
 //!
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`project.set_meta`, `project.clear_meta`)

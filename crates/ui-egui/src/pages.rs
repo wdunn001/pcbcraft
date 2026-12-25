@@ -29,16 +29,11 @@ fn rename_key() -> egui::Id {
     egui::Id::new("schematic-page-tab-rename")
 }
 
-/// The one name of page `id`, shown in the tab strip, the title block, the
-/// Layers tree, the map and Properties.
-///
-/// Why: a page used to be called one thing in the tab and another in the
-/// tree and the title block. Every surface asks here instead.
+/// The one name of page `id` for the tab strip, title block, Layers tree, map and Properties.
 ///
 /// # Rules
-/// - Page 0 is the first page: its name is `Project::root_sheet_name`, or
-///   Main when none was set. Other pages use their own `Sheet::name`.
-/// - Total: an unknown id gives an empty name.
+/// - Page 0 uses `Project::root_sheet_name`, or Main when none was set.
+/// - Other pages use their own `Sheet::name`. An unknown id gives an empty name.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs (`Project::root_sheet_name`, `Project::sheets`)
@@ -71,22 +66,18 @@ pub(crate) enum NameEdit {
     Cancel,
 }
 
-/// Draw a one-line name editor in place of a label and report how it ended.
-///
-/// Why: F2 rename turns a tree row or a page tab into a field where it stands.
-/// The tree, the tab strip and any later surface share this one editor so
-/// Enter, Escape and click-away behave alike.
+/// Draws a one-line name editor in place of a label and reports how it ended.
 ///
 /// # Rules
-/// - Takes focus on its first frame only; `salt` keys that first frame.
-/// - Enter and losing focus commit, Escape cancels. The caller applies the
-///   result through a typed command and clears its own rename state.
+/// - F2 rename turns a tree row or a page tab into a field where it stands.
+/// - Takes focus on its first frame only. `salt` keys that first frame.
+/// - Enter and losing focus commit. Escape cancels. The caller applies the result through a typed command.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/targets.rs` (`text_field`, `MIN_TARGET`).
+/// - crates/ui-egui/src/targets.rs (`text_field`, `MIN_TARGET`)
 ///
 /// # Do not
-/// - Keep the draft here; the caller owns the text.
+/// - Keep the draft here. The caller owns the text.
 pub(crate) fn inline_name_edit(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
@@ -294,22 +285,18 @@ impl App {
         page_label(&self.project, id)
     }
 
-    /// The Properties card of a page: its name (edit to rename), how many
-    /// parts it holds, and Remove page.
-    ///
-    /// `preview` is true while the pointer rests on the page's row in the
-    /// Layers tree: the card is read-only and the selection is unchanged.
+    /// Properties card of a page: name, part count, Remove page.
     ///
     /// # Rules
-    /// - The name commits on Enter or when it loses focus, through `rename_page`.
-    /// - Main shows its name and a note instead of a name field and Remove.
+    /// - Preview is read-only while the pointer rests on that page row in the Layers tree.
+    /// - The name commits on Enter or blur through `rename_page`. Main has no name field and no Remove.
     ///
     /// # Dependencies
-    /// `ui_kit/section.rs`, `ui_kit/form_row.rs`, `ui_kit/button.rs`;
-    /// `properties.rs` (`properties_header`).
+    /// - crates/ui-egui/src/ui_kit/section.rs (also form_row.rs, button.rs)
+    /// - crates/ui-egui/src/properties.rs (`properties_header`)
     ///
     /// # Do not
-    /// Offer buttons in the preview; the pointer is leaving for the card.
+    /// - Offer buttons in the preview. The pointer is leaving for the card.
     pub(crate) fn page_properties(&mut self, ui: &mut egui::Ui, id: Id, preview: bool) {
         use crate::ui_kit::{
             button::{Size, secondary_button},
@@ -383,25 +370,18 @@ impl App {
         }
     }
 
-    /// Draw the page tabs and a plus tab, and apply what the user did.
-    ///
-    /// When a connection is highlighted, tabs whose page carries it get a dot
-    /// (`Project::net_pages`), so the user can walk every page it touches.
-    /// Switching pages keeps the highlight. Right-click on a tab offers Add
-    /// page, Rename and Remove page; F2 turns the showing tab into a name field.
+    /// Draw the page tabs and a plus tab. Apply what the user did.
     ///
     /// # Rules
-    /// Every control has a tooltip from the text catalog. Page changes go
-    /// through `add_page`, `rename_page` and `remove_page` so they are
-    /// undoable and bounded by the engine.
+    /// - A highlighted connection marks tabs whose page carries it. Switching pages keeps the highlight.
+    /// - Right-click offers Add, Rename and Remove. F2 edits the showing tab name. Every control has a tooltip.
+    /// - Page changes go through `add_page`, `rename_page` and `remove_page`.
     ///
     /// # Dependencies
-    /// `../../engine/src/lib.rs` (`schematic.new_sheet`, `schematic.rename_sheet`,
-    /// `schematic.remove_sheet`).
+    /// - crates/engine/src/lib.rs (`schematic.new_sheet`, `schematic.rename_sheet`, `schematic.remove_sheet`)
     ///
     /// # Do not
-    /// Call it for the board tab, and do not edit sheets directly. Do not add
-    /// Add, Rename or Remove buttons back to the strip.
+    /// - Call it for the board tab. Do not edit sheets directly. Do not add Add, Rename or Remove buttons back to the strip.
     pub(crate) fn page_switcher(&mut self, ui: &mut egui::Ui) {
         let current = self.schematic_page();
         let lit: Vec<Id> = self

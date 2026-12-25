@@ -1,36 +1,16 @@
-//! The library browser in the Library tab of the left aside: one search box
-//! over built-in parts, this project's library, installed libraries and the
-//! online part source, filter toggles, a Symbols | Footprints | Both switch
-//! that follows the tab, and a card with a small drawing for every part.
+//! Searches built-in, project, installed and online parts. Shows a card per part.
 //!
 //! # Rules
-//! - Installed libraries are read on a worker thread through `library.list`;
-//!   a frame never waits for them. Typing is debounced and every request
-//!   carries a sequence number, so an older answer never replaces a newer one.
-//! - An empty search shows built-in and project parts only; installed
-//!   libraries are listed once the person types or picks a category.
-//! - Filter state lives in `App::dock`, not in the design.
-//! - Hiding a set hides its parts from this list only; placed parts stay.
-//! - A card dragged onto the drawing places the symbol on the Schematic and
-//!   the footprint on the Layout (`part.place`, one undo step); installed
-//!   parts are read on a worker first and copied into the project library.
-//! - Footprint pictures are drawn once into a cached texture, top view, in
-//!   theme colours; the cache is dropped when the theme changes.
-//! - Favourites live in the preferences, by card key.
-//! - Once a search is typed the cards are ranked and repeats removed by
-//!   `library_rank` (exact part number, package, name); an empty search keeps the order.
+//! - Load installed libraries on a worker. Debounce typing. Drop stale replies.
+//! - Show built-in and project parts until the person types or picks a category.
+//! - Keep filters in `App::dock`. Hide a set from this list only.
+//! - Dragging a card places the symbol or footprint as one undo step (`part.place`). An installed part is copied into the project library.
+//! - Cache footprint cards as top-view textures. Store favourites in preferences. Rank typed searches with `library_rank`.
 //!
 //! # Dependencies
-//! - crates/engine/src/library.rs#list_over
-//! - crates/library/src/listing.rs
-//! - crates/engine/src/library.rs#resolve_footprint_over
-//! - crates/engine/src/authoring.rs (`part.place`, `library.import_part`)
-//! - crates/ui-egui/src/library.rs#library_geometry_paths
-//! - crates/ui-egui/src/icons.rs
-//! - crates/ui-egui/src/sources.rs#online_parts
-//! - crates/ui-egui/src/library_rank.rs
-//! - crates/library/src/listing_search.rs
-//! - crates/text/strings/en.txt
+//! - crates/engine/src/library.rs (`list_over`, `resolve_footprint_over`)
+//! - crates/ui-egui/src/library.rs (`library_geometry_paths`)
+//! - crates/ui-egui/src/library_rank.rs (search ranking)
 
 use super::*;
 use crate::library_builtin;

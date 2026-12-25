@@ -1,23 +1,13 @@
-//! File > Project settings: one dialog for every rule and default that travels with
-//! the design, split into tabs by concern.
-//!
-//! Context: issue #775 (fork #617) and the approved mockups `dialog-project-board` and
-//! `dialog-project-rules` in the design folder. The tabs are Board, Design
-//! rules, Net classes, Electrical rules, Machines, Title block and Builds. The preset picker and
-//! per-limit origin words of the held Rules tab PR (#37) live in `rules.rs`; the pin
-//! matrix grid of the held PR (#38) lives in `electrical.rs`.
-//! Local rules: every edit is a typed engine command (`App::run`), so it is one undo step
-//! and the checks re-run at once. The dialog shows the result live; Cancel puts the
-//! project back as it was when the dialog opened (one `Session::replace`, itself undoable).
-//! Text comes from the catalog (`settings.project.*` in `crates/text/strings/en.txt`).
-//!
+//! File > Project settings: rules and defaults that travel with the design.
+//! Tabs: Board, Design rules, Net classes, Electrical rules, Machines, Title block, Builds.
+//! # Rules
+//! - Every edit goes through `App::run` as one undo step. The checks re-run at once.
+//! - Cancel restores the project as it was when the dialog opened. That uses one `Session::replace`.
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/dialog.rs (frame, tabs, footer, keys)
 //! - crates/ui-egui/src/ui_kit/form_row.rs, number_field.rs, select.rs, card.rs
-//! - crates/engine/src/lib.rs (`board.*`, `netclass.*`, `rules.*`, `erc.*`, `machine.*`,
-//!   `project.set_meta`, `checks.custom_*`)
+//! - crates/engine/src/lib.rs (`board.*`, `netclass.*`, `rules.*`, `erc.*`, `machine.*`, `project.set_meta`, `checks.custom_*`)
 //! - crates/ui-egui/src/lib.rs (`App::run`, `App::refresh`)
-//!
 //! # Do not
 //! - Write the project directly; every change is an engine command.
 //! - Hold rule data here; the project is the only copy.

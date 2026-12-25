@@ -1,4 +1,13 @@
 //! Grow and remove teardrop copper where tracks meet pads and vias.
+//!
+//! # Rules
+//! - `teardrop.add` skips a junction that already has a teardrop of the same net and layer.
+//! - Depth is 0.05 to 5 mm. One add pass refuses more than 512 matching junctions.
+//!
+//! # Dependencies
+//! - crates/doc/src/lib.rs
+//! - crates/engine/src/lib.rs
+//! - crates/geom/src/lib.rs
 use super::*;
 use pcbcraft_geom::Point;
 use serde::Deserialize;
@@ -7,6 +16,15 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
+/// Parameters of `teardrop.add`: grow teardrop copper at track junctions with pads and vias.
+///
+/// # Rules
+/// - Optional `net` must exist. Optional `layer` must resolve. Depth defaults to 0.5 mm and stays within 0.05 to 5 mm.
+/// - Junctions that already carry a matching teardrop are left alone.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/geom/src/lib.rs
 struct TeardropParams {
     #[serde(default)]
     net: Option<Id>,
@@ -18,6 +36,13 @@ struct TeardropParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Parameters of `teardrop.remove`: delete generated teardrop zones, optionally filtered.
+///
+/// # Rules
+/// - Optional `net` and `layer` limit which teardrops are removed. A request that matches none is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 struct TeardropRemoveParams {
     #[serde(default)]
     net: Option<Id>,

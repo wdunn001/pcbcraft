@@ -1,16 +1,12 @@
-//! Electrical rules tab: how strict the electrical checks are, and the pin connection
-//! grid that says what happens when two pin types share a net.
+//! Electrical rules tab: check strictness and the pin connection grid for shared nets.
 //!
-//! Context: ported from the held pin matrix PR (#38, `pin_matrix.rs`). Each pair of the
-//! twelve pin types is one cell: OK, warning or error. A click cycles the cell; a star
-//! marks a cell that differs from the built-in table.
-//! Local rules: only the lower triangle is drawn because a cell and its mirror are one
-//! setting; levels are judged by the rules crate and this file only shows them and sends
-//! `erc.matrix_set` or `erc.matrix_reset`, so Undo works.
+//! # Rules
+//! - Each pin-type pair is one cell: OK, warning, or error. A click cycles the cell. A star marks a changed cell.
+//! - Only the lower triangle is drawn. This file shows levels from the rules crate.
+//! - A change sends `erc.matrix_set` or `erc.matrix_reset`.
 //!
 //! # Dependencies
-//! - crates/doc/src/lib.rs (`PIN_ELECTRICAL_TYPES`, `default_pin_matrix_level`,
-//!   `Project::pin_matrix_level`, `pin_matrix_key`)
+//! - crates/doc/src/lib.rs (`PIN_ELECTRICAL_TYPES`, `default_pin_matrix_level`, `Project::pin_matrix_level`, `pin_matrix_key`)
 //! - crates/engine/src/lib.rs (`erc.matrix_set`, `erc.matrix_reset`, `rules.severity`)
 //!
 //! # Do not
