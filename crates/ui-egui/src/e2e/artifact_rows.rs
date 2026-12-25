@@ -6,8 +6,14 @@ use super::support::*;
 use crate::selection::{Level, Selection};
 
 fn add_plots(app: &mut App) -> Result<(Id, Id), String> {
-    let folder = std::env::temp_dir().join(format!("pcbcraftrows-{}", std::process::id()));
+    // Each story needs its own folder. A name keyed only on the process id
+    // collides when cargo runs these stories in parallel, and one story then
+    // deletes the folder another story is writing into.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("pcbcraftrows-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("the plot folder should exist: {e}"))?;
     app.make_dir = folder.to_string_lossy().into_owned();
     app.run(
         "artifact.add",
