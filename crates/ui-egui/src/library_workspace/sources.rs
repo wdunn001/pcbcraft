@@ -27,7 +27,6 @@
 //! - Offer Remove for a source the app ships.
 //! - Call a browser API; the browser provider is separate work.
 use super::*;
-use crate::a11y::Named;
 use crate::ui_kit::button::ghost_button;
 use crate::ui_kit::card::{card, card_flush};
 use crate::ui_kit::checkbox::checkbox;
@@ -324,11 +323,11 @@ impl App {
             &t!("libws.sources.add_source"),
             &t!("libws.sources.add_source.tip"),
             Size::Normal,
-            true,
+            self.library.pending.is_none(),
         )
         .clicked()
         {
-            self.libws.sources_focus_add = true;
+            self.open_chooser(crate::path_chooser::Purpose::AddSource);
         }
         if secondary_button(
             ui,
@@ -348,7 +347,7 @@ impl App {
     ///
     /// # Rules
     /// - A switch, Update and Remove act at once; nothing waits for a Done.
-    /// - The typed folder lives in `Browser::new_source`, so it survives a redraw.
+    /// - Adding a folder goes only through the chooser on desktop.
     pub(crate) fn library_sources_page(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
         self.library_sources_poll(ui.ctx());
@@ -594,45 +593,6 @@ impl App {
                     .clicked()
                     {
                         self.open_chooser(crate::path_chooser::Purpose::AddSource);
-                    }
-                    let hint = t!("library.collection_browser.folder_to_add_as_a");
-                    let field = ui
-                        .add_enabled(
-                            !web,
-                            crate::targets::text_field(&mut self.library.new_source)
-                                .hint_text(&hint)
-                                .desired_width(320.0),
-                        )
-                        .named(&hint)
-                        .on_hover_text(t!("library.collection_browser.folder_to_add_as_a.tip"));
-                    if self.libws.sources_focus_add {
-                        field.request_focus();
-                        self.libws.sources_focus_add = false;
-                    }
-                    let ready = !web
-                        && !self.library.new_source.trim().is_empty()
-                        && self.library.pending.is_none();
-                    let tip = if web {
-                        t!("libws.sources.add.web_tip")
-                    } else {
-                        t!("library.collection_browser.add_folder.tip")
-                    };
-                    let pressed = secondary_button(
-                        ui,
-                        None,
-                        &t!("libws.sources.add"),
-                        &tip,
-                        Size::Small,
-                        ready,
-                    )
-                    .clicked();
-                    let entered = field.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        && ready;
-                    if pressed || entered {
-                        let path = self.library.new_source.trim().to_owned();
-                        self.library
-                            .request(ui.ctx(), "library.add_folder", json!({"path": path}));
                     }
                 });
                 if !self.library.notice.is_empty() {

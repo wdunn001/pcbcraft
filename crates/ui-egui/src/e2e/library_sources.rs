@@ -46,18 +46,18 @@ fn shelf() -> Result<String, String> {
     .map_err(|e| format!("fixture shelf missing: {e}"))
 }
 
-/// Add the fixture folder through the Add folder box and button.
+/// Add the fixture folder through the folder chooser.
 fn add_shelf(ctx: &egui::Context, app: &mut App, shelf: &str) -> Result<(), String> {
-    type_into(
-        ctx,
-        app,
-        "textinput:Folder to add as a library source",
-        shelf,
-    )?;
+    tap_id(ctx, app, "button:Choose folder")?;
+    type_into(ctx, app, "textinput:Folder path", shelf)?;
+    tap_id(ctx, app, "button:Go")?;
+    tap_id(ctx, app, "button:Add this folder")?;
     let listed = waits_until(ctx, app, |app| {
-        app.library_source_rows()
-            .iter()
-            .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(shelf)))
+        app.library.pending.is_none()
+            && app
+                .library_source_rows()
+                .iter()
+                .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(shelf)))
     });
     if listed {
         Ok(())
@@ -90,6 +90,7 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
         "Open library",
         "Add a source",
         "A folder",
+        "Choose folder",
     ] {
         assert!(
             paints_text_tall(&ctx, &mut app, words)?,
@@ -97,11 +98,24 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
         );
     }
     assert!(
+        !on_screen(
+            &ctx,
+            &mut app,
+            "textinput:Folder to add as a library source"
+        ),
+        "Sources has no typed folder path box"
+    );
+    assert!(
         paints_text_tall(&ctx, &mut app, "0 symbols")?,
         "This project lists its symbol count"
     );
     tap_id(&ctx, &mut app, "button:Update all")?;
     tap_id(&ctx, &mut app, "button:Add source")?;
+    assert!(
+        app.chooser_open(),
+        "Add source opens the folder chooser on desktop"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
     for name in ["Built in parts", "Installed libraries", "This project"] {
         tap_id(&ctx, &mut app, &format!("button:{name}"))?;
     }
@@ -118,7 +132,8 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
         "Collections is the third page"
     );
     tap_id(&ctx, &mut app, "tab:Sources")?;
-    assert_eq!(app.libws.page, Page::Sources, "Sources comes back");
+    let back = waits_until(&ctx, &mut app, |app| app.libws.page == Page::Sources);
+    assert!(back, "Sources comes back after Collections");
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }

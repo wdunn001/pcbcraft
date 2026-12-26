@@ -379,3 +379,13 @@ via_tool.refuse_outside = Sin vía en {x}, {y}: está fuera del contorno de la p
 via_tool.refuse_edge = Sin vía aquí: necesita {gap} mm entre su centro y el borde de la placa.
 via_tool.refuse_ring = Sin vía de este tamaño: el anillo de cobre mide {have} mm y las reglas piden {need} mm. Agranda el pad o reduce el taladro.
 via_tool.refuse_clearance = Sin vía aquí: hay otro cobre más cerca de los {need} mm que piden las reglas.
+
+chooser.export_symbol.file.tip = Un archivo de biblioteca de símbolos. Haz clic para elegirlo; doble clic para tomarlo.
+chooser.export_symbol.empty = No hay carpetas ni archivos de biblioteca de símbolos aquí.
+chooser.export_symbol.save = Exportar aquí
+chooser.export_symbol.save.tip = Escribe los símbolos elegidos con el nombre de archivo de arriba, en la carpeta mostrada.
+chooser.export_footprint.folder = Exportar a esta carpeta
+chooser.export_footprint.folder.tip = Escribe cada huella elegida como su propio archivo de biblioteca en la carpeta mostrada.
+chooser.export_footprint.empty = No hay subcarpetas aquí. Aún puedes exportar en la carpeta mostrada.
+library.collection_browser.chosen_collection = Colección: {path}
+library.collection_browser.chosen_collection.tip = La colección que lee el cuadro de búsqueda de abajo; elige otra en la lista de arriba para cambiar.
