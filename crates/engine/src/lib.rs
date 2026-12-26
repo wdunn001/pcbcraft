@@ -4118,6 +4118,29 @@ fn render_kind(
             "touchstone.s2p".into(),
             pcbcraft_io::touchstone_text(p)?.into_bytes(),
         )),
+        "assembly_drawing" => {
+            for (name, bytes) in pcbcraft_io::assembly_drawing_pdfs(p)? {
+                out.push((name, bytes));
+            }
+            out.push((
+                "assembly-top.svg".into(),
+                pcbcraft_io::assembly_drawing_svg(p, "assembly-top")?.into_bytes(),
+            ));
+            out.push((
+                "assembly-bottom.svg".into(),
+                pcbcraft_io::assembly_drawing_svg(p, "assembly-bottom")?.into_bytes(),
+            ));
+        }
+        "fab_drawing" => {
+            out.push((
+                "fabrication-drawing.pdf".into(),
+                pcbcraft_io::fab_drawing_pdf(p)?,
+            ));
+            out.push((
+                "fabrication-drawing.svg".into(),
+                pcbcraft_io::fab_drawing_svg(p)?.into_bytes(),
+            ));
+        }
         #[cfg(feature = "plugin-firmware-target")]
         kind if firmware_plugin::export_kind(kind) => {
             out.extend(firmware_plugin::export_kind_files(p, kind)?);
@@ -42296,6 +42319,39 @@ mod tests {
             "board-stackup.txt",
             "board-drill-tools.csv",
             "board-stats.csv",
+        ] {
+            assert!(
+                directory.join(name).exists(),
+                "{name} should have been written"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+        Ok(())
+    }
+
+    #[test]
+    fn assembly_and_fabrication_kinds_run_as_output_jobs() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        let directory =
+            std::env::temp_dir().join(format!("pcbcraft-job-drawings-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&directory);
+        s.execute(
+            "output_job.add",
+            json!({"name":"drawings","kinds":["assembly_drawing","fab_drawing"]}),
+            None,
+        )?;
+        s.execute(
+            "output_job.run",
+            json!({"name":"drawings","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        for name in [
+            "assembly-top.pdf",
+            "assembly-bottom.pdf",
+            "assembly-top.svg",
+            "assembly-bottom.svg",
+            "fabrication-drawing.pdf",
+            "fabrication-drawing.svg",
         ] {
             assert!(
                 directory.join(name).exists(),

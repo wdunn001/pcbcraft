@@ -115,6 +115,7 @@ mod cam_shapes;
 mod compliance_report;
 mod gcode_stats;
 mod snapmaker;
+pub use assembly_drawing::{assembly_drawing_pdfs, drawing_svg as assembly_drawing_svg};
 /// Assembly house profiles for centroid files and Gerber component layers.
 /// # Dependencies
 /// - crates/io/src/assembly_profiles.rs
@@ -1213,6 +1214,23 @@ fn pdf_project_graphic(page: &mut impl DrawPage, g: &pcbcraft_doc::Graphic) -> R
     page.path(&points, [0.1, 0.45, 0.35], g.width.min(0.4), false)
 }
 
+/// Names every view the vector writers share through `pdf_draw`.
+pub fn drawing_views() -> [&'static str; 5] {
+    ["pcb", "schematic", "assembly-top", "assembly-bottom", "fab"]
+}
+
+fn vector_plot_view_allowed(view: &str) -> bool {
+    matches!(view, "pcb" | "schematic" | "fab") || assembly_drawing::view_is_assembly(view)
+}
+
+fn vector_plot_content_bounds(p: &Project, view: &str) -> (Point, Point) {
+    if assembly_drawing::view_is_assembly(view) {
+        assembly_drawing::page_bounds(p, view)
+    } else {
+        preview_bounds(p, view)
+    }
+}
+
 /// Render one view of the design onto the page.
 pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Result<(), String> {
     if assembly_drawing::view_is_assembly(view) {
@@ -1511,21 +1529,13 @@ fn pdf_literal_escape(value: &str) -> String {
 /// Export the design as a one-page vector PDF document, in bytes.
 pub fn pdf_document(p: &Project, view: &str) -> Result<Vec<u8>, String> {
     p.validate()?;
-    if view != "pcb"
-        && view != "schematic"
-        && !assembly_drawing::view_is_assembly(view)
-        && view != "fab"
-    {
-        return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
+    if !vector_plot_view_allowed(view) {
+        return Err("view must be pcb, schematic, assembly-top, assembly-bottom, or fab".into());
     }
     if view == "fab" {
         return fab_drawing_pdf(p);
     }
-    let content_bounds = if assembly_drawing::view_is_assembly(view) {
-        assembly_drawing::page_bounds(p, view)
-    } else {
-        preview_bounds(p, view)
-    };
+    let content_bounds = vector_plot_content_bounds(p, view);
     let frame_layout = uses_drawing_frame(p, view)
         .then(|| drawing_frame_layout(p, 0, content_bounds.0, content_bounds.1));
     let (page_w_pt, page_h_pt) = frame_layout.as_ref().map_or((842.0, 595.0), |layout| {
@@ -1617,10 +1627,13 @@ pub fn pdf_plain_text_document(body: &str) -> Result<Vec<u8>, String> {
 /// with a letter-size landscape page box and closed by showpage.
 pub fn postscript(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
-    if view != "pcb" && view != "schematic" {
-        return Err("view must be pcb or schematic".into());
+    if view == "fab" {
+        return Err("fab view is available as PDF and SVG only".into());
     }
-    let content_bounds = preview_bounds(p, view);
+    if !vector_plot_view_allowed(view) {
+        return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
+    }
+    let content_bounds = vector_plot_content_bounds(p, view);
     let frame_layout = uses_drawing_frame(p, view)
         .then(|| drawing_frame_layout(p, 0, content_bounds.0, content_bounds.1));
     let mut page = PdfPage::new();
@@ -1765,10 +1778,13 @@ impl DrawPage for Hpgl {
 /// to pen moves.
 pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
-    if view != "pcb" && view != "schematic" {
-        return Err("view must be pcb or schematic".into());
+    if view == "fab" {
+        return Err("fab view is available as PDF and SVG only".into());
     }
-    let content_bounds = preview_bounds(p, view);
+    if !vector_plot_view_allowed(view) {
+        return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
+    }
+    let content_bounds = vector_plot_content_bounds(p, view);
     let frame_layout = uses_drawing_frame(p, view)
         .then(|| drawing_frame_layout(p, 0, content_bounds.0, content_bounds.1));
     let mut page = Hpgl::new();
@@ -6799,10 +6815,9 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
         return fab_drawing_svg(p);
     }
     if view != "pcb" && view != "schematic" {
-        return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
+        return Err("view must be pcb, schematic, assembly-top, assembly-bottom, or fab".into());
     }
-    let content_bounds = preview_bounds(p, view);
-    let (min, max) = content_bounds;
+    let (min, max) = preview_bounds(p, view);
     let frame_layout = (view == "schematic" && uses_drawing_frame(p, view))
         .then(|| drawing_frame_layout(p, 0, min, max));
     let (vb_x, vb_y, width, height) = frame_layout.as_ref().map_or(
@@ -10251,10 +10266,16 @@ mod tests {
             style: String::new(),
         });
         project.validate()?;
-        for view in ["pcb", "schematic"] {
+        for view in drawing_views() {
             let pdf = pdf_document(&project, view)?;
-            assert!(pdf.starts_with(b"%PDF-1.4"), "a PDF names its version");
-            assert!(pdf.windows(6).any(|w| w == b"%%EOF\n"));
+            assert!(
+                pdf.starts_with(b"%PDF-1.4"),
+                "{view}: a PDF names its version"
+            );
+            assert!(
+                pdf.windows(6).any(|w| w == b"%%EOF\n"),
+                "{view}: the file ends with EOF"
+            );
             let text = String::from_utf8(pdf.clone()).map_err(|_| "PDFs are ASCII")?;
             let xref_at = text.find("\nxref\n").map(|at| at + 1).unwrap_or(usize::MAX);
             let stated: usize = text
@@ -10297,13 +10318,21 @@ mod tests {
                     text.contains("(GND \\(pour\\) 100%)"),
                     "board text lands on the page with brackets escaped"
                 );
-            } else {
+            } else if view == "schematic" {
                 assert!(
                     text.contains("({GND})"),
                     "the schematic page draws the global label"
                 );
             }
         }
+        for view in ["assembly-top", "assembly-bottom"] {
+            let ps = postscript(&project, view)?;
+            assert!(ps.starts_with("%!PS-Adobe-3.0"), "{view} PostScript opens");
+            let hpgl = hpgl_plot(&project, view)?;
+            assert!(hpgl.starts_with("IN;SP1;"), "{view} HP-GL opens");
+        }
+        assert!(postscript(&project, "fab").is_err());
+        assert!(hpgl_plot(&project, "fab").is_err());
         assert!(pdf_document(&project, "layout").is_err());
         assert!(pdf_document(&Project::default(), "pcb")?.starts_with(b"%PDF-1.4"));
         Ok(())

@@ -1439,7 +1439,8 @@ pub(crate) fn bom_default_values(
 }
 
 impl App {
-    /// Capture option: stage a scene for the screenshot (`file-export`, `export-dialog`, `export-flavour`).
+    /// Capture option: stage a scene for the screenshot (`file-export`, `export-dialog`,
+    /// `export-documentation-package`, `export-flavour`).
     pub fn with_capture_show(mut self, scene: Option<String>) -> Self {
         self.edit.dialog.script.show = scene;
         self
@@ -1464,6 +1465,10 @@ impl App {
                 );
             }
             Some("export-dialog") => self.open_dialog(Mode::Export, Some("bom"), None, vec![]),
+            Some("export-documentation-package") => {
+                self.open_dialog(Mode::Export, None, None, vec![]);
+                self.edit.dialog.package_pick = "documentation".into();
+            }
             Some(scene) if scene.starts_with("files-") => self.files_capture_scene(scene),
             Some("export-flavour") => {
                 self.open_dialog(Mode::Export, Some("bom"), None, vec![]);

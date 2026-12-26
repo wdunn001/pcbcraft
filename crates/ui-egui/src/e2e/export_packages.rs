@@ -6,7 +6,7 @@
 //! the export put in the make folder.
 use super::super::*;
 use super::export::{file_export, in_format_list};
-use super::support::*;
+use super::support::{scrolled_to_at, *};
 
 /// The sample board with a fresh make folder.
 fn sample_board(dir: &std::path::Path) -> (egui::Context, App) {
@@ -129,6 +129,56 @@ fn a_newcomer_exports_an_assembly_package_and_reads_the_bom_headers() -> Result<
         "the bom names its columns: {header}"
     );
     assert!(text.lines().count() > 1, "the bom has part rows");
+    Ok(())
+}
+
+/// A newcomer picks the Documentation package from the export dialog and
+/// finds top and bottom assembly drawing PDFs in the zip.
+#[test]
+fn a_newcomer_exports_the_documentation_package_with_assembly_drawings() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let (ctx, mut app) = sample_board(dir.path());
+    file_export(&ctx, &mut app, "More…")?;
+    assert!(
+        in_format_list(&ctx, &mut app, "Packages")?,
+        "the Packages group is listed"
+    );
+    assert!(
+        in_format_list(&ctx, &mut app, "Mechanical handoff")?,
+        "the package list reaches the mechanical handoff entry"
+    );
+    assert!(
+        scrolled_to_at(&ctx, &mut app, "Documentation", 450.0)?,
+        "the documentation package is listed under Packages"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Documentation")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.edit.dialog.package_pick, "documentation",
+        "picking the package sets package_pick"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Export package")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let found = names(dir.path())?;
+    let zip = found
+        .iter()
+        .find(|n| n.ends_with("-docs-A.zip"))
+        .ok_or_else(|| {
+            format!(
+                "no documentation zip was written: {found:?} / {}",
+                app.message
+            )
+        })?;
+    let bytes = std::fs::read(dir.path().join(zip)).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("assembly-top") && text.contains("assembly-bottom"),
+        "the zip carries both assembly drawing PDFs"
+    );
     Ok(())
 }
 

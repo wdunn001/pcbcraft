@@ -54,6 +54,8 @@ pub fn draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Result<(), Str
     draw_assembly(page, p, &options)
 }
 
+/// Builds one assembly drawing as an SVG string for `assembly-top` or
+/// `assembly-bottom`.
 pub fn drawing_svg(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
     if !view_is_assembly(view) {
@@ -69,6 +71,7 @@ pub fn drawing_svg(p: &Project, view: &str) -> Result<String, String> {
     page.finish(&format!("{title} {view}"))
 }
 
+/// Writes top and bottom assembly drawings as PDF bytes keyed by file name.
 pub fn assembly_drawing_pdfs(p: &Project) -> Result<BTreeMap<String, Vec<u8>>, String> {
     p.validate()?;
     let mut files = BTreeMap::new();
@@ -162,13 +165,14 @@ fn footprint_outline_path(
             .as_ref()
             .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
             .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
+        let pad_origin = f.position.offset(pad.offset.rotate(-f.rotation));
         for corner in [
             Point::new(-hx, -hy),
             Point::new(hx, -hy),
             Point::new(hx, hy),
             Point::new(-hx, hy),
         ] {
-            let w = map(f.position.offset(corner.rotate(-f.rotation)));
+            let w = pad_origin.offset(corner.rotate(-f.rotation));
             min.x = min.x.min(w.x);
             min.y = min.y.min(w.y);
             max.x = max.x.max(w.x);
@@ -193,7 +197,7 @@ fn pad_one_triangle(
         .as_ref()
         .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
         .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
-    let centre = map(f.position.offset(pad.offset.rotate(-f.rotation)));
+    let centre = f.position.offset(pad.offset.rotate(-f.rotation));
     let s = hx.min(hy).max(0.2);
     Some(vec![
         map(centre.offset(Point::new(0.0, s))),
@@ -213,19 +217,13 @@ fn draw_fiducial_cross(
     page.circle(c, r, rgb, 0.12, false)?;
     let arm = r * 1.4;
     page.path(
-        &[
-            map(Point::new(c.x - arm, c.y)),
-            map(Point::new(c.x + arm, c.y)),
-        ],
+        &[Point::new(c.x - arm, c.y), Point::new(c.x + arm, c.y)],
         rgb,
         0.12,
         false,
     )?;
     page.path(
-        &[
-            map(Point::new(c.x, c.y - arm)),
-            map(Point::new(c.x, c.y + arm)),
-        ],
+        &[Point::new(c.x, c.y - arm), Point::new(c.x, c.y + arm)],
         rgb,
         0.12,
         false,
@@ -646,14 +644,66 @@ mod tests {
     #[test]
     fn assembly_bottom_mirrors_x_about_the_board_centre() -> Result<(), String> {
         let project = two_sided_project()?;
-        let cx = project.board.width / 2.0;
-        let mark = Point::new(10.0, 12.0);
-        let mirrored = map_point(mark, true, cx);
-        assert_eq!(mirrored.x, 2.0 * cx - mark.x);
+        let (bmin, bmax) = board_bounds(&project);
+        let cx = (bmin.x + bmax.x) / 2.0;
+        let bottom_fp = project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.board_side() == Layer::Back)
+            .ok_or("bottom footprint missing")?;
+        let mirrored_x = 2.0 * cx - bottom_fp.position.x;
         let svg = drawing_svg(&project, "assembly-bottom")?;
         assert!(
             svg.contains(draw_lbl::ASSEMBLY_BOTTOM_TITLE),
             "bottom title is present"
+        );
+        let marker = format!(
+            "<text x=\"{}\" y=\"{}\"",
+            svg_num(mirrored_x),
+            svg_num(bottom_fp.position.y)
+        );
+        assert!(
+            svg.contains(&marker),
+            "the bottom reference is drawn at the mirrored x coordinate: expected {marker}"
+        );
+        let unmirrored = format!(
+            "<text x=\"{}\" y=\"{}\"",
+            svg_num(bottom_fp.position.x),
+            svg_num(bottom_fp.position.y)
+        );
+        assert!(
+            !svg.contains(&unmirrored),
+            "the bottom reference is not left at the unmirrored x coordinate"
+        );
+        let pad = bottom_fp
+            .pads
+            .iter()
+            .find(|p| p.number == "1")
+            .ok_or("pad 1 missing")?;
+        let (hx, hy) = pad
+            .geometry
+            .as_ref()
+            .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
+            .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
+        let centre = bottom_fp
+            .position
+            .offset(pad.offset.rotate(-bottom_fp.rotation));
+        let s = hx.min(hy).max(0.2);
+        let mirror = |pt: Point| map_point(pt, true, cx);
+        let expected = [
+            mirror(centre.offset(Point::new(0.0, s))),
+            mirror(centre.offset(Point::new(-s * 0.866, -s * 0.5))),
+            mirror(centre.offset(Point::new(s * 0.866, -s * 0.5))),
+        ];
+        let point_list = expected
+            .iter()
+            .map(|p| format!("{},{}", svg_num(p.x), svg_num(p.y)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            svg.contains(&format!("<polygon points=\"{point_list}\"")),
+            "the pin 1 mark uses the mirrored vertices"
         );
         Ok(())
     }

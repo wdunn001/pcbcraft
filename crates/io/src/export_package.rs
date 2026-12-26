@@ -120,18 +120,8 @@ pub static CONTENT_FORMATS: &[ContentFormat] = &[
         "placement file flavours (per side, inches, lower-left origin) are not written yet",
         228,
     ),
-    waiting(
-        "assembly_drawing_top",
-        "Assembly drawing, top",
-        "per-side assembly drawings are not written yet",
-        406,
-    ),
-    waiting(
-        "assembly_drawing_bottom",
-        "Assembly drawing, bottom",
-        "per-side assembly drawings are not written yet",
-        406,
-    ),
+    ready("assembly_drawing_top", "Assembly drawing, top"),
+    ready("assembly_drawing_bottom", "Assembly drawing, bottom"),
     waiting(
         "idf_library",
         "IDF library",
@@ -564,6 +554,16 @@ fn render_content(
             kind: c.kind.clone(),
             bytes: crate::fab_drawing_pdf(p)?,
         }]),
+        "assembly_drawing_top" => Ok(vec![PackageEntry {
+            name: expand(&c.name, t, None, None, None)?,
+            kind: c.kind.clone(),
+            bytes: crate::pdf_document(p, "assembly-top")?,
+        }]),
+        "assembly_drawing_bottom" => Ok(vec![PackageEntry {
+            name: expand(&c.name, t, None, None, None)?,
+            kind: c.kind.clone(),
+            bytes: crate::pdf_document(p, "assembly-bottom")?,
+        }]),
         other => Err(format!("{other} has no writer here")),
     }
 }
@@ -858,6 +858,53 @@ mod tests {
         assert_eq!(
             bytes1.entries, bytes2.entries,
             "repeat export lists the same entries"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn documentation_package_renders_both_assembly_drawing_pdfs() -> Result<(), String> {
+        let def = bundled_packages()
+            .iter()
+            .find(|d| d.id == "documentation")
+            .cloned()
+            .ok_or("missing")?;
+        let a = availability(&def)?;
+        assert!(
+            a.available,
+            "the documentation package is available: {}",
+            a.reasons.join("; ")
+        );
+        let p = Project {
+            name: "TestBoard".into(),
+            ..Project::default()
+        };
+        let out = build_package(&p, &def, None)?;
+        let top_name = out
+            .entries
+            .iter()
+            .find(|e| e.contains("assembly-top"))
+            .ok_or("entries name the top assembly drawing")?;
+        let bottom_name = out
+            .entries
+            .iter()
+            .find(|e| e.contains("assembly-bottom"))
+            .ok_or("entries name the bottom assembly drawing")?;
+        let archive = out
+            .files
+            .iter()
+            .find(|(name, _)| name.ends_with("-docs-A.zip"))
+            .map(|(_, bytes)| bytes.as_slice())
+            .ok_or("the documentation archive was written")?;
+        let top = crate::stored_zip_entry(archive, top_name)?;
+        let bottom = crate::stored_zip_entry(archive, bottom_name)?;
+        assert!(
+            top.starts_with(b"%PDF-1.4"),
+            "top assembly drawing is a PDF"
+        );
+        assert!(
+            bottom.starts_with(b"%PDF-1.4"),
+            "bottom assembly drawing is a PDF"
         );
         Ok(())
     }
