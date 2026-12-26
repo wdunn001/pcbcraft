@@ -1,4 +1,4 @@
-//! Import, Save as and Export in one dialog; format lists come from the registry.
+//! Import, Save as and Export in one dialog. Format lists come from the registry.
 //! Recent, Common, More and other entry points preset format and options here. Registry owns
 //! labels, tips, extensions and options. BOM uses one format with a flavour in `bom_export.rs`.
 //!
@@ -10,8 +10,8 @@
 //! - crates/ui-egui/src/path_chooser.rs (the Previous package picker opens it)
 //!
 //! # Do not
-//! - Add a File menu item for one format; mark the registry row `common` instead.
-//! - Invent packages; `packages()` reads the bundled records from the io crate.
+//! - Add a File menu item for one format. Mark the registry row `common` instead.
+//! - Invent packages. `packages()` reads the bundled records from the io crate.
 use crate::App;
 use crate::bom_export;
 use crate::ui_kit::button::{self, Size};

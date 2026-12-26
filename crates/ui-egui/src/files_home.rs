@@ -1,18 +1,18 @@
-//! Files workspace: toolbar, centre summary and right-hand project properties.
-//! Layout modules draw the UI; this file holds state, the worker, pages and commands.
-//!
+//! Files workspace: state, worker, pages and commands.
 //! # Rules
-//! - Import and Export use the File menu registry and `file_dialogs.rs`; metadata loads on a worker.
-//! - Project settings use `project_settings/`; strings use `files.*` keys in the catalog.
+//! - Import and Export use the File menu registry and `file_dialogs.rs`. Metadata loads on a worker.
+//! - Every string comes from the catalog (`crates/text/strings/en.txt`, keys `files.*`).
 //! # Dependencies
-//! - crates/ui-egui/src/workspace.rs, files_home/home.rs, shape_cards.rs, tree.rs, props.rs
-//! - crates/ui-egui/src/file_dialogs.rs, crates/engine/src/recents.rs
-//! - crates/ui-egui/src/ui_kit/rows.rs, button.rs, empty_state.rs
-//!
+//! - crates/ui-egui/src/files_home/home.rs
+//! - crates/ui-egui/src/files_home/tree.rs
+//! - crates/ui-egui/src/files_home/props.rs
+//! - crates/ui-egui/src/ui_kit/rows.rs
+//! - crates/ui-egui/src/ui_kit/button.rs
+//! - crates/ui-egui/src/ui_kit/empty_state.rs
 //! # Do not
-//! - Run a dialog's work here; open the dialog.
+//! - Run a dialog's work here. Open the dialog instead.
 //! - Read a file or its metadata on the window thread.
-//! - In tests use an isolated settings folder via `UserConfig`; never touch the real recents file.
+//! - In tests use an isolated settings folder via `UserConfig`. Never touch the real recents file.
 
 mod home;
 mod props;

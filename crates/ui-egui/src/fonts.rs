@@ -1,5 +1,5 @@
 //! Embedded fonts, the five-size type scale and call-site helpers.
-//! Plex Sans and JetBrains Mono load from `crates/ui-egui/assets/fonts/`; `theme.rs` calls `apply_text_styles`.
+//! Plex Sans and JetBrains Mono load from `crates/ui-egui/assets/fonts/`. `theme.rs` calls `apply_text_styles`.
 //! # Rules
 //! - Roles map to caption 11, mono 12, body 13, title 16 and display 22 only.
 //! - CJK fonts load on demand via [`add_fallback`].
@@ -11,8 +11,8 @@
 //!
 //! # Do not
 //! - Pass a raw font size or call `RichText::small()` or `.heading()` in new code.
-//! - Drop the default fonts behind the Plex families; they cover scripts Plex lacks.
-//! - Embed a CJK font in the binary; load those files on demand instead.
+//! - Drop the default fonts behind the Plex families. They cover scripts Plex lacks.
+//! - Embed a CJK font in the binary. Load those files on demand instead.
 use egui::{FontData, FontDefinitions, FontFamily, FontId, RichText, Style, TextStyle};
 use std::sync::Arc;
 
@@ -219,7 +219,7 @@ pub fn font_stem(file: &str) -> &str {
 
 /// Append font bytes to Proportional, Monospace, Plex Medium and Plex SemiBold last in chain.
 ///
-/// Latin keeps earlier fonts; missing glyphs fall through. Active next frame; idempotent.
+/// Latin keeps earlier fonts. Missing glyphs fall through. Active next frame. Idempotent.
 ///
 /// # Rules
 /// - Lowest priority in each family so Latin text stays on Plex.
