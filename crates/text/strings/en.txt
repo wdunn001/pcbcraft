@@ -12,6 +12,11 @@ language.direction = ltr
 
 app.name = PCBCraft
 app.brand.tip = Back to the start screen, where you open or begin a design.
+shell.presence.with_one = Editing with {name}
+shell.presence.with_many = Editing with {count} others
+shell.presence.and_more = {count} more
+shell.presence.who = Who is in the room
+shell.presence.tip = Names of people editing this design in the room right now.
 app.about = About
 app.about.tip = Show the version, licence and credits for PCBCraft.
 brand.mark = PCBCraft logo

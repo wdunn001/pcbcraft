@@ -90,6 +90,7 @@ mod placement_machine_ui;
 mod plot_viewer;
 mod pour_panel;
 mod preferences;
+pub mod presence_bar;
 mod probe_tool;
 mod project_settings;
 mod project_status;
@@ -1593,6 +1594,8 @@ pub struct App {
     recovery_open: bool,
     /// The folder this window autosaves into and offers snapshots from.
     recovery_dir: Option<std::path::PathBuf>,
+    /// Roster row for everyone else in a collaborative room.
+    presence_bar: craft_ui::presence::PresenceBar,
     /// Stored position for the sheet text tool while waiting for text input.
     sheet_text_position: Option<Point>,
     /// The text the user is typing for the sheet text tool.
@@ -2481,6 +2484,7 @@ impl App {
             recovery_open: !recovery_offer.is_empty(),
             recovery_offer,
             recovery_dir: recovery,
+            presence_bar: presence_bar::new_presence_bar(),
             sheet_text_position: None,
             sheet_text_input: String::new(),
         };
@@ -2494,6 +2498,25 @@ impl App {
             _ => {}
         }
         app
+    }
+
+    /// Replace the room roster in the presence bar (everyone else in the room).
+    pub fn set_room_presence(&mut self, others: Vec<presence_bar::RoomPeer>) {
+        self.presence_bar = presence_bar::new_presence_bar();
+        self.presence_bar
+            .set(presence_bar::peers_from_roster(&others));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_room_presence_for_test(&mut self, others: &[(&str, &str)]) {
+        let peers = others
+            .iter()
+            .map(|(id, name)| presence_bar::RoomPeer {
+                id: (*id).to_string(),
+                display: (*name).to_string(),
+            })
+            .collect();
+        self.set_room_presence(peers);
     }
 
     fn tour_modal_open(&self) -> bool {
@@ -3822,6 +3845,11 @@ impl App {
                         self.help_menu(ui);
                     }
                 });
+                if self.presence_bar.shared() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        presence_bar::show_presence(ui, &mut self.presence_bar);
+                    });
+                }
             });
     }
     /// The tab row: Files, Schematic, Layout, Analyze, Manufacture and Library, left-aligned

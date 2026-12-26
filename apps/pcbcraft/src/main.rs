@@ -57,7 +57,7 @@ fn first_bare_word(args: &[String]) -> Option<String> {
 /// # Do not
 /// - Add a flag that takes a value without adding it here. The first bare
 ///   path after it would be read as a file to open.
-const TAKES_A_VALUE: [&str; 15] = [
+const TAKES_A_VALUE: [&str; 16] = [
     "project",
     "control",
     "size",
@@ -73,6 +73,7 @@ const TAKES_A_VALUE: [&str; 15] = [
     "view3d",
     "assistant",
     "sheet",
+    "presence-roster",
 ];
 
 /// `--sheet` alone opens the findings bottom sheet. `--sheet PAGE` shows that
@@ -182,6 +183,23 @@ fn main() -> eframe::Result {
     let view3d = option("--view3d");
     let assistant = option("--assistant");
     let place_first = args.iter().any(|a| a == "--place-first-online");
+    let presence_roster: Vec<pcbcraft_ui_egui::presence_bar::RoomPeer> =
+        option("--presence-roster")
+            .map(|raw| {
+                raw.split(',')
+                    .filter_map(|pair| {
+                        let (id, display) = pair.split_once(':')?;
+                        if id.is_empty() || display.is_empty() {
+                            return None;
+                        }
+                        Some(pcbcraft_ui_egui::presence_bar::RoomPeer {
+                            id: id.to_string(),
+                            display: display.to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     let offline = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         args.iter().any(|a| a == "--offline"),
     ));
@@ -221,7 +239,7 @@ fn main() -> eframe::Result {
                     offline,
                 );
             // Distributor sources need a place to keep the person's key; with none, the dock shows no card.
-            let app = match distributor_http::key_store(keys_file.clone()) {
+            let mut app = match distributor_http::key_store(keys_file.clone()) {
                 Some(store) => app
                     .with_distributors(
                         std::sync::Arc::new(distributor_http::DistributorHttp::new(
@@ -233,6 +251,9 @@ fn main() -> eframe::Result {
                     .with_default_distributor_cache(),
                 None => app,
             };
+            if !presence_roster.is_empty() {
+                app.set_room_presence(presence_roster);
+            }
             Ok(Box::new(app.with_host(host::host())))
         }),
     )

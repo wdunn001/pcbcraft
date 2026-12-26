@@ -3,9 +3,11 @@
 //! Transport and credentials stay outside the engine; the hub child consumes these APIs.
 
 mod apply;
+pub(crate) mod join;
 mod scopes;
 
 pub use apply::{OrderedRoomApply, RoomOp};
+pub use join::{apply_peer_snapshot, encode_peer_snapshot, replay_ops_after};
 pub use scopes::command_lock_scope;
 pub(crate) use scopes::reads_the_design;
 
@@ -14,6 +16,9 @@ use serde_json::Value;
 
 /// Whether a command may be submitted to a shared room or applied from a relay echo.
 pub fn shareable_room_command(id: &str) -> bool {
+    if join::handles(id) {
+        return false;
+    }
     if crate::artifacts::command_is_read_only(id) {
         return false;
     }
@@ -197,4 +202,95 @@ mod tests {
         assert_eq!(scope, format!("component:{component}"));
         Ok(())
     }
+
+    #[test]
+    fn can_resync_from_log_returns_true_when_seq_is_in_window() {
+        assert!(can_resync_from_log(Some(100), 50));
+        assert!(can_resync_from_log(Some(50), 50));
+    }
+
+    #[test]
+    fn can_resync_from_log_returns_false_when_seq_is_stale() {
+        assert!(!can_resync_from_log(Some(49), 50));
+        assert!(!can_resync_from_log(Some(1), 100));
+    }
+
+    #[test]
+    fn can_resync_from_log_returns_false_when_no_stored_seq() {
+        assert!(!can_resync_from_log(None, 50));
+    }
+
+    #[test]
+    fn resync_strategy_replays_when_in_window() {
+        let strategy = resync_strategy(Some(100), 50);
+        assert_eq!(strategy, ResyncStrategy::ReplayFromLog(100));
+    }
+
+    #[test]
+    fn resync_strategy_requests_snapshot_when_stale() {
+        let strategy = resync_strategy(Some(49), 50);
+        assert_eq!(strategy, ResyncStrategy::PeerSnapshot);
+    }
+
+    #[test]
+    fn resync_strategy_requests_snapshot_when_no_stored_seq() {
+        let strategy = resync_strategy(None, 50);
+        assert_eq!(strategy, ResyncStrategy::PeerSnapshot);
+    }
+
+    #[test]
+    fn collab_seq_is_recorded_only_inside_a_room() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        update_collab_seq_in_room(&mut s, 42, true);
+        assert_eq!(s.project.collab_seq, Some(42));
+        update_collab_seq_in_room(&mut s, 99, false);
+        assert_eq!(s.project.collab_seq, None);
+        Ok(())
+    }
+}
+
+/// Record or clear the relay sequence written with a cloud save.
+pub fn update_collab_seq_in_room(session: &mut Session, seq: u64, in_room: bool) {
+    session.project.collab_seq = if in_room { Some(seq) } else { None };
+}
+
+pub(super) fn join_commands() -> Vec<crate::CommandSpec> {
+    join::commands()
+        .into_iter()
+        .filter(|spec| join::listed_for_clients(spec.id))
+        .collect()
+}
+
+/// Determine if a late joiner can resync from the relay log using the stored
+/// collab_seq, or if they need a peer snapshot instead.
+/// Returns true if the stored seq is still within the relay log window.
+pub fn can_resync_from_log(stored_seq: Option<u64>, log_start_seq: u64) -> bool {
+    match stored_seq {
+        Some(seq) => seq >= log_start_seq,
+        None => false,
+    }
+}
+
+/// Late-join resync strategy: check if the stored collab_seq is still within
+/// the relay log window. If so, replay ops from that sequence. If not,
+/// request a peer snapshot.
+pub fn resync_strategy(stored_seq: Option<u64>, log_start_seq: u64) -> ResyncStrategy {
+    if can_resync_from_log(stored_seq, log_start_seq) {
+        // stored_seq must be Some if can_resync_from_log returned true
+        match stored_seq {
+            Some(seq) => ResyncStrategy::ReplayFromLog(seq),
+            None => ResyncStrategy::PeerSnapshot,
+        }
+    } else {
+        ResyncStrategy::PeerSnapshot
+    }
+}
+
+/// Whether a late joiner can catch up from the relay log or needs a peer snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResyncStrategy {
+    /// Replay ops from the stored sequence number
+    ReplayFromLog(u64),
+    /// Request a full snapshot from a peer
+    PeerSnapshot,
 }

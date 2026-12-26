@@ -239,7 +239,8 @@ fn candidate_kinds(project: &Project, command: &str, params: &Value) -> Vec<Enco
 }
 
 fn always_board(command: &str) -> bool {
-    command.starts_with("project.")
+    command.starts_with("room.")
+        || command.starts_with("project.")
         || command.starts_with("board.")
         || command.starts_with("library.")
         || command.starts_with("parameter.")
