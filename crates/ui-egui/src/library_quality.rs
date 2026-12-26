@@ -1,9 +1,17 @@
-//! Library footprint quality: a badge beside each project footprint and a
-//! list of findings in the Findings sheet (rows are built in `finding_set.rs`). Findings come from the
-//! engine command `library.footprint.check`; nothing is judged here.
+//! Library footprint quality: a badge beside each project footprint and
+//! findings that `finding_set.rs` turns into Findings sheet rows.
+//!
+//! # Rules
+//! - Checks run in the library crate; this file stores the last result per revision.
+//! - A footprint that fails `validate` is skipped and stays unlisted.
+//!
+//! # Dependencies
+//! - crates/library/src/footprint_check.rs
+//! - crates/ui-egui/src/finding_set.rs
+//! - crates/text/strings/en.txt
 use super::*;
 
-/// One finding about one library footprint, as the engine reported it.
+/// One finding about one library footprint, as the library check reported it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct QualityFinding {
     pub(super) footprint: String,
@@ -21,6 +29,7 @@ pub(super) struct Quality {
 }
 
 impl Quality {
+    /// Findings whose `footprint` equals `name`. Tests only.
     #[cfg(test)]
     pub(super) fn findings_for(&self, name: &str) -> Vec<&QualityFinding> {
         self.findings
@@ -31,8 +40,14 @@ impl Quality {
 }
 
 impl App {
-    /// Re-check every project footprint when the design has changed since
-    /// the last look. A footprint that fails validation stays unlisted.
+    /// Re-check every project footprint when the design revision has changed.
+    ///
+    /// # Rules
+    /// - A matching cached revision returns at once.
+    /// - The check reads the library crate and does not touch session history.
+    ///
+    /// # Dependencies
+    /// - crates/library/src/footprint_check.rs
     pub(super) fn refresh_footprint_quality(&mut self) {
         if self.library.quality.revision == Some(self.revision) {
             return;
@@ -62,6 +77,13 @@ impl App {
     }
 
     /// The small verdict shown beside a footprint in the project library.
+    ///
+    /// # Rules
+    /// - Errors win over warnings; no findings shows the clean label.
+    /// - Label and tooltip text come from the catalog.
+    ///
+    /// # Dependencies
+    /// - crates/text/strings/en.txt
     pub(super) fn quality_badge(&self, ui: &mut egui::Ui, name: &str) {
         let (errors, warnings) = self
             .library

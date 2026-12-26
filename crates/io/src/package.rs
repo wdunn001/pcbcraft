@@ -12,6 +12,10 @@
 //! Nothing in the package is stamped with the time it was built. The job file
 //! is written with a fixed creation date and every ZIP entry carries the
 //! format's minimum stamp, so the same design always yields the same bytes.
+//!
+//! # Dependencies
+//! - crates/doc/src/lib.rs
+//! - crates/io/src/gerber_job.rs
 use crate::gerber_job;
 use pcbcraft_doc::Project;
 use serde_json::{Value, json};
@@ -34,8 +38,11 @@ pub const PACKAGE_CREATION_DATE: &str = "1980-01-01T00:00:00+00:00";
 /// produced it.
 #[derive(Clone)]
 pub struct PackageEntry {
+    /// Archive member path, including extension.
     pub name: String,
+    /// Export kind string recorded in the manifest for this file.
     pub kind: String,
+    /// Raw file contents as produced by the writer.
     pub bytes: Vec<u8>,
 }
 

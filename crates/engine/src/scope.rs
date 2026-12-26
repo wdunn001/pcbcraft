@@ -1,14 +1,11 @@
 //! The shared `Scope` that layout commands act on.
-//!
-//! Commands take one `scope` object instead of each inventing its own filter.
-//! Objects outside the scope are obstacles: they are read but never moved.
-//!
+//! Commands take one `scope` object. Objects outside the scope are read.
+//! Those objects are never moved.
 //! # Rules
 //! - A scope names layers, nets, components or any mix. Each list narrows the scope.
 //! - An empty scope is refused. List layers to mean the whole board.
-//! - `respect_locked` defaults to true: locked footprints are not moved.
-//! - Every list is capped at `MAX_ENTRIES`; named ids and layers must exist.
-//!
+//! - `respect_locked` defaults to true. Locked footprints stay put.
+//! - Every list is capped at `MAX_ENTRIES`. Named ids and layers must exist.
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Project`, `Footprint`)
 use super::Error;

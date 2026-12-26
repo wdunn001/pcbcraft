@@ -176,7 +176,7 @@ Centered column: 40 px circle on `raised` with a muted icon, strong one-line sta
 `panel` fill, 1 px `line`, radius 6. Header 44 high with Title and optional caption and actions; body padding 8 by 16.
 
 ### 5.17 Floating canvas control
-`panel` fill, 1 px `line`, radius 6, padding 4. Holds zoom, fit, view side. Positioned 16 px from the canvas edge. `egui::Area` with `Order::Foreground`, anchored.
+`panel` fill, 1 px `line`, radius 6, padding 4. Holds zoom, fit, view side. Positioned 16 px from the canvas edge. `egui::Area` with `Order::Background`, anchored, so menus and floating windows draw above even when the card is clicked or newly shown.
 
 ### 5.18 Layers tree (the centrepiece)
 Specified in [page-layouts.md](page-layouts.md), Layout, and summarised in section 11.

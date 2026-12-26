@@ -256,6 +256,9 @@ pub fn update_collab_seq_in_room(session: &mut Session, seq: u64, in_room: bool)
 
 pub(super) fn join_commands() -> Vec<crate::CommandSpec> {
     join::commands()
+        .into_iter()
+        .filter(|spec| join::listed_for_clients(spec.id))
+        .collect()
 }
 
 /// Determine if a late joiner can resync from the relay log using the stored

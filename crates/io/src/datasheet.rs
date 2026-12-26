@@ -208,7 +208,8 @@ mod tests {
                     guard.push(request);
                 }
                 if reply.is_empty() {
-                    thread::sleep(Duration::from_secs(3));
+                    // Never answer, and never close, so the reader times out.
+                    std::mem::forget(stream);
                     continue;
                 }
                 let _ = stream.write_all(&reply);

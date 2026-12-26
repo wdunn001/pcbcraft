@@ -1,9 +1,7 @@
-//! `gerber.files`: the fabrication files under a naming preset and drill options.
+//! `gerber.files`: fabrication file names under a naming preset and drill options.
 //!
-//! Context: issue #225. The Export dialog and assistants name a preset and
-//! drill style; this runs `pcbcraft_io::gerber_preset::gerber_files_with` and,
-//! when a directory is given, writes the files there. Without a directory it
-//! only lists the names, which is what the dialog preview shows.
+//! Context: issue #225. Runs `pcbcraft_io::gerber_preset::gerber_files_with`.
+//! With a directory it writes there; without one it lists names for preview.
 //!
 //! # Rules
 //! - Reads the project only; the directory is the one thing it writes.

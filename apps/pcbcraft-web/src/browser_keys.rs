@@ -13,16 +13,52 @@
 //!
 //! # Dependencies
 //! - crates/assistant/src/provider.rs (ModelKeyStore, Transport)
+//! - crates/library/src/credentials.rs (KeyStore, for distributor keys)
 //! - apps/pcbcraft-web/src/browser_fetch.rs (the same fetch pattern for the library)
 //!
 //! # Do not
 //! - Log a key or a request header, or follow a redirect to another host with the key.
 use pcbcraft_assistant::{Done, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Transport};
+use pcbcraft_library::credentials::{CredentialError, KeyStore};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 const PREFIX: &str = "pcbcraft.assistant.key.";
 const MAX_REPLY: usize = 8 * 1024 * 1024;
+
+/// Distributor keys in `localStorage`, under [`SOURCE_PREFIX`].
+///
+/// # Rules
+/// - The dock always says where the key is kept: [`KeyStore::storage_warning`] is never empty.
+pub struct BrowserSourceKeys;
+
+const SOURCE_PREFIX: &str = "pcbcraft.source.key.";
+
+/// Contract: crates/library/src/credentials.rs
+impl KeyStore for BrowserSourceKeys {
+    fn get(&self, name: &str) -> Result<Option<String>, CredentialError> {
+        storage()
+            .map_err(CredentialError::Failed)?
+            .get_item(&format!("{SOURCE_PREFIX}{name}"))
+            .map_err(|_| CredentialError::Failed("The browser would not read the key.".into()))
+    }
+    fn set(&self, name: &str, value: &str) -> Result<(), CredentialError> {
+        storage()
+            .map_err(CredentialError::Failed)?
+            .set_item(&format!("{SOURCE_PREFIX}{name}"), value)
+            .map_err(|_| CredentialError::Failed("The browser would not keep the key.".into()))
+    }
+    fn delete(&self, name: &str) -> Result<(), CredentialError> {
+        storage()
+            .map_err(CredentialError::Failed)?
+            .remove_item(&format!("{SOURCE_PREFIX}{name}"))
+            .map_err(|_| CredentialError::Failed("The browser would not forget the key.".into()))
+    }
+    fn storage_warning(&self) -> Option<&str> {
+        static LINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        Some(LINE.get_or_init(|| pcbcraft_text::Catalog::english().get("web.source_key_kept")))
+    }
+}
 
 /// Keys in `localStorage`.
 ///

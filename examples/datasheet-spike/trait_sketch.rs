@@ -1,4 +1,4 @@
-//! Trait sketch for the Library tab datasheet page (spike #723, parent #695).
+//! Trait sketch for the Library tab datasheet page (spike #368, parent #356).
 //!
 //! This file is documentation only. It is not wired into the app workspace. When the reader lands,
 //! move these traits behind a small crate under `crates/` and implement `HayroBackend` by default,

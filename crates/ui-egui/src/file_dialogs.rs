@@ -446,8 +446,8 @@ impl App {
             }
             ui.separator();
             if ui
-                .button("More…")
-                .on_hover_text("Open the dialog with every format listed and none chosen.")
+                .button(pcbcraft_text::t!("export.recent.more"))
+                .on_hover_text(pcbcraft_text::t!("export.recent.more.tip"))
                 .clicked()
             {
                 picked = Some((None, None));

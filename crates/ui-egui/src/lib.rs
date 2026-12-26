@@ -1,4 +1,15 @@
 //! One window, shared project, tabbed workspaces. Edits use the engine exclusively.
+//!
+//! # Rules
+//! - Every change to the project is an engine command sent through `App::run` or `App::tool_call`.
+//! - New tabs, dock pages and menu items land in this file; see AGENTS.md for the `conflict:ui-egui-lib` lane.
+//!
+//! # Dependencies
+//! - crates/engine/src/lib.rs
+//! - crates/mcp/src/lib.rs
+//! - crates/ui-egui/src/canvas.rs
+//! - crates/ui-egui/src/authoring.rs
+//! - crates/ui-egui/src/library.rs
 // Desktop-only paths (disk thumbnails, background threads, saved library config) are compiled
 // out of the browser build, which leaves some shared helpers unused there.
 #![cfg_attr(
@@ -28,7 +39,6 @@ mod contrast;
 mod datasheet;
 mod datasheet_reader;
 mod datums;
-#[cfg(not(target_arch = "wasm32"))]
 mod distributors;
 mod draw_target;
 mod drill_table;
@@ -55,6 +65,7 @@ mod library_collection_file;
 mod library_dock;
 mod library_dock_passive;
 mod library_dock_series;
+mod library_drop;
 mod library_online;
 mod library_quality;
 mod library_rank;
@@ -79,13 +90,14 @@ mod placement_machine_ui;
 mod plot_viewer;
 mod pour_panel;
 mod preferences;
-mod presence_bar;
+pub mod presence_bar;
 mod probe_tool;
 mod project_settings;
 mod project_status;
 mod properties;
 mod reference_panel;
 mod route_drag;
+mod rule_profiles;
 mod rules_dialog;
 mod rules_fab;
 mod schematic_port;
@@ -117,7 +129,6 @@ mod via_covering;
 mod via_span;
 mod via_tool;
 mod wall_clock;
-mod web_sources;
 mod webfs;
 mod wire_canvas;
 mod workspace;
@@ -402,6 +413,7 @@ const STACK_ROLES: [(&str, &str); 7] = [
     ("paste", "paste"),
     ("custom", "custom"),
 ];
+/// One stackup preset: a name key, a help key, and the layers as name, role and thickness.
 type StackShape = (
     &'static str,
     &'static str,
@@ -441,6 +453,7 @@ fn art_shape_text(shape: &pcbcraft_doc::ArtShape) -> String {
     }
 }
 
+/// Plain words for a check code: the catalog line `check.<code>` when it exists, else the code with underscores turned into a sentence.
 fn human_code(code: &str) -> String {
     let key = format!("check.{code}");
     let named = pcbcraft_text::lookup(&key, &[]);
@@ -505,12 +518,14 @@ fn custom_heading(project: &pcbcraft_doc::Project, code: &str) -> String {
         .map(|c| t!("checks.custom_heading.your_check_name", name = c.name));
     written.unwrap_or_else(|| human_code(code))
 }
+/// The words a newcomer reads for a stackup role token, or the token itself when it is unknown.
 fn role_label(kind: &str) -> String {
     STACK_ROLES
         .iter()
         .find(|(token, _)| *token == kind)
         .map_or_else(|| kind.to_owned(), |(_, label)| (*label).to_owned())
 }
+/// The engine stackup role token for a label from [`STACK_ROLES`], or none when the label is not in that table.
 fn role_token(label: &str) -> Option<&'static str> {
     STACK_ROLES
         .iter()
@@ -684,6 +699,7 @@ fn type_note(field: &Value) -> String {
     }
 }
 
+/// A JSON object of sample values for every required property in a command schema.
 fn template_object(schema: &Value) -> Value {
     let properties = schema.get("properties").cloned().unwrap_or(Value::Null);
     let keys: Vec<String> = schema
@@ -705,6 +721,7 @@ fn template_object(schema: &Value) -> Value {
     Value::Object(object)
 }
 
+/// One sample JSON value from a schema: the default, the first enum option, a bound, or a nested template.
 fn sample_value(schema: &Value) -> Value {
     if let Some(default) = schema.get("default") {
         return default.clone();
@@ -789,6 +806,7 @@ fn command_tip(id: &str) -> String {
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The main workspaces shown as tabs in the one window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tab {
     Files,
@@ -819,6 +837,15 @@ enum CompareKind {
     Changed,
 }
 
+/// Saved window and tool choices that belong to the person, not to a project.
+///
+/// # Rules
+/// - Keys for model connections stay in the system keychain; this struct never stores them.
+/// - Added fields take serde defaults. `dark`, `grid`, `accent` and `pad_labels` must be present.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/keymap.rs
+/// - crates/ui-egui/src/preferences/mod.rs
 #[derive(Clone, Serialize, Deserialize)]
 struct Preferences {
     dark: bool,
@@ -961,12 +988,15 @@ fn default_turn_limit() -> u32 {
 fn default_ui_scale() -> f32 {
     a11y::DEFAULT_UI_SCALE
 }
+/// Default right-aside split: 0.45 of the height for the upper pane.
 fn default_aside_split() -> f32 {
     0.45
 }
+/// Serde default for flags that start on.
 fn default_true() -> bool {
     true
 }
+/// Factory settings for a first run, including dark theme, millimetre units and chamfered corners.
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -1150,6 +1180,7 @@ fn track_length(track: &pcbcraft_doc::Track) -> f64 {
 
 /// A held-off renumbering: the letter filter and the planned old/new pairs.
 type RenumberPlan = (Option<String>, Vec<(String, String)>);
+/// The canvas tool that owns the next pointer and key actions.
 #[derive(Clone, Debug)]
 enum Tool {
     Select,
@@ -1178,6 +1209,7 @@ enum Tool {
     SheetShape(sheet_shape_tool::SheetShapeKind),
     SheetText,
 }
+/// The figure the machine-layer draw tool places next.
 #[derive(Clone, Copy, PartialEq, Default)]
 enum DrawShape {
     #[default]
@@ -1189,16 +1221,13 @@ enum DrawShape {
 }
 /// The 2D view transform: pan, zoom, a left-right mirror and quarter turns.
 ///
-/// Why: the Top | Bottom control mirrors the board (the view from the other
-/// side) and the rotate buttons turn it in 90 degree steps; every painter and
-/// every pointer lookup goes through [`Camera::screen`] and [`Camera::world`],
-/// so drawing and picking cannot disagree.
+/// Every painter and pointer lookup goes through [`Camera::screen`] and
+/// [`Camera::world`], so drawing and picking cannot disagree.
 ///
 /// # Rules
-/// - Order: shift to the centre, mirror x, lift y when `up` is set, turn
-///   clockwise by `turns` quarters, then scale. `turns` is always 0 to 3.
-/// - The board view sets `up`: world +y points up the screen, as in the
-///   manufacturing files and the 3D view. The schematic keeps y down.
+/// - Order: shift to the centre, mirror x, lift y when `up` is set, turn by
+///   `turns` quarters, then scale. `turns` is always 0 to 3.
+/// - The board view sets `up`: world +y points up. The schematic keeps y down.
 ///
 /// # Do not
 /// - Offset the centre by screen amounts; use [`Camera::pan_screen`].
@@ -1244,6 +1273,7 @@ impl Camera {
             if self.up { -y } else { y },
         )
     }
+    /// Maps a world point onto the canvas rectangle after pan, zoom, mirror and turns.
     fn screen(self, p: Point, rect: Rect) -> egui::Pos2 {
         let (x, y) = self.turn(p.x - self.center.x, p.y - self.center.y);
         rect.center() + Vec2::new(x as f32 * self.zoom, y as f32 * self.zoom)
@@ -1286,6 +1316,15 @@ impl Camera {
     }
 }
 pub use assistant::Host;
+/// The application window: one shared project, tabs, tools and inspectors.
+///
+/// # Rules
+/// - Project edits go through `App::run` or `App::tool_call`; see the file header.
+///
+/// # Dependencies
+/// - crates/engine/src/lib.rs
+/// - crates/mcp/src/lib.rs
+/// - crates/ui-egui/src/workspace.rs
 pub struct App {
     session: SharedSession,
     assistant: assistant::State,
@@ -1423,7 +1462,6 @@ pub struct App {
     palette: bool,
     part_search: String,
     part_sources: sources::PartSources,
-    #[cfg(not(target_arch = "wasm32"))]
     distributors: distributors::Distributors,
     pending_source: Option<pcbcraft_library::sources::PartResult>,
     hidden_sets: Vec<String>,
@@ -1490,6 +1528,7 @@ pub struct App {
     host: Box<dyn pcbcraft_mcp::ProjectHost>,
     webfs: webfs::State,
     chooser: path_chooser::State,
+    profile_picker: rule_profiles::Picker,
     value: String,
     x: f64,
     y: f64,
@@ -1526,6 +1565,8 @@ pub struct App {
     capture_menu_tag: Option<String>,
     /// Capture option: open the bottom sheet on its Findings tab.
     capture_sheet: bool,
+    /// Capture option: show this schematic page (name or id) before the image.
+    capture_schematic_sheet: Option<String>,
     frames: u32,
     library: library::Browser,
     pub(crate) compare_open: bool,
@@ -1930,6 +1971,7 @@ impl App {
         self.recovery_open = !self.recovery_offer.is_empty();
     }
 
+    /// Sets the open project path, records the saved revision, and loads assistant state for that path.
     pub fn with_project_path(mut self, path: Option<String>) -> Self {
         if let Some(path) = path {
             self.path = path;
@@ -1961,6 +2003,12 @@ impl App {
     /// Capture option: start with the bottom sheet open. Ignored outside capture mode.
     pub fn with_capture_sheet(mut self, open: bool) -> Self {
         self.capture_sheet |= open;
+        self
+    }
+    /// Capture option: show schematic page `token` (name or id) and fit it.
+    /// Ignored outside capture mode.
+    pub fn with_capture_schematic_page(mut self, token: Option<String>) -> Self {
+        self.capture_schematic_sheet = token;
         self
     }
     /// Fill the Library tab's search box and open that tab, so a `--capture`
@@ -2078,6 +2126,15 @@ impl App {
         self.tree.expanded.insert("side:top".into());
         self
     }
+    /// Builds the window from saved preferences, then installs fonts.
+    ///
+    /// # Rules
+    /// - Capture mode skips the home screen. An empty project opens home when capture is off.
+    /// - The browser build may restore an empty session from stored recovery text under `pcbcraft_io_limit`.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/fonts.rs
+    /// - crates/io/src/lib.rs
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         session: SharedSession,
@@ -2289,7 +2346,6 @@ impl App {
             palette: false,
             part_search: String::new(),
             part_sources: sources::PartSources::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             distributors: distributors::Distributors::default(),
             pending_source: None,
             hidden_sets: Vec::new(),
@@ -2353,6 +2409,7 @@ impl App {
             host: Box::new(pcbcraft_mcp::NativeHost),
             webfs: webfs::State::default(),
             chooser: path_chooser::State::default(),
+            profile_picker: rule_profiles::Picker::default(),
             value: String::new(),
             x: 0.0,
             y: 0.0,
@@ -2376,6 +2433,7 @@ impl App {
             capture_menu_tag: None,
             // `--tab checks` is Layout with the Findings sheet expanded.
             capture_sheet: tab == Some("checks"),
+            capture_schematic_sheet: None,
             frames: 0,
             binding_capture: None,
             profile_name_draft: String::new(),
@@ -6005,6 +6063,7 @@ impl App {
                 json!({"name": name, "clearance": 0.2, "width": 0.25}),
             );
         }
+        self.rule_profiles_ui(ui);
         ui.add_space(4.0);
         for class in self.project.net_classes.clone() {
             let editing = self.rule_draft.is_some_and(|(id, _, _)| id == class.id);
@@ -6013,6 +6072,7 @@ impl App {
                     ui.label(egui::RichText::new(&class.name).strong());
                     ui.label(t!("rules.rules_tab.len_nets", len = class.nets.len()))
                         .on_hover_text(t!("rules.rules_tab.len_nets.tip"));
+                    self.profile_mark(ui, class.profile.as_deref());
                     if !editing {
                         if ui
                             .tap_button(t!("rules.rules_tab.tune"))
@@ -6580,21 +6640,16 @@ impl App {
                 );
             }
         }
-        let pairs: Vec<(Id, String, Id, Id, f64)> = self
-            .project
-            .board
-            .diff_pairs
-            .iter()
-            .map(|d| (d.id, d.name.clone(), d.net_p, d.net_n, d.gap))
-            .collect();
+        let pairs = self.project.board.diff_pairs.clone();
         if !pairs.is_empty() {
             ui.label(
                 egui::RichText::new(t!("rules.rules_tab.pairs_you_have_declared"))
                     .small()
                     .color(self.muted()),
             );
-            for (id, name, p, n, gap) in pairs {
-                ui.horizontal(|ui| {
+            for pair in pairs {
+                let (id, name, p, n, gap) = (pair.id, pair.name, pair.net_p, pair.net_n, pair.gap);
+                ui.horizontal_wrapped(|ui| {
                     ui.label(t!(
                         "rules.rules_tab.name_v0_v1_gap_gap",
                         name = name,
@@ -6602,6 +6657,7 @@ impl App {
                         v1 = name_of(n),
                         gap = gap
                     ));
+                    self.profile_mark(ui, pair.profile.as_deref());
                     if ui
                         .tap_button(t!("rules.rules_tab.remove"))
                         .on_hover_text(t!("rules.rules_tab.remove2.tip"))
@@ -8024,11 +8080,7 @@ impl App {
             // the Layers tree; `page:Compute/symbols` selects its Symbols row instead.
             self.capture_select = None;
             let (page, row) = rest.split_once('/').unwrap_or((rest.as_str(), ""));
-            let id = (0..=self.project.sheets.iter().map(|s| s.id).max().unwrap_or(0)).find(|id| {
-                (*id == 0 || self.project.sheets.iter().any(|s| s.id == *id))
-                    && (self.page_name(*id) == page || id.to_string() == page)
-            });
-            if let Some(id) = id {
+            if let Some(id) = self.resolve_page_token(page) {
                 self.show_page(id);
                 if row.is_empty() {
                     self.select(None);
@@ -8036,6 +8088,22 @@ impl App {
                 } else {
                     self.select_sheet_row(id, row);
                 }
+            }
+        }
+        if self.frames == 3
+            && let Some(token) = self.capture_schematic_sheet.take()
+        {
+            if let Some(id) = self.resolve_page_token(&token) {
+                self.show_page(id);
+                self.needs_fit = true;
+            } else {
+                let message = format!("unknown schematic page: {token}");
+                eprintln!("{message}");
+                self.message = message;
+                self.capture = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+                std::process::exit(1);
             }
         }
         if self.frames == 3
@@ -8554,24 +8622,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         outcome
     }
-    /// Draw frames until `done` holds, sleeping between them so the library
-    /// worker thread can answer even when many tests share the machine.
-    /// Gives up after `frames` frames, about 25 ms apart.
-    fn frames_until(
-        ctx: &egui::Context,
-        app: &mut App,
-        frames: usize,
-        mut done: impl FnMut(&App) -> bool,
-    ) -> bool {
-        for _ in 0..frames {
-            frame(ctx, app, vec![], egui::Modifiers::NONE);
-            if done(app) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        false
-    }
     /// Press `label` until `done` holds. The library browser drops a press
     /// that arrives while an earlier request is still in flight, so a press
     /// that lands then is repeated rather than lost.
@@ -8583,7 +8633,7 @@ mod tests {
     ) -> Result<bool, String> {
         for _ in 0..12 {
             authoring::tests::tap(ctx, app, label)?;
-            if frames_until(ctx, app, 240, &mut done) {
+            if e2e::support::waits_until(ctx, app, |app| done(app)) {
                 return Ok(true);
             }
         }
@@ -8599,21 +8649,30 @@ mod tests {
         app.open_library_sources();
         app.refresh();
         let ctx = egui::Context::default();
-        frames_until(&ctx, &mut app, 400, |app| app.library.sources.is_some());
-        assert!(
-            app.library.sources.is_some(),
-            "the folder listing arrives on its own"
-        );
+        let ready = e2e::support::waits_until(&ctx, &mut app, |app| {
+            app.library.sources.is_some() && app.library.pending.is_none()
+        });
+        assert!(ready, "the folder listing arrives on its own");
         let shelf = std::fs::canonicalize(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
         )
         .map_err(|e| format!("fixture shelf missing: {e}"))?
         .to_string_lossy()
         .into_owned();
-        app.library.new_source = shelf.clone();
-        let added = press_until(&ctx, &mut app, "Add folder", |app| {
-            app.library.notice.contains("Added")
-        })?;
+        type_into(
+            &ctx,
+            &mut app,
+            "textinput:Folder to add as a library source",
+            &shelf,
+        )?;
+        let mut added = false;
+        for _ in 0..12 {
+            authoring::tests::tap(&ctx, &mut app, "Add folder")?;
+            if waits_until(&ctx, &mut app, |app| app.library.notice.contains("Added")) {
+                added = true;
+                break;
+            }
+        }
         assert!(
             added,
             "adding the folder reports back: {}",
@@ -8625,7 +8684,7 @@ mod tests {
             saved.contains(&shelf),
             "the folder is remembered in the config file"
         );
-        let listed = frames_until(&ctx, &mut app, 400, |app| {
+        let listed = e2e::support::waits_until(&ctx, &mut app, |app| {
             app.library_source_rows()
                 .iter()
                 .any(|row| row.folder.as_deref().is_some_and(|f| f.starts_with(&shelf)))
@@ -9332,22 +9391,15 @@ mod tests {
         Ok(())
     }
 
-    /// Every files-on-disk side effect of a window goes below the folder its
-    /// session carries, and a session built by a test has none.
+    /// Keeps window file writes inside the session folder.
     ///
-    /// Intent: no test may write into the real configuration, cache or data
-    /// folders. Two checks keep that true without running the suite twice
-    /// (the whole suite as a child took over ten minutes on a busy runner):
-    /// - a bounded set of stories that touch every path that leaked before
-    ///   (the 3D view's model cache, the open-library source cache, saved
-    ///   settings, recents, library folders, the sourcing and datasheet
-    ///   panels) runs in a child process whose home, configuration and cache
-    ///   folders are empty sentinels, and any file that shows up in one means
-    ///   a test reached the real folders;
-    /// - a source scan (`real_folders_are_named_only_where_a_session_has_a_folder`)
-    ///   fails when a new file starts naming those folders.
+    /// # Rules
+    /// - A test session has no folder. Tests must not write the real config, cache or data folders.
+    /// - A child process runs the stories in `COVERED` with empty sentinel folders.
+    /// - A source scan fails when a new file names those folders.
     ///
-    /// Add a story's module to `COVERED` when it exercises a new on-disk path.
+    /// # Do not
+    /// - Add a story that writes on disk without listing its module in `COVERED`.
     #[test]
     fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
         const INNER: &str = "PCBCRAFT_CONFIG_PROOF_INNER";
@@ -10333,7 +10385,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "timed bench: run with cargo xtask bench"]
+    #[ignore = "timed bench: run with cargo xtask bench, #883"]
     fn large_board_ten_thousand_pads_stays_within_its_budget() -> Result<(), String> {
         use std::time::Duration;
         let project = large_board()?;

@@ -1,18 +1,15 @@
-//! Turns an open-library card sku into the parameters of `library.place_online`:
-//! the symbol, the footprint its own link names, an optional cached 3D model,
-//! and the source and licence notices.
+//! Maps an open-library card sku into inputs for `library.place_online`: symbol,
+//! linked footprint, optional cached 3D model, and source notices.
 //!
 //! # Rules
-//! - When `fetch_3d` is false, symbol and footprint files are still fetched and
-//!   noticed; the 3D model file is skipped and any footprint model reference is dropped.
-//! - When `fetch_3d` is true, a model fetch is tried after symbol and footprint;
-//!   a missing model does not stop the part (same fallbacks as before, without the model).
-//! - A footprint sku (`footprint:Library/Name`) uses a generic symbol from its pads.
+//! - With `fetch_3d` false, fetch symbol and footprint only; drop footprint model refs.
+//! - With `fetch_3d` true, try model fetch after symbol and footprint; a miss still places.
+//! - A footprint sku (`footprint:Library/Name`) builds a generic symbol from pads.
 //!
 //! # Dependencies
 //! - crates/library/src/online_import.rs
 //! - crates/library/src/open_library.rs
-//! - crates/engine/src/online.rs (the commands that take the result)
+//! - crates/engine/src/online.rs
 //!
 //! # Do not
 //! - Write to a project; the caller runs `library.place_online` with the result.

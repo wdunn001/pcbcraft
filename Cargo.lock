@@ -3567,6 +3567,7 @@ dependencies = [
  "skrifa 0.44.0",
  "tempfile",
  "toml 0.8.23",
+ "wasm-bindgen-futures",
  "web-time",
 ]
 

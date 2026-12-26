@@ -2,7 +2,7 @@
 <!--
   PCBCraft MSI (WiX Toolset v5). Built by packaging/windows/package.ps1.
 
-  Per-machine install with WixUI_InstallDir (no licence page; GPL is shipped as files only).
+  Per-machine install with WixUI_InstallDir (no licence page; licences are shipped as files only).
   Adapted from SolidCraft packaging (bherbruck/solidcraft; MIT OR Apache-2.0; see ATTRIBUTION.md).
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -82,7 +82,8 @@
       </Component>
 
       <Component Id="PcbcraftLicences" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567890">
-        <File Id="LicenseGpl" Source="$(var.BinDir)\LICENSE" KeyPath="yes" />
+        <File Id="LicenseApache" Source="$(var.BinDir)\LICENSE-APACHE" KeyPath="yes" />
+        <File Id="LicenseMit" Source="$(var.BinDir)\LICENSE-MIT" />
         <File Id="Notice" Source="$(var.BinDir)\NOTICE" />
         <File Id="Attribution" Source="$(var.BinDir)\ATTRIBUTION.md" />
       </Component>

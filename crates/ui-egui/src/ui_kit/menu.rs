@@ -1,30 +1,16 @@
-//! The context menu: one designed panel that every right-click menu uses.
-//!
-//! Context: design system section 8 and ticket #836. A menu is a list of
-//! [`Entry`] values built by the caller (usually through [`Menu`], which orders the
-//! groups), drawn by [`show`] or attached to a widget with [`context`]. Callers
-//! never draw a row: they get back the value of the entry the person picked.
-//! The panel is 6 px rounded with a 1 px `edge` border and a soft shadow. Rows are
-//! 28 high with 8 px side padding, a 16 px icon column, the label, the shortcut at
-//! the right in muted Mono 11, and a chevron for a submenu. Separators sit between
-//! groups, a destructive group (red) comes last, and an optional muted footer
-//! carries the modifier hint.
-//! Local rules: only one context menu is open at a time; the keyboard drives the
-//! open menu (arrows, Home, End, Enter, Space, Right and Left for submenus, Esc,
-//! and type-ahead on the first letters of a label); while a menu is open the
-//! app's single-key shortcuts are paused (see [`any_open`]).
-//!
+//! One designed panel for every right-click menu. Callers build [`Entry`] values and receive the picked value.
+//! # Rules
+//! - Only one context menu is open. The keyboard drives it. App single-key shortcuts pause.
+//! - The destructive group comes last.
 //! # Dependencies
 //! - crates/ui-egui/src/theme.rs (tokens, radii, heights)
 //! - crates/ui-egui/src/fonts.rs (`Role`)
 //! - crates/ui-egui/src/ui_kit/icons.rs (`Icon`, chevron, check)
 //! - crates/ui-egui/src/ui_kit/menu_icons.rs (row glyphs)
 //! - crates/ui-egui/src/ui_kit/focus.rs (focus stroke width lives in theme)
-//!
 //! # Do not
-//! - Use `Response::context_menu`, `ui.button` or `ui.menu_button` for a right-click
-//!   menu anywhere else; `no_context_menu_builds_its_own_rows` fails the build.
-//! - Put a colour, size or radius literal in a row; add it to `theme.rs`.
+//! - Use `Response::context_menu`, `ui.button` or `ui.menu_button` for a right-click menu. `no_context_menu_builds_its_own_rows` fails the build.
+//! - Put a colour, size or radius literal in a row. Add it to `theme.rs`.
 use super::icons::{self, ICON_SIZE, Icon};
 use crate::fonts::Role;
 use crate::theme::{self, FOCUS_STROKE, RADIUS_CARD, RADIUS_CONTROL, Tokens};
@@ -792,22 +778,15 @@ fn paint_row<T>(
     );
 }
 
-/// Draw the menu at `at` and run its keyboard; the caller keeps the position and calls every frame.
-///
-/// Why: one place decides how a context menu looks and behaves, whether it hangs
-/// on a widget ([`context`]) or opens at a canvas point.
-///
+/// Draw the menu at `at` and run its keyboard. The caller keeps the position and calls every frame.
 /// # Rules
-/// - Call once per frame while the menu is open; stop calling when it returns
-///   anything but `Open`.
-/// - A press on the frame the menu opened belongs to the opener and does not close it.
-/// - Takes keyboard focus from other widgets while open, so arrows move the menu.
-///
+/// - Call once per frame while the menu is open. Stop when it returns anything but `Open`.
+/// - A press on the frame the menu opened belongs to the opener. It does not close the menu.
+/// - Takes keyboard focus from other widgets while open. Arrows then move the menu.
 /// # Dependencies
-/// - crates/ui-egui/src/theme.rs (`tokens`).
-///
+/// - crates/ui-egui/src/theme.rs (`tokens`)
 /// # Do not
-/// - Call with an empty list; callers close instead.
+/// - Call with an empty list. Callers close instead.
 pub fn show<T: Clone>(ctx: &Context, id: Id, at: Pos2, entries: &[Entry<T>]) -> Outcome<T> {
     let t = theme::tokens(ctx);
     let now = ctx.cumulative_frame_nr();

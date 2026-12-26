@@ -1,25 +1,15 @@
-//! The one place the application draws icons.
-//!
-//! Icons are the embedded SVG files in `assets/icons/ui/`, held in one
-//! `craft_ui::icons::SvgIconSet`. `egui_extras`' SVG loader rasterises each
-//! icon once per pixel size, so it stays sharp at every scale and DPI; the
-//! colour is white in the file and tinted here from the theme.
+//! Draws every application icon from the SVG files in `assets/icons/ui`.
 //!
 //! # Rules
-//! - Draw icons only through the helpers below; `egui::Image` and
-//!   `ImageButton` appear nowhere else in `crates/ui-egui/src`.
-//! - `icon_button` needs a tip and gives the control that tip as its
-//!   screen-reader name, so an icon-only control without a tooltip cannot
-//!   be written.
-//! - Names are the file stems in `assets/icons/ui/`; the test below checks
-//!   that every file is in the set.
+//! - Draw icons only through the helpers in this file.
+//! - `icon_button` requires a tooltip. The tooltip is the screen-reader name.
 //!
 //! # Dependencies
-//! - `assets/icons/ui/` (the SVG files) and `assets/icons/ui/LICENSE-lucide.txt`
-//! - `crates/ui-egui/src/a11y.rs` for `name_control`
+//! - assets/icons/ui (SVG files)
+//! - crates/ui-egui/src/a11y.rs (`name_control`)
 //!
 //! # Do not
-//! - Hard-code an icon colour; pass the theme colour.
+//! - Hard-code an icon colour. Pass the theme colour.
 
 use std::sync::OnceLock;
 

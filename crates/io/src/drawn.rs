@@ -1,21 +1,13 @@
-//! Per-layer machine plots for the drawn layers: cut and perforation layers
-//! as mill paths, silk and mask layers as print layers, and one DXF of every
-//! layer. Everything here works in board millimetres.
-//!
-//! Generates DXF files for each drawn layer (cut, perforation, silk, mask)
-//! that can be sent directly to a CNC machine or printer. Each layer is
-//! exported as a separate DXF file with appropriate layer names and
-//! line weights.
-//!
+//! Per-layer machine plots for the drawn layers in board millimetres.
 //! # Rules
-//! - Coordinates are in board millimetres.
-//! - Line weights are set to reasonable defaults for each layer type.
-//! - Output is DXF R12 format for maximum compatibility.
-//!
+//! - Cut and perforation layers are mill paths. Silk and mask layers are print layers.
+//! - Each layer is one DXF file. One extra DXF holds every layer.
+//! - Coordinates are board millimetres. Output is DXF R12.
+//! - Line weights use defaults for each layer type.
 //! # Dependencies
-//! - crates/io/src/lib.rs DxfWriter
-//! - crates/doc/src/lib.rs ArtKind, ArtLayer, ArtPath, Id, Project
-//! - crates/geom/src/lib.rs Point
+//! - crates/io/src/lib.rs (`DxfWriter`)
+//! - crates/doc/src/lib.rs (`ArtKind`, `ArtLayer`, `ArtPath`, `Id`, `Project`)
+//! - crates/geom/src/lib.rs (`Point`)
 
 use super::DxfWriter;
 use pcbcraft_doc::{ArtKind, ArtLayer, ArtPath, ConformalCoatKeepout, Id, Project};

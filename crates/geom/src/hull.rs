@@ -3,6 +3,12 @@
 //! A hull is the tightest octagon, in the eight fixed directions, that contains
 //! a point set grown by a margin. Any path that follows a hull boundary is
 //! therefore a legal 45-degree path, and every corner on it is 135 degrees.
+//!
+//! # Rules
+//! - Non-finite input or negative inflate returns an empty hull.
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs
 use crate::Point;
 
 const S: f64 = std::f64::consts::FRAC_1_SQRT_2;

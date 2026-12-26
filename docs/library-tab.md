@@ -75,28 +75,34 @@ Without one the part goes on Main.
 - Pin alternate functions are kept in the symbol's source text and no longer stop a part from
   being placed.
 
-## Your own Digi-Key key
+## Your own distributor keys
 
-Below the part search the Library dock has a Digi-Key key card. It lists the steps to make a free
-developer key on the Digi-Key site and has fields for the client id and the client secret. The
-secret field is masked.
+Below the part search the Library dock has one key card per distributor: Digi-Key, Mouser,
+element14, LCSC and JLCPCB. A card
+lists the steps to make a developer key on that site and has the fields it needs: a client id and a
+client secret for Digi-Key, an API key for Mouser, an API key and a regional store id for element14,
+an API key and secret for LCSC, and an app id, access key and secret key for JLCPCB. The last three
+vendors review each application before they grant access, and these sources have been checked against
+recorded answers only. JLCPCB looks up its part codes (such as C1525), not keywords. Secret fields are masked. In the desktop app, with no key
+stored, the Digi-Key card starts open and the others wait for a click. In the web app every card starts
+closed, so the part list stays in view; click a card title to open it.
 
-- Save key keeps both values on this computer through the key store in
+- Save key keeps the values on this computer through the key store in
   `crates/library/src/credentials.rs`: the system keychain, or a plain file in the settings folder
   when the keychain cannot be opened. The card says which one is in use. A project file never holds
   the key.
 - Test key runs one search with the typed values and shows Connected, or the reason the key was
   rejected. It saves nothing.
-- Remove key deletes both values and returns the card to its first state.
+- Remove key deletes the values and returns the card to its first state.
 - The card is drawn by `crates/ui-egui/src/distributors.rs`. The desktop app gives the window its
   HTTPS client and key store in `apps/pcbcraft/src/distributor_http.rs`.
 
-## Searching Digi-Key
+## Searching distributors
 
-With a key stored, the part search in the dock also asks Digi-Key. Its cards are listed first and
-name Digi-Key as their source, with stock and the first price break.
+With a key stored, the part search in the dock also asks that distributor. Its cards are listed first
+and name it as their source, with stock and the first price break.
 
-- With no key stored the dock builds no Digi-Key source and shows no error.
+- With no key stored the dock builds no distributor source and shows no error.
 - Answers are kept on disk in the app's own cache folder, each with the date it was taken, and the
   dock shows that date under the cards (Digi-Key answer from 2026-11-11). An answer younger than the
   source's cache window is used again, so the same words do not ask again, even after a restart. An
@@ -104,18 +110,39 @@ name Digi-Key as their source, with stock and the first price break.
 - Nothing secret is stored: an answer that names a key, secret or token is shown but never kept, each
   source keeps at most 128 answers, and saving or removing the key empties the cache.
 - The source's own pacing applies, and a pause the distributor asks for is shown in plain words.
-- The Offline switch stops Digi-Key requests. The dock then shows the saved answer with its date
+- The Offline switch stops distributor requests. The dock then shows the saved answer with its date
   (Saved Digi-Key answer from 2026-11-11), or says no saved answer exists for a search never made.
   Prices are cached values and may have changed since their date.
-- This is the desktop app only; the browser build has no distributor sources, so it keeps no answers.
-- A Digi-Key card lists stock and price. It has no symbol or footprint, so clicking it places nothing.
+- The web app keeps answers in memory only, until the page is closed. See the next section.
+- A distributor card lists stock and price. It has no symbol or footprint, so clicking it places nothing.
 - The sources are built by `configured_sources` in `crates/ui-egui/src/distributors.rs`, which is
   where the other distributors join the list.
 
+## Distributors in the web app
+
+Digi-Key and Mouser are searched from the web app too, with your own key. The page sends the
+request straight to the distributor; no other server sees the key. The key is kept in the
+browser's storage for this site, where any script of the page can read it, and the key card says so.
+
+element14, LCSC and JLCPCB do not answer a web page, so the web app offers no search and no key
+card for them in the dock. The Sources page of the Library tab says so under each name.
+
+The dock asks through one route (`HttpClient` in `crates/library/src/http_client.rs`). The desktop
+client is one route and the page's own fetch (`crates/library/src/web_http.rs`) is another, so a
+further route can be added without changing the dock.
+
+The host of the page must send a content security policy that allows these calls. The policy is
+`apps/pcbcraft-web/content-security-policy.txt`. The deploy step warns when the served page does
+not send every host in it.
+
 ## Make a resistor or capacitor from a value
 
-The Library panel in the left aside shows a Resistor generator card and a Capacitor generator card
-under the connector series (issue #757). Opening a card gives a form: the series (E6, E12, E24 or
+The part list of the Library dock holds the connector series, a Resistor generator entry and a
+Capacitor generator entry beside the other parts (issues #757 and #894). The search box, the kind
+switches, the built in source switch and favourites apply to them as to any part. Each shows its
+maker or source as a line of the entry. Choosing a series opens its form under the row: rows,
+positions, lead or stack code and alignment posts, then the part number it makes. Choosing a
+generator opens a form: the series (E6, E12, E24 or
 E96), the chip size (0402, 0603, 0805 or 1206), a range of values (one decade) and a value from that
 series. A line reads "Makes" followed by the part number and the value. Place on schematic, or Place
 on board on the Layout tab, adds the part with its symbol and footprint to the project in one undo
@@ -138,7 +165,6 @@ for an unknown part, pin, pad or role, changes nothing.
 
 ## Not built yet
 
-- Rendering the datasheet PDF in the app (page navigation, zoom, search, selectable text).
 - Symbol and footprint canvases side by side on the Edit page; today one editor shows one at a time.
 - Auto-align of the model to the pads, and snapping.
 - Joining the open library part to a distributor listing for stock and price by part number.
@@ -155,7 +181,13 @@ Clicking a kind or source row narrows the cards, and the search box matches name
 
 Add machine opens a window to start from a library machine or a blank machine of one kind, name it, and choose whether it goes on the project and whether it is kept in My machines. The blank kinds are Pick and place, Laser (galvo), Laser (gantry), Mill, UV printer, Reflow oven and Other machine.
 
-A Reflow oven records its soldering area (the work area), rated power, top temperature, a plain description of the heating and the number of ready-made profiles. The built-in Puhui T-962A uses the figures in the maker's manual: 300 x 320 mm, 1500 W, up to 280 C, eight profiles and a 1 to 8 minute cycle. Its mains line and outside size are unverified and the machine note says so. Reflow profiles themselves are not modelled yet (issue 1646). Other machine records a name, maker, model, work area and a note for any machine that fits no kind. A machine with no output offers no job file in Manufacture.
+A Reflow oven records its soldering area (the work area), rated power, top temperature, a plain description of the heating and the number of ready-made profiles. The built-in Puhui T-962A uses the figures in the maker's manual: 300 x 320 mm, 1500 W, up to 280 C, eight profiles and a 1 to 8 minute cycle. Its mains line and outside size are unverified and the machine note says so. Reflow profiles are added, listed and removed with the `reflow.profile_add`, `reflow.profile_list` and `reflow.profile_remove` commands, and there is no panel for editing them yet. Other machine records a name, maker, model, work area and a note for any machine that fits no kind. A machine with no output offers no job file in Manufacture.
 
 In Manufacture, the Pick and place file row has a Machine dropdown fed by the library. Write job file is available when the machine's declared output dialect has a writer; it does not depend on a machine name. The commands behind all of this are `machine.library_list`, `machine.add`, `machine.install`, `machine.duplicate`, `machine.update_from_library`, `machine.library_save`, `machine.library_hide` and `machine.library_remove`; the job file command is `placement_job.export` (`placement_yy1.export` still works for one release).
 
+
+## Add a downloaded file
+
+Some sites do not allow apps to fetch their files. Download the symbol or footprint file yourself, open the Library tab of the left aside, and drop the file there. The file joins the project library with the licence note shown under "Add a downloaded file" (change it before dropping if you wish), and one undo removes it. PCBCraft contacts no provider.
+
+From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path` or `text` (the file contents, at most 8 MiB) and an optional `notice`.

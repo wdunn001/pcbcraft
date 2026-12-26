@@ -1,15 +1,10 @@
-//! Changeset gate and changelog compiler behind `cargo xtask changeset` and
-//! `cargo xtask changelog`.
-//!
-//! Context: each pull request carries one `.changes/<branch-slug>.md` file
-//! (format: `.changes/README.md`). `check` reads changed files from
-//! `git diff origin/main...HEAD`; `changelog` compiles and archives the files;
-//! `list` prints them as JSON for generators such as `status-data`.
+//! Changeset gate and changelog for `cargo xtask changeset` and `changelog`.
+//! Each PR adds `.changes/<branch-slug>.md` per `.changes/README.md`.
+//! `check` diffs `origin/main...HEAD`; `changelog` compiles; `list` emits JSON.
 //!
 //! # Rules
-//! - The frontmatter is one `key: value` per line between `---` lines, split at
-//!   the first colon, so line tools and the JSON listing read it the same way.
-//! - `check` is pure over (changed files, file reader); only `run` touches git.
+//! - Frontmatter is `key: value` between `---`, split at the first colon.
+//! - `check` is pure over changed files and a reader; only `run` uses git.
 //!
 //! # Dependencies
 //! - .changes/README.md

@@ -12,6 +12,12 @@
 //! Golden values in the tests were produced by the scripts in
 //! `crates/geom/oracle`: single microstrip from scikit-rf `MLine`, coupled
 //! and stripline cross-checked against finite-difference field solves.
+//!
+//! # Rules
+//! - Returns `None` for non-finite or non-positive geometry, or `er` below 1.
+//!
+//! # Dependencies
+//! - crates/geom/oracle/oracle.py
 use std::f64::consts::{E, PI};
 
 /// Impedance of free space in ohms.
@@ -31,9 +37,13 @@ pub struct Microstrip {
 /// Even and odd mode results for an edge-coupled pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Coupled {
+    /// Even-mode characteristic impedance in ohms.
     pub z_even: f64,
+    /// Odd-mode characteristic impedance in ohms.
     pub z_odd: f64,
+    /// Even-mode effective relative permittivity.
     pub ee_even: f64,
+    /// Odd-mode effective relative permittivity.
     pub ee_odd: f64,
 }
 

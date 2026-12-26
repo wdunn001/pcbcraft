@@ -37,7 +37,7 @@ fn a_newcomer_types_a_samtec_part_number_and_sees_its_footprint() -> Result<(), 
     assert!(steady, "the dock finished reading the search");
     settle_frames(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, "TSW series, Samtec")?,
+        paints_text(&ctx, &mut app, "TSW series")?,
         "the typed part number finds the series it belongs to"
     );
     let specs = first_slice_specs().map_err(|e| e.to_string())?;

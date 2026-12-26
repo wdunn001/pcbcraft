@@ -422,18 +422,16 @@ impl CadFile {
 /// One online supplier of symbol, footprint and 3D model files.
 ///
 /// # Rules
-/// - A source never writes to the project; it only lists and returns files.
-/// - It calls [`CadRef::check`] before building a path or URL from a reference.
-/// - A file over [`MAX_FILE_BYTES`] is refused with [`SourceError::Invalid`].
-/// - Offline, it answers from its own cache, else [`SourceError::Unavailable`].
-///
+/// - Lists and returns files only; never writes to the project.
+/// - Calls [`CadRef::check`] before any path or URL from a reference.
+/// - Refuses files over [`MAX_FILE_BYTES`] with [`SourceError::Invalid`].
+/// - Offline answers use its cache, else [`SourceError::Unavailable`].
 /// # Dependencies
 /// - crates/library/src/sources.rs
 ///
 /// # Do not
-/// - Add a method that needs the network to the default implementations.
-/// - Put keys or account data in a reference or a provenance record.
-///
+/// - Add a network method to the default implementations.
+/// - Put keys or account data in a reference or provenance.
 /// # Implementations
 /// - crates/library/src/open_library.rs
 pub trait CadSource: Send + Sync {

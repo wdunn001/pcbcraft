@@ -20,7 +20,8 @@ mkdir -p "$stage"
 docs=(LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md README.md)
 cp "${docs[@]}" "$stage/"
 mkdir -p "$stage/examples"
-cp examples/* "$stage/examples/"
+# Example designs only; folders under examples/ are development code.
+find examples -maxdepth 1 -type f -exec cp {} "$stage/examples/" \;
 # Languages the built-in fonts cannot draw load their font file from the
 # fonts/ folder next to the program; the license travels beside the file.
 mkdir -p "$stage/fonts"

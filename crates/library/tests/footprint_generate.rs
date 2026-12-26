@@ -47,24 +47,35 @@ fn near(a: f64, b: f64) -> bool {
 
 #[test]
 fn land_pattern_density_suffix_matches_ipc_level_letter() -> Result<(), String> {
-    if LandPatternDensity::Most.suffix() != 'M' {
-        return Err("Most suffix must be M".into());
-    }
-    if LandPatternDensity::Nominal.suffix() != 'N' {
-        return Err("Nominal suffix must be N".into());
-    }
-    if LandPatternDensity::Least.suffix() != 'L' {
-        return Err("Least suffix must be L".into());
-    }
-    if LandPatternDensity::parse("nominal") != Some(LandPatternDensity::Nominal) {
-        return Err("nominal must parse".into());
-    }
-    if LandPatternDensity::parse("N") != Some(LandPatternDensity::Nominal) {
-        return Err("N must parse to nominal".into());
-    }
-    if LandPatternDensity::parse("unknown").is_some() {
-        return Err("unknown level must not parse".into());
-    }
+    assert_eq!(
+        LandPatternDensity::Most.suffix(),
+        'M',
+        "Most suffix must be M"
+    );
+    assert_eq!(
+        LandPatternDensity::Nominal.suffix(),
+        'N',
+        "Nominal suffix must be N"
+    );
+    assert_eq!(
+        LandPatternDensity::Least.suffix(),
+        'L',
+        "Least suffix must be L"
+    );
+    assert_eq!(
+        LandPatternDensity::parse("nominal"),
+        Some(LandPatternDensity::Nominal),
+        "nominal must parse"
+    );
+    assert_eq!(
+        LandPatternDensity::parse("N"),
+        Some(LandPatternDensity::Nominal),
+        "N must parse to nominal"
+    );
+    assert!(
+        !(LandPatternDensity::parse("unknown").is_some()),
+        "unknown level must not parse"
+    );
     Ok(())
 }
 
@@ -325,11 +336,12 @@ fn axial_two_lead_span() -> Result<(), String> {
 fn generate_rejects_non_finite_pitch() -> Result<(), String> {
     let mut p = nominal_params();
     p.pitch = f64::NAN;
-    match generate_footprint("soic", LandPatternDensity::Nominal, &p) {
-        Err(message) if message.contains("pitch") => Ok(()),
-        Ok(_) => Err("expected pitch rejection".into()),
-        Err(other) => Err(other),
-    }
+    let refused = generate_footprint("soic", LandPatternDensity::Nominal, &p);
+    assert!(
+        matches!(&refused, Err(message) if message.contains("pitch")),
+        "expected pitch rejection"
+    );
+    Ok(())
 }
 
 #[test]
@@ -383,14 +395,13 @@ fn check_reports_overlapping_pads() -> Result<(), String> {
         retained: vec![],
     };
     let findings = check_footprint(&overlap);
-    if findings
-        .iter()
-        .any(|f| f.code == "lib_pad_overlap" && f.severity == FindingSeverity::Error)
-    {
-        Ok(())
-    } else {
-        Err("expected lib_pad_overlap".into())
-    }
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.code == "lib_pad_overlap" && f.severity == FindingSeverity::Error),
+        "expected lib_pad_overlap"
+    );
+    Ok(())
 }
 
 #[test]

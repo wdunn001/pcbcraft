@@ -11,7 +11,7 @@
 use super::*;
 use std::collections::HashSet;
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 fn free_loopback_port() -> Result<String, String> {
     let address = TcpListener::bind("127.0.0.1:0")
@@ -96,7 +96,11 @@ fn the_bridge_returns_parse_error_when_the_client_sends_invalid_json() -> Result
     let address = free_loopback_port()?;
     start_bridge(hub, &address)?;
 
-    let mut stream = TcpStream::connect(&address).map_err(|e| e.to_string())?;
+    let port = address
+        .parse::<std::net::SocketAddr>()
+        .map_err(|e| e.to_string())?
+        .port();
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
     stream
         .write_all(b"{not json\n")
         .map_err(|e| e.to_string())?;

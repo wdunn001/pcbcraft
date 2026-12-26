@@ -1,25 +1,18 @@
-//! KiCad library file readers.
-//!
-//! Parses .kicad_sym symbol libraries, .kicad_mod footprint files, and
-//! Specctra design session files into typed definitions. All readers validate
-//! inputs, bound output sizes, and record unsupported features in the
-//! `unsupported` field rather than failing.
-//!
+//! Readers for symbol, footprint and design-session library files.
+//! Parsers bound output and record unsupported features in `unsupported`.
 //! # Rules
-//! - Coordinates are validated for finite range and bounded magnitude
-//! - Inheritance chains are depth-limited and cycle-checked
-//! - Duplicate symbol names in a library are errors
-//! - Unsupported features are preserved in raw_source with a note
+//! - Coordinates are finite and bounded. Inheritance is depth-limited and cycle-checked.
+//! - Duplicate symbol names are errors. Unsupported features stay in `raw_source`.
 //!
 //! # Dependencies
-//! - crates/library/src/lib.rs SymbolDefinition, FootprintDefinition, and other public types
-//! - crates/library/src/sexpr.rs S-expression parser for KiCad file format
-//! - crates/geom/src/lib.rs Point type
+//! - crates/library/src/lib.rs (definition types)
+//! - crates/library/src/sexpr.rs (S-expression parser)
+//! - crates/geom/src/lib.rs (`Point`)
 //!
 //! # Do not
-//! - Change coordinate system handling (y-flip for symbol pins)
-//! - Add support for features without explicit design approval
-//! - Remove unsupported-feature tracking
+//! - Change coordinate system handling (y-flip for symbol pins).
+//! - Add support for features without explicit design approval.
+//! - Remove unsupported-feature tracking.
 
 use crate::{
     sexpr::{self, Node},

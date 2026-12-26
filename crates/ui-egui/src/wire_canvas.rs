@@ -466,46 +466,46 @@ impl App {
         let mut keep = true;
         let mut apply_net = None::<Id>;
         let mut apply_new = false;
-        egui::Window::new("Choose a net")
+        egui::Window::new(t!("wire.pick.title"))
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label("These pins belong to different nets. Pick one or type a new name.");
+                ui.label(pcbcraft_text::t!("wire.pick.intro"));
                 ui.add_space(4.0);
                 for (i, (_, name)) in pending.candidates.iter().enumerate() {
                     if ui
                         .selectable_label(pending.pick == i, name)
-                        .on_hover_text("Use this net for the new wire.")
+                        .on_hover_text(pcbcraft_text::t!("wire.pick.net.tip"))
                         .clicked()
                     {
                         pending.pick = i;
                     }
                 }
                 ui.add_space(6.0);
-                ui.label("Or name a new net:");
+                ui.label(pcbcraft_text::t!("wire.pick.new_name"));
                 ui.text_edit_singleline(&mut pending.new_name)
-                    .on_hover_text("Creates a net with this name and merges the pins onto it.");
+                    .on_hover_text(pcbcraft_text::t!("wire.pick.new_name.tip"));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Use selected net")
-                        .on_hover_text("Commit the wire on the highlighted net.")
+                        .button(pcbcraft_text::t!("wire.pick.use_selected"))
+                        .on_hover_text(pcbcraft_text::t!("wire.pick.use_selected.tip"))
                         .clicked()
                         && pending.pick < pending.candidates.len()
                     {
                         apply_net = Some(pending.candidates[pending.pick].0);
                     }
                     if ui
-                        .button("Create net")
-                        .on_hover_text("Create a new net with the typed name.")
+                        .button(pcbcraft_text::t!("wire.pick.create"))
+                        .on_hover_text(pcbcraft_text::t!("wire.pick.create.tip"))
                         .clicked()
                         && !pending.new_name.trim().is_empty()
                     {
                         apply_new = true;
                     }
                     if ui
-                        .button("Cancel")
-                        .on_hover_text("Drop the wire.")
+                        .button(pcbcraft_text::t!("wire.pick.cancel"))
+                        .on_hover_text(pcbcraft_text::t!("wire.pick.cancel.tip"))
                         .clicked()
                     {
                         keep = false;
@@ -629,24 +629,28 @@ impl App {
         };
         let mut keep = true;
         let mut apply = false;
-        egui::Window::new("Name the bus")
+        egui::Window::new(t!("wire.bus.title"))
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.label("Use stem*count notation, for example DATA*8.");
+                ui.label(pcbcraft_text::t!("wire.bus.notation"));
                 ui.add_space(4.0);
                 ui.text_edit_singleline(&mut ask.text)
-                    .on_hover_text("The bus name at the first vertex.");
+                    .on_hover_text(pcbcraft_text::t!("wire.bus.name.tip"));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Draw bus")
-                        .on_hover_text("Place the bus wire and member nets.")
+                        .button(pcbcraft_text::t!("wire.bus.draw"))
+                        .on_hover_text(pcbcraft_text::t!("wire.bus.draw.tip"))
                         .clicked()
                     {
                         apply = true;
                     }
-                    if ui.button("Cancel").on_hover_text("Drop the bus.").clicked() {
+                    if ui
+                        .button(pcbcraft_text::t!("wire.bus.cancel"))
+                        .on_hover_text(pcbcraft_text::t!("wire.bus.cancel.tip"))
+                        .clicked()
+                    {
                         keep = false;
                     }
                 });

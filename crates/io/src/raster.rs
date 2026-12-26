@@ -23,8 +23,8 @@ const MAX_PIXELS: u64 = 64_000_000;
 const MIN_DPI: u32 = 300;
 const MAX_DPI: u32 = 4800;
 
+/// Bit depth or colour space of the encoded fabrication image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-
 pub enum RasterDepth {
     /// 1-bit film output, thresholded on encode.
     Bits1,
@@ -49,8 +49,11 @@ pub enum RegMarkShape {
 /// - `inset_mm` and `size_mm` are checked by `RasterOptions::validate`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RegistrationMarks {
+    /// Distance from each sheet corner to the mark centre, in millimetres.
     pub inset_mm: f64,
+    /// Mark diameter in millimetres.
     pub size_mm: f64,
+    /// Crosshair or ring outline.
     pub shape: RegMarkShape,
 }
 
@@ -85,6 +88,7 @@ pub struct RasterOptions {
 }
 
 impl RasterOptions {
+    /// Checks dpi, margin and registration fields before any raster work runs.
     pub fn validate(&self) -> Result<(), String> {
         if !(MIN_DPI..=MAX_DPI).contains(&self.dpi) {
             return Err(format!(
@@ -110,7 +114,9 @@ impl RasterOptions {
 /// The sampled image: 8-bit grey rows, or RGB rows for a colour preview.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RasterPixels {
+    /// Single-channel ink on paper, 0 dark through 255 clear.
     Grey(GrayImage),
+    /// RGB preview rows at the same resolution.
     Rgba(RgbImage),
 }
 
@@ -125,10 +131,15 @@ pub enum RasterPixels {
 /// - Recompute pixels after encoding; the encoders are read-only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Raster {
+    /// Image width in pixels.
     pub width: u32,
+    /// Image height in pixels.
     pub height: u32,
+    /// Dots per inch carried into PNG and BMP metadata.
     pub dpi: u32,
+    /// How encoders should write `pixels`.
     pub depth: RasterDepth,
+    /// Sampled ink, already mirrored or inverted per the request.
     pub pixels: RasterPixels,
 }
 

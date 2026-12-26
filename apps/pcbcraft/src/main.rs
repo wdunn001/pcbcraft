@@ -8,6 +8,12 @@
 //! - crates/mcp/src/lib.rs (`--control` bridge)
 //! - apps/pcbcraft/src/providers.rs
 
+// Release builds on Windows are a window program, so no console opens behind it.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod distributor_http;
 mod host;
 // The transport behind the Library tab's Online source. Its background read and
@@ -51,7 +57,7 @@ fn first_bare_word(args: &[String]) -> Option<String> {
 /// # Do not
 /// - Add a flag that takes a value without adding it here. The first bare
 ///   path after it would be read as a file to open.
-const TAKES_A_VALUE: [&str; 15] = [
+const TAKES_A_VALUE: [&str; 16] = [
     "project",
     "control",
     "size",
@@ -66,8 +72,29 @@ const TAKES_A_VALUE: [&str; 15] = [
     "add-tool",
     "view3d",
     "assistant",
-    "sheet-name",
+    "sheet",
+    "presence-roster",
 ];
+
+/// `--sheet` alone opens the findings bottom sheet. `--sheet PAGE` shows that
+/// schematic page for a capture image.
+fn sheet_capture_flags(args: &[String]) -> (bool, Option<String>) {
+    let mut open_bottom = false;
+    let mut page = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--sheet" {
+            if let Some(next) = args.get(i + 1).filter(|a| !a.starts_with('-')) {
+                page = Some((*next).clone());
+                i += 2;
+                continue;
+            }
+            open_bottom = true;
+        }
+        i += 1;
+    }
+    (open_bottom, page)
+}
 
 /// Parses the arguments, starts the control bridge when asked and runs the window.
 fn main() -> eframe::Result {
@@ -89,7 +116,7 @@ fn main() -> eframe::Result {
     let project = |key: &str| option(key).or_else(|| first_bare_word(&args));
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "PCBCraft — one-window Rust EDA\n\n--sample | --project FILE\n--control 127.0.0.1:7991\n--size WxH\n--tab files|schematic|pcb|analyze|rules|settings|libraries|project-library|symbol-editor|footprint-editor|checks|3d\n--light\n--capture /absolute/path.png\n--select REFERENCE\n--search WORDS\n--place-first-online\n--left library|layers\n--context-menu\n--show file-export|export-dialog|export-flavour|settings-board|settings-rules|settings-classes|settings-electrical|settings-machines|settings-title\n--menu tree-layer|tree-part|tree-net|library-card|finding|page-tab\n--sheet\n--target silk|edge\n--add-tool part|label|power|port|noconnect|pad|via|hole\n--view3d top|front|side|bottom\n--assistant run|run-done|run-open|review|applied|next"
+            "PCBCraft — one-window Rust EDA\n\n--sample | --project FILE\n--control 127.0.0.1:7991\n--size WxH\n--tab files|schematic|pcb|analyze|rules|settings|libraries|project-library|symbol-editor|footprint-editor|checks|3d\n--light\n--capture /absolute/path.png\n--select REFERENCE\n--search WORDS\n--place-first-online\n--left library|layers\n--context-menu\n--show file-export|export-dialog|export-flavour|settings-board|settings-rules|settings-classes|settings-electrical|settings-machines|settings-title\n--menu tree-layer|tree-part|tree-net|library-card|finding|page-tab\n--sheet | --sheet PAGE\n--target silk|edge\n--add-tool part|label|power|port|noconnect|pad|via|hole\n--view3d top|front|side|bottom\n--assistant run|run-done|run-open|review|applied|next"
         );
         return Ok(());
     }
@@ -149,13 +176,30 @@ fn main() -> eframe::Result {
     let context_menu = args.iter().any(|a| a == "--context-menu");
     let menu_tag = option("--menu");
     let show = option("--show");
-    let sheet = args.iter().any(|a| a == "--sheet");
+    let (sheet, schematic_sheet) = sheet_capture_flags(&args);
     let target = option("--target");
     let add_tool = option("--add-tool");
     let search = option("--search");
     let view3d = option("--view3d");
     let assistant = option("--assistant");
     let place_first = args.iter().any(|a| a == "--place-first-online");
+    let presence_roster: Vec<pcbcraft_ui_egui::presence_bar::RoomPeer> =
+        option("--presence-roster")
+            .map(|raw| {
+                raw.split(',')
+                    .filter_map(|pair| {
+                        let (id, display) = pair.split_once(':')?;
+                        if id.is_empty() || display.is_empty() {
+                            return None;
+                        }
+                        Some(pcbcraft_ui_egui::presence_bar::RoomPeer {
+                            id: id.to_string(),
+                            display: display.to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
     let offline = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         args.iter().any(|a| a == "--offline"),
     ));
@@ -179,6 +223,7 @@ fn main() -> eframe::Result {
                 .with_capture_view(context_menu)
                 .with_capture_menu(menu_tag)
                 .with_capture_sheet(sheet)
+                .with_capture_schematic_page(schematic_sheet)
                 .with_capture_show(show)
                 .with_capture_target(target)
                 .with_capture_tool(add_tool)
@@ -194,7 +239,7 @@ fn main() -> eframe::Result {
                     offline,
                 );
             // Distributor sources need a place to keep the person's key; with none, the dock shows no card.
-            let app = match distributor_http::key_store(keys_file.clone()) {
+            let mut app = match distributor_http::key_store(keys_file.clone()) {
                 Some(store) => app
                     .with_distributors(
                         std::sync::Arc::new(distributor_http::DistributorHttp::new(
@@ -206,6 +251,9 @@ fn main() -> eframe::Result {
                     .with_default_distributor_cache(),
                 None => app,
             };
+            if !presence_roster.is_empty() {
+                app.set_room_presence(presence_roster);
+            }
             Ok(Box::new(app.with_host(host::host())))
         }),
     )
@@ -261,7 +309,7 @@ fn egui_viewport(size: Option<&str>) -> eframe::egui::ViewportBuilder {
 
 #[cfg(test)]
 mod tests {
-    use super::first_bare_word;
+    use super::{first_bare_word, sheet_capture_flags};
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
@@ -288,6 +336,25 @@ mod tests {
             first_bare_word(&words("board.pcbcraft --tab pcb")).as_deref(),
             Some("board.pcbcraft"),
             "the file can come first"
+        );
+    }
+
+    #[test]
+    fn sheet_flag_opens_the_panel_or_names_a_page() {
+        assert_eq!(
+            sheet_capture_flags(&words("--sheet")),
+            (true, None),
+            "a bare flag opens the findings panel"
+        );
+        assert_eq!(
+            sheet_capture_flags(&words("--sheet Compute --tab schematic")),
+            (false, Some("Compute".into())),
+            "a page name follows the flag"
+        );
+        assert_eq!(
+            sheet_capture_flags(&words("--tab pcb --sheet")),
+            (true, None),
+            "pcb layout still uses the bare flag"
         );
     }
 

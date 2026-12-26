@@ -122,9 +122,10 @@ mod tests {
     fn a_bill_of_materials_has_no_preview() -> Result<(), String> {
         let project = sample_project();
         let a = record("bom", "bom.csv");
-        if preview_line(&project, &a).is_some() {
-            return Err("a bill of materials has no preview line".into());
-        }
+        assert!(
+            !(preview_line(&project, &a).is_some()),
+            "a bill of materials has no preview line"
+        );
         Ok(())
     }
 }

@@ -1,20 +1,11 @@
-//! Pick-and-place file flavours: layout choices of a placement list kept as data.
-//!
-//! Context: assemblers ask for their own placement list format. A [`PlacementFlavour`]
-//! records the choices and [`placement_flavoured`] writes the file. Bundled flavours
-//! live in `crates/io/data/placement-flavours.toml`.
-//!
+//! Placement list flavours stored as data. [`placement_flavoured`] writes the file.
 //! # Rules
-//! - Pure text generation from a `Project`; the engine writes to disk.
-//! - `placement_text` is untouched; a design with no flavour keeps its old output.
-//! - A part is held back when unpopulated or marked DNP; the [`DnpRule`] decides.
-//! - Bottom-side angle handling is one explicit [`BottomRotation`] choice.
-//! - Text fields never contain the delimiter, a quote or a line break.
-//!
+//! - Pure text from a `Project`. The engine writes the file.
+//! - No flavour keeps `placement_text` output. [`DnpRule`] holds back unpopulated or DNP parts.
+//! - [`BottomRotation`] sets bottom angle. Fields exclude delimiter, quote, newline.
 //! # Dependencies
-//! - crates/io/data/placement-flavours.toml
+//! - crates/io/data/placement-flavours.toml (bundled flavours)
 //! - crates/doc/src/lib.rs (`Project`, `Footprint`, `Variant`)
-//!
 //! # Do not
 //! - Name a vendor in a flavour record or a test; roles only.
 //! - Write the machine-specific YY1 files here; see crates/io/src/neoden_yy1.rs.
@@ -500,6 +491,9 @@ fn collect_rows(
         let c = comps
             .get(&f.component)
             .ok_or("footprint references an unknown component")?;
+        if !c.in_placement() {
+            continue;
+        }
         let tht = is_tht(f);
         if tht && fl.smt_only {
             continue;

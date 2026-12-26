@@ -27,9 +27,38 @@ pub enum HttpError {
     Failed(String),
 }
 
-/// Makes distributor API calls on native builds; tests replay fixtures.
+/// The route a distributor API call takes. The desktop app and the web page each
+/// have one; a further route (a helper or a relay) is one more implementation.
+///
+/// # Implementations
+/// - `apps/pcbcraft/src/distributor_http.rs`
+/// - `apps/pcbcraft/src/providers.rs`
+/// - `crates/library/src/web_http.rs`
+/// - `crates/library/src/http_client.rs` (`RecordedHttp`, tests)
 pub trait HttpClient: Send + Sync {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError>;
+
+    /// Whether this route can reach `host` at all. A source whose host it cannot reach is not offered.
+    fn reaches(&self, _host: &str) -> bool {
+        true
+    }
+
+    /// True when [`HttpClient::call`] returns only once the reply is in. A route that
+    /// cannot wait, such as a web page, answers with an error until a later call.
+    fn blocks(&self) -> bool {
+        true
+    }
+
+    /// Requests sent that have no answer yet.
+    fn waiting(&self) -> usize {
+        0
+    }
+
+    /// How many calls have been answered "not yet". A caller that sees this change
+    /// across one piece of work knows that work was partial and asks again.
+    fn pending_served(&self) -> u64 {
+        0
+    }
 }
 
 /// Replays recorded answers in order.

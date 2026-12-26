@@ -276,9 +276,9 @@ pub(crate) fn impedance_target_findings(project: &Project) -> Vec<Finding> {
             continue;
         }
         let hint = if let Some(w) = super::impedance_fix::suggested_width(project, track.id) {
+            let direction = if w < track.width { "Narrow" } else { "Widen" };
             Some(format!(
-                "Set the track width to {:.3} mm to reach {:.1} ohm.",
-                w, target
+                "{direction} the track to {w:.3} mm to reach {target:.1} ohm."
             ))
         } else {
             Some("Change the track width or the gap, or set a different target on the net.".into())
@@ -477,8 +477,8 @@ mod tests {
         let finding = &findings[0];
         let hint = finding.hint.as_deref().ok_or("hint is None")?;
         assert!(
-            hint.starts_with("Set the track width to ") && hint.ends_with(" ohm."),
-            "hint should suggest a width: {}",
+            hint.starts_with("Widen the track to ") && hint.ends_with(" ohm."),
+            "a track that reads too high is widened: {}",
             hint
         );
         let sample = stack_sample(&p, Layer::Front).ok_or("stack sample")?;

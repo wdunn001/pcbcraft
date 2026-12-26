@@ -33,6 +33,9 @@
     "accessibility.md": {
       "section": "use"
     },
+    "accessibility-wcag.md": {
+      "section": "use"
+    },
     "localization.md": {
       "section": "use"
     },

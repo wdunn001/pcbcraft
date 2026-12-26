@@ -4140,23 +4140,17 @@ pub fn fab_readme_text(p: &Project, file_names: &[String]) -> Result<String, Str
     fab_export::fab_readme_text(p, file_names)
 }
 
-/// Prints the generic CSV flavour of the bill of materials artifact.
-///
-/// Identical parts share one row; references are joined with `, `. Requested
-/// property keys become extra columns after Quantity; with no request, the
-/// columns the project itself defines are printed under their labels.
-///
+/// Generic CSV bill of materials. Identical parts share one row.
+/// References join with `, `. Requested keys become extra columns after Quantity.
+/// With no request, the columns the project defines print under their labels.
 /// # Rules
 /// - Same columns as the Export dialog default flavour.
 /// - Parts the variant marks DNP are skipped.
-/// - Property keys must be 1 to 64 bytes; at most 16 keys.
-///
+/// - Property keys must be 1 to 64 bytes. At most 16 keys.
 /// # Dependencies
-/// - crates/io/src/bom_sheet.rs
-///
+/// - crates/io/src/bom_sheet.rs (rows, columns, reference ranges)
 /// # Do not
-/// - Do not add summary or DNP section lines here; bom_artifact_csv owns that
-///   flavour.
+/// - Add summary or DNP section lines here. `bom_artifact_csv` owns that flavour.
 pub fn bom_csv(p: &Project, fields: &[String], variant: Option<&str>) -> Result<String, String> {
     // The same row collection and columns as the Export dialog's default
     // flavour and the engine's bill export; with no requested keys, the

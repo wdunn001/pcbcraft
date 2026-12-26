@@ -34,6 +34,12 @@ impl OrderedRoomApply {
         self.applied
     }
 
+    /// True when a later sequence arrived before its predecessor.
+    #[must_use]
+    pub fn has_sequence_gap(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Accept one relay op and return every op that is now safe to apply, in order.
     pub fn ingest(&mut self, op: RoomOp) -> Vec<RoomOp> {
         if op.seq <= self.applied {

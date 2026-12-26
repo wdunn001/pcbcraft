@@ -4,6 +4,8 @@
 //! - Replay refuses when the stored `collab_seq` falls before the relay log window.
 //! - Peer snapshots replace the session project, revision and next id together.
 //! - `collab_seq` is recorded only while `in_room` is true.
+//! - `room.late_join_snapshot` runs on the session but is not listed for MCP clients.
+//! - `room.cloud_bytes` is the serialize path that keeps `collab_seq` for cloud saves in a room.
 //!
 //! # Dependencies
 //! - crates/engine/src/collab/apply.rs
@@ -23,8 +25,16 @@ const MAX_REPLAY_OPS: usize = 2048;
 pub fn handles(command: &str) -> bool {
     matches!(
         command,
-        "room.collab_seq" | "room.late_join_replay" | "room.late_join_snapshot"
+        "room.collab_seq"
+            | "room.cloud_bytes"
+            | "room.late_join_replay"
+            | "room.late_join_snapshot"
     )
+}
+
+/// True when the command is listed for MCP and `list_commands` discovery.
+pub fn listed_for_clients(id: &str) -> bool {
+    id != "room.late_join_snapshot"
 }
 
 pub(super) fn commands() -> Vec<CommandSpec> {
@@ -52,6 +62,11 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             ),
         },
         CommandSpec {
+            id: "room.cloud_bytes",
+            description: "Serialize the project for cloud storage, keeping collab_seq only while a relay sequence is recorded for the room",
+            input_schema: crate::schema(json!({}), &[]),
+        },
+        CommandSpec {
             id: "room.late_join_replay",
             description: "Catch a late joiner up by replaying relay ops after the stored collab_seq when the log still reaches back",
             input_schema: crate::schema(
@@ -62,18 +77,6 @@ pub(super) fn commands() -> Vec<CommandSpec> {
                 &["log_start_seq", "ops"],
             ),
         },
-        CommandSpec {
-            id: "room.late_join_snapshot",
-            description: "Replace the joiner session from an encoded peer snapshot when the relay log no longer reaches the stored collab_seq",
-            input_schema: crate::schema(
-                json!({
-                    "revision":{"type":"integer","minimum":0},
-                    "next_id":{"type":"integer","minimum":1},
-                    "project":{"type":"object"}
-                }),
-                &["revision", "next_id", "project"],
-            ),
-        },
     ]
 }
 
@@ -81,6 +84,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
 pub fn run(session: &mut Session, command: &str, params: &Value) -> Result<Value, Error> {
     match command {
         "room.collab_seq" => run_collab_seq(session, params),
+        "room.cloud_bytes" => run_cloud_bytes(session),
         "room.late_join_replay" => run_late_join_replay(session, params),
         "room.late_join_snapshot" => run_late_join_snapshot(session, params),
         _ => Err(Error::Invalid(format!("unknown room command: {command}"))),
@@ -99,6 +103,17 @@ fn run_collab_seq(session: &mut Session, params: &Value) -> Result<Value, Error>
     let p: CollabSeqParams = crate::parse(params)?;
     super::update_collab_seq_in_room(session, p.seq, p.in_room);
     Ok(json!({"collab_seq": session.project.collab_seq}))
+}
+
+fn run_cloud_bytes(session: &Session) -> Result<Value, Error> {
+    let in_room = session.project.collab_seq.is_some();
+    let bytes =
+        pcbcraft_io::save_bytes_for_cloud(&session.project, in_room).map_err(Error::Invalid)?;
+    Ok(json!({
+        "in_room": in_room,
+        "collab_seq": session.project.collab_seq,
+        "bytes": bytes,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -153,9 +168,7 @@ fn run_late_join_replay(session: &mut Session, params: &Value) -> Result<Value, 
         from_seq,
         p.ops.into_iter().map(Into::into).collect(),
     )?;
-    if applied > from_seq {
-        super::update_collab_seq_in_room(session, applied, true);
-    }
+    super::update_collab_seq_in_room(session, applied, true);
     Ok(json!({"applied": applied, "from_seq": from_seq}))
 }
 
@@ -186,14 +199,22 @@ pub fn replay_ops_after(
     from_seq: u64,
     ops: Vec<RoomOp>,
 ) -> Result<u64, Error> {
+    let before = CollabSnapshot::from_session(session)?;
     let mut order = OrderedRoomApply::new(from_seq);
     for op in ops {
         if op.seq <= from_seq {
             continue;
         }
         for ready in order.ingest(op) {
-            apply_room_command(session, &ready.command, ready.params.clone())?;
+            if let Err(error) = apply_room_command(session, &ready.command, ready.params.clone()) {
+                let _ = apply_peer_snapshot(session, &before);
+                return Err(error);
+            }
         }
+    }
+    if order.has_sequence_gap() {
+        let _ = apply_peer_snapshot(session, &before);
+        return Err(Error::Invalid("relay log has a sequence gap".into()));
     }
     Ok(order.applied())
 }
@@ -305,5 +326,131 @@ mod tests {
             "peer snapshot should match the room"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_failed_replay_op_leaves_the_session_unchanged() -> Result<(), Error> {
+        let mut alice = Session::sample()?;
+        apply_through(&mut alice, 2)?;
+        let peer_snap = CollabSnapshot::from_session(&alice)?;
+
+        let mut carol = Session::sample()?;
+        apply_through(&mut carol, 1)?;
+        update_collab_seq_in_room(&mut carol, 1, true);
+        let before = CollabSnapshot::from_session(&carol)?;
+
+        let mut ops = ops_through(2);
+        ops[1].command = "track.add".into();
+        ops[1].params = json!({"net":99999,"start":{"x":0,"y":0},"end":{"x":1,"y":1},"width":0.2});
+
+        let failed = replay_ops_after(&mut carol, 1, ops);
+        if failed.is_ok() {
+            return Err(Error::Invalid("invalid replay op should fail".into()));
+        }
+        assert_eq!(
+            CollabSnapshot::from_session(&carol)?,
+            before,
+            "failed replay must roll back"
+        );
+        assert_ne!(before, peer_snap);
+        Ok(())
+    }
+
+    #[test]
+    fn a_replay_gap_in_the_relay_log_is_an_error() -> Result<(), Error> {
+        let mut alice = Session::sample()?;
+        apply_through(&mut alice, 3)?;
+
+        let mut carol = Session::sample()?;
+        apply_through(&mut carol, 1)?;
+        update_collab_seq_in_room(&mut carol, 1, true);
+        let before = CollabSnapshot::from_session(&carol)?;
+
+        let mut ops = ops_through(3);
+        ops.remove(1);
+
+        let failed = replay_ops_after(&mut carol, 1, ops);
+        if failed.is_ok() {
+            return Err(Error::Invalid("gap replay should fail".into()));
+        }
+        assert_eq!(
+            CollabSnapshot::from_session(&carol)?,
+            before,
+            "gap replay must roll back"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn late_join_snapshot_is_not_listed_for_mcp_clients() -> Result<(), Error> {
+        let listed: Vec<_> = super::commands()
+            .into_iter()
+            .map(|spec| spec.id.to_string())
+            .collect();
+        if listed.iter().any(|id| id == "room.late_join_snapshot") {
+            return Err(Error::Invalid(
+                "snapshot apply must not appear in the public command list".into(),
+            ));
+        }
+        let mut carol = Session::sample()?;
+        carol.project.collab_seq = Some(1);
+        let mut alice = Session::sample()?;
+        apply_through(&mut alice, 1)?;
+        let snap = encode_peer_snapshot(&alice)?;
+        let project: pcbcraft_doc::Project =
+            serde_json::from_slice(&snap.project).map_err(|e| Error::Invalid(e.to_string()))?;
+        run(
+            &mut carol,
+            "room.late_join_snapshot",
+            &json!({
+                "revision": snap.revision,
+                "next_id": snap.next_id,
+                "project": project,
+            }),
+        )?;
+        assert_eq!(CollabSnapshot::from_session(&carol)?, snap);
+        Ok(())
+    }
+
+    #[test]
+    fn cloud_bytes_keeps_collab_seq_only_inside_a_room() -> Result<(), Error> {
+        let mut outside = Session::sample()?;
+        update_collab_seq_in_room(&mut outside, 0, false);
+        let out = run_cloud_bytes(&outside)?;
+        let bytes = out["bytes"].as_array().ok_or_else(missing_bytes)?;
+        let text = bytes_to_text(bytes)?;
+        if text.contains("collab_seq") {
+            return Err(Error::Invalid(
+                "cloud bytes outside a room must omit collab_seq".into(),
+            ));
+        }
+
+        let mut inside = Session::sample()?;
+        update_collab_seq_in_room(&mut inside, 12, true);
+        let inside_out = run_cloud_bytes(&inside)?;
+        let inside_bytes = inside_out["bytes"].as_array().ok_or_else(missing_bytes)?;
+        let inside_text = bytes_to_text(inside_bytes)?;
+        if !inside_text.contains("\"collab_seq\": 12") {
+            return Err(Error::Invalid(
+                "cloud bytes in a room must keep collab_seq".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn missing_bytes() -> Error {
+        Error::Invalid("expected byte array".into())
+    }
+
+    fn bytes_to_text(bytes: &[serde_json::Value]) -> Result<String, Error> {
+        let raw: Vec<u8> = bytes
+            .iter()
+            .map(|v| {
+                v.as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .ok_or_else(|| Error::Invalid("byte out of range".into()))
+            })
+            .collect::<Result<_, _>>()?;
+        String::from_utf8(raw).map_err(|e| Error::Invalid(e.to_string()))
     }
 }

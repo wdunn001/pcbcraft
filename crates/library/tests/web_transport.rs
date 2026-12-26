@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod common;
-use common::{Boxed, Recorded};
+use common::{Boxed, Recorded, wait_until};
 
 struct Starts(Arc<Mutex<Vec<String>>>);
 
@@ -220,10 +220,9 @@ fn requests_to_the_host_are_spaced_by_the_gap() -> Result<(), Boxed> {
         1,
         "asking again never fetches again"
     );
-    std::thread::sleep(
-        pcbcraft_library::web_transport::MIN_GAP + std::time::Duration::from_millis(20),
-    );
-    assert_eq!(t.get(b), Err(FetchError::Pending));
-    assert_eq!(starts.lock().map(|v| v.len()).unwrap_or(0), 2);
+    // Asking again after the gap starts it.
+    wait_until("the second fetch to start", || {
+        t.get(b) == Err(FetchError::Pending) && starts.lock().is_ok_and(|v| v.len() == 2)
+    })?;
     Ok(())
 }

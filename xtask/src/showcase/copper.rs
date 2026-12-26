@@ -1,9 +1,7 @@
 //! Hand-planned copper: Manhattan waypoints with 45-degree corner cuts.
 //!
-//! A route is a list of waypoints. The generator cuts every corner at 45
-//! degrees, places a via where a waypoint says so and switches copper layer
-//! there. The whole route is one atomic batch that is kept only when it adds
-//! no finding, and the first new finding is printed when it is refused.
+//! Corners cut at 45 degrees. Vias switch layer at marked waypoints.
+//! One batch commits only when it adds no finding; refusal prints the first finding.
 //!
 //! # Rules
 //! - Waypoints are millimetres from the top-left corner of the board.

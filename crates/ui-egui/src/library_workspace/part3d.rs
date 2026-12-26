@@ -153,6 +153,6 @@ impl Part3d {
     pub(crate) fn under_viewport(&self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
         ui.label(fonts::caption(self.load_line()).color(t.muted))
-            .on_hover_text("How the picture was made: source, triangles, size and licence.");
+            .on_hover_text(pcbcraft_text::t!("library.workspace.picture.tip"));
     }
 }

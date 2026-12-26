@@ -96,14 +96,12 @@ fn every_non_ascii_character_the_interface_draws_is_in_a_loaded_font() -> Result
         })
         .map(|(c, at)| format!("U+{:04X} {c} first used at {at}", *c as u32))
         .collect();
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "characters no loaded font can draw:\n{}",
-            missing.join("\n")
-        ))
-    }
+    assert!(
+        missing.is_empty(),
+        "characters no loaded font can draw:\n{}",
+        missing.join("\n")
+    );
+    Ok(())
 }
 
 #[test]

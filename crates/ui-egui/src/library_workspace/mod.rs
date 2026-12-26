@@ -1,26 +1,14 @@
-//! The Library workspace: a top-level tab where a person reads, compares and edits parts.
+//! Library tab workspace for reading, comparing and editing parts.
 //!
-//! Context: issues #695 (Library tab), #698 (3D models), #699 (part data and compare). The left
-//! aside is the existing Library browser (`library_dock.rs`), reused as is; picking a card, or
-//! pressing its open button anywhere in the app, opens that part's page here. Open parts are
-//! tabs along the top of the page and a Compare tab diffs them. The right aside is the part's
-//! Properties. The Library panel stays in the Schematic and Layout asides for placing parts.
-//!
-//! Local rules: this module holds view state only. Every edit of a part in the project goes
-//! through an engine command (`component.set_sourcing`, `component.set_supplier`, the
-//! `library.*` commands), so it is one undo step. Prices come from cached supplier answers
-//! only; with no supplier connection the page says so and shows the cached values with their
-//! date. Nothing here reads the network.
+//! # Rules
+//! - Hold view state only. Send every project edit through an engine command.
+//! - Reuse the Library browser. Open parts as tabs. Compare diffs them.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/workspace.rs (`Workspace`, `LibraryWorkspace`)
-//! - crates/ui-egui/src/library_dock.rs (`Card`, the symbol and footprint painters)
-//! - crates/ui-egui/src/sourcing_panel.rs (`sourcing_section`, `supplier_rows`)
-//! - crates/library/src/sources.rs (`PartSource`, `FixtureSource` for recorded answers)
+//! - crates/ui-egui/src/workspace.rs (`LibraryWorkspace`)
 //!
 //! # Do not
-//! - Draw a second part browser or a second symbol and footprint editor here; link to the
-//!   existing ones.
+//! - Draw a second part browser or a second symbol and footprint editor here.
 //! - Fetch anything from the network from a frame.
 use super::*;
 use crate::fonts;

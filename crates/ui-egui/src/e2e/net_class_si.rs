@@ -5,7 +5,7 @@
 use super::super::*;
 use super::support::*;
 
-fn board() -> (egui::Context, App) {
+pub(super) fn board() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
@@ -19,7 +19,7 @@ fn board() -> (egui::Context, App) {
     (ctx, app)
 }
 
-fn open_tab(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+pub(super) fn open_tab(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     authoring::tests::tap(ctx, app, "File")?;
     authoring::tests::tap(ctx, app, "Project settings…")?;
     for _ in 0..3 {
@@ -28,7 +28,7 @@ fn open_tab(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     tap_id(ctx, app, "tab:Net classes")
 }
 
-fn press(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+pub(super) fn press(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
     tap_id(ctx, app, &format!("button:{label}"))
 }
 

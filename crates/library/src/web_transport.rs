@@ -1,22 +1,17 @@
-//! The browser transport for online CAD sources: a [`Fetcher`] that never
-//! blocks. The first ask for an address hands it to a [`Dispatch`] (the web app
-//! starts a browser fetch) and answers [`FetchError::Pending`]; the web app
-//! calls [`WebTransport::answer`] when the browser replies, and the next ask
-//! gets the bytes. The library crate stays free of browser code, so this file
-//! is tested natively with recorded answers.
-//!
+//! Browser [`Fetcher`] for online CAD sources. It never blocks and holds no browser code,
+//! so tests run natively.
 //! # Rules
-//! - Plain GET over HTTPS to an allowlisted host; no credentials, no user info in the address.
-//! - At most [`MAX_IN_FLIGHT`] requests are out at once and two starts are at least [`MIN_GAP`] apart; the rest wait their turn.
-//! - An address is fetched once: later asks wait on the first or read its kept answer.
-//! - Answers are kept for a short while so the caller can ask again; the source's own cache is the long-term copy.
-//! - Offline answers before anything is dispatched.
-//! - When the browser refuses cross-origin reads the transport turns itself off and keeps the plain explanation in [`WebTransport::blocked`].
+//! - HTTPS GET to an allowlisted host without credentials in the URL.
+//! - The first ask goes to [`Dispatch`] and answers [`FetchError::Pending`].
+//!   Later asks wait, or read the answer [`WebTransport::answer`] kept for a short while.
+//! - At most [`MAX_IN_FLIGHT`] requests, starts [`MIN_GAP`] apart. The rest wait their turn.
+//! - Offline answers before dispatch. A refused cross origin read turns the transport off
+//!   and sets [`WebTransport::blocked`].
 //!
 //! # Dependencies
 //! - crates/library/src/open_library.rs (`Fetcher`, `FetchError`)
-//! - crates/library/src/cad.rs (the size cap)
-//! - apps/pcbcraft-web/src/browser_fetch.rs (the one `Dispatch` that talks to the browser)
+//! - crates/library/src/cad.rs (size cap)
+//! - apps/pcbcraft-web/src/browser_fetch.rs (`Dispatch` to the browser)
 use crate::cad::MAX_FILE_BYTES;
 use crate::open_library::{FetchError, Fetcher};
 use pcbcraft_clock::Instant;
@@ -45,6 +40,7 @@ const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
 /// # Implementations
 /// - `apps/pcbcraft-web/src/browser_fetch.rs`
 /// - `crates/ui-egui/src/e2e/online.rs`
+/// - `crates/ui-egui/src/e2e/web_library.rs`
 pub trait Dispatch: Send + Sync {
     /// Begin a GET for `url`.
     fn start(&self, url: &str);
@@ -204,7 +200,7 @@ impl WebTransport {
         if let Ok(mut s) = self.state.lock() {
             s.blocked = Some(
                 "This browser does not let the page read the open library host, so online parts are off here. \
-                 Drop a library file onto the window to import it, or use the desktop app."
+                 Drop a library file onto the window to import it."
                     .into(),
             );
             s.waiting.clear();

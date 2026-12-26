@@ -20,7 +20,7 @@ fn movable(fx: &Fixture) -> Vec<usize> {
 // ---------------------------------------------------------------- slice 1122-a
 
 #[test]
-#[ignore = "built in slice-1122-a"]
+#[ignore = "built in slice-1122-a, #421"]
 fn the_first_ten_moves_for_seed_zero_are_pinned() -> Result<(), String> {
     let fx = Fixture::load("polish")?;
     let (mov, s) = (movable(&fx), PlacementSettings::default());
@@ -73,7 +73,7 @@ fn the_first_ten_moves_for_seed_zero_are_pinned() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1122-a"]
+#[ignore = "built in slice-1122-a, #421"]
 fn moves_never_name_a_fixed_cell_swaps_pair_equal_sizes_and_an_empty_list_gives_none()
 -> Result<(), String> {
     let mut fx = Fixture::load("polish")?;
@@ -102,7 +102,7 @@ fn moves_never_name_a_fixed_cell_swaps_pair_equal_sizes_and_an_empty_list_gives_
 }
 
 #[test]
-#[ignore = "built in slice-1122-a"]
+#[ignore = "built in slice-1122-a, #421"]
 fn apply_then_undo_restores_the_model_and_a_fixed_cell_is_refused() -> Result<(), String> {
     let mut fx = Fixture::load("polish")?;
     let (mov, s) = (movable(&fx), PlacementSettings::default());
@@ -286,7 +286,7 @@ fn run_polish_model(
 }
 
 #[test]
-#[ignore = "built in slice-1122-d"]
+#[ignore = "built in slice-1122-d, #421"]
 fn seed_zero_with_five_hundred_moves_matches_the_pinned_run() -> Result<(), String> {
     let (fx, out) = run_polish_model(0, 500, 20)?;
     let letters: String = out
@@ -340,7 +340,7 @@ fn seed_zero_with_five_hundred_moves_matches_the_pinned_run() -> Result<(), Stri
 }
 
 #[test]
-#[ignore = "built in slice-1122-d"]
+#[ignore = "built in slice-1122-d, #421"]
 fn a_long_run_freezes_early_and_ends_no_worse_than_it_started() -> Result<(), String> {
     let (fx, out) = run_polish_model(0, 3000, 0)?;
     let w = fx.words("run_3000")?;
@@ -355,7 +355,7 @@ fn a_long_run_freezes_early_and_ends_no_worse_than_it_started() -> Result<(), St
 }
 
 #[test]
-#[ignore = "built in slice-1122-d"]
+#[ignore = "built in slice-1122-d, #421"]
 fn one_seed_is_deterministic_fixed_parts_stay_and_the_budget_bounds_the_loop() -> Result<(), String>
 {
     let (a, out_a) = run_polish_model(3, 400, 5)?;
@@ -389,7 +389,7 @@ fn one_seed_is_deterministic_fixed_parts_stay_and_the_budget_bounds_the_loop() -
 }
 
 #[test]
-#[ignore = "built in slice-1122-d"]
+#[ignore = "built in slice-1122-d, #421"]
 fn a_model_with_nothing_movable_stops_at_once_and_too_many_parts_are_refused() -> Result<(), String>
 {
     let mut fixed = Fixture::parse("cell F 5 5 1 1 fixed\n")?;
@@ -473,7 +473,7 @@ fn board(s: &mut Session) -> Result<Vec<u64>, Error> {
 }
 
 #[test]
-#[ignore = "built in slice-1122-e"]
+#[ignore = "built in slice-1122-e, #421"]
 fn the_polish_pass_adds_no_error_keeps_locked_parts_and_is_one_undo_step() -> Result<(), Error> {
     let mut s = Session::default();
     let fps = board(&mut s)?;

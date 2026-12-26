@@ -1,7 +1,8 @@
 //! Signal integrity settings for one net class: rise time for crosstalk and long-track checks.
 //!
-//! Context: issue #841. The parallel-run crosstalk and electrically-long track checks only
-//! run on classes that have a rise time. This row lets a newcomer set and clear it.
+//! Context: issues #841 and #654. The parallel-run crosstalk and electrically-long track checks
+//! only run on classes that have a rise time. The editor shows and accepts nanoseconds; the
+//! project stores seconds. This row lets a newcomer set and clear it.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/number_field.rs (ns spec)
@@ -26,6 +27,16 @@ fn ns_spec() -> NumberSpec<'static> {
         places: 3,
         width: NUMBER_WIDTH,
     }
+}
+
+/// Seconds stored on the class to nanoseconds shown in the editor.
+pub(super) fn rise_time_seconds_to_nanoseconds(seconds: f64) -> f64 {
+    seconds * 1e9
+}
+
+/// Nanoseconds from the editor to seconds stored on the class.
+pub(super) fn rise_time_nanoseconds_to_seconds(ns: f64) -> f64 {
+    ns * 1e-9
 }
 
 fn ohm_spec() -> NumberSpec<'static> {
@@ -71,13 +82,12 @@ impl App {
         let tip = t!("settings.project.classes.rise_time.tip");
         match class.rise_time {
             Some(s) => {
-                let ns = s * 1e9;
-                let mut v = ns;
+                let mut v = rise_time_seconds_to_nanoseconds(s);
                 let resp = form_row(ui, FormWidth::Page, &name, None, None, |ui| {
                     number_field(ui, ("ps-class-rise", id), &mut v, &ns_spec(), &name, &tip)
                 });
                 if resp.changed() {
-                    let seconds = v * 1e-9;
+                    let seconds = rise_time_nanoseconds_to_seconds(v);
                     self.settings_run(
                         "netclass.rise_time",
                         json!({"class": id, "rise_time": seconds}),
@@ -195,5 +205,25 @@ impl App {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rise_time_nanoseconds_to_seconds, rise_time_seconds_to_nanoseconds};
+
+    #[test]
+    fn rise_time_round_trip_conversion() -> Result<(), String> {
+        for seconds in [1e-12, 1e-9, 2.5e-9, 1e-6] {
+            let ns = rise_time_seconds_to_nanoseconds(seconds);
+            let back = rise_time_nanoseconds_to_seconds(ns);
+            let tol = 1e-15 * seconds.abs().max(1.0);
+            if (back - seconds).abs() > tol {
+                return Err(format!(
+                    "round trip failed for {seconds}: got {back} after {ns} ns"
+                ));
+            }
+        }
+        Ok(())
     }
 }

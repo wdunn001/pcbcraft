@@ -1,26 +1,15 @@
 //! Read a bracketed board interchange file into a native project.
-//!
-//! Context: the board reader behind `project.import` with format `board`. It
-//! accepts files from the older ordinal-net generation and from the current
-//! one that names nets inside every object, with any number of copper layers.
-//!
 //! # Rules
-//! - Never panic and never refuse a file for one odd construct: anything the
-//!   native model cannot hold becomes a notice in the [`ImportReport`], and
-//!   only a file that is not a board at all is an error.
-//! - Every object gets a fresh sequential id; the source uuid is kept as
-//!   preserved text on the object so a later export can write it back.
-//! - Source coordinates move so the board outline starts at the origin.
-//!
+//! - `project.import` format `board` accepts ordinal-net and named-net files.
+//! - The reader never panics. An odd construct is a notice in [`ImportReport`]. Only a non-board file is an error.
+//! - Fresh sequential ids. Source uuids stay as preserved text. The outline starts at the origin.
 //! # Dependencies
-//! - `crates/library/src/reader.rs` reads each footprint definition.
-//! - `crates/doc/src/lib.rs` owns the target model and `Project::validate`.
-//! - `crates/io/src/lib.rs` writes the same layer table back in `kicad_board`.
-//!
+//! - crates/library/src/reader.rs (reads each footprint definition)
+//! - crates/doc/src/lib.rs (target model and `Project::validate`)
+//! - crates/io/src/lib.rs (writes the same layer table back)
 //! # Do not
-//! - Copy or embed any design file in a test; tests read corpus files from a
-//!   path an environment variable names, and build small fixtures by hand.
-//! - Resolve 3D model path variables; the path stays a reference.
+//! - Copy or embed any design file in a test. Corpus tests read a path named by an environment variable. Small fixtures are built by hand.
+//! - Resolve 3D model path variables. The path stays a reference.
 use pcbcraft_doc::{
     Component, CopperZone, Cutout, Footprint, Id, Keepout, Layer, LayerRecord, LibraryFootprint,
     Net, Pad, Pin, PreservedSource, Project, RuleArea, RuleRegion, Track, Via,

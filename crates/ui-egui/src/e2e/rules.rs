@@ -1,3 +1,12 @@
+//! End-to-end stories for rule sets, diff pairs, custom checks, severities and class clearance on
+//! the Rules tab. Each `a_newcomer_*` test drives the real window like a first-time user.
+//!
+//! # Rules
+//! - Tests act through the helpers in `support` and the shared session; they assert on what
+//!   the user would see.
+//!
+//! # Dependencies
+//! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
 use super::support::*;
 
@@ -515,5 +524,149 @@ fn a_newcomer_sees_how_much_of_the_board_is_still_unrouted() -> Result<(), Strin
         "the footer updates after routing: {}",
         app.message
     );
+    Ok(())
+}
+
+fn usb_board() -> (egui::Context, App) {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    for net in ["USB_D+", "USB_D-"] {
+        app.tool_call("net.create", json!({"name": net}));
+    }
+    app.refresh();
+    (egui::Context::default(), app)
+}
+
+fn open_usb_preview(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(ctx, app, "Rules")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    tap_id(ctx, app, "button:Add profile")?;
+    tap_id(ctx, app, "button:USB #.# full and high speed")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule() -> Result<(), String> {
+    let (ctx, mut app) = usb_board();
+    open_usb_preview(&ctx, &mut app)?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Class USB: USB_D+, USB_D-")?,
+        "the preview names the two connections the profile catches"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Pair USB: USB_D+ and USB_D-")?,
+        "the preview names the pair it would make"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Impedance, USB: 90 ohm (default)")?,
+        "the preview shows the impedance the pair would be given"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Impedance tolerance, USB: 10 % (default)")?,
+        "the preview shows how far the impedance may stray"
+    );
+    assert!(
+        app.project.net_classes.is_empty(),
+        "looking at the preview changes nothing"
+    );
+    tap_id(&ctx, &mut app, "button:Apply profile")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.net_classes.len(),
+        1,
+        "one class was made: {}",
+        app.message
+    );
+    assert_eq!(app.project.board.diff_pairs.len(), 1, "one pair was made");
+    assert!(
+        paints_text_tall(&ctx, &mut app, "from usb2")?,
+        "the Rules page says which profile set the rules"
+    );
+    app.tool_call("undo", json!({}));
+    app.refresh();
+    assert!(
+        app.project.net_classes.is_empty() && app.project.board.diff_pairs.is_empty(),
+        "one undo takes the whole profile back: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_which_values_are_defaults() -> Result<(), String> {
+    let (ctx, mut app) = usb_board();
+    open_usb_preview(&ctx, &mut app)?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Wire width, USB: 0.2 mm (default)")?,
+        "a width no document gives is marked as a default"
+    );
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            "Farthest from its pin, series_resistor: 5 mm"
+        )?,
+        "the preview shows the distance the specification gives"
+    );
+    assert!(
+        !paints_text_tall(
+            &ctx,
+            &mut app,
+            "Farthest from its pin, series_resistor: 5 mm (default)"
+        )?,
+        "a value taken from a specification is not marked as a default"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cannot_apply_a_profile_until_its_connections_exist() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    open_usb_preview(&ctx, &mut app)?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Class USB: no connection matches USB_*")?,
+        "the preview says nothing matches yet"
+    );
+    let usable = controls_tall(&ctx, &mut app);
+    assert!(
+        usable.iter().any(|id| id == "button:Back"),
+        "the preview is on screen: {usable:?}"
+    );
+    assert!(
+        !usable.iter().any(|id| id == "button:Apply profile"),
+        "Apply profile is greyed until the connections exist"
+    );
+    assert!(
+        app.project.net_classes.is_empty() && app.project.board.diff_pairs.is_empty(),
+        "nothing changed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_backs_out_of_a_profile_and_looks_for_a_file() -> Result<(), String> {
+    let (ctx, mut app) = usb_board();
+    open_usb_preview(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Back")?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "From a file")?,
+        "Back returns to the list of profiles"
+    );
+    tap_id(&ctx, &mut app, "button:From a file")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(app.chooser_open(), "a window asks for the profile file");
+    app.chooser = Default::default();
+    tap_id(&ctx, &mut app, "button:Close")?;
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "From a file")?,
+        "Close puts the list away"
+    );
+    assert!(app.project.net_classes.is_empty(), "nothing changed");
     Ok(())
 }

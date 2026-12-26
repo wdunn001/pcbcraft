@@ -511,6 +511,24 @@ impl App {
             },
         );
         ui.add_space(theme::SPACE[3]);
+        for source in self.unreachable_distributors() {
+            ui.add_space(theme::SPACE[2]);
+            card(
+                ui,
+                source,
+                None,
+                |_| {},
+                |ui| {
+                    ui.label(
+                        fonts::text(
+                            fonts::Role::Body,
+                            t!("libws.sources.web_unreachable", source = source),
+                        )
+                        .color(t.muted),
+                    );
+                },
+            );
+        }
         self.library_sources_add_card(ui);
         ui.add_space(theme::SPACE[3]);
         card(

@@ -151,7 +151,10 @@ fn corpus_schematics_import_without_panic() {
                         project.nets.len(),
                         project.sheets.len()
                     ),
-                    Err(e) => println!("ODSCH {} ERR {e}", sch.display()),
+                    Err(e) => {
+                        println!("ODSCH {} ERR {e}", sch.display());
+                        assert!(!e.to_string().is_empty(), "a refusal says why");
+                    }
                 }
             }
         }
@@ -205,6 +208,8 @@ fn corpus_mutations_never_panic() {
             }
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        let _ = pcbcraft_io::read_board_interchange_report(&text);
+        if let Err(e) = pcbcraft_io::read_board_interchange_report(&text) {
+            assert!(!e.to_string().is_empty(), "a refusal says why");
+        }
     }
 }

@@ -1,13 +1,11 @@
-//! Canvas drawing and interaction for the PCB and schematic tabs.
+//! Canvas drawing and interaction for PCB and schematic tabs.
 //!
-//! Owns world-to-screen conversion, selection, picking, the floating view
-//! controls, and the per-layer paint pass. The engine receives only commands;
-//! this module decides what the user sees and what they clicked.
+//! Owns world-to-screen, selection, picking, view controls, and layer paint.
+//! Commands go to the engine only. This module never mutates the project.
 //!
 //! # Rules
-//! - All drawing uses mm world coordinates; conversion to pixels happens in one place.
+//! - Drawing uses mm world coordinates. Pixel conversion happens in one place.
 //! - Selection and picking return ids, never raw geometry.
-//! - The canvas never mutates the project; it emits commands through the engine.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs
@@ -53,16 +51,13 @@ fn symbol_label_offset(c: &Component, zoom: f32) -> f32 {
     }
 }
 
-/// The screen box of a drawn schematic part and the selection outline around it.
+/// Screen box of a drawn schematic part and its selection outline.
 ///
-/// Returns `(drawn, outline)`: `drawn` holds the symbol body and pins, `outline`
-/// holds that plus the reference and value text and the small margin. `c` is the
-/// part as drawn, at the position the sheet shows it.
+/// Returns `(drawn, outline)`. `drawn` is the symbol body and pins. `outline`
+/// adds reference, value, and margin. `c` is the part at the sheet position.
 ///
 /// # Rules
-/// - The one place the outline is worked out. The painter draws its box and its
-///   corner handles from it, and the resize drag hit-tests the same corners, so a
-///   press on a visible handle always grabs it.
+/// - One place computes the outline. Painting and resize drags use the same box.
 pub(crate) fn symbol_outline(c: &Component, camera: Camera, rect: Rect) -> (Rect, Rect) {
     let center = camera.screen(c.position, rect);
     let label_offset = symbol_label_offset(c, camera.zoom);
@@ -136,15 +131,11 @@ pub(super) enum CanvasMenuKind {
     Object(Id),
 }
 
-/// Compute the world-space bounding box for a selected object.
-///
-/// Used to draw the selection outline and to size the selection
-/// handles. Returns None for objects with no extent, such as
-/// empty or deleted ids.
+/// World-space bounding box for a selected object.
 ///
 /// # Rules
-/// - Returns the tightest box that contains the object.
-/// - Works for components, tracks, vias, and schematic objects.
+/// - Returns the tightest box. Works for components, tracks, vias, and schematic objects.
+/// - Returns None when the id has no extent.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -1207,7 +1198,7 @@ impl App {
             .pivot(Align2::RIGHT_BOTTOM)
             .fixed_pos(rect.right_bottom() + Vec2::new(-16.0, -16.0))
             .constrain_to(rect)
-            .order(egui::Order::Foreground)
+            .order(egui::Order::Background)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
                     .inner_margin(egui::Margin::same(4))

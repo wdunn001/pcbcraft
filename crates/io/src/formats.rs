@@ -1,25 +1,16 @@
 //! The format registry: one table naming every file format PCBCraft reads or writes.
-//!
-//! Context: owner decision 2026-10-29 (issue #194). The File menu has no per-format
-//! items; Open, Import, Save as and Export as build their format lists, desktop file
-//! filters and the browser `accept` list from [`FORMATS`], so a new format is added
-//! here and nowhere else. A row only *describes* a format and names the command that
-//! runs it; the readers and writers stay where they are. Export packages (issue #214)
-//! reuse the same writers through [`crate::export_package::CONTENT_FORMATS`]; a package
-//! content names a format id from that table, not a second registry.
-//! Local rules:
-//! - Every format has exactly one [`Scope`]. Save as lists the `Project` scope that
-//!   can be written; Export as lists the `Output` scope; the two never overlap.
-//! - The first row matching an extension wins in [`for_path`].
-//! - A [`Run`] names a real command or tool and every option with a `param` names a
-//!   documented parameter of it; the tests in `crates/mcp/src/lib.rs` pin both.
-//!
+//! # Rules
+//! - Menus, desktop filters and the browser `accept` list come from [`FORMATS`] only.
+//! - A row describes a format and names its command. Readers and writers stay where they are.
+//! - Each format has one [`Scope`]. Save as and Export as scopes never overlap.
+//! - The first [`for_path`] match wins. A [`Run`] names a real command.
+//! - Every option with a `param` names a documented parameter. Tests in `crates/mcp/src/lib.rs` check both.
+//! - Package contents name ids from [`crate::export_package::CONTENT_FORMATS`].
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`OUTPUT_KINDS`, checked by the mcp tests)
 //! - crates/engine/src/lib.rs (`bom_export`, `commands`)
-//!
 //! # Do not
-//! - Add a File menu item for one format; add a row here instead.
+//! - Add a File menu item for one format. Add a row here instead.
 //! - Put a path, host name or user name in a row.
 use serde::Deserialize;
 
@@ -746,19 +737,15 @@ fn yes() -> bool {
     true
 }
 
-/// One vendor flavour of the bill of materials. Holds columns, headers, grouping,
-/// reference joins, file types and required part fields. Adding a format is adding
-/// a record to `crates/io/data/bom_flavours.json`, not code.
-///
+/// One vendor flavour of the bill of materials.
+/// A new format is a record in `crates/io/data/bom_flavours.json`.
 /// # Rules
-/// - `requires` and `requires_any` hold keys of [`PART_FIELDS`]; a test pins that.
+/// - `requires` and `requires_any` hold keys of [`PART_FIELDS`]. A test pins that.
 /// - A flavour with `verified` false says so in its `tip`.
-///
 /// # Dependencies
-/// - crates/io/data/bom_flavours.json
-///
+/// - crates/io/data/bom_flavours.json (columns, headers, grouping, required fields)
 /// # Do not
-/// - Name a company in the data file; describe the role instead.
+/// - Name a company in the data file. Describe the role instead.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BomFlavour {

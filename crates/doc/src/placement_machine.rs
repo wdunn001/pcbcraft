@@ -1,5 +1,4 @@
-//! Pick and place planning: which nozzle, feeder, speed and heights each surface-mount
-//! part gets from rules and per-part overrides.
+//! Pick and place planning: nozzle, feeder, speed and heights from rules and overrides.
 //!
 //! # Rules
 //! - Pure planning from a Project and a PickPlaceSection; no file or UI code.
@@ -412,7 +411,7 @@ pub fn plan_placement(
         let Some(c) = components.get(&f.component) else {
             continue;
         };
-        if is_through_hole(f) {
+        if is_through_hole(f) || !c.in_placement() {
             continue;
         }
         let over = match PartPlacement::from_component(c) {
