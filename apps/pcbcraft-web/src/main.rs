@@ -1,19 +1,8 @@
-//! Browser entry point: starts the egui app on the page's canvas.
-//!
-//! Local rules: the page text that appears around the wasm lives in
-//! `index.html` and `webgpu-check.js`; its wording must equal the catalog keys
-//! `web.needs_webgpu`, `web.crashed`, `web.reload` and `web.reload.tip` (test
-//! `the_page_message_matches_the_catalog`). The page script decides before the
-//! wasm downloads whether the browser has WebGPU or WebGL 2; a failed start or
-//! a panic after load shows the crash notice with a reload button.
-//!
-//! The online part source runs through the browser's own fetch
-//! (`browser_fetch.rs`), started by `crates/library/src/web_transport.rs`.
-//! Distributor search runs the same way (`browser_http.rs`, started by
-//! `crates/library/src/web_http.rs`) with the person's own key.
-//!
-//! The assistant gets its keys and its requests from `browser_keys.rs` (Web Storage and fetch).
-//!
+//! Browser entry: starts egui on the page canvas.
+//! Page copy in `index.html` and `webgpu-check.js` must match `web.needs_webgpu`,
+//! `web.crashed`, `web.reload`, `web.reload.tip`.
+//! WebGPU or WebGL 2 is checked before wasm loads. A later crash shows reload.
+//! Parts: `browser_fetch.rs` and `web_transport.rs`. Distributors: `browser_http.rs` and `crates/library/src/web_http.rs`, user's key. Assistant: `browser_keys.rs`.
 //! # Dependencies
 //! - `apps/pcbcraft-web/src/browser_keys.rs` (assistant keys and requests, wasm only)
 //! - `apps/pcbcraft-web/src/browser_fetch.rs` (the browser transport, wasm only)
@@ -22,7 +11,6 @@
 //! - `apps/pcbcraft-web/index.html`
 //! - `apps/pcbcraft-web/webgpu-check.js`
 //! - `apps/pcbcraft-web/Trunk.toml` (the loader that waits for the check)
-//!
 //! # Do not
 //! - Add text literals here; read them from the catalog.
 

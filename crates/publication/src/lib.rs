@@ -1,12 +1,10 @@
 //! Privacy, licence and bundle checks for shared publications.
-//!
-//! One library for the app upload step, CI on a static registry, and the portal
-//! service. Hard failures block upload; review outcomes go to the human queue.
-//!
+//! Shared by app upload, static-registry CI and the portal service. Hard failures block upload.
+//! Review items go to the human queue.
 //! # Rules
-//! - A privacy hit is a hard fail with a remove-and-retry action.
-//! - Licence pairs come from `data/licence_compat.toml`; unknown pairs are review.
-//! - Datasheets are link, title and hash only; copied PDF bytes are refused.
+//! - Privacy hits hard-fail with remove-and-retry.
+//! - Licence pairs come from `data/licence_compat.toml`. Unknown pairs are review.
+//! - Datasheets store link, title and hash only. Embedded PDF bytes are refused.
 //!
 //! # Dependencies
 //! - crates/publication/data

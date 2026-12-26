@@ -1,11 +1,10 @@
-//! Types for the sharing portal service: HTTP API bodies, SQL row shapes, and
-//! trait boundaries for object storage and the database. No network server lives
-//! here yet; callers and future binaries share these definitions.
+//! Portal service types: HTTP bodies, SQL rows, and storage or database traits.
+//! No server binary here. Callers and future binaries share these definitions.
 //!
 //! # Rules
-//! - Every JSON type uses `deny_unknown_fields` unless it is an open policy map.
-//! - Content reads are keyed by lowercase sha256 hex; uploads are two-step (init, complete).
-//! - The static registry feed matches the layout in crates/library static registry work (#987).
+//! - JSON types use `deny_unknown_fields` unless the value is an open policy map.
+//! - Content reads use lowercase sha256 hex keys. Uploads are init then complete.
+//! - The static registry feed matches crates/library static registry work (#987).
 //!
 //! # Dependencies
 //! - docs/portal-api.md

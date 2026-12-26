@@ -1,18 +1,13 @@
-//! Browser transport for the open library source: queued GETs drained by
-//! [`BrowserTransport::drain_one`], with the same host rules as the desktop client.
+//! Open-library browser transport: queued GETs via [`BrowserTransport::drain_one`], desktop host rules.
 //!
 //! # Rules
-//! - Plain GET, no credentials. Answers over [`MAX_FILE_BYTES`] are refused.
-//! - `Fetcher::get` returns [`FetchError::Failed`] with [`PENDING_MESSAGE`] while
-//!   the queue has not finished; call `poll` and try again.
-//! - Cross-origin reads against the library host were checked on 2026-10-30:
-//!   anonymous GET on the GitLab project API returns `Access-Control-Allow-Origin: *`
-//!   (see `recorded-cross-origin.txt` in this folder). If a future probe fails,
-//!   [`online_disabled_message`] explains that only file-drop import remains.
+//! - Plain GET, no credentials. Over [`MAX_FILE_BYTES`] is refused.
+//! - `Fetcher::get` yields [`FetchError::Failed`] with [`PENDING_MESSAGE`] until drained. Poll and retry.
+//! - 2026-10-30 (`recorded-cross-origin.txt`): anonymous GitLab project API GET returns `Access-Control-Allow-Origin: *`.
+//!   Later probe failure leaves only file-drop import ([`online_disabled_message`]).
 //!
 //! # Dependencies
-//! - crates/library/src/open_library.rs
-//! - crates/library/src/cad.rs
+//! - crates/library/src/open_library.rs, crates/library/src/cad.rs
 //! - crates/library/tests/fixtures/open_library/ (recorded answers for tests)
 //!
 //! # Do not

@@ -1,21 +1,16 @@
-//! Pure calculator engine for the Help reference (#394) and the user
-//! calculators (#350). One function per calculator, no UI, no design
-//! state: the command layer, the MCP server and the Help panel all read
-//! formulas, ranges and labels from this crate instead of holding copies.
+//! Pure calculator engine for Help (#394) and user calculators (#350).
+//! One function per calculator, with no UI or design state.
+//! Commands, MCP and Help read formulas and labels from here.
 //!
-//! Layer 0, beside geom: depends on no other pcbcraft crate and on no
-//! external crates. The `toml` crate is a dev dependency only, used by
-//! `tests/golden.rs` to replay the vectors.
+//! Layer 0 beside geom: no pcbcraft or runtime dependencies. `toml` is dev-only for
+//! `tests/golden.rs`.
 //!
-//! Local rules:
-//! - `data/calculators.toml` is the single source of truth for inputs,
-//!   ranges, formulas, sources, accuracy labels and golden vectors.
-//!   `meta::CALCULATORS` mirrors it and the golden test checks both.
-//! - Every calculator takes one input struct and returns
-//!   `Result<Output, Error>`. Out-of-range inputs come back as
-//!   `Error::OutOfRange` naming the closed interval; nothing panics.
-//! - Result labels (exact, model or estimate) live in the metadata
-//!   `accuracy` field; callers must show them next to results.
+//! # Rules
+//! - `data/calculators.toml` owns inputs, ranges, formulas, sources, accuracy labels
+//!   and goldens. `meta::CALCULATORS` mirrors it. The golden test checks both.
+//! - Each calculator takes one input struct and returns `Result<Output, Error>`.
+//!   Out-of-range values are `Error::OutOfRange` with the closed interval.
+//! - Show each result's metadata `accuracy` label beside the value.
 pub mod basic;
 pub mod components;
 pub mod consts;

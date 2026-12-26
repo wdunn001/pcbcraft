@@ -1,16 +1,10 @@
 //! The one place the program reads the clock.
 //!
-//! The browser's standard library has no clock: `SystemTime::now` and
-//! `Instant::now` panic there ("time not implemented on this platform"). This
-//! crate wraps the `web-time` crate, which is the standard library on desktop
-//! and the page's own clock in the browser, so every other crate calls these
-//! functions and never the standard ones.
-//!
-//! Local rules: `clippy.toml` bans `std::time::SystemTime::now` and
-//! `std::time::Instant::now` for the whole workspace; the calls below are the
-//! only ones allowed, and only because on desktop `web-time` is the standard
-//! library. Use [`Instant`] and [`SystemTime`] from here for field and
-//! argument types so one value can be compared with another.
+//! WASM has no `std` clock: `SystemTime::now` and `Instant::now` panic there.
+//! This crate re-exports `web-time`, which is `std` on desktop and the page clock in the browser.
+//! Other crates call these helpers, never `std` directly.
+//! `clippy.toml` bans bare `std::time::*::now`. Only the wrappers below may call them.
+//! Use [`Instant`] and [`SystemTime`] from here for fields and arguments.
 //!
 //! # Dependencies
 //! - `clippy.toml` (the ban)

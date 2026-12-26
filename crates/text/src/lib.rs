@@ -278,16 +278,14 @@ fn primary_tag(tag: &str) -> &str {
     tag.split(['-', '_']).next().unwrap_or(tag)
 }
 
-/// The plural category of a whole-number `count` in the language `tag`.
+/// Plural category for a whole-number `count` in language `tag`.
 ///
-/// Rules are the Unicode CLDR cardinal rules (`plurals.xml`), read for whole
-/// numbers only, so `v = 0` and `i = n`. Research:
-/// `research-602-plural-forms.md`. A tag with no rule here follows the
-/// English rule.
+/// Follows Unicode CLDR cardinal rules (`plurals.xml`) for whole numbers
+/// (`v = 0`, `i = n`). See `research-602-plural-forms.md`.
+/// Tags without a rule here follow English.
 ///
 /// # Rules
-/// French and Portuguese use `many` only for exact millions and larger; this
-/// app has no such counts, so they map to `other`.
+/// French and Portuguese `many` needs million-scale counts, so this app maps them to `other`.
 ///
 /// # Dependencies
 /// None.
