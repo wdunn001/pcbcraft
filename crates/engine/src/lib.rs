@@ -69,8 +69,9 @@ mod wire_reconnect;
 pub mod wirelength;
 pub use artifacts::artifact_is_stale;
 pub use collab::{
-    CollabSnapshot, OrderedRoomApply, RoomOp, apply_room_command, command_lock_scope,
-    shareable_room_command,
+    CollabSnapshot, OrderedRoomApply, ResyncStrategy, RoomOp, apply_peer_snapshot,
+    apply_room_command, command_lock_scope, encode_peer_snapshot, replay_ops_after,
+    resync_strategy, shareable_room_command, update_collab_seq_in_room,
 };
 pub use dry_run::{ChangeSummary, DryRun};
 pub use legalize::{MAX_PASSES, Plan, plan_moves};
@@ -3129,6 +3130,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(route_auto::commands())
         .chain(pads::commands())
         .chain(calc::commands())
+        .chain(collab::join_commands())
         .chain(vendor_handoff_commands())
         .chain(firmware_plugin_commands())
         .collect()
@@ -3242,6 +3244,15 @@ impl Session {
         CollabSnapshot::from_session(self)
     }
 
+    /// Replace the design from a peer snapshot during late join without keeping stale undo.
+    pub(crate) fn apply_collab_state(&mut self, project: Project, revision: u64, next_id: Id) {
+        self.undo.clear();
+        self.redo.clear();
+        self.project = project;
+        self.revision = revision;
+        self.next_id = next_id;
+    }
+
     pub fn execute(
         &mut self,
         id: &str,
@@ -3261,6 +3272,11 @@ impl Session {
         if compliance_lists::command_is_host_only(id) {
             self.check_revision(expected)?;
             let result = compliance_lists::run_host_command(id, &params).map_err(Error::Invalid)?;
+            return Ok(json!({"revision": self.revision, "result": result}));
+        }
+        if collab::join::handles(id) {
+            self.check_revision(expected)?;
+            let result = collab::join::run(self, id, &params)?;
             return Ok(json!({"revision": self.revision, "result": result}));
         }
         if artifacts::command_is_read_only(id) {

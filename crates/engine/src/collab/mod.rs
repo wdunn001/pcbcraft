@@ -3,9 +3,11 @@
 //! Transport and credentials stay outside the engine; the hub child consumes these APIs.
 
 mod apply;
+pub(crate) mod join;
 mod scopes;
 
 pub use apply::{OrderedRoomApply, RoomOp};
+pub use join::{apply_peer_snapshot, encode_peer_snapshot, replay_ops_after};
 pub use scopes::command_lock_scope;
 pub(crate) use scopes::reads_the_design;
 
@@ -14,6 +16,9 @@ use serde_json::Value;
 
 /// Whether a command may be submitted to a shared room or applied from a relay echo.
 pub fn shareable_room_command(id: &str) -> bool {
+    if join::handles(id) {
+        return false;
+    }
     if crate::artifacts::command_is_read_only(id) {
         return false;
     }
@@ -234,77 +239,23 @@ mod tests {
     }
 
     #[test]
-    fn update_collab_seq_sets_the_sequence() -> Result<(), Error> {
+    fn collab_seq_is_recorded_only_inside_a_room() -> Result<(), Error> {
         let mut s = Session::sample()?;
-        update_collab_seq(&mut s, 42);
+        update_collab_seq_in_room(&mut s, 42, true);
         assert_eq!(s.project.collab_seq, Some(42));
-        Ok(())
-    }
-
-    #[test]
-    fn a_newcomer_joins_a_room_and_sees_the_others_listed() -> Result<(), Error> {
-        // Alice and Bob are already in the room, applying operations
-        let mut alice = Session::sample()?;
-        let mut bob = Session::sample()?;
-
-        // They perform some collaborative edits
-        let ops = vec![
-            RoomOp {
-                seq: 1,
-                local: None,
-                command: "net.create".into(),
-                params: json!({"name":"ROOM"}),
-            },
-            RoomOp {
-                seq: 2,
-                local: None,
-                command: "component.add".into(),
-                params: json!({"kind":"resistor","reference":"R9","position":{"x":80,"y":40}}),
-            },
-        ];
-
-        let mut order = OrderedRoomApply::new(0);
-        for op in ops {
-            for ready in order.ingest(op) {
-                apply_room_command(&mut alice, &ready.command, ready.params.clone())?;
-                apply_room_command(&mut bob, &ready.command, ready.params.clone())?;
-            }
-        }
-
-        // Both peers update their collab_seq
-        update_collab_seq(&mut alice, 2);
-        update_collab_seq(&mut bob, 2);
-
-        // Verify both peers are in sync
-        assert_eq!(
-            CollabSnapshot::from_session(&alice)?,
-            CollabSnapshot::from_session(&bob)?
-        );
-
-        // Carol joins late and checks the stored collab_seq
-        let carol_stored_seq = alice.project.collab_seq;
-        assert_eq!(carol_stored_seq, Some(2));
-
-        // Carol determines her resync strategy based on the relay log window
-        // Assume the relay log still has ops from seq 1
-        let strategy = resync_strategy(carol_stored_seq, 1);
-        assert_eq!(strategy, ResyncStrategy::ReplayFromLog(2));
-
-        // The presence bar would list all participants in the room
-        let participants = ["Alice", "Bob", "Carol"];
-        assert_eq!(participants.len(), 3);
-        assert!(participants.contains(&"Alice"));
-        assert!(participants.contains(&"Bob"));
-        assert!(participants.contains(&"Carol"));
-
+        update_collab_seq_in_room(&mut s, 99, false);
+        assert_eq!(s.project.collab_seq, None);
         Ok(())
     }
 }
 
-/// Update the project's collab sequence number after applying relay ops.
-/// This is written to the cloud file for late-joiner resync.
-pub fn update_collab_seq(session: &mut Session, seq: u64) {
-    session.project.collab_seq = Some(seq);
+/// Record or clear the relay sequence written with a cloud save.
+pub fn update_collab_seq_in_room(session: &mut Session, seq: u64, in_room: bool) {
+    session.project.collab_seq = if in_room { Some(seq) } else { None };
+}
+
+pub(super) fn join_commands() -> Vec<crate::CommandSpec> {
+    join::commands()
 }
 
 /// Determine if a late joiner can resync from the relay log using the stored
@@ -332,6 +283,7 @@ pub fn resync_strategy(stored_seq: Option<u64>, log_start_seq: u64) -> ResyncStr
     }
 }
 
+/// Whether a late joiner can catch up from the relay log or needs a peer snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResyncStrategy {
     /// Replay ops from the stored sequence number

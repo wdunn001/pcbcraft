@@ -1553,8 +1553,8 @@ pub struct App {
     recovery_open: bool,
     /// The folder this window autosaves into and offers snapshots from.
     recovery_dir: Option<std::path::PathBuf>,
-    /// Names of collaborators currently in the room (for the presence bar).
-    presence_participants: Vec<String>,
+    /// Roster row for everyone else in a collaborative room.
+    presence_bar: craft_ui::presence::PresenceBar,
     /// Stored position for the sheet text tool while waiting for text input.
     sheet_text_position: Option<Point>,
     /// The text the user is typing for the sheet text tool.
@@ -2426,7 +2426,7 @@ impl App {
             recovery_open: !recovery_offer.is_empty(),
             recovery_offer,
             recovery_dir: recovery,
-            presence_participants: Vec::new(),
+            presence_bar: presence_bar::new_presence_bar(),
             sheet_text_position: None,
             sheet_text_input: String::new(),
         };
@@ -2441,6 +2441,26 @@ impl App {
         }
         app
     }
+
+    /// Replace the room roster in the presence bar (everyone else in the room).
+    pub fn set_room_presence(&mut self, others: Vec<presence_bar::RoomPeer>) {
+        self.presence_bar = presence_bar::new_presence_bar();
+        self.presence_bar
+            .set(presence_bar::peers_from_roster(&others));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_room_presence_for_test(&mut self, others: &[(&str, &str)]) {
+        let peers = others
+            .iter()
+            .map(|(id, name)| presence_bar::RoomPeer {
+                id: (*id).to_string(),
+                display: (*name).to_string(),
+            })
+            .collect();
+        self.set_room_presence(peers);
+    }
+
     fn tour_modal_open(&self) -> bool {
         self.about_open
             || self.shortcuts_open
@@ -3767,17 +3787,9 @@ impl App {
                         self.help_menu(ui);
                     }
                 });
-                if !self.presence_participants.is_empty() {
+                if self.presence_bar.shared() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let infos: Vec<presence_bar::PresenceInfo> = self
-                            .presence_participants
-                            .iter()
-                            .map(|n| presence_bar::PresenceInfo {
-                                name: n.clone(),
-                                is_you: false,
-                            })
-                            .collect();
-                        presence_bar::presence_bar(ui, &infos);
+                        presence_bar::show_presence(ui, &mut self.presence_bar);
                     });
                 }
             });

@@ -22,6 +22,7 @@ mod bottom_sheet;
 mod browser_limits;
 mod builds;
 mod checks;
+mod collab;
 mod compare;
 mod connector_series;
 mod context_menus;

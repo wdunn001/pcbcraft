@@ -4,12 +4,12 @@
 pcbcraft-geom = 29
 pcbcraft-sim = 0
 pcbcraft-doc = 587
-pcbcraft-library = 883
+pcbcraft-library = 880
 pcbcraft-datasheet = 30
 pcbcraft-rules = 87
 pcbcraft-plugin = 20
-pcbcraft-io = 417
-pcbcraft-engine = 90
+pcbcraft-io = 416
+pcbcraft-engine = 83
 pcbcraft-mcp = 0
 pcbcraft-ui-egui = 4
 pcbcraft-assistant = 124

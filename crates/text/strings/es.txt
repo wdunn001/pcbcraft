@@ -4,6 +4,11 @@ language.name = Español
 
 app.name = PCBCraft
 app.brand.tip = Volver a la pantalla de inicio, donde abres o empiezas un diseño.
+shell.presence.with_one = Editando con {name}
+shell.presence.with_many = Editando con {count} más
+shell.presence.and_more = {count} más
+shell.presence.who = Quién está en la sala
+shell.presence.tip = Nombres de las personas que editan este diseño en la sala ahora mismo.
 app.home = Inicio
 app.home.tip = Abrir la pantalla de inicio.
 app.version = PCBCraft {version}

@@ -464,9 +464,28 @@ pub fn save(project: &Project, path: &Path) -> Result<(), String> {
 
 /// Serialize a validated project to JSON bytes for upload and download round-trips.
 pub fn save_bytes(project: &Project) -> Result<Vec<u8>, String> {
+    save_bytes_with_cloud(project, false)
+}
+
+/// Serialize for cloud upload, keeping `collab_seq` only while inside a collaborative room.
+pub fn save_bytes_for_cloud(
+    project: &Project,
+    in_collaborative_room: bool,
+) -> Result<Vec<u8>, String> {
+    save_bytes_with_cloud(project, in_collaborative_room)
+}
+
+fn save_bytes_with_cloud(
+    project: &Project,
+    in_collaborative_room: bool,
+) -> Result<Vec<u8>, String> {
     project.validate()?;
+    let mut export = project.clone();
+    if !in_collaborative_room {
+        export.collab_seq = None;
+    }
     // The document model writes the stackup copper names and the naming marker.
-    let root = serde_json::to_value(project).map_err(|e| e.to_string())?;
+    let root = serde_json::to_value(&export).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec_pretty(&root).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("project exceeds 8 MiB".into());
@@ -9407,6 +9426,23 @@ mod tests {
         match opened {
             OpenKind::Project(back) => assert_eq!(*back, project),
             _ => return Err("expected a project archive".into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn collab_seq_is_written_only_for_cloud_saves_inside_a_room() -> Result<(), String> {
+        let mut project = Project::default();
+        project.collab_seq = Some(99);
+        let outside = save_bytes_for_cloud(&project, false)?;
+        let outside_text = String::from_utf8(outside).map_err(|e| e.to_string())?;
+        if outside_text.contains("collab_seq") {
+            return Err("collab_seq must be omitted outside a room".into());
+        }
+        let inside = save_bytes_for_cloud(&project, true)?;
+        let inside_text = String::from_utf8(inside).map_err(|e| e.to_string())?;
+        if !inside_text.contains("\"collab_seq\": 99") {
+            return Err("collab_seq must be kept for in-room cloud saves".into());
         }
         Ok(())
     }
