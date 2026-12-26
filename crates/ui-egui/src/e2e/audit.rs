@@ -452,23 +452,34 @@ fn button_label_exemptions() -> Result<Vec<(String, String)>, String> {
     Ok(out)
 }
 
-fn button_label_exempt(exempt: &[(String, String)], id: &str) -> bool {
-    exempt.iter().any(|(pattern, _)| match pattern.strip_suffix('*') {
+fn button_label_matches_pattern(pattern: &str, id: &str) -> bool {
+    match pattern.strip_suffix('*') {
         Some(prefix) => id.starts_with(prefix),
         None => pattern == id,
-    })
+    }
+}
+
+fn button_label_exempt(exempt: &[(String, String)], id: &str) -> bool {
+    exempt
+        .iter()
+        .any(|(pattern, _)| button_label_matches_pattern(pattern, id))
 }
 
 fn button_label_words(label: &str) -> usize {
     label.split_whitespace().filter(|w| !w.is_empty()).count()
 }
 
-/// Every painted button on audit walk pages has at most three words in its label.
+/// Every button on audit walk pages has at most three words in its accessible name.
+///
+/// The walk lists controls as `button:` plus the name from `widget_info`, which can differ
+/// from the glyphs painted on screen (for example two Apply buttons named Apply thickness
+/// and Apply substrate).
 #[test]
 fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
     let exempt = button_label_exemptions()?;
     let ctx = walk_ctx();
     let mut seen = BTreeSet::new();
+    let mut button_ids = Vec::new();
     let mut problems = Vec::new();
     for (name, arg, tab) in walk_page_specs() {
         let mut app = sample_app(arg);
@@ -501,15 +512,24 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
             if !seen.insert(id.clone()) {
                 continue;
             }
+            button_ids.push(id.clone());
             if button_label_exempt(&exempt, id) {
                 continue;
             }
             let words = button_label_words(label);
             if words > 3 {
-                problems.push(format!(
-                    "button:{label} on {name} has {words} words"
-                ));
+                problems.push(format!("button:{label} on {name} has {words} words"));
             }
+        }
+    }
+    for (pattern, _) in &exempt {
+        if !button_ids
+            .iter()
+            .any(|id| button_label_matches_pattern(pattern, id))
+        {
+            problems.push(format!(
+                "stale exemption in button-label-exemptions.txt: {pattern}"
+            ));
         }
     }
     if problems.is_empty() {

@@ -1,6 +1,7 @@
 # Reviewed button labels longer than three words on audit walk pages.
 # Format: control id | reason
 # Lines may only shrink: fix the label, then delete the line.
+# `no_button_label_is_longer_than_three_words` fails stale lines.
 button:# electrical · # board > | spoken status line; shorten in a later wording pass
 button:# unrouted, #.# mm | footer routing summary; shorten in a later wording pass
 button:#-pin connector, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass

@@ -925,10 +925,7 @@ fn a_newcomer_reads_short_labels_in_the_symbol_editor() -> Result<(), String> {
             "the symbol editor shows the short label {label}"
         );
     }
-    for old in [
-        "Save symbol to project library",
-        "Duplicate preview unit",
-    ] {
+    for old in ["Save symbol to project library", "Duplicate preview unit"] {
         assert!(
             !paints_text(&ctx, &mut app, old)?,
             "the old long label {old:?} should not appear"
@@ -1100,7 +1097,7 @@ fn a_newcomer_marks_a_pin_as_a_clock() -> Result<(), String> {
     authoring::tests::tap(&ctx, &mut app, "Pin 3 · unit 1")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     pick_pin_style(&ctx, &mut app, "clock")?;
-    authoring::tests::tap(&ctx, &mut app, "Save symbol to project library")?;
+    authoring::tests::tap(&ctx, &mut app, "Save")?;
     let pin = {
         let session = shared.lock().map_err(|_| "session unavailable")?;
         let saved = session
