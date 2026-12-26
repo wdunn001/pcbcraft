@@ -406,7 +406,49 @@ pub fn plural_problems(tag: &str, entries: &[(String, String)]) -> Vec<String> {
     out
 }
 
-/// Map a system locale such as `de_DE.UTF-8` to a shipped tag, or `en`.
+thread_local! {
+    static SYSTEM_LANGUAGE_HINT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Remember the locale the `system` tag should follow. The browser entry point
+/// sets this from the navigator; stories may set it instead of environment
+/// variables. Stored per thread so parallel stories do not share a hint.
+///
+/// # Do not
+/// Call from production code except the browser entry point and tests.
+pub fn set_system_language_hint(locale: impl Into<String>) {
+    SYSTEM_LANGUAGE_HINT.with(|slot| {
+        *slot.borrow_mut() = Some(locale.into());
+    });
+}
+
+/// Drop a hint from [`set_system_language_hint`] on this thread.
+pub fn clear_system_language_hint() {
+    SYSTEM_LANGUAGE_HINT.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
+/// Restores the previous hint when dropped.
+pub struct SystemLanguageHintGuard {
+    previous: Option<String>,
+}
+
+/// Set the hint for this scope and restore the prior hint when the guard drops.
+pub fn system_language_hint_scope(locale: impl Into<String>) -> SystemLanguageHintGuard {
+    let previous = SYSTEM_LANGUAGE_HINT.with(|slot| slot.borrow_mut().replace(locale.into()));
+    SystemLanguageHintGuard { previous }
+}
+
+impl Drop for SystemLanguageHintGuard {
+    fn drop(&mut self) {
+        SYSTEM_LANGUAGE_HINT.with(|slot| {
+            *slot.borrow_mut() = self.previous.take();
+        });
+    }
+}
+
+/// Map a system locale such as `de_DE.UTF-8` or `de-DE` to a shipped tag, or `en`.
 pub fn match_locale(locale: &str) -> String {
     let primary: String = locale
         .chars()
@@ -420,9 +462,12 @@ pub fn match_locale(locale: &str) -> String {
     }
 }
 
-/// The language of this computer, from the usual environment variables.
-/// The browser build and unknown values give `en`.
+/// The language the `system` preference follows: a stored hint, then the
+/// usual desktop environment variables, then English.
 pub fn resolve_system_language() -> String {
+    if let Some(locale) = SYSTEM_LANGUAGE_HINT.with(|slot| slot.borrow().clone()) {
+        return match_locale(&locale);
+    }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(value) = std::env::var(name)
             && !value.is_empty()
@@ -1065,6 +1110,14 @@ mod tests {
         assert_eq!(Catalog::for_language("zz").tag(), "en");
         assert_eq!(match_locale("xx_XX.UTF-8"), "en");
         assert_eq!(Catalog::for_language("").get("menu.file"), "File");
+    }
+
+    #[test]
+    fn the_system_language_hint_overrides_the_environment() {
+        clear_system_language_hint();
+        let _hint = system_language_hint_scope("fr-FR");
+        assert_eq!(resolve_system_language(), "fr");
+        assert_eq!(Catalog::for_language(SYSTEM).get("menu.file"), "Fichier");
     }
 
     #[test]

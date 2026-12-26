@@ -218,6 +218,77 @@ fn a_newcomer_pins_the_minimap_and_sets_its_size_and_opacity() -> Result<(), Str
 }
 
 #[test]
+fn a_newcomer_sees_the_language_follow_the_system_and_can_change_it() -> Result<(), String> {
+    let _hint = pcbcraft_text::system_language_hint_scope("de-DE");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.preferences.language, "system",
+        "Language starts on system"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Datei")?,
+        "system German shows in the shell before Preferences"
+    );
+    app.open_preferences(crate::preferences::TAB_LANGUAGE);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        controls_tall(&ctx, &mut app)
+            .iter()
+            .any(|id| id == "combobox:Language"),
+        "Language has a named combobox for keyboard access"
+    );
+    pick(&ctx, &mut app, "Language", "English")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(app.preferences.language, "en", "English is stored");
+    assert!(
+        paints_text_tall(&ctx, &mut app, "File")?,
+        "the shell switches to English at once"
+    );
+    let saved = prefs_round_trip(&app)?;
+    let mut again = App::create(shared, saved, None, None);
+    again.refresh();
+    for _ in 0..2 {
+        frame(&ctx, &mut again, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text_tall(&ctx, &mut again, "File")?,
+        "English survives a preferences save and reload"
+    );
+    again.open_preferences(crate::preferences::TAB_LANGUAGE);
+    for _ in 0..3 {
+        frame(&ctx, &mut again, vec![], egui::Modifiers::NONE);
+    }
+    pick(&ctx, &mut again, "Language", "System default")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut again, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        again.preferences.language, "system",
+        "System default is stored"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut again, "Datei")?,
+        "system German returns when the person picks System default"
+    );
+    Ok(())
+}
+
+fn prefs_round_trip(app: &App) -> Result<Preferences, String> {
+    let text = serde_json::to_string(&app.preferences).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+#[test]
 fn a_newcomer_changes_the_language_and_the_units() -> Result<(), String> {
     let (ctx, mut app) = board();
     open_tab(&ctx, &mut app, "Language and units")?;
