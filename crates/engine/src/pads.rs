@@ -1,37 +1,18 @@
-//! Pad commands: `pad.add`, `pad.edit` and `pad.remove`.
-//!
-//! Context: a pad on the board belongs to a placed footprint, and a footprint
-//! belongs to a part with one schematic pin per pad. These commands add, change
-//! and remove single pads from the canvases without opening a library, so a
-//! free pad (a test point, a mounting pad, a connector pad) is an ordinary
-//! one-pad part that every check and every output already understands.
-//!
+//! Pad commands: `pad.add`, `pad.edit`, `pad.remove`.
 //! # Rules
-//! - A free pad is a part of kind `test_point` with one pin and an embedded
-//!   one-pad footprint; the same pin number is the pad number.
-//! - A pad added to a placed part is appended to that part's embedded
-//!   footprint copy in the project and gains a pin with the same number, so
-//!   the net, the checks and a later board sync keep it.
-//! - A part that has no embedded footprint yet (a starter part) gets one made
-//!   from its current pads before the edit, so nothing else about it changes.
-//! - Side `top` or `bottom` is a surface pad on that side of the part; `through`
-//!   is a plated hole across all copper and needs a drill. A surface side other
-//!   than the part's own is refused unless the pad is the part's only pad.
-//! - Every call is checked first and changes nothing when it fails.
-//! - `kind` is plain, exposed (open mask, no paste, surface only) or notched (a
-//!   rectangle with one corner or edge notch, stored as a custom polygon). The
-//!   kind is read back from the stored layers and polygon, never kept apart.
-//! - `paste` (full or none) belongs to a notched pad; a plain pad takes paste
-//!   and an exposed pad never does.
-//!
+//! - A free pad is a `test_point` part with one pin and a one-pad footprint.
+//! - An added pad joins the embedded footprint and the part gains a pin of the same number.
+//!   A starter part first gets that footprint from its current pads.
+//! - `top` and `bottom` are surface pads and `through` needs a drill. A surface pad on the
+//!   other side is refused unless it is the only pad.
+//! - An exposed pad is surface only, with open mask and no paste. A plain pad takes paste.
+//! - A notched pad is a rectangle with one notch, stored as a custom polygon, with `paste`.
+//! - `kind` is read back from the stored layers and polygon. A failed call changes nothing.
 //! # Dependencies
-//! - `crates/engine/src/lib.rs` for `CommandSpec`, `schema`, `parse`, `assign`,
-//!   `component_pads` and `allocate`.
-//! - `crates/doc/src/lib.rs` for `Component`, `Footprint`, `Pad` and `Pin`.
-//!
+//! - crates/engine/src/lib.rs (`CommandSpec`, `schema`, `parse`, `assign`, `component_pads`, `allocate`)
+//! - crates/doc/src/lib.rs (`Component`, `Footprint`, `Pad`, `Pin`)
 //! # Do not
-//! - Write a pad into `Footprint::pads` alone; the embedded definition and the
-//!   pin are the source a board sync rebuilds the pads from.
+//! - Write a pad into `Footprint::pads` alone. The embedded definition and the pin are the source a board sync rebuilds from.
 use super::*;
 use pcbcraft_doc::{Component, Footprint, LibraryFootprint, Pin, PinRef};
 use pcbcraft_library::{

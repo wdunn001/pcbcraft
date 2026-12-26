@@ -7,7 +7,7 @@ clipped | Pcb | 1280 | 1
 clipped | Pcb | 320 | 3
 escaped | Pcb | 320 | 4
 clipped | Rules | 1280 | 3
-clipped | Rules | 320 | 3
+clipped | Rules | 320 | 2
 escaped | Rules | 320 | 35
 clipped | Settings | 320 | 1
 escaped | Settings | 320 | 2

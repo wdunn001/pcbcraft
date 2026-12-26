@@ -72,7 +72,7 @@ fn a_newcomer_makes_a_4k7_resistor_from_its_card_and_places_it_on_the_schematic(
     let made = generate_passive(PassiveKind::Resistor, 4700.0, "0805", 5)?;
     assert!((app.dock.passive.value_for_test() - 4700.0).abs() < 1e-6);
     assert!(
-        paints_text(&ctx, &mut app, &format!("Makes {}, 4.7 kohm", made.mpn))?,
+        paints_text_tall(&ctx, &mut app, &format!("Makes {}, 4.7 kohm", made.mpn))?,
         "the form shows the part number and the value it makes"
     );
     let before = app.project.components.len();

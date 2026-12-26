@@ -24,7 +24,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Hosts distributor sources may call.
-const ALLOWED_HOSTS: &[&str] = &["api.digikey.com"];
+const ALLOWED_HOSTS: &[&str] = &[
+    "api.digikey.com",
+    "api.mouser.com",
+    "api.element14.com",
+    "www.lcsc.com",
+    "open.jlcpcb.com",
+];
 /// Most bytes of a reply read.
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
 /// Time for one call.

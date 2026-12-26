@@ -17,6 +17,7 @@
 | [design-system.md](design-system.md) | UI design system: frame, tokens, components, menus, Layers tree, mockup issue table |
 | [page-layouts.md](page-layouts.md) | What each tab holds, region by region |
 | [accessibility.md](accessibility.md) | What the Accessibility check enforces and how to fix a failure |
+| [accessibility-wcag.md](accessibility-wcag.md) | WCAG 2.2 Level A and AA map for the app, browser build and desktop |
 | [localization.md](localization.md) | What the Localization check enforces and how to fix a failure |
 | [tooltips.md](tooltips.md) | What every control tooltip must say |
 | [tool-modifiers.md](tool-modifiers.md) | Shift, Ctrl and Alt per tool, tool hotkeys, what a press on a pin or pad does |

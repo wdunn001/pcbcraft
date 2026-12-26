@@ -1121,18 +1121,12 @@ mod tests {
             ..PlacementSettings::default()
         };
         let before = model.clone();
-        match anneal(&mut model, &s) {
-            Ok(_) => Err("four parts passed a cap of three".into()),
-            Err(text) => {
-                if text != "too many movable parts: 4 exceeds 3" {
-                    return Err(format!("unexpected error text: {text}"));
-                }
-                if model != before {
-                    return Err("a refused run changed the model".into());
-                }
-                Ok(())
-            }
-        }
+        assert_eq!(
+            anneal(&mut model, &s).err().as_deref(),
+            Some("too many movable parts: 4 exceeds 3")
+        );
+        assert!(model == before, "a refused run changed the model");
+        Ok(())
     }
 
     #[test]

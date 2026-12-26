@@ -1,0 +1,425 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-10-29T23:00:00Z",
+  "stale": false,
+  "source": {
+    "api_requests": 9,
+    "last_green_ci": {
+      "created_at": "2026-10-29T19:47:50Z",
+      "head_sha": "ce172b5208b3a4d207a4d2f550a76389bfbb8403",
+      "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40943287741"
+    },
+    "latest_release": null,
+    "main_sha": "ce172b5208b3a4d207a4d2f550a76389bfbb8403",
+    "repo": "wdunn001/pcbcraft"
+  },
+  "counts": {
+    "features_by_proof": {
+      "no-test": 46,
+      "tested": 20
+    },
+    "issues_by_state": {
+      "awaiting-test": 2,
+      "built": 9,
+      "in-progress": 5,
+      "planned": 2,
+      "ready": 4,
+      "released": 0
+    }
+  },
+  "features": [
+    {
+      "area": "access",
+      "ci": null,
+      "commands": [],
+      "id": "access-contrast-and-target-size",
+      "issues": [],
+      "listed_status": "browser",
+      "mcp_tools": [],
+      "merges": [],
+      "missing_tests": [],
+      "proof": "tested",
+      "state": "unlinked",
+      "tests": [
+        {
+          "file": "crates/ui-egui/src/e2e/shell.rs",
+          "name": "a_newcomer_never_meets_a_control_too_small_to_hit"
+        },
+        {
+          "file": "crates/ui-egui/src/contrast.rs",
+          "name": "every_theme_meets_contrast_minimums"
+        }
+      ],
+      "title": "Contrast and target size"
+    },
+    {
+      "area": "access",
+      "ci": null,
+      "commands": [],
+      "id": "access-keyboard-use",
+      "issues": [],
+      "listed_status": "browser",
+      "mcp_tools": [],
+      "merges": [],
+      "missing_tests": [],
+      "proof": "tested",
+      "state": "unlinked",
+      "tests": [
+        {
+          "file": "crates/ui-egui/src/e2e/shell.rs",
+          "name": "a_newcomer_opens_settings_from_the_app_bar_with_the_keyboard_only"
+        },
+        {
+          "file": "crates/ui-egui/src/e2e/shell.rs",
+          "name": "a_newcomer_switches_view_with_the_keyboard_only"
+        }
+      ],
+      "title": "Keyboard use"
+    },
+    {
+      "area": "access",
+      "ci": null,
+      "commands": [],
+      "id": "access-names-for-every-control",
+      "issues": [],
+      "listed_status": "browser",
+      "mcp_tools": [],
+      "merges": [],
+      "missing_tests": [],
+      "proof": "tested",
+      "state": "unlinked",
+      "tests": [
+        {
+          "file": "crates/ui-egui/src/e2e/shell.rs",
+          "name": "every_interactive_control_has_an_accessible_name"
+        }
+      ],
+      "title": "Names for every control"
+    }
+  ],
+  "roadmap": [
+    {
+      "checked": false,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "full",
+      "state": "unlinked",
+      "text": "Simulation strategy compatible with the Rust-only constraint (#292)"
+    },
+    {
+      "checked": false,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "full",
+      "state": "unlinked",
+      "text": "Full schematic/PCB/library editor workflows"
+    },
+    {
+      "checked": true,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "full",
+      "state": "unlinked",
+      "text": "Reference-project parity suite with golden outputs (#293)"
+    },
+    {
+      "checked": false,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "full",
+      "state": "unlinked",
+      "text": "Autosave/recovery, project migration, large-board responsiveness (#294)"
+    },
+    {
+      "checked": false,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "subset",
+      "state": "unlinked",
+      "text": "Native Windows/Linux/macOS packaging and browser distribution (#295), built by the CI/CD pipeline (#340) (#295 subset on fork main; #468, #469, #470, #477, #480, #482 remain open)"
+    },
+    {
+      "checked": false,
+      "issues": [],
+      "milestone": "M4",
+      "scope": "full",
+      "state": "unlinked",
+      "text": "Craft Launcher integration where authorized by its maintainers (#296)"
+    }
+  ],
+  "issues": [
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": "m4",
+      "number": 596,
+      "owner_tested": false,
+      "state": "awaiting-test",
+      "tags": [
+        "track:ai-handoff",
+        "kind:feature",
+        "area:sim",
+        "milestone:m4",
+        "crate:sim",
+        "crate:xtask",
+        "conflict:parallel-safe",
+        "size:m",
+        "status:needs-owner-test",
+        "ready",
+        "research:done",
+        "enrich:done"
+      ],
+      "title": "Native DC solver crate with value parser (child of {{PCBREF:292}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/596"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [
+        {
+          "ci": {
+            "created_at": "2026-10-29T16:14:58Z",
+            "head_sha": "acafc779babb6a2fc6dee9695380db74834661c7",
+            "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40909679694"
+          },
+          "merge_sha": "189779d7fdc173d3f1a089b67af5537408f11fe8",
+          "merged_at": "2026-10-29T16:14:55Z",
+          "pr": 57,
+          "title": "Online CAD sources: CadSource trait, references and provenance (#781)",
+          "url": "https://github.com/wdunn001/pcbcraft/pull/57"
+        }
+      ],
+      "milestone": null,
+      "number": 624,
+      "owner_tested": true,
+      "state": "built",
+      "tags": [
+        "track:ai-handoff",
+        "kind:feature",
+        "area:library",
+        "crate:library",
+        "conflict:parallel-safe",
+        "size:s",
+        "status:pr-open",
+        "ready",
+        "research:done",
+        "enrich:done"
+      ],
+      "title": "Online CAD sources: CadSource trait, part references and provenance notice (child of {{PCBREF:757}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/624"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [
+        {
+          "ci": {
+            "created_at": "2026-10-29T15:35:47Z",
+            "head_sha": "1a867537766ad8f92b5cd8c3ccc37c2e3446d0bb",
+            "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40903167215"
+          },
+          "merge_sha": "3d08d9a6ccb74266bb1db5904231c4bc669a0649",
+          "merged_at": "2026-10-29T15:13:17Z",
+          "pr": 70,
+          "title": "Layer record, span-aware pours and net members (#798, #800, #803)",
+          "url": "https://github.com/wdunn001/pcbcraft/pull/70"
+        },
+        {
+          "ci": {
+            "created_at": "2026-10-29T15:35:47Z",
+            "head_sha": "1a867537766ad8f92b5cd8c3ccc37c2e3446d0bb",
+            "url": "https://github.com/wdunn001/pcbcraft/actions/runs/40903167215"
+          },
+          "merge_sha": "5e87c0a3a6e17dcbd14a3db8ee4f700295a30c2d",
+          "merged_at": "2026-10-29T15:13:19Z",
+          "pr": 66,
+          "title": "Physical layer record (#798)",
+          "url": "https://github.com/wdunn001/pcbcraft/pull/66"
+        }
+      ],
+      "milestone": "m5",
+      "number": 642,
+      "owner_tested": false,
+      "state": "built",
+      "tags": [
+        "track:ai-handoff",
+        "kind:feature",
+        "area:layout",
+        "milestone:m5",
+        "crate:doc",
+        "crate:engine",
+        "conflict:parallel-safe",
+        "size:m",
+        "priority:owner-top",
+        "status:needs-owner-test",
+        "ready",
+        "research:done",
+        "enrich:done",
+        "owner-decision"
+      ],
+      "title": "Physical layer record: side, material, Dk, Df, thickness tolerance, copper weight; per-layer Dk replaces the single board value (child of {{PCBREF:794}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/642"
+    },
+    {
+      "blocked": true,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": null,
+      "number": 663,
+      "owner_tested": true,
+      "state": "ready",
+      "tags": [
+        "track:ai-handoff",
+        "track:ui-design",
+        "kind:feature",
+        "area:ui-shell",
+        "crate:ui-egui",
+        "conflict:ui-egui-lib",
+        "size:s",
+        "status:blocked",
+        "ready",
+        "research:done",
+        "enrich:done"
+      ],
+      "title": "Layers tree keyboard and accessibility pass following the tree view pattern (child of {{PCBREF:794}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/663"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": null,
+      "number": 607,
+      "owner_tested": true,
+      "state": "in-progress",
+      "tags": [
+        "track:ai-handoff",
+        "track:ui-design",
+        "kind:enhancement",
+        "area:ui-shell",
+        "crate:ui-egui",
+        "conflict:ui-egui-lib",
+        "size:m",
+        "status:in-progress",
+        "research:n/a"
+      ],
+      "title": "Shell frame: slim menu bar, tab nav, status bar (no left rail)",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/607"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [
+        607
+      ],
+      "merges": [],
+      "milestone": null,
+      "number": 608,
+      "owner_tested": true,
+      "state": "in-progress",
+      "tags": [
+        "track:ai-handoff",
+        "track:ui-design",
+        "kind:enhancement",
+        "area:ui-shell",
+        "crate:ui-egui",
+        "conflict:ui-egui-lib",
+        "size:m",
+        "status:in-progress",
+        "research:n/a"
+      ],
+      "title": "Secondary tool bar under the tab nav, one row, per tab (with icons)",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/608"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": null,
+      "number": 628,
+      "owner_tested": true,
+      "state": "in-progress",
+      "tags": [
+        "track:ai-handoff",
+        "kind:feature",
+        "area:library",
+        "crate:library",
+        "crate:engine",
+        "conflict:parallel-safe",
+        "size:m",
+        "status:pr-open",
+        "ready",
+        "research:done",
+        "enrich:done"
+      ],
+      "title": "Import an online part into the project library with attribution (command library.import_online) (child of {{PCBREF:757}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/628"
+    },
+    {
+      "blocked": false,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": "m5",
+      "number": 645,
+      "owner_tested": true,
+      "state": "in-progress",
+      "tags": [
+        "track:ai-handoff",
+        "kind:feature",
+        "area:layout",
+        "area:artifacts",
+        "milestone:m5",
+        "crate:doc",
+        "crate:io",
+        "crate:rules",
+        "conflict:parallel-safe",
+        "size:m",
+        "status:claimed",
+        "ready",
+        "research:done",
+        "enrich:done"
+      ],
+      "title": "Back-drill: start layer, must-not-cut layer, maximum stub length, own drill pass and file (child of {{PCBREF:794}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/645"
+    },
+    {
+      "blocked": true,
+      "blocked_by": [],
+      "merges": [],
+      "milestone": null,
+      "number": 665,
+      "owner_tested": true,
+      "state": "planned",
+      "tags": [
+        "track:ai-handoff",
+        "kind:research",
+        "area:io",
+        "area:artifacts",
+        "conflict:parallel-safe",
+        "size:s",
+        "status:blocked",
+        "stage:research",
+        "research:needed",
+        "enrich:done",
+        "owner-decision"
+      ],
+      "title": "PARKED research: ODB++ export of the matrix and drill layers (child of {{PCBREF:794}})",
+      "url": "https://github.com/wdunn001/pcbcraft/issues/665"
+    }
+  ],
+  "warnings": [
+    "1 issue references in merged pull requests match no issue"
+  ],
+  "timeline": [
+    {
+      "date": "2026-10-11",
+      "lines_in_scope": 40,
+      "lines_built": 17
+    },
+    {
+      "date": "2026-10-12",
+      "lines_in_scope": 41,
+      "lines_built": 18
+    }
+  ]
+}

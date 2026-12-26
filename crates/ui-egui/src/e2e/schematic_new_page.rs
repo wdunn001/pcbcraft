@@ -118,7 +118,6 @@ fn a_newcomer_places_a_library_part_on_the_new_page_and_not_on_main() -> Result<
             let start = pcbcraft_clock::instant_now();
             frame(&ctx, &mut app, vec![], none);
             slowest = slowest.max(ms(&start));
-            std::thread::sleep(std::time::Duration::from_millis(25));
         }
         if app.project.components.len() > known {
             break;

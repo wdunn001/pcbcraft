@@ -1,38 +1,11 @@
-//! The component kit of the approved app design: small widget helpers that every
-//! page adopts instead of drawing its own buttons, tabs, rows and fields.
-//!
-//! Context: tokens come from `crates/ui-egui/src/theme.rs`; the gallery in
-//! `./gallery.rs` draws every component in both themes and is the visual proof.
-//! Local rules: each helper takes a label and a tooltip, returns a `Response`
-//! and sets `widget_info`; colour, size and radius come from `theme`, never literals.
-//!
+//! The component kit of the approved app design. Pages use these helpers for buttons, tabs, rows and fields.
+//! # Rules
+//! - Each helper takes a label and a tooltip, returns a `Response` and sets `widget_info`.
+//! - Colour, size and radius come from `theme`.
 //! # Dependencies
-//! - crates/ui-egui/src/theme.rs
-//! - crates/ui-egui/src/ui_kit/gallery.rs
-//! - crates/ui-egui/src/ui_kit/button.rs
-//! - crates/ui-egui/src/ui_kit/chip.rs
-//! - crates/ui-egui/src/ui_kit/focus.rs
-//! - crates/ui-egui/src/ui_kit/gates.rs
-//! - crates/ui-egui/src/ui_kit/icons.rs
-//! - crates/ui-egui/src/ui_kit/menu.rs
-//! - crates/ui-egui/src/ui_kit/menu_icons.rs
-//! - crates/ui-egui/src/ui_kit/card.rs
-//! - crates/ui-egui/src/ui_kit/checkbox.rs
-//! - crates/ui-egui/src/ui_kit/dialog.rs
-//! - crates/ui-egui/src/ui_kit/form_row.rs
-//! - crates/ui-egui/src/ui_kit/number_field.rs
-//! - crates/ui-egui/src/ui_kit/rows.rs
-//! - crates/ui-egui/src/ui_kit/section.rs
-//! - crates/ui-egui/src/ui_kit/select.rs
-//! - crates/ui-egui/src/ui_kit/empty_state.rs
-//! - crates/ui-egui/src/ui_kit/panel_header.rs
-//! - crates/ui-egui/src/ui_kit/segmented.rs
-//! - crates/ui-egui/src/ui_kit/stat_card.rs
-//! - crates/ui-egui/src/ui_kit/status_item.rs
-//! - crates/ui-egui/src/ui_kit/swatch.rs
-//! - crates/ui-egui/src/ui_kit/table.rs
-//! - crates/ui-egui/src/ui_kit/tab_bar.rs
-//!
+//! - crates/ui-egui/src/theme.rs (tokens)
+//! - crates/ui-egui/src/ui_kit/gallery.rs (visual proof in both themes)
+//! - crates/ui-egui/src/ui_kit (kit modules)
 //! # Do not
 //! - Touch `crates/ui-egui/src/lib.rs` from here; pages call into the kit, not the reverse.
 

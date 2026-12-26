@@ -161,7 +161,7 @@ fn pour_with_island_and_thermal_matches_golden() -> Result<(), String> {
     assert!(fill.spokes >= 2, "the same-net via keeps its spokes");
     assert!(fill.pieces.len() >= 2, "the track cuts off an island");
     let front = files.get("pcb-F.Cu.gbr").ok_or("front copper")?;
-    if std::env::var_os("BLESS_GOLDEN").is_some() {
+    if pcbcraft_testkit::blessing() {
         std::fs::write(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),

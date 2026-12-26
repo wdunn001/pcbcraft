@@ -9,7 +9,7 @@ use pcbcraft_assistant::{
 use serde_json::json;
 use std::sync::mpsc::channel;
 use std::time::Duration;
-use support::{FakeServer, Reply, assert_request_shape, first_tool_name};
+use support::{FakeServer, Reply, assert_request_shape, first_tool_name, wait_until};
 
 fn cfg(url: &str, key: Option<&str>) -> ApiConfig {
     ApiConfig {
@@ -38,19 +38,21 @@ fn host() -> StartContext {
 }
 
 fn run_until(b: &mut ApiBackend, done: impl Fn(&Event) -> bool) -> Result<Vec<Event>, String> {
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(15);
     let mut all = Vec::new();
-    while pcbcraft_clock::instant_now() < end {
+    let found = wait_until("the end of the turn", || {
         for e in b.poll() {
             let stop = done(&e);
             all.push(e);
             if stop {
-                return Ok(all);
+                return true;
             }
         }
-        std::thread::sleep(Duration::from_millis(5));
+        false
+    });
+    match found {
+        Ok(()) => Ok(all),
+        Err(why) => Err(format!("{why}; saw {all:?}")),
     }
-    Err(format!("no end of turn; saw {all:?}"))
 }
 
 fn ended(e: &Event) -> bool {
@@ -123,10 +125,7 @@ fn the_turn_stops_at_twenty_four_requests_over_a_socket() -> Result<(), String> 
 fn cancel_while_the_server_is_slow_ends_the_turn_as_cancelled() -> Result<(), String> {
     let srv = FakeServer::start(vec![Reply::anthropic_text("late").after(3000)])?;
     let mut b = start(&srv, None, host())?;
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(10);
-    while srv.posts().is_empty() && pcbcraft_clock::instant_now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("the request to arrive", || !srv.posts().is_empty())?;
     let t = pcbcraft_clock::instant_now();
     b.cancel();
     let events = run_until(&mut b, ended)?;

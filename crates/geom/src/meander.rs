@@ -7,6 +7,12 @@
 //! are either mitred at 45 degrees or rounded. Every shape is built
 //! centred in the run and measured exactly, so a caller solves amplitude
 //! against real length rather than a formula.
+//!
+//! # Rules
+//! - Geometry is built in millimetres from a bounded [`Run`].
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs
 use crate::Point;
 
 /// How corners are cut.
@@ -21,17 +27,20 @@ pub enum Corner {
 /// One piece of a meander path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
+    /// Straight segment between two endpoints.
     Line(Point, Point),
     /// Start, a point on the arc between the ends, and the end.
     Arc(Point, Point, Point),
 }
 
 impl Seg {
+    /// First endpoint of the segment.
     pub fn start(&self) -> Point {
         match *self {
             Seg::Line(a, _) | Seg::Arc(a, _, _) => a,
         }
     }
+    /// Last endpoint of the segment.
     pub fn end(&self) -> Point {
         match *self {
             Seg::Line(_, b) | Seg::Arc(_, _, b) => b,
@@ -54,12 +63,15 @@ pub fn path_length(path: &[Seg]) -> f64 {
 /// The run being tuned and the shape wanted.
 #[derive(Clone, Copy, Debug)]
 pub struct Run {
+    /// Centreline start of the straight run being tuned.
     pub start: Point,
+    /// Centreline end of the straight run being tuned.
     pub end: Point,
     /// Copper width of the tuned track.
     pub width: f64,
     /// Edge to edge gap between neighbouring legs.
     pub spacing: f64,
+    /// How bump corners are cut along the meander.
     pub corner: Corner,
     /// Which side of the run the bumps rise on: 1 is to the left of the
     /// direction start to end, -1 to the right.

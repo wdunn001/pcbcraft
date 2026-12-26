@@ -9,12 +9,15 @@
 //!
 //! The online part source runs through the browser's own fetch
 //! (`browser_fetch.rs`), started by `crates/library/src/web_transport.rs`.
+//! Distributor search runs the same way (`browser_http.rs`, started by
+//! `crates/library/src/web_http.rs`) with the person's own key.
 //!
 //! The assistant gets its keys and its requests from `browser_keys.rs` (Web Storage and fetch).
 //!
 //! # Dependencies
 //! - `apps/pcbcraft-web/src/browser_keys.rs` (assistant keys and requests, wasm only)
 //! - `apps/pcbcraft-web/src/browser_fetch.rs` (the browser transport, wasm only)
+//! - `apps/pcbcraft-web/src/browser_http.rs` (distributor requests, wasm only)
 //! - `crates/text/strings/en.txt` (message text)
 //! - `apps/pcbcraft-web/index.html`
 //! - `apps/pcbcraft-web/webgpu-check.js`
@@ -25,6 +28,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod browser_fetch;
+#[cfg(target_arch = "wasm32")]
+mod browser_http;
 #[cfg(target_arch = "wasm32")]
 mod browser_keys;
 
@@ -66,6 +71,7 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
         .dyn_into::<web_sys::HtmlCanvasElement>()?;
     let offline = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let transport = browser_fetch::transport(offline.clone());
+    let distributors = browser_http::route(offline.clone());
     let runner = eframe::WebRunner::new();
     // eframe installs its own panic hook when the runner is made; chain after
     // it so a panic in any frame also puts the notice on the page.
@@ -83,6 +89,10 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
                 Ok(Box::new(WithFonts::new(
                     pcbcraft_ui_egui::App::new(cc, session, None, None, false)
                         .with_web_transport(transport, offline)
+                        .with_distributors(
+                            distributors,
+                            std::sync::Arc::new(browser_keys::BrowserSourceKeys),
+                        )
                         .with_host(pcbcraft_ui_egui::Host {
                             http: None,
                             transport: Some(std::sync::Arc::new(browser_keys::BrowserTransport)),

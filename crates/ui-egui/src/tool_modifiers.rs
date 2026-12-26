@@ -1,33 +1,16 @@
-//! Tool modifiers: the one place that turns raw Shift, Ctrl and Alt state, the
-//! thing under the pointer and the active tool into an action.
-//!
-//! Three layers share one table. (1) Click-target actions: with the Select tool
-//! the object you press decides the action (drag from a pin starts a wire, drag
-//! empty canvas box-selects). (2) Hotkeys pick tools (W wire, X route, V via,
-//! T text, Esc select) and are remappable. (3) Per-tool modifier semantics
-//! (Shift constrains angle, Ctrl or Cmd suspends snap, Alt toggles a second
-//! option, Ctrl+click deletes in the Wire and Route tools).
-//!
-//! The design follows the owner's sibling app SolidCraft (its `tool_modifiers`
-//! module: one resolver, classic defaults, Ctrl as primary off macOS and Cmd on
-//! macOS). The action table is PCB and schematic specific and coded fresh here.
+//! Turns Shift, Ctrl and Alt, the pointer target and the active tool into an action.
 //!
 //! # Rules
-//! - Canvas and tool code never read `modifiers.shift`, `.ctrl` or `.alt`; they
-//!   build a [`Held`] with [`Held::new`] or [`held_now`] and ask this module.
-//!   A scan test (`no_raw_modifier_reads_outside_resolver`) enforces it.
-//! - Action ids are persisted in the preferences: never rename one, only add.
-//! - Pure logic: no `App`, no painting. egui is used only for `Modifiers`,
-//!   `Key` and `Context::os`.
-//!
+//! - Canvas and tool code never read `modifiers.shift`, `.ctrl` or `.alt`. They ask this module through [`Held`].
+//! - `no_raw_modifier_reads_outside_resolver` enforces that rule.
+//! - Action ids persist in preferences. Add ids. Keep existing names.
+//! - Pure logic. This module uses no `App` and paints nothing.
 //! # Dependencies
-//! - `crates/ui-egui/src/modifier_ui.rs` words, tooltips, preferences page.
-//! - `crates/ui-egui/src/canvas/gestures.rs` applies the resolved actions.
-//! - `crates/ui-egui/src/lib.rs` `Preferences::modifiers` stores [`Bindings`].
-//!
+//! - crates/ui-egui/src/modifier_ui.rs (words, tooltips, preferences page)
+//! - crates/ui-egui/src/canvas/gestures.rs (applies resolved actions)
+//! - crates/ui-egui/src/lib.rs (`Preferences::modifiers` stores [`Bindings`])
 //! # Do not
-//! - Add a binding without a row in `tool_table_covers_every_tool` and a
-//!   tooltip line in `modifier_ui.rs`.
+//! - Add a binding without a `tool_table_covers_every_tool` row and a `modifier_ui.rs` tooltip.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

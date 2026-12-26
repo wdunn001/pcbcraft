@@ -2039,7 +2039,6 @@ mod tests {
         let path = directory.path().to_string_lossy();
         let pinned = pcbcraft_io::with_fixed_clock(1_800_000_000, || {
             let first = call_tool(&session, "gerber.export", &json!({"path": path}));
-            std::thread::sleep(std::time::Duration::from_millis(1_100));
             let first_job = std::fs::read(directory.path().join("pcb-job.gbrjob"))
                 .map_err(|e| e.to_string())?;
             let second = call_tool(&session, "gerber.export", &json!({"path": path}));
@@ -2048,6 +2047,13 @@ mod tests {
             assert_eq!(
                 first_job, second_job,
                 "two exports in the same pinned clock share CreationDate bytes"
+            );
+            let pinned_stamp = b"2027-01-15T08:00:00+00:00";
+            assert!(
+                first_job
+                    .windows(pinned_stamp.len())
+                    .any(|w| w == pinned_stamp),
+                "the job carries the pinned time, not the wall clock"
             );
             Ok::<_, String>((first, second))
         })?;

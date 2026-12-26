@@ -1,38 +1,18 @@
-//! Gerber naming presets and drill options: the fabrication bundle written
-//! under the file names and drill style a chosen recipient expects.
-//!
-//! Context: issue #225, child of the export packages epic (#214). A preset is
-//! data, a table of file-name patterns; it never changes what a file holds.
-//! The bundle is built once by `gerber_files_at` under the project's own
-//! `pcb-*` names, then this module adds the inner copper layers, rewrites the
-//! drill files when the options ask for another drill style, and renames every
-//! file. Because renaming is the last step, the X2 `FileFunction` attribute of
-//! every file is exactly the one the plotter wrote.
-//!
+//! Gerber naming presets and drill options for a fabrication bundle.
 //! # Rules
-//! - A preset names every file role once. A role maps to one file name, and
-//!   `gerber_files_with` refuses a bundle in which two roles share a name.
-//! - Every copper layer of the board gets exactly one file, top to bottom, with
-//!   the layer number in its name.
-//! - `drill_files` is `split` (plated and non-plated apart) or `merged` (one
-//!   file for both). Blind and buried spans keep their own files in both.
-//! - A drill file written with the default options is the one `gerber_files_at`
-//!   wrote. Any other option rewrites it from the same hole list, so the holes
-//!   are the same and only the encoding differs.
-//! - Coordinates with a zero-suppression mode are fixed-point with the stated
-//!   digits; `read_drill_file` reads every mode back.
-//!
+//! - A preset names every file role once. `gerber_files_with` refuses a shared name.
+//! - Every copper layer gets one file, top to bottom, with the layer number.
+//! - `drill_files` is `split` or `merged`. Blind and buried spans keep their own files.
+//! - Default options keep the drill file from `gerber_files_at`. Other options rewrite encoding from the same holes. Zero-suppression coordinates are fixed-point. `read_drill_file` reads every mode.
 //! # Dependencies
-//! - crates/io/src/lib.rs `gerber_files_at`, `project_drill_hits`
-//! - crates/io/src/gerber.rs `gerber_copper`
-//! - crates/io/src/gerber_job.rs `gerber_job_at`
-//! - crates/io/src/fab_export.rs `fab_readme_text`
-//! - crates/doc/src/lib.rs `Project::copper_layer_count`
-//!
+//! - crates/io/src/lib.rs (`gerber_files_at`, `project_drill_hits`)
+//! - crates/io/src/gerber.rs (`gerber_copper`)
+//! - crates/io/src/gerber_job.rs (`gerber_job_at`)
+//! - crates/io/src/fab_export.rs (`fab_readme_text`)
+//! - crates/doc/src/lib.rs (`Project::copper_layer_count`)
 //! # Do not
-//! - Edit the text of a Gerber file here; only its name changes.
-//! - Name another vendor or tool in a label or tip; a preset is named for its
-//!   file style.
+//! - Edit Gerber file text here. Only the file name changes.
+//! - Name another vendor or tool in a label or tip. Name a preset for its file style.
 use crate::{ProjectDrillHit, fab_export, gerber_job, project_drill_hits};
 use pcbcraft_doc::Project;
 use pcbcraft_geom::Point;
@@ -444,24 +424,18 @@ pub fn preview_names(preset: NamingPreset, stem: &str, copper: u8, merged: bool)
         .collect()
 }
 
-/// The fabrication bundle under a naming preset and drill options.
-///
-/// Why: the same recipe goes to fabs that read different file names and drill
-/// styles. The files are those of `gerber_files_at`, plus one Gerber file for
-/// each inner copper layer, so every copper layer of a 4 or 6 layer board is
-/// in the bundle.
-///
+/// Fabrication bundle under a naming preset and drill options.
+/// Files come from `gerber_files_at`, plus one Gerber file per inner copper layer.
 /// # Rules
 /// - Runs `validate` on the options first.
 /// - Drops the job file, the readme or the drill map when the options say so.
 /// - The job file and the readme list the new names.
 /// - Refuses a bundle in which two files would share a name.
-///
 /// # Dependencies
-/// - crates/io/src/gerber.rs, crates/io/src/gerber_job.rs
-///
+/// - crates/io/src/gerber.rs (plot files)
+/// - crates/io/src/gerber_job.rs (job manifest)
 /// # Do not
-/// - Change the content of a Gerber file; only names and drill encoding change.
+/// - Change the content of a Gerber file. Only names and drill encoding change.
 pub fn gerber_files_with(
     p: &Project,
     options: &GerberOptions,

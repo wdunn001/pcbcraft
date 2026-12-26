@@ -87,22 +87,26 @@ fn golden(id: &str) -> Result<(), String> {
 
 #[test]
 fn golden_cpl_mm() -> Result<(), String> {
-    golden("cpl_mm")
+    golden("cpl_mm")?;
+    Ok(())
 }
 
 #[test]
 fn golden_cpl_inch_split_by_side() -> Result<(), String> {
-    golden("cpl_inch")
+    golden("cpl_inch")?;
+    Ok(())
 }
 
 #[test]
 fn golden_xyrs_mil() -> Result<(), String> {
-    golden("xyrs_mil")
+    golden("xyrs_mil")?;
+    Ok(())
 }
 
 #[test]
 fn golden_bottom_view_mm() -> Result<(), String> {
-    golden("bottom_view_mm")
+    golden("bottom_view_mm")?;
+    Ok(())
 }
 
 #[test]
@@ -387,5 +391,23 @@ fn a_flavour_record_with_a_bad_value_is_refused() -> Result<(), String> {
     let mut f = flavour("cpl_mm")?;
     f.dnp = DnpRule::Flag;
     assert!(f.validate().is_err(), "a populate flag needs its column");
+    Ok(())
+}
+
+#[test]
+fn a_flavoured_file_leaves_out_a_part_unticked_for_placement() -> Result<(), String> {
+    let mut p = fixture()?;
+    let listed = |p: &Project| -> Result<bool, String> {
+        let out = placement_flavoured(p, &flavour("cpl_mm")?, &PlacementOptions::default())?;
+        Ok(out.files.iter().any(|(_, text)| {
+            text.lines()
+                .any(|l| l.split(',').any(|cell| cell.trim_matches('"') == "R1"))
+        }))
+    };
+    assert!(listed(&p)?, "R1 is listed while ticked");
+    for c in p.components.iter_mut().filter(|c| c.reference == "R1") {
+        c.include_in_placement = false;
+    }
+    assert!(!listed(&p)?, "R1 is left out once unticked");
     Ok(())
 }

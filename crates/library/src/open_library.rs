@@ -1,16 +1,13 @@
-//! The first online CAD source: the official open symbol, footprint and 3D
-//! model libraries, read over their anonymous repository endpoints (a folder
-//! listing and a raw file download). It implements `CadSource` for import and
-//! placement and `PartSource` so it fits the Library tab's Online slot.
+//! Open symbol, footprint and 3D libraries over anonymous repo listings and raw
+//! downloads. Implements `CadSource` and `PartSource` for import and the Online slot.
 //!
 //! # Rules
-//! - A [`Fetcher`] supplies the bytes, so tests replay recorded answers and the web build can bring its own.
-//! - One request per folder page or file, only when the cache cannot answer; reads stay pinned to one repository revision.
-//! - Offline, saved listings and files still answer, however old.
-//! - The upstream project names live in [`OpenLibraryConfig::default`] only.
-//! - A footprint search reads folder listings, never files: names are matched with case, `-`, `_`, `.` and spaces ignored,
-//!   so `lqfp64` finds `LQFP-64_10x10mm_P0.5mm`. Each folder listing is saved and reused until it is a day old.
-//! - A footprint search that finds nothing in the folders its words point at reads at most [`MAX_EXTRA_FOLDERS`] more folders.
+//! - [`Fetcher`] supplies bytes; tests replay fixtures and the web build swaps transport.
+//! - One request per page or file when the cache misses; reads pin one repo revision.
+//! - Offline answers use saved listings and files regardless of age.
+//! - Upstream project names live only in [`OpenLibraryConfig::default`].
+//! - Footprint search matches folder names with case and punctuation ignored; listings cache one day.
+//! - Empty footprint hits may scan at most [`MAX_EXTRA_FOLDERS`] extra folders.
 //!
 //! # Dependencies
 //! - crates/library/src/cad.rs
@@ -62,13 +59,11 @@ pub enum FetchError {
 }
 
 /// Gets the bytes behind a URL. Desktop and web builds each bring one.
-///
 /// # Rules
-/// - Plain GET, no credentials, no cookies.
-/// - Refuse an answer over [`MAX_FILE_BYTES`].
+/// - Plain GET with no credentials or cookies; refuse answers over [`MAX_FILE_BYTES`].
 /// - Map HTTP 404 to [`FetchError::NotFound`] and 429 to [`FetchError::RateLimited`].
-/// - A transport that cannot block (the browser) answers [`FetchError::Pending`] and the caller asks again
-///   on a later frame; `WebTransport::waiting` in crates/library/src/web_transport.rs says when to stop.
+/// - Non-blocking transports return [`FetchError::Pending`], so ask again next frame.
+///   `WebTransport::waiting` in crates/library/src/web_transport.rs says when to stop.
 ///
 /// # Do not
 /// - Retry in a loop; the source decides what to do with a failure.

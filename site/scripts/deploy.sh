@@ -17,6 +17,8 @@
 # is placed under demo/ in the release. A generated demo/_headers lists every
 # demo file explicitly: hashed build files (a 16 hex digit hash in the name) as
 # immutable for a year, everything else (the entry page) as revalidated.
+# Without DEPLOY_DEMO_DIST the live release's demo/ (and its _headers) is carried
+# into the new release on the target, checked against the live manifest and smoked.
 #
 # DEPLOY_DIST and DEPLOY_DEMO_DIST set in the calling environment win over the
 # env file, so a CI job can point at its own build output.
@@ -59,6 +61,20 @@ fetch_ok() {
   [ "$code" = 200 ]
 }
 
+# The web app calls outside hosts; the served policy must allow each one. A warning only:
+# the header belongs to the web server, and rolling back would not change it.
+csp_warnings() {
+  local policy="$HERE/../apps/pcbcraft-web/content-security-policy.txt" served origin
+  served="$(curl -s -L -I --max-time 30 "$1/demo/" | tr -d '\r' | grep -i '^content-security-policy:' || true)"
+  [ -n "$served" ] || return 0
+  grep -oE 'https://[A-Za-z0-9.-]+' "$policy" | while read -r origin; do
+    case "$served " in
+    *" $origin "* | *" $origin;"*) ;;
+    *) echo "::warning::the served policy does not allow $origin" >&2 ;;
+    esac
+  done
+}
+
 # Site root answers 200; when a demo shipped, its page answers 200 and the
 # hashed wasm and JS it names resolve (the wasm starts with the \0asm magic).
 smoke() {
@@ -76,6 +92,7 @@ smoke() {
   magic="$(curl -s -L --max-time 30 -r 0-3 "$(url_of "$wasm")" | head -c 4 | od -An -tx1 | tr -d ' \n')"
   [ "$magic" = 0061736d ] || { echo "demo wasm is not WebAssembly (magic '$magic')" >&2; return 1; }
   if [ -n "$js" ]; then fetch_ok "$(url_of "$js")" || return 1; fi
+  csp_warnings "$base"
   echo "wasm cache-control: $(curl -s -L -I --max-time 30 "$(url_of "$wasm")" | tr -d '\r' | grep -i '^cache-control' || echo none)"
 }
 
@@ -128,6 +145,13 @@ REMOTE
   rssh bash -s -- "$DEPLOY_REMOTE_ROOT" "$name" "$KEEP" <<'REMOTE'
 set -euo pipefail
 root="$1"; name="$2"; keep="$3"; rel="$root/releases/$name"
+# A release without a demo keeps the live one. Its checksums come from the live
+# manifest, so the check below covers the copy.
+if [ ! -e "$rel/demo" ] && [ -d "$root/current/demo" ]; then
+  cp -a "$root/current/demo" "$rel/demo"
+  grep '  \./demo/' "$root/current/MANIFEST.sha256" >> "$rel/MANIFEST.sha256" || true
+  echo "carried demo/ from the live release"
+fi
 cd "$rel" && sha256sum --quiet -c MANIFEST.sha256 || { echo "verify failed; not switching" >&2; rm -rf "$rel"; exit 1; }
 chmod -R a+rX "$rel"
 ln -sfn "releases/$name" "$root/.current.new"
@@ -135,6 +159,7 @@ mv -T "$root/.current.new" "$root/current"
 cd "$root/releases" && ls -1 | sort -r | tail -n +"$((keep + 1))" | while read -r old; do rm -rf -- "$old"; done
 REMOTE
   echo "live: $name"
+  if rssh "[ -d '$DEPLOY_REMOTE_ROOT/releases/$name/demo' ]"; then shipped=demo; fi
   if ! smoke "$shipped"; then
     if [ -n "$prev" ] && [ "$prev" != "$name" ]; then
       echo "smoke failed; rolling back to $prev" >&2

@@ -1,22 +1,15 @@
-//! Minimap: a small overview of the whole board or sheet that sits above the
-//! navigation card, so a person can jump to another region without zooming out
-//! and back in.
+//! Minimap: a small overview of the board or sheet above the navigation card.
 //!
-//! Context: the Map button lives in the bottom-right navigation card drawn by
-//! `canvas.rs` (`fit-fab`), which calls [`App::minimap_show`] once per frame
-//! after the card. The camera types live in `lib.rs` (`Camera`) and the fit
-//! bounds in `canvas.rs` (`view_bounds`). Pure parts (overview builder, region
-//! maths, size and position clamps, fade easing) come first and are unit tested;
-//! the egui parts follow.
+//! # Rules
+//! - The overview is geometry only. It is cached by project revision, tab and sheet.
+//! - Selection, findings and the lit net are marks built per frame. Caps keep one frame under [`WORK_BUDGET`].
+//! - Pinned state, width, opacity and position persist per tab in `Preferences::minimap`.
+//! - Eject keeps the map on screen until it is docked back. Desktop only. The browser build offers pin only.
+//! - Eject does not open an OS window. That waits on the workbench pop-out (#460).
 //!
-//! Local rules: the overview is geometry only and is cached by project
-//! revision, tab and sheet; selection, findings and the lit net are cheap marks
-//! built per frame. Tracks, parts and pour points are capped (level of detail),
-//! so the work count of a frame stays under [`WORK_BUDGET`]. Pinned state, width,
-//! opacity and position persist per tab in `Preferences::minimap`. Eject keeps
-//! the map on screen without pinning it until it is docked back (desktop only; the browser
-//! build offers pin only). It does not open an OS window: that waits on the workbench
-//! pop-out (#460).
+//! # Dependencies
+//! - crates/ui-egui/src/canvas.rs (Map button, `view_bounds`, calls `minimap_show`)
+//! - crates/ui-egui/src/lib.rs (`Camera`)
 
 use super::*;
 use egui::{Pos2, Sense};
@@ -125,20 +118,15 @@ fn corners(lo: Point, hi: Point) -> Vec<Point> {
     vec![lo, Point::new(hi.x, lo.y), hi, Point::new(lo.x, hi.y), lo]
 }
 
-/// Build the overview for the board (`pcb`) or for schematic sheet `page`.
-///
-/// Why: the map must stay cheap on a large board, so it draws a capped,
-/// simplified copy instead of the document.
+/// Builds a capped overview of the board or of schematic sheet `page`.
 ///
 /// # Rules
-/// - Total: any project gives a valid overview with a non-empty bounds.
-/// - Tracks are capped at [`MAX_TRACKS`], parts at [`MAX_PARTS`], each pour at
-///   [`MAX_POUR_POINTS`]; the count dropped is kept.
-/// - Schematic: only the objects of `page` are included; the outline is the
-///   sheet frame.
+/// - Any project gives a valid overview with non-empty bounds.
+/// - Caps: tracks [`MAX_TRACKS`], parts [`MAX_PARTS`], each pour [`MAX_POUR_POINTS`]. The dropped track count is kept.
+/// - A schematic overview includes only objects of `page`. The outline is the sheet frame.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/canvas.rs` (`view_bounds`, the bounds the Fit button uses).
+/// - crates/ui-egui/src/canvas.rs (`view_bounds`)
 ///
 /// # Do not
 /// - Read selection or findings here; see [`build_marks`].

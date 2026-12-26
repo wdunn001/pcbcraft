@@ -1,23 +1,17 @@
-//! Courtyard overlap check: two parts whose keep-out rectangles intersect.
+//! Courtyard overlap check: two parts whose keep-out areas intersect.
+//! `drc` calls it once. It reads placed footprints and courtyard graphics.
 //!
-//! Context: called once from `drc` in `lib.rs`, next to the fabrication checks.
-//! It reads placed footprints and the courtyard graphics of their library
-//! footprints; it never touches copper.
+//! # Rules
+//! - Layers: `pcbcraft.courtyard` and `F.CrtYd` (front), `B.CrtYd` (back).
+//! - `Footprint::board_side` picks the side. Bottom parts mirror x like pads.
+//! - Overlap is a separating-axis test on the true rotated polygons.
+//! - A part with no courtyard gets the box of `Footprint::drawing_points`
+//!   grown by `FALLBACK_MARGIN_MM`. The message says it is estimated.
+//! - Board rules `courtyard_excess` replaces that margin when set.
 //!
-//! Local rules:
-//! - Courtyard layers are `pcbcraft.courtyard` and `F.CrtYd` (front) and
-//!   `B.CrtYd` (back). The board side comes from `Footprint::board_side`;
-//!   bottom-mounted parts mirror courtyard points in x like their pads.
-//! - Overlap is a separating-axis test on the true rotated polygons, never on
-//!   bounding boxes.
-//! - A footprint with no courtyard uses the bounding box of
-//!   `Footprint::drawing_points` grown by `FALLBACK_MARGIN_MM`, and the
-//!   message says the courtyard is estimated.
-//! - The margin comes from board rules `courtyard_excess` when set, otherwise
-//!   the fallback constant.
-//!
-//! Dependencies: `crates/doc/src/lib.rs` (`Footprint`, `Project`),
-//! `crates/library/src/lib.rs` (`Graphic`).
+//! # Dependencies
+//! - crates/doc/src/lib.rs (`Footprint`, `Project`)
+//! - crates/library/src/lib.rs (`Graphic`)
 use super::Finding;
 use pcbcraft_doc::{Footprint, Id, Layer, Project};
 use pcbcraft_geom::Point;

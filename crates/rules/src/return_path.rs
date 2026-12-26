@@ -8,18 +8,29 @@
 //! - A track must sit over reference pour copper on the layer below or above it in the stack.
 //! - A layer change on a fast net needs a ground (stitching) via within the stitching distance of
 //!   the transition. The distance is a project setting, `stitch_distance_mm`, 2 mm by default.
+//! - The return path rule of a net, its own or else its class, adds to this:
+//!   unset and `continuous` ask only that every point of a track is over ground pour;
+//!   `no_split` also asks that one filled piece holds the whole of each track;
+//!   `same_net_plane` also asks that the pour under all of a net's tracks, on every layer,
+//!   belongs to one ground net.
 //! - When a reference pour cannot be computed, the check refuses once with a plain message.
 //!
 //! Dependencies: `pcbcraft_doc::zone_fill`, `super::inside`, stackup rows on the board.
 use super::{Finding, inside};
 use pcbcraft_doc::{Id, Layer, Project, Track};
 use pcbcraft_geom::Point;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Sample spacing along a track centreline, in millimetres.
 const SAMPLE_SPACING_MM: f64 = 0.25;
 
-type PourPiece = (Vec<Point>, Vec<Vec<Point>>);
+type Rings = (Vec<Point>, Vec<Vec<Point>>);
+
+/// One filled piece of reference pour and the ground net it belongs to.
+struct PourPiece {
+    net: Id,
+    rings: Rings,
+}
 
 /// Findings for return-path violations on fast nets.
 pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
@@ -95,6 +106,9 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
     }
 
     let mut reported_gap: BTreeSet<(Id, Id)> = BTreeSet::new();
+    // For each `same_net_plane` net, the ground nets that have covered every sample so far.
+    let mut plane_nets: BTreeMap<Id, BTreeSet<Id>> = BTreeMap::new();
+    let mut reported_plane: BTreeSet<Id> = BTreeSet::new();
     for track in &project.board.tracks {
         if !fast.contains(&track.net) {
             continue;
@@ -121,8 +135,10 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
         if layer_pieces.is_empty() {
             continue;
         }
-        let bad = sample_track(track)
-            .into_iter()
+        let samples = sample_track(track);
+        let bad = samples
+            .iter()
+            .copied()
             .find(|p| !point_on_reference(*p, &layer_pieces));
         if let Some(at) = bad
             && reported_gap.insert((track.net, track.id))
@@ -141,6 +157,63 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 objects: vec![track.id],
                 hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
             });
+        }
+        let rule = project
+            .nets
+            .iter()
+            .find(|n| n.id == track.net)
+            .and_then(|n| project.net_effective_return_path_rule(n));
+        if rule == Some("no_split")
+            && bad.is_none()
+            && !layer_pieces
+                .iter()
+                .any(|piece| samples.iter().all(|p| on_piece(*p, piece)))
+        {
+            findings.push(Finding {
+                code: "return_path",
+                severity: project.rule_severity("return_path", "warning"),
+                message: format!(
+                    "{}: track {} steps between pieces of the reference plane on {}, which the no_split return path rule does not allow",
+                    project.net_name(track.net),
+                    track.id,
+                    project.layer_name(ref_layer),
+                ),
+                objects: vec![track.id],
+                hint: Some("Join the pour pieces under the track, or keep the track over one of them.".into()),
+            });
+        }
+        if rule == Some("same_net_plane") && !reported_plane.contains(&track.net) {
+            for point in samples {
+                let under: BTreeSet<Id> = layer_pieces
+                    .iter()
+                    .filter(|piece| on_piece(point, piece))
+                    .map(|piece| piece.net)
+                    .collect();
+                // A point over no pour is the gap finding above.
+                if under.is_empty() {
+                    continue;
+                }
+                let common = plane_nets.entry(track.net).or_insert_with(|| under.clone());
+                if common.is_disjoint(&under) {
+                    reported_plane.insert(track.net);
+                    findings.push(Finding {
+                        code: "return_path",
+                        severity: project.rule_severity("return_path", "warning"),
+                        message: format!(
+                            "{}: track {} changes the ground net of its reference plane on {} near ({:.2}, {:.2}) mm, which the same_net_plane return path rule does not allow",
+                            project.net_name(track.net),
+                            track.id,
+                            project.layer_name(ref_layer),
+                            point.x,
+                            point.y,
+                        ),
+                        objects: vec![track.id],
+                        hint: Some("Keep every track of this net over pour of one ground net.".into()),
+                    });
+                    break;
+                }
+                common.retain(|net| under.contains(net));
+            }
         }
     }
 
@@ -239,10 +312,7 @@ fn reference_layer_for(project: &Project, signal: Layer) -> Option<Layer> {
     }
 }
 
-fn pour_pieces(
-    project: &Project,
-    zone: &pcbcraft_doc::CopperZone,
-) -> Result<Vec<PourPiece>, String> {
+fn pour_pieces(project: &Project, zone: &pcbcraft_doc::CopperZone) -> Result<Vec<Rings>, String> {
     let fill = pcbcraft_doc::zone_fill(project, zone)?;
     Ok(fill
         .pieces
@@ -275,15 +345,25 @@ fn reference_pieces(
         if !ground.contains(&zone.net) {
             continue;
         }
-        out.extend(pour_pieces(project, zone)?);
+        out.extend(
+            pour_pieces(project, zone)?
+                .into_iter()
+                .map(|rings| PourPiece {
+                    net: zone.net,
+                    rings,
+                }),
+        );
     }
     Ok(out)
 }
 
 fn point_on_reference(point: Point, pieces: &[PourPiece]) -> bool {
-    pieces
-        .iter()
-        .any(|(outer, holes)| inside(point, outer) && !holes.iter().any(|hole| inside(point, hole)))
+    pieces.iter().any(|piece| on_piece(point, piece))
+}
+
+fn on_piece(point: Point, piece: &PourPiece) -> bool {
+    let (outer, holes) = &piece.rings;
+    inside(point, outer) && !holes.iter().any(|hole| inside(point, hole))
 }
 
 fn sample_track(track: &Track) -> Vec<Point> {

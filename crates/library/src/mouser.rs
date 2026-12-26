@@ -1,4 +1,8 @@
 //! Live distributor source for the Mouser Search API.
+//!
+//! # Rules
+//! - A part number search is a `POST` with a JSON `SearchByPartRequest` body and the
+//!   key in the `apiKey` query, as the vendor's API reference describes it.
 
 // The vendor wire format names its fields in Pascal case.
 #![allow(non_snake_case)]
@@ -6,6 +10,7 @@
 use crate::credentials::{self, KeyStore};
 use crate::http_client::{HttpClient, HttpError, HttpRequest};
 use crate::rate_limit::{Clock, SystemClock, TokenBucket, rate_limited};
+use crate::source_errors::{UNAPPROVED_KEY_MESSAGE, map_auth_or_permission};
 use crate::sources::{
     Attribution, DEFAULT_CACHE_SECS, PartResult, PartSource, PriceBreak, SetupCard, SourceError,
     check_query,
@@ -73,18 +78,17 @@ impl MouserSource {
     fn search_live(&self, query: &str) -> Result<Vec<PartResult>, SourceError> {
         let key = self.api_key()?;
         self.take_token()?;
-        let url = format!(
-            "{SEARCH_BASE}?partNumber={}&apiKey={}",
-            url_encode(query),
-            url_encode(&key)
-        );
+        let url = format!("{SEARCH_BASE}?apiKey={}", url_encode(&key));
+        let body = serde_json::json!({
+            "SearchByPartRequest": { "mouserPartNumber": query }
+        });
         let response = self
             .http
             .call(&HttpRequest {
-                method: "GET".into(),
+                method: "POST".into(),
                 url,
-                headers: Default::default(),
-                body: Vec::new(),
+                headers: [("Content-Type".to_owned(), "application/json".to_owned())].into(),
+                body: body.to_string().into_bytes(),
             })
             .map_err(map_http_err)?;
         if response.status == 429 {
@@ -101,6 +105,9 @@ impl MouserSource {
         if response.status == 404 {
             return Err(SourceError::NotFound(query.to_owned()));
         }
+        if let Some(err) = map_auth_or_permission(response.status, None) {
+            return Err(err);
+        }
         if response.status != 200 {
             return Err(SourceError::Unavailable(
                 "the distributor search failed".into(),
@@ -109,9 +116,20 @@ impl MouserSource {
         let parsed: SearchResponse = serde_json::from_slice(&response.body).map_err(|e| {
             SourceError::Unavailable(format!("the search answer was not valid: {e}"))
         })?;
+        // A rejected key arrives as status 200 with an error list and no results.
+        if let Some(first) = parsed.Errors.first() {
+            return Err(SourceError::Unavailable(
+                if first.ResourceKey == "InvalidIdentifier" {
+                    UNAPPROVED_KEY_MESSAGE.into()
+                } else {
+                    "the distributor refused the search".into()
+                },
+            ));
+        }
         let now = self.clock.now_secs();
         Ok(parsed
             .search_results
+            .unwrap_or_default()
             .Parts
             .into_iter()
             .filter_map(|p| part_from_part(p, now))
@@ -172,7 +190,15 @@ impl Clock for ClockProxy {
 #[derive(Deserialize)]
 struct SearchResponse {
     #[serde(default, rename = "SearchResults")]
-    search_results: PartsWrapper,
+    search_results: Option<PartsWrapper>,
+    #[serde(default)]
+    Errors: Vec<ErrorJson>,
+}
+
+#[derive(Deserialize)]
+struct ErrorJson {
+    #[serde(default)]
+    ResourceKey: String,
 }
 
 #[derive(Default, Deserialize)]

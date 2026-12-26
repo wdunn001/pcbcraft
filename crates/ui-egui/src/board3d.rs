@@ -299,6 +299,19 @@ impl View3d {
         }
         best
     }
+    /// The picture the view would rest on at this size, for tests that read colours.
+    #[cfg(test)]
+    pub(crate) fn still_picture(&self, w: usize, h: usize) -> Option<egui::ColorImage> {
+        let (_, mesh) = self.mesh.as_ref()?;
+        let look = raster::Look {
+            gold: true,
+            selected: None,
+            ss: 1,
+            mask: raster::MASK_SRGB,
+            silk: raster::SILK_SRGB,
+        };
+        Some(raster::render(mesh, &self.basis(), w, h, &look))
+    }
     /// Why the mesh could not be built, if it could not.
     pub(crate) fn build_error(&self) -> Option<String> {
         self.error.clone()
@@ -746,6 +759,14 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
             .font(crate::fonts::Role::Caption.font())
             .color(env.muted),
         );
+        // What the mesh builder had to leave out, such as holes it could not cut.
+        for line in view.mesh.iter().flat_map(|(_, mesh)| &mesh.warnings) {
+            ui.label(
+                egui::RichText::new(format!("· {line}"))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(env.muted),
+            );
+        }
         if kept.len() > 3 {
             ui.label(
                 egui::RichText::new(format!(
@@ -879,7 +900,7 @@ mod tests {
     /// Prints how long a still frame and a moving frame take on the showcase.
     /// Run on demand: `cargo test --release -p pcbcraft-ui-egui frame_time -- --ignored --nocapture`.
     #[test]
-    #[ignore = "timing report, run on demand in release mode"]
+    #[ignore = "timing report, run on demand in release mode, #367"]
     fn frame_time_report_on_the_showcase() -> Result<(), String> {
         let text = include_str!("../../../examples/showcase.pcbcraft");
         let project: Project = serde_json::from_str(text).map_err(|e| e.to_string())?;

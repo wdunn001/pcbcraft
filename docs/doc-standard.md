@@ -36,7 +36,8 @@ Paths are relative to the repo root, for example `crates/library/src/sources.rs`
 Global layer, an excerpt of AGENTS.md:
 
 ```
-- **Pre-edit:** read the file's `//!` header and the doc block of each function you change.
+- **Pre-edit:** read the file's `//!` header and the doc
+  block of each function you change.
 ```
 
 File layer, for crates/library/src/sources.rs:
@@ -46,7 +47,8 @@ File layer, for crates/library/src/sources.rs:
 //! stock, prices, lifecycle and a datasheet link.
 //!
 //! # Rules
-//! - No network calls and no keys in this file; live sources implement `PartSource` elsewhere.
+//! - No network calls and no keys in this file; live sources
+//!   implement `PartSource` elsewhere.
 //! - Every input is bounded (`MAX_QUERY_BYTES`, `MAX_RESULTS`).
 //!
 //! # Dependencies
@@ -60,14 +62,16 @@ Contract layer, on the `PartSource` trait:
 ///
 /// # Rules
 /// - `search` and `fetch` reject input through `check_query` before any lookup.
-/// - A source never writes into the project; it only returns `PartResult` records.
+/// - A source never writes into the project; it only returns
+///   `PartResult` records.
 ///
 /// # Implementations
 /// - crates/library/src/sources.rs (`FixtureSource`)
 /// - crates/library/tests/sources.rs (`Counting`, test only)
 ///
 /// # Do not
-/// - Add a method without a default unless every listed implementation is updated in the same change.
+/// - Add a method without a default unless every listed
+///   implementation is updated in the same change.
 ```
 
 Function layer, on `Session::batch` in crates/engine/src/lib.rs:
@@ -100,8 +104,10 @@ Registry, on `commands()` in crates/engine/src/lib.rs:
 /// Every command the engine accepts: id, description and JSON input schema.
 ///
 /// # Rules
-/// - A command is a string id plus JSON params; inputs are bounded and an invalid batch leaves state untouched.
-/// - No handler opens a dialog; the UI, the CLI and MCP all call the same ids.
+/// - A command is a string id plus JSON params; inputs are bounded
+///   and an invalid batch leaves state untouched.
+/// - No handler opens a dialog; the UI, the CLI and MCP all
+///   call the same ids.
 ///
 /// # Implementations
 /// - crates/engine/src/lib.rs (`run_command`)

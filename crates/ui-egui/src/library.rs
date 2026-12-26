@@ -1,5 +1,4 @@
-//! The project library browser and search. Local files and remote results
-//! appear as cards; the preview pane shows the selected part.
+//! Installed library browser: pick a collection, search, filter and preview.
 //!
 //! # Rules
 //! - Every request runs on a worker thread; the UI never blocks.
@@ -8,7 +7,7 @@
 //! # Dependencies
 //! - crates/engine/src/library.rs
 //! - crates/library/src/lib.rs
-//!
+//! - crates/ui-egui/src/authoring.rs
 use super::*;
 use crate::a11y::Named;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
@@ -36,6 +35,14 @@ pub(super) struct Browser {
     pub(super) quality: super::library_quality::Quality,
 }
 impl Browser {
+    /// Start one library read on a worker, unless a request is already pending.
+    ///
+    /// # Rules
+    /// - A second call while `pending` is set returns without starting work.
+    /// - The browser build does not spawn a thread; it records an error instead.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/library.rs
     pub(super) fn request(&mut self, ctx: &egui::Context, name: &str, args: Value) {
         if self.pending.is_some() {
             return;
@@ -70,10 +77,16 @@ impl Browser {
             }
         }
     }
+    /// Clear the preview and ask `library.search` for up to 100 matches.
     fn search(&mut self, ctx: &egui::Context) {
         self.preview = None;
         self.request(ctx,"library.search",json!({"path":self.path,"kind":if self.kind {"footprint"} else {"symbol"},"query":self.query,"limit":100}));
     }
+    /// Collect a finished worker reply and store it on the matching field.
+    ///
+    /// # Rules
+    /// - Catalog and sources errors store an empty object so the UI can draw.
+    /// - Add and remove folder replies refresh sources and clear the catalog.
     pub(super) fn poll(&mut self) {
         let response = self.pending.as_ref().and_then(|rx| rx.try_recv().ok());
         if let Some((name, result)) = response {
@@ -120,10 +133,11 @@ impl Browser {
         }
     }
 }
-/// True when a result entry should appear under a typed filter: an empty
-/// filter shows everything, otherwise the name or the description must
-/// contain the filter, ignoring case.
-/// True when the library entry name matches the search filter.
+/// True when a result should appear under a typed filter.
+///
+/// # Rules
+/// - An empty filter shows every entry.
+/// - Otherwise the name or the description must contain the filter, ignoring case.
 pub(super) fn entry_matches(item: &Value, filter: &str) -> bool {
     let filter = filter.trim().to_lowercase();
     filter.is_empty()
@@ -136,9 +150,10 @@ pub(super) fn entry_matches(item: &Value, filter: &str) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|description| description.to_lowercase().contains(&filter))
 }
-/// The source a catalog entry came from; entries written before sources were
-/// tagged read as the installed collections.
-/// The folder name a library entry came from, or an empty string.
+/// The source a catalog entry came from.
+///
+/// # Rules
+/// - A missing or empty `source` reads as the installed collections.
 pub(super) fn entry_source(item: &Value) -> String {
     item.get("source")
         .and_then(Value::as_str)
@@ -147,7 +162,6 @@ pub(super) fn entry_source(item: &Value) -> String {
         .to_owned()
 }
 /// Every distinct source among the listed collections, each named once, sorted.
-/// The unique folder names across all library entries.
 pub(super) fn distinct_sources(items: &[Value]) -> Vec<String> {
     let mut names: Vec<String> = items.iter().map(entry_source).collect();
     names.sort();
@@ -155,6 +169,18 @@ pub(super) fn distinct_sources(items: &[Value]) -> Vec<String> {
     names
 }
 impl App {
+    /// Draw the installed-library browser: collections, search, results, preview.
+    ///
+    /// # Rules
+    /// - Polls first, then requests catalog and sources when those fields are empty.
+    /// - Assign and place go through engine commands or the place tool, not a direct edit.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/library.rs
+    /// - crates/ui-egui/src/authoring.rs
+    ///
+    /// # Do not
+    /// - Mutate the project directly; send an engine command instead.
     pub(super) fn collection_browser(&mut self, ui: &mut egui::Ui) {
         self.library.poll();
         if self.library.catalog.is_none() && self.library.pending.is_none() {
@@ -456,6 +482,11 @@ impl App {
         ));
     }
 
+    /// Draw the selected symbol or footprint in the preview pane.
+    ///
+    /// # Rules
+    /// - A multi-unit symbol shows a unit picker; a missing unit falls back to 1.
+    /// - Paths come from `library_geometry_paths`; fit uses `library_paths_extent`.
     pub(super) fn library_preview(
         &mut self,
         ui: &mut egui::Ui,
@@ -495,7 +526,15 @@ impl App {
         paint_library_paths(&painter, response.rect, camera, &paths, self.accent());
     }
 }
-/// Convert a library part to screen paths for the preview canvas.
+/// Convert a library part to world paths for the preview canvas.
+///
+/// # Rules
+/// - Symbol graphics and pins keep the chosen unit, plus unit 0.
+/// - Footprint pads contribute outline and drill rings.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
+/// - crates/doc/src/lib.rs
 pub(super) fn library_geometry_paths(
     symbol: Option<&SymbolDefinition>,
     footprint: Option<&FootprintDefinition>,
@@ -547,6 +586,10 @@ pub(super) fn library_geometry_paths(
     paths
 }
 
+/// Centre and size of `paths`, with a minimum extent of 1 mm on each axis.
+///
+/// # Rules
+/// - Empty or non-finite paths return the origin and a 2 mm square.
 pub(super) fn library_paths_extent(paths: &[Vec<Point>]) -> (Point, Point) {
     let min = paths
         .iter()
@@ -570,6 +613,10 @@ pub(super) fn library_paths_extent(paths: &[Vec<Point>]) -> (Point, Point) {
     }
 }
 
+/// Axis-aligned bounds of `paths`, padded by 1 mm.
+///
+/// # Rules
+/// - Empty or non-finite paths return a square from -4 mm to 4 mm.
 pub(super) fn library_paths_bounds(paths: &[Vec<Point>]) -> (Point, Point) {
     let min = paths
         .iter()
@@ -595,6 +642,10 @@ pub(super) fn library_paths_bounds(paths: &[Vec<Point>]) -> (Point, Point) {
 }
 
 /// Draw the preview geometry onto the library preview canvas.
+///
+/// # Rules
+/// - Paths with fewer than two points are skipped.
+/// - Each remaining path is mapped through `camera.screen`.
 pub(super) fn paint_library_paths(
     painter: &egui::Painter,
     rect: Rect,

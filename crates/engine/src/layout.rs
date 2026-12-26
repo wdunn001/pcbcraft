@@ -1,31 +1,18 @@
-//! `layout.report`: a read-only picture of where parts sit and how long the
-//! connections between them are.
+//! Layout report and placement commands. Report and suggest change nothing.
 //!
-//! Context: the report is the shared input for people, the assistant and later
-//! placers. It reads the project, changes nothing, and is dispatched like the
-//! other read-only commands in `lib.rs` (no revision bump, no undo entry).
-//!
-//! Local rules:
+//! # Rules
 //! - `scope` is required and an empty scope is refused (`crates/engine/src/scope.rs`).
-//! - Output is plain JSON in a fixed order: parts by reference then id, nets by
-//!   name then id, pairs with the earlier reference first. Numbers are rounded
-//!   to 0.0001 mm so two runs on the same design are byte-identical.
-//! - A part's box is the extent of its pads and drawn graphics in board
-//!   coordinates (no courtyard margin). Gaps and overlaps compare boxes on the
-//!   same board side.
-//! - Alignment groups are two or more in-scope parts whose centres share an x
-//!   (a column) or a y (a row) within `ALIGN_TOLERANCE_MM`.
-//! - Wirelength numbers come from `crates/engine/src/wirelength.rs`; `unrouted_mm`
-//!   is the length still open after existing copper. The key `unrouted` is the count of open airwires on the net.
-//! - `layout.place_suggest` returns candidate positions for a satellite part
-//!   near an anchor part, scored by proximity. It changes nothing.
-//! - `layout.place_apply` applies a placement in one undo step and refuses if
-//!   the project revision has changed.
-//! - `layout.place_polish` runs the bounded annealing polish over the unlocked
-//!   parts and moves them in one undo step; see `polish`.
+//! - Report output is JSON in stable order, with numbers rounded to 0.0001 mm.
+//! - Part boxes are pad and graphic extents. Gaps compare boxes on the same board side.
+//! - Alignment groups are two or more parts with centres within `ALIGN_TOLERANCE_MM` on x or y.
+//! - `unrouted_mm` is open copper length and `unrouted` counts open airwires.
+//! - `layout.place_apply` refuses a stale revision when one is passed.
 //!
-//! Dependencies: `crates/engine/src/scope.rs`, `crates/engine/src/wirelength.rs`,
-//! `crates/rules/src/lib.rs` (`airwires`), `crates/doc/src/lib.rs`.
+//! # Dependencies
+//! - crates/engine/src/scope.rs
+//! - crates/engine/src/wirelength.rs
+//! - crates/rules/src/lib.rs
+//! - crates/doc/src/lib.rs
 use super::{CommandSpec, Error, schema};
 use crate::scope::{self, Scope};
 use crate::wirelength;

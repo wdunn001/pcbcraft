@@ -38,6 +38,8 @@ pub(crate) enum Purpose {
     AddSource,
     /// Pick an earlier fabrication package ZIP for the revision notes.
     PreviousPackage,
+    /// Pick an interface rule profile file to preview.
+    RuleProfile,
 }
 
 /// What the chooser takes.
@@ -57,13 +59,14 @@ impl Purpose {
             Self::LoadLibrary => Kind::File,
             Self::SaveLibrary => Kind::Save,
             Self::AddSource => Kind::Folder,
-            Self::PreviousPackage => Kind::File,
+            Self::PreviousPackage | Self::RuleProfile => Kind::File,
         }
     }
     /// The file name ending a file row must carry to be listed.
     fn extension(self) -> &'static str {
         match self {
             Self::PreviousPackage => PACKAGE_EXTENSION,
+            Self::RuleProfile => "toml",
             _ => LIBRARY_EXTENSION,
         }
     }
@@ -73,6 +76,7 @@ impl Purpose {
             Self::SaveLibrary => t!("chooser.title.save_library"),
             Self::AddSource => t!("chooser.title.add_source"),
             Self::PreviousPackage => t!("chooser.title.previous_package"),
+            Self::RuleProfile => t!("chooser.title.rule_profile"),
         }
     }
     fn file_tip(self) -> String {
@@ -84,6 +88,7 @@ impl Purpose {
     fn empty_text(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.empty.packages"),
+            Self::RuleProfile => t!("chooser.empty.profiles"),
             _ => t!("chooser.empty"),
         }
     }

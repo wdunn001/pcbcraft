@@ -1,16 +1,9 @@
-//! The cheap first stage of CI behind `cargo xtask lint`, and the pure checks
-//! it needs: committed conflict markers and the structure of workflow files.
-//! The other steps (`fmt`, `policy`, `layers`, `docs check`, `strings check`)
-//! are the existing subcommands; this module only runs them in order and
-//! reports one result per step.
+//! `cargo xtask lint` runs conflict-marker and workflow checks, then other subcommands in order.
 //!
 //! # Rules
-//! - The workflow check is a small structural reader, not a YAML library: it
-//!   rejects tabs, duplicate keys in one mapping, unknown top-level keys, jobs
-//!   without `runs-on` or `uses`, and `needs:` entries that name no job.
-//! - `--json` prints, as the last line of output, an array of
-//!   `{"step", "ok", "seconds"}` objects, one per step, in run order.
-//! - Every step runs even after a failure, so one run names all of them.
+//! - Workflow check rejects tabs, duplicate keys, unknown top keys, bad `needs:`, and jobs without `runs-on` or `uses`.
+//! - `--json` ends output with a `[{"step","ok","seconds"}, ...]` array.
+//! - Every step runs even after failure.
 //!
 //! # Dependencies
 //! - xtask/src/main.rs

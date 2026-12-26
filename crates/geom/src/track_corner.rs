@@ -1,12 +1,22 @@
 //! Fillet geometry for two straight track legs meeting at one corner.
+//!
+//! # Rules
+//! - Returns `None` when legs are too short or the angle is degenerate.
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs
 use crate::{Arc, Point, arc_through, positive};
 
 /// Tangent points and an arc midpoint for one rounded corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackFillet {
+    /// Where the arc meets the first leg, away from the corner.
     pub tangent_a: Point,
+    /// Where the arc meets the second leg, away from the corner.
     pub tangent_b: Point,
+    /// A point on the arc between the two tangents.
     pub arc_mid: Point,
+    /// Radius used after shortening for short legs, in millimetres.
     pub radius: f64,
 }
 

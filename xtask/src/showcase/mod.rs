@@ -1,14 +1,8 @@
-//! `cargo xtask showcase`: builds the original sample projects in `examples/`.
-//!
-//! The generator drives an engine `Session` with ordinary commands, so the
-//! output is reproducible and reviewable: running it twice writes identical
-//! bytes. The design itself lives in `design.rs`; this file turns it into
-//! library items, a netlist, schematic pages and a synced board.
+//! `cargo xtask showcase` builds `examples/` from `design.rs` with byte-stable engine commands.
 //!
 //! # Rules
-//! - Only engine commands change the project; the one direct write is the
-//!   final file save.
-//! - Output must not depend on time, environment or hash-map order.
+//! - Only engine commands mutate the project; the final save is the sole file write.
+//! - Output ignores time, environment and hash-map iteration order.
 //!
 //! # Dependencies
 //! - xtask/src/showcase/design.rs

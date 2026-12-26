@@ -336,8 +336,14 @@ mod tests {
         // Nothing is offered while this app holds its lock.
         assert!(orphans(&d).is_empty());
         drop(a);
-        // saved_at is whole seconds; wait so the second snapshot sorts first.
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        // saved_at is whole seconds; date the first one back so the second sorts first.
+        let record = file(&d, &older, "json");
+        let mut entry: Entry =
+            serde_json::from_slice(&fs::read(&record).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        entry.saved_at -= 1;
+        let meta = serde_json::to_vec(&entry).map_err(|e| e.to_string())?;
+        fs::write(&record, meta).map_err(|e| e.to_string())?;
         let mut t = Session::default();
         add_track(&mut t)?;
         let mut b = Autosaver::new(&d)?;

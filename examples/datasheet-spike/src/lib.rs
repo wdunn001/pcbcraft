@@ -1,4 +1,4 @@
-//! Datasheet renderer spike (issue #723, parent #695). Not wired into the app.
+//! Datasheet renderer spike (issue #368, parent #356). Not wired into the app.
 //!
 //! Context: the Library tab Datasheet page needs a renderer decision. This crate wraps hayro (pure
 //! Rust PDF rasteriser) behind two small functions, `render_page` and `text_layer`, so one parse
@@ -16,6 +16,7 @@
 //! its own trait once the decision lands).
 
 pub mod fixtures;
+pub mod report;
 pub mod search;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;

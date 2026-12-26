@@ -109,5 +109,5 @@ $Exe = Join-Path $Dist "PCBCraft-$DistTag-windows-$Arch.exe"
 Copy-Item (Join-Path $Stage 'pcbcraft.exe') $Exe
 $Outputs = @($Msi, $Zip, $Exe)
 
-Invoke-Native 'pcbcraft-cli --version' { & (Join-Path $Stage 'pcbcraft-cli.exe') --version }
+Invoke-Native 'pcbcraft-cli --help' { & (Join-Path $Stage 'pcbcraft-cli.exe') --help }
 Get-Item $Outputs | Format-Table Name, Length

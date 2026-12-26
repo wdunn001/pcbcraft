@@ -517,7 +517,10 @@ impl App {
         let inset = crate::canvas::RULER_SIZE + crate::theme::SPACE[2];
         egui::Area::new(egui::Id::new("layout-view-toggles"))
             .fixed_pos(rect.left_top() + egui::vec2(inset, inset))
-            .order(egui::Order::Foreground)
+            // Background: floating windows sit at Middle and menus and
+            // popups at Foreground, so the toggles stay under both even
+            // when clicked or when they first appear.
+            .order(egui::Order::Background)
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(tokens.panel)

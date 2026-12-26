@@ -270,6 +270,18 @@ fn read_request(mut c: &TcpStream) -> Option<Seen> {
     })
 }
 
+/// The one wait helper of this crate's integration tests: ask `ready` until it
+/// says yes, for at most fifteen seconds.
+pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) -> Result<(), String> {
+    for _ in 0..3000 {
+        if ready() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Err(format!("timed out waiting for {what}"))
+}
+
 /// The name of the first registry tool, so scripted calls are real ones.
 pub fn first_tool_name() -> Result<String, String> {
     pcbcraft_mcp::tool_list()["tools"][0]["name"]

@@ -1,25 +1,14 @@
-//! Gates for the kit: accessible names and developer wording.
-//!
-//! Context: design system rules 1 and 2 (no developer text; every control has a
-//! name) and ticket #764. The contrast gate lives next to the existing contrast
-//! tests in `crates/ui-egui/src/contrast.rs`. These tests run in `cargo test`, so CI
-//! fails when a kit control has no accessible name, or when a catalog string reads
-//! like debug output. The same detector is reused by the end-to-end story in
-//! `crates/ui-egui/src/e2e/shell.rs`, and this file also holds the ratchet that
-//! keeps `crates/ui-egui/src/e2e/accessible-name-exemptions.txt` and
-//! `crates/ui-egui/tooltip-exemptions.txt` at no entries at all.
-//! Local rules: test-only; the detector is a plain function so other tests can call it.
-//! Strings that still carry developer wording are listed with an issue in
-//! `crates/ui-egui/developer-wording-exemptions.txt`; the list can only shrink.
-//!
+//! Test-only gates for the kit: accessible names and developer wording.
+//! # Rules
+//! - The developer wording exemption list may only shrink.
+//! - Accessible name and tooltip exemption lists stay at no entries.
 //! # Dependencies
-//! - crates/ui-egui/src/a11y.rs
-//! - crates/ui-egui/src/ui_kit/gallery.rs
-//! - crates/text/strings/en.txt
-//! - crates/ui-egui/developer-wording-exemptions.txt
-//! - crates/ui-egui/src/e2e/accessible-name-exemptions.txt
-//! - crates/ui-egui/tooltip-exemptions.txt
-//!
+//! - crates/ui-egui/src/a11y.rs (accessible names)
+//! - crates/ui-egui/src/ui_kit/gallery.rs (kit controls under test)
+//! - crates/text/strings/en.txt (catalog strings)
+//! - crates/ui-egui/developer-wording-exemptions.txt (wording exemptions)
+//! - crates/ui-egui/src/e2e/accessible-name-exemptions.txt (name exemptions)
+//! - crates/ui-egui/tooltip-exemptions.txt (tooltip exemptions)
 //! # Do not
 //! - Add an exemption without an issue number; fix the string instead.
 

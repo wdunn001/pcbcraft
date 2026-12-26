@@ -2,8 +2,8 @@
 //!
 //! Context: `generate_passive` builds the footprint, symbol and part number of a chip resistor or
 //! capacitor from a value, and `values_between` lists the values of an E series. Nothing in the
-//! window used them. This section shows one card for each of Resistor and Capacitor under the
-//! connector series. A card opens a form: the series (E6, E12, E24, E96), the chip size, a range
+//! window used them. The dock lists one entry for each of Resistor and Capacitor among the other
+//! parts. An entry opens a form: the series (E6, E12, E24, E96), the chip size, a range
 //! of values (one decade) and a value from that series inside the range. The form says the part
 //! number and value it makes, and Place hands the symbol and footprint to the engine's
 //! `part.place`, the same path the connector series use, so the part, its symbol and its
@@ -24,7 +24,6 @@
 //! # Do not
 //! - Offer a value the series does not hold or a size the generator does not know.
 use crate::ui_kit::button::{self, Size};
-use crate::ui_kit::rows::list_row_high;
 use crate::{App, Tab, fonts, t};
 use pcbcraft_library::passive_series::{ESeries, PassiveKind, values_between};
 use pcbcraft_library::{GeneratedPassive, generate_passive};
@@ -40,9 +39,6 @@ const SERIES: [(ESeries, &str); 4] = [
     (ESeries::E24, "E24"),
     (ESeries::E96, "E96"),
 ];
-
-/// Height of one card row.
-const ROW: f32 = 52.0;
 
 /// What the person has chosen for the generator that is open.
 pub(crate) struct PassiveState {
@@ -160,6 +156,11 @@ impl PassiveState {
         self.value
     }
 
+    /// True when the form of this generator is open.
+    pub(crate) fn is_open(&self, kind: PassiveKind) -> bool {
+        self.open == Some(kind)
+    }
+
     /// Open a card on a common choice: E12, 0603, 10 kohm or 100 nF.
     pub(crate) fn start(&mut self, kind: PassiveKind) {
         self.open = Some(kind);
@@ -194,7 +195,7 @@ impl PassiveState {
 }
 
 impl App {
-    /// The cards the dock shows now, none when the section is not wanted.
+    /// The generators the dock lists for this search and these filters.
     pub(crate) fn dock_passive_wanted(&self, query: &str) -> Vec<PassiveKind> {
         if self.dock.tag.is_some() {
             return Vec::new();
@@ -208,68 +209,17 @@ impl App {
             .collect()
     }
 
-    /// Draw the heading and one card for each of Resistor and Capacitor.
-    pub(crate) fn dock_passive_section(&mut self, ui: &mut egui::Ui, query: &str) {
-        let cards = self.dock_passive_wanted(query);
-        if cards.is_empty() {
-            return;
+    /// Open the form of this generator, or close it when it is the open one.
+    pub(crate) fn dock_passive_toggle(&mut self, kind: PassiveKind) {
+        if self.dock.passive.is_open(kind) {
+            self.dock.passive.open = None;
+        } else {
+            self.dock.passive.start(kind);
         }
-        let muted = self.muted();
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(t!("library.dock.passive.heading"))
-                .strong()
-                .font(fonts::Role::Caption.font()),
-        );
-        ui.label(fonts::caption(t!("library.dock.passive.intro")).color(muted));
-        ui.add_space(4.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for kind in cards {
-            let (name, tip, summary) = match kind {
-                PassiveKind::Resistor => (
-                    t!("library.dock.passive.resistor.row"),
-                    t!("library.dock.passive.resistor.row.tip"),
-                    t!("library.dock.passive.resistor.summary"),
-                ),
-                PassiveKind::Capacitor => (
-                    t!("library.dock.passive.capacitor.row"),
-                    t!("library.dock.passive.capacitor.row.tip"),
-                    t!("library.dock.passive.capacitor.summary"),
-                ),
-            };
-            let open = self.dock.passive.open == Some(kind);
-            let response = list_row_high(ui, ROW, open, &name, &tip, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&name).strong())
-                            .truncate()
-                            .selectable(false),
-                    );
-                    ui.add(
-                        egui::Label::new(fonts::caption(summary).color(muted))
-                            .truncate()
-                            .selectable(false),
-                    );
-                });
-            });
-            if response.clicked() {
-                if open {
-                    self.dock.passive.open = None;
-                } else {
-                    self.dock.passive.start(kind);
-                }
-            }
-            if open {
-                self.dock_passive_panel(ui, kind);
-            }
-        }
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.add_space(6.0);
     }
 
     /// The choices for the open card, the part they make and the Place button.
-    fn dock_passive_panel(&mut self, ui: &mut egui::Ui, kind: PassiveKind) {
+    pub(crate) fn dock_passive_panel(&mut self, ui: &mut egui::Ui, kind: PassiveKind) {
         let muted = self.muted();
         let chip = |ui: &mut egui::Ui, text: &str, tip: &str, on: bool| {
             ui.add(

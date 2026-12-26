@@ -345,8 +345,15 @@ fn mutated_files_never_panic() {
             }
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        // Either outcome is fine; reaching here means no panic.
-        let _ = read_board_interchange_report(&text);
+        // A refusal is fine; an accepted file must give a board with a real size.
+        if let Ok((p, _)) = read_board_interchange_report(&text) {
+            assert!(
+                p.board.width.is_finite() && p.board.height.is_finite(),
+                "round {round}: board size {} by {}",
+                p.board.width,
+                p.board.height
+            );
+        }
     }
 }
 
@@ -373,9 +380,11 @@ fn no_source_embeds_corpus_files() -> Result<(), String> {
                 let text = std::fs::read_to_string(&p).unwrap_or_default();
                 for line in text.lines() {
                     let embeds = line.contains("include_str!") || line.contains("include_bytes!");
-                    if embeds && line.to_lowercase().contains("opendrone") {
-                        return Err(format!("{} embeds a corpus file", p.display()));
-                    }
+                    assert!(
+                        !(embeds && line.to_lowercase().contains("opendrone")),
+                        "{} embeds a corpus file",
+                        p.display()
+                    );
                 }
             }
         }

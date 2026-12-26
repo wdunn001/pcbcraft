@@ -1,18 +1,14 @@
-//! NeoDen YY1 pick and place files: one placement CSV per board side and a
-//! feeder sheet the operator loads reels from.
-//!
+//! YY1 pick and place files: one placement CSV per board side and a feeder sheet.
 //! # Rules
-//! - Pure text generation; the engine writes through `atomic_write`.
-//! - Every file is CRLF, no BOM, no comma inside a field.
-//! - Coordinates from `placed_rows_unchecked` with the flavour record: positive millimetres
-//!   to two decimals from the lower-left corner (lower-right for bottom, X mirrored).
+//! - Pure text generation. The engine writes through `atomic_write`.
+//! - Every file is CRLF. No BOM. No comma inside a field.
+//! - Coordinates come from `placed_rows_unchecked` with the flavour record. Values are positive millimetres to two decimals. Top origin is lower-left. Bottom origin is lower-right with X mirrored.
 //! - No nozzle column. The nozzle shows as `Head` and `NozzleChange` rows.
-//!
 //! # Dependencies
-//! - crates/doc/src/machine_profile.rs
-//! - crates/doc/src/placement_machine.rs
-//! - crates/io/src/placement_flavour.rs
-//! - crates/io/data/neoden-yy1-flavour.toml
+//! - crates/doc/src/machine_profile.rs (kind, board limit, dialect)
+//! - crates/doc/src/placement_machine.rs (nozzle, feeder, speed, heights)
+//! - crates/io/src/placement_flavour.rs (placed rows and flavour record)
+//! - crates/io/data/neoden-yy1-flavour.toml (YY1 coordinate and rotation rules)
 
 use crate::placement_flavour::{
     PlacementOptions, flavour_rotation, placed_rows_unchecked, placement_flavour_from_toml,
@@ -151,19 +147,16 @@ struct Change {
 }
 
 /// Write the YY1 placement file or files and the feeder sheet for a design.
-///
 /// # Rules
-/// - The profile must be kind `pick_place` with a board limit; larger boards are refused.
-/// - Package names pass through footprint aliases, then rotation offsets are added.
-/// - Nozzle, speed, heights and feeder come from `plan_placement`. Parts are grouped by nozzle.
-///
+/// - The profile must be kind `pick_place` with a board limit. Larger boards are refused.
+/// - Package names pass through footprint aliases. Rotation offsets are then added.
+/// - Nozzle, speed, heights and feeder come from `plan_placement`. Parts group by nozzle.
 /// # Dependencies
-/// - crates/doc/src/machine_profile.rs
-/// - crates/doc/src/placement_machine.rs
-/// - crates/io/src/placement_flavour.rs
-///
+/// - crates/doc/src/machine_profile.rs (kind, board limit, dialect)
+/// - crates/doc/src/placement_machine.rs (`plan_placement`)
+/// - crates/io/src/placement_flavour.rs (placed rows)
 /// # Do not
-/// - Change `placement_text` or write a comma or negative coordinate into a file.
+/// - Change `placement_text`. Write no comma or negative coordinate into a file.
 pub fn placement_neoden_yy1(
     p: &Project,
     side: YySide,
@@ -687,6 +680,20 @@ mod tests {
         assert_eq!(text(&out, "Top.csv")?, golden);
         let sheet = include_str!("../tests/fixtures/neoden_yy1_feeder_sheet.csv");
         assert_eq!(text(&out, "FeederSheet.csv")?, sheet);
+        Ok(())
+    }
+
+    #[test]
+    fn neoden_yy1_leaves_out_a_part_excluded_from_placement() -> Result<(), String> {
+        let mut p = sample();
+        for c in p.components.iter_mut().filter(|c| c.reference == "C1") {
+            c.include_in_placement = false;
+        }
+        let out = placement_neoden_yy1(&p, YySide::Top, &yy1()?, &native())?;
+        let file = text(&out, "Top.csv")?;
+        assert!(file.contains("R1,10k,"), "{file}");
+        assert!(!file.contains("C1,100nF,"), "{file}");
+        assert!(!text(&out, "FeederSheet.csv")?.contains("100nF"));
         Ok(())
     }
 

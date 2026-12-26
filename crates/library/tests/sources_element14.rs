@@ -92,3 +92,25 @@ fn element14_store_id_is_bounded() -> Result<(), SourceError> {
     );
     Ok(())
 }
+
+#[test]
+fn element14_part_number_answers_are_read_under_their_own_name() -> Result<(), SourceError> {
+    let body = include_str!("fixtures/sources/element14_search.json")
+        .replace("keywordSearchReturn", "manufacturerPartNumberSearchReturn");
+    let http = Arc::new(RecordedHttp::new(vec![(
+        HttpRequest {
+            method: "GET".into(),
+            url: catalog_url("RC0603FR-0710KL"),
+            headers: Default::default(),
+            body: Vec::new(),
+        },
+        HttpResponse {
+            status: 200,
+            headers: Default::default(),
+            body: body.into_bytes(),
+        },
+    )]));
+    let source = Element14Source::new(http, keys().map_err(source_err)?);
+    assert_eq!(source.search("RC0603FR-0710KL")?.len(), 1);
+    Ok(())
+}

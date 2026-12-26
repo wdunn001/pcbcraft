@@ -70,3 +70,5 @@ pub use turn::{DEFAULT_TURN_LIMIT, MAX_REQUESTS_PER_TURN, ToolRequest, Turn};
 
 #[cfg(test)]
 mod api_tests;
+#[cfg(test)]
+mod wait_tests;

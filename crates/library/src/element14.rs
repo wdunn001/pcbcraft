@@ -218,7 +218,7 @@ impl Clock for ClockProxy {
 
 #[derive(Deserialize)]
 struct KeywordSearchReturn {
-    #[serde(default)]
+    #[serde(default, alias = "manufacturerPartNumberSearchReturn")]
     keywordSearchReturn: ProductsWrapper,
 }
 

@@ -1,22 +1,17 @@
-//! Path point generation for graphics display.
-//!
-//! Converts Graphic enum variants into `Vec<Point>` sequences suitable for
-//! rendering. Circles and arcs are tessellated to at most 129 points; lines,
-//! rectangles, and polylines pass through their original vertices.
+//! Path points for graphics display.
+//! Each `Graphic` becomes a `Vec<Point>`. Curves tessellate to at most 129 points.
 //!
 //! # Rules
-//! - Invalid graphics (validate() fails) produce empty paths
-//! - Circles are always closed (first == last point)
-//! - Arcs pass exactly through their given midpoint
-//! - Degenerate geometry falls back to minimal point sets
+//! - Failed `validate()` yields an empty path.
+//! - Circles close. Arcs pass through the midpoint. Degenerate cases use few points.
 //!
 //! # Dependencies
-//! - crates/library/src/lib.rs Graphic enum and its validate() method
-//! - crates/geom/src/lib.rs Point type
+//! - crates/library/src/lib.rs (`Graphic`, `validate`)
+//! - crates/geom/src/lib.rs (`Point`)
 //!
 //! # Do not
-//! - Change tessellation counts without updating doc and tests
-//! - Add text glyph generation here (handled by renderer)
+//! - Change tessellation counts without updating doc and tests.
+//! - Add text glyph generation here (handled by renderer).
 
 use crate::Graphic;
 use pcbcraft_geom::Point;

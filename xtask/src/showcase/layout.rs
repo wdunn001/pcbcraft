@@ -1,9 +1,6 @@
-//! Board placement of the showcase, by functional block, and the label audit.
+//! Showcase part placement by block, plus a reference and value label audit.
 //!
-//! Every part is listed once with its centre and rotation. The audit measures
-//! where the canvas draws the reference and value labels and reports any that
-//! land on another label, another part or the board edge, so a placement edit
-//! can be checked without opening the app.
+//! The audit flags labels on another label, part or board edge without opening the app.
 //!
 //! # Rules
 //! - Coordinates are millimetres from the top-left corner of the board.

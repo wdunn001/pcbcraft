@@ -105,7 +105,8 @@ fn a_newcomer_sees_which_files_a_layer_makes() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_an_artifact_go_stale_after_moving_a_track() -> Result<(), String> {
     // The plot stamps a creation time, so the clock is pinned to compare files.
-    pcbcraft_io::with_fixed_clock(1_800_000_000, stale_story)
+    pcbcraft_io::with_fixed_clock(1_800_000_000, stale_story)?;
+    Ok(())
 }
 
 fn stale_story() -> Result<(), String> {

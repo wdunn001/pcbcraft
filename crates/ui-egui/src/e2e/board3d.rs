@@ -745,3 +745,206 @@ fn a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off() -> Result<(), St
     );
     Ok(())
 }
+
+/// The component under the point of the 3D view where `at` on the top face is drawn.
+fn part_under(app: &App, at: Point) -> Result<Option<Id>, String> {
+    let rect = app.view3d.rect;
+    let top = [at.x, at.y, app.project.board.thickness];
+    let (pos, _) = app
+        .view3d
+        .project_point(rect, top)
+        .ok_or("the point is in front of the camera")?;
+    Ok(app.view3d.pick(rect, pos).map(|(id, _)| id))
+}
+
+/// True when the board slab has a top face triangle over `at`.
+fn slab_covers(app: &App, at: Point) -> Result<bool, String> {
+    let mesh = pcbcraft_io::board_mesh(&app.project, pcbcraft_io::MeshLayers::default())?;
+    let slab = mesh
+        .parts
+        .iter()
+        .find(|p| p.kind == pcbcraft_io::PartKind::Board)
+        .ok_or("the 3D view has no board")?;
+    let top = app.project.board.thickness;
+    Ok(slab.indices.as_chunks::<3>().0.iter().any(|t| {
+        let v = t.map(|i| slab.positions[i as usize]);
+        let sides = [0, 1, 2].map(|i| {
+            let (a, b) = (v[i], v[(i + 1) % 3]);
+            (b[0] - a[0]) * (at.y - a[1]) - (b[1] - a[1]) * (at.x - a[0])
+        });
+        v.iter().all(|p| (p[2] - top).abs() < 1e-9) && sides.iter().all(|s| *s > 0.0)
+    }))
+}
+
+#[test]
+fn a_newcomer_adds_a_cutout_and_sees_it_in_the_3d_view() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let board = &app.project.board;
+    let centre = Point::new(board.width / 2.0 + 0.1, board.height / 2.0 + 0.2);
+    assert!(
+        slab_covers(&app, centre)?,
+        "before the cutout the board is solid in the middle"
+    );
+    let before = app.view3d.board_slab_vertex_count();
+    let added = app.tool_call(
+        "board.cutout.add",
+        json!({ "center": { "x": centre.x, "y": centre.y }, "radius": 3.0 }),
+    );
+    assert!(added, "the cutout is added to the board");
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.view3d.board_slab_vertex_count() > before,
+        "the 3D board gains the walls of the cutout"
+    );
+    assert!(!slab_covers(&app, centre)?, "the board is open there");
+    assert_eq!(
+        part_under(&app, centre)?,
+        None,
+        "clicking through the cutout picks nothing"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let width = app.project.board.width;
+    let inside = Point::new(width / 2.0 + 0.1, 1.2);
+    assert!(
+        slab_covers(&app, inside)?,
+        "before the notch the edge is solid"
+    );
+    let cut = app.tool_call(
+        "board.notch",
+        json!({ "segment": 0, "at": width / 2.0, "width": 6.0, "depth": 3.0 }),
+    );
+    assert!(cut, "the notch is cut into the first edge");
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !slab_covers(&app, inside)?,
+        "the 3D board shows the notch at the edge"
+    );
+    Ok(())
+}
+
+/// How many pixels of the current 3D picture are painted in the assembly mark colour.
+fn mark_pixels(app: &App) -> Result<usize, String> {
+    let picture = app
+        .view3d
+        .still_picture(400, 400)
+        .ok_or("the 3D view has no board")?;
+    Ok(picture
+        .pixels
+        .iter()
+        .filter(|p| {
+            let [r, g, b, _] = p.to_array().map(u16::from);
+            r > 2 * g && b > 2 * g && r > 30
+        })
+        .count())
+}
+
+fn place_mark(ctx: &egui::Context, app: &mut App, layer: &str) -> bool {
+    let (x, y) = (
+        app.project.board.width / 2.0,
+        app.project.board.height / 2.0,
+    );
+    let placed = app.tool_call(
+        "board.fiducial_place",
+        json!({ "position": { "x": x, "y": y }, "diameter": 3.0, "layer": layer }),
+    );
+    for _ in 0..4 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    placed
+}
+
+#[test]
+fn a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    assert_eq!(mark_pixels(&app)?, 0, "a board without marks shows none");
+    assert!(
+        place_mark(&ctx, &mut app, "F.Cu"),
+        "the mark is placed on top"
+    );
+    assert!(mark_pixels(&app)? > 0, "the mark shows in its own colour");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_under_the_3d_view_what_could_not_be_cut() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let (x, y) = (
+        app.project.board.width / 2.0,
+        app.project.board.height / 2.0,
+    );
+    for dx in [0.0, 1.0] {
+        assert!(
+            app.tool_call(
+                "board.hole_place",
+                json!({ "position": { "x": x + dx, "y": y }, "diameter": 3.2 }),
+            ),
+            "the hole is drilled"
+        );
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "were not cut")?,
+        "the line under the board says a hole was left out"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_flips_the_board_and_finds_the_back_marks() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    assert!(
+        place_mark(&ctx, &mut app, "B.Cu"),
+        "the mark is placed underneath"
+    );
+    assert_eq!(mark_pixels(&app)?, 0, "from above the back mark is hidden");
+    let centre = app.view3d.rect.center();
+    for _ in 0..2 {
+        drag(&ctx, &mut app, centre, egui::vec2(0.0, -200.0));
+    }
+    assert!(
+        mark_pixels(&app)? > 0,
+        "turning the board over shows the mark"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let (x, y) = (
+        app.project.board.width / 2.0,
+        app.project.board.height / 2.0,
+    );
+    // Near the far end of the slot, clear of the round part at its start.
+    let far_end = Point::new(x + 3.9, y + 0.2);
+    assert!(
+        slab_covers(&app, far_end)?,
+        "before the slot the board is solid there"
+    );
+    let before = app.view3d.board_slab_vertex_count();
+    let milled = app.tool_call(
+        "hole.slot",
+        json!({ "start": { "x": x - 4.0, "y": y }, "end": { "x": x + 4.0, "y": y }, "width": 2.0 }),
+    );
+    assert!(milled, "the slot is milled");
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.view3d.board_slab_vertex_count() > before,
+        "the 3D board gains the walls of the slot"
+    );
+    assert!(
+        !slab_covers(&app, far_end)?,
+        "the board is open along the whole slot"
+    );
+    Ok(())
+}

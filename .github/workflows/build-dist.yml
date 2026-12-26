@@ -202,8 +202,21 @@ jobs:
           deb_file="dist/pcbcraft-${VERSION}-${PLATFORM}.deb"
           test -s "$deb_file" || { echo "missing .deb $deb_file" >&2; exit 1; }
           sudo apt-get install -y --no-install-recommends "./$deb_file"
-          pcbcraft-cli help
+          pcbcraft-cli --help
+          pcbcraft --help
           echo "package smoke test passed"
+      - name: Package smoke test (install .rpm on Fedora, start both programs)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          rpm_file="pcbcraft-${VERSION}-${PLATFORM}.rpm"
+          test -s "dist/$rpm_file" || { echo "missing .rpm $rpm_file" >&2; exit 1; }
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:44 sh -ec \
+            "dnf install -y /dist/$rpm_file && pcbcraft-cli --help && pcbcraft --help"
       - name: Package
         shell: bash
         env:
@@ -329,7 +342,7 @@ jobs:
         run: |
           tarball="dist/pcbcraft-$PCBCRAFT_DIST_TAG-linux-${{ matrix.arch }}.tar.gz"
           test -s "$tarball"
-          packaging/linux/flatpak-bundle.sh --no-test "$tarball"
+          packaging/linux/flatpak-bundle.sh "$tarball"
       - name: Version-less Flatpak name for latest download links
         shell: bash
         env:
@@ -388,7 +401,7 @@ jobs:
         run: |
           snap_file="dist/pcbcraft-$PCBCRAFT_DIST_TAG-linux-${{ matrix.arch }}.snap"
           sudo snap install --dangerous "$snap_file"
-          snap info --verbose "$snap_file" | head -n 12
+          snap info --verbose "$snap_file" | sed -n "1,12p"
           pcbcraft.cli help >/dev/null
       - name: Version-less snap name for latest download links
         shell: bash

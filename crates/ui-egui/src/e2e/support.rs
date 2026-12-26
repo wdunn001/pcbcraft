@@ -51,8 +51,8 @@ pub(crate) fn use_recorded_library(app: &mut App, name: &str) -> Result<(), Stri
 /// gives up. A loaded runner can starve that thread for minutes, so the limit is three minutes.
 const WORKER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
-/// Draw frames, sleeping a little between them, until `done` holds or a
-/// minute has passed. Returns whether `done` held.
+/// Draw frames until `done` holds or the answer limit passes. Returns whether
+/// `done` held.
 ///
 /// The library browser answers on a worker thread, so a story that acts and
 /// then looks at the next frame races that thread whenever the machine is
@@ -61,7 +61,7 @@ const WORKER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(
 ///
 /// # Rules
 /// - Draws at least one frame before it first asks `done`.
-/// - Sleeps 25 ms between frames so the worker thread gets the processor.
+/// - Never sleeps; each try is another frame.
 ///
 /// # Dependencies
 /// - crates/ui-egui/src/e2e/support.rs (frame, the one frame driver)
@@ -83,7 +83,6 @@ pub(crate) fn waits_until(
         if started.elapsed() > WORKER_ANSWER_LIMIT {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
 
@@ -102,7 +101,6 @@ pub(crate) fn waits_for_text(
         if started.elapsed() > WORKER_ANSWER_LIMIT {
             return Ok(false);
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
 

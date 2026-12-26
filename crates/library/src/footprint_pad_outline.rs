@@ -1,4 +1,12 @@
 //! Pad copper outlines in footprint-local coordinates (millimetres, y down).
+//!
+//! # Rules
+//! - Outlines are closed rings in footprint space for overlap and clearance checks.
+//! - All standard pad shapes map to a vertex ring; rotation is applied after shape construction.
+//!
+//! # Dependencies
+//! - crates/library/src/lib.rs `FootprintPad`, `PadShape`, `PadChamfer`
+//! - crates/geom/src/lib.rs `Point`, polygon edge and intersection helpers
 use crate::{FootprintPad, PadChamfer, PadShape};
 use pcbcraft_geom::{Point, point_in_polygon, polygon_edges, segments_cross};
 
@@ -11,8 +19,8 @@ const OUTLINE_ARC_STEPS: usize = 16;
 /// - All pad shapes are supported: circle, oval, roundrect, chamfered, custom
 ///
 /// # Dependencies
-/// - crates/library/src/footprint_pad_outline.rs [`FootprintPad`] for pad geometry
-/// - crates/library/src/footprint_pad_outline.rs [`pcbcraft_geom::Point`] for coordinate math
+/// - crates/library/src/lib.rs `FootprintPad`
+/// - crates/geom/src/lib.rs `Point`
 ///
 /// # Do not
 /// - Assume the returned ring is convex; custom polygons may be concave
@@ -205,12 +213,16 @@ mod tests {
     fn pad_outline_closed_repeats_first_vertex_on_rect_pad() -> Result<(), String> {
         let pad = smd_rect(Point::new(10.0, 20.0), Point::new(2.0, 4.0));
         let outline = pad_outline_closed(&pad);
-        if outline.len() != 5 {
-            return Err("rect outline must have five closed points".into());
-        }
-        if outline.first() != outline.last() {
-            return Err("closed outline must repeat the first vertex".into());
-        }
+        assert_eq!(
+            outline.len(),
+            5,
+            "rect outline must have five closed points"
+        );
+        assert_eq!(
+            outline.first(),
+            outline.last(),
+            "closed outline must repeat the first vertex"
+        );
         let expected = [
             Point::new(9.0, 18.0),
             Point::new(11.0, 18.0),
@@ -218,9 +230,7 @@ mod tests {
             Point::new(9.0, 22.0),
         ];
         for (got, want) in outline.iter().take(4).zip(expected) {
-            if *got != want {
-                return Err("rect pad corner mismatch".into());
-            }
+            assert_eq!(*got, want, "rect pad corner mismatch");
         }
         Ok(())
     }
@@ -229,13 +239,15 @@ mod tests {
     fn pad_outlines_overlap_detects_shared_interior_not_mere_touch() -> Result<(), String> {
         let left = smd_rect(Point::new(-1.0, 0.0), Point::new(2.0, 2.0));
         let right = smd_rect(Point::new(1.0, 0.0), Point::new(2.0, 2.0));
-        if !pad_outlines_overlap(&left, &right) {
-            return Err("1 mm overlap on 2 mm pads must count".into());
-        }
+        assert!(
+            pad_outlines_overlap(&left, &right),
+            "1 mm overlap on 2 mm pads must count"
+        );
         let gap = smd_rect(Point::new(2.01, 0.0), Point::new(2.0, 2.0));
-        if pad_outlines_overlap(&left, &gap) {
-            return Err("separated pads must not overlap".into());
-        }
+        assert!(
+            !(pad_outlines_overlap(&left, &gap)),
+            "separated pads must not overlap"
+        );
         Ok(())
     }
 
@@ -262,9 +274,7 @@ mod tests {
             raw_source: String::new(),
         };
         let open_len = pad_outline_closed(&pad).len().saturating_sub(1);
-        if open_len != 5 {
-            return Err("one chamfered corner adds a vertex".into());
-        }
+        assert_eq!(open_len, 5, "one chamfered corner adds a vertex");
         Ok(())
     }
 }
@@ -296,12 +306,16 @@ mod outline_unit_tests {
     fn pad_outline_closed_repeats_first_vertex_on_rect_pad() -> Result<(), String> {
         let pad = smd_rect(Point::new(10.0, 20.0), Point::new(2.0, 4.0));
         let outline = pad_outline_closed(&pad);
-        if outline.len() != 5 {
-            return Err("rect outline must have five closed points".into());
-        }
-        if outline.first() != outline.last() {
-            return Err("closed outline must repeat the first vertex".into());
-        }
+        assert_eq!(
+            outline.len(),
+            5,
+            "rect outline must have five closed points"
+        );
+        assert_eq!(
+            outline.first(),
+            outline.last(),
+            "closed outline must repeat the first vertex"
+        );
         let expected = [
             Point::new(9.0, 18.0),
             Point::new(11.0, 18.0),
@@ -309,9 +323,7 @@ mod outline_unit_tests {
             Point::new(9.0, 22.0),
         ];
         for (got, want) in outline.iter().take(4).zip(expected) {
-            if *got != want {
-                return Err("rect pad corner mismatch".into());
-            }
+            assert_eq!(*got, want, "rect pad corner mismatch");
         }
         Ok(())
     }
@@ -320,13 +332,15 @@ mod outline_unit_tests {
     fn pad_outlines_overlap_detects_shared_interior_not_mere_touch() -> Result<(), String> {
         let left = smd_rect(Point::new(-1.0, 0.0), Point::new(2.0, 2.0));
         let right = smd_rect(Point::new(1.0, 0.0), Point::new(2.0, 2.0));
-        if !pad_outlines_overlap(&left, &right) {
-            return Err("1 mm overlap on 2 mm pads must count".into());
-        }
+        assert!(
+            pad_outlines_overlap(&left, &right),
+            "1 mm overlap on 2 mm pads must count"
+        );
         let gap = smd_rect(Point::new(2.01, 0.0), Point::new(2.0, 2.0));
-        if pad_outlines_overlap(&left, &gap) {
-            return Err("separated pads must not overlap".into());
-        }
+        assert!(
+            !(pad_outlines_overlap(&left, &gap)),
+            "separated pads must not overlap"
+        );
         Ok(())
     }
 
@@ -353,9 +367,7 @@ mod outline_unit_tests {
             raw_source: String::new(),
         };
         let open_len = pad_outline_closed(&pad).len().saturating_sub(1);
-        if open_len != 5 {
-            return Err("one chamfered corner adds a vertex".into());
-        }
+        assert_eq!(open_len, 5, "one chamfered corner adds a vertex");
         Ok(())
     }
 }

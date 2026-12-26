@@ -1,9 +1,8 @@
-//! Repository automation. Every CI job calls one of these subcommands, so a
-//! failing job can be reproduced locally with the same command.
+//! CI `cargo xtask` subcommands. Replay any workflow job locally.
 //!
 //! # Rules
-//! - Every CI job calls one subcommand; add the subcommand here before the job.
-//! - Subcommands print what they run and fail with a non-zero exit code.
+//! - One subcommand per CI job. Add the subcommand before the job.
+//! - Print the command and exit non-zero on failure.
 //!
 //! # Dependencies
 //! - .github/workflows/ci.yml
@@ -12,11 +11,12 @@
 //! - xtask/src/doc_check.rs
 //! - xtask/src/tooltips.rs
 //! - xtask/src/status_data.rs
+//! - xtask/src/status_git.rs
 //! - xtask/src/i18n.rs
 //! - xtask/src/a11y.rs
 //!
 //! # Do not
-//! - Add a CI step that has no `cargo xtask` command behind it.
+//! - Add a CI step with no matching `cargo xtask` subcommand.
 mod a11y;
 mod changeset;
 mod compliance_lists;
@@ -28,6 +28,7 @@ mod lint;
 mod registry_check;
 mod showcase;
 mod status_data;
+mod status_git;
 mod status_schema;
 mod test_standards;
 mod tooltips;
@@ -44,7 +45,8 @@ const USAGE: &str = "usage: cargo xtask <command>
   layers       dependency layers only
   fmt          rustfmt check
   clippy       clippy on all targets with warnings denied
-  test         workspace tests (cargo-nextest when installed) and doctests
+  test         workspace tests (cargo-nextest when installed), datasheet-spike tests, and doctests
+  datasheet-spike  cargo test in examples/datasheet-spike (issue #368 harness)
   bench        timed large-board bench (release, ignored tests)
   wasm         [--optimize] wasm-check, then wasm-bundle
   wasm-check   WebAssembly check of the shared UI and browser entry point, and wasm clippy
@@ -77,10 +79,10 @@ tooltips     [--strict] check tooltip text against docs/tooltips.md
   e2e          full a_newcomer suite plus the tooltip and story coverage gate
   showcase     regenerate the sample projects in examples/ from engine commands
   test-standards [--bless] test hygiene ratchet over crates/ and apps/ against ci/test-standards-baseline.txt
-  screenshots  [--out DIR] [--bin PATH] capture the desktop UI views as PNG files
+  screenshots  [--out DIR] [--bin PATH] [--sheet PAGE] capture the desktop UI views as PNG files
   visual-gate  compare current screenshots against baselines in target/baselines (run screenshots first)
   board3d-bench  run the six-hundred-part 3D render regression test
-  status-data  [--refresh] write site/src/data/status.json from the cached tracker snapshot
+  status-data  [--refresh] [--no-network] [--check FILE] write site/src/data/status.json from the cached tracker snapshot
 ";
 
 /// Packages built for wasm32. Kept in one place so `ci` and `wasm` agree.
@@ -287,6 +289,16 @@ fn bench() -> Result<(), String> {
     ])
 }
 
+/// Runs `cargo test` in the standalone datasheet spike crate (issue #368).
+fn datasheet_spike() -> Result<(), String> {
+    let root = root()?;
+    let dir = root.join("examples/datasheet-spike");
+    if !dir.is_dir() {
+        return Err("examples/datasheet-spike is missing".into());
+    }
+    run_in_dir("cargo", &["test", "--locked"], &dir)
+}
+
 /// Runs workspace tests with nextest when installed, plus doctests.
 fn test() -> Result<(), String> {
     // Exports stamp the creation time to the second, so tests that compare two
@@ -310,9 +322,28 @@ fn test() -> Result<(), String> {
             "cargo",
             &["test", "--workspace", "--locked", "--doc"],
             &pinned,
-        )
+        )?;
     } else {
-        run_env("cargo", &["test", "--workspace", "--locked"], &pinned)
+        run_env("cargo", &["test", "--workspace", "--locked"], &pinned)?
+    }
+    datasheet_spike()
+}
+
+fn run_in_dir(bin: &str, args: &[&str], dir: &Path) -> Result<(), String> {
+    let status = Command::new(bin)
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .map_err(|e| format!("{bin} in {}: {e}", dir.display()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{bin} {:?} failed in {} (exit {:?})",
+            args,
+            dir.display(),
+            status.code()
+        ))
     }
 }
 
@@ -730,10 +761,32 @@ fn option_value(args: &[String], key: &str) -> Option<String> {
         .cloned()
 }
 
+/// App arguments for one screenshot view, forwarding `--sheet PAGE` to schematic captures.
+fn view_capture_args(view_args: &[&str], sheet: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = view_args.iter().map(|s| (*s).to_string()).collect();
+    let schematic = view_args
+        .windows(2)
+        .any(|w| w[0] == "--tab" && w[1] == "schematic");
+    let has_sheet_page = view_args
+        .iter()
+        .enumerate()
+        .any(|(i, a)| *a == "--sheet" && view_args.get(i + 1).is_some_and(|n| !n.starts_with('-')));
+    if schematic
+        && sheet.is_some()
+        && !has_sheet_page
+        && let Some(page) = sheet
+    {
+        out.push("--sheet".into());
+        out.push(page.into());
+    }
+    out
+}
+
 /// Run the desktop app once per view with `--capture`. Needs a display; in CI
 /// this runs under Xvfb with Mesa's software Vulkan driver.
 fn screenshots(args: &[String]) -> Result<(), String> {
     let root = root()?;
+    let sheet = option_value(args, "--sheet");
     let out = option_value(args, "--out")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target").join("screenshots"));
@@ -758,8 +811,12 @@ fn screenshots(args: &[String]) -> Result<(), String> {
         let png = out.join(format!("{stem}.png"));
         let _ = std::fs::remove_file(&png);
         let png_arg = png.to_string_lossy().into_owned();
-        let mut full: Vec<&str> = view_args.to_vec();
-        full.extend(["--size", CAPTURE_SIZE, "--capture", &png_arg]);
+        let mut full = view_capture_args(view_args, sheet.as_deref());
+        full.extend(
+            ["--size", CAPTURE_SIZE, "--capture", &png_arg]
+                .into_iter()
+                .map(str::to_owned),
+        );
         // A fresh configuration folder per view, so saved preferences (left tab, recents)
         // never leak from one capture into the next or from the person running this.
         let scratch = out.join(".config").join(stem);
@@ -770,7 +827,7 @@ fn screenshots(args: &[String]) -> Result<(), String> {
         }
         println!("+ {} {}", bin.display(), full.join(" "));
         let mut child = Command::new(&bin)
-            .args(&full)
+            .args(full)
             .env("XDG_CONFIG_HOME", &config)
             .env("XDG_DATA_HOME", &data)
             .current_dir(&root)
@@ -929,6 +986,7 @@ fn run() -> Result<(), String> {
         "fmt" => fmt()?,
         "clippy" => clippy()?,
         "test" => test()?,
+        "datasheet-spike" => datasheet_spike()?,
         "bench" => bench()?,
         "coverage" => coverage::run(&root()?, args.get(1..).unwrap_or(&[]))?,
         "e2e" => e2e()?,
@@ -1171,5 +1229,32 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod screenshot_args_tests {
+    use super::view_capture_args;
+
+    #[test]
+    fn schematic_screenshot_args_forward_each_sheet_page() {
+        let schematic = &["--sample", "--tab", "schematic"];
+        for page in ["Main", "Compute", "2"] {
+            let args = view_capture_args(schematic, Some(page));
+            assert!(
+                args.windows(2).any(|w| w[0] == "--sheet" && w[1] == page),
+                "each page name is forwarded: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_screens_keep_a_bare_sheet_flag() {
+        let layout = &["--sample", "--tab", "pcb", "--sheet"];
+        let args = view_capture_args(layout, Some("ignored"));
+        assert!(
+            !args.iter().any(|a| a == "ignored"),
+            "layout views already name --sheet for the bottom panel"
+        );
     }
 }

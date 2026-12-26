@@ -51,12 +51,7 @@ fn a_newcomer_types_a_chip_number_clicks_the_card_and_gets_a_real_part() -> Resu
             &mut app,
             "button:STM#F#R#Tx, Open library \u{b7} CC-BY-SA #.#",
         )?;
-        let started = pcbcraft_clock::instant_now();
-        while !placed() && started.elapsed() < std::time::Duration::from_secs(15) {
-            frame(&ctx, &mut app, vec![], none);
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        if placed() {
+        if waits_until(&ctx, &mut app, |_| placed()) {
             break;
         }
     }

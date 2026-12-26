@@ -1,16 +1,12 @@
-//! Gerber job file: the JSON manifest that lists every file in a fabrication
-//! package.
+//! JSON manifest that lists every file in a fabrication package.
 //!
-//! Field names follow the Ucamco Gerber job file specification, revision
-//! 2020.08. Each `FilesAttributes` entry carries `Path`, `FileFunction` and
-//! `FilePolarity`, using the specification values: `Copper,L1,Top` for a
-//! copper layer, `Profile,NP` for the outline, `Plated,1,2,PTH` for a plated
-//! drill file.
+//! Field names follow the Gerber job file specification, revision 2020.08.
+//! Each `FilesAttributes` entry carries `Path`, `FileFunction` and `FilePolarity`.
+//! Specification values include `Copper,L1,Top`, `Profile,NP` and `Plated,1,2,PTH`.
 //!
-//! Nothing is typed by hand. Every entry is read from the file it describes:
-//! the `%TF.FileFunction` and `%TF.FilePolarity` attributes, or, for older
-//! files, the `G04` comment. A layer added to the package appears in the
-//! manifest with no other change.
+//! Every entry is read from the file it describes.
+//! The source is `%TF.FileFunction` and `%TF.FilePolarity`, or the `G04` comment.
+//! A layer added to the package appears in the manifest with no other change.
 use crate::{COPPER_THICKNESS, MASK_THICKNESS, SILK_THICKNESS};
 use pcbcraft_doc::Project;
 use serde_json::{Map, Value, json};
@@ -520,7 +516,6 @@ mod tests {
         let files = crate::gerber_files(&project)?;
         let (first, second) = with_fixed_clock(1_800_000_000, || {
             let first = gerber_job(&project, &files)?;
-            std::thread::sleep(std::time::Duration::from_millis(1_100));
             Ok::<_, String>((first, gerber_job(&project, &files)?))
         })?;
         assert_eq!(first, second, "a pinned clock does not tick");

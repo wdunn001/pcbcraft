@@ -60,6 +60,11 @@
   status: available
   evidence: [file:crates/ui-egui/src/pages.rs]
 - area: schematic
+  name: Shared supply pins on every unit
+  summary: A part with several units can draw its supply pins on each one and still keep one net and one pad for each pin number.
+  status: available
+  evidence: [test:a_newcomer_places_a_quad_amp_with_shared_supply_pins]
+- area: schematic
   name: Preview before you place
   summary: Add tools show a translucent preview of the item under the pointer on the schematic and the layout.
   status: available
@@ -155,6 +160,16 @@
   summary: Route nets by net, layer or whole board with rip-up and retry, a seed for repeatable results and one undo for the run. It is a command with no panel yet.
   status: browser
   evidence: [command:route.auto, test:route_auto_one_undo_reverses_whole_run]
+- area: layout
+  name: Arrange unlocked parts
+  summary: An Arrange button moves the unlocked parts into a better placement in one undo step, and locked parts stay put.
+  status: available
+  evidence: [test:a_newcomer_lets_the_app_arrange_the_unlocked_parts]
+- area: layout
+  name: Slots and notched pads
+  summary: Cut a slot and read its width and length in the hole list, or draw a pad with a notch in one edge.
+  status: available
+  evidence: [test:a_newcomer_drills_a_slot_and_reads_how_long_it_is, test:a_newcomer_draws_a_notched_pad]
 
 # ---------- Libraries and part search ----------
 - area: libraries
@@ -186,6 +201,11 @@
   summary: Typed manufacturer, part number, description and supplier numbers on a part, edited in Properties and read by the bill of materials.
   status: browser
   evidence: [command:component.set_sourcing, command:component.set_supplier]
+- area: libraries
+  name: Hidden symbol pins
+  summary: Tick a box in the symbol editor to leave a pin off the schematic drawing.
+  status: available
+  evidence: [test:a_newcomer_hides_a_symbol_pin_from_the_schematic]
 - area: libraries
   name: Library tab
   summary: Read a part's details, cached prices, 3D model and sources in one tab with Sources, Parts and Machines pages, compare parts side by side and edit their symbols, footprints and model alignment; also import symbols and footprints from files on disk into the project library.
@@ -223,9 +243,34 @@
   evidence: [test:a_newcomer_finds_the_sources_page_in_the_library_tab, test:a_newcomer_adds_a_folder_sees_its_counts_switches_it_and_removes_it]
 - area: libraries
   name: Publish and install libraries
-  summary: The engine can publish a library as a hash-checked bundle with private lines removed, list publications and install one. There is no panel or MCP tool for it yet.
+  summary: MCP tools publish a library item into a registry folder with verified file hashes and install it from there. There is no panel for it yet.
   status: desktop
-  evidence: [test:publish_install_round_trip_verifies_hashes_and_strips_privacy]
+  evidence: [mcp:registry.publish, mcp:registry.install, test:a_newcomer_publishes_a_part_and_installs_it_from_a_registry_folder]
+- area: libraries
+  name: Chip resistors and capacitors by value
+  summary: Pick a series, size and value, and place the matching resistor or capacitor with its symbol and footprint.
+  status: available
+  evidence: [test:a_newcomer_makes_a_4k7_resistor_from_its_card_and_places_it_on_the_schematic, test:a_newcomer_places_a_100_nanofarad_capacitor_on_the_board_in_one_undo_step]
+- area: libraries
+  name: Digi-Key search with your own key
+  summary: Add your own Digi-Key key and see stock in part search, with dated saved answers when you are offline.
+  status: available
+  evidence: [test:a_newcomer_follows_the_card_and_adds_a_digikey_key, test:a_newcomer_searches_a_part_number_and_sees_a_digikey_result, test:a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer]
+- area: libraries
+  name: Datasheet reader
+  summary: Read a part's datasheet, search and copy its text, and press a value read from it to see where it came from.
+  status: available
+  evidence: [test:a_newcomer_searches_a_datasheet_and_steps_through_the_results, test:a_newcomer_selects_datasheet_text_and_copies_it, test:a_newcomer_clicks_a_datasheet_value_and_sees_where_it_was_read]
+- area: libraries
+  name: Parts grid
+  summary: Sort, filter and edit every part in a table, with layout columns for side, rotation, lock and position.
+  status: available
+  evidence: [test:a_newcomer_sorts_and_filters_the_parts_grid, test:a_newcomer_renames_a_value_in_the_grid_and_it_is_one_undo_step, test:a_newcomer_turns_on_layout_columns_in_the_parts_grid_and_finds_side_rotation_locked_x_and_y]
+- area: libraries
+  name: Export library files
+  summary: Write an edited symbol to a library file you choose.
+  status: desktop
+  evidence: [test:a_newcomer_exports_their_edited_part_to_a_file]
 
 # ---------- Rules and checks ----------
 - area: rules
@@ -263,23 +308,43 @@
   status: browser
   evidence: [command:impedance.calc]
 - area: rules
+  name: Crosstalk limits
+  summary: Set the gap and length limits of the crosstalk checks for a project, by command or MCP. There is no panel for them yet.
+  status: browser
+  evidence: [command:rules.crosstalk_limits, test:a_newcomer_changes_the_crosstalk_limits]
+- area: rules
   name: Board statistics
   summary: Count footprints, routed copper length, vias, zones and drilled holes.
   status: browser
   evidence: [command:board.statistics]
 - area: rules
   name: Analyze tab
-  summary: A tab between Layout and Manufacture. Its Checks page re-runs the checks and its Net classes page lists the net classes of the design. The other pages say what is missing.
+  summary: A tab between Layout and Manufacture. It re-runs the checks, lists the net classes and shows probe voltages, and pages with no data yet say what is missing.
   status: available
-  evidence: [test:a_newcomer_runs_the_checks_again_from_analyze, test:a_newcomer_reads_the_net_classes_of_the_design, test:a_newcomer_is_told_what_is_missing_on_the_pages_with_no_data_source]
+  evidence: [test:a_newcomer_runs_the_checks_again_from_analyze, test:a_newcomer_reads_the_net_classes_of_the_design, test:a_newcomer_is_told_what_is_missing_on_the_pages_with_no_data_source, test:a_newcomer_probes_a_net_and_reads_its_voltage]
+- area: rules
+  name: DC voltage probes
+  summary: Put a probe on a schematic net or pin, or on a layout pad, track or via, and read its DC voltage.
+  status: available
+  evidence: [test:a_newcomer_probes_a_net_and_reads_its_voltage, test:a_newcomer_probes_a_pad_and_a_track_on_the_layout]
+- area: rules
+  name: Expected probe voltage
+  summary: Give a probe a minimum and maximum voltage and see whether the simulated reading is in range.
+  status: available
+  evidence: [test:a_newcomer_checks_a_probe_against_the_voltage_it_should_read]
+- area: rules
+  name: Impedance targets on net classes
+  summary: Give a net class a target impedance and an allowed error, and get a finding when a differential pair misses it.
+  status: available
+  evidence: [test:a_newcomer_gives_a_class_a_target_impedance_and_an_allowed_error, test:a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target]
 
 # ---------- 3D view ----------
 - area: view3d
   name: 3D view
-  summary: See the board as a 3D model with default part bodies. Model files are not loaded.
+  summary: See the board as a 3D model, with each part drawn from its model file or from a generated body with metal pins.
   status: browser
   key: true
-  evidence: [test:a_newcomer_opens_the_3d_view_and_sees_the_parts]
+  evidence: [test:a_newcomer_opens_the_3d_view_and_sees_the_parts, test:a_newcomer_sees_the_real_part_model_in_3d, test:a_newcomer_opens_the_3d_view_and_every_part_shows_a_model_or_a_generated_body_with_pins]
 - area: view3d
   name: Turn the board around
   summary: Orbit the board with the pointer to look at any side.
@@ -297,6 +362,21 @@
   summary: Read the board as a triangle mesh, or write a STEP file of the outline and pads.
   status: desktop
   evidence: [mcp:board_mesh, mcp:step.write]
+- area: view3d
+  name: Chip markings
+  summary: Chip bodies carry their printed marking in 3D, and an option switches it off.
+  status: available
+  evidence: [test:a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off]
+- area: view3d
+  name: Cutouts and holes through the 3D board
+  summary: Cutouts, edge notches and slots are cut through the 3D board, and a line under the view says what could not be cut.
+  status: available
+  evidence: [test:a_newcomer_adds_a_cutout_and_sees_it_in_the_3d_view, test:a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d, test:a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view, test:a_newcomer_reads_under_the_3d_view_what_could_not_be_cut]
+- area: view3d
+  name: Assembly marks in 3D
+  summary: Assembly marks show in their own colour on the top and the bottom of the 3D board.
+  status: available
+  evidence: [test:a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view, test:a_newcomer_flips_the_board_and_finds_the_back_marks]
 
 # ---------- Outputs and fabrication ----------
 - area: outputs
@@ -376,9 +456,9 @@
   evidence: [command:dxf.import, command:svg.import, command:image.trace]
 - area: machines
   name: Reflow oven profiles
-  summary: A reflow oven is a built-in machine type, and oven profiles can be added, listed and removed by command. There is no profile panel yet.
+  summary: A reflow oven is a machine type you can add from the machine list, and its temperature profiles are added, listed and removed by command. There is no profile editing panel yet.
   status: desktop
-  evidence: [command:reflow.profile_add, command:reflow.profile_list, command:reflow.profile_remove, test:reflow_oven_profiles_can_be_added_listed_and_removed]
+  evidence: [command:reflow.profile_add, command:reflow.profile_list, command:reflow.profile_remove, test:reflow_oven_profiles_can_be_added_listed_and_removed, test:a_newcomer_creates_a_blank_reflow_oven_and_sees_its_card]
 
 # ---------- Assistant and MCP ----------
 - area: assistant
@@ -451,6 +531,11 @@
   summary: Interface text comes from a catalog, and the app can switch to another language.
   status: browser
   evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.txt]
+- area: access
+  name: Your own tool keys
+  summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.
+  status: available
+  evidence: [test:a_newcomer_changes_a_tool_key_and_a_modifier]
 
 # ---------- Browser build ----------
 - area: browser
@@ -465,6 +550,11 @@
   status: browser
   key: true
   evidence: [mcp:sample_design]
+- area: browser
+  name: Edits survive a reload
+  summary: The browser keeps a copy of the project as you work and opens it again after a reload.
+  status: browser
+  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit]
 - area: browser
   name: Project archive
   summary: Write the whole design with its attached files to one archive a colleague can open.

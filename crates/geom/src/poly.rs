@@ -10,6 +10,12 @@
 //!
 //! Callers bound their own input. A boolean never fails, and [`offset`] returns
 //! `None` only when the requested offset leaves the integer coordinate range.
+//!
+//! # Rules
+//! - Coordinates snap to one nanometre on the internal grid before each operation.
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs
 
 use crate::{Point, polygon_area};
 use i_overlay::core::fill_rule::FillRule;

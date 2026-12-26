@@ -130,25 +130,16 @@ pub fn listing_from_symbol(
 /// Listings for a run of symbols, clipped to `room` records.
 ///
 /// # Rules
-/// `room` is at most [`MAX_LISTINGS`]; a larger one is lowered to it.
-/// `total_known` counts every symbol offered, clipped or not.
-/// # Dependencies
-/// [`listing_from_symbol`] in this file.
-/// # Do not
-/// Read files or skip symbols silently.
-/// Convert multiple symbols to listings with clipping.
-///
-/// # Rules
-/// - Takes at most `room` symbols, clipped to [`MAX_LISTINGS`]
-/// - Reports `total_known` as the original symbol count
-/// - Each symbol is converted via [`listing_from_symbol`]
+/// - Takes at most `room` symbols, clipped to [`MAX_LISTINGS`].
+/// - Sets `total_known` to the full symbol count before clipping.
+/// - Converts each symbol with [`listing_from_symbol`].
 ///
 /// # Dependencies
-/// - crates/library/src/listing_adapters.rs [`listing_from_symbol`] for per-symbol conversion
-/// - crates/library/src/listing_adapters.rs [`SymbolListings`] for return structure
+/// - crates/library/src/listing_adapters.rs [`listing_from_symbol`]
 ///
 /// # Do not
-/// - Assume room is honored if it exceeds MAX_LISTINGS
+/// - Read files or skip symbols silently.
+/// - Assume `room` is honored when it exceeds [`MAX_LISTINGS`].
 pub fn listings_from_symbols(
     symbols: &[SymbolDefinition],
     source: ListingSource,

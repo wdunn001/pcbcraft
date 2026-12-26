@@ -1,0 +1,6 @@
+{"kind":"page","tag":"c002","page":1,"ok":true,"err":"","render_ms":42.5,"w_pt":612,"h_pt":792,"have_ref":true,"bad_blocks":0.01,"fine_bad":0.0,"mad":2.1,"ink_ours":0.12,"ink_ref":0.11,"size_mismatch":false,"blank":false,"text_ok":true,"text_ms":8.2,"chars":1200,"ref_words":80,"words_found":76,"hit_total":10,"hit_found":9}
+{"kind":"page","tag":"c002","page":2,"ok":true,"err":"","render_ms":38.0,"w_pt":612,"h_pt":792,"have_ref":true,"bad_blocks":0.02,"fine_bad":0.0,"mad":1.8,"ink_ours":0.15,"ink_ref":0.14,"size_mismatch":false,"blank":false,"text_ok":true,"text_ms":7.5,"chars":900,"ref_words":60,"words_found":58,"hit_total":8,"hit_found":7}
+{"kind":"page","tag":"c003","page":1,"ok":false,"err":"panic","render_ms":0.0,"w_pt":0,"h_pt":0,"have_ref":false,"bad_blocks":0.0,"fine_bad":0.0,"mad":0.0,"ink_ours":0.0,"ink_ref":0.0,"size_mismatch":false,"blank":true,"text_ok":false,"text_ms":0.0,"chars":0,"ref_words":0,"words_found":0,"hit_total":0,"hit_found":0}
+{"kind":"doc","tag":"c002","open_ok":true,"pages":48,"open_ms":12.0,"peak_rss_kb":185000}
+{"kind":"doc","tag":"c003","open_ok":true,"pages":12,"open_ms":9.0,"peak_rss_kb":92000}
+{"kind":"doc","tag":"c004","open_ok":false,"err":"timeout 900s"}

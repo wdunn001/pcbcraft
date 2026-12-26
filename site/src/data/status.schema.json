@@ -5,7 +5,7 @@
   "description": "Written by `cargo xtask status-data`. Every state is derived from the tracker, merged pull requests and CI runs, never typed by hand.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "generated_at", "stale", "source", "counts", "features", "roadmap", "issues", "warnings"],
+  "required": ["schema_version", "generated_at", "stale", "source", "counts", "features", "roadmap", "issues", "warnings", "timeline"],
   "properties": {
     "schema_version": { "const": 1 },
     "generated_at": { "type": "string" },
@@ -42,7 +42,8 @@
     "features": { "type": "array", "items": { "$ref": "#/$defs/feature" } },
     "roadmap": { "type": "array", "items": { "$ref": "#/$defs/roadmap_line" } },
     "issues": { "type": "array", "items": { "$ref": "#/$defs/issue" } },
-    "warnings": { "type": "array", "items": { "type": "string" } }
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "timeline": { "$ref": "#/$defs/timeline" }
   },
   "$defs": {
     "state": { "enum": ["planned", "ready", "in-progress", "awaiting-test", "built", "released"] },
@@ -67,7 +68,28 @@
       "properties": {
         "url": { "type": "string" },
         "head_sha": { "type": "string" },
-        "created_at": { "type": "string" }
+        "created_at": { "type": "string" },
+        "conclusion": { "type": "string" }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point_count", "points"],
+      "properties": {
+        "point_count": { "type": "integer", "minimum": 0 },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/timeline_point" } }
+      }
+    },
+    "timeline_point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "sha", "in_scope", "checked"],
+      "properties": {
+        "date": { "type": "string" },
+        "sha": { "type": "string" },
+        "in_scope": { "type": "integer", "minimum": 0 },
+        "checked": { "type": "integer", "minimum": 0 }
       }
     },
     "merge": {

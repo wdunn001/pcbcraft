@@ -1,4 +1,13 @@
 //! IPC-style land pattern generation into [`FootprintDefinition`].
+//!
+//! # Rules
+//! - [`LandPatternParams`] dimensions are millimetres unless a family derives pad size from pitch.
+//! - Density follows IPC-7351B levels on [`LandPatternDensity`].
+//! - `generate_footprint` validates the result before returning.
+//!
+//! # Dependencies
+//! - crates/library/src/lib.rs [`FootprintDefinition`], [`FootprintPad`], [`Graphic`]
+//! - crates/geom/src/lib.rs [`Point`]
 use crate::{Drill, FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
 use serde::{Deserialize, Serialize};
@@ -12,21 +21,28 @@ const GRID_MM: f64 = 0.01;
 /// Land pattern density level (IPC-7351B) governs clearance, pad size and silk stroke.
 ///
 /// # Rules
-/// - Most (A): densest layout, tightest clearance
+/// - Most (A): loosest layout, largest courtyard margin of 0.50 mm
 /// - Nominal (B): standard production layout
-/// - Least (C): loosest layout, most clearance
+/// - Least (C): densest layout, smallest courtyard margin of 0.10 mm
 ///
 /// # Do not
 /// - Change density constants without IPC-7351B reference update
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LandPatternDensity {
+    /// Level A (most): loosest layout and largest courtyard excess.
     Most,
+    /// Level B (nominal): default production layout.
     Nominal,
+    /// Level C (least): densest layout and smallest courtyard margin.
     Least,
 }
 
 impl LandPatternDensity {
+    /// Parses a land pattern density letter or word (`a`/`m`/`most`, `b`/`n`/`nominal`, `c`/`l`/`least`).
+    ///
+    /// # Rules
+    /// - Case-insensitive, whitespace trimmed; anything else returns `None`.
     pub fn parse(level: &str) -> Option<Self> {
         match level.trim().to_ascii_lowercase().as_str() {
             "a" | "m" | "most" => Some(Self::Most),
@@ -36,6 +52,7 @@ impl LandPatternDensity {
         }
     }
 
+    /// Single-letter IPC suffix (`M`, `N`, or `L`) appended to suggested footprint names.
     pub fn suffix(self) -> char {
         match self {
             Self::Most => 'M',
@@ -73,30 +90,44 @@ impl LandPatternDensity {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LandPatternParams {
+    /// Footprint name (1 to 256 characters); copied onto the generated definition.
     pub name: String,
+    /// Optional library description; applied only when non-empty.
     #[serde(default)]
     pub description: String,
+    /// Optional search keywords; applied only when non-empty.
     #[serde(default)]
     pub keywords: String,
+    /// Centre-to-centre pin or ball pitch in millimetres (gull-wing, headers, grid arrays, and similar).
     pub pitch: f64,
+    /// Number of signal pins or balls when the family numbers pads sequentially.
     pub pin_count: u32,
+    /// Package body length in millimetres (fab outline and pitch-derived families).
     pub body_length: f64,
+    /// Package body width in millimetres (fab outline and row spacing).
     pub body_width: f64,
+    /// Row spacing in millimetres for dual-row through-hole and SMT families; defaults when zero.
     #[serde(default)]
     pub row_spacing: f64,
+    /// Terminal or pad width in millimetres; optional with family-specific defaults when zero.
     #[serde(default)]
     pub lead_width: f64,
+    /// Lead or ball diameter in millimetres for through-hole drills and BGA balls; optional when zero.
     #[serde(default)]
     pub lead_diameter: f64,
+    /// Ball or land grid row count for BGA and LGA families.
     #[serde(default)]
     pub grid_rows: u32,
+    /// Ball or land grid column count for BGA and LGA families.
     #[serde(default)]
     pub grid_cols: u32,
+    /// Exposed thermal pad side in millimetres for QFN; derived from the body when zero.
     #[serde(default)]
     pub thermal_size: f64,
 }
 
 /// Generate a footprint from an IPC-7351B land pattern family.
+///
 /// # Rules
 /// - Density governs courtyard clearance, silk stroke, and pad size
 /// - All package dimensions are validated before generation

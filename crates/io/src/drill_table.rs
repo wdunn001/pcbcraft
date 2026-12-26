@@ -1,24 +1,15 @@
 //! The drill table: one row per drill span, plating, function and size.
-//!
-//! A fabricator reads which holes go through which layers, whether they are
-//! plated, what they are for, how big they are and how many there are. The
-//! rows are computed from the same hits the Excellon files are written from,
-//! so the table can never disagree with the files. The drill map sheet and
-//! the fabrication readme print the same lines in the same order, and the
-//! Manufacture tab shows the rows as data.
-//!
 //! # Rules
-//! - Row order is span (upper layer, then lower), plated before unplated, function (via, component pad, mounting), diameter, then slot length.
-//! - Diameters and slot lengths are in millimetres whatever the project unit.
-//! - The tolerance comes from the board's recorded drill tolerance and is empty when none is recorded.
-//!
+//! - Rows come from the same hits as the Excellon files. Map, readme and Manufacture tab share this order.
+//! - Order is span, plated before unplated, function, diameter, then slot length.
+//! - Sizes are millimetres. Tolerance is the recorded drill tolerance, or empty.
 //! # Dependencies
-//! - `crates/io/src/fab_export.rs` `collect_drill_hits`, `DrillFunction`.
-//! - `crates/doc/src/lib.rs` `Project`.
-//!
+//! - crates/io/src/fab_export.rs (`collect_drill_hits`, `DrillFunction`)
+//! - crates/doc/src/lib.rs (`Project`)
+//! - crates/io/src/backdrill.rs (`collect_backdrill_hits`)
 //! # Do not
 //! - Count holes anywhere but `collect_drill_hits`.
-//! - Count back-drills anywhere but `backdrill::collect_backdrill_hits`; they are unplated rows of function Back-drill and stay out of `collect_drill_hits`.
+//! - Count back-drills anywhere but `backdrill::collect_backdrill_hits`. They are unplated Back-drill rows. They stay out of `collect_drill_hits`.
 
 use crate::fab_export::{DrillFunction, collect_drill_hits};
 use pcbcraft_doc::Project;

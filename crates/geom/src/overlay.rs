@@ -1,4 +1,14 @@
-//! Boolean union and offset for simple polygon rings (millimetres).
+//! Boolean union, difference and offset for simple polygon rings (millimetres).
+//!
+//! # Rules
+//! - Rings are closed vertex lists in board space. The first point may repeat at the end.
+//! - Pure functions, with no I/O or global state.
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs (`Point`)
+//!
+//! # Do not
+//! - Add I/O. This is the lowest layer of the workspace.
 use crate::Point;
 use i_float::float::compatible::FloatPointCompatible;
 use i_overlay::core::fill_rule::FillRule;

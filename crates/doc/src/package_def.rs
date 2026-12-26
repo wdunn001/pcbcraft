@@ -1,14 +1,13 @@
-//! Export package records: a package is data, not code.
-//!
-//! A package names the files one recipient asks for as a list of contents.
-//! Each content holds a writer format, options and a file name template.
+//! Export package records. A package is plain data that lists its contents.
 //!
 //! # Rules
-//! - A template is a relative file name with tokens in braces that never holds a folder, .., a drive or a dot-first name.
+//! - Each content names a writer format, options and a file name template.
+//! - A template is a relative name with brace tokens. It never holds a folder, .., a drive or a dot-first name.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`OUTPUT_KINDS`, `Project::validate`)
 //! - crates/io/src/export_package.rs (token values, writers)
+//!
 //! # Do not
 //! - Add a field a writer cannot honour.
 use crate::OUTPUT_KINDS;

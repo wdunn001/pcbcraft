@@ -241,20 +241,17 @@ fn a_newcomer_sees_the_samtec_series_at_once_and_with_connectors_on() -> Result<
     let (ctx, mut app) = library_open();
     settle(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, "Samtec connector series")?,
+        paints_text_tall(&ctx, &mut app, "TSW series")?,
         "with no kind switch and no search the dock already lists the catalog series"
     );
     tap_id(&ctx, &mut app, CONNECTOR_CHIP)?;
     settle(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, "Samtec connector series")?,
-        "the heading names the maker once Connectors is on"
+        !paints_text(&ctx, &mut app, "Samtec connector series")?
+            && paints_text(&ctx, &mut app, "Samtec")?,
+        "the maker is a field of each entry, with no heading"
     );
-    for series in [
-        "TSW series, Samtec",
-        "SSW series, Samtec",
-        "BTH series, Samtec",
-    ] {
+    for series in ["TSW series", "SSW series", "BTH series"] {
         assert!(
             paints_text(&ctx, &mut app, series)?,
             "the {series} row is listed from the catalog"
@@ -273,11 +270,7 @@ fn a_newcomer_types_samtec_and_finds_the_series() -> Result<(), String> {
     settle(&ctx, &mut app);
     type_into(&ctx, &mut app, "textinput:Keyword or part number", "samtec")?;
     settle(&ctx, &mut app);
-    for series in [
-        "TSW series, Samtec",
-        "SSW series, Samtec",
-        "BTH series, Samtec",
-    ] {
+    for series in ["TSW series", "SSW series", "BTH series"] {
         assert!(
             paints_text(&ctx, &mut app, series)?,
             "{series} matches the word samtec"
@@ -297,7 +290,7 @@ fn a_newcomer_who_turns_on_resistors_sees_no_connector_series() -> Result<(), St
     )?;
     settle(&ctx, &mut app);
     assert!(
-        !paints_text(&ctx, &mut app, "Samtec connector series")?,
+        !paints_text(&ctx, &mut app, "TSW series")?,
         "another kind switch keeps the connector series out"
     );
     Ok(())

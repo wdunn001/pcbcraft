@@ -27,7 +27,10 @@ fn stage0_never_panics_on_random_zip_bytes() {
             seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             256 + (seed as usize % 4096),
         );
-        let _ = stage0_from_zip(&input);
+        assert!(
+            !stage0_from_zip(&input).passes(),
+            "seed {seed}: random bytes are not a package"
+        );
     }
 }
 
@@ -39,7 +42,10 @@ fn manifest_parse_never_panics_on_random_json() {
             128 + (seed as usize % 2048),
         );
         if let Ok(text) = std::str::from_utf8(&input) {
-            let _ = PublicationManifest::from_json(text);
+            assert!(
+                PublicationManifest::from_json(text).is_err(),
+                "seed {seed}: random text is not a manifest"
+            );
         }
     }
 }

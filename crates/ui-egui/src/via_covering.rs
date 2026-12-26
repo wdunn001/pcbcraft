@@ -1,4 +1,13 @@
 //! Via covering controls: how a via hole is protected under the solder mask.
+//!
+//! # Rules
+//! - Pickers send covering commands; they do not edit the board in place.
+//! - A via with no drilled hole cannot take a covering other than open.
+//!
+//! # Dependencies
+//! - crates/doc/src/lib.rs
+//! - crates/engine/src/via_protection.rs
+//! - crates/text/strings/en.txt
 use super::*;
 use crate::a11y::Named;
 use pcbcraft_doc::ViaCovering;
@@ -17,6 +26,7 @@ pub(crate) fn covering_name(c: ViaCovering) -> &'static str {
     }
 }
 
+/// Hover text for a covering, including the protection type when one applies.
 fn covering_help(c: ViaCovering) -> &'static str {
     match c {
         ViaCovering::Open => "The solder mask opens around the hole, so the copper stays bare.",
@@ -165,6 +175,13 @@ impl App {
     }
 
     /// Run the protection command for one via or for the whole selection.
+    ///
+    /// # Rules
+    /// - One selected via uses `via.set_covering`; several use `via.set_covering_many`.
+    /// - `covering` of `None` clears the override so the via follows the board.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/via_protection.rs
     fn set_via_covering(
         &mut self,
         selected: &[Id],
@@ -189,6 +206,15 @@ impl App {
     }
 
     /// Board-wide default covering, shown with the other fabrication notes.
+    ///
+    /// # Rules
+    /// - A pick runs `board.set_via_covering_default` and then closes the combo.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/via_protection.rs
+    ///
+    /// # Do not
+    /// - Mutate the project directly; send an engine command instead.
     pub(crate) fn via_covering_default_controls(&mut self, ui: &mut egui::Ui) {
         let current = self.project.board.via_covering_default;
         ui.horizontal_wrapped(|ui| {

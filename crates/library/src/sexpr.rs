@@ -1,18 +1,12 @@
 //! S-expression parser for KiCad library files.
-//!
-//! Parses the parenthesized expression format used by KiCad .kicad_sym and
-//! .kicad_mod files. Supports atoms, quoted strings with escape sequences,
-//! and nested lists. Enforces configurable size and depth limits to guard
-//! against malformed or excessively large input.
+//! Atoms, quoted strings and nested lists with size and depth limits.
 //!
 //! # Rules
-//! - The parser is not recursive; it uses an explicit depth counter.
-//! - Atoms are unquoted text terminated by whitespace or a closing paren.
-//! - Quoted strings support \n, \r, \t, and backslash escaping.
-//! - Input must contain exactly one top-level expression.
+//! - Explicit depth counter, not the call stack. One top-level expression.
+//! - Atoms end at whitespace or `)`. Quoted strings support standard escapes.
 //!
 //! # Dependencies
-//! - crates/geom/src/lib.rs Unit conversion constants
+//! - crates/geom/src/lib.rs (unit conversion constants)
 //!
 //! # Do not
 //! - Add whitespace tolerance inside quoted strings.

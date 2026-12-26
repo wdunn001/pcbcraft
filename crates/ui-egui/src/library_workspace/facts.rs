@@ -1,17 +1,12 @@
-//! What the Library tab knows about one part, as plain data with no drawing code.
+//! Holds one part's Library tab data with no drawing code.
 //!
-//! Context: issues #695 (Library tab) and #699 (part data and compare). The page of one part,
-//! the vendor table and the compare table all read one `PartFacts`, so they can never
-//! disagree about a value. Everything here is pure and unit-tested.
-//!
-//! Local rules: a value the sources did not give stays `None`; nothing is guessed and money
-//! is never converted between currencies. Prices are cached answers and always carry the
-//! date they were taken.
+//! # Rules
+//! - Share one `PartFacts` across the part page, vendors and compare.
+//! - Leave a missing value as `None`. Never convert money. Keep prices dated.
 //!
 //! # Dependencies
 //! - crates/library/src/sources.rs (`PartResult`, `PriceBreak`)
-//! - crates/library/src/listing.rs (`PartListing`, `Lifecycle`)
-//! - crates/doc/src/sourcing.rs (`SupplierPart`, re-exported by the doc crate)
+//! - crates/doc/src/sourcing.rs (`SupplierPart`)
 //!
 //! # Do not
 //! - Read the network or the disk here.

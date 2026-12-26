@@ -1,21 +1,13 @@
-//! Validation checks for library definitions.
-//!
-//! Every public `validate` method enforces the invariants that downstream
-//! consumers rely on: finite coordinates, bounded object counts, non-empty
-//! identifiers, and consistent pad geometry. Validation runs before a
-//! definition is inserted into a library or returned by a source adapter.
+//! Validation for library definitions before insert or adapter return.
 //!
 //! # Rules
-//! - Text fields are at most 256 KB and must not contain NUL bytes.
-//! - Coordinates must be finite and at most 100 000 mm in magnitude.
-//! - Sizes, widths, radii, and drill diameters must be non-negative.
-//! - Object counts (pins, pads, graphics) are capped at 20 000.
-//! - Pin numbers must be unique within each unit and body style.
-//! - Pad polygons must be simple, bounded, and contain the pad anchor.
+//! - Text at most 256 KB, no NUL. Coordinates finite, at most 100 000 mm.
+//! - Non-negative sizes and drills. Counts at most 20 000.
+//! - Unique pin numbers per unit and body style. Simple pad polygons contain the anchor.
 //!
 //! # Dependencies
-//! - crates/library/src/validation.rs `crate::*`: all library types
-//! - crates/geom/src/lib.rs point-in-polygon, segment intersection, boundary distance
+//! - crates/library/src/validation.rs (`crate::*`, library types)
+//! - crates/geom/src/lib.rs (polygon and segment helpers)
 //!
 //! # Do not
 //! - Add behavioral side effects to validation.
@@ -234,20 +226,14 @@ impl SymbolDefinition {
     }
 }
 impl FootprintDefinition {
-    /// Validate footprint structure, pad geometry, and rule overrides.
-    ///
-    /// Checks name, pad positions, sizes, drill values, chamfer and
-    /// roundrect parameters, custom polygons, object counts, text field
-    /// limits, and validates every graphic.
+    /// Validate footprint structure, pads, rule overrides and graphics.
     ///
     /// # Rules
-    /// - Name must be non-empty.
-    /// - Pad positions must be finite and within bounds.
-    /// - Drill values must be positive (except for unplated pads).
-    /// - Chamfer ratios must be in (0, 0.5].
-    /// - Roundrect ratios must be in [0, 0.5].
-    /// - Custom pad polygons must be simple and contain the anchor.
-    /// - Object counts are capped at 20 000.
+    /// - Name is non-empty. Positions are finite and within bounds.
+    /// - Drill values are positive except on unplated pads.
+    /// - Chamfer ratios are in (0, 0.5]. Roundrect ratios are in [0, 0.5].
+    /// - Custom pad polygons are simple and contain the anchor.
+    /// - Pad and graphic counts are at most 20 000. Text fields meet file limits.
     ///
     /// # Do not
     /// - Call on footprints that have not finished loading.

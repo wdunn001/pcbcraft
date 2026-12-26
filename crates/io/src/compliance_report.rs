@@ -1,18 +1,11 @@
 //! Compliance report writers: CSV, Markdown, HTML and a plain-text PDF.
-//!
-//! Context: issue #704. The report summarises part-level compliance data and
-//! optional rule-set choices. It is a data-quality aid, not a product
-//! certification. The documentation export package (issue #214) may include
-//! the `compliance_report` kind as an optional file once package records ship.
-//!
 //! # Rules
+//! - The report summarises part-level compliance data and optional rule-set choices.
 //! - Identical project data and options yield identical bytes (sorted rows, LF).
-//! - Prose never states that the product is compliant.
-//!
+//! - Prose never states that the product is compliant. The report is a data-quality aid.
 //! # Dependencies
-//! - `crates/doc/src/compliance.rs` for declarations and manufacturers.
-//! - `crates/io/src/lib.rs` for `pdf_plain_text_document`.
-//!
+//! - crates/doc/src/compliance.rs (declarations and manufacturers)
+//! - crates/io/src/lib.rs (`pdf_plain_text_document`)
 //! # Do not
 //! - Embed timestamps or host names in the output.
 
