@@ -317,14 +317,18 @@ impl App {
 
     /// The tool bar of the Sources page: Add source and Update all.
     pub(crate) fn library_sources_toolbar(&mut self, ui: &mut egui::Ui) {
-        let _ = primary_button(
+        if primary_button(
             ui,
             Some(crate::ui_kit::icons::PLUS),
             &t!("libws.sources.add_source"),
             &t!("libws.sources.add_source.tip"),
             Size::Normal,
-            true,
-        );
+            self.library.pending.is_none(),
+        )
+        .clicked()
+        {
+            self.open_chooser(crate::path_chooser::Purpose::AddSource);
+        }
         if secondary_button(
             ui,
             None,

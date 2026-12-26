@@ -54,7 +54,8 @@ fn add_shelf(ctx: &egui::Context, app: &mut App, shelf: &str) -> Result<(), Stri
     tap_id(ctx, app, "button:Add this folder")?;
     let listed = waits_until(ctx, app, |app| {
         app.library.pending.is_none()
-            && app.library_source_rows()
+            && app
+                .library_source_rows()
                 .iter()
                 .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(shelf)))
     });
@@ -97,7 +98,11 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
         );
     }
     assert!(
-        !on_screen(&ctx, &mut app, "textinput:Folder to add as a library source"),
+        !on_screen(
+            &ctx,
+            &mut app,
+            "textinput:Folder to add as a library source"
+        ),
         "Sources has no typed folder path box"
     );
     assert!(
@@ -106,6 +111,11 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
     );
     tap_id(&ctx, &mut app, "button:Update all")?;
     tap_id(&ctx, &mut app, "button:Add source")?;
+    assert!(
+        app.chooser_open(),
+        "Add source opens the folder chooser on desktop"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
     for name in ["Built in parts", "Installed libraries", "This project"] {
         tap_id(&ctx, &mut app, &format!("button:{name}"))?;
     }

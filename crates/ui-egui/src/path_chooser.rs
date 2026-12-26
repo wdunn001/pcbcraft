@@ -86,13 +86,34 @@ impl Purpose {
     fn file_tip(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.package.tip"),
+            Self::ExportSymbol => t!("chooser.export_symbol.file.tip"),
             _ => t!("chooser.file.tip"),
         }
     }
     fn empty_text(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.empty.packages"),
+            Self::ExportSymbol => t!("chooser.export_symbol.empty"),
+            Self::ExportFootprint => t!("chooser.export_footprint.empty"),
             _ => t!("chooser.empty"),
+        }
+    }
+    fn folder_accept_label_and_tip(self) -> (String, String) {
+        match self {
+            Self::ExportFootprint => (
+                t!("chooser.export_footprint.folder"),
+                t!("chooser.export_footprint.folder.tip"),
+            ),
+            _ => (t!("chooser.choose_folder"), t!("chooser.choose_folder.tip")),
+        }
+    }
+    fn save_accept_label_and_tip(self) -> (String, String) {
+        match self {
+            Self::ExportSymbol => (
+                t!("chooser.export_symbol.save"),
+                t!("chooser.export_symbol.save.tip"),
+            ),
+            _ => (t!("chooser.save_here"), t!("chooser.save_here.tip")),
         }
     }
     fn accept_label_and_tip(self) -> (String, String) {
@@ -384,11 +405,9 @@ impl App {
                 };
                 ui.horizontal(|ui| {
                     let (label, tip) = match kind {
-                        Kind::Folder => {
-                            (t!("chooser.choose_folder"), t!("chooser.choose_folder.tip"))
-                        }
+                        Kind::Folder => purpose.folder_accept_label_and_tip(),
                         Kind::File => purpose.accept_label_and_tip(),
-                        Kind::Save => (t!("chooser.save_here"), t!("chooser.save_here.tip")),
+                        Kind::Save => purpose.save_accept_label_and_tip(),
                     };
                     let accepted =
                         button::primary_button(ui, None, &label, &tip, Size::Normal, ok).clicked();
