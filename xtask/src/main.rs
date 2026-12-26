@@ -1007,6 +1007,7 @@ fn run() -> Result<(), String> {
         "showcase" => showcase::run(&root()?)?,
         "status-data" => status_data::run(args.get(1..).unwrap_or(&[]), &root()?)?,
         "screenshots" => screenshots(args.get(1..).unwrap_or(&[]))?,
+        "visual-gate" => visual_gate(args.get(1..).unwrap_or(&[]))?,
         "bless-parity" => {
             run_env(
                 "cargo",
@@ -1158,20 +1159,23 @@ fn collect_rs(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Resul
     Ok(())
 }
 
-/// Compares current screenshots against baselines stored in target/baselines.
-/// Fails if any screenshot differs beyond tolerance.
-#[allow(dead_code)]
+/// Compares current screenshots against baselines under `target/baselines`.
 fn visual_gate(_args: &[String]) -> Result<(), String> {
     let root = root()?;
-    let baselines_dir = root.join("target").join("baselines");
+    run_visual_gate(
+        &root.join("target").join("baselines"),
+        &root.join("target").join("screenshots"),
+    )
+}
+
+/// Fails when a baseline PNG has no matching current file or sizes differ beyond tolerance.
+fn run_visual_gate(baselines_dir: &Path, current_dir: &Path) -> Result<(), String> {
     if !baselines_dir.is_dir() {
         return Err(format!(
             "baselines directory not found: {}. Run `cargo xtask screenshots` first.",
             baselines_dir.display()
         ));
     }
-
-    let current_dir = root.join("target").join("screenshots");
 
     let mut differences = Vec::new();
     let mut checked = 0;
@@ -1229,6 +1233,48 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod visual_gate_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::run_visual_gate;
+
+    fn temp_pair(name: &str) -> Result<(PathBuf, PathBuf), String> {
+        let base = std::env::temp_dir().join(format!("pcbcraft-visual-gate-{name}"));
+        let baselines = base.join("baselines");
+        let current = base.join("screenshots");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&baselines).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&current).map_err(|e| e.to_string())?;
+        Ok((baselines, current))
+    }
+
+    fn write_png(dir: &Path, stem: &str, bytes: &[u8]) -> Result<(), String> {
+        std::fs::write(dir.join(format!("{stem}.png")), bytes).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn matching_screenshot_passes_visual_gate() -> Result<(), String> {
+        let (baselines, current) = temp_pair("match")?;
+        let bytes = vec![0u8; 10_000];
+        write_png(&baselines, "schematic", &bytes)?;
+        write_png(&current, "schematic", &bytes)?;
+        run_visual_gate(&baselines, &current)
+    }
+
+    #[test]
+    fn changed_screenshot_fails_visual_gate() -> Result<(), String> {
+        let (baselines, current) = temp_pair("diff")?;
+        write_png(&baselines, "schematic", &vec![0u8; 10_000])?;
+        write_png(&current, "schematic", &vec![0u8; 8_000])?;
+        match run_visual_gate(&baselines, &current) {
+            Err(msg) if msg.contains("schematic") => Ok(()),
+            Err(msg) => Err(format!("unexpected error: {msg}")),
+            Ok(()) => Err("expected visual gate failure".into()),
+        }
     }
 }
 
