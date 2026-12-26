@@ -1,5 +1,4 @@
 //! `cargo xtask test-standards` enforces docs/testing-standard.md over `crates/` and `apps/`.
-//!
 //! # Rules
 //! - Scans for empty tests, clock or network use and unseeded randomness.
 //! - An `#[ignore]` needs both a reason and an issue number.
