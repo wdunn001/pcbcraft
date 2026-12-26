@@ -28,6 +28,9 @@ macro_rules! icon {
 
 static ICONS: &[(&str, &[u8])] = &[
     icon!("add"),
+    icon!("arc"),
+    icon!("bus-entry"),
+    icon!("map"),
     icon!("omega"),
     icon!("plug"),
     icon!("cpu"),
@@ -249,6 +252,196 @@ mod tests {
             Ok(())
         } else {
             Err(format!("icons not in the set: {missing:?}"))
+        }
+    }
+
+    fn icon_names_in_docs() -> Result<std::collections::BTreeSet<String>, String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let mut names = std::collections::BTreeSet::new();
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix('|') else {
+                continue;
+            };
+            let cols: Vec<_> = rest.split('|').map(str::trim).collect();
+            if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+                continue;
+            }
+            for part in cols[4].split('/') {
+                let stem = part.trim();
+                if !stem.is_empty() && stem != "painted" && stem != "kit painted" {
+                    names.insert(stem.to_owned());
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    fn quoted_after(s: &str) -> Option<(String, &str)> {
+        let start = s.find('"')?;
+        let rest = &s[start + 1..];
+        let end = rest.find('"')?;
+        Some((rest[..end].to_owned(), &rest[end + 1..]))
+    }
+
+    fn take_quoted_literal(text: &str, pos: usize) -> Option<(String, usize)> {
+        let rest = &text[pos..];
+        let q = rest.find('"')? + pos;
+        let after = &text[q + 1..];
+        let end = after.find('"')? + q + 1;
+        Some((text[q + 1..end].to_owned(), end + 1))
+    }
+
+    fn icon_names_used_in_code() -> Result<std::collections::BTreeSet<String>, String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![dir];
+        let mut names = std::collections::BTreeSet::new();
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(d).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                    for needle in [
+                        "icon_button(ui, ",
+                        "icon_button_sized(ui, ",
+                        "icons::icon_button(&mut child, ",
+                        "icon(ui, ",
+                        "icon: Some(",
+                    ] {
+                        let mut pos = 0;
+                        while pos < text.len() {
+                            let Some(at) = text[pos..].find(needle) else {
+                                break;
+                            };
+                            let start = pos + at + needle.len();
+                            if let Some((name, next)) = take_quoted_literal(&text, start) {
+                                names.insert(name);
+                                pos = next;
+                            } else {
+                                pos = start;
+                            }
+                        }
+                    }
+                    let mut pos = 0;
+                    while let Some(at) = text[pos..].find("icon_label_button(") {
+                        let mut at_pos = pos + at + "icon_label_button(".len();
+                        if let Some((_, next)) = take_quoted_literal(&text, at_pos) {
+                            at_pos = next;
+                            if let Some((name, _)) = take_quoted_literal(&text, at_pos) {
+                                names.insert(name);
+                            }
+                        }
+                        pos += at + 1;
+                    }
+                    if path.file_name().is_some_and(|n| n == "canvas.rs") {
+                        for name in [
+                            "zoom-out", "zoom-in", "fit", "map", "move", "rotate",
+                        ] {
+                            if text.contains(&format!("\"{name}\"")) {
+                                names.insert(name.to_owned());
+                            }
+                        }
+                    }
+                    if path.file_name().is_some_and(|n| n == "toolbar.rs") {
+                        let lines: Vec<_> = text.lines().collect();
+                        for w in lines.windows(2) {
+                            if let (Some(id), Some(icon)) = (
+                                w[0].trim().strip_prefix('"').and_then(|s| s.strip_suffix("\",")),
+                                w[1].trim().strip_prefix('"').and_then(|s| s.strip_suffix("\",")),
+                            ) && id.starts_with("tool-")
+                            {
+                                names.insert(icon.to_owned());
+                            }
+                        }
+                    }
+                    if path.file_name().is_some_and(|n| n == "library_dock.rs") {
+                        for chunk in ["box", "folder", "library", "globe"] {
+                            if text.contains(&format!("\"{chunk}\"")) {
+                                names.insert(chunk.to_owned());
+                            }
+                        }
+                        for chunk in
+                            ["omega", "cpu", "plug", "star", "star-filled", "open", "add", "sheet"]
+                        {
+                            if text.contains(&format!("\"{chunk}\"")) {
+                                names.insert(chunk.to_owned());
+                            }
+                        }
+                        for chunk in ["sheet", "footprint", "layers"] {
+                            if text.contains(&format!("icon: Some(\"{chunk}\")")) {
+                                names.insert(chunk.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(names)
+    }
+
+    #[test]
+    fn every_icon_name_used_in_code_exists_in_the_set_and_has_a_docs_row() -> Result<(), String> {
+        let docs = icon_names_in_docs()?;
+        let used = icon_names_used_in_code()?;
+        let missing_set: Vec<String> = used
+            .iter()
+            .filter(|n| !exists(n))
+            .cloned()
+            .collect();
+        if !missing_set.is_empty() {
+            return Err(format!("icon names missing from the set: {missing_set:?}"));
+        }
+        let missing_docs: Vec<String> = used
+            .into_iter()
+            .filter(|n| !docs.contains(n))
+            .collect();
+        if missing_docs.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("icon names missing from docs/icons.md: {missing_docs:?}"))
+        }
+    }
+
+    #[test]
+    fn icon_only_helpers_require_a_nonempty_tooltip_in_callers() -> Result<(), String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![dir];
+        let mut bad = Vec::new();
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(d).map_err(|e| e.to_string())? {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "icons.rs")
+                {
+                    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    for func in ["icon_button(", "icon_button_sized("] {
+                        let mut pos = 0;
+                        while let Some(at) = text[pos..].find(func) {
+                            let tail = &text[pos + at + func.len()..];
+                            if let Some((name, rest)) = quoted_after(tail) {
+                                if let Some((tip, _)) = quoted_after(rest) {
+                                    if tip.is_empty() {
+                                        bad.push(format!(
+                                            "{:?} passes an empty tooltip for icon {name}",
+                                            path.file_name()
+                                        ));
+                                    }
+                                }
+                            }
+                            pos += at + func.len();
+                        }
+                    }
+                }
+            }
+        }
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{bad:?}"))
         }
     }
 

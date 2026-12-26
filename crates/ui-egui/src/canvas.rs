@@ -400,16 +400,6 @@ pub(crate) fn polygon_contains(points: &[Point], pos: Point) -> bool {
     }
     inside
 }
-/// The small pictures drawn on the floating canvas controls.
-#[derive(Clone, Copy)]
-enum CanvasIcon {
-    Fit,
-    Map,
-    Move,
-    Rotate,
-    ZoomIn,
-    ZoomOut,
-}
 impl App {
     /// False when the selected schematic part is not on the canvas right now (its page is not
     /// in view or its Symbols row is hidden), so the move and rotate buttons never float over
@@ -424,26 +414,23 @@ impl App {
         crate::page_scope::in_view(&self.project, self.schematic_page(), c.sheet)
             && !self.sheet_row_hidden(id)
     }
-    /// One square icon button over the canvas. Its rectangle is published for
-    /// the tests under `id`.
+    /// One square icon button over the canvas. The 28 point rounded frame stays
+    /// painted; the glyph comes from `crates/ui-egui/src/icons.rs`. The rectangle
+    /// is published for the tests under `id`.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/icons.rs (`icon_at`)
     fn canvas_icon(
         &mut self,
         ui: &mut egui::Ui,
         id: &str,
-        icon: CanvasIcon,
+        icon_name: &str,
         tip: &str,
+        a11y_name: &str,
     ) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
         let response = response.on_hover_text(tip);
-        let name = match icon {
-            CanvasIcon::Fit => "Fit",
-            CanvasIcon::Map => "Map",
-            CanvasIcon::Move => "Move",
-            CanvasIcon::Rotate => "Rotate",
-            CanvasIcon::ZoomIn => "Zoom in",
-            CanvasIcon::ZoomOut => "Zoom out",
-        };
-        crate::a11y::name_control(&response, name, None);
+        crate::a11y::name_control(&response, a11y_name, None);
         self.record_icon(id, rect);
         let ink = if response.hovered() {
             self.accent()
@@ -459,66 +446,8 @@ impl App {
             Stroke::new(1.0, self.ink().gamma_multiply(0.35)),
             egui::StrokeKind::Inside,
         );
-        let stroke = Stroke::new(1.6, ink);
-        let c = rect.center();
-        let at = |x: f32, y: f32| egui::pos2(c.x + x, c.y + y);
-        match icon {
-            CanvasIcon::Fit => {
-                // A frame: four corner brackets.
-                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                    let corner = at(sx * 7.0, sy * 7.0);
-                    painter.line_segment([corner, at(sx * 7.0, sy * 3.0)], stroke);
-                    painter.line_segment([corner, at(sx * 3.0, sy * 7.0)], stroke);
-                }
-            }
-            CanvasIcon::Map => {
-                // A folded map: three panels with the creases showing.
-                let top = [(-8.0, -5.0), (-3.0, -7.0), (3.0, -5.0), (8.0, -7.0)];
-                let bottom = [(-8.0, 7.0), (-3.0, 5.0), (3.0, 7.0), (8.0, 5.0)];
-                painter.add(egui::Shape::line(
-                    top.iter().map(|p| at(p.0, p.1)).collect(),
-                    stroke,
-                ));
-                painter.add(egui::Shape::line(
-                    bottom.iter().map(|p| at(p.0, p.1)).collect(),
-                    stroke,
-                ));
-                painter.line_segment([at(-8.0, -5.0), at(-8.0, 7.0)], stroke);
-                painter.line_segment([at(8.0, -7.0), at(8.0, 5.0)], stroke);
-                painter.line_segment([at(-3.0, -7.0), at(-3.0, 5.0)], stroke);
-                painter.line_segment([at(3.0, -5.0), at(3.0, 7.0)], stroke);
-            }
-            CanvasIcon::ZoomIn | CanvasIcon::ZoomOut => {
-                painter.circle_stroke(at(-1.5, -1.5), 5.5, stroke);
-                painter.line_segment([at(2.5, 2.5), at(7.0, 7.0)], stroke);
-                painter.line_segment([at(-4.0, -1.5), at(1.0, -1.5)], stroke);
-                if matches!(icon, CanvasIcon::ZoomIn) {
-                    painter.line_segment([at(-1.5, -4.0), at(-1.5, 1.0)], stroke);
-                }
-            }
-            CanvasIcon::Move => {
-                painter.line_segment([at(-7.0, 0.0), at(7.0, 0.0)], stroke);
-                painter.line_segment([at(0.0, -7.0), at(0.0, 7.0)], stroke);
-                for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                    let tip = at(dx * 7.0, dy * 7.0);
-                    let back =
-                        |a: f32, b: f32| at(dx * (7.0 - a) + dy * b, dy * (7.0 - a) + dx * b);
-                    painter.line_segment([tip, back(3.0, 2.5)], stroke);
-                    painter.line_segment([tip, back(3.0, -2.5)], stroke);
-                }
-            }
-            CanvasIcon::Rotate => {
-                let mut points = Vec::new();
-                for step in 0..=10 {
-                    let a = -0.3 + step as f32 * 0.5;
-                    points.push(at(7.0 * a.cos(), 7.0 * a.sin()));
-                }
-                painter.add(egui::Shape::line(points, stroke));
-                let tip = at(7.0 * (-0.3_f32).cos(), 7.0 * (-0.3_f32).sin());
-                painter.line_segment([tip, tip + Vec2::new(-4.0, -1.0)], stroke);
-                painter.line_segment([tip, tip + Vec2::new(1.0, 4.5)], stroke);
-            }
-        }
+        let inner = egui::Rect::from_center_size(rect.center(), Vec2::splat(16.0));
+        crate::icons::icon_at(ui, inner, icon_name, ink);
         response
     }
 }
@@ -1241,8 +1170,9 @@ impl App {
                                 .canvas_icon(
                                     ui,
                                     "canvas-zoom-out",
-                                    CanvasIcon::ZoomOut,
+                                    "zoom-out",
                                     &t!("board.canvas.text2.tip"),
+                                    "Zoom out",
                                 )
                                 .clicked()
                             {
@@ -1265,8 +1195,9 @@ impl App {
                                 .canvas_icon(
                                     ui,
                                     "canvas-zoom-in",
-                                    CanvasIcon::ZoomIn,
+                                    "zoom-in",
                                     &t!("board.canvas.text.tip"),
+                                    "Zoom in",
                                 )
                                 .clicked()
                             {
@@ -1276,8 +1207,9 @@ impl App {
                                 .canvas_icon(
                                     ui,
                                     "canvas-fit",
-                                    CanvasIcon::Fit,
+                                    "fit",
                                     &t!("board.canvas.fit_zoom_the_view_so"),
+                                    "Fit",
                                 )
                                 .clicked()
                             {
@@ -1286,8 +1218,9 @@ impl App {
                             let map_resp = self.canvas_icon(
                                 ui,
                                 "canvas-map",
-                                CanvasIcon::Map,
+                                "map",
                                 &t!("board.canvas.map.tip"),
+                                "Map",
                             );
                             // A dot on the Map button while the map is out of its window.
                             if self.minimap.ejected {
@@ -1333,8 +1266,9 @@ impl App {
                                     .canvas_icon(
                                         ui,
                                         "handle-move",
-                                        CanvasIcon::Move,
+                                        "move",
                                         &t!("board.canvas.move_drop_the_selected_object"),
+                                        "Move",
                                     )
                                     .clicked()
                                 {
@@ -1344,8 +1278,9 @@ impl App {
                                     .canvas_icon(
                                         ui,
                                         "handle-rotate",
-                                        CanvasIcon::Rotate,
+                                        "rotate",
                                         &command_tip("component.rotate"),
+                                        "Rotate",
                                     )
                                     .clicked()
                                 {

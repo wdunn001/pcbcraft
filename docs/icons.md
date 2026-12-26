@@ -1,0 +1,90 @@
+# Icon inventory
+
+One shared icon set lives in `assets/icons/ui/` and is drawn only through `crates/ui-egui/src/icons.rs` (`SvgIconSet`, Lucide general glyphs plus PCBCraft domain SVG). The UI kit still paints small gallery shapes in `crates/ui-egui/src/ui_kit/icons.rs` until follow-up issues wire those rows to the shared set.
+
+## Rules
+
+- Tool strip and rail: icon plus text when the row is wide; icon with tooltip when the strip folds into More.
+- Tree rows: kind icon plus name (kind icons are still kit-painted; see issue #224).
+- Menus: text first; a menu row may show a kit glyph when it names a tool.
+- Status chips: icon plus text.
+- Floating canvas buttons and layout view toggles: icon with tooltip and the same string as the accessible name.
+- Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
+- Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
+
+## Shared set controls
+
+| Control id | Group | Presentation | Icon |
+| --- | --- | --- | --- |
+| tool-select | Tool strip | both | select |
+| tool-move | Tool strip | both | move |
+| tool-wire | Tool strip | both | wire |
+| tool-noconnect | Tool strip | both | no-connect |
+| tool-line | Tool strip | both | line |
+| tool-box | Tool strip | both | box |
+| tool-circle | Tool strip | both | circle |
+| tool-arc | Tool strip | both | arc |
+| tool-outline | Tool strip | both | board-outline |
+| tool-text | Tool strip | both | text |
+| tool-words | Tool strip | both | text |
+| tool-add | Tool strip | both | part |
+| tool-label | Tool strip (Add menu) | both | label |
+| tool-power | Tool strip (Add menu) | both | power |
+| tool-bus | Tool strip (Add menu) | both | bus |
+| tool-busentry | Tool strip (Add menu) | both | bus-entry |
+| tool-port | Tool strip (Add menu) | both | port |
+| tool-route | Tool strip | both | route |
+| tool-via | Tool strip | both | via |
+| tool-keepout | Tool strip | both | keepout |
+| tool-draw-shape | Tool strip | both | shapes |
+| tool-cutout | Tool strip | both | cutout |
+| tool-hole | Tool strip | both | mounting-hole |
+| tool-fiducial | Tool strip | both | focus |
+| tool-pad | Tool strip | both | pad-smd |
+| tool-measure | Tool strip | both | measure |
+| tool-arrange | Tool strip | both | grid |
+| tool-probe | Tool strip | both | focus |
+| library-view | Library dock | both | sheet / footprint / layers |
+| library-chip-box | Library dock filters | icon | box |
+| library-chip-folder | Library dock filters | icon | folder |
+| library-chip-library | Library dock filters | icon | library |
+| library-chip-globe | Library dock filters | icon | globe |
+| library-chip-omega | Library dock filters | icon | omega |
+| library-chip-cpu | Library dock filters | icon | cpu |
+| library-chip-plug | Library dock filters | icon | plug |
+| library-chip-star | Library dock filters | icon | star |
+| library-card-star | Library dock card | icon | star-filled |
+| library-card-open | Library dock card | icon | open |
+| library-card-add | Library dock card | both | add |
+| layout-rotate-ccw | Layout canvas overlay | icon | rotate-ccw |
+| layout-rotate | Layout canvas overlay | icon | rotate |
+| layout-fit | Layout canvas overlay | icon | fit |
+| layout-unpin | Layout canvas overlay | icon | close |
+| view3d-rotate | Board 3D toolbar | icon | rotate |
+| view3d-top | Board 3D toolbar | icon | view-top |
+| view3d-front | Board 3D toolbar | icon | view-front |
+| view3d-side | Board 3D toolbar | icon | view-side |
+| view3d-fit | Board 3D toolbar | icon | fit |
+| view3d-marking | Board 3D toolbar | icon | text |
+| canvas-zoom-out | Canvas overlay | icon | zoom-out |
+| canvas-zoom-in | Canvas overlay | icon | zoom-in |
+| canvas-fit | Canvas overlay | icon | fit |
+| canvas-map | Canvas overlay | icon | map |
+| handle-move | Canvas selection | icon | move |
+| handle-rotate | Canvas selection | icon | rotate |
+
+## Other groups (not on the shared set yet)
+
+| Control id | Group | Presentation | Icon |
+| --- | --- | --- | --- |
+| minimap-pin | Minimap chrome | icon | painted |
+| minimap-opacity | Minimap chrome | icon | painted |
+| minimap-hide | Minimap chrome | icon | painted |
+| minimap-eject | Minimap chrome | icon | painted |
+| minimap-dock | Minimap chrome | icon | painted |
+| minimap-move | Minimap chrome | icon | painted |
+| layers-tree-eye | Layers tree row | icon | kit painted |
+| layers-tree-lock | Layers tree row | icon | kit painted |
+| menu-row-glyph | Context menus | both | kit painted |
+| status-chip-glyph | Status chips | both | kit painted |
+| files-tree-kind | Files tree row | both | kit painted |

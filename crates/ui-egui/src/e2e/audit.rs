@@ -421,6 +421,65 @@ fn walk(path: &Path) {
 }
 
 /// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.
+fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut out = BTreeSet::new();
+    let mut in_shared = false;
+    for line in text.lines() {
+        if line.starts_with("## Shared set controls") {
+            in_shared = true;
+            continue;
+        }
+        if in_shared && line.starts_with("## ") {
+            break;
+        }
+        let Some(rest) = line.strip_prefix('|') else {
+            continue;
+        };
+        let cols: Vec<_> = rest.split('|').map(str::trim).collect();
+        if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+            continue;
+        }
+        if cols[3] == "icon" {
+            out.insert(cols[1].to_owned());
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String> {
+    let want = icon_only_ids_from_docs()?;
+    let (ctx, mut app) = super::support::practice_app();
+    app.change_tab(Tab::Pcb);
+    app.tool_call("sample_design", json!({}))?;
+    app.select(Some(app.project.components[0].id));
+    settle(&ctx, &mut app);
+    let mut missing = Vec::new();
+    for id in want {
+        let key = format!("icon:{id}");
+        if !app.icon_rects.contains_key(&id) {
+            continue;
+        }
+        let listed = controls(&ctx, &app);
+        let Some(control) = listed.into_iter().find(|c| c.id.as_deref() == Some(key.as_str()))
+        else {
+            continue;
+        };
+        if !shows_tooltip(&ctx, &mut app, &control) {
+            missing.push(id);
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "icon-only controls on screen without a hover tooltip: {missing:?}"
+        ))
+    }
+}
+
 #[test]
 fn e2e_audit_walk() -> Result<(), String> {
     if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {

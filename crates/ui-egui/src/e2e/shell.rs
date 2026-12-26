@@ -1699,6 +1699,81 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
+fn canvas_button_has_visible_shape(
+    shapes: &[egui::ClippedShape],
+    area: Rect,
+) -> bool {
+    shapes.iter().any(|clipped| {
+        if !clipped.clip_rect.intersects(area) {
+            return false;
+        }
+        match &clipped.shape {
+            egui::Shape::Mesh(mesh) => !mesh.indices.is_empty(),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| matches!(
+                s,
+                egui::Shape::Mesh(mesh) if !mesh.indices.is_empty()
+            )),
+            egui::Shape::LineSegment { .. } | egui::Shape::Path(..) => true,
+            _ => false,
+        }
+    })
+}
+
+#[test]
+fn the_three_canvas_buttons_render_crisp_at_125_and_200_percent() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    app.change_tab(Tab::Pcb);
+    for ppp in [1.25_f32, 2.0] {
+        ctx.set_pixels_per_point(ppp);
+        let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        for id in ["canvas-fit", "canvas-zoom-in", "canvas-zoom-out"] {
+            let rect = app
+                .icon_rects
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("{id} was not published at {ppp} pixels per point"))?;
+            let inner = rect.shrink(4.0);
+            assert!(
+                canvas_button_has_visible_shape(&out.shapes, inner),
+                "{id} should still show ink inside its button at {ppp} pixels per point"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let rect = app
+        .icon_rects
+        .get("canvas-fit")
+        .copied()
+        .ok_or("the Fit button sits on the board canvas")?;
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(rect.center())],
+            egui::Modifiers::NONE,
+        );
+    }
+    let has_tip = ctx.viewport(|v| {
+        v.this_pass
+            .tooltips
+            .widget_tooltips
+            .values()
+            .any(|t| t.text().contains("view") || t.text().contains("Fit"))
+    });
+    assert!(
+        has_tip,
+        "hovering Fit should show the long tooltip that explains the view command"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_with_a_screen_reader_finds_the_fit_move_and_rotate_buttons_by_name()
 -> Result<(), String> {
