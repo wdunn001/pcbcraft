@@ -450,7 +450,7 @@ fn control_center_within(
 }
 
 /// Screen row below which nothing belongs to the tool bar.
-const TOOL_BAR_BOTTOM: f32 = 120.0;
+pub(crate) const TOOL_BAR_BOTTOM: f32 = 120.0;
 
 /// Click a tool in the tool bar under the tabs. A tool that does not fit the
 /// row lives in the "More" menu, so a person opens More and picks it by name.

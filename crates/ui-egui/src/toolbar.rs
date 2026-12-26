@@ -32,7 +32,6 @@ enum Act {
     Bus,
     BusEntry,
     NoConnect,
-    Wire,
     Port,
     Route,
     Via,
@@ -67,6 +66,8 @@ struct Item {
 const PAD: f32 = 10.0;
 const ICON_GAP: f32 = 6.0;
 const GROUP_GAP: f32 = 8.0;
+/// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
+const TOOLBAR_HINT_MAX: f32 = 220.0;
 
 fn label_width(ui: &egui::Ui, text: &str) -> f32 {
     ui.painter()
@@ -181,7 +182,7 @@ impl App {
             Act::Select,
             false,
         );
-        {
+        if pcb {
             push(
                 "tool-move",
                 "move",
@@ -193,34 +194,6 @@ impl App {
                 ),
                 matches!(self.tool, Tool::Move),
                 Act::Move,
-                false,
-            );
-        }
-        if self.tab == Tab::Schematic {
-            push(
-                "tool-wire",
-                "wire",
-                t!("board.tool_strip.wire"),
-                self.tool_tip(
-                    t!("board.tool_strip.wire_tool_click_two_pins"),
-                    ToolKind::Wire,
-                    Some(Hotkey::Wire),
-                ),
-                matches!(self.tool, Tool::Wire(_)),
-                Act::Wire,
-                false,
-            );
-            push(
-                "tool-no-connect",
-                "no-connect",
-                t!("board.tool_strip.no_connect"),
-                self.tool_tip(
-                    t!("board.tool_strip.mark_a_pin_deliberately_unconnected"),
-                    ToolKind::NoConnect,
-                    None,
-                ),
-                matches!(self.tool, Tool::NoConnect),
-                Act::NoConnect,
                 false,
             );
         }
@@ -607,10 +580,6 @@ impl App {
                 self.tool = Tool::BusEntry;
             }
             Act::NoConnect => self.tool = Tool::NoConnect,
-            Act::Wire => {
-                self.clear_wire_draft();
-                self.tool = Tool::Wire(None);
-            }
             Act::Port => self.tool = Tool::Port,
             Act::Route => self.tool = Tool::Route(None),
             Act::Via => self.tool = Tool::Via,
@@ -699,6 +668,19 @@ impl App {
         if main_open_on {
             right_w += 190.0;
         }
+        let strip_hint = crate::tool_hint(&self.tool);
+        let hint_w = ui
+            .painter()
+            .layout_no_wrap(
+                strip_hint.clone(),
+                Role::Caption.font(),
+                egui::Color32::PLACEHOLDER,
+            )
+            .size()
+            .x
+            .min(TOOLBAR_HINT_MAX)
+            + 24.0;
+        right_w += hint_w;
         let more_label = t!("toolbar.more");
         let more_w = 2.0 * PAD + label_width(ui, &more_label) + 16.0 + 8.0;
         let avail = ui.available_width() - Self::PAGE_GUTTER - right_w - 16.0;
@@ -797,12 +779,8 @@ impl App {
                     }
                 });
             }
-            // Tool hint on the right.
-            let hint = crate::tool_hint(&self.tool);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(fonts::caption(&hint).color(t.muted))
-                    .on_hover_text(t!("board.tool_hint.tip"));
-            });
+            let options_w = right_w - hint_w;
+            self.toolbar_strip_hint(ui, &t, &strip_hint, options_w);
             if pcb {
                 self.toolbar_options(ui, &t);
             } else if main_open_on {
@@ -812,6 +790,31 @@ impl App {
         if let Some(act) = action {
             self.toolbar_apply(act);
         }
+    }
+
+    /// The contextual tool hint at the right of the strip before route options.
+    ///
+    /// # Rules
+    /// - Truncates with an ellipsis past [`TOOLBAR_HINT_MAX`]; hover shows the full line.
+    /// - Width is reserved in `toolbar_row` so tools still fit or fall into More.
+    fn toolbar_strip_hint(&self, ui: &mut egui::Ui, t: &Tokens, hint: &str, reserve_right: f32) {
+        let bar = ui.max_rect();
+        let edge = bar.right() - Self::PAGE_GUTTER - reserve_right;
+        let width = TOOLBAR_HINT_MAX.min((edge - bar.left()).max(0.0));
+        let hint_rect = Rect::from_min_max(pos2(edge - width, bar.top()), pos2(edge, bar.bottom()));
+        let mut hint_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(hint_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        hint_ui.set_clip_rect(hint_rect.intersect(ui.clip_rect()));
+        hint_ui
+            .add(
+                egui::Label::new(fonts::caption(hint).color(t.muted))
+                    .selectable(false)
+                    .truncate(),
+            )
+            .on_hover_text(t!("board.tool_hint.tip"));
     }
 
     /// The right-hand options: Keepout toggles while that tool is active, Corners
