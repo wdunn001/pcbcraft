@@ -1,15 +1,7 @@
-//! Import, Save as and Export: one dialog whose format lists come from the registry.
-//!
-//! Context: issue #194 and `crates/io/src/formats.rs`. The File menu has no per-format
-//! items. Open reads a whole project (the start screen); Import, Save as and Export open
-//! the dialog here with the formats of their direction and scope. Every entry (a
-//! Recent one, a Common one, More..., a part's right-click menu, the Manufacture
-//! outputs list) opens the SAME dialog, preconfigured: the format chosen and, for a
-//! Recent entry, its saved options filled in.
-//! Local rules: format labels, tips, extensions and options are read from the
-//! registry, never written here. A bill of materials is one format with a flavour
-//! option (`bom_export.rs`). Option values live in a string map keyed by the option's
-//! registry label, which is also what a Recent entry stores.
+//! Import, Save as and Export in one dialog. Format lists come from the registry.
+//! Recent, Common, More and other entry points preset format and options here. Registry owns
+//! labels, tips, extensions and options. BOM uses one format with a flavour in `bom_export.rs`.
+//! Option values are a string map keyed by the registry label; a Recent entry stores the same.
 //!
 //! # Dependencies
 //! - crates/io/src/formats.rs (`FORMATS`, `grouped`, `listed`, `for_path`)
@@ -19,8 +11,8 @@
 //! - crates/ui-egui/src/path_chooser.rs (the Previous package picker opens it)
 //!
 //! # Do not
-//! - Add a File menu item for one format; mark the registry row `common` instead.
-//! - Invent packages; `packages()` reads the bundled records from the io crate.
+//! - Add a File menu item for one format. Mark the registry row `common` instead.
+//! - Invent packages. `packages()` reads the bundled records from the io crate.
 use crate::App;
 use crate::bom_export;
 use crate::ui_kit::button::{self, Size};

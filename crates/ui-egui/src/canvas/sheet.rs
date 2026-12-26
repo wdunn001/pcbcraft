@@ -789,19 +789,17 @@ pub(super) fn run_point(run: (Point, Point), fraction: f64) -> Point {
     )
 }
 
-/// Paint ground stubs and symbols, supply symbols and junction dots for the
-/// power nets and for every pin that two or more wires share.
+/// Ground stubs, supply symbols and junction dots for power nets and shared pins.
 ///
 /// # Rules
-/// - A ground net draws no wire: each pin gets a short stub ending in a ground
-///   symbol. The caller skips those wires.
-/// - A supply net keeps its wire and gets one symbol on its first wire, 45 %
-///   along the longest horizontal run, with a junction dot where it meets.
-/// - A `power` label draws its own symbol at the label position.
+/// - Ground nets: stub and symbol per pin; the caller skips their wires.
+/// - Supply nets keep the wire. One symbol and a junction dot sit on the first wire,
+///   at 45% along its longest horizontal run.
+/// - A `power` label draws at the label position.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/canvas/sheet.rs` (`power_nets`) for the classification and
-///   `crates/doc/src/lib.rs` (`Project::wire_path`) for the run a supply symbol attaches to.
+/// - crates/ui-egui/src/canvas/sheet.rs (`power_nets`)
+/// - crates/doc/src/lib.rs (`Project::wire_path`)
 ///
 /// # Do not
 /// - Draw a wire the caller still paints.

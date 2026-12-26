@@ -1,12 +1,9 @@
-//! The accessibility gate behind `cargo xtask a11y`.
+//! Accessibility gate for `cargo xtask a11y`.
+//! Walks tabs, About and menus via AccessKit; counts duplicate names and keyboard reach.
 //!
-//! Context: walks every tab, the start page, the About dialog and each menu through
-//! the AccessKit tree and counts what a screen reader or keyboard user trips on. Names,
-//! target size and contrast have their own tests (`shell.rs`, `../target_size.rs`,
-//! `../contrast.rs`); this file adds duplicate names, keyboard reach and a per-screen
-//! table. Docs: `docs/accessibility.md`.
-//! Local rules: counts are compared with `a11y-ratchet.txt` and may only go down. Set
-//! `PCBCRAFT_A11Y_REPORT=<dir>` to write `report.json` for the job summary.
+//! # Rules
+//! - Counts compare to `a11y-ratchet.txt` and may only decrease.
+//! - Set `PCBCRAFT_A11Y_REPORT=<dir>` to write `report.json` for the job summary.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/a11y-ratchet.txt

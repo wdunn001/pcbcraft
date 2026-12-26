@@ -1,29 +1,17 @@
-//! Embedded fonts, the five-size type scale and the helpers call sites use for text.
-//!
-//! Context: the approved design uses IBM Plex Sans (400, 500, 600) for the
-//! interface and JetBrains Mono for numbers, references and net names. Both are
-//! open-licence files under `crates/ui-egui/assets/fonts/`. `./theme.rs` calls
-//! `apply_text_styles` so one `theme::apply` sets colours, spacing and type.
-//! Local rules: only five sizes exist (caption 11, mono 12, body 13, title 16,
-//! display 22); call sites ask for a role, never for a number.
-//!
+//! Embedded fonts, the five-size type scale and call-site helpers.
+//! Plex Sans and JetBrains Mono load from `crates/ui-egui/assets/fonts/`. `theme.rs` calls `apply_text_styles`.
+//! # Rules
+//! - Five sizes by role: caption 11, mono 12, body 13, title 16, display 22.
+//! - CJK files load on demand from `fonts/` by the program or `../share/pcbcraft/fonts`.
+//! - The browser build fetches them. One regular file also serves bold and titles.
 //! # Dependencies
-//! - crates/ui-egui/assets/fonts/README.md lists the files and licences.
+//! - crates/ui-egui/assets/fonts/README.md
 //! - crates/ui-egui/src/theme.rs
-//! - crates/ui-egui/font-size-exemptions.txt lists call sites still to migrate.
-//!
+//! - crates/ui-egui/font-size-exemptions.txt
 //! # Do not
 //! - Pass a raw font size or call `RichText::small()` or `.heading()` in new code.
-//! - Drop the default fonts behind the Plex families; they cover scripts Plex lacks.
-//! - Embed a CJK font in the binary; they load on demand (see "CJK fallback" below).
-//!
-//! CJK fallback: IBM Plex has no Japanese or Chinese glyphs, so those scripts need a
-//! font file. Files live in `crates/ui-egui/assets/fonts/` and ship beside the program,
-//! never inside the binary or the wasm. They are appended behind every Plex family so
-//! Latin text keeps Plex and only missing glyphs fall through. Native builds read
-//! `fonts/` next to the executable or `../share/pcbcraft/fonts`; the browser build
-//! fetches the file and calls [`add_fallback`]. One regular-weight file per language;
-//! bold and titles use the same file.
+//! - Drop the default fonts behind the Plex families. They cover scripts Plex lacks.
+//! - Embed a CJK font in the binary. Load those files on demand instead.
 use egui::{FontData, FontDefinitions, FontFamily, FontId, RichText, Style, TextStyle};
 use std::sync::Arc;
 
@@ -228,20 +216,16 @@ pub fn font_stem(file: &str) -> &str {
     file.strip_suffix(".otf").unwrap_or(file)
 }
 
-/// Append font `name` (bytes of an OpenType or TrueType file) to the end
-/// of the Proportional, Monospace, Plex Medium and Plex SemiBold families of `ctx`.
+/// Append font bytes to Proportional, Monospace, Plex Medium and Plex SemiBold last in chain.
 ///
-/// Appending, not replacing, keeps Latin text on the default font; only
-/// characters no earlier font can draw fall through to this one. The font
-/// becomes active at the start of the next frame. The call is idempotent:
-/// a second call with the same name changes nothing.
+/// Latin keeps earlier fonts. Missing glyphs fall through. Active next frame. Idempotent.
 ///
 /// # Rules
-/// - The font goes last in both families so it is the last resort.
+/// - Lowest priority in each family so Latin text stays on Plex.
 ///
 /// # Dependencies
-/// - `apps/pcbcraft-web/src/main.rs` feeds fetched bytes to this function;
-///   `load_for_language` below is the native caller.
+/// - apps/pcbcraft-web/src/main.rs (wasm bytes)
+/// - crates/ui-egui/src/fonts.rs (`load_for_language`, native)
 ///
 /// # Do not
 /// - Do not insert the font at the front; that would restyle Latin text.
@@ -284,19 +268,16 @@ fn fonts_dirs() -> Vec<std::path::PathBuf> {
     vec![dir.join("fonts"), dir.join("../share/pcbcraft/fonts")]
 }
 
-/// Load the fallback font for language `tag` from the folders listed by
-/// `fonts_dirs` below.
+/// Load the fallback font for language `tag` from the `fonts_dirs` search paths.
 ///
-/// Returns `Some(file)` when the language needs a font that is not on
-/// disk, so the caller can keep the default fonts and say so in plain
-/// words. Languages with no entry in [`font_file_for`] return `None` and
-/// change nothing.
+/// Returns `Some(file)` when the file is missing so the caller can warn. `None` from
+/// [`font_file_for`] leaves fonts unchanged.
 ///
 /// # Rules
-/// - Read relative to the program, never the current directory.
+/// - Resolve paths from the program location, not the process working directory.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/assets/fonts/` holds the files installers copy next to the program.
+/// - crates/ui-egui/assets/fonts/
 ///
 /// # Do not
 /// - Do not fail the app when the file is missing; boxes are survivable.

@@ -1,12 +1,9 @@
-//! The right-click menu of the canvas: what each target offers and what a pick does.
+//! Canvas right-click menu: rows per target and the action each row runs.
+//! `canvas.rs` opens the menu and holds `App::canvas_menu`. `ui_kit/menu.rs` draws the panel.
 //!
-//! Context: `canvas.rs` opens the menu at the pointer (`open_canvas_menu`) and
-//! keeps `App::canvas_menu`; this file lists the rows for the target and runs the
-//! row the person picked. The panel, rows, keyboard and shadow are drawn by
-//! `../ui_kit/menu.rs`; nothing here paints.
-//! Local rules: rows come in four groups, in this order: object actions, edit
-//! (copy, paste, duplicate), view (fit, clear), then destructive (Delete). Every
-//! change goes through `App::run` with a typed engine command, as the toolbar does.
+//! # Rules
+//! - Row order: object actions, edit, view, destructive.
+//! - Every change uses `App::run` with a typed engine command.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/menu.rs

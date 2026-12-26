@@ -1,26 +1,14 @@
-//! Hover affordance: the animated outline that tells you "this part of the
-//! drawing does something when you click it".
-//!
-//! The resolver (`tool_modifiers.rs`) knows what a click on the hovered target
-//! does. This module turns that answer into three things the canvas painters
-//! call: an [`Affordance`] (what to draw), [`paint`] (draws it) and
-//! [`cursor_for`] (which mouse cursor to show).
+//! Animated hover outline for targets the active tool can act on.
+//! [`affordance_for`] returns a `Style` for the action. [`paint`] draws an [`Affordance`].
+//! [`cursor_for`] picks the cursor.
 //!
 //! # Rules
-//! - Only objects the active tool or click target can act on light up
-//!   ([`affordance_for`] returns `None` otherwise).
-//! - A soft glow fades in over 120 ms, then a dashed border marches with a
-//!   1.2 s period while hovered. Pins and pads that start a wire or route get
-//!   a pulsing ring. Every other segment of the hovered net glows faintly.
-//! - Reduce motion (#607) draws one static outline: no fade, no march, no
-//!   repaint request.
-//! - A repaint is requested only while something animates, so an idle window
-//!   costs nothing.
+//! - Glow over 120 ms, marching dash over 1.2 s; wire pins pulse; sibling net segments glow faintly.
+//! - Reduce motion (#607) uses a static outline; repaints run only during animation.
 //!
 //! # Dependencies
-//! - `crates/ui-egui/src/tool_modifiers.rs` resolves the hovered action.
-//! - `crates/ui-egui/src/canvas/gestures.rs` calls [`paint`]; the layout and
-//!   schematic canvases hand over screen-space [`Outline`]s.
+//! - crates/ui-egui/src/tool_modifiers.rs
+//! - crates/ui-egui/src/canvas/gestures.rs
 //!
 //! # Do not
 //! - Read egui modifiers here; the caller passes the resolved action.

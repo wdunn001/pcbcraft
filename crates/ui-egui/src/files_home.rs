@@ -1,37 +1,18 @@
-//! The Files workspace: a tool bar, the project at a glance in the centre and the
-//! project's own properties on the right.
-//!
-//! Context: the Files tab is a workspace (`workspace.rs`, the Workspace contract). The
-//! approved mockup `files` has a tool bar (New, Open, Save, Import, Export, Open sample
-//! project) and the project files tree in the left aside. The centre shows the open project's
-//! name and its saved state, four cards (Parts, Nets, Board shape, Checks), the Shape of
-//! each layer row, Next and Recent projects. The right aside holds Properties: name, units,
-//! author, notes, the read only shape, layers and Project settings. There is no board width
-//! or height to edit here. `home.rs`, `shape_cards.rs`, `tree.rs` and `props.rs` draw all of
-//! that. This file holds the state, the worker that looks at files, the Open, Import, Export
-//! and Close pages that the tool bar leads to, and the commands.
-//!
-//! Local rules:
-//! - Import and Export pages list the same registry entries as the File menu (Recent,
-//!   Common, More) and open the same dialog (`file_dialogs.rs`); no format is named here.
-//! - Recent projects come from `pcbcraft_engine::recents`; pins and last-opened times
-//!   live in `Preferences`. File facts are read on a worker thread and never on the
-//!   window thread.
-//! - Project settings is the dialog of `project_settings/`, opened from here and from the
-//!   File menu; this tab has no page of its own for it.
+//! Files workspace: state, worker, pages and commands.
+//! # Rules
+//! - Import and Export use the File menu registry and `file_dialogs.rs`.
+//! - Metadata loads on a worker.
+//! - Project settings use `project_settings/`.
 //! - Every string comes from the catalog (`crates/text/strings/en.txt`, keys `files.*`).
-//!
+//! - Pins and last-opened times live in `Preferences`.
+//! - There is no board size field here.
 //! # Dependencies
-//! - crates/ui-egui/src/workspace.rs (`FilesWorkspace` calls `files_toolbar`, `files_center`)
-//! - crates/ui-egui/src/files_home/home.rs (header and Recent projects), shape_cards.rs, tree.rs, props.rs
-//! - crates/ui-egui/src/file_dialogs.rs (`App::open_dialog`, `Recents`)
-//! - crates/engine/src/recents.rs (the list of recent paths)
-//! - crates/ui-egui/src/ui_kit/rows.rs, button.rs, empty_state.rs
-//!
+//! - crates/ui-egui/src/workspace.rs, crates/ui-egui/src/files_home/home.rs, crates/ui-egui/src/files_home/shape_cards.rs, crates/ui-egui/src/files_home/tree.rs, crates/ui-egui/src/files_home/props.rs
+//! - crates/ui-egui/src/file_dialogs.rs, crates/engine/src/recents.rs, crates/ui-egui/src/ui_kit/rows.rs, crates/ui-egui/src/ui_kit/button.rs, crates/ui-egui/src/ui_kit/empty_state.rs
 //! # Do not
-//! - Run a dialog's work here; open the dialog.
+//! - Run a dialog's work here. Open the dialog instead.
 //! - Read a file or its metadata on the window thread.
-//! - Touch the real recents file in a test; give the session its own settings folder through `UserConfig` so the real one is never written.
+//! - In tests use an isolated settings folder via `UserConfig`. Never touch the real recents file.
 
 mod home;
 mod props;

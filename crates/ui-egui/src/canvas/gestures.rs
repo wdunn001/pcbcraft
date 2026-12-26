@@ -1,21 +1,15 @@
-//! Canvas gestures routed through the tool modifier resolver.
-//!
-//! The canvas hands every press, drag, click and hover to this module. It finds
-//! what is under the pointer ([`Hit`]), asks `tool_modifiers::resolve` what the
-//! gesture does for the active tool and held keys, then runs the matching typed
-//! engine command. It also owns the hover affordance, the cursor and the status
-//! hint, because all three come from the same resolved action.
+//! Canvas gestures through `tool_modifiers::resolve`.
+//! Picks the [`Hit`], runs `App::run`, and updates hover, cursor and status from the same answer.
 //!
 //! # Rules
-//! - Never read egui modifiers here; use the [`Held`] the canvas passes in.
-//! - Every change goes through `App::run` (typed engine commands).
-//! - Hover paints and cursors only change while the pointer is over the canvas.
+//! - Use the [`Held`] from the canvas, never raw egui modifiers.
+//! - Hover paint and cursors change only while the pointer is over the canvas.
 //!
 //! # Dependencies
-//! - `crates/ui-egui/src/tool_modifiers.rs` the resolver and its table.
-//! - `crates/ui-egui/src/hover_affordance.rs` the animated outline.
-//! - `crates/ui-egui/src/modifier_ui.rs` words for the status hint.
-//! - `crates/ui-egui/src/canvas.rs` the pickers (`pick_pin`, `pick_pad`, ...).
+//! - crates/ui-egui/src/tool_modifiers.rs (resolver and table)
+//! - crates/ui-egui/src/hover_affordance.rs (animated outline)
+//! - crates/ui-egui/src/modifier_ui.rs (status hint text)
+//! - crates/ui-egui/src/canvas.rs (pickers such as `pick_pin`, `pick_pad`)
 //!
 //! # Do not
 //! - Add a gesture here without a row in `tool_modifiers::ROWS`.
