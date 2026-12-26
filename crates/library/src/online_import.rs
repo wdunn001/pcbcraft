@@ -1,18 +1,13 @@
-//! Turns the files an online CAD source returns into validated definitions
-//! plus the notices that record where they came from. The result is shaped
-//! for the engine commands `library.import_online` and `library.place_online`
-//! (crates/engine/src/online.rs); the engine itself never fetches anything.
+//! Turns online CAD files into validated definitions and provenance notices for
+//! `library.import_online` and `library.place_online` in crates/engine/src/online.rs.
 //!
 //! # Rules
-//! - The symbol is picked by name from the fetched file; nothing is guessed.
-//! - A footprint keeps its 3D model reference only when a model file was fetched:
-//!   the path becomes the cached file and the transform stays. Otherwise it is dropped.
-//! - Callers that import from the open library gate model fetch with
-//!   [`crate::open_import::import_open`] and its `fetch_3d` flag (default off at the UI layer).
-//! - Every definition is validated here, so a bad file fails before the engine sees it.
-//! - A footprint found on its own is placed with a generic symbol made from its pads
-//!   ([`generic_symbol_for`]): the engine places parts as symbol plus footprint, so this
-//!   keeps one placement path and the pad and pin numbers match by construction.
+//! - Pick the symbol by name from the fetched file; do not guess.
+//! - Keep a footprint 3D reference only when the model file was fetched and cached.
+//!   It then points at the cached file and keeps its transform.
+//! - Open-library callers use [`crate::open_import::import_open`] and `fetch_3d` for models.
+//! - Validate every definition here so bad files fail before the engine runs.
+//! - Footprint-only import uses [`generic_symbol_for`] so pads and pins stay aligned.
 //!
 //! # Dependencies
 //! - crates/library/src/cad.rs

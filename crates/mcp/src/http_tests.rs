@@ -14,7 +14,7 @@ use crate::http::{
     HttpOptions, Server, bind_http, bind_http_with, serve_listener, serve_server, start_http,
 };
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 
 const TOKEN: &str = "test-token";
@@ -34,7 +34,8 @@ fn start() -> Result<SocketAddr, String> {
 }
 
 fn send_raw(address: SocketAddr, text: &str) -> Result<Reply, String> {
-    let mut stream = TcpStream::connect(address).map_err(|e| e.to_string())?;
+    let mut stream =
+        TcpStream::connect((Ipv4Addr::LOCALHOST, address.port())).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
@@ -526,12 +527,9 @@ fn cancelling_a_queued_call_stops_it_before_it_runs() -> Result<(), String> {
     wait_until("the call to leave the registry", || {
         server.running_calls() == 0
     })?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(
-        revision_of(address)?,
-        before,
-        "the cancelled edit never ran"
-    );
+    // Watch for the whole wait: the revision must never move.
+    let moved = wait_until("the edit to run", || revision_of(address) != Ok(before));
+    assert!(moved.is_err(), "the cancelled edit never ran");
     Ok(())
 }
 

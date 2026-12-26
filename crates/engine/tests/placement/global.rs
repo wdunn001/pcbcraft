@@ -201,7 +201,7 @@ fn out_of_scope_parts_are_anchors_and_two_builds_are_equal() -> Result<(), Error
 // ---------------------------------------------------------------- slice 1121-b
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn a_four_pin_net_becomes_six_springs_of_one_third() -> Result<(), String> {
     let fx = Fixture::load("clique")?;
     let springs = build_springs(&fx.model, &PlacementSettings::default())?;
@@ -225,7 +225,7 @@ fn a_four_pin_net_becomes_six_springs_of_one_third() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn nets_with_too_many_pins_and_pairs_on_one_cell_make_no_spring() -> Result<(), String> {
     let mut text = String::from("cell A 0 0 1 1 fixed\n");
     let mut net = String::from("net big 1 A");
@@ -245,7 +245,7 @@ fn nets_with_too_many_pins_and_pairs_on_one_cell_make_no_spring() -> Result<(), 
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn a_chain_settles_evenly_between_its_fixed_ends() -> Result<(), String> {
     let (fx, steps) = solved("chain", &PlacementSettings::default())?;
     assert_cell(&fx, "P", "P", 1e-4)?;
@@ -267,21 +267,21 @@ fn a_chain_settles_evenly_between_its_fixed_ends() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn two_nets_to_one_side_pull_twice_as_hard() -> Result<(), String> {
     let (fx, _) = solved("weighted", &PlacementSettings::default())?;
     assert_cell(&fx, "B", "B", 1e-4)
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn a_four_pin_net_pulls_the_pin_to_the_mean_of_the_other_pins() -> Result<(), String> {
     let (fx, _) = solved("clique", &PlacementSettings::default())?;
     assert_cell(&fx, "B", "B", 1e-4)
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn a_power_net_pulls_less_than_a_signal_net() -> Result<(), String> {
     let (fx, _) = solved("power", &PlacementSettings::default())?;
     assert_cell(&fx, "B", "B", 1e-4)?;
@@ -295,7 +295,7 @@ fn a_power_net_pulls_less_than_a_signal_net() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn the_iteration_bound_stops_the_solve_after_that_many_steps() -> Result<(), String> {
     let one = PlacementSettings {
         iterations: Some(1),
@@ -313,7 +313,7 @@ fn the_iteration_bound_stops_the_solve_after_that_many_steps() -> Result<(), Str
 }
 
 #[test]
-#[ignore = "built in slice-1121-b"]
+#[ignore = "built in slice-1121-b, #420"]
 fn a_part_with_no_net_stays_and_a_model_with_no_free_part_is_refused() -> Result<(), String> {
     let fx = Fixture::parse(
         "cell A 5 5 1 1 free\ncell B 9 9 1 1 free\ncell F 0 0 1 1 fixed\nnet n 1 A F\n",
@@ -348,7 +348,7 @@ fn at(fx: &Fixture, name: &str) -> Result<(f64, f64), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn the_later_of_two_equal_parts_moves_to_the_first_free_lattice_spot() -> Result<(), String> {
     let (fx, moved, unresolved) = legal("legal_pair", &PlacementSettings::default(), 0)?;
     assert_eq!((moved, unresolved), (vec![1], vec![]), "only B moves");
@@ -360,7 +360,7 @@ fn the_later_of_two_equal_parts_moves_to_the_first_free_lattice_spot() -> Result
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn a_grid_lands_the_moved_part_on_the_grid() -> Result<(), String> {
     let grid = PlacementSettings {
         grid_mm: Some(1.0),
@@ -374,7 +374,7 @@ fn a_grid_lands_the_moved_part_on_the_grid() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn the_edge_clearance_closes_the_downward_way() -> Result<(), String> {
     let (fx, moved, _) = legal("legal_edge", &PlacementSettings::default(), 0)?;
     assert_eq!(moved, vec![1]);
@@ -387,7 +387,7 @@ fn the_edge_clearance_closes_the_downward_way() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn two_fixed_parts_that_overlap_are_reported_and_nothing_moves() -> Result<(), String> {
     let mut fx = Fixture::load("legal_locked")?;
     let rep = legalize(
@@ -405,7 +405,7 @@ fn two_fixed_parts_that_overlap_are_reported_and_nothing_moves() -> Result<(), S
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn six_stacked_parts_spread_with_no_overlap_and_the_seed_breaks_the_ties() -> Result<(), String> {
     let s = PlacementSettings::default();
     for (seed, key) in [(0, "seed0"), (1, "seed1")] {
@@ -441,7 +441,7 @@ fn six_stacked_parts_spread_with_no_overlap_and_the_seed_breaks_the_ties() -> Re
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn a_part_inside_a_keepout_moves_out_to_one_of_four_equal_spots_by_seed() -> Result<(), String> {
     for (seed, key) in [(0, "seed0"), (1, "seed1")] {
         let (fx, _, _) = legal("legal_keepout", &PlacementSettings::default(), seed)?;
@@ -454,7 +454,7 @@ fn a_part_inside_a_keepout_moves_out_to_one_of_four_equal_spots_by_seed() -> Res
 }
 
 #[test]
-#[ignore = "built in slice-1121-c"]
+#[ignore = "built in slice-1121-c, #420"]
 fn a_part_with_no_room_is_unresolved_and_stays() -> Result<(), String> {
     let mut fx = Fixture::parse("board 0 0 4 4\ncell A 2 2 1.4 1.4 fixed\ncell B 2 2 1 1 free\n")?;
     let s = PlacementSettings {
@@ -470,7 +470,7 @@ fn a_part_with_no_room_is_unresolved_and_stays() -> Result<(), String> {
 // ---------------------------------------------------------------- slice 1121-d
 
 #[test]
-#[ignore = "built in slice-1121-d"]
+#[ignore = "built in slice-1121-d, #420"]
 fn the_whole_pass_matches_the_pinned_positions_and_wirelength() -> Result<(), String> {
     let mut fx = Fixture::load("pipeline")?;
     let r = place_global(&mut fx.model, &PlacementSettings::default())?;
@@ -509,7 +509,7 @@ fn the_whole_pass_matches_the_pinned_positions_and_wirelength() -> Result<(), St
 }
 
 #[test]
-#[ignore = "built in slice-1121-d"]
+#[ignore = "built in slice-1121-d, #420"]
 fn fixed_parts_do_not_move_and_one_seed_gives_identical_output() -> Result<(), String> {
     let run = |seed: u64| -> Result<(String, Fixture), String> {
         let mut fx = Fixture::load("pipeline")?;
@@ -534,7 +534,7 @@ fn fixed_parts_do_not_move_and_one_seed_gives_identical_output() -> Result<(), S
 }
 
 #[test]
-#[ignore = "built in slice-1121-d"]
+#[ignore = "built in slice-1121-d, #420"]
 fn a_model_with_no_free_part_or_too_many_is_refused() -> Result<(), String> {
     let mut none = Fixture::parse("cell F 0 0 1 1 fixed\n")?;
     assert!(place_global(&mut none.model, &PlacementSettings::default()).is_err());
@@ -559,7 +559,7 @@ fn total_hpwl(s: &Session) -> f64 {
 }
 
 #[test]
-#[ignore = "built in slice-1121-d"]
+#[ignore = "built in slice-1121-d, #420"]
 fn the_project_pass_keeps_locked_parts_and_reports_the_wirelength_it_leaves() -> Result<(), Error> {
     let (mut s, ids) = project()?;
     let locked_before = s
@@ -599,7 +599,7 @@ fn the_project_pass_keeps_locked_parts_and_reports_the_wirelength_it_leaves() ->
 }
 
 #[test]
-#[ignore = "built in slice-1121-d"]
+#[ignore = "built in slice-1121-d, #420"]
 fn the_command_previews_applies_in_one_undo_step_and_refuses_an_empty_scope() -> Result<(), Error> {
     let (mut s, _) = project()?;
     let params = json!({"scope":{"layers":["F.Cu"]},"seed":0});

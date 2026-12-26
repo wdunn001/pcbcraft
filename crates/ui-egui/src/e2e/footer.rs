@@ -118,12 +118,14 @@ fn unsaved_dot_story(browser: bool) -> Result<(), String> {
 
 #[test]
 fn a_newcomer_sees_the_unsaved_dot_appear_and_disappear() -> Result<(), String> {
-    unsaved_dot_story(false)
+    unsaved_dot_story(false)?;
+    Ok(())
 }
 
 #[test]
 fn a_newcomer_sees_the_unsaved_dot_in_the_browser_build() -> Result<(), String> {
-    unsaved_dot_story(true)
+    unsaved_dot_story(true)?;
+    Ok(())
 }
 
 fn plain_words_story(browser: bool) -> Result<(), String> {
@@ -158,12 +160,14 @@ fn plain_words_story(browser: bool) -> Result<(), String> {
 
 #[test]
 fn a_newcomer_sees_plain_words_in_the_footer() -> Result<(), String> {
-    plain_words_story(false)
+    plain_words_story(false)?;
+    Ok(())
 }
 
 #[test]
 fn a_newcomer_sees_plain_words_in_the_footer_of_the_browser_build() -> Result<(), String> {
-    plain_words_story(true)
+    plain_words_story(true)?;
+    Ok(())
 }
 
 #[test]

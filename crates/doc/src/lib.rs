@@ -162,8 +162,10 @@ impl PreservedSource {
 /// Most bytes of kept source text one project holds in total.
 pub const MAX_PRESERVED_PROJECT_BYTES: usize = 8 * 1024 * 1024;
 
+/// Zone pour computation and keepout helpers for copper fills.
 pub mod fill;
 pub mod firmware_design;
+/// Re-exports used by rules and export when computing or inspecting zone pour.
 pub use fill::{
     KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, zone_fill, zone_fills,
 };
@@ -174,7 +176,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// Opaque numeric id shared by every object in a project.
 pub type Id = u64;
+/// Default cap on how many entries one bounded collection on a project may hold.
 pub const MAX_ITEMS: usize = 2048;
 /// Most objects of every kind one project may hold; real multilayer boards
 /// carry several thousand tracks and vias.
@@ -191,16 +195,31 @@ pub struct PinAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<f64>,
 }
+/// One pin on a component symbol with schematic placement and optional net tie.
+///
+/// # Rules
+/// - `electrical_type` must be one of [`PIN_ELECTRICAL_TYPES`] for ERC matrices.
+/// - `net`, when set, must refer to an existing net id after project validation.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Pin {
+    /// Pin number string as shown on the symbol (not necessarily numeric).
     pub number: String,
+    /// Pin name from the library or edited on the schematic.
     pub name: String,
+    /// Pin anchor in the component local frame, in millimetres.
     pub offset: Point,
+    /// Net id when the pin is wired; none when floating.
     pub net: Option<Id>,
+    /// ERC electrical type, such as `passive` or `power_in`.
     #[serde(default = "passive")]
     pub electrical_type: String,
+    /// Facing angle in degrees when the library supplies one.
     #[serde(default)]
     pub direction: Option<f64>,
+    /// Schematic unit that owns this pin copy (1 through 32).
     #[serde(default = "first_unit")]
     pub unit: u32,
     /// Extra schematic copies of this physical pin on other units.
@@ -241,10 +260,14 @@ fn first_unit() -> u32 {
 fn poured() -> bool {
     true
 }
+/// Placement of one extra schematic unit for a multi-unit symbol.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct SymbolUnitPlacement {
+    /// Unit index this placement applies to (not the primary unit).
     pub unit: u32,
+    /// Unit origin on the sheet, in millimetres.
     pub position: Point,
+    /// Rotation in degrees around the unit origin.
     pub rotation: f64,
 }
 fn passive() -> String {
@@ -295,30 +318,61 @@ pub fn default_pin_matrix_level(type_a: &str, type_b: &str) -> &'static str {
         _ => "ok",
     }
 }
+/// Library symbol definition embedded on a component.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct LibrarySymbol {
+    /// Source library name the definition was copied from.
     pub library: String,
+    /// Active schematic unit within the symbol definition.
     pub unit: u32,
+    /// Geometry and pin template for drawing and ERC.
     pub definition: pcbcraft_library::SymbolDefinition,
 }
+/// Library footprint definition embedded on a component.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct LibraryFootprint {
+    /// Source library name the footprint was copied from.
     pub library: String,
+    /// Pad and outline geometry for the board view.
     pub definition: pcbcraft_library::FootprintDefinition,
 }
+/// One schematic part with identity, pins and optional library embeds.
+///
+/// # Rules
+/// - `id` must be unique among components, footprints and other top-level objects.
+/// - `Project::validate` checks pin nets. It checks `sheet` only for sheet instance copies.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Component {
+    /// Stable object id within the project.
     pub id: Id,
+    /// Designator shown on the schematic, such as `R1`.
     pub reference: String,
+    /// Value field, such as a part value or device name.
     pub value: String,
+    /// Component kind slug used for ERC and BOM grouping.
     pub kind: String,
+    /// Symbol origin on the sheet, in millimetres.
     pub position: Point,
+    /// Symbol rotation in degrees.
     pub rotation: f64,
+    /// Pins belonging to this component.
     pub pins: Vec<Pin>,
+    /// Extra unit placements when the symbol has multiple bodies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<SymbolUnitPlacement>,
+    /// Embedded symbol when the part draws from a library definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_symbol: Option<LibrarySymbol>,
+    /// Embedded footprint when the part has board pads from a library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_footprint: Option<LibraryFootprint>,
     /// Project-library part this component references, when set.
@@ -400,7 +454,9 @@ fn is_root_sheet(id: &Id) -> bool {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sheet {
+    /// Sheet id; must be unique among listed sheets and match components using it.
     pub id: Id,
+    /// Page title shown in the hierarchy and title block.
     pub name: String,
     /// Parent page in the hierarchy, when this page is shown as a child box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -790,8 +846,9 @@ pub struct NetClass {
     /// When true, return-path checks apply to member nets (fast signals).
     #[serde(default)]
     pub fast: bool,
-    /// Rise time of signals on member nets, in seconds. Drives parallel-run
-    /// crosstalk estimates and the electrically-long track check when set.
+    /// Rise time of signals on member nets, stored in seconds. Project settings
+    /// edit it in nanoseconds. Drives parallel-run crosstalk estimates and the
+    /// electrically-long track check when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rise_time: Option<f64>,
     /// Smallest arc radius allowed on member tracks, in millimetres. Set to
@@ -1461,6 +1518,14 @@ impl Default for Pad {
     }
 }
 impl Pad {
+    /// Closed outline of the drilled hole in footprint coordinates.
+    ///
+    /// # Rules
+    /// - Empty when the pad has no geometry or no drill entry.
+    /// - Reuses the pad outline logic with the drill size and offset applied.
+    ///
+    /// # Dependencies
+    /// - crates/library/src/lib.rs
     pub fn drill_outline_points(&self) -> Vec<Point> {
         let Some(g) = &self.geometry else {
             return vec![];
@@ -1617,6 +1682,10 @@ impl Pad {
             _ => self.diameter / 2.0,
         }
     }
+    /// Radius of a disc about the pad origin that reaches all copper, in millimetres.
+    ///
+    /// # Rules
+    /// - Custom polygons use the farthest vertex; pads without geometry use `diameter / 2`.
     pub fn bounding_radius(&self) -> f64 {
         self.geometry
             .as_ref()
@@ -1712,11 +1781,24 @@ pub fn chamfered_rect(size: Point, chamfer: pcbcraft_library::PadChamfer) -> Vec
     }
     points
 }
+/// One placed part on the board: parent component, pose and local pads.
+///
+/// # Rules
+/// - Copper side comes from `side`; individual pads do not store their own board side.
+/// - Drill detail is in these fields (`pads[].geometry.drill`).
+/// - Only graphics come from the library link.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Footprint {
+    /// Stable id within the project.
     pub id: Id,
+    /// Schematic component this footprint instantiates.
     pub component: Id,
+    /// Footprint origin on the board, in millimetres.
     pub position: Point,
+    /// Rotation in degrees about the footprint origin.
     pub rotation: f64,
     /// True when this footprint is locked in place so placement commands refuse
     /// to move it. Absent means unlocked.
@@ -1727,6 +1809,7 @@ pub struct Footprint {
     /// Board side the part is mounted on; absent means the top. Pad copper and
     /// the silk, mask and paste layers are derived from it, never stored per pad.
     pub side: Option<Layer>,
+    /// Pads in footprint-local coordinates, merged from the library at placement time.
     pub pads: Vec<Pad>,
     /// Source subtrees of an imported file this model has no field for, kept
     /// as text and written back on export. Empty for natively made objects.
@@ -1797,6 +1880,13 @@ impl Footprint {
         }
         g.layers.iter().map(|l| swap_board_side_layer(l)).collect()
     }
+    /// Points that span the placed footprint for extents and previews.
+    ///
+    /// # Rules
+    /// - Pad copper outlines plus library graphics; a placeholder rectangle when the library link is missing.
+    ///
+    /// # Dependencies
+    /// - crates/library/src/lib.rs
     pub fn drawing_points(&self, project: &Project) -> Vec<Point> {
         let mut points: Vec<Point> = self.pads.iter().flat_map(|p| p.outline_points()).collect();
         if let Some(library) = project
@@ -1811,6 +1901,7 @@ impl Footprint {
         }
         points
     }
+    /// World position of the pad with this number, if the footprint defines it.
     pub fn pad_position(&self, number: &str) -> Option<Point> {
         self.pads
             .iter()
@@ -1845,11 +1936,14 @@ pub const FORMAT_VERSION: u32 = 2;
 pub const MAX_COPPER_LAYERS: u8 = 32;
 
 impl Layer {
+    /// Top outer copper (stack index 0).
     #[allow(clippy::upper_case_acronyms, non_upper_case_globals)]
     pub const Front: Layer = Layer(0);
+    /// Bottom outer copper (stack index 1 in the default two-layer stack).
     #[allow(clippy::upper_case_acronyms, non_upper_case_globals)]
     pub const Back: Layer = Layer(1);
 
+    /// Builds a copper layer from its stack index; rejects at or above [`MAX_COPPER_LAYERS`].
     pub fn from_index(index: u8) -> Result<Self, String> {
         if index >= MAX_COPPER_LAYERS {
             Err(format!(
@@ -1860,6 +1954,7 @@ impl Layer {
         }
     }
 
+    /// Stack index (0 is top).
     pub fn index(self) -> u8 {
         self.0
     }
@@ -1955,13 +2050,27 @@ impl<'de> Deserialize<'de> for Layer {
         deserializer.deserialize_str(LayerVisitor)
     }
 }
+/// A copper segment on one layer, straight or along a recorded arc.
+///
+/// # Rules
+/// - Endpoints, width and optional arc midpoint are in millimetres.
+/// - Belongs to exactly one net for connectivity and clearance checks.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Track {
+    /// Stable id within the board.
     pub id: Id,
+    /// Net this track conducts.
     pub net: Id,
+    /// Start vertex in board coordinates, in millimetres.
     pub start: Point,
+    /// End vertex in board coordinates, in millimetres.
     pub end: Point,
+    /// Copper width in millimetres.
     pub width: f64,
+    /// Copper layer the segment is etched on.
     pub layer: Layer,
     /// Midpoint of a circular arc through start and end; absent means a
     /// straight segment.
@@ -1989,6 +2098,7 @@ impl Track {
 /// conducts only on the layers in its span.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Via {
+    /// Stable id within the board.
     pub id: Id,
     /// Net the via belongs to; 0 means no net yet (a stitching or thermal
     /// via assigned later), which the design checks report.
@@ -2131,8 +2241,11 @@ pub const MICRO_VIA_MAX_DEPTH: f64 = 0.25;
 /// to the zone; the zone keeps its clearance from copper of other nets.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CopperZone {
+    /// Stable id within the board.
     pub id: Id,
+    /// Net this pour belongs to.
     pub net: Id,
+    /// Copper layer the zone is poured on.
     pub layer: Layer,
     /// Closed outline in millimetres: at least three distinct vertices with the
     /// first vertex repeated last.
@@ -2277,10 +2390,17 @@ impl CopperZone {
         self.kind.as_deref() == Some("teardrop")
     }
 }
+/// A circular opening cut through the board substrate.
+///
+/// # Rules
+/// - Centre and radius are in millimetres; the opening is not plated and carries no net.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Cutout {
+    /// Stable id within the board.
     pub id: Id,
+    /// Centre of the circle in board coordinates, in millimetres.
     pub center: Point,
+    /// Radius of the cut in millimetres.
     pub radius: f64,
 }
 /// A rectangular area that silences one check code for objects inside it.
@@ -2288,9 +2408,11 @@ pub struct Cutout {
 pub struct RuleRegion {
     /// Lower-left corner in millimetres.
     pub x: f64,
+    /// Lower edge in millimetres.
     pub y: f64,
     /// Extent in millimetres; must be positive.
     pub width: f64,
+    /// Height in millimetres; must be positive.
     pub height: f64,
 }
 
@@ -2308,6 +2430,7 @@ impl RuleRegion {
 /// A text label drawn on the board, such as an assembly note or a marking.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BoardText {
+    /// Stable id within the board.
     pub id: Id,
     /// The exact string to draw.
     pub text: String,
@@ -2568,6 +2691,7 @@ pub const MAX_OUTPUT_KINDS: usize = 38;
 /// runs.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct OutputJob {
+    /// Display name of this fabrication output recipe (1 to 64 non-blank bytes).
     pub name: String,
     /// Export kinds, each one of [`OUTPUT_KINDS`].
     pub kinds: Vec<String>,
@@ -4399,8 +4523,9 @@ pub fn valid_parameter_value(value: f64) -> bool {
 ///
 /// # Rules
 /// - `max_distance_mm` is the shortest same-net copper path from IC power pad to capacitor pad in mm.
-/// - At the 3.0 mm default, `DecouplingRule::distance_for_value` picks 2.0 mm (100 nF), 5.0 mm (1 uF), or 20.0 mm (bulk).
-/// - Default values (3.0 mm and "100 nF") are omitted from saved files until changed.
+/// - At the 2.0 mm default, `DecouplingRule::distance_for_value` picks 2.0 mm (100 nF), 5.0 mm (1 uF), or 20.0 mm (bulk).
+/// - `class_max_mm` loosens or tightens the limit for the power nets of one net class.
+/// - Default values (2.0 mm, "100 nF", no class limits) are omitted from saved files until changed.
 ///
 /// # Dependencies
 /// - crates/rules/src/decoupling.rs (reads the rule)
@@ -4415,15 +4540,22 @@ pub struct DecouplingRule {
     pub max_distance_mm: f64,
     /// Capacitor value the finding suggests, as plain text.
     pub suggested_value: String,
+    /// Copper path limit in millimetres by net class id. It applies to power
+    /// nets in that class and wins over `max_distance_mm` and the value tiers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub class_max_mm: BTreeMap<Id, f64>,
 }
 /// Project limit the `missing_decoupling` check falls back to, in millimetres.
-const DEFAULT_DECOUPLING_DISTANCE_MM: f64 = 3.0;
+const DEFAULT_DECOUPLING_DISTANCE_MM: f64 = 2.0;
+/// Most net classes that may carry their own decoupling limit.
+const MAX_DECOUPLING_CLASS_LIMITS: usize = 256;
 
 impl Default for DecouplingRule {
     fn default() -> Self {
         Self {
             max_distance_mm: DEFAULT_DECOUPLING_DISTANCE_MM,
             suggested_value: "100 nF".into(),
+            class_max_mm: BTreeMap::new(),
         }
     }
 }
@@ -4436,8 +4568,12 @@ impl DecouplingRule {
 
     /// Refuse a distance outside 0.1 to 50 mm or a value that is empty or long.
     pub fn validate(&self) -> Result<(), String> {
-        if !self.max_distance_mm.is_finite() || !(0.1..=50.0).contains(&self.max_distance_mm) {
+        let in_range = |mm: &f64| mm.is_finite() && (0.1..=50.0).contains(mm);
+        if !in_range(&self.max_distance_mm) || !self.class_max_mm.values().all(in_range) {
             return Err("decoupling distance must be between 0.1 and 50 mm".into());
+        }
+        if self.class_max_mm.len() > MAX_DECOUPLING_CLASS_LIMITS {
+            return Err("too many net classes carry a decoupling distance".into());
         }
         let value = self.suggested_value.trim();
         if value.is_empty() || value.len() > 32 {
@@ -4452,7 +4588,7 @@ impl DecouplingRule {
     /// defaults for the two codes this rule feeds, so they stay visible here.
     ///
     /// # Rules
-    /// - A project limit other than the 3.0 mm default wins outright: a person
+    /// - A project limit other than the 2.0 mm default wins outright: a person
     ///   who sets a number means it for every capacitor on the board.
     /// - A value text with no readable number plus a p, n or u unit falls back
     ///   to `self.max_distance_mm` rather than guessing a tier.
@@ -4463,8 +4599,7 @@ impl DecouplingRule {
     ///   each power net before it reports `decoupling_distance`.
     ///
     /// # Do not
-    /// - Read a per-net-class limit here; the limit belongs to the decoupling
-    ///   requirement, not to the net class.
+    /// - Read a per-net-class limit here; `limit_for` does that.
     pub fn distance_for_value(&self, value: &str) -> f64 {
         if self.max_distance_mm != DEFAULT_DECOUPLING_DISTANCE_MM {
             return self.max_distance_mm;
@@ -4475,6 +4610,15 @@ impl DecouplingRule {
             Some(_) => 20.0,
             None => self.max_distance_mm,
         }
+    }
+
+    /// Copper path limit in millimetres for a capacitor of `value` on a power
+    /// net of net class `class`: the class limit when one is set, else
+    /// `distance_for_value`.
+    pub fn limit_for(&self, class: Option<Id>, value: &str) -> f64 {
+        class
+            .and_then(|id| self.class_max_mm.get(&id).copied())
+            .unwrap_or_else(|| self.distance_for_value(value))
     }
 }
 

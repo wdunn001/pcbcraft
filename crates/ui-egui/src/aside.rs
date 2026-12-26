@@ -148,15 +148,26 @@ mod tests {
                 } else {
                     window * 0.4
                 };
-                if centre + 0.5 < wanted {
-                    return Err(format!("{window}: centre {centre} under {wanted}"));
-                }
-                if w.left_default < w.left_min || w.right_default < w.right_min {
-                    return Err(format!("{window}: default under minimum"));
-                }
-                if w.left_default > w.left_max || w.right_default > w.right_max {
-                    return Err(format!("{window}: default over maximum"));
-                }
+                assert!(
+                    centre + 0.5 >= wanted,
+                    "{window}: centre {centre} under {wanted}"
+                );
+                assert!(
+                    w.left_default >= w.left_min,
+                    "{window}: default under minimum"
+                );
+                assert!(
+                    w.right_default >= w.right_min,
+                    "{window}: default under minimum"
+                );
+                assert!(
+                    w.left_default <= w.left_max,
+                    "{window}: default over maximum"
+                );
+                assert!(
+                    w.right_default <= w.right_max,
+                    "{window}: default over maximum"
+                );
             }
         }
         Ok(())
@@ -173,9 +184,9 @@ mod tests {
 
     #[test]
     fn narrow_windows_use_the_stacked_layout() -> Result<(), String> {
-        if !is_narrow(639.0) || !is_narrow(700.0) || is_narrow(800.0) {
-            return Err("narrow breakpoint moved".to_owned());
-        }
+        assert!(is_narrow(639.0), "narrow breakpoint moved");
+        assert!(is_narrow(700.0), "narrow breakpoint moved");
+        assert!(!(is_narrow(800.0)), "narrow breakpoint moved");
         Ok(())
     }
 }

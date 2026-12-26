@@ -283,6 +283,7 @@ impl Drop for AgentProcess {
 #[cfg(unix)]
 mod tests {
     use super::*;
+    use crate::wait_tests::wait_until;
 
     fn alive(pid: u32) -> bool {
         // `kill -0` checks that the process exists without touching it. A zombie still counts
@@ -325,10 +326,8 @@ mod tests {
         );
         p.shutdown(true);
         // Orphaned helpers are reaped by init a moment after they end.
-        let start = pcbcraft_clock::instant_now();
-        while pids.iter().any(|&pid| alive(pid)) && start.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // Whatever is still running after the wait is the answer.
+        let _ = wait_until("the helpers to end", || !pids.iter().any(|&pid| alive(pid)));
         Ok(pids.into_iter().filter(|&pid| alive(pid)).collect())
     }
 
@@ -374,14 +373,9 @@ mod tests {
         };
         let helper: u32 = l.trim().parse().map_err(|e| format!("{e:?}"))?;
         drop(p);
-        let start = pcbcraft_clock::instant_now();
-        while (alive(helper) || alive(leader)) && start.elapsed() < Duration::from_secs(8) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(
-            !alive(helper) && !alive(leader),
-            "leader {leader} or helper {helper} still running"
-        );
-        Ok(())
+        wait_until(
+            &format!("leader {leader} and helper {helper} to end"),
+            || !alive(helper) && !alive(leader),
+        )
     }
 }

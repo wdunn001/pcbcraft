@@ -1,4 +1,4 @@
-//! Measurement CLI for the datasheet renderer spike (#723).
+//! Measurement CLI for the datasheet renderer spike (#368).
 //!
 //! Context: `fixtures <dir>` writes the generated CI fixtures; `bench` renders chosen pages of one
 //! PDF with hayro, extracts the text layer, and compares both with a reference rasteriser's PPM and
@@ -9,6 +9,7 @@
 //!
 //! Do not: run this against files you did not download for the spike.
 
+use datasheet_spike::report::{self, WasmBuild};
 use datasheet_spike::{fixtures, open, render_page, search, text_layer};
 use hayro::RenderCache;
 use hayro::hayro_interpret::InterpreterCache;
@@ -305,9 +306,35 @@ fn png_encode(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     pm.into_png().ok()
 }
 
+fn summarize(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("usage: spike summarize <results.jsonl> [wasm.json]")?;
+    let input = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let (pages, docs) = report::parse_lines(&input)?;
+    let hayro = report::summarise_hayro(&pages, &docs);
+    let wasm = args
+        .get(1)
+        .map(|p| std::fs::read_to_string(p).map_err(|e| e.to_string()))
+        .transpose()?
+        .map(|s| serde_json::from_str::<WasmBuild>(&s).map_err(|e| e.to_string()))
+        .transpose()?
+        .unwrap_or(WasmBuild {
+            hayro_ok: false,
+            hayro_wasm_kb: 0,
+            oxide_ok: false,
+            oxide_wasm_kb: None,
+        });
+    let default_hayro = report::recommend_hayro_desktop(&hayro);
+    println!(
+        "{}",
+        report::markdown_table(&hayro, &wasm, default_hayro)
+    );
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let res = match args.first().map(String::as_str) {
+        Some("summarize") if args.len() > 1 => summarize(&args[1..]),
         Some("fixtures") => {
             let dir = args.get(1).cloned().unwrap_or_else(|| ".".into());
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| {
@@ -318,7 +345,7 @@ fn main() {
             })
         }
         Some("bench") if args.len() > 1 => bench(&args[1..]),
-        _ => Err("usage: spike fixtures <dir> | spike bench <pdf> [--pages 1,2] [--ref dir] [--tag t] [--dpi 150] [--png dir]".into()),
+        _ => Err("usage: spike fixtures <dir> | spike bench <pdf> ... | spike summarize <results.jsonl> [wasm.json]".into()),
     };
     if let Err(e) = res {
         eprintln!("{e}");

@@ -1,21 +1,13 @@
-//! Pure 3D mesh builder for the board. No rendering and no UI types: the
-//! engine, the MCP server and any later viewer read the same triangle lists.
-//!
-//! Frame: x and y are the board's own millimetre coordinates (the same ones
-//! the STEP and VRML writers use), z is up. The bottom face of the board
-//! slab sits at z = 0 and the top face at z = board thickness. Every triangle
-//! winds counter-clockwise when seen from outside its solid.
-//!
-//! What it builds: the board slab with its outline, circular cutouts,
-//! unplated holes, via and pad drills; top and bottom copper (pads, tracks,
-//! vias, poured zones, fiducials, net ties) as thin prisms; a solder mask
-//! sheet with pad openings; silk strokes; and one body per placed footprint.
-//! Bodies come from [`crate::parametric_body`] (footprint name, stored
-//! description, then pad pattern), with leads and pin-1 marks. A footprint
-//! that references a model carries the exact placement matrix ([`model_matrix`]),
-//! and [`with_models`] swaps the parametric mesh for the loaded model's triangles.
-//!
-//! Limits are explicit: [`BoardMesh::warnings`] says what was skipped and why.
+//! Pure 3D mesh builder for the board. No rendering. No UI types.
+//! # Rules
+//! - Engine, MCP and later viewers share the triangle lists.
+//! - x and y are board millimetres, matching the STEP and VRML writers. z is up.
+//! - The slab sits from z = 0 to board thickness. Triangles wind counter-clockwise from outside.
+//! - The mesh holds the slab, holes, copper prisms, mask, silk and one body per footprint.
+//! - [`crate::parametric_body`] builds bodies with leads and pin-1 marks.
+//! - [`model_matrix`] and [`with_models`] place loaded models. [`BoardMesh::warnings`] names skips.
+//! # Dependencies
+//! - crates/io/src/parametric_body.rs (parametric footprint bodies)
 #[path = "board_mesh_bench.rs"]
 mod board_mesh_bench;
 use crate::mesh_material::{MaterialClass, parametric_body_material};
@@ -56,22 +48,31 @@ const DECAL_RAISE: f64 = 0.06;
 ///   its string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartKind {
+    /// The bare board slab.
     Board,
+    /// Copper foil on the top side.
     CopperTop,
+    /// Copper foil on the bottom side.
     CopperBottom,
     /// Optical assembly marks on the top face, kept apart from the copper so they stand out.
     MarkTop,
     /// Optical assembly marks on the bottom face.
     MarkBottom,
+    /// Solder mask on the top side.
     MaskTop,
+    /// Solder mask on the bottom side.
     MaskBottom,
+    /// Silkscreen ink on the top side.
     SilkTop,
+    /// Silkscreen ink on the bottom side.
     SilkBottom,
+    /// A placed footprint body or its loaded model shell.
     Body,
     /// Metal terminals of a part body: chip end caps, gull-wing leads, header pins.
     Lead,
 }
 impl PartKind {
+    /// Stable string id for JSON and viewers, one per variant.
     pub fn name(self) -> &'static str {
         match self {
             Self::Board => "board",
@@ -99,10 +100,15 @@ impl PartKind {
 ///   is a real cost saving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshLayers {
+    /// Board slab with outline and drills.
     pub board: bool,
+    /// Top and bottom copper artwork.
     pub copper: bool,
+    /// Top and bottom solder mask sheets.
     pub mask: bool,
+    /// Top and bottom silk strokes.
     pub silk: bool,
+    /// Parametric or loaded component bodies.
     pub bodies: bool,
     /// Part marking text raised on the top of bodies; only drawn with `bodies`.
     pub marking: bool,
@@ -131,9 +137,11 @@ impl Default for MeshLayers {
 ///   source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPlacement {
+    /// Path to the model file on disk, when not preloaded from the footprint.
     pub path: String,
     /// Part name inside a companion CAD project, when the file holds more than one.
     pub cad_part: Option<String>,
+    /// Row-major 4x4 matrix from model millimetres to board millimetres.
     pub matrix: [f64; 16],
     /// True once [`with_models`] replaced the default box by the file's triangles.
     pub loaded: bool,
@@ -175,8 +183,11 @@ pub struct BodyPrototype {
 /// - Sort or reorder the triangles: consumers index them by position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshPart {
+    /// Which layer group this part belongs to.
     pub kind: PartKind,
+    /// Viewer id, unique among parts of the same kind.
     pub name: String,
+    /// Id of the component when this part belongs to one placed component.
     pub component: Option<Id>,
     /// Package family of a parametric body, such as `chip` or `soic`.
     pub family: Option<String>,
@@ -194,7 +205,9 @@ pub struct MeshPart {
     pub materials: Vec<MaterialClass>,
     /// sRGB 0..1 for triangles with [`MaterialClass::Authored`]; same length as `materials`.
     pub authored_colors: Vec<[f32; 3]>,
+    /// Vertex positions in board millimetres; see the module header for the frame.
     pub positions: Vec<[f64; 3]>,
+    /// Triangle corner indices into `positions`.
     pub indices: Vec<u32>,
 }
 impl MeshPart {
@@ -250,18 +263,21 @@ impl MeshPart {
         out.instance = None;
         out
     }
+    /// Number of triangles, counting an instanced prototype when present.
     pub fn triangle_count(&self) -> usize {
         if let Some(proto) = &self.prototype {
             return proto.indices.len() / 3;
         }
         self.indices.len() / 3
     }
+    /// Vertex count stored on this part or its prototype.
     pub fn stored_vertex_count(&self) -> usize {
         if let Some(proto) = &self.prototype {
             return proto.positions.len();
         }
         self.positions.len()
     }
+    /// Axis-aligned bounds in board millimetres, or none when empty.
     pub fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
         if self.prototype.is_some() && self.instance.is_some() {
             return self.world_bounds();
@@ -289,16 +305,21 @@ impl MeshPart {
 ///   `board_mesh_with_dir`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardMesh {
+    /// One part per built layer group and placed body.
     pub parts: Vec<MeshPart>,
+    /// Human-readable notes for geometry that was skipped or clamped.
     pub warnings: Vec<String>,
 }
 impl BoardMesh {
+    /// Sum of [`MeshPart::stored_vertex_count`] over every part.
     pub fn vertex_count(&self) -> usize {
         self.parts.iter().map(MeshPart::stored_vertex_count).sum()
     }
+    /// Sum of [`MeshPart::triangle_count`] over every part.
     pub fn triangle_count(&self) -> usize {
         self.parts.iter().map(MeshPart::triangle_count).sum()
     }
+    /// Union of every part's [`MeshPart::bounds`], or none when all are empty.
     pub fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
         let mut found: Option<([f64; 3], [f64; 3])> = None;
         for (lo, hi) in self.parts.iter().filter_map(MeshPart::bounds) {

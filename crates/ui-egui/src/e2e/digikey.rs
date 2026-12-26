@@ -191,7 +191,7 @@ fn a_newcomer_enters_a_wrong_key_and_reads_why_it_failed() -> Result<(), String>
     let (ctx, mut app) = dock(Arc::new(http), store.clone());
     press(&ctx, &mut app, "Button Test key")?;
     assert!(
-        paints_text(&ctx, &mut app, "Enter both the client id")?,
+        paints_text(&ctx, &mut app, "Fill in every field of this card first.")?,
         "an empty card asks for both values"
     );
     type_in(&ctx, &mut app, "TextInput Client id", FAKE_ID)?;
@@ -424,6 +424,124 @@ fn a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer() -> Resu
         later.calls.load(Ordering::SeqCst),
         0,
         "no connection opened"
+    );
+    Ok(())
+}
+
+/// Answers the Mouser part number search with one recorded part, or refuses the key.
+struct RecordedMouser {
+    good: bool,
+}
+
+impl HttpClient for RecordedMouser {
+    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        if !request.url.starts_with("https://api.mouser.com/") {
+            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
+        }
+        let body = if self.good {
+            include_str!("../../../library/tests/fixtures/sources/mouser_search.json")
+        } else {
+            r#"{"Errors":[{"ResourceKey":"InvalidIdentifier"}],"SearchResults":null}"#
+        };
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: body.as_bytes().to_vec(),
+        })
+    }
+}
+
+#[test]
+fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let store = Arc::new(MemoryKeyStore::default());
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_distributors(Arc::new(RecordedMouser { good: true }), store.clone());
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Schematic);
+    assert!(
+        !paints_text(&ctx, &mut app, "API key")?,
+        "the Mouser card waits for a click"
+    );
+    press_header(&ctx, &mut app, "Mouser key")?;
+    // Close the first card so that only Mouser's fields and buttons are on screen.
+    press_header(&ctx, &mut app, "Digi-Key key")?;
+    type_in(&ctx, &mut app, "TextInput API key", "fake-mouser-key")?;
+    press(&ctx, &mut app, "Button Test key")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Connected. Mouser accepted the key.")?,
+        "a good key reads Connected: {}",
+        app.distributors_state()
+    );
+    press(&ctx, &mut app, "Button Save key")?;
+    assert_eq!(
+        store.get(keys::MOUSER_API_KEY).map_err(|e| e.to_string())?,
+        Some("fake-mouser-key".to_owned())
+    );
+    search_for(&ctx, &mut app, "CRCW060310K0FKEA")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "CRCW060310K0FKEA")?,
+        "the Mouser part is listed: {}",
+        app.distributors_state()
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "in stock")?,
+        "the card shows stock from the answer"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Mouser answer from")?,
+        "the answer is dated and names its source"
+    );
+    Ok(())
+}
+
+/// Open or close a setup card by its title.
+fn press_header(ctx: &egui::Context, app: &mut App, title: &str) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let at = painted_text_at(ctx, app, title)?.ok_or_else(|| format!("no card titled {title}"))?;
+    tap_at(ctx, app, at + egui::vec2(2.0, 2.0))?;
+    for _ in 0..8 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_turns_on_an_optional_part_source_from_its_setup_card() -> Result<(), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    let (ctx, mut app) = dock(Arc::new(Recorded::good()?), store.clone());
+    for title in ["Mouser key", "element14 key", "LCSC key", "JLCPCB key"] {
+        assert!(
+            paints_text(&ctx, &mut app, title)?,
+            "there is a card: {title}"
+        );
+    }
+    assert!(
+        !paints_text(&ctx, &mut app, "Store id")?,
+        "the other sources are off until their card is opened"
+    );
+    press_header(&ctx, &mut app, "Digi-Key key")?;
+    press_header(&ctx, &mut app, "element14 key")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Apply for a partner API key")?,
+        "the card says how to apply"
+    );
+    type_in(&ctx, &mut app, "TextInput API key", "fake-partner-key")?;
+    type_in(&ctx, &mut app, "TextInput Store id", "www.newark.com")?;
+    press(&ctx, &mut app, "Button Save key")?;
+    assert_eq!(
+        store
+            .get(keys::ELEMENT14_STORE_ID)
+            .map_err(|e| e.to_string())?,
+        Some("www.newark.com".to_owned())
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "The dock now searches element14.")?,
+        "the source is on: {}",
+        app.distributors_state()
     );
     Ok(())
 }

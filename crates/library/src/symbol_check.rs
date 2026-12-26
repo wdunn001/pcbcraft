@@ -1,4 +1,13 @@
 //! Read-only library-quality checks on authored symbols.
+//!
+//! # Rules
+//! - Checks only read the symbol; findings reuse the footprint finding types for one report shape.
+//! - Pin endpoints should sit on the 2.54 mm or 1.27 mm schematic grids.
+//!
+//! # Dependencies
+//! - crates/library/src/lib.rs `SymbolDefinition`
+//! - crates/library/src/footprint_check.rs `FootprintFinding`, `FindingSeverity`, `push`
+//! - crates/geom/src/lib.rs `Point`
 use crate::SymbolDefinition;
 use crate::footprint_check::{FindingSeverity, FootprintFinding, push};
 use pcbcraft_geom::Point;

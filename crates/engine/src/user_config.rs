@@ -1,21 +1,12 @@
 //! Where this computer keeps the app's own settings files.
-//!
-//! The recent-designs list, the library source list and the assistant
-//! conversations are host knowledge, not design content. Each [`crate::Session`]
-//! carries one `UserConfig`, so a test gives its session a private folder and
-//! two tests never see each other's files.
-//!
 //! # Rules
-//! - A default or detached config has no folder: reads find nothing and writes
-//!   are refused or skipped, so a session built by a test can never touch the
-//!   real configuration folder.
-//! - Only the application entry points call [`UserConfig::from_environment`].
-//!
+//! - Recents, sources and conversations are host knowledge. Each Session has one UserConfig.
+//! - A detached config has no folder. Reads find nothing. Writes are refused or skipped.
+//! - Only the application entry points call UserConfig::from_environment.
 //! # Dependencies
 //! - crates/engine/src/recents.rs
 //! - crates/engine/src/library.rs
 //! - crates/assistant/src/store.rs
-//!
 //! # Do not
 //! - Read `XDG_CONFIG_HOME`, `APPDATA` or `HOME` anywhere else.
 //! - Keep a process-wide override; pass the config instead.

@@ -491,6 +491,9 @@ fn collect_rows(
         let c = comps
             .get(&f.component)
             .ok_or("footprint references an unknown component")?;
+        if !c.in_placement() {
+            continue;
+        }
         let tht = is_tht(f);
         if tht && fl.smt_only {
             continue;

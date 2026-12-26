@@ -1,19 +1,14 @@
 //! Buttons of the design: primary, secondary, ghost and icon, with every state.
-//!
-//! Context: design system 5.1 to 5.3. Each helper takes a label and a tooltip,
-//! sets `widget_info` so the AccessKit tree has a named button, and draws its own
-//! frame because egui's shared button fill cannot tell primary from secondary.
-//! Local rules: colours come from `crate::theme::Tokens`, sizes from `Size`;
-//! `paint_button` is the single painter, used by live buttons and the gallery.
-//!
+//! # Rules
+//! - Each helper takes a label and a tooltip and sets `widget_info`.
+//! - `paint_button` draws live buttons and the gallery.
 //! # Dependencies
-//! - crates/ui-egui/src/theme.rs
-//! - crates/ui-egui/src/fonts.rs
-//! - crates/ui-egui/src/ui_kit/focus.rs
-//! - crates/ui-egui/src/ui_kit/icons.rs
-//!
+//! - crates/ui-egui/src/theme.rs (colours and sizes)
+//! - crates/ui-egui/src/fonts.rs (label roles)
+//! - crates/ui-egui/src/ui_kit/focus.rs (focus ring)
+//! - crates/ui-egui/src/ui_kit/icons.rs (icon glyphs)
 //! # Do not
-//! - Add a button without a tooltip; disabled buttons say how to enable them.
+//! - Add a button without a tooltip. Disabled buttons say how to enable them.
 //! - Show more than one primary button per region.
 use super::focus;
 use super::icons::{ICON_SIZE, Icon, icon_rect};

@@ -1,25 +1,15 @@
-//! Export package commands: `package.list`, `package.save`, `package.remove`,
-//! `package.export`.
-//!
-//! Context: issue #224 (child of #214). A package is a `PackageDef` record; bundled ones
-//! ship in `crates/io/data/packages.json` and a project saves its own in `Project::packages`.
-//! `package.export` builds one through `pcbcraft_io::build_package` (existing writers and
-//! the deterministic ZIP writer), writes it under a directory, and records the revision and
-//! content hash in `Project::package_runs` like `artifact.export` does.
-//!
-//! Local rules:
-//! - A package that is not available (a writer is still a stub) refuses with its reasons
-//!   and writes nothing.
-//! - `previous` names an earlier package ZIP on disk. It is read before anything is built,
-//!   at most `MAX_PREVIOUS_PACKAGE_BYTES`; one that is missing, too large or not a package
-//!   ZIP refuses the command and writes nothing. A program path never opens a dialog.
-//! - A project package may not reuse a bundled id; duplicate a bundled one under a new id.
-//!
+//! Export packages: `package.list`, `package.save`, `package.remove`, `package.export`.
+//! # Rules
+//! - `package.export` writes under a directory. It records the revision and content hash
+//!   in `Project::package_runs`.
+//! - An unavailable package refuses with its reasons and writes nothing.
+//! - `previous` is read first, at most `MAX_PREVIOUS_PACKAGE_BYTES`. A bad one refuses the command.
+//! - A project package may not reuse a bundled id. A program path never opens a dialog.
 //! # Dependencies
+//! - crates/io/data/packages.json (bundled packages)
 //! - crates/io/src/export_package.rs (templates, writer table, builder)
-//! - crates/doc/src/package_def.rs (records)
+//! - crates/doc/src/package_def.rs (`PackageDef` records)
 //! - crates/engine/src/artifacts.rs (`command_is_read_only` lists `package.list`)
-//!
 //! # Do not
 //! - Render files here; call `build_package`.
 use super::*;

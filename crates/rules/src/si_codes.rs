@@ -45,24 +45,22 @@ mod tests {
     fn every_signal_integrity_code_is_a_published_check_code() -> Result<(), String> {
         for code in SIGNAL_INTEGRITY_CODES {
             let found = CHECK_CODES.iter().any(|(c, _)| *c == *code);
-            if !found {
-                return Err(format!("SI code {} not in CHECK_CODES", code));
-            }
+            assert!(found, "SI code {} not in CHECK_CODES", code);
         }
         Ok(())
     }
 
     #[test]
     fn is_signal_integrity_identifies_si_codes() -> Result<(), String> {
-        if !is_signal_integrity("return_path") {
-            return Err("return_path should be SI".into());
-        }
-        if is_signal_integrity("clearance") {
-            return Err("clearance should not be SI".into());
-        }
-        if is_signal_integrity("") {
-            return Err("empty string should not be SI".into());
-        }
+        assert!(
+            is_signal_integrity("return_path"),
+            "return_path should be SI"
+        );
+        assert!(
+            !(is_signal_integrity("clearance")),
+            "clearance should not be SI"
+        );
+        assert!(!(is_signal_integrity("")), "empty string should not be SI");
         Ok(())
     }
 }

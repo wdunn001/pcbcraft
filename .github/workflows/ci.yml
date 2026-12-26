@@ -69,7 +69,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$base" HEAD)
           printf 'Changed files:\n%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -qE '^site/|^docs/|^\.github/workflows/ci\.yml$'; then
+          if printf '%s\n' "$changed" | grep -qE '^site/|^docs/|^\.github/workflows/ci\.yml$|^\.github/workflows/status\.yml$|^xtask/src/status_data'; then
             echo "site=true" >> "$GITHUB_OUTPUT"
           else
             echo "site=false" >> "$GITHUB_OUTPUT"
@@ -506,10 +506,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Check status data from the recorded fixture
+        working-directory: .
+        run: |
+          cargo xtask status-data --snapshot xtask/tests/fixtures/status/snapshot.json --out "$RUNNER_TEMP/status.json"
+          cargo xtask status-data --check "$RUNNER_TEMP/status.json"
       - run: npm ci --no-audit --no-fund
       - run: npm run test:contrast
       - run: npm run test:features
       - run: npm run test:changelog
+      - run: npm run test:deploy
       - run: npm run test:docs-map
       - run: npm run check
       - run: npm run build

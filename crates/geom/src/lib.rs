@@ -1,43 +1,75 @@
+#![warn(missing_docs)]
 //! Small, bounded planar geometry. Units are millimetres.
+//! The lowest layer of the workspace; no other pcbcraft crate is a dependency here.
+//! # Rules
+//! - Public functions are pure: no I/O, no global state.
+//! - Coordinates are valid only inside +/-100,000 mm (`Point::valid`).
+//! # Dependencies
+//! - crates/geom/src/impedance.rs
+//! - crates/geom/src/meander.rs
+//! - crates/geom/src/hull.rs
+//! - crates/geom/src/overlay.rs
+//! - crates/geom/src/poly.rs
+//! - crates/geom/src/track_corner.rs
+/// Transmission-line impedance models for printed traces.
 pub mod impedance;
+/// Serpentine path geometry for length tuning.
 pub mod meander;
 mod overlay;
+/// Fillet geometry where two straight track legs meet.
 pub mod track_corner;
 use serde::{Deserialize, Serialize};
 
 pub use overlay::{OffsetJoin, Ring, polygon_difference, polygon_offset, polygon_union};
+/// Octagonal bounding hulls at 0, 45 and 90 degrees.
 pub mod hull;
+/// Boolean and offset operations on copper pour polygons.
 pub mod poly;
 
+/// A point in the plane, in millimetres.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Point {
+    /// Horizontal coordinate.
     pub x: f64,
+    /// Vertical coordinate.
     pub y: f64,
 }
 
 impl Point {
+    /// Builds a point from coordinates without range checks.
     pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
+    /// True when both coordinates are finite and inside +/-100,000 mm.
     pub fn valid(self) -> bool {
         self.x.is_finite()
             && self.y.is_finite()
             && self.x.abs() <= 100_000.0
             && self.y.abs() <= 100_000.0
     }
+    /// Straight-line distance between two points, in millimetres.
+    ///
+    /// # Rules
+    /// - Does not check that either point is finite or in range; call `Point::valid` first.
+    ///
+    /// # Do not
+    /// - Add I/O or allocation; this is the lowest layer and stays pure.
     pub fn distance(self, other: Self) -> f64 {
         (self.x - other.x).hypot(self.y - other.y)
     }
+    /// Component-wise sum of two points.
     pub fn offset(self, other: Self) -> Self {
         Self::new(self.x + other.x, self.y + other.y)
     }
+    /// Rotates the point anticlockwise about the origin by `degrees`.
     pub fn rotate(self, degrees: f64) -> Self {
         let (s, c) = degrees.to_radians().sin_cos();
         Self::new(self.x * c - self.y * s, self.x * s + self.y * c)
     }
 }
 
+/// True when `value` is finite, strictly positive and at most 10,000.
 pub fn positive(value: f64) -> bool {
     value.is_finite() && value > 0.0 && value <= 10_000.0
 }
@@ -45,9 +77,13 @@ pub fn positive(value: f64) -> bool {
 /// sweep in radians to the end point (positive turns anticlockwise).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arc {
+    /// Centre of the circle, in millimetres.
     pub center: Point,
+    /// Radius in millimetres.
     pub radius: f64,
+    /// Angle of the start point on the circle, in radians.
     pub start_angle: f64,
+    /// Signed sweep to the end point in radians (positive turns anticlockwise).
     pub sweep: f64,
 }
 
@@ -116,6 +152,7 @@ pub fn arc_through(start: Point, mid: Point, end: Point) -> Option<Arc> {
     })
 }
 
+/// Shortest distance from `p` to the closed segment AB, in millimetres.
 pub fn point_segment(p: Point, a: Point, b: Point) -> f64 {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
@@ -131,6 +168,7 @@ fn cross(a: Point, b: Point, c: Point) -> f64 {
     (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
+/// Minimum distance between open segments AB and CD, in millimetres.
 pub fn segment_distance(a: Point, b: Point, c: Point, d: Point) -> f64 {
     let ab_c = cross(a, b, c);
     let ab_d = cross(a, b, d);

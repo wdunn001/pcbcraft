@@ -11,7 +11,6 @@
 //! - crates/library/src/sources.rs
 //! - crates/library/src/web_transport.rs
 use super::*;
-use crate::web_sources;
 use pcbcraft_library::cad::CadSource;
 use pcbcraft_library::cad_cache::{CacheStats, CadCache};
 use pcbcraft_library::open_library::{CardScope, FetchError, Fetcher, OpenLibrarySource};
@@ -21,8 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
-/// The transport used until the live one lands: it answers nothing, so only
-/// files already kept on this computer are served.
+/// Offline transport: it answers nothing, so only files already kept here are served.
 ///
 /// Contract: crates/library/src/open_library.rs (Fetcher)
 pub(super) struct CacheOnly;
@@ -63,9 +61,12 @@ pub(super) struct PartSources {
 
 impl PartSources {
     /// The Offline switch, when the host gave one.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn offline_flag(&self) -> Option<Arc<AtomicBool>> {
         self.offline.clone()
+    }
+    /// Whether the window runs in a browser page.
+    pub(super) fn in_browser(&self) -> bool {
+        self.web.is_some()
     }
     /// The open source, when it is switched on.
     pub(super) fn open(&self) -> Option<Arc<OpenLibrarySource>> {
@@ -86,8 +87,7 @@ fn short_size(bytes: u64) -> String {
     }
 }
 
-/// One plain line about a result's stock.
-/// A plain-language stock line for the part card.
+/// One plain line about a result's stock, plus the first price break if any.
 pub(super) fn stock_line(part: &PartResult) -> String {
     let stock = if part.stock == 0 {
         "out of stock".to_string()
@@ -128,26 +128,19 @@ impl App {
         };
         t!("library.dock.cache_line", size = size, cap = cap, age = age)
     }
-    /// The remote half of the part list. Local parts are drawn by the caller.
-    /// The online part source behind the Online toggle: the sample source
-    /// until a live one is wired in, asked for the typed query. Returns the
-    /// results with the source's credit line, and draws the notes a person
-    /// needs when there are none (source off, nothing typed, error).
+    /// Online parts for the library list, with each source's credit line.
     ///
     /// # Rules
     /// - Reads go through the cached source; nothing is fetched without a query.
-    /// - In the browser build the transport never blocks: a search that left requests waiting is dropped and
-    ///   asked again next frame, and a refused host shows its explanation.
+    /// - A browser search that left requests waiting is asked again next frame.
+    ///
+    /// # Dependencies
+    /// - crates/library/src/open_library.rs
+    /// - crates/library/src/sources.rs
     pub(super) fn online_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let mut parts = self.distributor_parts(ui);
         parts.extend(self.open_parts(ui));
         parts
-    }
-    /// The browser build has no distributor sources: the person's key cannot be held there and the
-    /// distributor cannot be called directly, so nothing is drawn or listed.
-    #[cfg(target_arch = "wasm32")]
-    fn distributor_parts(&mut self, _ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
-        Vec::new()
     }
     /// The open library's share of [`App::online_parts`].
     fn open_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
@@ -159,9 +152,6 @@ impl App {
             if let Some(why) = self.part_sources.web.as_ref().and_then(|w| w.blocked()) {
                 note(ui, &why);
                 return Vec::new();
-            }
-            if let Some(web) = self.part_sources.web.clone() {
-                web_sources::draw_unreachable(ui, &web, muted);
             }
             if self.part_sources.source.is_none() {
                 note(
@@ -401,6 +391,13 @@ impl App {
     }
     /// After a source part is placed, write its maker and numbers onto the
     /// new component in one step.
+    ///
+    /// # Rules
+    /// - Does nothing when no part is pending or the tool is not Place.
+    /// - The write is the `part.attach_source` engine command.
+    ///
+    /// # Do not
+    /// - Mutate the project directly; send an engine command instead.
     pub(super) fn attach_pending_source(&mut self, component: Id) {
         let Some(part) = self.pending_source.take() else {
             return;

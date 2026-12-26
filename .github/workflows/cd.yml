@@ -70,6 +70,32 @@ jobs:
         if: steps.target.outputs.configured == 'true'
         with:
           node-version: '22'
+      # The runner containers share one /cargo volume. A sibling job's cache restore
+      # rewrites the registry under a running compile, which shows up as missing
+      # sources or a vanished rustc. Give each job its own cargo home.
+      - name: Use a job-private cargo home
+        if: steps.target.outputs.configured == 'true'
+        shell: bash
+        run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        if: steps.target.outputs.configured == 'true'
+        with:
+          toolchain: 1.99.1
+      - name: Restore the status data cache
+        if: steps.target.outputs.configured == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            site/src/data/status-cache.json
+            site/src/data/status-snapshot.json
+            site/src/data/status.json
+          key: status-cache-${{ github.run_id }}
+          restore-keys: status-cache-
+      - name: Refresh status data
+        if: steps.target.outputs.configured == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo xtask status-data --refresh
       - name: Build the site
         if: steps.target.outputs.configured == 'true'
         working-directory: site
@@ -86,13 +112,6 @@ jobs:
           npm run check
           npm run test:links
           npm run test:csp
-      # The runner containers share one /cargo volume. A sibling job's cache restore
-      # rewrites the registry under a running compile, which shows up as missing
-      # sources or a vanished rustc. Give each job its own cargo home.
-      - name: Use a job-private cargo home
-        if: steps.target.outputs.configured == 'true'
-        shell: bash
-        run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         if: steps.target.outputs.configured == 'true'
         with:

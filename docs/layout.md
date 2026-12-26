@@ -39,13 +39,33 @@ It runs the bounded annealing polish over the unlocked parts. The polish tries s
 - It refuses with a plain sentence, and writes nothing and adds no undo step, when no part can move, when nothing would improve, or when the result would add a rule error (the checks are run before and after).
 - Wire already routed is not moved with the parts. Arrange is meant for a board before routing, and a routed board may refuse with the new-error sentence.
 
-## rules.decoupling_set and missing_decoupling
+## rules.decoupling_set and the decoupling checks
 
-`rules.decoupling_set {"max_distance_mm": 3.0, "suggested_value": "100 nF"}` (at least one field; distance 0.1 to 50 mm) stores the settings on the project. The `missing_decoupling` check then reports, for each power input pin of a part that is not a capacitor, either no capacitor on the net, or the nearest placed capacitor being farther than the distance (pad centre to pad centre). Ground-named nets are skipped. The finding names the part, pin, net and the value to add. Severity follows `rules.severity` like every code (default warning).
+`rules.decoupling_set {"max_distance_mm": 3.0, "suggested_value": "100 nF"}` stores the settings on the project (distance 0.1 to 50 mm). For each power input pin of an integrated circuit the checks report:
+
+- `missing_decoupling`: no capacitor on the pin's net. Ground-named nets are skipped.
+- `decoupling_distance`: the nearest capacitor is farther than the limit. The distance is the copper path from the pin's pad to the capacitor's pad, so tracks count their length and vias the board thickness. A capacitor with no copper path to the pin is left to `unrouted`.
+- `decoupling_ground_via`: the capacitor's ground pad has no ground via or ground pour within 1 mm.
+
+The default limit is 2 mm. While it is left at the default, a 1 uF capacitor is allowed 5 mm and a bulk capacitor 20 mm. To loosen or tighten one net class, send `{"class": <net class id>, "max_distance_mm": 6.0}`; `null` removes the class limit. Severity follows `rules.severity` (default warning) and `rules.exclude` silences a finding for particular parts.
 
 ## rules.stitch_distance_mm and the return path check
 
 `rules.stitch_distance_mm {"distance_mm": 2.0}` sets how close a ground stitching via must sit to a layer change on a fast net, from 0.1 to 50 mm. The `return_path` check reports a layer change that has no ground via within that distance, and the finding names the distance in its message. A new design uses 2 mm, and that default is not written to the saved file, so a file saved before this setting existed loads with 2 mm. The change is one undo step. A value outside the range, or one that is not a number, is refused and the design stays as it was.
+
+### The return path rule of a net
+
+A net or its net class can record a return path rule with `net.set_properties` or `netclass.properties`, and the `return_path` check reads it. The net's own rule wins over the class rule.
+
+- Unset or `continuous`: every point of a fast track is over ground pour.
+- `no_split`: in addition, one filled piece of pour holds the whole of each track. A track that steps from one piece to the next is reported even when the two touch.
+- `same_net_plane`: in addition, the pour under all the tracks of the net, on every layer they use, belongs to one ground net. A net with one track over a GND pour and another over an AGND pour is reported.
+
+Each finding names the rule. The check looks at the nets marked fast and the two sides of a differential pair, and samples the track centre line every 0.25 mm.
+
+## impedance.apply_width
+
+`impedance.apply_width {"net": 3}` sets every track of a net to the width that meets the net's impedance target, solved from the stackup of the layer each track is on. A higher target needs a narrower track and a lower target a wider one, and the hint on the `impedance_target` finding says which. The whole change is one undo step. The answer lists the tracks it changed and the tracks it skipped because no width reaches the target on their layer. A net in a differential pair is refused because a pair needs a gap change. A net without a target, or with no solvable track, is refused too, and the design stays as it was. The widths come from closed form estimates, so check a controlled impedance order with the board maker.
 
 ## rules.crosstalk_limits and the crosstalk checks
 

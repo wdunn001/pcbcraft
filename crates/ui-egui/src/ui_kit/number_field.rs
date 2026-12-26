@@ -1,19 +1,12 @@
 //! Number field with a unit: Mono value on the left, muted unit on the right.
-//!
-//! Context: design system 5.10. A raised box with a 1 px edge border, 28 high; focus
-//! turns the border to `text` and adds the ring; an invalid entry turns it `red` and
-//! shows the message under the box. Parsing goes through `crate::number_entry`
-//! so the decimal marker follows the language.
-//! Local rules: the unit is always visible in the box, never in the label. Arrow up
-//! and down step by `step` (Shift by ten times), Enter or leaving the box commits,
-//! Escape reverts. A typed unit that is a length or angle unit of the same kind is
-//! converted (`10 mil` in a millimetre box stores 0.254).
-//!
+//! # Rules
+//! - The unit stays visible in the box. Parsing goes through `crate::number_entry`.
+//! - Arrow keys step by `step`. Shift steps ten times. Enter commits. Escape reverts.
+//! - A typed length or angle unit of the same kind is converted.
 //! # Dependencies
-//! - crates/ui-egui/src/number_entry.rs
-//! - crates/text/src/numbers.rs
-//! - crates/ui-egui/src/ui_kit/focus.rs
-//!
+//! - crates/ui-egui/src/number_entry.rs (parse and language decimal)
+//! - crates/text/src/numbers.rs (display format)
+//! - crates/ui-egui/src/ui_kit/focus.rs (focus ring)
 //! # Do not
 //! - Store the unit text; the value is a plain number in the field's unit.
 //! - Accept NaN, infinity or a value outside `min..=max`.
@@ -135,21 +128,14 @@ struct Edit {
     editing: bool,
 }
 
-/// A number field. `value` is in the field's unit; the response reports `changed()`
-/// on the frame the value moves.
-///
-/// Why: every numeric property (position, width, clearance) reads the same and
-/// follows the same keys.
-///
+/// A number field. `value` is in the field's unit. The response reports `changed()` on the frame the value moves.
 /// # Rules
-/// - `name` is the accessible name, `tip` the tooltip.
-/// - Arrow up and down step by `spec.step`; Shift steps ten times as far; both clamp.
-/// - Enter or leaving the box commits a valid entry; Escape reverts; a refused
-///   entry keeps the box open with a red border and a message below it.
-///
+/// - `name` is the accessible name. `tip` is the tooltip.
+/// - Arrow up and down step by `spec.step`. Shift steps ten times as far. Both clamp.
+/// - Enter or leaving the box commits a valid entry. Escape reverts.
+/// - A refused entry keeps the box open with a red border and a message below it.
 /// # Dependencies
-/// - crates/ui-egui/src/number_entry.rs
-///
+/// - crates/ui-egui/src/number_entry.rs (parse)
 /// # Do not
 /// - Use for integer counters; use a plain spin box.
 pub fn number_field(

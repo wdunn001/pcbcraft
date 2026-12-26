@@ -900,7 +900,7 @@ mod tests {
     /// Prints how long a still frame and a moving frame take on the showcase.
     /// Run on demand: `cargo test --release -p pcbcraft-ui-egui frame_time -- --ignored --nocapture`.
     #[test]
-    #[ignore = "timing report, run on demand in release mode"]
+    #[ignore = "timing report, run on demand in release mode, #367"]
     fn frame_time_report_on_the_showcase() -> Result<(), String> {
         let text = include_str!("../../../examples/showcase.pcbcraft");
         let project: Project = serde_json::from_str(text).map_err(|e| e.to_string())?;

@@ -179,14 +179,14 @@ pub fn golden_board() -> Result<Project, String> {
     Ok(p)
 }
 
-/// Compare `actual` with `tests/golden/<name>`. Set `PCBCRAFT_UPDATE_GOLDEN=1`
+/// Compare `actual` with `tests/golden/<name>`. Set `PCBCRAFT_BLESS=1`
 /// to rewrite the file after a change has been read and accepted.
 pub fn golden(name: &str, actual: &str) -> T {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("golden")
         .join(name);
-    if std::env::var_os("PCBCRAFT_UPDATE_GOLDEN").is_some() {
+    if pcbcraft_testkit::blessing() {
         std::fs::write(&path, actual).map_err(|e| format!("{}: {e}", path.display()))?;
         return Ok(());
     }

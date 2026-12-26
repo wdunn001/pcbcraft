@@ -105,32 +105,20 @@ pub enum SourceError {
     Unavailable(String),
 }
 
-/// Sources answer part searches with stock, prices, lifecycle and datasheet
-/// links. Implementations may be live (network) or recorded (file). Every
-/// implementation must be thread-safe and return bounded results.
-///
+/// Bounded part search with stock, prices, lifecycle and datasheet links.
 /// # Rules
-/// - `id()` returns a short stable string used as the cache key.
-/// - `search()` returns at most `MAX_RESULTS` entries.
-/// - `fetch()` returns `NotFound` when the part number is not recognized.
-/// - Error variants: `Invalid` (bad input), `NotFound` (no match),
-///   `RateLimited` (back off), `Unavailable` (service down).
-///
+/// - `id()` is the cache key. `search()` returns at most `MAX_RESULTS`.
+/// - `fetch()` returns `NotFound` when the part number is unknown.
 /// # Dependencies
-/// - crates/library/src/sources.rs `PartResult` (this module): the record returned by searches.
-/// - crates/library/src/sources.rs `SourceError` (this module): error types.
-/// - crates/library/src/sources.rs `SetupCard` (this module): setup instructions shown to the user.
-/// - crates/library/src/sources.rs `Attribution` (this module): credit text and link.
-///
+/// - crates/library/src/sources.rs (`PartResult`, `SourceError`, `SetupCard`, `Attribution`)
 /// # Implementations
-/// - crates/library/src/sources.rs `FixtureSource` (this module): recorded answers from JSON files.
-/// - crates/library/src/digikey.rs `DigiKeySource`: live distributor keyword search and product details.
-/// - crates/library/src/mouser.rs `MouserSource`: live distributor part number search.
-///
+/// - crates/library/src/sources.rs (`FixtureSource`)
+/// - crates/library/src/digikey.rs (`DigiKeySource`)
+/// - crates/library/src/mouser.rs (`MouserSource`)
 /// # Do not
-/// - Return unbounded result lists; truncate to `MAX_RESULTS`.
-/// - Store mutable state without synchronization; the trait requires `Send + Sync`.
-/// - Return `Invalid` for a part number that simply has no match; use `NotFound`.
+/// - Return unbounded result lists.
+/// - Hold mutable state without synchronization.
+/// - Return `Invalid` for a part number that has no match.
 pub trait PartSource: Send + Sync {
     /// Short stable identifier used as the cache key.
     fn id(&self) -> &str;

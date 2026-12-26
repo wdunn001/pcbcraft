@@ -2,7 +2,7 @@
 //! drill options (issue #225).
 //!
 //! Goldens list each file name with its X2 file function, so they do not move
-//! when a plotter changes what a copper file draws. Set `UPDATE_GOLDEN=1` to
+//! when a plotter changes what a copper file draws. Set `PCBCRAFT_BLESS=1` to
 //! rewrite them.
 use pcbcraft_doc::{LayerRecord, Project};
 use pcbcraft_io::gerber_preset::{
@@ -51,14 +51,14 @@ fn manifest(p: &Project, preset: NamingPreset) -> Result<String, String> {
 
 fn check_golden(file: &str, got: &str) -> Result<(), String> {
     let path = root().join("tests/fixtures/gerber_presets").join(file);
-    if std::env::var("UPDATE_GOLDEN").is_ok() {
+    if pcbcraft_testkit::blessing() {
         std::fs::write(&path, got).map_err(|e| e.to_string())?;
         return Ok(());
     }
     let want = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
     assert_eq!(
         got, want,
-        "golden {file} differs; UPDATE_GOLDEN=1 rewrites it"
+        "golden {file} differs; rerun with PCBCRAFT_BLESS=1 to rewrite it"
     );
     Ok(())
 }

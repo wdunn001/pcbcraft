@@ -77,6 +77,7 @@ impl App {
             Purpose::PreviousPackage => {
                 self.edit.dialog.previous_package = pick.path;
             }
+            Purpose::RuleProfile => self.preview_profile(json!({"path": pick.path})),
         }
     }
 

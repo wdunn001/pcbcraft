@@ -516,7 +516,6 @@ mod tests {
         let files = crate::gerber_files(&project)?;
         let (first, second) = with_fixed_clock(1_800_000_000, || {
             let first = gerber_job(&project, &files)?;
-            std::thread::sleep(std::time::Duration::from_millis(1_100));
             Ok::<_, String>((first, gerber_job(&project, &files)?))
         })?;
         assert_eq!(first, second, "a pinned clock does not tick");

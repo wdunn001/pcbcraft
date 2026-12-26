@@ -1,12 +1,8 @@
-//! Everything on the board that is not a part or a hand-planned route:
-//! mounting holes, plane vias, copper pours, stitching, classes, pair rules,
-//! silkscreen, the user layers, builds and output jobs.
+//! Board finish: holes, plane vias, pours, stitching, classes, pair rules, silk, user layers, builds and jobs.
 //!
 //! # Rules
-//! - Pours go in after every track, because each fill is computed from the
-//!   copper that exists when the check runs.
-//! - Vias placed after the pours are placed by geometry first and verified by
-//!   one whole-board check at the end of each round.
+//! - Pour after tracks; each fill uses the copper present at check time.
+//! - Post-pour vias use geometry first, then one whole-board check per round.
 //!
 //! # Dependencies
 //! - xtask/src/showcase/board.rs

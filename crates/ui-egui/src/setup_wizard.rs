@@ -2,6 +2,7 @@
 use super::*;
 use pcbcraft_doc::FAB_PRESET_NAMES;
 use pcbcraft_engine::Command;
+use pcbcraft_text::t;
 
 type StackLayer = (&'static str, &'static str, f64);
 
@@ -91,17 +92,17 @@ impl State {
 
     fn board_size_ok(&self) -> Result<(), String> {
         if !self.width.is_finite() || !(5.0..=1000.0).contains(&self.width) {
-            return Err("board width must be between 5 and 1000 millimetres".into());
+            return Err(t!("setup.wizard.err.board_width"));
         }
         if !self.height.is_finite() || !(5.0..=1000.0).contains(&self.height) {
-            return Err("board height must be between 5 and 1000 millimetres".into());
+            return Err(t!("setup.wizard.err.board_height"));
         }
         Ok(())
     }
 
-    fn mm_default_ok(v: f64, label: &str) -> Result<(), String> {
+    fn mm_default_ok(v: f64, label: String) -> Result<(), String> {
         if !v.is_finite() || !(0.01..=10.0).contains(&v) {
-            return Err(format!("{label} must be between 0.01 and 10 millimetres"));
+            return Err(t!("setup.wizard.err.mm_range", label = label));
         }
         Ok(())
     }
@@ -112,20 +113,20 @@ impl State {
             Step::Layers => Ok(()),
             Step::FabPreset => {
                 if self.preset_name().is_none() {
-                    return Err("pick a fabrication preset".into());
+                    return Err(t!("setup.wizard.err.pick_preset"));
                 }
                 Ok(())
             }
             Step::Defaults => {
-                Self::mm_default_ok(self.default_clearance, "default clearance")?;
-                Self::mm_default_ok(self.default_width, "default track width")?;
+                Self::mm_default_ok(self.default_clearance, t!("setup.wizard.clearance"))?;
+                Self::mm_default_ok(self.default_width, t!("setup.wizard.track_width"))?;
                 Ok(())
             }
             Step::NetClasses => {
-                Self::mm_default_ok(self.power_clearance, "power clearance")?;
-                Self::mm_default_ok(self.power_width, "power track width")?;
-                Self::mm_default_ok(self.signal_clearance, "signal clearance")?;
-                Self::mm_default_ok(self.signal_width, "signal track width")?;
+                Self::mm_default_ok(self.power_clearance, t!("setup.wizard.power_clearance"))?;
+                Self::mm_default_ok(self.power_width, t!("setup.wizard.power_width"))?;
+                Self::mm_default_ok(self.signal_clearance, t!("setup.wizard.signal_clearance"))?;
+                Self::mm_default_ok(self.signal_width, t!("setup.wizard.signal_width"))?;
                 Ok(())
             }
             Step::Summary => Ok(()),
@@ -136,13 +137,13 @@ impl State {
         self.board_size_ok()?;
         let preset = self
             .preset_name()
-            .ok_or_else(|| "pick a fabrication preset".to_string())?;
-        Self::mm_default_ok(self.default_clearance, "default clearance")?;
-        Self::mm_default_ok(self.default_width, "default track width")?;
-        Self::mm_default_ok(self.power_clearance, "power clearance")?;
-        Self::mm_default_ok(self.power_width, "power track width")?;
-        Self::mm_default_ok(self.signal_clearance, "signal clearance")?;
-        Self::mm_default_ok(self.signal_width, "signal track width")?;
+            .ok_or_else(|| t!("setup.wizard.err.pick_preset"))?;
+        Self::mm_default_ok(self.default_clearance, t!("setup.wizard.clearance"))?;
+        Self::mm_default_ok(self.default_width, t!("setup.wizard.track_width"))?;
+        Self::mm_default_ok(self.power_clearance, t!("setup.wizard.power_clearance"))?;
+        Self::mm_default_ok(self.power_width, t!("setup.wizard.power_width"))?;
+        Self::mm_default_ok(self.signal_clearance, t!("setup.wizard.signal_clearance"))?;
+        Self::mm_default_ok(self.signal_width, t!("setup.wizard.signal_width"))?;
 
         let mut commands = vec![
             Command {
@@ -249,49 +250,45 @@ impl App {
         }
         let mut open = true;
         let mut w = self.setup_wizard.clone();
-        egui::Window::new("Design setup")
+        egui::Window::new(t!("setup.wizard.title"))
             .open(&mut open)
             .collapsible(false)
             .default_width(420.0)
             .show(ctx, |ui| {
-                ui.label(
-                    "Walk through the first board choices in one place. You can reopen this from Settings.",
-                );
+                ui.label(t!("setup.wizard.intro"));
                 ui.add_space(6.0);
                 match w.step {
                     Step::BoardSize => {
-                        ui.label(crate::fonts::title("Board size"));
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.board_size")));
                         size_field(
                             ui,
-                            "Width",
-                            "How wide the board is, from 5 to 1000 millimetres.",
+                            &t!("setup.wizard.width"),
+                            &t!("setup.wizard.width.tip"),
                             &mut w.width,
                         );
                         size_field(
                             ui,
-                            "Height",
-                            "How tall the board is, from 5 to 1000 millimetres.",
+                            &t!("setup.wizard.height"),
+                            &t!("setup.wizard.height.tip"),
                             &mut w.height,
                         );
                     }
                     Step::Layers => {
-                        ui.label(crate::fonts::title("Copper layers"));
-                        ui.label("Pick a starter stack. You can tune layers later in Settings.");
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.layers")));
+                        ui.label(t!("setup.wizard.stack_hint"));
+                        let two_layers = t!("setup.wizard.two_layers");
+                        let four_layers = t!("setup.wizard.four_layers");
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_label(!w.four_layers, "Two layers")
-                                .on_hover_text(
-                                    "Top and bottom copper with a core, the usual starter.",
-                                )
+                                .selectable_label(!w.four_layers, &two_layers)
+                                .on_hover_text(t!("setup.wizard.two_layers.tip"))
                                 .clicked()
                             {
                                 w.four_layers = false;
                             }
                             if ui
-                                .selectable_label(w.four_layers, "Four layers")
-                                .on_hover_text(
-                                    "Two inner planes for ground and cleaner signals.",
-                                )
+                                .selectable_label(w.four_layers, &four_layers)
+                                .on_hover_text(t!("setup.wizard.four_layers.tip"))
                                 .clicked()
                             {
                                 w.four_layers = true;
@@ -299,21 +296,20 @@ impl App {
                         });
                     }
                     Step::FabPreset => {
-                        ui.label(crate::fonts::title("Fabrication preset"));
-                        ui.label("Apply minimum track, space, and drill rules from a named preset.");
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.fab_preset")));
+                        ui.label(t!("setup.wizard.preset_hint"));
                         let selected = w
                             .preset_name()
                             .map(str::to_owned)
-                            .unwrap_or_else(|| "Choose a preset".to_owned());
+                            .unwrap_or_else(|| t!("setup.wizard.preset.choose"));
+                        let fab_preset = t!("setup.wizard.step.fab_preset");
                         egui::ComboBox::from_id_salt("setup-wizard-preset")
                             .selected_text(selected)
                             .show_ui(ui, |ui| {
                                 for (i, name) in FAB_PRESET_NAMES.iter().enumerate() {
                                     if ui
                                         .selectable_value(&mut w.preset_index, i, *name)
-                                        .on_hover_text(
-                                            "Named fabrication minimums stored with the design.",
-                                        )
+                                        .on_hover_text(t!("setup.wizard.preset.tip"))
                                         .clicked()
                                     {
                                         ui.close();
@@ -321,80 +317,81 @@ impl App {
                                 }
                             })
                             .response
-                            .named("Fabrication preset")
-                            .on_hover_text(
-                                "Pick a preset; its minimums show on the Rules tab after you finish.",
-                            );
+                            .named(&fab_preset)
+                            .on_hover_text(t!("setup.wizard.preset.pick.tip"));
                     }
                     Step::Defaults => {
-                        ui.label(crate::fonts::title("Default spacing"));
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.defaults")));
                         mm_field(
                             ui,
-                            "Clearance",
-                            "Default copper gap, from 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.clearance"),
+                            &t!("setup.wizard.clearance.tip"),
                             &mut w.default_clearance,
                         );
                         mm_field(
                             ui,
-                            "Track width",
-                            "Default routed width, from 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.track_width"),
+                            &t!("setup.wizard.track_width.tip"),
                             &mut w.default_width,
                         );
                     }
                     Step::NetClasses => {
-                        ui.label(crate::fonts::title("Starter net classes"));
-                        ui.label("Power and Signal classes you can assign nets to later.");
-                        ui.label("Power");
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.net_classes")));
+                        ui.label(t!("setup.wizard.classes_hint"));
+                        ui.label(t!("setup.wizard.class_power"));
                         mm_field(
                             ui,
-                            "Power clearance",
-                            "Clearance for the Power class, 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.power_clearance"),
+                            &t!("setup.wizard.power_clearance.tip"),
                             &mut w.power_clearance,
                         );
                         mm_field(
                             ui,
-                            "Power width",
-                            "Track width for the Power class, 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.power_width"),
+                            &t!("setup.wizard.power_width.tip"),
                             &mut w.power_width,
                         );
-                        ui.label("Signal");
+                        ui.label(t!("setup.wizard.class_signal"));
                         mm_field(
                             ui,
-                            "Signal clearance",
-                            "Clearance for the Signal class, 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.signal_clearance"),
+                            &t!("setup.wizard.signal_clearance.tip"),
                             &mut w.signal_clearance,
                         );
                         mm_field(
                             ui,
-                            "Signal width",
-                            "Track width for the Signal class, 0.01 to 10 millimetres.",
+                            &t!("setup.wizard.signal_width"),
+                            &t!("setup.wizard.signal_width.tip"),
                             &mut w.signal_width,
                         );
                     }
                     Step::Summary => {
-                        ui.label(crate::fonts::title("Summary"));
+                        ui.label(crate::fonts::title(t!("setup.wizard.step.summary")));
                         let layers = if w.four_layers {
-                            "Four copper layers"
+                            t!("setup.wizard.summary.layers_four")
                         } else {
-                            "Two copper layers"
+                            t!("setup.wizard.summary.layers_two")
                         };
-                        ui.label(format!(
-                            "Board {:.1} x {:.1} mm, {layers}.",
-                            w.width, w.height
+                        ui.label(t!(
+                            "setup.wizard.summary.board",
+                            width = format!("{:.1}", w.width),
+                            height = format!("{:.1}", w.height),
+                            layers = layers,
                         ));
                         if let Some(preset) = w.preset_name() {
-                            ui.label(format!("Preset: {preset}"));
+                            ui.label(t!("setup.wizard.summary.preset", name = preset));
                         }
-                        ui.label(format!(
-                            "Default gap {:.3} mm, track {:.3} mm.",
-                            w.default_clearance, w.default_width
+                        ui.label(t!(
+                            "setup.wizard.summary.defaults",
+                            clearance = format!("{:.3}", w.default_clearance),
+                            width = format!("{:.3}", w.default_width),
                         ));
-                        ui.label(format!(
-                            "Classes Power ({:.3}/{:.3} mm) and Signal ({:.3}/{:.3} mm).",
-                            w.power_clearance,
-                            w.power_width,
-                            w.signal_clearance,
-                            w.signal_width
+                        ui.label(t!(
+                            "setup.wizard.summary.classes",
+                            pc = format!("{:.3}", w.power_clearance),
+                            pw = format!("{:.3}", w.power_width),
+                            sc = format!("{:.3}", w.signal_clearance),
+                            sw = format!("{:.3}", w.signal_width),
                         ));
                     }
                 }
@@ -405,8 +402,8 @@ impl App {
                 let mut wizard_seen = false;
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Skip")
-                        .on_hover_text("Close the wizard without changing the design.")
+                        .button(t!("setup.wizard.skip"))
+                        .on_hover_text(t!("setup.wizard.skip.tip"))
                         .clicked()
                     {
                         w.open = false;
@@ -414,8 +411,8 @@ impl App {
                     }
                     if w.step != Step::BoardSize
                         && ui
-                            .button("Back")
-                            .on_hover_text("Return to the previous step.")
+                            .button(t!("setup.wizard.back"))
+                            .on_hover_text(t!("setup.wizard.back.tip"))
                             .clicked()
                     {
                         w.retreat();
@@ -423,8 +420,8 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if w.step == Step::Summary {
                             if ui
-                                .button("Finish")
-                                .on_hover_text("Apply these choices as one undoable step.")
+                                .button(t!("setup.wizard.finish"))
+                                .on_hover_text(t!("setup.wizard.finish.tip"))
                                 .clicked()
                             {
                                 match w.finish_commands() {
@@ -439,12 +436,13 @@ impl App {
                                 }
                             }
                         } else if ui
-                            .button("Next")
-                            .on_hover_text("Continue to the next step.")
+                            .button(t!("setup.wizard.next"))
+                            .on_hover_text(t!("setup.wizard.next.tip"))
                             .clicked()
-                            && let Err(e) = w.advance() {
-                                self.message = e;
-                            }
+                            && let Err(e) = w.advance()
+                        {
+                            self.message = e;
+                        }
                     });
                 });
                 if wizard_seen {
@@ -468,12 +466,12 @@ impl App {
         let result = pcbcraft_mcp::call_tool(&self.session, "batch", &args);
         let success = result.get("isError").and_then(Value::as_bool) != Some(true);
         self.message = if success {
-            "Design setup applied".into()
+            t!("setup.wizard.applied")
         } else {
             result
                 .pointer("/content/0/text")
                 .and_then(Value::as_str)
-                .map_or_else(|| "Design setup failed".to_string(), refusal_text)
+                .map_or_else(|| t!("setup.wizard.failed"), refusal_text)
         };
         self.refresh();
     }

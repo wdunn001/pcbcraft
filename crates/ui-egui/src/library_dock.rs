@@ -1,4 +1,6 @@
 //! Searches built-in, project, installed and online parts. Shows a card per part.
+//! Connector series and the resistor and capacitor generators are entries of the same list;
+//! choosing one opens its form under the row.
 //!
 //! # Rules
 //! - Load installed libraries on a worker. Debounce typing. Drop stale replies.
@@ -14,7 +16,9 @@
 
 use super::*;
 use crate::library_builtin;
+use crate::library_dock_series::SeriesRow;
 use crate::library_workspace::Active;
+use pcbcraft_library::passive_series::PassiveKind;
 use pcbcraft_library::sources::PartResult;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +78,8 @@ const KINDS: [(&str, &str, &str, &[&str]); 4] = [
 
 /// Height of one card row, thumbnail included.
 const ROW_HEIGHT: f32 = 96.0;
+/// Frames a newly opened form is scrolled into view; the first one can still lack its height.
+const REVEAL_FRAMES: u8 = 3;
 /// Side of the thumbnail on a card.
 const THUMB: f32 = 72.0;
 
@@ -123,6 +129,10 @@ pub(crate) struct Dock {
     pub(crate) series: crate::library_dock_series::SeriesState,
     /// The resistor or capacitor generator being configured, if any.
     pub(crate) passive: crate::library_dock_passive::PassiveState,
+    /// Frames left in which the row whose form was just opened scrolls to the top.
+    reveal: u8,
+    /// The "Add a downloaded file" area.
+    pub(crate) drop: crate::library_drop::DropState,
     /// Folders to read instead of the user's installed ones (tests).
     pub(crate) roots: Option<Vec<std::path::PathBuf>>,
     sent: String,
@@ -210,6 +220,8 @@ impl Default for Dock {
             tag: None,
             series: Default::default(),
             passive: Default::default(),
+            reveal: 0,
+            drop: Default::default(),
             roots: None,
             sent: String::new(),
             wanted: String::new(),
@@ -260,6 +272,33 @@ impl Card {
     }
 }
 
+/// One entry of the dock's list. A series or a generator has no part until its form is filled in.
+#[derive(Clone)]
+enum Entry {
+    Part(Card),
+    Series(SeriesRow),
+    Generator(PassiveKind),
+}
+
+impl Entry {
+    /// A stable name for favourites.
+    fn key(&self) -> String {
+        match self {
+            Entry::Part(card) => card.key(),
+            Entry::Series(row) => format!("series/{}", row.id),
+            Entry::Generator(PassiveKind::Resistor) => "generator/resistor".into(),
+            Entry::Generator(PassiveKind::Capacitor) => "generator/capacitor".into(),
+        }
+    }
+
+    fn has_footprint(&self) -> bool {
+        match self {
+            Entry::Part(card) => card_has_footprint(card),
+            Entry::Series(_) | Entry::Generator(_) => true,
+        }
+    }
+}
+
 /// The cards in the order the library crate ranks one search for `query`
 /// (exact part number, package, name), a part held by two sources once.
 /// An empty query leaves the list as it is.
@@ -267,13 +306,40 @@ impl Card {
 /// # Dependencies
 /// - crates/ui-egui/src/library_rank.rs
 /// - crates/library/src/listing_search.rs
-fn ranked(query: &str, cards: Vec<Card>) -> Vec<Card> {
+fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
     use crate::library_rank::{CardFacts, found_for, order};
     use pcbcraft_library::listing::ListingSource;
     let found = cards
         .iter()
-        .map(|card| match card {
-            Card::BuiltIn(kind, label) => found_for(
+        .map(|entry| match entry {
+            Entry::Series(row) => found_for(
+                &CardFacts {
+                    source: ListingSource::Generated,
+                    source_id: "series",
+                    source_ref: &row.id,
+                    mpn: &row.id,
+                    manufacturer: &row.maker,
+                    description: &row.summary,
+                    package: "",
+                },
+                None,
+            ),
+            Entry::Generator(kind) => {
+                let name = generator_words(*kind).0;
+                found_for(
+                    &CardFacts {
+                        source: ListingSource::Generated,
+                        source_id: "generator",
+                        source_ref: &name,
+                        mpn: &name,
+                        manufacturer: "",
+                        description: "",
+                        package: "",
+                    },
+                    None,
+                )
+            }
+            Entry::Part(Card::BuiltIn(kind, label)) => found_for(
                 &CardFacts {
                     source: ListingSource::Fixture,
                     source_id: "built-in",
@@ -285,7 +351,7 @@ fn ranked(query: &str, cards: Vec<Card>) -> Vec<Card> {
                 },
                 None,
             ),
-            Card::Project(d) => found_for(
+            Entry::Part(Card::Project(d)) => found_for(
                 &CardFacts {
                     source: ListingSource::Project,
                     source_id: "project",
@@ -297,7 +363,7 @@ fn ranked(query: &str, cards: Vec<Card>) -> Vec<Card> {
                 },
                 None,
             ),
-            Card::Installed(i) => found_for(
+            Entry::Part(Card::Installed(i)) => found_for(
                 &CardFacts {
                     source: ListingSource::Installed,
                     source_id: &i.path,
@@ -309,7 +375,7 @@ fn ranked(query: &str, cards: Vec<Card>) -> Vec<Card> {
                 },
                 None,
             ),
-            Card::Online(p, _) => {
+            Entry::Part(Card::Online(p, _)) => {
                 let open = p.source == pcbcraft_library::open_library::SOURCE_NAME;
                 found_for(
                     &CardFacts {
@@ -330,7 +396,7 @@ fn ranked(query: &str, cards: Vec<Card>) -> Vec<Card> {
             }
         })
         .collect();
-    let mut slots: Vec<Option<Card>> = cards.into_iter().map(Some).collect();
+    let mut slots: Vec<Option<Entry>> = cards.into_iter().map(Some).collect();
     order(query, found)
         .into_iter()
         .filter_map(|i| slots.get_mut(i).and_then(Option::take))
@@ -413,6 +479,39 @@ fn view_tab_bucket(tab: Tab) -> usize {
     }
 }
 
+/// The star in a row's corner. True when it was pressed.
+fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
+    let spot = Rect::from_min_size(
+        egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
+        egui::Vec2::splat(26.0),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+    let (icon, tip) = if starred {
+        ("star-filled", t!("library.dock.unstar.tip"))
+    } else {
+        ("star", t!("library.dock.star.tip"))
+    };
+    icons::icon_button(&mut child, icon, &tip, starred).clicked()
+}
+
+/// A generator's name, tooltip, description and picture.
+fn generator_words(kind: PassiveKind) -> (String, String, String, &'static str) {
+    match kind {
+        PassiveKind::Resistor => (
+            t!("library.dock.passive.resistor.row"),
+            t!("library.dock.passive.resistor.row.tip"),
+            t!("library.dock.passive.resistor.summary"),
+            "omega",
+        ),
+        PassiveKind::Capacitor => (
+            t!("library.dock.passive.capacitor.row"),
+            t!("library.dock.passive.capacitor.row.tip"),
+            t!("library.dock.passive.capacitor.summary"),
+            "omega",
+        ),
+    }
+}
+
 fn card_has_footprint(card: &Card) -> bool {
     match card {
         Card::BuiltIn(..) | Card::Online(..) => true,
@@ -490,6 +589,7 @@ impl App {
         ui.add_space(6.0);
         self.dock_chips(ui);
         ui.add_space(4.0);
+        self.dock_file_drop(ui);
         let want_installed =
             !self.dock.hide_installed && (!query.is_empty() || !self.dock.kinds.is_empty());
         let signature = if want_installed {
@@ -537,14 +637,14 @@ impl App {
         }
         cards = ranked(&query, cards);
         if self.dock.view == ViewKind::Footprints {
-            cards.retain(card_has_footprint);
+            cards.retain(Entry::has_footprint);
         }
         if self.dock.capture_place == Some(None)
             && self.dock.pending.is_none()
-            && let Some(card) = cards
-                .iter()
-                .find(|c| matches!(c, Card::Online(..)))
-                .cloned()
+            && let Some(card) = cards.iter().find_map(|e| match e {
+                Entry::Part(card @ Card::Online(..)) => Some(card.clone()),
+                _ => None,
+            })
         {
             let (target, at) = if self.tab == Tab::Pcb {
                 ("board", self.pcb.center)
@@ -578,19 +678,27 @@ impl App {
                 .color(self.muted()),
             );
         }
-        self.dock_series_section(ui, &query);
-        self.dock_passive_section(ui, &query);
-        let top = ui.cursor().min.y - ui.min_rect().min.y;
-        let first =
-            (((viewport.min.y - top) / ROW_HEIGHT).floor().max(0.0) as usize).min(cards.len());
-        let last =
-            (((viewport.max.y - top) / ROW_HEIGHT).ceil().max(0.0) as usize + 1).min(cards.len());
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(first as f32 * ROW_HEIGHT);
-        for card in &cards[first..last] {
-            self.dock_card(ui, card);
+        // The open form sits under its own entry and has its own height, so the rows
+        // before and after it are laid out separately.
+        let open = cards.iter().position(|e| match e {
+            Entry::Series(row) => self.dock.series.is_open(&row.id),
+            Entry::Generator(kind) => self.dock.passive.is_open(*kind),
+            Entry::Part(_) => false,
+        });
+        let split = open.map_or(cards.len(), |at| at + 1);
+        let (above, below) = cards.split_at(split);
+        self.dock_rows(ui, viewport, above);
+        if let Some(entry) = open.and_then(|at| cards.get(at)) {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            match entry {
+                Entry::Series(row) => self.dock_series_panel(ui, &row.id),
+                Entry::Generator(kind) => self.dock_passive_panel(ui, *kind),
+                Entry::Part(_) => {}
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
         }
-        ui.add_space((cards.len() - last) as f32 * ROW_HEIGHT);
+        self.dock_rows(ui, viewport, below);
         ui.spacing_mut().item_spacing.y = 4.0;
         let hint = if cards.is_empty() {
             Some(t!(
@@ -681,13 +789,13 @@ impl App {
         &mut self,
         ui: &mut egui::Ui,
         query: &str,
-    ) -> (Vec<Card>, BTreeMap<String, usize>, [usize; 3]) {
+    ) -> (Vec<Entry>, BTreeMap<String, usize>, [usize; 3]) {
         let project_parts: Vec<SymbolDefinition> = if self.dock.hide_project {
             Vec::new()
         } else {
             self.project.library.symbols.clone()
         };
-        let mut cards: Vec<Card> = Vec::new();
+        let mut cards: Vec<Entry> = Vec::new();
         let mut sets: BTreeMap<String, usize> = BTreeMap::new();
         for d in &project_parts {
             let matches = query.is_empty()
@@ -707,16 +815,8 @@ impl App {
                     *sets.entry(set.clone()).or_default() += 1;
                 }
                 if set.is_empty() || !self.hidden_sets.contains(&set) {
-                    cards.push(Card::Project(Box::new(d.clone())));
+                    cards.push(Entry::Part(Card::Project(Box::new(d.clone()))));
                 }
-            }
-        }
-        if !self.dock.hide_installed && self.dock.tag.is_none() {
-            for item in &self.dock.items {
-                if self.library_folder_off(&item.path) {
-                    continue;
-                }
-                cards.push(Card::Installed(item.clone()));
             }
         }
         if !self.dock.hide_built_in && self.dock.tag.is_none() {
@@ -724,13 +824,35 @@ impl App {
                 let kind_ok = self.kind_allows(&category_name("", t.kind));
                 if kind_ok && (query.is_empty() || finds(query, t.label) || t.kind.contains(query))
                 {
-                    cards.push(Card::BuiltIn(t.kind, t.label));
+                    cards.push(Entry::Part(Card::BuiltIn(t.kind, t.label)));
                 }
+            }
+        }
+        // Generators and series sit with the built in parts, so the plain resistor and
+        // capacitor stay at the top and a long installed list cannot bury a series.
+        if !self.dock.hide_built_in {
+            cards.extend(
+                self.dock_series_wanted(query)
+                    .into_iter()
+                    .map(Entry::Series),
+            );
+            cards.extend(
+                self.dock_passive_wanted(query)
+                    .into_iter()
+                    .map(Entry::Generator),
+            );
+        }
+        if !self.dock.hide_installed && self.dock.tag.is_none() {
+            for item in &self.dock.items {
+                if self.library_folder_off(&item.path) {
+                    continue;
+                }
+                cards.push(Entry::Part(Card::Installed(item.clone())));
             }
         }
         if !self.dock.hide_online && self.dock.tag.is_none() {
             for (part, credit) in self.online_parts(ui) {
-                cards.push(Card::Online(Box::new(part), credit));
+                cards.push(Entry::Part(Card::Online(Box::new(part), credit)));
             }
         }
         let favourites = self.preferences.library_favourites.clone();
@@ -738,7 +860,7 @@ impl App {
             cards.retain(|c| favourites.contains(&c.key()));
         }
         let both = cards.len();
-        let footprints = cards.iter().filter(|c| card_has_footprint(c)).count();
+        let footprints = cards.iter().filter(|c| c.has_footprint()).count();
         (cards, sets, [both, footprints, both])
     }
 
@@ -1138,6 +1260,133 @@ impl App {
         }
     }
 
+    /// The entries that are in view, with space held for the rest.
+    fn dock_rows(&mut self, ui: &mut egui::Ui, viewport: Rect, entries: &[Entry]) {
+        let top = ui.cursor().min.y - ui.min_rect().min.y;
+        let first =
+            (((viewport.min.y - top) / ROW_HEIGHT).floor().max(0.0) as usize).min(entries.len());
+        let last =
+            (((viewport.max.y - top) / ROW_HEIGHT).ceil().max(0.0) as usize + 1).min(entries.len());
+        ui.add_space(first as f32 * ROW_HEIGHT);
+        for entry in &entries[first..last] {
+            match entry {
+                Entry::Part(card) => self.dock_card(ui, card),
+                Entry::Series(_) | Entry::Generator(_) => self.dock_form_card(ui, entry),
+            }
+        }
+        ui.add_space((entries.len() - last) as f32 * ROW_HEIGHT);
+    }
+
+    /// The row of a series or a generator, drawn like any part; a click opens or closes its form.
+    fn dock_form_card(&mut self, ui: &mut egui::Ui, entry: &Entry) {
+        let (label, tip, name, what, source, meta, icon, open) = match entry {
+            Entry::Series(row) => (
+                t!("library.dock.series.row", id = row.id, maker = row.maker),
+                t!(
+                    "library.dock.series.row.tip",
+                    id = row.id,
+                    maker = row.maker
+                ),
+                t!("library.dock.series.name", id = row.id),
+                row.summary.clone(),
+                row.maker.clone(),
+                row.detail.clone(),
+                "plug",
+                self.dock.series.is_open(&row.id),
+            ),
+            Entry::Generator(kind) => {
+                let (name, tip, summary, icon) = generator_words(*kind);
+                (
+                    name.clone(),
+                    tip,
+                    name,
+                    summary,
+                    t!("library.dock.note.built_in"),
+                    String::new(),
+                    icon,
+                    self.dock.passive.is_open(*kind),
+                )
+            }
+            Entry::Part(_) => return,
+        };
+        let key = entry.key();
+        let starred = self.preferences.library_favourites.contains(&key);
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), ROW_HEIGHT),
+            egui::Sense::click(),
+        );
+        let enabled = response.enabled();
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, open, label.clone())
+        });
+        let response = response.on_hover_text(tip);
+        let hovered = ui.rect_contains_pointer(rect);
+        let thumb = self.paint_card_frame(ui, rect, open, hovered);
+        icons::icon_at(
+            ui,
+            Rect::from_center_size(thumb.center(), thumb.size() * 0.45),
+            icon,
+            self.muted(),
+        );
+        self.paint_card_text(
+            ui,
+            rect,
+            thumb.right() + 12.0,
+            &name,
+            &what,
+            &source,
+            false,
+            std::iter::once(meta),
+        );
+        // The form opens under the row, so bring the row up to where the form can be seen.
+        if open && self.dock.reveal > 0 {
+            self.dock.reveal -= 1;
+            ui.scroll_to_rect_animation(
+                rect,
+                Some(egui::Align::TOP),
+                egui::style::ScrollAnimation::none(),
+            );
+            ui.ctx().request_repaint();
+        }
+        if (hovered || starred) && star_button(ui, rect, starred) {
+            self.dock_toggle_favourite(key);
+        } else if response.clicked() {
+            self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
+            match entry {
+                Entry::Series(row) => self.dock_series_toggle(&row.id),
+                Entry::Generator(kind) => self.dock_passive_toggle(*kind),
+                Entry::Part(_) => {}
+            }
+        }
+    }
+
+    /// The background, divider and picture box every row has. Returns the picture box.
+    fn paint_card_frame(&self, ui: &egui::Ui, rect: Rect, armed: bool, hovered: bool) -> Rect {
+        let accent = self.accent();
+        let painter = ui.painter_at(rect);
+        if armed {
+            painter.rect_filled(rect, 0.0, accent.gamma_multiply(0.16));
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
+                0.0,
+                accent,
+            );
+        } else if hovered {
+            painter.rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        painter.hline(
+            rect.x_range(),
+            rect.bottom(),
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        );
+        let thumb = Rect::from_min_size(
+            rect.min + egui::vec2(12.0, (ROW_HEIGHT - THUMB) / 2.0),
+            egui::Vec2::splat(THUMB),
+        );
+        painter.rect_filled(thumb, 6.0, self.surface());
+        thumb
+    }
+
     /// Facts a card shows, gathered before it is drawn.
     fn card_facts(&mut self, ui: &egui::Ui, card: &Card) -> CardFacts {
         match card {
@@ -1492,36 +1741,15 @@ impl App {
             )
         });
         let response = match card {
-            Card::Online(_, credit) if !credit.is_empty() => response.on_hover_text(format!(
-                "{}\n{}",
-                t!("library.dock.pick.tip"),
-                t!("library.dock.licence.online", credit = credit)
-            )),
+            Card::Online(_, credit) if !credit.is_empty() => response
+                .on_hover_text(t!("library.dock.pick.tip"))
+                .on_hover_text(t!("library.dock.licence.online", credit = credit)),
             _ => response.on_hover_text(t!("library.dock.pick.tip")),
         };
         let hovered = ui.rect_contains_pointer(rect);
         let accent = self.accent();
+        let thumb = self.paint_card_frame(ui, rect, facts.armed, hovered);
         let painter = ui.painter_at(rect);
-        if facts.armed {
-            painter.rect_filled(rect, 0.0, accent.gamma_multiply(0.16));
-            painter.rect_filled(
-                Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-                0.0,
-                accent,
-            );
-        } else if hovered {
-            painter.rect_filled(rect, 0.0, ui.visuals().widgets.hovered.weak_bg_fill);
-        }
-        painter.hline(
-            rect.x_range(),
-            rect.bottom(),
-            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        );
-        let thumb = Rect::from_min_size(
-            rect.min + egui::vec2(12.0, (ROW_HEIGHT - THUMB) / 2.0),
-            egui::Vec2::splat(THUMB),
-        );
-        painter.rect_filled(thumb, 6.0, self.surface());
         let want_symbol = self.dock.view != ViewKind::Footprints;
         let want_footprint = self.dock.view != ViewKind::Symbols;
         let art = if want_footprint {
@@ -1663,100 +1891,21 @@ impl App {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
             child.add(egui::Spinner::new().size(12.0).color(self.muted()));
         }
-        let text_left = thumb.right() + 12.0;
-        let text_width = (rect.right() - 12.0 - text_left).max(40.0);
-        let mut y = rect.top() + 9.0;
-        let title = painter.layout(
-            facts.name.clone(),
-            crate::fonts::Role::Body.font(),
-            ui.visuals().strong_text_color(),
-            (text_width - 26.0).max(40.0),
+        self.paint_card_text(
+            ui,
+            rect,
+            thumb.right() + 12.0,
+            &facts.name,
+            &facts.what,
+            &facts.source,
+            facts.outside,
+            [facts.meta.clone()]
+                .into_iter()
+                .chain(facts.licence.clone()),
         );
-        let title_height = title.size().y;
-        painter.galley(egui::pos2(text_left, y), title, Color32::WHITE);
-        y += title_height + 2.0;
-        if !facts.what.is_empty() {
-            let mut job = egui::text::LayoutJob::simple(
-                facts.what.clone(),
-                crate::fonts::Role::Body.font(),
-                self.muted(),
-                text_width,
-            );
-            job.wrap.max_rows = 2;
-            job.wrap.break_anywhere = false;
-            job.wrap.overflow_character = Some('\u{2026}');
-            let galley = painter.layout_job(job);
-            let h = galley.size().y;
-            painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
-            y += h + 2.0;
-        }
-        let source_galley = painter.layout(
-            facts.source.clone(),
-            crate::fonts::Role::Caption.font(),
-            accent,
-            text_width,
-        );
-        let h = source_galley.size().y;
-        let source_width = source_galley.size().x;
-        painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
-        if facts.outside {
-            let badge = painter.layout_no_wrap(
-                t!("library.dock.not_in_project"),
-                crate::fonts::Role::Caption.font(),
-                self.muted(),
-            );
-            let left = text_left + source_width + 6.0;
-            if left + badge.size().x + 8.0 < rect.right() - 6.0 {
-                let pill = Rect::from_min_size(
-                    egui::pos2(left, y - 1.0),
-                    badge.size() + egui::vec2(8.0, 2.0),
-                );
-                painter.rect_stroke(
-                    pill,
-                    7.0,
-                    Stroke::new(1.0, self.muted().gamma_multiply(0.7)),
-                    egui::StrokeKind::Inside,
-                );
-                painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
-            }
-        }
-        y += h + 1.0;
-        for line in [facts.meta.clone()]
-            .into_iter()
-            .chain(facts.licence.clone())
-            .filter(|l| !l.is_empty())
-        {
-            if y + 12.0 < rect.bottom() {
-                let mut job = egui::text::LayoutJob::simple(
-                    line,
-                    crate::fonts::Role::Caption.font(),
-                    self.muted(),
-                    text_width,
-                );
-                job.wrap.max_rows = 1;
-                job.wrap.break_anywhere = true;
-                job.wrap.overflow_character = Some('\u{2026}');
-                let galley = painter.layout_job(job);
-                let h = galley.size().y;
-                painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
-                y += h + 1.0;
-            }
-        }
         let mut action: Option<CardAction> = None;
-        if hovered || starred {
-            let spot = Rect::from_min_size(
-                egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
-                egui::Vec2::splat(26.0),
-            );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            let (icon, tip) = if starred {
-                ("star-filled", t!("library.dock.unstar.tip"))
-            } else {
-                ("star", t!("library.dock.star.tip"))
-            };
-            if icons::icon_button(&mut child, icon, &tip, starred).clicked() {
-                action = Some(CardAction::Favourite);
-            }
+        if (hovered || starred) && star_button(ui, rect, starred) {
+            action = Some(CardAction::Favourite);
         }
         if hovered && self.tab != Tab::Library {
             let spot = Rect::from_min_size(
@@ -1951,6 +2100,109 @@ impl App {
         }
     }
 
+    /// The words of a row: name, description, where it comes from, then the small lines.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each line of a row is its own word from a different source"
+    )]
+    fn paint_card_text(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        text_left: f32,
+        name: &str,
+        what: &str,
+        source: &str,
+        outside: bool,
+        lines: impl Iterator<Item = String>,
+    ) {
+        let accent = self.accent();
+        let painter = ui.painter_at(rect);
+        let text_width = (rect.right() - 12.0 - text_left).max(40.0);
+        let mut y = rect.top() + 9.0;
+        let title = painter.layout(
+            name.to_owned(),
+            crate::fonts::Role::Body.font(),
+            ui.visuals().strong_text_color(),
+            (text_width - 26.0).max(40.0),
+        );
+        let title_height = title.size().y;
+        painter.galley(egui::pos2(text_left, y), title, Color32::WHITE);
+        y += title_height + 2.0;
+        if !what.is_empty() {
+            let mut job = egui::text::LayoutJob::simple(
+                what.to_owned(),
+                crate::fonts::Role::Body.font(),
+                self.muted(),
+                text_width,
+            );
+            job.wrap.max_rows = 2;
+            job.wrap.break_anywhere = false;
+            job.wrap.overflow_character = Some('\u{2026}');
+            let galley = painter.layout_job(job);
+            let h = galley.size().y;
+            painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
+            y += h + 2.0;
+        }
+        let source_galley = painter.layout(
+            source.to_owned(),
+            crate::fonts::Role::Caption.font(),
+            accent,
+            text_width,
+        );
+        let h = source_galley.size().y;
+        let source_width = source_galley.size().x;
+        painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
+        if outside {
+            let badge = painter.layout_no_wrap(
+                t!("library.dock.not_in_project"),
+                crate::fonts::Role::Caption.font(),
+                self.muted(),
+            );
+            let left = text_left + source_width + 6.0;
+            if left + badge.size().x + 8.0 < rect.right() - 6.0 {
+                let pill = Rect::from_min_size(
+                    egui::pos2(left, y - 1.0),
+                    badge.size() + egui::vec2(8.0, 2.0),
+                );
+                painter.rect_stroke(
+                    pill,
+                    7.0,
+                    Stroke::new(1.0, self.muted().gamma_multiply(0.7)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
+            }
+        }
+        y += h + 1.0;
+        for line in lines.filter(|l| !l.is_empty()) {
+            if y + 12.0 < rect.bottom() {
+                let mut job = egui::text::LayoutJob::simple(
+                    line,
+                    crate::fonts::Role::Caption.font(),
+                    self.muted(),
+                    text_width,
+                );
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                job.wrap.overflow_character = Some('\u{2026}');
+                let galley = painter.layout_job(job);
+                let h = galley.size().y;
+                painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
+                y += h + 1.0;
+            }
+        }
+    }
+
+    fn dock_toggle_favourite(&mut self, key: String) {
+        let all = &mut self.preferences.library_favourites;
+        if let Some(at) = all.iter().position(|k| *k == key) {
+            all.remove(at);
+        } else {
+            all.push(key);
+        }
+    }
+
     /// A click on a card: arm the placement tool, as before.
     fn dock_pick(&mut self, ui: &egui::Ui, card: &Card) {
         if self.tab == Tab::Library {
@@ -2009,15 +2261,7 @@ impl App {
                     self.dock_fetch(ctx, i, Intent::Import);
                 }
             }
-            CardAction::Favourite => {
-                let key = card.key();
-                let all = &mut self.preferences.library_favourites;
-                if let Some(at) = all.iter().position(|k| *k == key) {
-                    all.remove(at);
-                } else {
-                    all.push(key);
-                }
-            }
+            CardAction::Favourite => self.dock_toggle_favourite(card.key()),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
             }

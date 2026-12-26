@@ -285,6 +285,21 @@ impl App {
         page_label(&self.project, id)
     }
 
+    /// Page id for a capture `--sheet` token: a page name or its numeric id.
+    ///
+    /// # Rules
+    /// - Unknown tokens and ids of removed pages return None; capture mode exits with an error.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/pages.rs (`page_label`, the one place a page label is read)
+    pub(crate) fn resolve_page_token(&self, token: &str) -> Option<Id> {
+        let max_id = self.project.sheets.iter().map(|s| s.id).max().unwrap_or(0);
+        (0..=max_id).find(|id| {
+            (*id == 0 || self.project.sheets.iter().any(|s| s.id == *id))
+                && (self.page_name(*id) == token || id.to_string() == token)
+        })
+    }
+
     /// Properties card of a page: name, part count, Remove page.
     ///
     /// # Rules

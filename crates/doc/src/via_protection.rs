@@ -1,16 +1,13 @@
-//! Via protection by face: the twelve protection types of the Gerber
-//! specification, derived from what each outer face of a via is given.
-//! A via keeps one ViaCovering for the top face and may carry a second for
-//! the bottom face. The type is computed from those coverings and from
-//! which faces the via span reaches.
+//! Via protection types from Gerber: twelve values derived from outer-face coverings.
+//!
 //! # Rules
-//! - The type names follow the Gerber specification: Ia, Ib, IIa, IIb,
-//!   IIIa, IIIb, IVa, IVb, V, VI, VII and None.
-//! - The a forms protect one face; the b forms protect both. Types V,
-//!   VI and VII treat the whole hole and have no a or b form.
-//! - A via that reaches no outer face reads as None.
+//! - Names follow Gerber: Ia, Ib, IIa, IIb, IIIa, IIIb, IVa, IVb, V, VI, VII and None.
+//! - a forms protect one face; b forms protect both. V, VI and VII cover the whole hole.
+//! - A via keeps top and optional bottom `ViaCovering`. The type follows coverings and span. No outer face reads as None.
+//!
 //! # Dependencies
-//! - crates/doc/src/lib.rs for ViaCovering, Via, Project and Board.
+//! - crates/doc/src/lib.rs (`ViaCovering`, `Via`, `Project`, `Board`)
+//!
 //! # Do not
 //! - Store the type; store the coverings and derive the type.
 use crate::{Project, Via, ViaCovering};

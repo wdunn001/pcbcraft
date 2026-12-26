@@ -60,6 +60,11 @@
   status: available
   evidence: [file:crates/ui-egui/src/pages.rs]
 - area: schematic
+  name: Shared supply pins on every unit
+  summary: A part with several units can draw its supply pins on each one and still keep one net and one pad for each pin number.
+  status: available
+  evidence: [test:a_newcomer_places_a_quad_amp_with_shared_supply_pins]
+- area: schematic
   name: Preview before you place
   summary: Add tools show a translucent preview of the item under the pointer on the schematic and the layout.
   status: available
@@ -197,6 +202,11 @@
   status: browser
   evidence: [command:component.set_sourcing, command:component.set_supplier]
 - area: libraries
+  name: Hidden symbol pins
+  summary: Tick a box in the symbol editor to leave a pin off the schematic drawing.
+  status: available
+  evidence: [test:a_newcomer_hides_a_symbol_pin_from_the_schematic]
+- area: libraries
   name: Library tab
   summary: Read a part's details, cached prices, 3D model and sources in one tab with Sources, Parts and Machines pages, compare parts side by side and edit their symbols, footprints and model alignment; also import symbols and footprints from files on disk into the project library.
   status: available
@@ -298,6 +308,11 @@
   status: browser
   evidence: [command:impedance.calc]
 - area: rules
+  name: Crosstalk limits
+  summary: Set the gap and length limits of the crosstalk checks for a project, by command or MCP. There is no panel for them yet.
+  status: browser
+  evidence: [command:rules.crosstalk_limits, test:a_newcomer_changes_the_crosstalk_limits]
+- area: rules
   name: Board statistics
   summary: Count footprints, routed copper length, vias, zones and drilled holes.
   status: browser
@@ -352,6 +367,16 @@
   summary: Chip bodies carry their printed marking in 3D, and an option switches it off.
   status: available
   evidence: [test:a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off]
+- area: view3d
+  name: Cutouts and holes through the 3D board
+  summary: Cutouts, edge notches and slots are cut through the 3D board, and a line under the view says what could not be cut.
+  status: available
+  evidence: [test:a_newcomer_adds_a_cutout_and_sees_it_in_the_3d_view, test:a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d, test:a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view, test:a_newcomer_reads_under_the_3d_view_what_could_not_be_cut]
+- area: view3d
+  name: Assembly marks in 3D
+  summary: Assembly marks show in their own colour on the top and the bottom of the 3D board.
+  status: available
+  evidence: [test:a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view, test:a_newcomer_flips_the_board_and_finds_the_back_marks]
 
 # ---------- Outputs and fabrication ----------
 - area: outputs

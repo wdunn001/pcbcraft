@@ -31,8 +31,8 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.footprint.remove","Remove a project-library footprint; placed instances retain their embedded definition",schema(json!({"name":{"type":"string"}}),&["name"])),
         ("library.load","Load and validate a .pcbcraft-lib collection into the project as one undoable transaction; give a file path, or the file text when there is no disk",schema(json!({"path":{"type":"string"},"text":{"type":"string"}}),&[])),
         ("library.export","Write project-library symbols to one symbol library file or footprints to a folder or single footprint file on disk without changing the design",schema(json!({"kind":{"type":"string","enum":["symbol","footprint"]},"path":{"type":"string","minLength":1,"maxLength":1024},"names":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":128}}}),&["kind","path","names"])),
-        ("library.import_footprint_file","Read one footprint from a footprint library text file on disk and add or replace it in the project library as one undoable transaction",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
-        ("library.import_symbol_file","Read the symbols from a symbol library text file on disk and add or replace them in the project library as one undoable transaction",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
+        ("library.import_footprint_file","Read one footprint from a footprint library file, given as a path on disk or as its text, and add or replace it in the project library as one undoable transaction",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB; give this or path"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
+        ("library.import_symbol_file","Read the symbols from a symbol library file, given as a path on disk or as its text, and add or replace them in the project library as one undoable transaction",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB; give this or path"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
         ("library.import_manufacturer_file","Import one symbol, footprint or STEP file the user downloaded from a manufacturer page into the project library with a not-redistributed notice; only Samtec is supported today and STEP files need the footprint name to attach the model path",schema(json!({"manufacturer":{"type":"string","enum":["samtec"]},"mpn":{"type":"string","minLength":1,"maxLength":64},"path":{"type":"string","minLength":1,"maxLength":1024},"footprint":{"type":"string","description":"project-library footprint name when path is a STEP file"}}),&["manufacturer","mpn","path"])),
         ("library.import_footprint_dir","Read every footprint library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
@@ -399,17 +399,23 @@ struct FootprintParams {
     definition: FootprintDefinition,
     notice: Option<String>,
 }
-/// Parameters of `library.import_footprint_file` and `library.import_symbol_file`: one library file path on disk.
+/// Parameters of the library file imports: the file by path or by contents.
 ///
 /// # Rules
-/// - The path must name a readable text file within IO size limits.
+/// - Exactly one of `path` and `text` is given; a browser has no path.
+/// - `notice` is 1 to 1024 bytes and is recorded once.
 ///
 /// # Dependencies
-/// - crates/io/src/lib.rs
+/// - crates/io/src/lib.rs `read_text` bounds a file read from disk.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PathParams {
-    path: String,
+struct FileImportParams {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    notice: Option<String>,
 }
 /// Parameters of `library.footprint.adopt` and `library.symbol.adopt`: copy a placed embedded definition into the library.
 ///
@@ -587,6 +593,8 @@ struct PinSetParams {
     name: String,
     pin: SymbolPin,
 }
+/// Input of `library.symbol.pin_remove`.
+/// A symbol keeps at least one pin.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinRemoveParams {
@@ -673,6 +681,8 @@ fn check_body_size(width: f64, height: f64) -> Result<(), Error> {
     }
     Ok(())
 }
+/// Input of `library.symbol.body_resize`.
+/// Width and height are above 0 and at most 1000 mm.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BodyResizeParams {
@@ -680,6 +690,8 @@ struct BodyResizeParams {
     width: f64,
     height: f64,
 }
+/// Input of `component.symbol_body_resize`, for the symbol embedded in a placed part.
+/// Width and height are above 0 and at most 1000 mm.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PartBodyResizeParams {
@@ -687,6 +699,8 @@ struct PartBodyResizeParams {
     width: f64,
     height: f64,
 }
+/// Input of `library.symbol.pin_move`.
+/// Each part of `delta` is finite and at most 1000 mm in size.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinMoveParams {
@@ -694,6 +708,8 @@ struct PinMoveParams {
     pin: String,
     delta: Point,
 }
+/// Input of the symbol pin rotate and mirror commands.
+/// Rotate takes `degrees` and no `axis`. Mirror takes `axis` "y" and no `degrees`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinTurnParams {
@@ -783,12 +799,16 @@ pub(super) struct ModelParams {
     #[serde(default)]
     pub(super) body_id: Option<String>,
 }
+/// Input of `library.footprint.attach_starter_model`.
+/// Without `id` the footprint name picks the starter model.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AttachStarterModel {
     name: String,
     id: Option<String>,
 }
+/// Input of `library.footprint.model_auto_align`: flat x, y, z vertex positions.
+/// `indices` come in threes. `allow_flip` and `apply` default to true.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModelAutoAlignParams {
@@ -801,6 +821,8 @@ struct ModelAutoAlignParams {
     #[serde(default)]
     apply: Option<bool>,
 }
+/// Input of `library.footprint.export_companion_cad`.
+/// `directory` is 1 to 1024 bytes. `height_mm` has a default body height.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CompanionExportParams {
@@ -810,11 +832,15 @@ struct CompanionExportParams {
     #[serde(default)]
     height_mm: Option<f64>,
 }
+/// Input of `library.companion.open_project`.
+/// `path` is 1 to 1024 bytes and names a companion CAD project file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CompanionOpenParams {
     path: String,
 }
+/// Input of `library.footprint.set_model_transform`.
+/// Give a `preset` or explicit values, not both.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ModelTransformParams {
@@ -828,6 +854,8 @@ struct ModelTransformParams {
     #[serde(default)]
     preset: Option<String>,
 }
+/// Input of `library.footprint.embed_model`.
+/// Without `path` the current model path is read.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -855,6 +883,8 @@ struct RulesParams {
     #[serde(default)]
     paste_margin: Option<f64>,
 }
+/// Input of `library.footprint.set_box_body`: the box size of the part body.
+/// The footprint validation bounds it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BoxBodyParams {
@@ -863,6 +893,7 @@ struct BoxBodyParams {
     depth: f64,
     height: f64,
 }
+/// Input of `component.place_custom`: a project-library symbol and where it goes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Place {
@@ -876,6 +907,7 @@ struct Place {
     #[serde(default)]
     sheet: Option<Id>,
 }
+/// Input of `footprint.assign_custom`: a component id and a project-library footprint name.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Assign {
@@ -1914,9 +1946,22 @@ pub(super) fn run(
             Ok(json!({"symbols":p.library.symbols.len(),"footprints":p.library.footprints.len()}))
         }
         "library.import_footprint_file" | "library.import_symbol_file" => {
-            let a: PathParams = parse(params)?;
-            let text =
-                pcbcraft_io::read_text(std::path::Path::new(&a.path)).map_err(Error::Invalid)?;
+            let a: FileImportParams = parse(params)?;
+            let notice = a.notice.map(|n| n.trim().to_string());
+            if notice
+                .as_ref()
+                .is_some_and(|n| n.is_empty() || n.len() > 1024)
+            {
+                return Err(Error::Invalid("notice must be 1 to 1024 bytes".into()));
+            }
+            let text = match (a.path, a.text) {
+                (Some(path), None) => {
+                    pcbcraft_io::read_text(std::path::Path::new(&path)).map_err(Error::Invalid)?
+                }
+                (None, Some(text)) if text.len() as u64 <= pcbcraft_io::MAX_FILE_BYTES => text,
+                (None, Some(_)) => return Err(Error::Invalid("the file exceeds 8 MiB".into())),
+                _ => return Err(Error::Invalid("give exactly one of path and text".into())),
+            };
             let mut imported: Vec<String> = Vec::new();
             if command == "library.import_footprint_file" {
                 let def = pcbcraft_library::read_footprint(&text)
@@ -1935,6 +1980,11 @@ pub(super) fn run(
                     imported.push(def.name.clone());
                     import_symbol(p, def);
                 }
+            }
+            if let Some(notice) = notice
+                && !p.library.notices.contains(&notice)
+            {
+                p.library.notices.push(notice);
             }
             p.library.validate()?;
             Ok(json!({"names": imported}))
@@ -4012,6 +4062,8 @@ fn push_notice(p: &mut Project, notice: &str) {
     }
 }
 
+/// Add or replace a footprint by name and keep the list sorted.
+/// The caller validates it.
 fn import_footprint(p: &mut Project, def: pcbcraft_library::FootprintDefinition) {
     if let Some(existing) = p.library.footprints.iter_mut().find(|f| f.name == def.name) {
         *existing = def;
@@ -4021,6 +4073,8 @@ fn import_footprint(p: &mut Project, def: pcbcraft_library::FootprintDefinition)
     p.library.footprints.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
+/// Add or replace a symbol by name and keep the list sorted.
+/// The caller validates it.
 fn import_symbol(p: &mut Project, def: pcbcraft_library::SymbolDefinition) {
     if let Some(existing) = p.library.symbols.iter_mut().find(|s| s.name == def.name) {
         *existing = def;
@@ -4030,6 +4084,7 @@ fn import_symbol(p: &mut Project, def: pcbcraft_library::SymbolDefinition) {
     p.library.symbols.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
+/// The layer of a graphic. It is refused unless 1 to 64 bytes long.
 fn graphic_layer(graphic: &Graphic) -> Result<String, Error> {
     let layer = match graphic {
         Graphic::Line { layer, .. }
@@ -4045,6 +4100,8 @@ fn graphic_layer(graphic: &Graphic) -> Result<String, Error> {
     Ok(layer.clone())
 }
 
+/// Move every point of a graphic through `shift`.
+/// Widths, radii and sizes stay as they are.
 fn shift_graphic(
     g: &mut Graphic,
     shift: &dyn Fn(Point) -> Result<Point, Error>,
@@ -4076,6 +4133,8 @@ fn shift_graphic(
     Ok(())
 }
 
+/// Scale the points of a graphic through `scale`.
+/// Widths and radii go through `scale_dim`. A text size goes through `scale`.
 fn scale_graphic(
     g: &mut Graphic,
     scale: &dyn Fn(Point) -> Result<Point, Error>,
@@ -4132,6 +4191,8 @@ fn scale_graphic(
     Ok(())
 }
 
+/// Turn a point about the origin.
+/// A result outside the coordinate range is an error.
 fn rot(p: Point, cos: f64, sin: f64) -> Result<Point, Error> {
     let out = Point::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
     if out.valid() {
@@ -4143,6 +4204,8 @@ fn rot(p: Point, cos: f64, sin: f64) -> Result<Point, Error> {
     }
 }
 
+/// Add the angle whose sine is `sin` to `angle`, in degrees.
+/// The arcsine only covers turns from -90 to 90 degrees.
 fn turn(angle: f64, sin: f64) -> Result<f64, Error> {
     let turned = angle + sin.clamp(-1.0, 1.0).asin().to_degrees();
     if turned.is_finite() {
@@ -4152,10 +4215,12 @@ fn turn(angle: f64, sin: f64) -> Result<f64, Error> {
     }
 }
 
+/// Mirror a point across the y axis.
 fn flip_x(p: Point) -> Point {
     Point::new(-p.x, p.y)
 }
 
+/// Mirror an angle across the y axis, wrapped to above -180 and at most 180 degrees.
 fn flip_angle(angle: f64) -> Result<f64, Error> {
     let mut turned = 180.0 - angle;
     while turned > 180.0 {
@@ -4171,6 +4236,7 @@ fn flip_angle(angle: f64) -> Result<f64, Error> {
     }
 }
 
+/// Turn a graphic about the origin. Text angle turns with it.
 fn rotate_graphic(g: &mut Graphic, cos: f64, sin: f64) -> Result<(), Error> {
     match g {
         Graphic::Line { start, end, .. } => {
@@ -4204,6 +4270,8 @@ fn rotate_graphic(g: &mut Graphic, cos: f64, sin: f64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Mirror a graphic across the y axis.
+/// Line and arc ends swap, and polyline points reverse.
 fn mirror_graphic(g: &mut Graphic) -> Result<(), Error> {
     match g {
         Graphic::Line { start, end, .. } => {
@@ -4240,6 +4308,8 @@ fn mirror_graphic(g: &mut Graphic) -> Result<(), Error> {
     Ok(())
 }
 
+/// Turn all pins and graphics of a symbol.
+/// Returns the pin and graphic counts.
 fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, usize), Error> {
     let rad = degrees.to_radians();
     let (cos, sin) = (rad.cos(), rad.sin());
@@ -4255,6 +4325,8 @@ fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, 
     Ok((symbol.pins.len(), count))
 }
 
+/// Mirror all pins and graphics of a symbol across the y axis.
+/// Returns the pin and graphic counts.
 fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error> {
     for pin in symbol.pins.iter_mut() {
         pin.position = flip_x(pin.position);

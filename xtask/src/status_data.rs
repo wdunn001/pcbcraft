@@ -1,15 +1,15 @@
-//! `cargo xtask status-data` writes `site/src/data/status.json` from tracker, sources and ROADMAP.md.
+//! `cargo xtask status-data` writes `site/src/data/status.json` from snapshot, sources and ROADMAP.md.
 //! # Rules
-//! - `DEFAULT_REPO` is the default for `--repo`; the old tracker is never read. `--refresh` uses `curl`.
-//! - Built needs a merge and the first green run on its merge commit or a later one.
-//! - Released needs a release published after the merge. Other states come from the Tags line.
-//! - `tested` needs a `test:` name that matches a `#[test]`. Misses go to `missing_tests`.
-//! - Output is byte stable and sorted. Unknown tags, a missing Tags line and bad refs only warn.
-//! - A final guard fails the run if an internal host, address or path survives.
+//! - `DEFAULT_REPO` defaults for `--repo`; the old tracker is never read. `--refresh` uses `curl`; a failed refresh keeps the snapshot and marks `stale`.
+//! - In git, merges, `v*` tags and the ROADMAP timeline come from git. Built needs a merge and first green on its merge commit or later.
+//! - Released needs a numbered `v*` tag on the merge, or outside git a release after the merge; other states use the Tags line.
+//! - `tested` needs a `test:` name matching a `#[test]`; misses go to `missing_tests`. Output is stable and sorted; unknown tags, missing Tags and bad refs warn; a guard fails on internal hosts or paths.
 //! # Dependencies
 //! - site/src/data/status.schema.json
 //! - site/src/data/features.yaml
 //! - xtask/src/status_schema.rs
+//! - xtask/src/status_git.rs
+//! - xtask/tests/fixtures/status/snapshot.json
 //! # Do not
 //! - Call the network from a test or from a run without `--refresh`.
 //! - Count closed issues or promise dates; the page shows evidence only.
@@ -25,6 +25,8 @@ pub const DEFAULT_REPO: &str = "wdunn001/pcbcraft";
 const SNAPSHOT_PATH: &str = "site/src/data/status-snapshot.json";
 /// ETag cache for conditional requests, not committed.
 const CACHE_PATH: &str = "site/src/data/status-cache.json";
+/// A snapshot older than this many days fails after a second refresh failure in a row.
+const STALE_FAIL_DAYS: u64 = 7;
 /// Generated output, not committed.
 const OUT_PATH: &str = "site/src/data/status.json";
 /// The committed schema.
@@ -69,6 +71,18 @@ const STATUSES: [&str; 10] = [
 struct EtagCache {
     /// ETag for the issues list (page 1).
     issues_etag: Option<String>,
+    /// ETag for the closed pull request list (page 1).
+    #[serde(default)]
+    pulls_etag: Option<String>,
+    /// ETag for the completed CI runs list.
+    #[serde(default)]
+    runs_etag: Option<String>,
+    /// ETag for the releases list.
+    #[serde(default)]
+    releases_etag: Option<String>,
+    /// ETag for the main branch record.
+    #[serde(default)]
+    main_etag: Option<String>,
     /// Per-issue updated_at timestamps for incremental updates.
     #[serde(default)]
     issue_timestamps: BTreeMap<u64, String>,
@@ -76,6 +90,12 @@ struct EtagCache {
     last_full: Option<String>,
     /// Timestamp of the last successful incremental update.
     last_incremental: Option<String>,
+    /// Refresh failures in a row. Reset on a successful refresh.
+    #[serde(default)]
+    consecutive_failures: u64,
+    /// `fetched_at` of the snapshot this cache belongs to.
+    #[serde(default)]
+    snapshot_fetched_at: Option<String>,
 }
 
 impl EtagCache {
@@ -90,9 +110,26 @@ impl EtagCache {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Load the cache only when it belongs to the snapshot on disk.
+    fn load_paired(root: &Path, snapshot: Option<&Value>) -> Result<Self, String> {
+        let cache = Self::load(root)?;
+        let Some(snapshot) = snapshot else {
+            return Ok(Self::default());
+        };
+        let snap_at = snapshot["fetched_at"].as_str().unwrap_or("");
+        let cache_at = cache.snapshot_fetched_at.as_deref().unwrap_or("");
+        if snap_at.is_empty() || cache_at != snap_at {
+            return Ok(Self::default());
+        }
+        Ok(cache)
+    }
+
     /// Save the cache to disk.
     fn save(&self, root: &Path) -> Result<(), String> {
         let path = root.join(CACHE_PATH);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
         let text = render(&self.to_value())?;
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
     }
@@ -100,9 +137,15 @@ impl EtagCache {
     fn to_value(&self) -> Value {
         json!({
             "issues_etag": self.issues_etag,
+            "pulls_etag": self.pulls_etag,
+            "runs_etag": self.runs_etag,
+            "releases_etag": self.releases_etag,
+            "main_etag": self.main_etag,
             "issue_timestamps": self.issue_timestamps,
             "last_full": self.last_full,
             "last_incremental": self.last_incremental,
+            "consecutive_failures": self.consecutive_failures,
+            "snapshot_fetched_at": self.snapshot_fetched_at,
         })
     }
 
@@ -113,6 +156,103 @@ impl EtagCache {
         }
         self.last_full.as_deref()
     }
+}
+
+/// One GitHub API reply after a GET.
+struct ApiReply {
+    status: u16,
+    body: String,
+    etag: Option<String>,
+    rate_remaining: Option<u64>,
+}
+
+/// Counted request total and the last `x-ratelimit-remaining` seen.
+#[derive(Debug, Default, Clone)]
+struct RequestStats {
+    counted: u64,
+    rate_remaining: Option<u64>,
+}
+
+/// GET against the tracker API. Tests supply a fixture client; production uses curl.
+trait ApiClient {
+    fn get(&mut self, path: &str, etag: Option<&str>) -> Result<ApiReply, String>;
+}
+
+/// Production client: `curl` to `https://api.github.com`.
+struct CurlApi;
+
+impl ApiClient for CurlApi {
+    fn get(&mut self, path: &str, etag: Option<&str>) -> Result<ApiReply, String> {
+        static HEADER_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = HEADER_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let header_path = std::env::temp_dir().join(format!(
+            "pcbcraft-status-headers-{}-{seq}",
+            std::process::id()
+        ));
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-sS",
+            "-L",
+            "-D",
+            header_path.to_str().ok_or("header path is not utf-8")?,
+            "-o",
+            "-",
+            "-w",
+            "%{http_code}",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: pcbcraft-xtask",
+        ]);
+        if let Some(tag) = etag {
+            cmd.args(["-H", &format!("If-None-Match: {tag}")]);
+        }
+        if let Ok(token) = std::env::var("GITHUB_TOKEN")
+            && !token.is_empty()
+        {
+            cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+        }
+        cmd.arg(format!("https://api.github.com/{path}"));
+        let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
+        let stdout = String::from_utf8(out.stdout).map_err(|e| format!("curl output: {e}"))?;
+        if stdout.len() < 3 {
+            let _ = std::fs::remove_file(&header_path);
+            return Err(format!("GitHub API request for {path} returned no status"));
+        }
+        let (body, code_text) = stdout.split_at(stdout.len() - 3);
+        let status: u16 = code_text
+            .parse()
+            .map_err(|_| format!("GitHub API request for {path} failed (HTTP {code_text})"))?;
+        let headers = std::fs::read_to_string(&header_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&header_path);
+        if !out.status.success() && status != 200 && status != 304 {
+            return Err(format!(
+                "GitHub API request for {path} failed (HTTP {status})"
+            ));
+        }
+        Ok(ApiReply {
+            status,
+            body: body.to_string(),
+            etag: header_value(&headers, "etag"),
+            rate_remaining: header_value(&headers, "x-ratelimit-remaining")
+                .and_then(|v| v.parse().ok()),
+        })
+    }
+}
+
+fn header_value(headers: &str, name: &str) -> Option<String> {
+    let want = name.to_ascii_lowercase();
+    for line in headers.lines() {
+        if let Some((key, value)) = line.split_once(':')
+            && key.trim().eq_ignore_ascii_case(&want)
+        {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 /// Delivery state of an issue, least advanced first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -344,6 +484,7 @@ struct Merge {
     sha: String,
     merged_at: String,
     ci: Option<Value>,
+    in_release: bool,
 }
 
 impl Merge {
@@ -369,9 +510,14 @@ fn first_green(runs: &[Value], sha: &str, merged_at: &str) -> Option<Value> {
         .iter()
         .filter(|r| r["created_at"].as_str().unwrap_or("") >= merged_at)
         .min_by(|a, b| a["created_at"].as_str().cmp(&b["created_at"].as_str()));
-    exact
-        .or(later)
-        .map(|r| json!({"url": r["url"], "head_sha": r["head_sha"], "created_at": r["created_at"]}))
+    exact.or(later).map(|r| {
+        json!({
+            "url": r["url"],
+            "head_sha": r["head_sha"],
+            "created_at": r["created_at"],
+            "conclusion": r["conclusion"],
+        })
+    })
 }
 
 /// Text field of a JSON object, empty when absent.
@@ -610,7 +756,10 @@ pub fn generate(
             .clone()
     };
     let runs = list("runs");
-    let releases = list("releases");
+    let releases: Vec<Value> = list("releases")
+        .into_iter()
+        .filter(|r| numbered_release_tag(s(r, "tag")))
+        .collect();
     let first_release = releases
         .iter()
         .map(|r| s(r, "published_at").to_string())
@@ -668,6 +817,7 @@ pub fn generate(
             sha: s(pull, "merge_sha").to_string(),
             merged_at: s(pull, "merged_at").to_string(),
             ci: first_green(&runs, s(pull, "merge_sha"), s(pull, "merged_at")),
+            in_release: pull["in_release"].as_bool().unwrap_or(false),
         };
         for n in resolved {
             merges_by_issue.entry(n).or_default().push(merge.clone());
@@ -713,11 +863,16 @@ pub fn generate(
         }
         let merges = merges_by_issue.get(&number).cloned().unwrap_or_default();
         let proven = merges.iter().any(|m| m.ci.is_some());
-        let released = proven
-            && first_release
-                .as_ref()
-                .map(|t| merges.iter().any(|m| m.ci.is_some() && &m.merged_at <= t))
-                .unwrap_or(false);
+        let git_tags = snapshot.get("git_release_tags").and_then(Value::as_bool) == Some(true);
+        let released = if git_tags {
+            proven && merges.iter().any(|m| m.ci.is_some() && m.in_release)
+        } else {
+            proven
+                && first_release
+                    .as_ref()
+                    .map(|t| merges.iter().any(|m| m.ci.is_some() && &m.merged_at <= t))
+                    .unwrap_or(false)
+        };
         let state = state_of(
             &tags,
             &Evidence {
@@ -879,7 +1034,14 @@ pub fn generate(
         }
     }
     let last_green_ci = last_green
-        .map(|r| json!({"url": r["url"], "head_sha": r["head_sha"], "created_at": r["created_at"]}))
+        .map(|r| {
+            json!({
+                "url": r["url"],
+                "head_sha": r["head_sha"],
+                "created_at": r["created_at"],
+                "conclusion": r["conclusion"],
+            })
+        })
         .unwrap_or(Value::Null);
     let mut doc = json!({
         "schema_version": 1,
@@ -894,6 +1056,10 @@ pub fn generate(
         },
         "counts": {"issues_by_state": counts, "features_by_proof": {"tested": tested, "no-test": untested}},
         "features": features_out, "roadmap": roadmap_out, "issues": issues_out, "warnings": [],
+        "timeline": snapshot
+            .get("timeline")
+            .cloned()
+            .unwrap_or_else(crate::status_git::empty_timeline),
     });
     let removed = scrub(&mut doc);
     if removed > 0 {
@@ -987,231 +1153,243 @@ pub fn trim_run(item: &Value) -> Value {
            "conclusion": s(item, "conclusion"), "created_at": s(item, "created_at")})
 }
 
-/// One GET against the GitHub API through `curl`; counts into `requests`.
-///
-/// When `etag` is provided, sends `If-None-Match`; on a 304 response
-/// returns `Ok(None)` (body unchanged) and does not count against the
-/// caller's request budget. On a 200 response returns `Ok(Some((body, etag)))`
-/// where `etag` is the new ETag for the response.
+/// One GET. A 304 returns `Ok(None)` and does not increment `stats.counted`.
 fn api_get(
+    client: &mut dyn ApiClient,
+    stats: &mut RequestStats,
     path: &str,
-    requests: &mut u64,
     etag: Option<&str>,
-) -> Result<Option<(Value, String)>, String> {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "-L",
-        "-w",
-        "\\nHTTP_CODE:%{http_code}\\nETAG:%{etag}",
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-H",
-        "User-Agent: pcbcraft-xtask",
-    ]);
-    if let Some(tag) = etag {
-        cmd.args(["-H", &format!("If-None-Match: {tag}")]);
+) -> Result<Option<(Value, Option<String>)>, String> {
+    let reply = client.get(path, etag)?;
+    if let Some(remaining) = reply.rate_remaining {
+        stats.rate_remaining = Some(remaining);
     }
-    if let Ok(token) = std::env::var("GITHUB_TOKEN")
-        && !token.is_empty()
-    {
-        cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+    if reply.status == 304 {
+        return Ok(None);
     }
-    cmd.arg(format!("https://api.github.com/{path}"));
-    *requests += 1;
-    let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
-    let text = String::from_utf8(out.stdout).map_err(|e| format!("curl output: {e}"))?;
-
-    // Parse curl's custom write-out appended at the end.
-    let body_end = text.rfind("\\nHTTP_CODE:").unwrap_or(text.len());
-    let body = &text[..body_end];
-    let meta = &text[body_end..];
-    let code = extract_meta(meta, "HTTP_CODE:");
-    let new_etag = extract_meta(meta, "ETAG:");
-
-    if code == "304" {
-        return Ok(None); // Not modified; caller keeps cached value.
-    }
-    if !out.status.success() && code != "200" {
+    stats.counted += 1;
+    if reply.status != 200 {
         return Err(format!(
-            "GitHub API request for {path} failed (HTTP {code})"
+            "GitHub API request for {path} failed (HTTP {})",
+            reply.status
         ));
     }
-    if body.is_empty() {
-        return Ok(Some((json!(null), new_etag)));
+    if reply.body.is_empty() {
+        return Ok(Some((json!(null), reply.etag)));
     }
-    serde_json::from_str(body)
-        .map(|v| Some((v, new_etag)))
+    serde_json::from_str(&reply.body)
+        .map(|v| Some((v, reply.etag)))
         .map_err(|e| format!("GitHub API reply for {path}: {e}"))
 }
-fn extract_meta(meta: &str, key: &str) -> String {
-    for line in meta.lines() {
-        if let Some(val) = line.strip_prefix(key) {
-            return val.to_string();
-        }
-    }
-    String::new()
+
+fn json_array(value: &Value) -> Vec<Value> {
+    value.as_array().cloned().unwrap_or_default()
 }
 
-/// Pages through a list endpoint, 100 items a page.
-fn api_pages(path: &str, requests: &mut u64) -> Result<Vec<Value>, String> {
+/// A numbered `v*` tag. Rolling names such as `main-latest` are not releases.
+fn numbered_release_tag(tag: &str) -> bool {
+    tag.starts_with('v') && tag.len() > 1 && tag.as_bytes()[1].is_ascii_digit()
+}
+
+/// Keep a published numbered release. Drop drafts, pre-releases and rolling names.
+fn numbered_release(release: &Value) -> bool {
+    release["draft"].as_bool() != Some(true)
+        && release["prerelease"].as_bool() != Some(true)
+        && numbered_release_tag(s(release, "tag_name"))
+}
+
+fn load_snapshot(root: &Path) -> Result<Value, String> {
+    let snapshot_path = root.join(SNAPSHOT_PATH);
+    let text = std::fs::read_to_string(&snapshot_path)
+        .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("snapshot: {e}"))
+}
+
+fn record_issue_times(cache: &mut EtagCache, items: &[Value]) {
+    for item in items {
+        if let (Some(num), Some(updated)) = (item["number"].as_u64(), item["updated_at"].as_str()) {
+            cache.issue_timestamps.insert(num, updated.to_string());
+        }
+    }
+}
+
+/// Pages through a list endpoint, 100 items a page. Page 1 may send `etag`.
+fn api_pages(
+    client: &mut dyn ApiClient,
+    stats: &mut RequestStats,
+    path: &str,
+    etag: Option<&str>,
+) -> Result<(Option<Vec<Value>>, Option<String>), String> {
     let mut all = Vec::new();
+    let mut new_etag = None;
     for page in 1..=30 {
+        let page_etag = if page == 1 { etag } else { None };
         let got = api_get(
+            client,
+            stats,
             &format!(
                 "{path}{}per_page=100&page={page}",
                 if path.contains('?') { "&" } else { "?" }
             ),
-            requests,
-            None,
+            page_etag,
         )?;
-        let items = got
-            .as_ref()
-            .and_then(|(v, _)| v.as_array())
-            .cloned()
-            .unwrap_or_default();
+        if page == 1 && got.is_none() {
+            return Ok((None, etag.map(str::to_string)));
+        }
+        let (body, page_new_etag) = got.unwrap_or((json!([]), None));
+        if page == 1 {
+            new_etag = page_new_etag;
+        }
+        let items = json_array(&body);
         let done = items.len() < 100;
         all.extend(items);
         if done {
             break;
         }
     }
-    Ok(all)
+    Ok((Some(all), new_etag))
 }
-/// Fetches a fresh snapshot of the tracker. Needs the network; never called by tests.
+
+/// Fetches a fresh snapshot of the tracker. Needs the network; tests pass a fixture client.
 ///
 /// # Rules
-/// - Reads only `repo`. About 10 requests for this repository.
-/// - Uses ETag cache for conditional requests on issues list page 1.
-/// - Supports incremental updates with `since` parameter.
-fn fetch_snapshot(repo: &str, fetched_at: &str, root: &Path) -> Result<Value, String> {
-    let mut requests = 0u64;
-    let cache = EtagCache::load(root)?;
+/// - Reads only `repo`. About 10 requests on a cold cache.
+/// - Sends `If-None-Match` when the cache has an ETag. A 304 is not counted.
+/// - After the first full pass, sends `since=<last generated_at>`.
+/// - The cache never decides state: a missing cache still rebuilds from the API.
+fn fetch_snapshot(
+    client: &mut dyn ApiClient,
+    repo: &str,
+    fetched_at: &str,
+    root: &Path,
+) -> Result<(Value, RequestStats), String> {
+    let mut stats = RequestStats::default();
+    let cached_snap = if root.join(SNAPSHOT_PATH).is_file() {
+        Some(load_snapshot(root)?)
+    } else {
+        None
+    };
+    let mut cache = EtagCache::load_paired(root, cached_snap.as_ref())?;
 
-    // Use cached ETag for issues list page 1
-    let issues_result = api_get(
-        &format!("repos/{repo}/issues?state=all&per_page=100&page=1"),
-        &mut requests,
+    let issues_path = format!("repos/{repo}/issues?state=all");
+    let (issues_page, issues_etag) = api_pages(
+        client,
+        &mut stats,
+        &issues_path,
         cache.issues_etag.as_deref(),
     )?;
-
-    let issues = if let Some((body, new_etag)) = issues_result {
-        // Got new data or first request
-        let page1_items = body.as_array().cloned().unwrap_or_default();
-        let mut all_issues = page1_items.clone();
-
-        // If page 1 was full, fetch remaining pages starting from page 2
-        if page1_items.len() == 100 {
-            all_issues.extend(api_pages_from(
-                &format!("repos/{repo}/issues?state=all"),
-                2,
-                &mut requests,
-            )?);
-        }
-
-        // Update cache with new ETag
-        let mut updated_cache = cache;
-        updated_cache.issues_etag = Some(new_etag);
-        updated_cache.last_full = Some(fetched_at.to_string());
-        updated_cache.save(root)?;
-
-        all_issues
+    let mut issues = if let Some(items) = issues_page {
+        record_issue_times(&mut cache, &items);
+        cache.issues_etag = issues_etag.or(cache.issues_etag.clone());
+        cache.last_full = Some(fetched_at.to_string());
+        items
     } else {
-        // 304 Not Modified - use cached snapshot
-        // Try incremental update with since parameter
-        if let Some(since_ts) = cache.since() {
-            let incremental = api_get(
-                &format!("repos/{repo}/issues?state=all&per_page=100&page=1&since={since_ts}"),
-                &mut requests,
-                None,
-            )?;
-            if let Some((body, _)) = incremental {
-                let items = body.as_array().cloned().unwrap_or_default();
-                if !items.is_empty() {
-                    // Got incremental updates - merge with cached snapshot
-                    let snapshot_path = root.join(SNAPSHOT_PATH);
-                    if snapshot_path.is_file() {
-                        let text = std::fs::read_to_string(&snapshot_path)
-                            .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
-                        let snap: Value =
-                            serde_json::from_str(&text).map_err(|e| format!("snapshot: {e}"))?;
-                        let cached_issues = snap["issues"].as_array().cloned().unwrap_or_default();
-                        // Merge: replace updated issues, add new ones
-                        let merged = merge_issues(&cached_issues, &items)?;
-                        // Update cache
-                        let mut updated_cache = cache;
-                        updated_cache.last_incremental = Some(fetched_at.to_string());
-                        updated_cache.save(root)?;
-                        return Ok(json!({
-                            "repo": repo, "fetched_at": fetched_at, "api_requests": requests,
-                            "issues": merged,
-                            "pulls": snap["pulls"].clone(),
-                            "runs": snap["runs"].clone(),
-                            "releases": snap["releases"].clone(),
-                            "main_sha": snap["main_sha"].clone(),
-                        }));
-                    }
-                }
+        let mut merged = cached_snap
+            .as_ref()
+            .map(|snap| json_array(&snap["issues"]))
+            .unwrap_or_default();
+        if let Some(since_ts) = cache.since().map(str::to_string) {
+            let since_path =
+                format!("repos/{repo}/issues?state=all&per_page=100&page=1&since={since_ts}");
+            if let Some((body, _)) = api_get(client, &mut stats, &since_path, None)? {
+                let items = json_array(&body);
+                record_issue_times(&mut cache, &items);
+                let trimmed: Vec<Value> = items.iter().filter_map(trim_issue).collect();
+                merged = merge_issues(&merged, &trimmed)?;
+                cache.last_incremental = Some(fetched_at.to_string());
             }
         }
-        // No incremental updates or no cached snapshot - use full cached snapshot
-        let snapshot_path = root.join(SNAPSHOT_PATH);
-        let text = std::fs::read_to_string(&snapshot_path)
-            .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
-        let snap: Value = serde_json::from_str(&text).map_err(|e| format!("snapshot: {e}"))?;
-        snap["issues"].as_array().cloned().unwrap_or_default()
+        merged
+    };
+    if issues.iter().any(|i| i.get("html_url").is_some()) {
+        issues = issues.iter().filter_map(trim_issue).collect();
+    }
+
+    let (pulls_page, pulls_etag) = api_pages(
+        client,
+        &mut stats,
+        &format!("repos/{repo}/pulls?state=closed"),
+        cache.pulls_etag.as_deref(),
+    )?;
+    let pulls = if let Some(items) = pulls_page {
+        cache.pulls_etag = pulls_etag.or(cache.pulls_etag.clone());
+        items.iter().map(trim_pull).collect::<Vec<_>>()
+    } else {
+        cached_snap
+            .as_ref()
+            .map(|snap| json_array(&snap["pulls"]))
+            .unwrap_or_default()
     };
 
-    let pulls = api_pages(&format!("repos/{repo}/pulls?state=closed"), &mut requests)?;
-    let runs = api_get(
-        &format!(
-            "repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100"
-        ),
-        &mut requests,
-        None,
-    )?;
-    let releases = api_get(
-        &format!("repos/{repo}/releases?per_page=30"),
-        &mut requests,
-        None,
-    )?;
-    let branch = api_get(&format!("repos/{repo}/branches/main"), &mut requests, None)?;
-    Ok(json!({
-        "repo": repo, "fetched_at": fetched_at, "api_requests": requests,
-        "main_sha": branch.as_ref().and_then(|(v, _)| v["commit"]["sha"].as_str()).unwrap_or(""),
-        "issues": issues.iter().filter_map(trim_issue).collect::<Vec<_>>(),
-        "pulls": pulls.iter().map(trim_pull).collect::<Vec<_>>(),
-        "runs": runs.as_ref().and_then(|(v, _)| v["workflow_runs"].as_array()).cloned().unwrap_or_default().iter().map(trim_run).collect::<Vec<_>>(),
-        "releases": releases.as_ref().and_then(|(v, _)| v.as_array()).cloned().unwrap_or_default().iter()
-            .filter(|r| r["draft"].as_bool() != Some(true))
-            .map(|r| json!({"tag": s(r, "tag_name"), "published_at": s(r, "published_at")})).collect::<Vec<_>>(),
-    }))
-}
-
-/// Pages through a list endpoint starting from a given page, 100 items a page.
-fn api_pages_from(path: &str, start_page: u32, requests: &mut u64) -> Result<Vec<Value>, String> {
-    let mut all = Vec::new();
-    for page in start_page..=30 {
-        let got = api_get(
-            &format!(
-                "{path}{}per_page=100&page={page}",
-                if path.contains('?') { "&" } else { "?" }
-            ),
-            requests,
-            None,
-        )?;
-        let items = got
-            .as_ref()
-            .and_then(|(v, _)| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let done = items.len() < 100;
-        all.extend(items);
-        if done {
-            break;
+    let runs_path = format!(
+        "repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100"
+    );
+    let runs = match api_get(client, &mut stats, &runs_path, cache.runs_etag.as_deref())? {
+        Some((body, etag)) => {
+            cache.runs_etag = etag.or(cache.runs_etag.clone());
+            json_array(&body["workflow_runs"])
+                .iter()
+                .map(trim_run)
+                .collect::<Vec<_>>()
         }
-    }
-    Ok(all)
+        None => cached_snap
+            .as_ref()
+            .map(|snap| json_array(&snap["runs"]))
+            .unwrap_or_default(),
+    };
+
+    let releases = match api_get(
+        client,
+        &mut stats,
+        &format!("repos/{repo}/releases?per_page=30"),
+        cache.releases_etag.as_deref(),
+    )? {
+        Some((body, etag)) => {
+            cache.releases_etag = etag.or(cache.releases_etag.clone());
+            json_array(&body)
+                .iter()
+                .filter(|r| numbered_release(r))
+                .map(|r| json!({"tag": s(r, "tag_name"), "published_at": s(r, "published_at")}))
+                .collect::<Vec<_>>()
+        }
+        None => cached_snap
+            .as_ref()
+            .map(|snap| json_array(&snap["releases"]))
+            .unwrap_or_default(),
+    };
+
+    let main_sha = match api_get(
+        client,
+        &mut stats,
+        &format!("repos/{repo}/branches/main"),
+        cache.main_etag.as_deref(),
+    )? {
+        Some((body, etag)) => {
+            cache.main_etag = etag.or(cache.main_etag.clone());
+            body["commit"]["sha"].as_str().unwrap_or("").to_string()
+        }
+        None => cached_snap
+            .as_ref()
+            .and_then(|snap| snap["main_sha"].as_str())
+            .unwrap_or("")
+            .to_string(),
+    };
+
+    cache.consecutive_failures = 0;
+    cache.snapshot_fetched_at = Some(fetched_at.to_string());
+    cache.save(root)?;
+    Ok((
+        json!({
+            "repo": repo, "fetched_at": fetched_at, "api_requests": stats.counted,
+            "rate_limit_remaining": stats.rate_remaining,
+            "main_sha": main_sha,
+            "issues": issues,
+            "pulls": pulls,
+            "runs": runs,
+            "releases": releases,
+        }),
+        stats,
+    ))
 }
 
 /// Merge incremental issue updates into the cached issues list.
@@ -1292,15 +1470,121 @@ fn check_doc(root: &Path, doc: &Value) -> Result<(), String> {
     }
 }
 
-/// The subcommand: `status-data [--refresh] [--repo OWNER/NAME] [--snapshot FILE] [--out FILE] [--check FILE]`.
+/// Checks that every `features.yaml` name appears as a feature title.
+fn check_joins(root: &Path, doc: &Value) -> Result<(), String> {
+    let yaml = std::fs::read_to_string(root.join(FEATURES_PATH))
+        .map_err(|e| format!("{FEATURES_PATH}: {e}"))?;
+    let titles: BTreeSet<String> = doc["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["title"].as_str().map(str::to_string))
+        .collect();
+    let mut missing = Vec::new();
+    for entry in parse_features(&yaml) {
+        if !titles.contains(&entry.name) {
+            missing.push(entry.name);
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "status data is missing features.yaml joins: {}",
+            missing.join(", ")
+        ))
+    }
+}
+
+fn write_job_summary(stats: &RequestStats, warnings: usize, stale: bool) {
+    let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    let remaining = stats
+        .rate_remaining
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let body = format!(
+        "### Status data\n\n- counted requests: {}\n- x-ratelimit-remaining: {remaining}\n- warnings: {warnings}\n- stale: {stale}\n",
+        stats.counted
+    );
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| {
+            use std::io::Write;
+            file.write_all(body.as_bytes())
+        });
+}
+
+fn mark_status_stale(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut doc: Value = serde_json::from_str(&text).map_err(|e| format!("status: {e}"))?;
+    doc["stale"] = json!(true);
+    std::fs::write(path, render(&doc)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Overlay git merges, tags and the ROADMAP timeline onto a snapshot.
+fn apply_git_evidence(root: &Path, snap: &mut Value) -> Result<(), String> {
+    if !crate::status_git::is_git_repo(root) {
+        return Ok(());
+    }
+    let empty = Vec::new();
+    let snap_pulls = snap
+        .get("pulls")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty)
+        .clone();
+    let mut pulls = crate::status_git::pulls_from_git(root, &snap_pulls)?;
+    let mut tags = crate::status_git::release_tags(root)?;
+    tags.retain(|t| numbered_release_tag(s(t, "tag")));
+    for pull in &mut pulls {
+        let sha = s(pull, "merge_sha").to_string();
+        let contained = tags.iter().any(|t| {
+            t.get("tag")
+                .and_then(Value::as_str)
+                .map(|tag| crate::status_git::tag_contains(root, &sha, tag))
+                .unwrap_or(false)
+        });
+        if let Some(obj) = pull.as_object_mut() {
+            obj.insert("in_release".to_string(), json!(contained));
+        }
+    }
+    if let Some(obj) = snap.as_object_mut() {
+        obj.insert("pulls".to_string(), json!(pulls));
+        obj.insert("releases".to_string(), json!(tags));
+        obj.insert("git_release_tags".to_string(), json!(true));
+        obj.insert(
+            "timeline".to_string(),
+            crate::status_git::roadmap_timeline(root)?,
+        );
+    }
+    Ok(())
+}
+
+/// The subcommand: `status-data [--refresh] [--no-network] [--repo OWNER/NAME] [--snapshot FILE] [--out FILE] [--check FILE]`.
 ///
 /// # Rules
 /// - Without `--refresh` nothing touches the network.
+/// - `--no-network` refuses `--refresh` and reads git plus the cached snapshot.
+/// - A snapshot with no CI runs proves nothing; no test fixture stands in for them.
 /// - A failed refresh falls back to the cached snapshot and marks the output `stale`.
-/// - `--check FILE` only validates an existing output against the schema.
+/// - A second failure in a row on a snapshot older than 7 days exits non-zero.
+/// - `--check FILE` validates the schema and the `features.yaml` joins.
 pub fn run(args: &[String], root: &Path) -> Result<(), String> {
-    let (mut refresh, mut repo, mut snapshot, mut out, mut check) =
-        (false, DEFAULT_REPO.to_string(), None, None, None);
+    run_with_client(args, root, &mut CurlApi)
+}
+
+fn run_with_client(args: &[String], root: &Path, client: &mut dyn ApiClient) -> Result<(), String> {
+    let (mut refresh, mut no_network, mut repo, mut snapshot, mut out, mut check) =
+        (false, false, DEFAULT_REPO.to_string(), None, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| {
@@ -1310,50 +1594,74 @@ pub fn run(args: &[String], root: &Path) -> Result<(), String> {
         };
         match arg.as_str() {
             "--refresh" => refresh = true,
+            "--no-network" => no_network = true,
             "--repo" => repo = value("--repo")?,
             "--snapshot" => snapshot = Some(value("--snapshot")?),
             "--out" => out = Some(value("--out")?),
             "--check" => check = Some(value("--check")?),
             other => {
                 return Err(format!(
-                    "unknown option {other}\nusage: cargo xtask status-data [--refresh] [--repo OWNER/NAME] [--snapshot FILE] [--out FILE] [--check FILE]"
+                    "unknown option {other}\nusage: cargo xtask status-data [--refresh] [--no-network] [--repo OWNER/NAME] [--snapshot FILE] [--out FILE] [--check FILE]"
                 ));
             }
         }
+    }
+    if no_network && refresh {
+        return Err("--no-network cannot be combined with --refresh".to_string());
+    }
+    if no_network {
+        refresh = false;
     }
     if let Some(file) = check {
         let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
         let doc: Value = serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
         check_doc(root, &doc)?;
+        check_joins(root, &doc)?;
         println!("{file} matches {SCHEMA_PATH}");
         return Ok(());
     }
     let snapshot_path = root.join(snapshot.unwrap_or_else(|| SNAPSHOT_PATH.to_string()));
+    let out_path = root.join(out.clone().unwrap_or_else(|| OUT_PATH.to_string()));
     let mut stale = false;
+    let mut stats = RequestStats::default();
+    let mut refresh_warning = None;
     if refresh {
-        match fetch_snapshot(&repo, &utc_now(), root) {
-            Ok(fresh) => {
+        match fetch_snapshot(client, &repo, &utc_now(), root) {
+            Ok((fresh, fresh_stats)) => {
+                stats = fresh_stats;
                 std::fs::write(&snapshot_path, render(&fresh)?)
                     .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
             }
             Err(e) if snapshot_path.is_file() => {
-                // Check if the cached snapshot is older than 7 days
+                let mut cache = EtagCache::load(root)?;
+                cache.consecutive_failures = cache.consecutive_failures.saturating_add(1);
+                cache.save(root)?;
                 let cached = std::fs::read_to_string(&snapshot_path)
                     .map_err(|read_e| format!("{}: {read_e}", snapshot_path.display()))?;
                 let cached_snap: Value = serde_json::from_str(&cached)
                     .map_err(|parse_e| format!("snapshot: {parse_e}"))?;
                 let fetched_at = cached_snap["fetched_at"].as_str().unwrap_or("");
-                if let Some(age_days) = snapshot_age_days(fetched_at)
-                    && age_days >= 7
-                {
+                let age_days = snapshot_age_days(fetched_at).unwrap_or(0);
+                if cache.consecutive_failures >= 2 && age_days >= STALE_FAIL_DAYS {
+                    write_job_summary(&stats, 1, true);
                     return Err(format!(
-                        "refresh failed ({e}) and cached snapshot is {age_days} days old (>= 7 days)"
+                        "refresh failed ({e}) twice in a row and cached snapshot is {age_days} days old (>= {STALE_FAIL_DAYS} days)"
                     ));
                 }
                 eprintln!("refresh failed ({e}); using the cached snapshot");
+                refresh_warning = Some(format!("refresh failed ({e}); using the cached snapshot"));
                 stale = true;
+                let _ = mark_status_stale(&out_path);
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                if out_path.is_file() {
+                    mark_status_stale(&out_path)?;
+                    write_job_summary(&stats, 1, true);
+                    eprintln!("refresh failed ({e}); marked the last status.json stale");
+                    return Ok(());
+                }
+                return Err(e);
+            }
         }
     }
     let text = std::fs::read_to_string(&snapshot_path).map_err(|e| {
@@ -1362,24 +1670,37 @@ pub fn run(args: &[String], root: &Path) -> Result<(), String> {
             snapshot_path.display()
         )
     })?;
-    let snap: Value = serde_json::from_str(&text).map_err(|e| format!("snapshot: {e}"))?;
+    let mut snap: Value = serde_json::from_str(&text).map_err(|e| format!("snapshot: {e}"))?;
+    if stats.counted == 0 {
+        stats.counted = snap["api_requests"].as_u64().unwrap_or(0);
+    }
+    if stats.rate_remaining.is_none() {
+        stats.rate_remaining = snap["rate_limit_remaining"].as_u64();
+    }
+    apply_git_evidence(root, &mut snap)?;
     let read = |p: &str| std::fs::read_to_string(root.join(p)).map_err(|e| format!("{p}: {e}"));
-    let doc = generate(
+    let mut doc = generate(
         &snap,
         &read(FEATURES_PATH)?,
         &read("ROADMAP.md")?,
         &scan_tests(root),
         stale,
     )?;
+    if let Some(warning) = refresh_warning
+        && let Some(list) = doc["warnings"].as_array_mut()
+    {
+        list.push(json!(warning));
+    }
     check_doc(root, &doc)?;
-    let out_path = root.join(out.unwrap_or_else(|| OUT_PATH.to_string()));
     std::fs::write(&out_path, render(&doc)?).map_err(|e| format!("{}: {e}", out_path.display()))?;
+    let warnings = doc["warnings"].as_array().map(Vec::len).unwrap_or(0);
+    write_job_summary(&stats, warnings, stale);
     println!(
         "wrote {} ({} features, {} issues, {} warnings)",
         out_path.display(),
         doc["features"].as_array().map(Vec::len).unwrap_or(0),
         doc["issues"].as_array().map(Vec::len).unwrap_or(0),
-        doc["warnings"].as_array().map(Vec::len).unwrap_or(0)
+        warnings
     );
     Ok(())
 }

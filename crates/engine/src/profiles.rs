@@ -143,6 +143,144 @@ fn preview_json(doc: &InterfaceProfileDocument, text: &str) -> Value {
     })
 }
 
+/// Each net class of the profile with the nets of this design its patterns catch.
+fn class_matches(p: &Project, doc: &InterfaceProfileDocument) -> Vec<Value> {
+    doc.net_class
+        .iter()
+        .map(|class| {
+            let (ids, mut unmatched) = resolve_nets_for_class(p, class, None);
+            unmatched.extend(
+                class
+                    .patterns
+                    .iter()
+                    .filter(|pattern| {
+                        !p.nets
+                            .iter()
+                            .any(|net| class_pattern_matches(pattern, &net.name))
+                    })
+                    .cloned(),
+            );
+            let nets: Vec<&str> = p
+                .nets
+                .iter()
+                .filter(|net| ids.contains(&net.id))
+                .map(|net| net.name.as_str())
+                .collect();
+            json!({"name": class.name, "nets": nets, "unmatched_patterns": unmatched})
+        })
+        .collect()
+}
+
+/// Each differential pair of the profile, and the nets it needs that the design lacks.
+fn pair_matches(p: &Project, doc: &InterfaceProfileDocument) -> Vec<Value> {
+    doc.pair
+        .iter()
+        .map(|pair| {
+            let missing: Vec<&str> = [&pair.net_p, &pair.net_n]
+                .into_iter()
+                .filter(|name| net_id_by_name(p, name).is_none())
+                .map(String::as_str)
+                .collect();
+            json!({"name": pair.name, "net_p": pair.net_p, "net_n": pair.net_n, "missing": missing})
+        })
+        .collect()
+}
+
+/// Every rule area, keepout and placement row the profile would write.
+fn preview_areas(doc: &InterfaceProfileDocument) -> Vec<Value> {
+    doc.rule_area
+        .iter()
+        .chain(doc.keepout.iter())
+        .chain(doc.placement.iter())
+        .map(|a| {
+            json!({"name": a.name, "net": a.net, "layer": a.layer, "forbid": a.forbid,
+                   "footprint_ref": a.footprint_ref, "clearance": a.clearance,
+                   "x": a.x, "y": a.y, "width": a.width, "height": a.height})
+        })
+        .collect()
+}
+
+/// Every number the profile would set. `cited` is true when the profile names a
+/// document for it; a bare tag or no source marks a built-in default.
+fn preview_values(doc: &InterfaceProfileDocument) -> Vec<Value> {
+    let source_of = |field: &str| {
+        doc.value_source
+            .iter()
+            .find(|v| v.field == field)
+            .and_then(|v| v.source.clone())
+    };
+    let row = |field: &str, item: &str, value: f64, unit: &str, source: Option<String>| {
+        let cited = source.as_deref().is_some_and(|s| s.trim().contains(' '));
+        json!({"field": field, "item": item, "value": value, "unit": unit,
+               "source": source, "cited": cited})
+    };
+    let mut out = Vec::new();
+    for class in &doc.net_class {
+        for (field, value, unit) in [
+            ("net_class.clearance", class.clearance, "mm"),
+            ("net_class.width", class.width, "mm"),
+            ("net_class.min_width", class.min_width, "mm"),
+            ("net_class.max_width", class.max_width, "mm"),
+            ("net_class.target_length", class.target_length, "mm"),
+            ("net_class.length_tolerance", class.length_tolerance, "mm"),
+            ("net_class.target_impedance", class.target_impedance, "ohm"),
+        ] {
+            if let Some(value) = value {
+                out.push(row(field, &class.name, value, unit, source_of(field)));
+            }
+        }
+    }
+    for pair in &doc.pair {
+        out.push(row(
+            "pair.gap",
+            &pair.name,
+            pair.gap,
+            "mm",
+            source_of("pair.gap"),
+        ));
+        if let Some(value) = pair.length_tolerance {
+            let field = "pair.length_tolerance";
+            out.push(row(field, &pair.name, value, "mm", source_of(field)));
+        }
+        if let Some(spec) = &pair.impedance {
+            let source = source_of("pair.impedance");
+            let target = spec.target;
+            out.push(row(
+                "pair.impedance",
+                &pair.name,
+                target,
+                "ohm",
+                source.clone(),
+            ));
+            let percent = spec.tolerance.unwrap_or(0.0) * 100.0;
+            out.push(row(
+                "pair.impedance_tolerance",
+                &pair.name,
+                percent,
+                "percent",
+                source,
+            ));
+        }
+    }
+    for rule in &doc.pair_rule {
+        let item = format!("{} {}", rule.net_a, rule.net_b);
+        let field = "pair_rule.clearance";
+        out.push(row(field, &item, rule.clearance, "mm", source_of(field)));
+    }
+    for part in &doc.companion {
+        if let Some(value) = part.placement_distance_max_mm {
+            out.push(row(
+                "companion.placement_distance_max_mm",
+                &part.role,
+                value,
+                "mm",
+                Some(part.source.clone()),
+            ));
+        }
+    }
+    out
+}
+
 pub fn profile_list() -> Value {
     let profiles: Vec<Value> = BUILT_INS
         .iter()
@@ -195,6 +333,10 @@ pub fn profile_read(p: &Project, params: &Value) -> Result<Value, String> {
     let mut preview = preview_json(&doc, &text);
     if let Some(obj) = preview.as_object_mut() {
         obj.insert("origin".into(), json!(origin));
+        obj.insert("classes".into(), json!(class_matches(p, &doc)));
+        obj.insert("pairs".into(), json!(pair_matches(p, &doc)));
+        obj.insert("values".into(), json!(preview_values(&doc)));
+        obj.insert("areas".into(), json!(preview_areas(&doc)));
     }
     Ok(preview)
 }

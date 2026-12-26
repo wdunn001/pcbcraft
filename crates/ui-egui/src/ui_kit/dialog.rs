@@ -1,21 +1,15 @@
 //! Modal dialog frame: dimmed scrim, header, optional tab row, scrolling body, footer.
 //!
-//! Context: design system section 7 (Project settings and Preferences). Built on
-//! `egui::Modal`, which blocks input and focus for everything beneath it. The
-//! sibling craft-ui crate pinned in `Cargo.toml` has no `Window` or `Confirm`
-//! container at that revision, so this is the one implementation; when craft-ui
-//! ships them, this file should become a thin wrapper.
-//! Local rules: header 40, footer 48, body padding 16. Escape cancels, Enter runs the
-//! primary action unless a text box is being typed in, and focus stays inside.
-//!
+//! # Rules
+//! - Built on `egui::Modal`. Header 40. Footer 48. Body padding 16.
+//! - Escape cancels. Enter runs the primary action unless a text box has focus.
 //! # Dependencies
-//! - crates/ui-egui/src/theme.rs
-//! - crates/ui-egui/src/ui_kit/button.rs
-//! - crates/ui-egui/src/ui_kit/tab_bar.rs
-//!
+//! - crates/ui-egui/src/theme.rs (dialog colours)
+//! - crates/ui-egui/src/ui_kit/button.rs (footer buttons)
+//! - crates/ui-egui/src/ui_kit/tab_bar.rs (page tabs)
 //! # Do not
-//! - Close on a click outside; unsaved settings would be lost by accident.
-//! - Put a side list of pages in a dialog; pages are tabs at the top.
+//! - Close on a click outside. Unsaved settings would be lost by accident.
+//! - Put a side list of pages in a dialog. Pages are tabs at the top.
 use super::button::{self, Size};
 use super::icons;
 use super::tab_bar::{self, TabItem, TabSize};
@@ -64,23 +58,16 @@ pub enum Outcome {
 }
 
 /// Show a modal dialog for one frame and report what happened.
-///
-/// Why: Project settings, Preferences and confirmations share one frame, so keys
-/// and focus behave the same in all of them.
-///
 /// # Rules
 /// - `tab` is the selected tab index when `dialog.tabs` is not empty.
-/// - The body scrolls; its height is bounded by 80 percent of the window.
-/// - Escape returns `Cancel` unless a popup (a dropdown) is open; Enter returns
-///   `Primary` unless a text box is being typed in.
+/// - The body scrolls. Its height is bounded by 80 percent of the window.
+/// - Escape returns `Cancel` unless a popup is open. Enter returns `Primary` unless a text box is being typed in.
 /// - Clicks outside the dialog do nothing.
-///
 /// # Dependencies
-/// - crates/ui-egui/src/ui_kit/button.rs
-/// - crates/ui-egui/src/ui_kit/tab_bar.rs
-///
+/// - crates/ui-egui/src/ui_kit/button.rs (footer buttons)
+/// - crates/ui-egui/src/ui_kit/tab_bar.rs (page tabs)
 /// # Do not
-/// - Call it when the dialog is closed; the caller owns the open flag.
+/// - Call it when the dialog is closed. The caller owns the open flag.
 pub fn show(
     ctx: &Context,
     dialog: &Dialog<'_>,

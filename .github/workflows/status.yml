@@ -1,0 +1,203 @@
+# Rebuild the site status snapshot on a 6-hour schedule, on main, and by hand.
+# Deploy stays behind a green CI run of the same commit. See docs/ci.md.
+name: Status data
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      bad_token:
+        description: Force a refresh failure with a bad token
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: status-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh status data
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, pcbcraft-laptop]
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      deploy: ${{ steps.deploy.outputs.deploy }}
+    env:
+      REPO_DEPLOY_ENV: ${{ vars.PCBCRAFT_DEPLOY_ENV }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore the status data cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            site/src/data/status-cache.json
+            site/src/data/status-snapshot.json
+            site/src/data/status.json
+          key: status-cache-${{ github.run_id }}
+          restore-keys: status-cache-
+      - name: Use a job-private cargo home
+        shell: bash
+        run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Keep the previous status files
+        run: |
+          if [ -f site/src/data/status.json ]; then
+            cp site/src/data/status.json site/src/data/status-before.json
+          fi
+          if [ -f site/src/data/status-snapshot.json ]; then
+            cp site/src/data/status-snapshot.json site/src/data/status-before-snapshot.json
+          fi
+      - name: Refresh status data
+        env:
+          GITHUB_TOKEN: ${{ github.event.inputs.bad_token == 'true' && 'invalid-token' || github.token }}
+          BAD_TOKEN: ${{ github.event.inputs.bad_token }}
+        run: |
+          if [ "${BAD_TOKEN}" = "true" ]; then
+            export GITHUB_TOKEN=invalid-token
+          fi
+          cargo xtask status-data --refresh
+          cargo xtask status-data --check site/src/data/status.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Build the site
+        working-directory: site
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Decide whether this run deploys
+        id: deploy
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          deploy=false
+          ci_ok=false
+          if [ "$EVENT" != push ]; then
+            runs=$(curl -sS -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=completed&per_page=10")
+            if printf '%s' "$runs" | python3 -c 'import json,sys
+          data=json.load(sys.stdin)
+          ok=any(r.get("conclusion")=="success" and r.get("head_sha")==sys.argv[1] for r in data.get("workflow_runs") or [])
+          raise SystemExit(0 if ok else 1)
+          ' "$SHA"; then
+              ci_ok=true
+            fi
+          fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$ci_ok" = true ]; then
+            deploy=true
+          fi
+          if [ "$EVENT" = schedule ] && [ "$ci_ok" = true ]; then
+            python3 -c 'import json,sys
+          def body(path):
+            try:
+              doc=json.load(open(path))
+            except OSError:
+              return None
+            doc.pop("generated_at", None)
+            return json.dumps(doc, sort_keys=True)
+          before=body("site/src/data/status-before.json")
+          after=body("site/src/data/status.json")
+          changed = before is None or before != after
+          raise SystemExit(0 if changed else 1)
+          ' && deploy=true
+            age=$(python3 -c 'import json,datetime,os
+          path="site/src/data/status-before-snapshot.json"
+          snap=json.load(open(path)) if os.path.isfile(path) else {}
+          ts=snap.get("fetched_at") or ""
+          if not ts:
+            print(24)
+          else:
+            then=datetime.datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
+            now=datetime.datetime.utcnow()
+            print(int((now-then).total_seconds()//3600))
+          ')
+            if [ "${age:-24}" -ge 24 ]; then
+              deploy=true
+            fi
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy refreshed status
+    needs: refresh
+    if: needs.refresh.outputs.deploy == 'true'
+    runs-on: [self-hosted, pcbcraft-laptop]
+    permissions:
+      contents: read
+    concurrency:
+      group: cd
+      cancel-in-progress: false
+    env:
+      REPO_DEPLOY_ENV: ${{ vars.PCBCRAFT_DEPLOY_ENV }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore the status data cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            site/src/data/status-cache.json
+            site/src/data/status-snapshot.json
+            site/src/data/status.json
+          key: status-cache-${{ github.run_id }}
+          restore-keys: status-cache-
+      - name: Use a job-private cargo home
+        shell: bash
+        run: echo "CARGO_HOME=$RUNNER_TEMP/cargo" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: Refresh status data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cargo xtask status-data --refresh
+          cargo xtask status-data --check site/src/data/status.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Build the site
+        working-directory: site
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - id: target
+        name: Find the deploy target
+        run: |
+          file="${REPO_DEPLOY_ENV:-${PCBCRAFT_DEPLOY_ENV:-}}"
+          if [ -z "$file" ] || [ ! -r "$file" ]; then
+            echo "no deploy target configured"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy target file found"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "file=$file" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy the site
+        if: steps.target.outputs.configured == 'true'
+        env:
+          DEPLOY_ENV_FILE: ${{ steps.target.outputs.file }}
+          DEPLOY_DIST: ${{ github.workspace }}/site/dist
+          DEPLOY_VERSION: ${{ github.sha }}
+        run: |
+          DEPLOY_VERSION="${DEPLOY_VERSION:0:12}"
+          export DEPLOY_VERSION
+          site/scripts/deploy.sh deploy

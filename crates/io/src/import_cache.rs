@@ -177,8 +177,14 @@ mod tests {
         let name = cache_entry_name(&digest, LOADER_VERSION, STEP_TOLERANCE_MM);
         let path = dir.path().join(&digest[..2]).join(name);
         assert!(path.is_file(), "the cache file should exist");
+        // Date the entry in the past, so a rewrite shows however fast it is.
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_modified(old))
+            .map_err(|e| e.to_string())?;
         let mtime = path.metadata().map_err(|e| e.to_string())?.modified().ok();
-        std::thread::sleep(std::time::Duration::from_millis(20));
         let second = cache.load_or_convert("box.step", source).map_err(|e| e.0)?;
         assert_eq!(first, second);
         let mtime2 = path.metadata().map_err(|e| e.to_string())?.modified().ok();

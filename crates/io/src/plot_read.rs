@@ -27,12 +27,12 @@ const MAX_OPS: usize = 1_000_000;
 const MAX_APERTURES: usize = 64;
 const MAX_HITS: usize = 50_000;
 
-/// A directive carried in Gerber file comments, such as a layer name or
-/// polarity note; the reader keeps them so callers can inspect the intent of
-/// the file.
+/// A remark the reader makes about a file set, so callers can show what it had
+/// to assume.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotHint {
-    /// Human-readable note, usually from a `G04` comment or a parser fallback.
+    /// Note written by the reader, such as that layer names were guessed from
+    /// filenames.
     pub message: String,
 }
 

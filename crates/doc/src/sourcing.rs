@@ -1,16 +1,13 @@
-//! Typed sourcing facts of one part: who makes it, what it is called, where to buy it.
+//! Typed sourcing facts of one part: maker, name and buy links.
 //!
-//! Context: issue #227 (structured part fields) and #804 (typed sourcing fields). Vendor
-//! BOM formats match on manufacturer plus part number, or on a supplier's own number, so
-//! those facts cannot live only in free-form `Component::fields`.
-//!
-//! Local rules: everything here is plain data with bounded text. The old free-form fields
-//! stay on the component; [`Component::adopt_free_form_sourcing`] copies matching ones in
-//! on load and never removes the originals. A typed value wins over a free-form one.
+//! # Rules
+//! - Bounded plain data for MPN, manufacturer, suppliers and lifecycle (#227, #804).
+//! - BOM exports need these facts outside free-form `Component::fields`.
+//! - `Component::adopt_free_form_sourcing` copies matching free-form keys on load. Typed values win.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Component`, `Project`.
-//! - `crates/library/src/listing.rs` for `Lifecycle`.
+//! - crates/doc/src/lib.rs (`Component`, `Project`)
+//! - crates/library/src/listing.rs (`Lifecycle`)
 //!
 //! # Do not
 //! - Store a derived fact here; mount type comes from the pads.
@@ -363,18 +360,16 @@ fn supplier_of_key(key: &str) -> Option<String> {
 pub const SUPPLIER_KEY_PREFIX: &str = "Supplier:";
 
 impl Component {
-    /// Copy matching free-form fields into the typed record.
-    /// Files written before the typed fields hold MPN, Manufacturer
-    /// and supplier keys as free-form text. This copies them into
-    /// the typed record on load.
+    /// Copy matching free-form fields into the typed record on load.
+    ///
     /// # Rules
     /// - Keys match ignoring case, spaces, dashes and dots.
-    /// - A typed value that is already set is kept.
-    /// - Safe to run twice.
+    /// - A typed value that is already set is kept. Safe to run twice.
+    ///
     /// # Dependencies
-    /// - crates/io/src/generate.rs migrate_loaded_project and
-    ///   crates/engine/src/lib.rs Session::replace call it through
-    ///   Project::adopt_free_form_sourcing.
+    /// - crates/io/src/generate.rs (`migrate_loaded_project`)
+    /// - crates/engine/src/lib.rs (`Session::replace` through `Project::adopt_free_form_sourcing`)
+    ///
     /// # Do not
     /// - Delete or edit fields.
     pub fn adopt_free_form_sourcing(&mut self) {

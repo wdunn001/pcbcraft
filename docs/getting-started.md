@@ -34,6 +34,11 @@ xvfb-run -a -s '-screen 0 1600x1100x24' \
   cargo run -p pcbcraft -- --sample --capture /tmp/pcbcraft.png
 ```
 
+To capture one schematic page by name or number, add `--tab schematic --sheet PAGE`.
+The view fits the whole page. `cargo xtask screenshots` accepts the same
+`--sheet PAGE` flag for schematic views. A typo in `PAGE` makes the run fail
+instead of saving another page.
+
 Windows uses the same `cargo run -p pcbcraft -- --sample` line natively.
 
 ## CLI and MCP
@@ -130,7 +135,7 @@ These are the shipping defaults, not a full user keymap.
 
 ## Screen readers
 
-The desktop app hands its controls to the screen reader through AccessKit, so Narrator on Windows and VoiceOver on macOS can read the buttons, menus, tabs and settings by name. Linux support is not claimed yet. The canvas buttons Fit, Move and Rotate have names too. Nothing is sent until a screen reader asks, so the app costs nothing extra for everyone else.
+The desktop app hands its controls to the screen reader through AccessKit, so Narrator on Windows and VoiceOver on macOS can read the buttons, menus, tabs and settings by name. Linux support is not claimed yet. The canvas buttons Fit, Move and Rotate have names too. Nothing is sent until a screen reader asks, so the app costs nothing extra for everyone else. The WCAG 2.2 map is in [accessibility-wcag.md](accessibility-wcag.md).
 
 ## Contribute
 
@@ -152,4 +157,5 @@ Every pull request also adds one change file under `.changes/`
 | Crate layers | [architecture.md](architecture.md) |
 | How the first subset was checked | [validation.md](validation.md) |
 | Adapted code and library licenses | [ATTRIBUTION.md](../ATTRIBUTION.md) |
+| WCAG 2.2 map | [accessibility-wcag.md](accessibility-wcag.md) |
 | Doc map | [README.md](README.md) |

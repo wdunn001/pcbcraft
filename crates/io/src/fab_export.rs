@@ -1,23 +1,14 @@
 //! Fabrication Gerber bundle: X2 attributes, split drills, mask, paste, readme.
-//!
-//! Generates the complete set of Gerber and Excellon files needed to manufacture
-//! a PCB. Each copper layer becomes a separate Gerber file; the drill file is
-//! split by tool diameter. Pick-and-place data is written as a CSV for the
-//! assembly house. A readme.txt explains the file layout to the fabricator.
-//!
 //! # Rules
-//! - File names follow the IPC-356 naming convention.
-//! - All coordinates use 4.6 fixed-point integers (millionths of a millimetre).
-//! - Aperture definitions use 3 decimal places (thousandths of a millimetre).
-//! - X2 extended attributes are written for designators and layer names.
-//!
+//! - Each copper layer is one Gerber file. Drills split by tool diameter. Pick-and-place is CSV. A readme explains the layout.
+//! - Coordinates use 4.6 fixed-point integers. Apertures use 3 decimal places.
+//! - X2 attributes carry designators and layer names. File names follow the fabrication naming convention.
 //! # Dependencies
-//! - crates/doc/src/lib.rs Board, Layer, Project, Via, ViaCovering, ViaProtectionType
-//! - crates/geom/src/lib.rs Point
-//! - crates/library/src/lib.rs FootprintRules
-//! - crates/io/src/gerber.rs coordinate, GerberWriter, Aperture, Operation
-//! - crates/io/src/lib.rs ExcellonWriter, Tool, Hit
-//! - crates/io/src/lib.rs PickPlaceWriter
+//! - crates/doc/src/lib.rs (`Board`, `Layer`, `Project`, `Via`, `ViaCovering`, `ViaProtectionType`)
+//! - crates/geom/src/lib.rs (`Point`)
+//! - crates/library/src/lib.rs (`FootprintRules`)
+//! - crates/io/src/gerber.rs (`coordinate`, `GerberWriter`, `Aperture`, `Operation`)
+//! - crates/io/src/lib.rs (`ExcellonWriter`, `Tool`, `Hit`, `PickPlaceWriter`)
 use crate::gerber::coordinate;
 use pcbcraft_doc::{Board, Layer, Project, Via, ViaProtectionType};
 use pcbcraft_geom::Point;
@@ -571,14 +562,13 @@ fn pad_ap(pad: &pcbcraft_doc::Pad) -> Ap {
     }
 }
 
-/// Build the solder paste aperture for a pad, growing or shrinking it by the
-/// footprint paste margin. The margin is in millimetres; a negative value
-/// shrinks the opening, as the library rule documents. Dimensions are stored in
-/// micrometres, so the margin is converted first. Each dimension is clamped to
-/// at least one micrometre so a large negative margin cannot produce a zero or
-/// negative aperture. Computation uses i64 to avoid u64 underflow when the
-/// margin is negative. A zero margin returns exactly the pad aperture, matching
-/// the old behaviour.
+/// Builds the solder paste aperture for a pad from the footprint paste margin.
+/// # Rules
+/// - The margin is in millimetres. A negative margin shrinks the opening.
+/// - Pad dimensions are stored in micrometres. The margin is converted first.
+/// - Each dimension is at least one micrometre.
+/// - Computation uses i64. A negative margin cannot underflow the aperture size.
+/// - A zero margin returns the pad aperture unchanged.
 fn paste_ap(pad: &pcbcraft_doc::Pad, margin_mm: f64) -> Ap {
     let margin_um = (margin_mm * 1_000.0).round() as i64;
     match &pad.geometry {

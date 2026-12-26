@@ -9,9 +9,15 @@
 //! - Path cost: track length, board thickness per via, zero for pads and pours.
 //! - One finding per pin per code, in component then pin order.
 //!
+//! - `decoupling_distance`: the path is longer than the limit.
+//! - `decoupling_ground_via`: no via or ground pour within `GROUND_RETURN_MM` of
+//!   the capacitor ground pad.
+//! - The limit is `DecouplingRule::limit_for`: the power net class, else a project
+//!   limit other than 2.0 mm, else the tier of the capacitor value.
+//!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`DecouplingRule`, `Footprint`, `Project`)
-//! - crates/rules/src/lib.rs (`copper`, `touching`, `Grid`, `gap`)
+//! - crates/rules/src/lib.rs (`copper`, `touching`, `Grid`, `gap`, `inside`)
 use super::{Copper, Finding};
 use pcbcraft_doc::{Component, Id, Pin, Project};
 use std::collections::{BTreeMap, BTreeSet};
@@ -369,8 +375,10 @@ fn step_cost(item: &Copper, thickness: f64) -> f64 {
     }
 }
 
-/// Millimetres from a capacitor ground pad to the nearest return copper, or
-/// `None` when the pad is off the board or its net is not a return path.
+/// Millimetres from a capacitor ground pad to the nearest return copper,
+/// infinite when the net has no via or pour at all. `None` when the check does
+/// not apply: the pad is off the board, its net is not a return path, or the
+/// pad is drilled and so reaches the other layers by itself.
 fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> Option<f64> {
     let pin = cap.part.pins.iter().find(|p| p.number == cap.ground_pad)?;
     let ground = pin.net?;
@@ -380,13 +388,21 @@ fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> 
     let footprint = footprint_of(project, cap.part.id)?;
     let index = copper_index(project, items, footprint, &cap.ground_pad)?;
     let pad = items.get(index)?;
-    let mut best: Option<f64> = None;
+    if pad.bridge.is_some() {
+        return None;
+    }
+    let mut best = f64::INFINITY;
     for item in items
         .iter()
         .filter(|item| item.net == ground && item.id != footprint)
     {
         let plated_via = item.bridge.as_ref().is_some_and(|(_, kind)| kind == "via");
-        let ring = item.outline.as_ref().filter(|ring| ring.len() > 2);
+        // A pour is return copper on its own layer only, and another part's
+        // pad never is, whatever shape it has.
+        let ring = item
+            .outline
+            .as_ref()
+            .filter(|ring| !item.pad && item.layer == pad.layer && ring.len() > 2);
         if !plated_via && ring.is_none() {
             continue;
         }
@@ -399,11 +415,9 @@ fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> 
         } else {
             super::gap(pad, item)
         };
-        if best.is_none_or(|current| distance < current) {
-            best = Some(distance.max(0.0));
-        }
+        best = best.min(distance.max(0.0));
     }
-    best
+    Some(best)
 }
 
 /// Name of the net the capacitor ground pad sits on, empty when it has none.
@@ -462,7 +476,8 @@ fn is_return_net(project: &Project, net: Id) -> bool {
 /// - A pin with no copper path to its capacitor is left to `unrouted`.
 ///
 /// # Dependencies
-/// - crates/doc/src/lib.rs (`DecouplingRule::distance_for_value`, the limit)
+/// - crates/doc/src/lib.rs `DecouplingRule::limit_for` gives the limit.
+/// - crates/rules/src/lib.rs `copper`, `touching` and `Grid` give the path.
 ///
 /// # Do not
 /// - Measure a straight line. Parts with no copper between them are unconnected.
@@ -510,7 +525,12 @@ pub(crate) fn decoupling_path_findings(project: &Project) -> Vec<Finding> {
                 // No copper path at all, which `unrouted` already reports.
                 continue;
             };
-            let limit = rule.distance_for_value(&cap.part.value);
+            let class = project
+                .net_classes
+                .iter()
+                .find(|k| k.nets.contains(&net))
+                .map(|k| k.id);
+            let limit = rule.limit_for(class, &cap.part.value);
             if cap.mm > limit + 1e-9 {
                 result.push(path_finding(
                     project,
@@ -530,16 +550,20 @@ pub(crate) fn decoupling_path_findings(project: &Project) -> Vec<Finding> {
             if let Some(gap_mm) = ground_return_gap(project, items, &cap)
                 && gap_mm > GROUND_RETURN_MM
             {
+                let nearest = if gap_mm.is_finite() {
+                    format!("the nearest return copper is {gap_mm:.1} mm away")
+                } else {
+                    "the net has no via or pour".to_string()
+                };
                 result.push(path_finding(
                     project,
                     "decoupling_ground_via",
                     format!(
                         "{} ground pad on {} has no ground via or ground pour within {:.1} mm; \
-                         the nearest return copper is {:.1} mm away",
+                         {nearest}",
                         cap.part.reference,
                         ground_net_name(project, &cap),
                         GROUND_RETURN_MM,
-                        gap_mm
                     ),
                     Some(format!(
                         "add a via on {} next to the capacitor ground pad",

@@ -1,17 +1,12 @@
-//! One search over every place a part can come from: the open project, the
-//! installed libraries, recorded sample parts, the open online library and
-//! live distributors. Each source answers in its own shape; this file turns
-//! the answers into [`PartListing`] records, merges them into one list, drops
-//! repeats of the same manufacturer part number and ranks what is left.
+//! One search across the project, installed libraries, samples, open library
+//! and distributors. This file turns each answer into [`PartListing`] records,
+//! merges them, drops repeated manufacturer part numbers and ranks the rest.
 //!
 //! # Rules
-//! - No network, no keys, no files here. Providers wrap sources that already
-//!   exist (`PartSource`, `OpenLibrarySource`) or symbols the caller parsed.
-//! - Ranking is exact part number, then package match, then name; ties go to
-//!   the nearer source (project, installed, sample, open library, distributor).
-//! - One source failing (offline, rate limited) never hides the others; the
-//!   failure is reported beside the hits.
-//! - A listing keeps its source, licence, fetch time and a stable id.
+//! - No network, keys or files here. Providers wrap `PartSource`, `OpenLibrarySource`, or parsed symbols.
+//! - Rank by exact MPN, package match, then name; ties favour nearer sources.
+//! - A failed source never hides the others; the failure sits beside the hits.
+//! - Each listing keeps source, licence, fetch time and a stable id.
 //!
 //! # Dependencies
 //! - crates/library/src/listing.rs

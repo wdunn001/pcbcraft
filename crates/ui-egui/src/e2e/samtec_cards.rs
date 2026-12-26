@@ -1,4 +1,4 @@
-//! Stories for the Samtec series cards in the Library dock: they show before any search, a card
+//! Stories for the Samtec series entries in the Library dock: they show before any search, an entry
 //! opens a form bounded by the series limits, and Place puts the generated part in the project.
 use super::super::*;
 use super::support::*;
@@ -43,13 +43,13 @@ fn a_newcomer_turns_on_connectors_and_sees_the_samtec_series() -> Result<(), Str
     tap_id(&ctx, &mut app, CONNECTOR_CHIP)?;
     settle(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, "Samtec connector series")?,
-        "the group heading is read from the strings"
+        !paints_text(&ctx, &mut app, "Samtec connector series")?,
+        "the series have no heading of their own"
     );
     let catalog = ConnectorCatalog::embedded()?;
     assert!(!catalog.series.is_empty());
     for series in &catalog.series {
-        let name = format!("{} series, Samtec", series.prefix);
+        let name = format!("{} series", series.prefix);
         assert!(
             paints_text(&ctx, &mut app, &name)?,
             "one card for the {} series",
@@ -65,7 +65,7 @@ fn a_newcomer_types_samtec_and_finds_the_series() -> Result<(), String> {
     type_into(&ctx, &mut app, "textinput:Keyword or part number", "samtec")?;
     settle(&ctx, &mut app);
     for series in &ConnectorCatalog::embedded()?.series {
-        let name = format!("{} series, Samtec", series.prefix);
+        let name = format!("{} series", series.prefix);
         assert!(paints_text(&ctx, &mut app, &name)?, "{name} matches samtec");
     }
     Ok(())

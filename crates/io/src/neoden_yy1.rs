@@ -684,6 +684,20 @@ mod tests {
     }
 
     #[test]
+    fn neoden_yy1_leaves_out_a_part_excluded_from_placement() -> Result<(), String> {
+        let mut p = sample();
+        for c in p.components.iter_mut().filter(|c| c.reference == "C1") {
+            c.include_in_placement = false;
+        }
+        let out = placement_neoden_yy1(&p, YySide::Top, &yy1()?, &native())?;
+        let file = text(&out, "Top.csv")?;
+        assert!(file.contains("R1,10k,"), "{file}");
+        assert!(!file.contains("C1,100nF,"), "{file}");
+        assert!(!text(&out, "FeederSheet.csv")?.contains("100nF"));
+        Ok(())
+    }
+
+    #[test]
     fn neoden_yy1_rotation_minus_90_writes_270_native() -> Result<(), String> {
         let out = placement_neoden_yy1(&sample(), YySide::Top, &yy1()?, &native())?;
         assert!(text(&out, "Top.csv")?.contains("R1,10k,0603,10.00,5.00,270.00,"));

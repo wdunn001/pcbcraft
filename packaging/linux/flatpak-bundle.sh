@@ -8,7 +8,7 @@
 # TARBALL defaults to $DIST/pcbcraft-<dist-tag>-linux-<arch>.tar.gz from package.sh. The bundle
 # is built for the host architecture (x86_64 or aarch64), which must match the tarball's.
 # Needs flatpak, flatpak-builder, and librsvg2-common for appstreamcli compose on the host.
-# Unless --no-test, the bundle is installed per-user and pcbcraft-cli help is checked.
+# Unless --no-test, the bundle is installed per-user and both programs answer --help.
 # Manifest: packaging/linux/flatpak/$APP_ID.bundle.yml.
 # Adapted from SolidCraft packaging (bherbruck/solidcraft; MIT OR Apache-2.0; see ATTRIBUTION.md).
 set -euo pipefail
@@ -61,7 +61,8 @@ echo "wrote $OUT"
 if [ "$TEST" = 1 ]; then
   flatpak install --user -y --noninteractive --reinstall "$OUT"
   flatpak info --user "$APP_ID"
-  flatpak run --command=pcbcraft-cli "$APP_ID" help >/dev/null
+  flatpak run --command=pcbcraft-cli "$APP_ID" --help >/dev/null
+  flatpak run "$APP_ID" --help >/dev/null
   flatpak run --command=sh "$APP_ID" -c 'ls /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons/hicolor/256x256/apps /app/share/doc/pcbcraft'
 fi
 echo "==> done"

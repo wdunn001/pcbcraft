@@ -1,18 +1,16 @@
-//! The vendor connector series in the Library dock: real catalog entries, shown without a search.
+//! The vendor connector series in the Library dock: real catalog entries in the one part list.
 //!
-//! Context: issues #1557 and #1560. The library crate embeds a catalog of connector series
+//! Context: issues #1557, #1560 and #894. The library crate embeds a catalog of connector series
 //! (`crates/library/data/connectors`), and `library.list` already reports them, but the dock asks
-//! only for installed libraries, so a person who turned on Connectors saw nothing from it.
-//! This section reads the embedded catalog directly, so it needs no worker and shows in the
-//! browser build too.
+//! only for installed libraries. The dock reads the embedded catalog directly and lists each series
+//! among the other parts, so it needs no worker and shows in the browser build too.
 //! Local rules: only fields the catalog holds are shown (series, maker, description, pitch and
 //! the range of positions). A series is a configurable family, not a part number, and no
-//! footprint exists until a pin count is chosen, so the row has no drawing.
-//! The section shows by default, with an empty search and no filter, so a person who opens the
-//! Library sees real components at once. A kind switch that does not allow connectors, a picked tag,
-//! or typed words that match no series hide it. A typed word is matched against the series names
-//! and, when it parses as a full part number from the embedded series tables, against the series
-//! that makes it, so a person who types a whole manufacturer part number sees the series behind it.
+//! footprint exists until a pin count is chosen, so its entry has no drawing.
+//! A series follows the list's own search, kind, source and favourite filters. A typed word is
+//! matched against the series names and, when it parses as a full part number from the embedded
+//! series tables, against the series that makes it, so a person who types a whole manufacturer
+//! part number sees the series behind it.
 //!
 //! Picking a row opens its configuration under it: rows, positions per row, the lead or stack
 //! code and alignment posts. The part number and footprint are generated from the series table
@@ -25,13 +23,13 @@
 //! - crates/library/src/connector_series_data.rs (`series_spec`: position and row limits, codes)
 //! - crates/library/src/connector_series_generate.rs (`generate_connector_part`)
 //! - crates/engine/src/authoring.rs (`part.place`)
-//! - crates/ui-egui/src/library_dock.rs (calls `dock_series_section` under the filters)
+//! - crates/ui-egui/src/library_dock.rs (lists the series and calls `dock_series_panel` under the open one)
 //!
 //! # Do not
 //! - Invent a series, a count or a drawing the catalog does not hold.
-//! - Hide the section on an empty search with no filter; the owner wants real components in view.
+//! - Leave a series out on an empty search with no filter; the owner wants real components in view.
+//! - Group the series under a heading of their own; the maker is a field of each entry.
 use crate::ui_kit::button::{self, Size};
-use crate::ui_kit::rows::list_row_high;
 use crate::{App, Tab, fonts, t};
 use pcbcraft_library::connector_catalog::ConnectorCatalog;
 use pcbcraft_library::connector_partnumber::{first_slice_specs, parse};
@@ -60,6 +58,11 @@ impl SeriesState {
     #[cfg(test)]
     pub(crate) fn positions_for_test(&self) -> u32 {
         self.positions
+    }
+
+    /// True when the form of this series is open.
+    pub(crate) fn is_open(&self, id: &str) -> bool {
+        self.open.as_deref() == Some(id)
     }
 
     /// Open a series with the smallest useful choices from its table.
@@ -97,9 +100,6 @@ impl SeriesState {
         }
     }
 }
-
-/// Height of one series row.
-const ROW: f32 = 52.0;
 
 /// One catalog series as the dock words it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,7 +205,7 @@ pub(crate) fn limit_line(
 }
 
 impl App {
-    /// The series rows the dock shows now, none when the section is not wanted.
+    /// The series the dock lists for this search and these filters.
     pub(crate) fn dock_series_wanted(&self, query: &str) -> Vec<SeriesRow> {
         if self.dock.tag.is_some() || !self.kind_allows("connector") {
             return Vec::new();
@@ -213,66 +213,19 @@ impl App {
         series_rows(query)
     }
 
-    /// Draw the heading and one row per series under the filters.
-    pub(crate) fn dock_series_section(&mut self, ui: &mut egui::Ui, query: &str) {
-        let rows = self.dock_series_wanted(query);
-        if rows.is_empty() {
-            return;
+    /// Open the form of this series, or close it when it is the open one.
+    pub(crate) fn dock_series_toggle(&mut self, id: &str) {
+        if self.dock.series.is_open(id) {
+            self.dock.series.open = None;
+        } else {
+            self.dock.series.start(id);
         }
-        let muted = self.muted();
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(t!("library.dock.series.heading", maker = rows[0].maker))
-                .strong()
-                .font(fonts::Role::Caption.font()),
-        );
-        ui.label(fonts::caption(t!("library.dock.series.intro")).color(muted));
-        ui.add_space(4.0);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for row in &rows {
-            let name = t!("library.dock.series.row", id = row.id, maker = row.maker);
-            let tip = t!(
-                "library.dock.series.row.tip",
-                id = row.id,
-                maker = row.maker
-            );
-            let open = self.dock.series.open.as_deref() == Some(row.id.as_str());
-            let response = list_row_high(ui, ROW, open, &name, &tip, |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(&name).strong())
-                            .truncate()
-                            .selectable(false),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            fonts::caption(format!("{}. {}", row.summary, row.detail)).color(muted),
-                        )
-                        .truncate()
-                        .selectable(false),
-                    );
-                });
-            });
-            if response.clicked() {
-                if open {
-                    self.dock.series.open = None;
-                } else {
-                    self.dock.series.start(&row.id);
-                }
-            }
-            if open {
-                self.dock_series_panel(ui, &row.id);
-            }
-        }
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.add_space(6.0);
     }
 }
 
 impl App {
     /// The choices for the open series, the part they make, and the Place button.
-    fn dock_series_panel(&mut self, ui: &mut egui::Ui, id: &str) {
+    pub(crate) fn dock_series_panel(&mut self, ui: &mut egui::Ui, id: &str) {
         let Ok(spec) = series_spec(id) else {
             return;
         };

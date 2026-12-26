@@ -2340,9 +2340,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "rules.decoupling_set",
-            "Set how close a capacitor must be to an integrated circuit power pin for the missing_decoupling check, and the capacitor value its findings suggest; give at least one field",
+            "Set how close a capacitor must be to an integrated circuit power pin, for the whole project or for the power nets of one net class, and the capacitor value findings suggest; give at least one of max_distance_mm and suggested_value",
             schema(
-                json!({"max_distance_mm":{"type":"number","minimum":0.1,"maximum":50,"description":"pad centre to pad centre, millimetres; default 3"},"suggested_value":{"type":"string","maxLength":32,"description":"capacitor value findings suggest, default 100 nF"}}),
+                json!({"max_distance_mm":{"type":["number","null"],"minimum":0.1,"maximum":50,"description":"copper path from power pad to capacitor pad, millimetres; default 2; null with class removes that class limit"},"class":{"type":"integer","minimum":1,"description":"net class id; the distance then applies only to power nets of this class"},"suggested_value":{"type":"string","maxLength":32,"description":"capacitor value findings suggest, default 100 nF"}}),
                 &[],
             ),
         ),
@@ -2512,7 +2512,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "rules.profile_read",
-            "Read one interface rule profile by built-in id or file path and return its bus template name and unsupported fields",
+            "Read one interface rule profile by built-in id or file path: the nets it catches, its pairs, every value with its source, its bus template name and unsupported fields",
             schema(
                 json!({
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in or library profile id"},
@@ -3284,6 +3284,11 @@ impl Session {
         Ok(
             json!({"revision":self.revision,"result":result.get("results").and_then(Value::as_array).and_then(|a|a.first()).cloned().unwrap_or(Value::Null)}),
         )
+    }
+    /// What applying an interface profile would do to this design: the profile
+    /// as `rules.profile_read` returns it, with the design untouched.
+    pub fn profile_preview(&self, params: &Value) -> Result<Value, Error> {
+        profiles::profile_read(&self.project, params).map_err(Error::Invalid)
     }
     /// Run a read-only command against the current design without changing it
     /// or the undo history.
@@ -5540,6 +5545,15 @@ struct BarcodeParams {
     #[serde(default)]
     layer: Option<String>,
 }
+/// Parameters of `schematic.table`: draw a component field table as schematic graphics.
+///
+/// # Rules
+/// - Position must be in range; at most three column keys of 1 to 32 bytes each.
+/// - Row cap defaults to 64 and must be 1 to 200; empty fields default to reference and value.
+/// - The table must fit in coordinates and stay within 4096 graphics total.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SchematicTableParams {
@@ -5624,6 +5638,14 @@ struct GraphicParams {
     #[serde(default)]
     color: String,
 }
+/// Parameters of `graphic.scale`: scale one graphic about a pivot.
+///
+/// # Rules
+/// - Factor is 0.01 to 100; optional anchor must be in range or bounding-box centre is used.
+/// - Scaled vertices and the width are checked in every case. `keep_width` leaves the width unscaled.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicScaleParams {
@@ -5632,6 +5654,14 @@ struct GraphicScaleParams {
     around: Option<Point>,
     keep_width: Option<bool>,
 }
+/// Parameters of `plot.to_schematic`: copy board copper on one layer into schematic graphics.
+///
+/// # Rules
+/// - Origin must be in range; at most 4096 plotted elements.
+/// - Optional text import skips empty strings and enforces size and length limits on graphics.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlotToSchematicParams {
@@ -5641,6 +5671,14 @@ struct PlotToSchematicParams {
     #[serde(default = "plot_text")]
     include_text: bool,
 }
+/// Parameters of `graphic.to_track`: turn a line or polygon graphic into track segments.
+///
+/// # Rules
+/// - Graphic must be a line or polygon with at least two vertices; net must exist.
+/// - Width defaults from the graphic; zero-length segments are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicToTrackParams {
@@ -5651,6 +5689,14 @@ struct GraphicToTrackParams {
     #[serde(default = "front")]
     layer: Layer,
 }
+/// Parameters of `graphic.set`: change layer, stroke size or text on one graphic.
+///
+/// # Rules
+/// - At least one of layer, width or text must be set; layer is schematic or board only.
+/// - Text updates apply only to text shapes; width and text length stay within drawing limits.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicSetParams {
@@ -5662,6 +5708,13 @@ struct GraphicSetParams {
     #[serde(default)]
     text: Option<String>,
 }
+/// Parameters of `graphic.set_point`: move one vertex of a graphic polyline or polygon.
+///
+/// # Rules
+/// - Index must be inside the graphic point list; position must be in range.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicPointParams {
@@ -5669,6 +5722,16 @@ struct GraphicPointParams {
     index: usize,
     position: Point,
 }
+/// Parameters of `label.place`: add a schematic label on a net.
+///
+/// # Rules
+/// - Kind is a known label kind other than bus.
+/// - At least one of net id or typed name. Both together rename the net or merge it into the named one.
+/// - A junction refuses a typed name.
+/// - Junction labels must sit on a drawn wire vertex; bus kinds use `label.place_bus`.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelParams {
@@ -5683,12 +5746,26 @@ struct LabelParams {
     #[serde(default)]
     style: Option<String>,
 }
+/// Parameters of `wire.draw_bus`: draw a polyline bus wire and place its bus label.
+///
+/// # Rules
+/// - Two to 256 distinct in-range vertices; name must parse as stem and member count notation.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BusWireParams {
     points: Vec<Point>,
     name: String,
 }
+/// Parameters of `label.place_bus`: place a bus label that names a group of nets.
+///
+/// # Rules
+/// - Position and rotation must be valid; name must parse as bus notation.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BusLabelParams {
@@ -5697,12 +5774,27 @@ struct BusLabelParams {
     #[serde(default)]
     rotation: f64,
 }
+/// Parameters of `label.set_bus`: rename an existing bus label and its member nets.
+///
+/// # Rules
+/// - Target must be a bus label; new name must parse and differ from the current text.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BusLabelSetParams {
     id: Id,
     name: String,
 }
+/// Parameters of `pin.no_connect`: mark a schematic pin as intentionally unconnected.
+///
+/// # Rules
+/// - Pin must exist on the component and must not already be wired.
+/// - Duplicate flags on the same pin are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NoConnectParams {
@@ -6015,6 +6107,15 @@ struct SvgImportParams {
     #[serde(default)]
     use_outline: bool,
 }
+/// Parameters of `schematic.import_sheet`: add a schematic page from a sheet file.
+///
+/// # Rules
+/// - Path must read as a sheet file; name is optional and must be 1 to 128 unique bytes.
+/// - Imported references and ports must not collide with the open project.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImportSheetParams {
@@ -6060,6 +6161,15 @@ struct RepeatLayoutParams {
     targets: Vec<Id>,
     anchor_reference: String,
 }
+/// Parameters of `via.place`: place a through or span-limited via on the board.
+///
+/// # Rules
+/// - Position must be in range; nonzero nets must exist.
+/// - Diameter needs a value or net-class default; drill must be smaller than the pad.
+/// - Layer span is resolved against board rules through `resolve_via_span`.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ViaParams {
@@ -6131,6 +6241,14 @@ fn resolve_via_span(
         (b.index() != last).then_some(b),
     ))
 }
+/// Parameters of `board.datum_add`: add a fabrication datum at a point or on a hole.
+///
+/// # Rules
+/// - Name must pass datum name rules and be unique; board holds at most 64 datums.
+/// - Give exactly one of position or hole id; position must lie inside the board.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DatumAddParams {
@@ -6138,6 +6256,13 @@ struct DatumAddParams {
     position: Option<Point>,
     hole: Option<Id>,
 }
+/// Parameters of `board.datum_rename`: change the name of one board datum.
+///
+/// # Rules
+/// - New name must pass datum name rules and stay unique among datums.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DatumRenameParams {
@@ -6195,12 +6320,26 @@ fn check_datum_position(p: &Project, position: Point) -> Result<(), Error> {
     }
     Ok(())
 }
+/// Parameters of `board.hole_place`: place an unplated round hole on the board.
+///
+/// # Rules
+/// - Position must be in range; drill is 0.05 to 25 mm; at most 512 holes on the board.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HolePlaceParams {
     position: Point,
     diameter: f64,
 }
+/// Parameters of `board.fiducial_place`: place an alignment fiducial on the board.
+///
+/// # Rules
+/// - Position must be in range; disc diameter is 0.2 to 10 mm; at most 128 fiducials.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(dead_code)]
@@ -6210,6 +6349,14 @@ struct FiducialPlaceParams {
     #[serde(default)]
     layer: Option<String>,
 }
+/// Parameters of `board.fiducial_set`: change diameter or copper layer on one fiducial.
+///
+/// # Rules
+/// - At least one of diameter or layer must be set; diameter stays 0.2 to 10 mm.
+/// - Unchanged diameter and layer together are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FiducialSetParams {
@@ -6219,6 +6366,13 @@ struct FiducialSetParams {
     #[serde(default)]
     layer: Option<String>,
 }
+/// Parameters of `board.nettie_place`: place a net tie between two different nets.
+///
+/// # Rules
+/// - Both nets must exist; position in range; pad diameter 0.3 to 20 mm; at most 128 ties.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetTiePlaceParams {
@@ -6229,6 +6383,14 @@ struct NetTiePlaceParams {
     rotation: Option<f64>,
     diameter: f64,
 }
+/// Parameters of `board.nettie_set`: change nets or pad size on one net tie.
+///
+/// # Rules
+/// - At least one field must be set; the two nets must differ and exist.
+/// - Unchanged pair and diameter together are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetTieSetParams {
@@ -6240,6 +6402,13 @@ struct NetTieSetParams {
     #[serde(default)]
     diameter: Option<f64>,
 }
+/// Parameters of `board.nettie_move`: move a net tie and optionally set its rotation.
+///
+/// # Rules
+/// - Position must be in range; optional rotation must be finite.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetTieMoveParams {
@@ -6248,12 +6417,27 @@ struct NetTieMoveParams {
     #[serde(default)]
     rotation: Option<f64>,
 }
+/// Parameters of `board.hole_set_size`: change drill diameter on one board hole.
+///
+/// # Rules
+/// - Hole must exist; new diameter is 0.05 to 25 mm.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HoleSizeParams {
     id: Id,
     diameter: f64,
 }
+/// Parameters of `hole.slot`: place a slotted unplated hole from two centres.
+///
+/// # Rules
+/// - Centres must be in range, 0.01 to 50 mm apart, and fit inside the board with width 0.05 to 25 mm.
+/// - Counts toward the 512 hole limit on the board.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SlotParams {
@@ -6261,6 +6445,14 @@ struct SlotParams {
     end: Point,
     width: f64,
 }
+/// Parameters of `pattern.repeat`: step-and-repeat holes or round cutouts on a grid.
+///
+/// # Rules
+/// - One to 64 unique hole or cutout ids; grid is 1 to 64 columns and rows with positive spacing.
+/// - Every copy is checked to fit before any is placed; project and hole limits apply.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RepeatParams {
@@ -6276,6 +6468,14 @@ enum PatternSource {
     Hole(Hole),
     Cutout(Cutout),
 }
+/// Parameters of `board.notch`: cut a rectangular notch into the board outline.
+///
+/// # Rules
+/// - Segment index must name an outline edge; width, depth and position along the edge have fixed bounds.
+/// - The notch must stay inside the board and outline may not exceed 64 vertices after the cut.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NotchParams {
@@ -8168,6 +8368,13 @@ struct RenameParams {
     id: Id,
     name: String,
 }
+/// Parameters of `schematic.move_component`: move one component to another schematic page.
+///
+/// # Rules
+/// - Component must exist; destination sheet 0 is the root; same sheet is refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveToSheet {
@@ -8189,6 +8396,14 @@ fn valid_hex_colour(text: &str) -> bool {
 fn valid_port_direction(text: &str) -> bool {
     matches!(text, "input" | "output" | "bidirectional" | "passive")
 }
+/// Parameters of `schematic.remove_sheet`: delete a schematic page and optionally move its parts.
+///
+/// # Rules
+/// - Root sheet 0 cannot be removed; `move_to` must not equal the removed sheet.
+/// - Components on the sheet need `move_to` when any remain; destination sheet must exist.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveSheet {
@@ -8210,6 +8425,15 @@ struct SetSheetParent {
 struct NetPagesParams {
     net: Id,
 }
+/// Parameters of `schematic.place_port`: add a hierarchical port on a schematic page.
+///
+/// # Rules
+/// - Name is 1 to 63 alphanumeric or underscore bytes, unique per page; net must exist.
+/// - Position in range; optional direction is input, output, bidirectional or passive.
+/// - The same port name on another page must share the same net.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PortParams {
@@ -8220,6 +8444,14 @@ struct PortParams {
     #[serde(default)]
     direction: Option<String>,
 }
+/// Parameters of `schematic.move_port`: move a port to a new position or page.
+///
+/// # Rules
+/// - At least one of position or sheet must be set; target page must exist.
+/// - Name collision on the destination page and no-op moves are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MovePort {
@@ -8229,6 +8461,14 @@ struct MovePort {
     #[serde(default)]
     sheet: Option<Id>,
 }
+/// Parameters of `schematic.rename_port`: change the name of one hierarchical port.
+///
+/// # Rules
+/// - Name rules match placement; no-op rename and page-local collisions are refused.
+/// - Renamed ports must keep the same net as other pages that already use that name.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenamePort {
@@ -8257,12 +8497,27 @@ struct GraphicRotateParams {
     degrees: f64,
     around: Option<Point>,
 }
+/// Parameters of `label.rotate`: add degrees to a label rotation.
+///
+/// # Rules
+/// - Degrees must be finite; rotation is stored modulo 360.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelRotateParams {
     id: Id,
     degrees: f64,
 }
+/// Parameters of `label.set`: change kind, net, name or style on one label.
+///
+/// # Rules
+/// - At least one field must be set; give net by id or name, not both.
+/// - Bus labels cannot be retyped; junction labels must stay on a wire vertex.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelSetParams {
@@ -8364,6 +8619,13 @@ struct TrackWidthParams {
     id: Id,
     width: f64,
 }
+/// Parameters of remove-by-id commands: `schematic.remove_port`, `board.fiducial_remove`, `board.nettie_remove`, `board.datum_remove`.
+///
+/// # Rules
+/// - The id must match an existing object of that kind; missing ids are refused.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IdParams {
@@ -8920,6 +9182,13 @@ struct RadialParams {
     point: Point,
     layer: String,
 }
+/// Parameters of `label.move`: move a schematic label to a new position.
+///
+/// # Rules
+/// - Position must be in range; junction labels must remain on a wire vertex of their net.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelMoveParams {
@@ -14454,6 +14723,7 @@ fn run_command_part_5(
                 .position(|k| k.id == a.class)
                 .ok_or_else(missing)?;
             let freed = p.net_classes.remove(index).nets.len();
+            p.decoupling.class_max_mm.remove(&a.class);
             p.class_pairs
                 .retain(|r| r.class_a != a.class && r.class_b != a.class);
             Ok(json!({"removed":a.class,"nets_released":freed}))
@@ -17165,6 +17435,7 @@ fn run_command_part_10(
                 "nets": nets,
             }))
         }
+        // schematic.cleanup: merge duplicate junction labels and trim collinear wire vertices; refuses when nothing would change.
         "schematic.cleanup" => {
             let mut merged = 0usize;
             let mut keep: Vec<(Point, Id)> = Vec::new();
@@ -20934,15 +21205,36 @@ fn run_command_part_17(
             struct Params {
                 max_distance_mm: Option<f64>,
                 suggested_value: Option<String>,
+                class: Option<Id>,
             }
             let a: Params = parse(params)?;
-            if a.max_distance_mm.is_none() && a.suggested_value.is_none() {
+            // `null` clears a class limit, so tell it apart from a missing field.
+            let clears = params.get("max_distance_mm").is_some_and(Value::is_null);
+            if a.max_distance_mm.is_none() && a.suggested_value.is_none() && !clears {
                 return Err(Error::Invalid(
                     "give max_distance_mm, suggested_value or both".into(),
                 ));
             }
+            if clears && a.class.is_none() {
+                return Err(Error::Invalid(
+                    "max_distance_mm may be null only together with class".into(),
+                ));
+            }
             let mut rule = p.decoupling.clone();
-            if let Some(d) = a.max_distance_mm {
+            if let Some(class) = a.class {
+                if !p.net_classes.iter().any(|k| k.id == class) {
+                    return Err(missing());
+                }
+                if a.suggested_value.is_some() {
+                    return Err(Error::Invalid(
+                        "suggested_value is one setting for the project, not per class".into(),
+                    ));
+                }
+                match a.max_distance_mm {
+                    Some(d) => rule.class_max_mm.insert(class, d),
+                    None => rule.class_max_mm.remove(&class),
+                };
+            } else if let Some(d) = a.max_distance_mm {
                 rule.max_distance_mm = d;
             }
             if let Some(v) = a.suggested_value {
@@ -20951,7 +21243,7 @@ fn run_command_part_17(
             rule.validate().map_err(Error::Invalid)?;
             p.decoupling = rule;
             Ok(
-                json!({"max_distance_mm": p.decoupling.max_distance_mm, "suggested_value": p.decoupling.suggested_value}),
+                json!({"max_distance_mm": p.decoupling.max_distance_mm, "suggested_value": p.decoupling.suggested_value, "class_max_mm": p.decoupling.class_max_mm}),
             )
         }
         "rules.exclude" => {
@@ -34328,8 +34620,8 @@ mod tests {
     fn decoupling_distance_is_set_saved_and_refused_when_out_of_range() -> Result<(), Error> {
         let mut s = Session::default();
         assert!(
-            (s.project.decoupling.max_distance_mm - 3.0).abs() < 1e-9,
-            "projects start with a 3 mm decoupling limit"
+            (s.project.decoupling.max_distance_mm - 2.0).abs() < 1e-9,
+            "projects start with a 2 mm decoupling limit"
         );
         s.execute(
             "rules.decoupling_set",
@@ -34496,6 +34788,52 @@ mod tests {
                     .collect()
             })
             .unwrap_or_default()
+    }
+    #[test]
+    fn a_profile_preview_names_the_matched_nets_and_marks_default_values() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"USB_D+"}), None)?;
+        let before = s.project.clone();
+        let preview = s.profile_preview(&json!({"id":"usb2"}))?;
+        assert_eq!(s.project, before, "a preview changes nothing");
+        assert_eq!(preview["classes"][0]["nets"], json!(["USB_D+"]));
+        assert_eq!(preview["pairs"][0]["missing"], json!(["USB_D-"]));
+        let cited = |field: &str| {
+            preview["values"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["field"] == field))
+                .map(|r| r["cited"] == true)
+        };
+        assert_eq!(cited("net_class.width"), Some(false));
+        assert_eq!(cited("companion.placement_distance_max_mm"), Some(true));
+        let value = |field: &str| {
+            preview["values"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["field"] == field))
+                .and_then(|r| r["value"].as_f64())
+        };
+        assert_eq!(value("pair.impedance"), Some(90.0));
+        assert_eq!(value("pair.impedance_tolerance"), Some(10.0));
+        Ok(())
+    }
+    #[test]
+    fn a_profile_preview_lists_the_areas_it_would_draw() -> Result<(), Box<dyn std::error::Error>> {
+        let path = std::env::temp_dir().join(format!("pcbcraft-areas-{}.toml", std::process::id()));
+        std::fs::write(
+            &path,
+            concat!(
+                "schema = 1\n[profile]\nid = \"areas\"\nname = \"Areas\"\n",
+                "category = \"bus\"\nsummary = \"one keepout\"\n",
+                "[[keepout]]\nname = \"antenna\"\nforbid = \"tracks\"\n",
+                "clearance = 0.5\nx = 1.0\ny = 2.0\nwidth = 10.0\nheight = 4.0\n",
+            ),
+        )?;
+        let preview = Session::default().profile_preview(&json!({"path": path}))?;
+        std::fs::remove_file(&path)?;
+        assert_eq!(preview["areas"][0]["name"], "antenna");
+        assert_eq!(preview["areas"][0]["forbid"], "tracks");
+        assert_eq!(preview["areas"][0]["width"], 10.0);
+        Ok(())
     }
     #[test]
     fn a_class_via_limit_reaches_the_engine_checks_and_can_be_cleared() -> Result<(), Error> {
@@ -41533,7 +41871,8 @@ mod tests {
     #[test]
     fn copper_plot_artifact_goes_stale_after_edit_and_clears_on_regenerate() -> Result<(), Error> {
         // The plot carries its creation time; pin the clock so the staleness check never sees a tick.
-        pcbcraft_io::with_fixed_clock(1_800_000_000, copper_plot_stale_body)
+        pcbcraft_io::with_fixed_clock(1_800_000_000, copper_plot_stale_body)?;
+        Ok(())
     }
 
     fn copper_plot_stale_body() -> Result<(), Error> {
@@ -42543,6 +42882,12 @@ mod tests {
 
     #[test]
     fn package_twice_is_byte_identical_and_leaves_the_design_alone() -> Result<(), Error> {
+        // The files carry a creation time; pin the clock so two exports never straddle a second.
+        pcbcraft_io::with_fixed_clock(1_800_000_000, package_twice_body)?;
+        Ok(())
+    }
+
+    fn package_twice_body() -> Result<(), Error> {
         let mut s = Session::sample()?;
         let first = std::env::temp_dir().join(format!("pcbcraft-again-{}.zip", std::process::id()));
         let second =

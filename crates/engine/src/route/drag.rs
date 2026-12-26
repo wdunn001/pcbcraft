@@ -16,24 +16,16 @@ use serde_json::Value;
 /// rather than a search radius.
 const JOIN: f64 = 1e-6;
 
-/// Drag one end of track `id` to `position`, keeping the other end fixed.
-///
-/// Every other piece of the run that meets the point being moved comes along,
-/// so a corner stays a corner. Re-routes each as 45-degree copper. Shove mode
-/// may push other nets. An error leaves the project unchanged.
-///
+/// Drag one end of track `id` to `position`. The other end stays fixed.
+/// Carried pieces re-route as 45-degree copper. Shove mode may push other nets.
+/// An error leaves the project unchanged.
 /// # Rules
-/// - `Orthogonal` is not a drag mode: it has no obstacle checks.
-/// - The two ends may not meet and the new end must lie on the board.
-/// - A piece is carried only when it shares the point on the same net and the
-///   same layer. Pieces joined through a via are on another layer, and the via
-///   itself does not move, so they stay put.
-/// - A carried piece whose far end is the new position has become nothing and
-///   is dropped, which is what straightening a corner away means.
-///
+/// - `Orthogonal` is refused. It has no obstacle checks.
+/// - The two ends may not meet. The new end must lie on the board.
+/// - Carry a piece only on the same net and layer. A via-joined piece stays put.
+/// - Drop a carried piece whose far end is the new position. That straightens a corner away.
 /// # Dependencies
-/// - `crates/engine/src/route/mod.rs` `run`: path search and shove.
-///
+/// - crates/engine/src/route/mod.rs (`run` path search and shove)
 /// # Do not
 /// - Do not move the fixed end.
 /// - Do not bypass `route::run`'s DRC comparison.

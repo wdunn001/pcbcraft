@@ -93,13 +93,12 @@ fn a_newcomer_browses_the_layers_tree_and_the_findings_list() -> Result<(), Stri
         },
     );
 
-    if !eye_pressed {
-        return Err("the eye cell did not respond".to_owned());
-    }
+    assert!(eye_pressed, "the eye cell did not respond");
 
-    if !has_text(&tree_out, "Copper Top") {
-        return Err("the tree row name was not painted".to_owned());
-    }
+    assert!(
+        has_text(&tree_out, "Copper Top"),
+        "the tree row name was not painted"
+    );
 
     let finding = Finding {
         severity: Severity::Error,
@@ -115,25 +114,22 @@ fn a_newcomer_browses_the_layers_tree_and_the_findings_list() -> Result<(), Stri
         finding_rect = finding_row(ui, &finding).row.rect;
     });
 
-    if (finding_rect.height() - 48.0).abs() > 0.6 {
-        return Err(format!("finding row height {0}", finding_rect.height()));
-    }
+    assert!(
+        (finding_rect.height() - 48.0).abs() <= 0.6,
+        "finding row height {0}",
+        finding_rect.height()
+    );
 
-    if !has_text(&out, "Track too close to the edge") {
-        return Err("finding title not painted".to_owned());
-    }
+    assert!(
+        has_text(&out, "Track too close to the edge"),
+        "finding title not painted"
+    );
 
-    if !has_text(&out, "Show") {
-        return Err("finding Show action not painted".to_owned());
-    }
+    assert!(has_text(&out, "Show"), "finding Show action not painted");
 
-    if !has_text(&out, "Hide") {
-        return Err("finding Hide action not painted".to_owned());
-    }
+    assert!(has_text(&out, "Hide"), "finding Hide action not painted");
 
-    if !has_text(&out, "Mute") {
-        return Err("finding Mute action not painted".to_owned());
-    }
+    assert!(has_text(&out, "Mute"), "finding Mute action not painted");
 
     let mut list_rect = egui::Rect::NOTHING;
     frame(&ctx, vec![], |ui| {
@@ -143,9 +139,11 @@ fn a_newcomer_browses_the_layers_tree_and_the_findings_list() -> Result<(), Stri
         .rect;
     });
 
-    if (list_rect.height() - 36.0).abs() > 0.6 {
-        return Err(format!("list row height {0}", list_rect.height()));
-    }
+    assert!(
+        (list_rect.height() - 36.0).abs() <= 0.6,
+        "list row height {0}",
+        list_rect.height()
+    );
 
     Ok(())
 }

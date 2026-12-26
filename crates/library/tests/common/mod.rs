@@ -61,3 +61,15 @@ impl Fetcher for Recorded {
         std::fs::read(fixtures().join(file)).map_err(|e| FetchError::Failed(e.to_string()))
     }
 }
+
+/// The one wait helper of this crate's integration tests: ask `ready` until it
+/// says yes, for at most five seconds.
+pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) -> Result<(), Boxed> {
+    for _ in 0..200 {
+        if ready() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    Err(format!("timed out waiting for {what}").into())
+}

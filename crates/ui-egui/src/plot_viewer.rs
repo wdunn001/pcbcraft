@@ -1,10 +1,26 @@
-//! Read-only fabrication plot viewer (folder load, layer overlay, measure).
+//! Read-only fabrication plot viewer: load a folder, overlay layers, measure.
+//!
+//! # Rules
+//! - Load reads the folder through `load_plot_folder`; a failed load clears the package.
+//! - Hidden layers stay in the package; drawing and the visible count skip them.
+//! - Measure keeps at most two world points; Esc leaves measure mode.
+//!
+//! # Dependencies
+//! - crates/io/src/plot_read.rs
+//! - crates/geom/src/lib.rs
+//! - crates/ui-egui/src/a11y.rs
+//! - crates/ui-egui/src/workspace.rs
 
 use crate::a11y::Named;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use pcbcraft_geom::Point;
 use pcbcraft_io::{PlotPackage, distance_mm, layer_bounds, load_plot_folder};
 
+/// Camera for the plot canvas: a world centre in millimetres and a zoom.
+///
+/// # Rules
+/// - `screen` and `world` are inverses at the current zoom.
+/// - The camera centre maps to the centre of the canvas rect.
 #[derive(Clone, Copy)]
 struct Camera {
     center: Point,
@@ -12,6 +28,14 @@ struct Camera {
 }
 
 impl Camera {
+    /// Maps a board point (millimetres) to a screen position inside `rect`.
+    ///
+    /// # Rules
+    /// - Pure; the camera centre maps to the centre of `rect` at the current zoom.
+    /// - Y is not flipped: a larger world y moves down the canvas.
+    ///
+    /// # Dependencies
+    /// - crates/geom/src/lib.rs
     fn screen(self, p: Point, rect: Rect) -> Pos2 {
         rect.center()
             + Vec2::new(
@@ -20,6 +44,13 @@ impl Camera {
             )
     }
 
+    /// Maps a screen position inside `rect` back to a board point in millimetres.
+    ///
+    /// # Rules
+    /// - Pure inverse of `screen` at the current zoom.
+    ///
+    /// # Dependencies
+    /// - crates/geom/src/lib.rs
     fn world(self, p: Pos2, rect: Rect) -> Point {
         Point::new(
             self.center.x + (p.x - rect.center().x) as f64 / self.zoom as f64,
@@ -30,6 +61,7 @@ impl Camera {
 
 /// Viewer state: loaded files, camera and measure mode.
 pub struct State {
+    /// Folder path typed in the load field.
     pub folder_path: String,
     package: Option<PlotPackage>,
     hidden_layers: Vec<String>,
@@ -41,6 +73,7 @@ pub struct State {
 }
 
 impl Default for State {
+    /// Empty viewer: no package, default camera, fit pending.
     fn default() -> Self {
         Self {
             folder_path: String::new(),
@@ -59,10 +92,12 @@ impl Default for State {
 }
 
 impl State {
+    /// True when `id` is not in the hidden-layer list.
     pub fn layer_visible(&self, id: &str) -> bool {
         !self.hidden_layers.iter().any(|h| h == id)
     }
 
+    /// Count of loaded layers that `layer_visible` still shows. Tests only.
     #[cfg(test)]
     pub fn visible_layer_count(&self) -> usize {
         self.package
@@ -79,12 +114,23 @@ impl State {
 
 /// Colours used by the plot viewer.
 pub struct Theme {
+    /// Canvas fill behind the plotted layers.
     pub surface: Color32,
+    /// Secondary labels and hints.
     pub muted: Color32,
+    /// Measure marks and the measure line.
     pub accent: Color32,
 }
 
 /// Build the plot viewer UI: load button, layer list and canvas.
+///
+/// # Rules
+/// - Load and Clear write `state` and `message` only; they do not edit the project.
+/// - With no package loaded the canvas is not drawn.
+///
+/// # Dependencies
+/// - crates/io/src/plot_read.rs
+/// - crates/ui-egui/src/workspace.rs
 pub fn ui(
     state: &mut State,
     ui: &mut egui::Ui,
@@ -278,6 +324,15 @@ pub fn ui(
     });
 }
 
+/// Draw visible plot layers, pan and zoom, and measure marks on `rect`.
+///
+/// # Rules
+/// - Reads `state` camera, hidden layers and measure points; writes pan, zoom and measure.
+/// - Fit uses `layer_bounds` once, then clears `needs_fit`.
+///
+/// # Dependencies
+/// - crates/io/src/plot_read.rs
+/// - crates/geom/src/lib.rs
 fn paint_canvas(
     ui: &mut egui::Ui,
     state: &mut State,

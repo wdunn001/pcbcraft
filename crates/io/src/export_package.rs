@@ -1,24 +1,15 @@
 //! Export packages: name templates, the writer table and the package builder.
-//!
-//! Context: issue #224 (child of #214). A package is a `PackageDef` record
-//! (`crates/doc/src/package_def.rs`); this module turns one into bytes. It expands the
-//! name templates, runs each content through the existing writers, and hands the files to
-//! the deterministic ZIP writer in `package.rs` (manifest first, fixed stamps, 256 file cap).
-//!
-//! Local rules:
-//! - [`CONTENT_FORMATS`] is the only list of writer ids. A format whose writer does not
-//!   exist yet is listed as unavailable with its reason and the issue that tracks it; a
-//!   package that uses one is unavailable and never builds a partial file set.
-//! - An option a format does not know is refused, never ignored.
-//! - Nothing here reads the clock. `{date}` and `{rev}` come from the project's own
-//!   metadata, so two exports of one design are byte-identical.
-//!
+//! # Rules
+//! - A `PackageDef` becomes a ZIP with a 256 file cap.
+//! - [`CONTENT_FORMATS`] lists writer ids. A format with no writer is unavailable, with its reason and tracking issue.
+//! - A package that uses an unavailable format never builds a partial file set.
+//! - Unknown options are refused. `{date}` and `{rev}` come from project metadata.
 //! # Dependencies
 //! - crates/doc/src/package_def.rs (`PackageDef`, `check_template`)
 //! - crates/io/src/package.rs (`package_zip`, `package_manifest`, `PackageEntry`)
-//! - crates/io/src/lib.rs (the writers), crates/io/src/gerber_job.rs (`gerber_job_at`)
+//! - crates/io/src/lib.rs (the writers)
+//! - crates/io/src/gerber_job.rs (`gerber_job_at`)
 //! - crates/io/data/packages.json (the bundled records)
-//!
 //! # Do not
 //! - Add a writer id without a row in [`CONTENT_FORMATS`] and a branch in `render_content`.
 //! - Read the wall clock or the file system while building.
@@ -373,7 +364,8 @@ fn side_of(layer: &str) -> &'static str {
 }
 
 /// Surface-mount parts only, as `Designator,Mid X,Mid Y,Rotation,Layer` in millimetres from
-/// the design origin; parts a variant leaves off are dropped.
+/// the design origin; parts a variant leaves off and parts unticked for placement are
+/// dropped.
 fn cpl_prototype(p: &Project, variant: Option<&str>) -> Result<String, String> {
     p.validate()?;
     let dnp: Vec<u64> = match variant {
@@ -398,7 +390,7 @@ fn cpl_prototype(p: &Project, variant: Option<&str>) -> Result<String, String> {
                 .as_ref()
                 .is_some_and(|g| g.pad_type == "thru_hole")
         });
-        if tht || dnp.contains(&c.id) {
+        if tht || dnp.contains(&c.id) || !c.in_placement() {
             continue;
         }
         let back = f.board_side() == pcbcraft_doc::Layer::Back;
@@ -831,6 +823,21 @@ mod tests {
         ] {
             assert!(availability(&by(id).ok_or("missing")?)?.available, "{id}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn component_placement_csv_leaves_out_an_unticked_part() -> Result<(), String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/showcase.pcbcraft");
+        let mut p = crate::load(&path)?;
+        let lists =
+            |p: &Project| -> Result<bool, String> { Ok(cpl_prototype(p, None)?.contains("\nR1,")) };
+        assert!(lists(&p)?, "R1 is listed while ticked");
+        for c in p.components.iter_mut().filter(|c| c.reference == "R1") {
+            c.include_in_placement = false;
+        }
+        assert!(!lists(&p)?, "R1 is left out once unticked");
         Ok(())
     }
 

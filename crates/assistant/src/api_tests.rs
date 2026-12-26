@@ -3,12 +3,13 @@
 use crate::api::*;
 use crate::backend::{
     ChatBackend, Event, HttpFn, HttpRequest, HttpResponse, HttpStreamPart, PromptPart,
-    StartContext, ToolStatus, deliver_streamed_body,
+    StartContext, ToolStatus,
 };
 use crate::tool_names::{ToolNames, to_wire};
 use crate::turn::ToolRequest;
+use crate::wait_tests::wait_until;
 use serde_json::{Value, json};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -88,19 +89,32 @@ fn host(text: &'static str) -> (StartContext, Arc<Mutex<Vec<String>>>) {
 
 /// Poll until `done` matches an event, giving up after ten seconds.
 fn run_until(b: &mut ApiBackend, done: impl Fn(&Event) -> bool) -> Result<Vec<Event>, String> {
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(10);
     let mut all = Vec::new();
-    while pcbcraft_clock::instant_now() < end {
+    let found = wait_until("the event", || {
         for e in b.poll() {
             let stop = done(&e);
             all.push(e);
             if stop {
-                return Ok(all);
+                return true;
             }
         }
-        std::thread::sleep(Duration::from_millis(5));
+        false
+    });
+    match found {
+        Ok(()) => Ok(all),
+        Err(why) => Err(format!("{why}; saw {all:?}")),
     }
-    Err(format!("no end of turn; saw {all:?}"))
+}
+
+/// Holds a fake on its own thread until the test drops or uses the sender.
+fn gate() -> (Sender<()>, Arc<Mutex<Receiver<()>>>) {
+    let (tx, rx) = channel();
+    (tx, Arc::new(Mutex::new(rx)))
+}
+
+/// Block at a gate. The limit only matters if the test never opens or drops it.
+fn wait_at(held: &Mutex<Receiver<()>>) {
+    let _ = lock(held).recv_timeout(Duration::from_secs(30));
 }
 
 fn ended(e: &Event) -> bool {
@@ -232,10 +246,7 @@ fn the_turn_stops_after_twenty_four_requests_and_tells_the_model() -> Result<(),
     );
     // The next message carries the stop note, so the model reports instead of carrying on.
     say(&mut b, "again");
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(10);
-    while posts(&log).len() < 25 && pcbcraft_clock::instant_now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until("request 25", || posts(&log).len() >= 25)?;
     let sent = posts(&log);
     let last = sent.last().ok_or("no request")?.to_string();
     assert!(last.contains("Stop calling tools now"));
@@ -258,10 +269,12 @@ fn cancel_between_requests_ends_the_turn_with_reason_cancelled() -> Result<(), S
     let (http, log) = fake(move |_| (200, openai_call_of(&name, 1)));
     let (tx, rx) = channel::<ToolRequest>();
     let (seen_tx, seen_rx) = channel::<()>();
+    let (release, held) = gate();
     std::thread::spawn(move || {
         for r in rx {
             let _ = seen_tx.send(());
-            std::thread::sleep(Duration::from_millis(150));
+            // The answer comes only after the test has cancelled.
+            wait_at(&held);
             let _ = r
                 .reply
                 .send(json!({"content": [{"type": "text", "text": "late"}], "isError": false}));
@@ -277,6 +290,7 @@ fn cancel_between_requests_ends_the_turn_with_reason_cancelled() -> Result<(), S
         .recv_timeout(Duration::from_secs(10))
         .map_err(|e| e.to_string())?;
     b.cancel();
+    drop(release);
     let events = run_until(&mut b, ended)?;
     assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
     assert_eq!(posts(&log).len(), 1);
@@ -688,9 +702,11 @@ fn a_cut_reply_with_tool_calls_runs_none_of_them() -> Result<(), String> {
     Ok(())
 }
 
-fn streaming_openai_text(text: &str) -> HttpFn {
+/// Streams `text`, then holds the end of the stream until the gate opens.
+fn streaming_openai_text(text: &str) -> (HttpFn, Sender<()>) {
     let text = text.to_string();
-    Arc::new(move |r: &HttpRequest| {
+    let (release, held) = gate();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
         if r.method == "GET" {
             return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
         }
@@ -703,51 +719,44 @@ fn streaming_openai_text(text: &str) -> HttpFn {
             "data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\n",
             serde_json::to_string(&text).map_err(|e| e.to_string())?
         );
-        std::thread::sleep(Duration::from_millis(80));
+        out.send(Ok(HttpStreamPart::Chunk(first.into_bytes())))
+            .map_err(|_| "The stream ended early.".to_string())?;
+        wait_at(&held);
         let tail = "data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}\n\n\
                     data: [DONE]\n\n";
-        let mut sse = first;
-        sse.push_str(tail);
-        deliver_streamed_body(out, 200, sse.as_bytes())?;
+        out.send(Ok(HttpStreamPart::Chunk(tail.as_bytes().to_vec())))
+            .map_err(|_| "The stream ended early.".to_string())?;
+        out.send(Ok(HttpStreamPart::End { status: 200 }))
+            .map_err(|_| "The stream ended early.".to_string())?;
         Ok(HttpResponse::ok(Vec::new()))
-    })
+    });
+    (http, release)
 }
 
 #[test]
 fn an_openai_stream_shows_text_before_the_turn_ends() -> Result<(), String> {
-    let http = streaming_openai_text("early");
+    let (http, release) = streaming_openai_text("early");
     let (ctx, _) = host("ok");
     let mut b = ApiBackend::start(cfg(Protocol::OpenAi), ctx, http)?;
     say(&mut b, "hi");
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(10);
-    let mut saw_early = false;
-    let mut saw_end = false;
-    while pcbcraft_clock::instant_now() < end {
-        for e in b.poll() {
-            if matches!(&e, Event::Text { text, .. } if text == "early") {
-                saw_early = true;
-            }
-            if matches!(e, Event::TurnEnded { .. }) {
-                saw_end = true;
-            }
-        }
-        if saw_early && !saw_end {
-            break;
-        }
-        if saw_end {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(saw_early, "expected streamed text before the turn ended");
-    assert!(!saw_end, "the turn ended before streamed text arrived");
+    let early = run_until(
+        &mut b,
+        |e| matches!(e, Event::Text { text, .. } if text == "early"),
+    )?;
+    assert!(
+        !early.iter().any(ended),
+        "the turn ended before streamed text arrived"
+    );
+    drop(release);
     run_until(&mut b, ended)?;
     Ok(())
 }
 
-fn streaming_anthropic_text(text: &str) -> HttpFn {
+/// The same for an Anthropic stream.
+fn streaming_anthropic_text(text: &str) -> (HttpFn, Sender<()>) {
     let text = text.to_string();
-    Arc::new(move |r: &HttpRequest| {
+    let (release, held) = gate();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
         if r.method == "GET" {
             return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
         }
@@ -762,52 +771,42 @@ fn streaming_anthropic_text(text: &str) -> HttpFn {
             "event: content_block_start\ndata: {{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"text\",\"text\":\"\"}}}}\n\nevent: content_block_delta\ndata: {{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":{}}}}}\n\n",
             serde_json::to_string(&text).map_err(|e| e.to_string())?
         );
-        std::thread::sleep(Duration::from_millis(80));
-        let tail = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
         out.send(Ok(HttpStreamPart::Chunk(first.into_bytes())))
             .map_err(|_| "The stream ended early.".to_string())?;
+        wait_at(&held);
+        let tail = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n";
         out.send(Ok(HttpStreamPart::Chunk(tail.as_bytes().to_vec())))
             .map_err(|_| "The stream ended early.".to_string())?;
         out.send(Ok(HttpStreamPart::End { status: 200 }))
             .map_err(|_| "The stream ended early.".to_string())?;
         Ok(HttpResponse::ok(Vec::new()))
-    })
+    });
+    (http, release)
 }
 
 #[test]
 fn an_anthropic_stream_shows_text_before_the_turn_ends() -> Result<(), String> {
-    let http = streaming_anthropic_text("early");
+    let (http, release) = streaming_anthropic_text("early");
     let (ctx, _) = host("ok");
     let mut b = ApiBackend::start(cfg(Protocol::Anthropic), ctx, http)?;
     say(&mut b, "hi");
-    let end = pcbcraft_clock::instant_now() + Duration::from_secs(10);
-    let mut saw_early = false;
-    let mut saw_end = false;
-    while pcbcraft_clock::instant_now() < end {
-        for e in b.poll() {
-            if matches!(&e, Event::Text { text, .. } if text == "early") {
-                saw_early = true;
-            }
-            if matches!(e, Event::TurnEnded { .. }) {
-                saw_end = true;
-            }
-        }
-        if saw_early && !saw_end {
-            break;
-        }
-        if saw_end {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(saw_early, "expected streamed text before the turn ended");
-    assert!(!saw_end, "the turn ended before streamed text arrived");
+    let early = run_until(
+        &mut b,
+        |e| matches!(e, Event::Text { text, .. } if text == "early"),
+    )?;
+    assert!(
+        !early.iter().any(ended),
+        "the turn ended before streamed text arrived"
+    );
+    drop(release);
     run_until(&mut b, ended)?;
     Ok(())
 }
 
-fn slow_openai_stream() -> HttpFn {
-    Arc::new(move |r: &HttpRequest| {
+/// Sends one piece of text, then nothing until the returned sender is dropped.
+fn slow_openai_stream() -> (HttpFn, Sender<()>) {
+    let (release, held) = gate();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
         if r.method == "GET" {
             return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
         }
@@ -819,13 +818,16 @@ fn slow_openai_stream() -> HttpFn {
         let chunk = b"data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n";
         out.send(Ok(HttpStreamPart::Chunk(chunk.to_vec())))
             .map_err(|_| "The stream ended early.".to_string())?;
-        std::thread::sleep(Duration::from_secs(30));
+        wait_at(&held);
         let _ = out.send(Ok(HttpStreamPart::End { status: 200 }));
         Ok(HttpResponse::ok(Vec::new()))
-    })
+    });
+    (http, release)
 }
-fn slow_anthropic_stream() -> HttpFn {
-    Arc::new(move |r: &HttpRequest| {
+/// Sends one piece of text, then nothing until the returned sender is dropped.
+fn slow_anthropic_stream() -> (HttpFn, Sender<()>) {
+    let (release, held) = gate();
+    let http: HttpFn = Arc::new(move |r: &HttpRequest| {
         if r.method == "GET" {
             return Ok(HttpResponse::ok(b"{\"data\":[]}".to_vec()));
         }
@@ -836,62 +838,47 @@ fn slow_anthropic_stream() -> HttpFn {
                     .into_bytes(),
             ));
         };
-        let data = serde_json::to_string(&json!({
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": { "type": "text_delta", "text": "x" },
-        }))
-        .unwrap_or_else(|_| r#"{}"#.to_string());
-        let chunk = format!("data: {}\r\n\r\n", data);
+        let start = json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}});
+        let delta = json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}});
+        let chunk = format!(
+            "event: content_block_start\ndata: {start}\n\nevent: content_block_delta\ndata: {delta}\n\n"
+        );
         out.send(Ok(HttpStreamPart::Chunk(chunk.into_bytes())))
             .map_err(|_| "The stream ended early.".to_string())?;
-        std::thread::sleep(Duration::from_secs(30));
+        wait_at(&held);
         let _ = out.send(Ok(HttpStreamPart::End { status: 200 }));
         Ok(HttpResponse::ok(Vec::new()))
-    })
+    });
+    (http, release)
 }
 
 #[test]
 fn stop_cancels_an_openai_stream_within_a_second() -> Result<(), String> {
-    let http = slow_openai_stream();
+    let (http, _release) = slow_openai_stream();
     let (ctx, _) = host("ok");
     let mut b = ApiBackend::start(cfg(Protocol::OpenAi), ctx, http)?;
     say(&mut b, "wait");
-    std::thread::sleep(Duration::from_millis(50));
+    run_until(&mut b, |e| matches!(e, Event::Text { .. }))?;
     let t = pcbcraft_clock::instant_now();
     b.cancel();
-    let end = t + Duration::from_secs(1);
-    while pcbcraft_clock::instant_now() < end {
-        for e in b.poll() {
-            if matches!(e, Event::TurnEnded { reason } if reason == "cancelled") {
-                assert!(t.elapsed() < Duration::from_secs(1));
-                return Ok(());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Err("Stop did not cancel the stream within one second.".into())
+    let events = run_until(&mut b, ended)?;
+    assert!(t.elapsed() < Duration::from_secs(1));
+    assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
+    Ok(())
 }
 #[test]
 fn stop_cancels_an_anthropic_stream_within_a_second() -> Result<(), String> {
-    let http = slow_anthropic_stream();
+    let (http, _release) = slow_anthropic_stream();
     let (ctx, _) = host("ok");
     let mut b = ApiBackend::start(cfg(Protocol::Anthropic), ctx, http)?;
     say(&mut b, "wait");
-    std::thread::sleep(Duration::from_millis(50));
+    run_until(&mut b, |e| matches!(e, Event::Text { .. }))?;
     let t = pcbcraft_clock::instant_now();
     b.cancel();
-    let end = t + Duration::from_secs(1);
-    while pcbcraft_clock::instant_now() < end {
-        for e in b.poll() {
-            if matches!(e, Event::TurnEnded { reason } if reason == "cancelled") {
-                assert!(t.elapsed() < Duration::from_secs(1));
-                return Ok(());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Err("Stop did not cancel the stream within one second.".into())
+    let events = run_until(&mut b, ended)?;
+    assert!(t.elapsed() < Duration::from_secs(1));
+    assert!(matches!(events.last(), Some(Event::TurnEnded { reason }) if reason == "cancelled"));
+    Ok(())
 }
 
 #[test]

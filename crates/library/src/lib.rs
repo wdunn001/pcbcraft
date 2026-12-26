@@ -24,24 +24,19 @@ mod connector_parametric;
 mod connector_series_data;
 mod connector_series_generate;
 pub mod credentials;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod digikey;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod element14;
 mod footprint_check;
 mod footprint_generate;
 mod footprint_pad_outline;
 pub mod http_client;
 pub mod ipc7351;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod jlcpcb;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod lcsc;
 pub mod listing;
 pub mod listing_adapters;
 pub mod listing_compare;
 pub mod model_transform;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod mouser;
 pub mod online_import;
 pub mod open_library;
@@ -65,7 +60,6 @@ mod sexpr;
 pub mod source_errors;
 pub mod source_hosts;
 pub mod source_log;
-#[cfg(not(target_arch = "wasm32"))]
 mod source_sign;
 /// Online and fixture part sources (`PartSource` and distributor adapters).
 pub mod sources;
@@ -90,6 +84,7 @@ pub mod part_compare;
 pub mod part_fields;
 pub mod part_params;
 pub mod part_substitutes;
+pub mod web_http;
 pub mod web_transport;
 pub mod wrl;
 pub use part_substitutes::{
