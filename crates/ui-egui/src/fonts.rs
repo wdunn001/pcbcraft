@@ -1,14 +1,13 @@
 //! Embedded fonts, the five-size type scale and call-site helpers.
 //! Plex Sans and JetBrains Mono load from `crates/ui-egui/assets/fonts/`. `theme.rs` calls `apply_text_styles`.
 //! # Rules
-//! - Roles map to caption 11, mono 12, body 13, title 16 and display 22 only.
-//! - CJK fonts load on demand via [`add_fallback`].
-//!
+//! - Five sizes by role: caption 11, mono 12, body 13, title 16, display 22.
+//! - CJK files load on demand from `fonts/` by the program or `../share/pcbcraft/fonts`.
+//! - The browser build fetches them. One regular file also serves bold and titles.
 //! # Dependencies
 //! - crates/ui-egui/assets/fonts/README.md
 //! - crates/ui-egui/src/theme.rs
 //! - crates/ui-egui/font-size-exemptions.txt
-//!
 //! # Do not
 //! - Pass a raw font size or call `RichText::small()` or `.heading()` in new code.
 //! - Drop the default fonts behind the Plex families. They cover scripts Plex lacks.

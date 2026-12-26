@@ -1,34 +1,17 @@
-//! The `missing_decoupling` check: every integrated circuit power pin needs a
-//! capacitor on the same net, close to the pin.
+//! `missing_decoupling`: an IC power pin needs a close capacitor on its net.
+//! `erc` calls it once. The path checks below run from `drc`.
 //!
-//! Context: called once from `erc` in `lib.rs`, so its findings travel with the
-//! other design-intent findings and obey `rule_severity`, exclusions and
-//! regions like every other code. It reads the schematic pins (which net, which
-//! electrical type) and, when both parts are placed, the board pad positions.
+//! # Rules
+//! - A power pin is `power_in` on an IC-like kind or a `U` reference. No-connect
+//!   pins and ground-named nets are skipped.
+//! - A capacitor is kind `capacitor` or a reference of `C` and a digit.
+//! - No capacitor on the net gives `missing_decoupling`.
+//! - Path cost: track length, board thickness per via, zero for pads and pours.
+//! - One finding per pin per code, in component then pin order.
 //!
-//! Local rules:
-//! - A power pin is a pin of electrical type `power_in` on a part that is not a
-//!   capacitor itself, not a resistor, connector or LED (unless its reference
-//!   starts with U), and not flagged no-connect. Pins on a ground-named net (GND, VSS, ground, earth) are
-//!   skipped: the return path is not what this check is about.
-//! - A capacitor is a part of kind `capacitor`, or a reference starting with C
-//!   and a digit. It counts when any of its pins sits on the net.
-//! - No capacitor on the net at all is always a `missing_decoupling` finding.
-//!   Once a capacitor is on the net, the distance of the copper path decides:
-//!   `decoupling_distance` when the path is longer than the limit for that
-//!   capacitor value, and `decoupling_ground_via` when the capacitor ground pad
-//!   has no via or ground pour within `GROUND_RETURN_MM`. A net with a
-//!   capacitor and no copper path to it is left to `unrouted`.
-//! - The path walks the same touching graph `airwires` builds: tracks cost
-//!   their length, vias the board thickness, pads and poured copper nothing.
-//!   The limit comes from `DecouplingRule::distance_for_value`, so a project
-//!   limit other than the 3.0 mm default wins outright.
-//! - One finding per power pin per code, in component then pin order, so
-//!   repeated runs give the same list.
-//!
-//! Dependencies: `crates/doc/src/lib.rs` (`DecouplingRule`, `Footprint`,
-//! `Project`); `crates/rules/src/lib.rs` (`copper`, `touching`, `Grid`,
-//! `Copper`, `gap`, `inside`, `polygon_segment`).
+//! # Dependencies
+//! - crates/doc/src/lib.rs (`DecouplingRule`, `Footprint`, `Project`)
+//! - crates/rules/src/lib.rs (`copper`, `touching`, `Grid`, `gap`)
 use super::{Copper, Finding};
 use pcbcraft_doc::{Component, Id, Pin, Project};
 use std::collections::{BTreeMap, BTreeSet};
@@ -469,25 +452,20 @@ fn is_return_net(project: &Project, net: Id) -> bool {
         })
 }
 
-/// Findings for power pins whose nearest capacitor is too far away in copper,
-/// and for capacitors whose ground pad has no return copper beside it.
+/// Findings for a capacitor too far from its power pin in copper, and for a
+/// capacitor ground pad with no return copper beside it.
 ///
 /// # Rules
-/// - Codes `decoupling_distance`, with the part and the capacitor as objects,
-///   and `decoupling_ground_via`, with the capacitor as object, both default
-///   `warning` through `Project::rule_severity`.
-/// - `drc` runs this because both codes measure placed copper, and `drc` also
-///   filters `rule_disabled`, per object exclusions and regions.
-/// - A pin that has a capacitor on its net but no copper path to it is left to
-///   `unrouted`, and an unplaced part is never guessed at.
+/// - `decoupling_distance` names the part and the capacitor.
+/// - `decoupling_ground_via` names the capacitor. Both default to `warning`.
+/// - `drc` runs this on placed copper and applies exclusions and regions.
+/// - A pin with no copper path to its capacitor is left to `unrouted`.
 ///
 /// # Dependencies
-/// - crates/doc/src/lib.rs `DecouplingRule::distance_for_value` gives the limit.
-/// - crates/rules/src/lib.rs `copper`, `touching` and `Grid` give the path.
+/// - crates/doc/src/lib.rs (`DecouplingRule::distance_for_value`, the limit)
 ///
 /// # Do not
-/// - Measure a straight line: a capacitor 1 mm away with no copper between it
-///   and the pin is not connected at all.
+/// - Measure a straight line. Parts with no copper between them are unconnected.
 pub(crate) fn decoupling_path_findings(project: &Project) -> Vec<Finding> {
     let rule = &project.decoupling;
     if project.board.footprints.is_empty() {

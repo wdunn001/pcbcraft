@@ -793,7 +793,8 @@ pub(super) fn run_point(run: (Point, Point), fraction: f64) -> Point {
 ///
 /// # Rules
 /// - Ground nets: stub and symbol per pin; the caller skips their wires.
-/// - Supply nets: keep the wire; one symbol at 45% along the longest horizontal run.
+/// - Supply nets keep the wire. One symbol and a junction dot sit on the first wire,
+///   at 45% along its longest horizontal run.
 /// - A `power` label draws at the label position.
 ///
 /// # Dependencies

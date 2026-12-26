@@ -1,9 +1,5 @@
 //! Start-page support for the showcase sample board.
-//!
-//! The finished board ships inside the program, so the Start page can open it
-//! from one click on any machine. It opens from its embedded text through the
-//! session, with no file, so the browser build can open it too. Undo and the
-//! assistant notice work as for a file the person opened.
+//! The board ships inside the program. The Start page opens it from embedded text through the session.
 //!
 //! # Rules
 //! - The text is the generated file in `examples/`; never edit a copy.

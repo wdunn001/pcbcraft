@@ -1,9 +1,9 @@
 //! Files workspace: state, worker, pages and commands.
 //! # Rules
-//! - Import and Export use the File menu registry and `file_dialogs.rs`. Metadata loads on a worker.
-//! - Every string comes from the catalog (`crates/text/strings/en.txt`, keys `files.*`).
+//! - Import and Export use the File menu registry and `file_dialogs.rs`. Metadata loads on a worker. Every string comes from the catalog (`crates/text/strings/en.txt`, keys `files.*`). Pins and last-opened times live in `Preferences`. There is no board size field here.
 //! # Dependencies
 //! - crates/ui-egui/src/files_home/home.rs
+//! - crates/ui-egui/src/files_home/shape_cards.rs
 //! - crates/ui-egui/src/files_home/tree.rs
 //! - crates/ui-egui/src/files_home/props.rs
 //! - crates/ui-egui/src/ui_kit/rows.rs
