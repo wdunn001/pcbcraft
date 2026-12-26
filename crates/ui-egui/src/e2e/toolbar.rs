@@ -128,6 +128,37 @@ fn a_newcomer_arms_the_power_port_tool_on_the_schematic() -> Result<(), String> 
     Ok(())
 }
 
+/// True when `needle` appears in painted text above [`super::support::TOOL_BAR_BOTTOM`].
+fn paints_text_on_the_tool_strip(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            text.pos.y < super::support::TOOL_BAR_BOTTOM && text.galley.text().contains(needle)
+        } else {
+            false
+        }
+    }))
+}
+
+#[test]
+fn a_newcomer_reads_the_tool_hint_on_the_layout_strip() -> Result<(), String> {
+    let (ctx, mut app) = layout_page();
+    tap_strip(&ctx, &mut app, "icon:tool-route")?;
+    assert!(
+        matches!(app.tool, Tool::Route(_)),
+        "Route must be active for the strip hint"
+    );
+    assert!(
+        paints_text_on_the_tool_strip(&ctx, &mut app, "first pad")?,
+        "the strip names the next click while Route is armed"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_sees_the_width_field_only_when_routing() -> Result<(), String> {
     let (ctx, mut app) = layout_page();
