@@ -1,4 +1,17 @@
 //! Built-in interface rule profiles (TOML) and apply/list/read commands.
+//!
+//! Profiles supply net classes, pairs, keepouts and companion parts. Built-in
+//! files ship in the crate; the project library and user config folder can
+//! override by id.
+//!
+//! # Rules
+//! - `profile_apply` mutates the project unless `dry_run` is true; failures roll back.
+//! - Resolution order for an id is project library, user folder, then [`BUILT_INS`].
+//!
+//! # Dependencies
+//! - crates/engine/profiles/
+//! - crates/io/src/lib.rs
+//! - crates/doc/src/lib.rs
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
     InterfaceProfileDocument, NetClassSpec, Project, collect_unsupported, companion_plan,
@@ -13,11 +26,16 @@ use std::sync::Mutex;
 const MAX_PROFILE_ID: usize = 64;
 const MAX_PATH: usize = 4096;
 
+/// Test hook, not for production use: overrides the user profile directory.
 pub static USER_PROFILES_DIR_TEST: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Test hook, not for production use: serializes tests that touch the user profile directory.
 pub static USER_PROFILES_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+/// One compiled-in profile body and its stable id slug.
 pub struct BuiltInProfile {
+    /// Slug used in `profile_apply` and `profile_read` when `origin` is builtin.
     pub id: &'static str,
+    /// TOML text included from `crates/engine/profiles/`.
     pub toml: &'static str,
 }
 
@@ -30,6 +48,10 @@ macro_rules! builtin {
     };
 }
 
+/// Every built-in interface profile compiled into the engine binary.
+///
+/// # Dependencies
+/// - crates/engine/profiles/
 pub static BUILT_INS: &[BuiltInProfile] = &[
     builtin!("usb2", "usb2.toml"),
     builtin!("i2c", "i2c.toml"),
@@ -60,6 +82,11 @@ pub static BUILT_INS: &[BuiltInProfile] = &[
     builtin!("component-kinds", "component-kinds.toml"),
 ];
 
+/// Profile fields the engine can apply. Any other value source field is reported
+/// as unsupported.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 pub fn known_value_source_fields() -> &'static [&'static str] {
     pcbcraft_doc::known_value_source_fields()
 }
@@ -281,6 +308,7 @@ fn preview_values(doc: &InterfaceProfileDocument) -> Vec<Value> {
     out
 }
 
+/// Lists built-in profiles with id, name, category and summary for pickers.
 pub fn profile_list() -> Value {
     let profiles: Vec<Value> = BUILT_INS
         .iter()
@@ -300,6 +328,7 @@ pub fn profile_list() -> Value {
     json!({"profiles": profiles})
 }
 
+/// Exactly one of `id` or `path` for [`profile_read`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileIdOrPathParams {
@@ -309,6 +338,14 @@ pub struct ProfileIdOrPathParams {
     pub path: Option<String>,
 }
 
+/// Loads one interface profile by built-in id, project library, user folder, or
+/// filesystem path, and returns preview JSON without changing the project.
+///
+/// The object includes schema, profile metadata, bus summary, unsupported fields,
+/// companions, and a content hash of the TOML. It also adds `origin` (where the
+/// text was loaded), `classes` and `pairs` matched against the current design,
+/// `values` (numbers the profile would set), and `areas` (rule areas, keepouts and
+/// placement rows it would write).
 pub fn profile_read(p: &Project, params: &Value) -> Result<Value, String> {
     let a: ProfileIdOrPathParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("profile read parameters: {e}"))?;
@@ -341,19 +378,32 @@ pub fn profile_read(p: &Project, params: &Value) -> Result<Value, String> {
     Ok(preview)
 }
 
+/// JSON parameters for `profile_apply`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileApplyParams {
+    /// Built-in or project profile id; exactly one of this and `path` is allowed.
     #[serde(default)]
     pub id: Option<String>,
+    /// Filesystem path to a profile TOML; exactly one of this and `id` is allowed.
     #[serde(default)]
     pub path: Option<String>,
+    /// When non-empty, only these net names join net classes from the profile.
     #[serde(default)]
     pub nets_override: Vec<String>,
+    /// When true, return the plan JSON without mutating the project.
     #[serde(default)]
     pub dry_run: bool,
 }
 
+/// Applies a built-in or file-based interface rule profile to the project.
+///
+/// # Rules
+/// - Exactly one of `id` or `path` is given; both or neither is refused.
+/// - `nets_override` lists at most 128 names of 1 to 128 bytes each.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
 pub fn profile_apply(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, String> {
     let a: ProfileApplyParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("profile apply parameters: {e}"))?;
@@ -653,6 +703,10 @@ fn net_id_by_name(p: &Project, name: &str) -> Option<Id> {
     p.nets.iter().find(|n| n.name == name).map(|n| n.id)
 }
 
+/// True when `name` matches `pattern` with `?` and `*` wildcards.
+///
+/// # Rules
+/// - Matching is character-wise; there is no case folding.
 pub fn class_pattern_matches(pattern: &str, name: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let name: Vec<char> = name.chars().collect();

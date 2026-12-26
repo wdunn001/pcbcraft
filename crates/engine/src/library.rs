@@ -1,9 +1,19 @@
-//! Native library discovery and cached read queries, separate from document mutation.
+//! Native library discovery, cached reads, and MCP routing for library tools.
 //!
-//! `library.list` filters part listings with one `PartFilter` and pages them
-//! grouped by source; it never merges sources by rank and never mutates.
-//! Dependencies: `crates/library/src/listing.rs` for `PartListing` and `PartFilter`;
-//! `crates/library/src/listing_adapters.rs` for the symbol adapters.
+//! Host folders and installed roots feed the browser catalog and search.
+//! [`read_tool`] validates MCP names: several `library.*` tools and delegated
+//! `registry.*` tools write folders or config; inspect and list tools do not
+//! change the open design.
+//!
+//! # Rules
+//! - `library.list` filters with one `PartFilter`, pages grouped by source, and
+//!   never merges sources by rank.
+//! - Symbol libraries are cached by path, size and mtime; see the cache note below.
+//!
+//! # Dependencies
+//! - crates/library/src/listing.rs
+//! - crates/library/src/listing_adapters.rs
+//! - crates/engine/src/user_config.rs
 use crate::user_config::UserConfig;
 use pcbcraft_library::listing::{ListingSource, PartFilter, PartListing};
 use pcbcraft_library::listing_adapters::listings_from_symbols;
@@ -75,6 +85,15 @@ struct CachedSymbols {
 // Files without usable modification times are always reparsed. Restart the
 // session to refresh deliberately timestamp-preserving external replacements.
 static CACHE: OnceLock<Mutex<Vec<CachedSymbols>>> = OnceLock::new();
+/// Parses every symbol in one `.kicad_sym` library file, with a small metadata cache.
+///
+/// # Rules
+/// - The path must be a regular file with extension `kicad_sym` and at most 32 MiB.
+/// - At most two library files stay cached; rewriting a file in place can stay stale
+///   until length or mtime changes.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 pub fn symbols(path: &Path) -> Result<Arc<Vec<SymbolDefinition>>, String> {
     if path.extension().and_then(|s| s.to_str()) != Some("kicad_sym") {
         return Err("select a .kicad_sym symbol library file".into());
@@ -111,6 +130,13 @@ pub fn symbols(path: &Path) -> Result<Arc<Vec<SymbolDefinition>>, String> {
     });
     Ok(definitions)
 }
+/// Returns one named symbol from a `.kicad_sym` file.
+///
+/// # Rules
+/// - Uses [`symbols`] on `path`; an unknown `name` is an error string.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 pub fn symbol(path: &Path, name: &str) -> Result<SymbolDefinition, String> {
     symbols(path)?
         .iter()
@@ -143,6 +169,13 @@ fn with_geometry_files(
     let footprint = footprint(Path::new(text("footprint_path")?))?;
     Ok(part.with_geometry(&symbol, &footprint))
 }
+/// Reads one `.kicad_mod` footprint file.
+///
+/// # Rules
+/// - The path must be a regular file with extension `kicad_mod` and at most 32 MiB.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 pub fn footprint(path: &Path) -> Result<FootprintDefinition, String> {
     if path.extension().and_then(|s| s.to_str()) != Some("kicad_mod") {
         return Err("select a .kicad_mod footprint file".into());
@@ -151,9 +184,14 @@ pub fn footprint(path: &Path) -> Result<FootprintDefinition, String> {
 }
 /// A named folder the user registered so its symbol and footprint collections
 /// join the one library the browser shows, no matter where they live.
+///
+/// # Dependencies
+/// - crates/engine/src/user_config.rs (`library-sources.json`)
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct LibrarySource {
+    /// Display name in the browser, at most 64 characters.
     pub name: String,
+    /// Absolute path to the folder on this computer, at most 1024 characters.
     pub path: String,
     /// When set, marks this registered folder as the personal or shared library target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,7 +343,7 @@ pub fn add_folder(config: &UserConfig, path: &str, name: Option<&str>) -> Result
         "sources": self::sources(config)?["sources"].clone(),
     }))
 }
-/// Forget an added folder; the installed locations are never removed.
+/// Returns an error when `role` is not `personal` or `shared`.
 fn valid_role(role: &str) -> Result<(), String> {
     match role {
         "personal" | "shared" => Ok(()),
@@ -350,6 +388,7 @@ pub fn set_source_role(
     Ok(json!({"path": path, "role": role, "sources": self::sources(config)?["sources"].clone()}))
 }
 
+/// Returns the path of the library source marked as `personal` or `shared`.
 pub fn folder_for_role(config: &UserConfig, role: &str) -> Result<PathBuf, String> {
     valid_role(role)?;
     load_sources(config)
@@ -359,6 +398,7 @@ pub fn folder_for_role(config: &UserConfig, role: &str) -> Result<PathBuf, Strin
         .ok_or_else(|| format!("no library source is marked as {role}"))
 }
 
+/// Drops one added folder from the library source list; installed locations stay.
 pub fn remove_folder(config: &UserConfig, path: &str) -> Result<Value, String> {
     let sources_lock = library_sources_lock(config)?;
     let _sources_turn = sources_lock
@@ -440,6 +480,15 @@ fn built_in_roots() -> Vec<PathBuf> {
     }
     roots
 }
+/// Lists symbol and footprint library files under every configured root.
+///
+/// # Rules
+/// - Scans added folders and installed roots; large directories may set
+///   `scan_truncated` when the scan cap is hit.
+/// - Includes a summary of configurable connector metadata.
+///
+/// # Dependencies
+/// - crates/library/src/connector_catalog.rs
 pub fn catalog(config: &UserConfig) -> Result<Value, String> {
     let mut out = catalog_paths(config, paths(config), 4096)?;
     out["configurable_connectors"] =
@@ -515,6 +564,14 @@ fn catalog_paths(
         json!({"symbol_libraries":symbol_files,"footprint_libraries":footprint_libraries,"scan_truncated":!truncated_directories.is_empty(),"truncated_directories":truncated_directories,"license":"KiCad official libraries: CC-BY-SA-4.0 with design exception; third-party libraries retain their own licenses","license_url":"https://www.kicad.org/libraries/license/"}),
     )
 }
+/// Searches one library file for entries that match a query.
+///
+/// # Rules
+/// - `query` is at most 256 bytes and `limit` is 1 to 100; otherwise the call returns an error string.
+/// - `kind` is `symbol` or `footprint`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 pub fn search(path: &Path, kind: &str, query: &str, limit: usize) -> Result<Value, String> {
     if query.len() > 256 || limit == 0 || limit > 100 {
         return Err("query must be <=256 bytes and limit 1–100".into());
@@ -1094,6 +1151,21 @@ fn drop_in_part_arg(v: &Value, key: &str) -> Result<pcbcraft_library::DropInPart
     serde_json::from_value(v.clone()).map_err(|e| format!("{key}: {e}"))
 }
 
+/// Dispatches `library.*`, `parts.search` and `design.recents` MCP tool names.
+///
+/// # Rules
+/// - These `library.*` names write disk or config: `library.add_folder`,
+///   `library.remove_folder`, `library.set_source_role`, `library.publish`, and
+///   `library.install` (into the installed publications folder). The other
+///   `library.*` arms and `parts.search` only read.
+/// - Names starting with `registry.` delegate to [`crate::registry::read_tool`],
+///   where `registry.publish`, `registry.rebuild` and `registry.install` write.
+/// - Any other name returns an unknown-tool error.
+/// - Arguments are validated per tool; bounds match the underlying functions in this file.
+///
+/// # Dependencies
+/// - crates/engine/src/registry.rs
+/// - crates/engine/src/recents.rs
 pub fn read_tool(config: &UserConfig, name: &str, args: &Value) -> Result<Value, String> {
     let text = |key: &str| {
         args.get(key)

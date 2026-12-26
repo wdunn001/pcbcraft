@@ -1,6 +1,14 @@
-//! The designs this computer opened or saved most recently. This is host
-//! knowledge rather than design content, so it lives beside the library
-//! source list and is offered to the interface and to agents for context.
+//! The designs this computer opened or saved most recently.
+//!
+//! Host knowledge, not design content. The list lives in the user config folder
+//! and is exposed through `design.recents` and the Files page.
+//!
+//! # Rules
+//! - At most eight paths are kept; blank or overlong paths are ignored.
+//! - Remembering a path moves it to the front without duplicates.
+//!
+//! # Dependencies
+//! - crates/engine/src/user_config.rs
 use crate::user_config::UserConfig;
 use std::path::PathBuf;
 
