@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame, waits_for_library_read};
+use super::support::{TALL_SCREEN, frame};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -298,15 +298,8 @@ fn analyze_entry(name: &str) -> Option<analyze::Entry> {
     })
 }
 
-/// Paint each page, record its controls and check each for a tooltip.
-fn walk(path: &Path) {
-    let ctx = egui::Context::default();
-    ctx.all_styles_mut(|style| {
-        style.interaction.tooltip_delay = 0.0;
-        style.interaction.tooltip_grace_time = 0.0;
-        style.interaction.show_tooltips_only_when_still = false;
-    });
-    let pages: Vec<(&str, Option<&str>, Option<Tab>)> = vec![
+fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
+    vec![
         ("files", None, Some(Tab::Files)),
         ("schematic", None, Some(Tab::Schematic)),
         ("pcb", None, Some(Tab::Pcb)),
@@ -333,7 +326,53 @@ fn walk(path: &Path) {
         ("preferences-language", None, Some(Tab::Pcb)),
         ("preferences-keys", None, Some(Tab::Pcb)),
         ("preferences-assistant", None, Some(Tab::Pcb)),
-    ];
+    ]
+}
+
+fn walk_ctx() -> egui::Context {
+    let ctx = egui::Context::default();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.tooltip_grace_time = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    ctx
+}
+
+/// Lists the enabled interactive controls the audit walk paints on one page.
+fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+    let dialog = name.starts_with("preferences-") && app.capture_preferences(name);
+    if matches!(app.tab, Tab::Schematic | Tab::Pcb) {
+        app.minimap.click_open = true;
+    }
+    TALL_SCREEN.with(|tall| tall.set(true));
+    settle(ctx, app);
+    if name == "library-sources" {
+        let _ = super::support::waits_until(ctx, app, |app| {
+            app.library.sources.is_some() && app.library.pending.is_none()
+        });
+        settle(ctx, app);
+    }
+    if name == "library-collections" {
+        let _ = super::support::waits_for_library_read(ctx, app);
+        settle(ctx, app);
+    }
+    let mut listed = controls(ctx, app);
+    TALL_SCREEN.with(|tall| tall.set(false));
+    if dialog {
+        let layer = listed
+            .iter()
+            .find(|c| c.id.as_deref() == Some("tab:Appearance"))
+            .map(|c| c.layer);
+        listed.retain(|c| Some(c.layer) == layer);
+    }
+    listed
+}
+
+/// Paint each page, record its controls and check each for a tooltip.
+fn walk(path: &Path) {
+    let ctx = walk_ctx();
+    let pages = walk_page_specs();
     let mut painted: BTreeMap<String, &str> = BTreeMap::new();
     let mut no_tip: BTreeMap<String, String> = BTreeMap::new();
     let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
@@ -353,42 +392,7 @@ fn walk(path: &Path) {
                 app.message = t!("status.done.sample_design");
             }
         }
-        // A Preferences page is the dialog over the Layout tab; only what the dialog draws counts.
-        let dialog = name.starts_with("preferences-") && app.capture_preferences(name);
-        if matches!(tab, Some(Tab::Schematic | Tab::Pcb)) {
-            // The map is a peek that closes when the pointer leaves it, so
-            // whether its pin and surface were listed depended on where the
-            // pointer happened to rest. Open it the way the Map button does,
-            // which keeps it up for the whole walk of the page.
-            app.minimap.click_open = true;
-        }
-        TALL_SCREEN.with(|tall| tall.set(true));
-        settle(&ctx, &mut app);
-        if name == "library-sources" {
-            // The folder list is read on a worker thread; list the page once it is in.
-            let _ = super::support::waits_until(&ctx, &mut app, |app| {
-                app.library.sources.is_some() && app.library.pending.is_none()
-            });
-            settle(&ctx, &mut app);
-        }
-        if name == "library-collections" {
-            // The collection browser reads its folders on a worker thread;
-            // list the page only once that answer is in, so every run sees
-            // the same controls.
-            let _ = waits_for_library_read(&ctx, &mut app);
-            settle(&ctx, &mut app);
-        }
-        let mut listed = controls(&ctx, &app);
-        TALL_SCREEN.with(|tall| tall.set(false));
-        if dialog {
-            // Only what the dialog itself draws counts, not the floating canvas controls
-            // that share its layer order.
-            let layer = listed
-                .iter()
-                .find(|c| c.id.as_deref() == Some("tab:Appearance"))
-                .map(|c| c.layer);
-            listed.retain(|c| Some(c.layer) == layer);
-        }
+        let listed = listed_walk_controls(&ctx, &mut app, name);
         let mut checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
@@ -418,6 +422,127 @@ fn walk(path: &Path) {
     lines.extend(no_tip.iter().map(|(id, page)| format!("T\t{id}\t{page}")));
     lines.extend(unnamed.keys().map(|key| format!("N\t{key}")));
     append(path, &lines);
+}
+
+const BUTTON_LABEL_EXEMPTIONS: &str = include_str!("button-label-exemptions.txt");
+
+fn button_label_exemptions() -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for (number, line) in BUTTON_LABEL_EXEMPTIONS.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((id, reason)) = line.split_once('|') else {
+            return Err(format!(
+                "button-label-exemptions.txt line {}: expected `id | reason`",
+                number + 1
+            ));
+        };
+        let id = id.trim();
+        let reason = reason.trim();
+        if id.is_empty() || reason.is_empty() {
+            return Err(format!(
+                "button-label-exemptions.txt line {}: id and reason are required",
+                number + 1
+            ));
+        }
+        out.push((id.to_owned(), reason.to_owned()));
+    }
+    Ok(out)
+}
+
+fn button_label_matches_pattern(pattern: &str, id: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => id.starts_with(prefix),
+        None => pattern == id,
+    }
+}
+
+fn button_label_exempt(exempt: &[(String, String)], id: &str) -> bool {
+    exempt
+        .iter()
+        .any(|(pattern, _)| button_label_matches_pattern(pattern, id))
+}
+
+fn button_label_words(label: &str) -> usize {
+    label.split_whitespace().filter(|w| !w.is_empty()).count()
+}
+
+/// Every button on audit walk pages has at most three words in its accessible name.
+///
+/// The walk lists controls as `button:` plus the name from `widget_info`, which can differ
+/// from the glyphs painted on screen (for example two Apply buttons named Apply thickness
+/// and Apply substrate).
+#[test]
+fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
+    let exempt = button_label_exemptions()?;
+    let ctx = walk_ctx();
+    let mut seen = BTreeSet::new();
+    let mut button_ids = Vec::new();
+    let mut problems = Vec::new();
+    for (name, arg, tab) in walk_page_specs() {
+        let mut app = sample_app(arg);
+        if let Some(tab) = tab {
+            app.tab = tab;
+        }
+        if let Some(entry) = analyze_entry(name) {
+            app.analyze.entry = entry;
+            if entry == analyze::Entry::NetClasses {
+                app.tool_call(
+                    "netclass.add",
+                    json!({"name": "High speed", "clearance": 0.15, "width": 0.15}),
+                );
+                app.message = t!("status.done.sample_design");
+            }
+        }
+        if name.starts_with("preferences-") {
+            let _ = app.capture_preferences(name);
+        }
+        for control in listed_walk_controls(&ctx, &mut app, name) {
+            if control.kind != "button" {
+                continue;
+            }
+            let Some(id) = control.id.as_ref() else {
+                continue;
+            };
+            let Some(label) = id.strip_prefix("button:") else {
+                continue;
+            };
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            button_ids.push(id.clone());
+            if button_label_exempt(&exempt, id) {
+                continue;
+            }
+            let words = button_label_words(label);
+            if words > 3 {
+                problems.push(format!("button:{label} on {name} has {words} words"));
+            }
+        }
+    }
+    for (pattern, _) in &exempt {
+        if !button_ids
+            .iter()
+            .any(|id| button_label_matches_pattern(pattern, id))
+        {
+            problems.push(format!(
+                "stale exemption in button-label-exemptions.txt: {pattern}"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        problems.sort();
+        problems.dedup();
+        Err(format!(
+            "{} long button label(s); shorten each or add `id | reason` to button-label-exemptions.txt:\n{}",
+            problems.len(),
+            problems.join("\n")
+        ))
+    }
 }
 
 /// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.

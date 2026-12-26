@@ -3235,6 +3235,7 @@ impl App {
             if ui
                 .button(t!("board.stackup_section.set_thickness"))
                 .on_hover_text(t!("board.stackup_section.set_thickness.tip"))
+                .named("Apply thickness")
                 .clicked()
             {
                 let thickness = self.notes_thick;
@@ -3256,6 +3257,7 @@ impl App {
             if ui
                 .button(t!("board.stackup_section.set_substrate"))
                 .on_hover_text(t!("board.stackup_section.set_substrate.tip"))
+                .named("Apply substrate")
                 .clicked()
             {
                 let er = self.notes_er;
