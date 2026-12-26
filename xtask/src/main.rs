@@ -1168,11 +1168,11 @@ fn visual_gate(_args: &[String]) -> Result<(), String> {
     )
 }
 
-/// Fails when a baseline PNG has no matching current file or sizes differ beyond tolerance.
+/// Fails when a baseline PNG has no matching current file or file bytes differ.
 fn run_visual_gate(baselines_dir: &Path, current_dir: &Path) -> Result<(), String> {
     if !baselines_dir.is_dir() {
         return Err(format!(
-            "baselines directory not found: {}. Run `cargo xtask screenshots` first.",
+            "baselines directory not found: {}. Run `cargo xtask screenshots --out target/baselines` first.",
             baselines_dir.display()
         ));
     }
@@ -1193,21 +1193,10 @@ fn run_visual_gate(baselines_dir: &Path, current_dir: &Path) -> Result<(), Strin
             continue;
         }
 
-        // Compare images by checking file sizes first (quick check)
-        let baseline_size = std::fs::metadata(&baseline)
-            .map_err(|e| e.to_string())?
-            .len();
-        let current_size = std::fs::metadata(&current)
-            .map_err(|e| e.to_string())?
-            .len();
-
-        // Allow 1% difference in file size (compression variations)
-        let max_diff = (baseline_size as f64 * 0.01) as u64;
-        if (baseline_size as i64 - current_size as i64).unsigned_abs() > max_diff {
-            differences.push(format!(
-                "screenshot differs: {} (baseline: {} bytes, current: {} bytes)",
-                stem, baseline_size, current_size
-            ));
+        let baseline_bytes = std::fs::read(&baseline).map_err(|e| e.to_string())?;
+        let current_bytes = std::fs::read(&current).map_err(|e| e.to_string())?;
+        if baseline_bytes != current_bytes {
+            differences.push(format!("screenshot differs: {stem}"));
         }
         checked += 1;
     }
@@ -1269,7 +1258,9 @@ mod visual_gate_tests {
     fn changed_screenshot_fails_visual_gate() -> Result<(), String> {
         let (baselines, current) = temp_pair("diff")?;
         write_png(&baselines, "schematic", &vec![0u8; 10_000])?;
-        write_png(&current, "schematic", &vec![0u8; 8_000])?;
+        let mut changed = vec![0u8; 10_000];
+        changed[0] = 1;
+        write_png(&current, "schematic", &changed)?;
         match run_visual_gate(&baselines, &current) {
             Err(msg) if msg.contains("schematic") => Ok(()),
             Err(msg) => Err(format!("unexpected error: {msg}")),
