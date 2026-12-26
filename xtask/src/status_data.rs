@@ -1,10 +1,10 @@
 //! `cargo xtask status-data` writes `site/src/data/status.json` from tracker, sources and ROADMAP.md.
 //! # Rules
-//! - Only `DEFAULT_REPO` is read, never the old tracker. `--refresh` uses `curl`.
+//! - `DEFAULT_REPO` is the default for `--repo`; the old tracker is never read. `--refresh` uses `curl`.
 //! - Built needs a merge and the first green run on its merge commit or a later one.
 //! - Released needs a release published after the merge. Other states come from the Tags line.
 //! - `tested` needs a `test:` name that matches a `#[test]`. Misses go to `missing_tests`.
-//! - Output is byte stable and sorted. Unknown tags and bad references only warn.
+//! - Output is byte stable and sorted. Unknown tags, a missing Tags line and bad refs only warn.
 //! - A final guard fails the run if an internal host, address or path survives.
 //! # Dependencies
 //! - site/src/data/status.schema.json
