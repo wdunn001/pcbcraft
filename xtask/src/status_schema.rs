@@ -1,16 +1,12 @@
-//! JSON Schema checker for `site/src/data/status.schema.json`.
-//!
-//! `cargo xtask status-data` validates output before write; `--check` validates a file on disk.
-//!
+//! JSON Schema checker for `site/src/data/status.schema.json`; `cargo xtask status-data` validates output before write and `--check` validates a file on disk.
 //! # Rules
-//! - Keywords: `type`, `enum`, `const`, `required`, `properties`, `additionalProperties: false`,
-//!   `items`, `minimum`, `oneOf`, `$ref` (local `#/$defs/name` only) and `$defs`.
+//! - Known keywords are `type`, `enum`, `const`, `required`, `properties` and `additionalProperties`.
+//! - Also supported: `items`, `minimum`, `oneOf`, `$ref`, `$defs`, `$schema`, `$id`, `title` and `description`.
+//! - `$ref` resolves local `#/$defs/name` references only.
 //! - Any other keyword in the schema is an error.
-//!
 //! # Dependencies
 //! - site/src/data/status.schema.json
 //! - xtask/src/status_data.rs
-//!
 //! # Do not
 //! - Grow this into a general validator. Add a keyword only when the schema needs it.
 use serde_json::Value;
