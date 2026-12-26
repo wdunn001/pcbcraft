@@ -503,6 +503,9 @@ fn net_rows(env: &Env, path: &str, unit_key: &str) -> Vec<Row> {
                     .count()
             };
             let mut r = row(path, &format!("net:{}", n.id), RowKind::Net, n.name.clone());
+            if n.private {
+                r.sub = t!("tree.net_private");
+            }
             r.count = if unit_key == "pads" {
                 t!("tree.pads", n = count)
             } else {
@@ -1224,6 +1227,9 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
                     .filter(|p| p.net == Some(n.id))
                     .count();
                 let mut r = row(key, &format!("net:{}", n.id), RowKind::Net, n.name.clone());
+                if n.private {
+                    levels.push(t!("tree.net_private"));
+                }
                 r.sub = levels.join(" ");
                 r.count = t!("tree.pads", n = pads);
                 r.swatch = Some(net_colour(&c, n.id));
@@ -4336,6 +4342,9 @@ impl crate::App {
                 self.art_layer_properties(ui, id);
             }
         } else if last.starts_with("net:") || key == "nets" {
+            if let Some(id) = last.strip_prefix("net:").and_then(|s| s.parse::<Id>().ok()) {
+                self.net_properties(ui, id);
+            }
             ui.label(crate::fonts::title(t!("tree.net_settings")));
             self.nets_tab(ui);
         } else {

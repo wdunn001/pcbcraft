@@ -148,6 +148,7 @@ pub fn expand_instance(
         project.nets.push(Net {
             id: new_id,
             name: candidate,
+            private: old.private,
             target_length: old.target_length,
             length_tolerance: old.length_tolerance,
             instance: Some(inst.id),
@@ -450,6 +451,7 @@ mod sheet_instance_tests {
         p.nets.push(Net {
             id: net,
             name: "LOCAL".into(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             instance: None,

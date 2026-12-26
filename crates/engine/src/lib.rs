@@ -630,10 +630,23 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "net.rename",
-            "Rename an existing net; the new name must be unique",
+            "Rename an existing net; the new name must be unique among public nets",
             schema(
                 json!({"id":id_schema(),"name":{"type":"string"}}),
                 &["id", "name"],
+            ),
+        ),
+        (
+            "net.set_private",
+            "Set a net private to one schematic page or public again",
+            schema(
+                json!({
+                    "id": id_schema(),
+                    "private": {"type": "boolean"},
+                    "keep_page": id_schema(),
+                    "join": {"type": "boolean"}
+                }),
+                &["id", "private"],
             ),
         ),
         (
@@ -4418,7 +4431,12 @@ fn import_nets(p: &mut Project, next: &mut Id, a: &NetlistImportParams) -> Resul
     let mut created = 0usize;
     let mut assigned = 0usize;
     for (name, pins) in &plan {
-        let id = match p.nets.iter().find(|n| &n.name == name).map(|n| n.id) {
+        let id = match p
+            .nets
+            .iter()
+            .find(|n| !n.private && &n.name == name)
+            .map(|n| n.id)
+        {
             Some(id) => id,
             None => {
                 let id = allocate(next)?;
@@ -5023,6 +5041,7 @@ fn command_triggers_board_sync(command: &str) -> bool {
             | "variant.clear_footprint"
             | "net.create"
             | "net.rename"
+            | "net.set_private"
             | "net.swap"
             | "net.connect"
             | "net.disconnect"
@@ -8170,6 +8189,14 @@ struct RenameParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SetPrivateParams {
+    id: Id,
+    private: bool,
+    keep_page: Option<Id>,
+    join: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MoveToSheet {
     id: Id,
     sheet: Id,
@@ -9738,7 +9765,12 @@ fn bus_members(
     let mut created = 0;
     for i in 0..count {
         let name = format!("{stem}{i}");
-        let id = match p.nets.iter().find(|n| n.name == name).map(|n| n.id) {
+        let id = match p
+            .nets
+            .iter()
+            .find(|n| !n.private && n.name == name)
+            .map(|n| n.id)
+        {
             Some(id) => id,
             None => {
                 let id = allocate(next)?;
@@ -10110,6 +10142,7 @@ fn merge_design_block_template(
         p.nets.push(Net {
             id: *id_map.get(&net.id).ok_or_else(missing)?,
             name: net.name.clone(),
+            private: net.private,
             target_length: net.target_length,
             length_tolerance: net.length_tolerance,
             instance: None,
@@ -11062,6 +11095,217 @@ fn merge_net_into(p: &mut Project, source: Id, target: Id) -> Result<(), Error> 
     Ok(())
 }
 
+/// Move routed copper components that touch only moved pads to their new private net,
+/// and remove any bridging copper that connects pads across split nets.
+fn split_routed_copper(p: &mut Project, orig_net: Id, pad_targets: &[(Point, Id)]) {
+    const SNAP: f64 = 0.05;
+    let track_indices: Vec<usize> = p
+        .board
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.net == orig_net)
+        .map(|(i, _)| i)
+        .collect();
+    let via_indices: Vec<usize> = p
+        .board
+        .vias
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.net == orig_net)
+        .map(|(i, _)| i)
+        .collect();
+    let nt = track_indices.len();
+    let nv = via_indices.len();
+    let mut visited_t = vec![false; nt];
+    let mut visited_v = vec![false; nv];
+    let mut remove_t = Vec::new();
+    let mut remove_v = Vec::new();
+
+    for start_ti in 0..nt {
+        if visited_t[start_ti] {
+            continue;
+        }
+        visited_t[start_ti] = true;
+        let mut comp_t = vec![start_ti];
+        let mut comp_v = Vec::new();
+        let mut queue_t = vec![start_ti];
+        let mut queue_v = Vec::new();
+        while !queue_t.is_empty() || !queue_v.is_empty() {
+            while let Some(ti) = queue_t.pop() {
+                let tr = &p.board.tracks[track_indices[ti]];
+                for (tj, &idx) in track_indices.iter().enumerate() {
+                    if !visited_t[tj] {
+                        let o = &p.board.tracks[idx];
+                        if o.layer == tr.layer
+                            && (tr.start.distance(o.start) <= SNAP
+                                || tr.start.distance(o.end) <= SNAP
+                                || tr.end.distance(o.start) <= SNAP
+                                || tr.end.distance(o.end) <= SNAP)
+                        {
+                            visited_t[tj] = true;
+                            comp_t.push(tj);
+                            queue_t.push(tj);
+                        }
+                    }
+                }
+                for (vj, &idx) in via_indices.iter().enumerate() {
+                    if !visited_v[vj] {
+                        let v = &p.board.vias[idx];
+                        if tr.start.distance(v.position) <= SNAP
+                            || tr.end.distance(v.position) <= SNAP
+                        {
+                            visited_v[vj] = true;
+                            comp_v.push(vj);
+                            queue_v.push(vj);
+                        }
+                    }
+                }
+            }
+            while let Some(vi) = queue_v.pop() {
+                let v = &p.board.vias[via_indices[vi]];
+                for (tj, &idx) in track_indices.iter().enumerate() {
+                    if !visited_t[tj] {
+                        let o = &p.board.tracks[idx];
+                        if o.start.distance(v.position) <= SNAP
+                            || o.end.distance(v.position) <= SNAP
+                        {
+                            visited_t[tj] = true;
+                            comp_t.push(tj);
+                            queue_t.push(tj);
+                        }
+                    }
+                }
+            }
+        }
+        let mut touched = BTreeSet::new();
+        for &ti in &comp_t {
+            let tr = &p.board.tracks[track_indices[ti]];
+            for &(pt, net_id) in pad_targets {
+                if tr.start.distance(pt) <= SNAP || tr.end.distance(pt) <= SNAP {
+                    touched.insert(net_id);
+                }
+            }
+        }
+        for &vi in &comp_v {
+            let v = &p.board.vias[via_indices[vi]];
+            for &(pt, net_id) in pad_targets {
+                if v.position.distance(pt) <= SNAP {
+                    touched.insert(net_id);
+                }
+            }
+        }
+        if touched.len() == 1 {
+            if let Some(&target) = touched.iter().next()
+                && target != orig_net
+            {
+                for ti in comp_t {
+                    p.board.tracks[track_indices[ti]].net = target;
+                }
+                for vi in comp_v {
+                    p.board.vias[via_indices[vi]].net = target;
+                }
+            }
+        } else if touched.len() > 1 {
+            for ti in comp_t {
+                remove_t.push(track_indices[ti]);
+            }
+            for vi in comp_v {
+                remove_v.push(via_indices[vi]);
+            }
+        }
+    }
+    for vi in 0..nv {
+        if visited_v[vi] {
+            continue;
+        }
+        let v = &p.board.vias[via_indices[vi]];
+        let mut touched = BTreeSet::new();
+        for &(pt, net_id) in pad_targets {
+            if v.position.distance(pt) <= SNAP {
+                touched.insert(net_id);
+            }
+        }
+        if touched.len() == 1
+            && let Some(&target) = touched.iter().next()
+            && target != orig_net
+        {
+            p.board.vias[via_indices[vi]].net = target;
+        } else if touched.len() > 1 {
+            remove_v.push(via_indices[vi]);
+        }
+    }
+    remove_t.sort_unstable();
+    remove_t.dedup();
+    for idx in remove_t.into_iter().rev() {
+        p.board.tracks.remove(idx);
+    }
+    remove_v.sort_unstable();
+    remove_v.dedup();
+    for idx in remove_v.into_iter().rev() {
+        p.board.vias.remove(idx);
+    }
+    let mut remove_z = Vec::new();
+    for (zi, zone) in p.board.zones.iter_mut().enumerate() {
+        if zone.net != orig_net {
+            continue;
+        }
+        let mut touched = BTreeSet::new();
+        for &(pt, net_id) in pad_targets {
+            if pcbcraft_geom::point_in_polygon(pt, &zone.outline) {
+                touched.insert(net_id);
+            }
+        }
+        if touched.len() == 1 {
+            if let Some(&target) = touched.iter().next()
+                && target != orig_net
+            {
+                zone.net = target;
+            }
+        } else if touched.len() > 1 {
+            remove_z.push(zi);
+        }
+    }
+    for idx in remove_z.into_iter().rev() {
+        p.board.zones.remove(idx);
+    }
+}
+
+/// Schematic page nearest `position` based on nearby pins, ports or drawn wires.
+fn label_placement_page(p: &Project, position: Point) -> Id {
+    let mut best = (f64::INFINITY, 0);
+    for comp in &p.components {
+        for pin in &comp.pins {
+            if let Some(pt) = comp.pin_position(&pin.number) {
+                let d = pt.distance(position);
+                if d <= 1.0 && d < best.0 {
+                    best = (d, comp.sheet);
+                }
+            }
+        }
+    }
+    for port in &p.ports {
+        let d = port.position.distance(position);
+        if d <= 1.0 && d < best.0 {
+            best = (d, port.sheet);
+        }
+    }
+    for w in &p.drawn_wires {
+        if w.net.is_some()
+            && let Some(d) = w
+                .points
+                .windows(2)
+                .map(|s| pcbcraft_geom::point_segment(position, s[0], s[1]))
+                .min_by(f64::total_cmp)
+            && d <= 1.0
+            && d < best.0
+        {
+            best = (d, p.schematic_drawn_wire_page(w));
+        }
+    }
+    best.1
+}
+
 fn net_label_for_conflict(p: &Project, id: Id) -> Value {
     p.nets
         .iter()
@@ -11617,6 +11861,7 @@ fn run_command(
         | "footprint.find"
         | "net.create"
         | "net.rename"
+        | "net.set_private"
         | "board.unroute"
         | "net.unroute"
         | "track.cleanup"
@@ -13488,7 +13733,22 @@ fn run_command_part_3(
             if a.name.is_empty() || a.name.len() > 128 {
                 return Err(Error::Invalid("net name must be 1 to 128 bytes".into()));
             }
-            if p.nets.iter().any(|n| n.id != a.id && n.name == a.name) {
+            let is_private = p
+                .nets
+                .iter()
+                .find(|n| n.id == a.id)
+                .ok_or_else(missing)?
+                .private;
+            if is_private && Project::is_power_net_name(&a.name) {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power net name".into(),
+                ));
+            }
+            if !is_private
+                && p.nets
+                    .iter()
+                    .any(|n| n.id != a.id && !n.private && n.name == a.name)
+            {
                 return Err(Error::Invalid("net name already in use".into()));
             }
             let net = p
@@ -13498,6 +13758,154 @@ fn run_command_part_3(
                 .ok_or_else(missing)?;
             net.name = a.name;
             Ok(json!({"id": a.id}))
+        }
+        "net.set_private" => {
+            let a: SetPrivateParams = parse(params)?;
+            let orig_net = p
+                .nets
+                .iter()
+                .find(|n| n.id == a.id)
+                .cloned()
+                .ok_or_else(missing)?;
+            if a.private {
+                match p.net_private_block_reason(a.id) {
+                    Some(pcbcraft_doc::NetPrivateBlock::SymbolOrPort) => {
+                        return Err(Error::Invalid(
+                            "a net carrying a power or global symbol or port cannot be set private"
+                                .into(),
+                        ));
+                    }
+                    Some(pcbcraft_doc::NetPrivateBlock::PowerName) => {
+                        return Err(Error::Invalid(
+                            "a net with a power rail name cannot be set private".into(),
+                        ));
+                    }
+                    None => {}
+                }
+                if orig_net.private {
+                    return Ok(json!({"id": a.id, "private": true, "split": []}));
+                }
+                let pages = p.net_all_pages(a.id);
+                if pages.len() <= 1 {
+                    if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                        net.private = true;
+                    }
+                    return Ok(json!({"id": a.id, "private": true, "split": []}));
+                }
+                let keep_page = a
+                    .keep_page
+                    .ok_or_else(|| Error::Invalid("choose which page keeps this net".into()))?;
+                if !pages.contains(&keep_page) {
+                    return Err(Error::Invalid(
+                        "keep_page must be one of the pages carrying this net".into(),
+                    ));
+                }
+                let wire_pages: Vec<(usize, Id)> = p
+                    .drawn_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.net == Some(a.id))
+                    .map(|(i, w)| (i, p.schematic_drawn_wire_page(w)))
+                    .collect();
+                let label_pages: Vec<(usize, Id)> = p
+                    .labels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.net == a.id)
+                    .map(|(i, l)| (i, p.schematic_label_page(l)))
+                    .collect();
+                let pin_wire_pages: Vec<(usize, Id)> = p
+                    .wires
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.net == a.id)
+                    .filter_map(|(i, w)| Some((i, p.component(w.from.component)?.sheet)))
+                    .collect();
+                let mut page_to_net = std::collections::BTreeMap::new();
+                let mut split_ids = Vec::new();
+                for &page in &pages {
+                    if page != keep_page {
+                        let new_id = allocate(next)?;
+                        let mut new_net = orig_net.clone();
+                        new_net.id = new_id;
+                        new_net.private = true;
+                        p.nets.push(new_net);
+                        page_to_net.insert(page, new_id);
+                        split_ids.push(new_id);
+                    }
+                }
+                if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                    net.private = true;
+                }
+                let mut moved_pins: Vec<(Id, String, Id)> = Vec::new();
+                for comp in &mut p.components {
+                    if let Some(&new_id) = page_to_net.get(&comp.sheet) {
+                        for pin in &mut comp.pins {
+                            if pin.net == Some(a.id) {
+                                pin.net = Some(new_id);
+                                moved_pins.push((comp.id, pin.number.clone(), new_id));
+                            }
+                        }
+                    }
+                }
+                let mut pad_targets: Vec<(Point, Id)> = Vec::new();
+                for fp in &mut p.board.footprints {
+                    for pad in &mut fp.pads {
+                        if pad.net == Some(a.id) {
+                            let target = moved_pins
+                                .iter()
+                                .find(|(cid, pnum, _)| *cid == fp.component && *pnum == pad.number)
+                                .map(|(_, _, new_id)| *new_id)
+                                .unwrap_or(a.id);
+                            pad.net = Some(target);
+                        }
+                    }
+                    for pad in &fp.pads {
+                        if let Some(target) = pad.net.filter(|&n| {
+                            n == a.id || page_to_net.values().any(|&new_id| new_id == n)
+                        }) {
+                            pad_targets.push((fp.pad_world_position(pad), target));
+                        }
+                    }
+                }
+                for (i, page) in wire_pages {
+                    if let Some(&new_id) = page_to_net.get(&page) {
+                        p.drawn_wires[i].net = Some(new_id);
+                    }
+                }
+                for (i, page) in label_pages {
+                    if let Some(&new_id) = page_to_net.get(&page) {
+                        p.labels[i].net = new_id;
+                    }
+                }
+                for (i, page) in pin_wire_pages {
+                    if let Some(&new_id) = page_to_net.get(&page) {
+                        p.wires[i].net = new_id;
+                    }
+                }
+                split_routed_copper(p, a.id, &pad_targets);
+                Ok(json!({"id": a.id, "private": true, "keep_page": keep_page, "split": split_ids}))
+            } else {
+                let target = p
+                    .nets
+                    .iter()
+                    .find(|n| n.id != a.id && !n.private && n.name == orig_net.name)
+                    .map(|n| n.id);
+                if let Some(target) = target {
+                    if a.join == Some(false) {
+                        return Err(Error::Invalid(
+                            "a public net with this name already exists".into(),
+                        ));
+                    }
+                    p.merge_net(a.id, target);
+                    Ok(json!({"id": target, "private": false, "merged_into": target}))
+                } else {
+                    if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                        net.private = false;
+                    }
+                    Ok(json!({"id": a.id, "private": false, "merged_into": null}))
+                }
+            }
         }
         // board.unroute: removes every track and via from the board; revision and undo apply as for any command.
         "board.unroute" => {
@@ -16763,6 +17171,11 @@ fn run_command_part_9(
                     "port name must be 1 to 63 letters, digits or underscores".into(),
                 ));
             }
+            if p.nets.iter().any(|n| n.id == a.net && n.private) {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a hierarchy port".into(),
+                ));
+            }
             if !p.nets.iter().any(|n| n.id == a.net) {
                 return Err(missing());
             }
@@ -17026,7 +17439,7 @@ fn run_command_part_10(
                     Some(wanted) => p
                         .nets
                         .iter()
-                        .find(|n| n.name == wanted)
+                        .find(|n| !n.private && n.name == wanted)
                         .map(|n| n.id)
                         .ok_or_else(|| Error::Invalid(format!("net {wanted} does not exist")))?,
                     None => p
@@ -17769,34 +18182,72 @@ fn run_command_part_11(
                 None => a.net.ok_or_else(missing)?,
                 Some(raw) => {
                     let name = checked_net_name(raw)?;
-                    let named = p.nets.iter().find(|n| n.name == name).map(|n| n.id);
-                    match (a.net, named) {
-                        (Some(net), Some(target)) if net != target => {
-                            merge_net_into(p, net, target)?;
-                            merged = Some(net);
-                            target
+                    let net_is_private = a
+                        .net
+                        .is_some_and(|id| p.nets.iter().any(|n| n.id == id && n.private));
+                    if net_is_private {
+                        let id = a.net.ok_or_else(missing)?;
+                        if let Some(n) = p.nets.iter_mut().find(|n| n.id == id) {
+                            n.name = name;
                         }
-                        (Some(net), Some(_)) => net,
-                        (Some(net), None) => {
-                            if let Some(n) = p.nets.iter_mut().find(|n| n.id == net) {
-                                n.name = name;
+                        id
+                    } else {
+                        let label_page = label_placement_page(p, a.position);
+                        let local_private = if a.net.is_none() {
+                            p.nets
+                                .iter()
+                                .find(|n| {
+                                    n.private
+                                        && n.name == name
+                                        && (p.net_all_pages(n.id).contains(&label_page)
+                                            || (p.net_all_pages(n.id).is_empty()
+                                                && label_page == 0))
+                                })
+                                .map(|n| n.id)
+                        } else {
+                            None
+                        };
+                        let named = local_private.or_else(|| {
+                            p.nets
+                                .iter()
+                                .find(|n| !n.private && n.name == name)
+                                .map(|n| n.id)
+                        });
+                        match (a.net, named) {
+                            (Some(net), Some(target)) if net != target => {
+                                merge_net_into(p, net, target)?;
+                                merged = Some(net);
+                                target
                             }
-                            net
-                        }
-                        (None, Some(target)) => target,
-                        (None, None) => {
-                            let id = allocate(next)?;
-                            p.nets.push(Net {
-                                id,
-                                name,
-                                ..Default::default()
-                            });
-                            created = true;
-                            id
+                            (Some(net), Some(_)) => net,
+                            (Some(net), None) => {
+                                if let Some(n) = p.nets.iter_mut().find(|n| n.id == net) {
+                                    n.name = name;
+                                }
+                                net
+                            }
+                            (None, Some(target)) => target,
+                            (None, None) => {
+                                let id = allocate(next)?;
+                                p.nets.push(Net {
+                                    id,
+                                    name,
+                                    ..Default::default()
+                                });
+                                created = true;
+                                id
+                            }
                         }
                     }
                 }
             };
+            if (a.kind == "power" || a.kind == "global")
+                && p.nets.iter().any(|n| n.id == net && n.private)
+            {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power or global symbol".into(),
+                ));
+            }
             if a.kind == "junction"
                 && !p
                     .drawn_wires
@@ -17966,7 +18417,11 @@ fn run_command_part_11(
             let mut a = a;
             if let Some(raw) = a.name.take() {
                 let name = checked_net_name(&raw)?;
-                let found = p.nets.iter().find(|n| n.name == name).map(|n| n.id);
+                let found = p
+                    .nets
+                    .iter()
+                    .find(|n| !n.private && n.name == name)
+                    .map(|n| n.id);
                 a.net = Some(match found {
                     Some(id) => id,
                     None => {
@@ -18006,6 +18461,13 @@ fn run_command_part_11(
             }
             let kind = a.kind.unwrap_or_else(|| p.labels[index].kind.clone());
             let net = a.net.unwrap_or_else(|| p.labels[index].net);
+            if (kind == "power" || kind == "global")
+                && p.nets.iter().any(|n| n.id == net && n.private)
+            {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power or global symbol".into(),
+                ));
+            }
             let style = match a.style.as_deref() {
                 Some(chosen) => label_style(&kind, Some(chosen))?,
                 None if kind == "power" => p.labels[index].style.clone(),

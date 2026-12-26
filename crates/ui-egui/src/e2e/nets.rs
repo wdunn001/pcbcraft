@@ -681,3 +681,260 @@ fn a_newcomer_marks_an_unused_pin_so_no_one_asks_again() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apart()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("schematic.new_sheet", json!({"name": "Page 1"}));
+    let page1 = app
+        .project
+        .sheets
+        .iter()
+        .find(|s| s.name == "Page 1")
+        .map(|s| s.id)
+        .ok_or("Page 1 should exist")?;
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":20.0,"y":20.0}}),
+    );
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","reference":"R2","value":"1k","position":{"x":40.0,"y":30.0}}),
+    );
+    let r1 = app.project.components.first().ok_or("R1 should exist")?.id;
+    let r2 = app.project.components.get(1).ok_or("R2 should exist")?.id;
+    app.tool_call(
+        "schematic.move_component",
+        json!({"id": r2, "sheet": page1}),
+    );
+    app.tool_call("net.create", json!({"name": "SIG"}));
+    let sig_id = app.project.nets[0].id;
+    app.tool_call(
+        "net.connect",
+        json!({"net": sig_id, "pins": [{"component": r1, "pin": "1"}]}),
+    );
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "layers".to_owned();
+    app.select(None);
+    app.tree.expanded.insert("nets".to_owned());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:SIG")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Private")?,
+        "Properties shows Private on the selected net: {}",
+        app.message
+    );
+    tap_properties(&ctx, &mut app, "checkbox:Private")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.project
+            .nets
+            .iter()
+            .find(|n| n.id == sig_id)
+            .is_some_and(|n| n.private),
+        "toggling Private marks the net private: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "private")?,
+        "the tree and net list mark the private net"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Private")?,
+        "toggling Private keeps the net selected in Properties"
+    );
+
+    // Placing a same-named label on Page 1 must create a separate public net.
+    let r2_pos = app.project.components[1]
+        .pin_position("1")
+        .ok_or("R2 pin 1 should have a position")?;
+    app.tool_call(
+        "label.place",
+        json!({"kind": "label", "name": "SIG", "position": {"x": r2_pos.x, "y": r2_pos.y}}),
+    );
+    let sigs: Vec<&pcbcraft_doc::Net> = app
+        .project
+        .nets
+        .iter()
+        .filter(|n| n.name == "SIG")
+        .collect();
+    assert_eq!(sigs.len(), 2, "the same-named net on Page 1 stays separate");
+    assert_eq!(
+        sigs.iter().filter(|n| n.private).count(),
+        1,
+        "one SIG is private and the other is public"
+    );
+
+    // Setting Private on a multi-page net asks which page keeps it.
+    app.tool_call("net.create", json!({"name": "SPAN"}));
+    let span_id = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "SPAN")
+        .map(|n| n.id)
+        .ok_or("SPAN should exist")?;
+    app.tool_call(
+        "net.connect",
+        json!({"net": span_id, "pins": [{"component": r1, "pin": "2"}, {"component": r2, "pin": "2"}]}),
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    scrolled_to_left(&ctx, &mut app, "SPAN")?;
+    tap_left(&ctx, &mut app, "SPAN")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_properties(&ctx, &mut app, "checkbox:Private")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Keep net on one page")?,
+        "setting a multi-page net private opens the keep-page dialog"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Keep on Main")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let spans: Vec<&pcbcraft_doc::Net> = app
+        .project
+        .nets
+        .iter()
+        .filter(|n| n.name == "SPAN")
+        .collect();
+    assert_eq!(spans.len(), 2, "other page moves to a new private net");
+    assert!(spans.iter().all(|n| n.private));
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sets_a_net_public_again_and_it_joins_by_name() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("schematic.new_sheet", json!({"name": "Page 1"}));
+    let page1 = app
+        .project
+        .sheets
+        .iter()
+        .find(|s| s.name == "Page 1")
+        .map(|s| s.id)
+        .ok_or("Page 1 should exist")?;
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":20.0,"y":20.0}}),
+    );
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","reference":"R2","value":"1k","position":{"x":40.0,"y":30.0}}),
+    );
+    let r1 = app.project.components.first().ok_or("R1 should exist")?.id;
+    let r2 = app.project.components.get(1).ok_or("R2 should exist")?.id;
+    app.tool_call(
+        "schematic.move_component",
+        json!({"id": r2, "sheet": page1}),
+    );
+    app.tool_call("net.create", json!({"name": "SIG"}));
+    let priv_id = app.project.nets[0].id;
+    app.tool_call(
+        "net.connect",
+        json!({"net": priv_id, "pins": [{"component": r1, "pin": "1"}]}),
+    );
+    app.tool_call("net.set_private", json!({"id": priv_id, "private": true}));
+    app.tool_call("net.create", json!({"name": "SIG"}));
+    let pub_id = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.id != priv_id)
+        .map(|n| n.id)
+        .ok_or("public SIG should exist")?;
+    app.tool_call(
+        "net.connect",
+        json!({"net": pub_id, "pins": [{"component": r2, "pin": "1"}]}),
+    );
+
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Schematic);
+    open_tree_row(&ctx, &mut app, "nets");
+    app.tree.selected_key = Some(format!("nets/net:{priv_id}"));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_properties(&ctx, &mut app, "checkbox:Private")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Join public net?")?,
+        "setting a private net public asks before joining an existing public net"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Join SIG")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let sigs: Vec<&pcbcraft_doc::Net> = app
+        .project
+        .nets
+        .iter()
+        .filter(|n| n.name == "SIG")
+        .collect();
+    assert_eq!(sigs.len(), 1, "the two nets joined by name");
+    assert!(!sigs[0].private, "the joined net is public");
+    assert_eq!(
+        app.project
+            .components
+            .iter()
+            .filter(|c| c.pins.iter().any(|p| p.net == Some(sigs[0].id)))
+            .count(),
+        2,
+        "both components' pins now share the kept public net"
+    );
+
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?
+        .undo()
+        .map_err(|e| e.to_string())?;
+    app.refresh();
+    assert_eq!(
+        app.project.nets.iter().filter(|n| n.name == "SIG").count(),
+        2,
+        "one undo restores the private net"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> {
+    let mut old_project = pcbcraft_doc::Project::default();
+    old_project.nets.push(pcbcraft_doc::Net {
+        id: 1,
+        name: "VCC".into(),
+        ..Default::default()
+    });
+    old_project.nets.push(pcbcraft_doc::Net {
+        id: 2,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    let mut value = serde_json::to_value(&old_project).map_err(|e| e.to_string())?;
+    if let Some(nets) = value.get_mut("nets").and_then(|v| v.as_array_mut()) {
+        for n in nets {
+            if let Some(obj) = n.as_object_mut() {
+                obj.remove("private");
+            }
+        }
+    }
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("legacy.pcbcraft");
+    let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    let loaded = pcbcraft_io::load_for_open(&path)?;
+
+    let mut session = pcbcraft_engine::Session::default();
+    session
+        .open_project(loaded)
+        .map_err(|e| format!("open failed: {e}"))?;
+    assert_eq!(session.project.nets.len(), 2);
+    assert!(
+        session.project.nets.iter().all(|n| !n.private),
+        "older nets without a private field open as public"
+    );
+    Ok(())
+}

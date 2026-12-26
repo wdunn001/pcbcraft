@@ -439,13 +439,16 @@ fn resolve_net(
     if let Some(id) = net_map.get(&source.id) {
         return Ok(*id);
     }
-    let target = if let Some(existing) = p.nets.iter().find(|n| n.name == source.name) {
+    let target = if !source.private
+        && let Some(existing) = p.nets.iter().find(|n| !n.private && n.name == source.name)
+    {
         existing.id
     } else {
         let id = crate::allocate(next)?;
         p.nets.push(Net {
             id,
             name: source.name.clone(),
+            private: source.private,
             target_length: source.target_length,
             length_tolerance: source.length_tolerance,
             impedance_target: source.impedance_target,

@@ -622,6 +622,15 @@ impl Component {
 /// # Rules
 /// - `id` is unique among project objects and is never 0.
 /// - Optional length and electrical fields are checked in `Project::validate`.
+/// Why a net cannot be set private.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetPrivateBlock {
+    /// The net carries a power symbol, global label or hierarchy port.
+    SymbolOrPort,
+    /// The net name is a standard power or ground rail name.
+    PowerName,
+}
+
 ///
 /// # Dependencies
 /// - crates/doc/src/net_properties.rs
@@ -631,6 +640,9 @@ pub struct Net {
     pub id: Id,
     /// Unique net name, 1 to 128 bytes.
     pub name: String,
+    /// True when the net is local to its page and never joins a same-named net on another page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
     /// The sheet instance whose copy of the schematic created this net.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<Id>,
@@ -5969,6 +5981,62 @@ impl Project {
         }
         pages.into_iter().collect()
     }
+    /// All schematic pages that carry `net`, including pins, ports, drawn wires and labels.
+    pub fn net_all_pages(&self, net: Id) -> Vec<Id> {
+        if !self.nets.iter().any(|n| n.id == net) {
+            return vec![];
+        }
+        let mut pages: BTreeSet<Id> = self.net_pages(net).into_iter().collect();
+        for w in &self.drawn_wires {
+            if w.net == Some(net) {
+                pages.insert(self.schematic_drawn_wire_page(w));
+            }
+        }
+        for l in &self.labels {
+            if l.net == net {
+                pages.insert(self.schematic_label_page(l));
+            }
+        }
+        pages.into_iter().collect()
+    }
+    /// True when `name` is a standard power or ground rail name.
+    pub fn is_power_net_name(name: &str) -> bool {
+        let n = name.trim().to_ascii_uppercase();
+        let n = n.trim_start_matches(['+', '-']);
+        if n.is_empty() || n == "UNASSIGNED" {
+            return false;
+        }
+        if n.starts_with("GND") || matches!(n, "VSS" | "0V" | "EARTH" | "AGND" | "DGND" | "PGND") {
+            return true;
+        }
+        let digit_v = n.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && n.chars().any(|c| c == 'V')
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+        n.starts_with("VCC")
+            || n.starts_with("VDD")
+            || matches!(n, "VBUS" | "VIN" | "VBAT" | "V")
+            || digit_v
+    }
+    /// Why `net` cannot be set private, or `None` when it is allowed.
+    pub fn net_private_block_reason(&self, net: Id) -> Option<NetPrivateBlock> {
+        if self
+            .labels
+            .iter()
+            .any(|l| l.net == net && (l.kind == "power" || l.kind == "global"))
+            || self.ports.iter().any(|p| p.net == net)
+        {
+            return Some(NetPrivateBlock::SymbolOrPort);
+        }
+        if Self::is_power_net_name(self.net_name(net)) {
+            return Some(NetPrivateBlock::PowerName);
+        }
+        None
+    }
+    /// True when `net` may be set private: nets carrying power symbols, global
+    /// labels, hierarchy ports or power rail names are always public.
+    pub fn net_allows_private(&self, net: Id) -> bool {
+        self.net_private_block_reason(net).is_none()
+    }
     fn schematic_wire_page(&self, wire: &Wire) -> Option<Id> {
         let from = self.component(wire.from.component)?.sheet;
         let to = self.component(wire.to.component)?.sheet;
@@ -6620,8 +6688,14 @@ impl Project {
         let nets: BTreeSet<_> = self.nets.iter().map(|n| n.id).collect();
         let mut names = BTreeSet::new();
         for n in &self.nets {
-            if n.name.is_empty() || n.name.len() > 128 || !names.insert(&n.name) {
+            if n.name.is_empty() || n.name.len() > 128 || (!n.private && !names.insert(&n.name)) {
                 return Err("invalid or duplicate net name".into());
+            }
+            if n.private && !self.net_allows_private(n.id) {
+                return Err(
+                    "a net carrying a power or global symbol, port or power rail name cannot be private"
+                        .into(),
+                );
             }
             if n.target_length
                 .is_some_and(|t| !t.is_finite() || t <= 0.0 || t > 100_000.0)

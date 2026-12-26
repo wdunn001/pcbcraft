@@ -30,6 +30,19 @@ use crate::ui_kit::{
 
 const ROW: FormWidth = FormWidth::Aside;
 
+#[derive(Clone, Debug)]
+pub(crate) struct NetSplitPrompt {
+    pub net: Id,
+    pub name: String,
+    pub pages: Vec<Id>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NetJoinPrompt {
+    pub net: Id,
+    pub name: String,
+}
+
 /// A read-only value in a form row: mono text, muted when empty.
 fn value_text(ui: &mut egui::Ui, text: &str) {
     let t = theme::tokens(ui.ctx());
@@ -629,5 +642,204 @@ impl App {
                 self.fiducials_section(ui);
                 self.via_spans_section(ui);
             });
+    }
+
+    /// Net properties shown when a net is selected in the Layers tree.
+    pub(crate) fn net_properties(&mut self, ui: &mut egui::Ui, id: Id) {
+        let Some(net) = self.project.nets.iter().find(|n| n.id == id).cloned() else {
+            return;
+        };
+        let caption = t!("board.inspector.stable_id_id", id = id);
+        self.properties_header(ui, &net.name, &caption);
+        let block_reason = self.project.net_private_block_reason(id);
+        let allows_private = block_reason.is_none();
+        let mut private = net.private;
+        section(
+            ui,
+            "net-general",
+            &t!("props.general"),
+            &t!("props.general.tip"),
+            |ui| {
+                if allows_private {
+                    toggle_row(
+                        ui,
+                        ROW,
+                        &t!("props.net.private"),
+                        &t!("props.net.private.tip"),
+                        &mut private,
+                    );
+                } else {
+                    let blocked_tip = match block_reason {
+                        Some(pcbcraft_doc::NetPrivateBlock::PowerName) => {
+                            t!("props.net.private_blocked_name.tip")
+                        }
+                        _ => t!("props.net.private_blocked.tip"),
+                    };
+                    form_row(ui, ROW, &t!("props.net.private"), None, None, |ui| {
+                        ui.add_enabled(false, egui::Checkbox::new(&mut private, ""))
+                            .named(&t!("props.net.private"))
+                            .on_disabled_hover_text(blocked_tip);
+                    });
+                }
+            },
+        );
+        if allows_private && private != net.private {
+            if private {
+                let pages = self.project.net_all_pages(id);
+                if pages.len() > 1 {
+                    self.net_split_prompt = Some(NetSplitPrompt {
+                        net: id,
+                        name: net.name,
+                        pages,
+                    });
+                } else {
+                    self.run("net.set_private", json!({"id": id, "private": true}));
+                }
+            } else {
+                let has_public = self
+                    .project
+                    .nets
+                    .iter()
+                    .any(|n| n.id != id && !n.private && n.name == net.name);
+                if has_public {
+                    self.net_join_prompt = Some(NetJoinPrompt {
+                        net: id,
+                        name: net.name,
+                    });
+                } else {
+                    self.run("net.set_private", json!({"id": id, "private": false}));
+                }
+            }
+        }
+    }
+
+    /// Dialogs for splitting a multi-page net when setting it private, or
+    /// confirming join when setting a private net public again.
+    pub(crate) fn net_privacy_prompts(&mut self, ctx: &egui::Context) {
+        if let Some(prompt) = self.net_split_prompt.clone() {
+            let mut close = false;
+            let mut chosen_page = None;
+            egui::Window::new(t!("props.net.split_title"))
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(t!("props.net.split_body", name = prompt.name.clone()));
+                    ui.add_space(theme::SPACE[2]);
+                    for &page in &prompt.pages {
+                        let page_label = self
+                            .project
+                            .page_name(page)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                if page == 0 {
+                                    t!("schematic.pages.root")
+                                } else {
+                                    format!("Page {page}")
+                                }
+                            });
+                        if secondary_button(
+                            ui,
+                            None,
+                            &t!("props.net.split_keep", page = page_label),
+                            &t!("props.net.split_keep.tip", page = page_label),
+                            Size::Normal,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            chosen_page = Some(page);
+                            close = true;
+                        }
+                    }
+                    ui.add_space(theme::SPACE[2]);
+                    if ghost_button(
+                        ui,
+                        None,
+                        &t!("props.net.cancel"),
+                        &t!("props.net.cancel.tip"),
+                        Size::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            if let Some(keep_page) = chosen_page {
+                self.run(
+                    "net.set_private",
+                    json!({"id": prompt.net, "private": true, "keep_page": keep_page}),
+                );
+            }
+            if close {
+                self.net_split_prompt = None;
+            }
+        }
+        if let Some(prompt) = self.net_join_prompt.clone() {
+            let mut close = false;
+            let mut confirm = false;
+            egui::Window::new(t!("props.net.join_title"))
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(t!("props.net.join_body", name = prompt.name.clone()));
+                    ui.add_space(theme::SPACE[2]);
+                    ui.horizontal(|ui| {
+                        if secondary_button(
+                            ui,
+                            None,
+                            &t!("props.net.join_confirm", name = prompt.name.clone()),
+                            &t!("props.net.join_confirm.tip", name = prompt.name.clone()),
+                            Size::Normal,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            confirm = true;
+                            close = true;
+                        }
+                        if ghost_button(
+                            ui,
+                            None,
+                            &t!("props.net.cancel"),
+                            &t!("props.net.cancel.tip"),
+                            Size::Normal,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            if confirm {
+                self.run(
+                    "net.set_private",
+                    json!({"id": prompt.net, "private": false, "join": true}),
+                );
+                if let Some(kept) = self
+                    .project
+                    .nets
+                    .iter()
+                    .find(|n| !n.private && n.name == prompt.name)
+                    .map(|n| n.id)
+                {
+                    if self.highlight_net == Some(prompt.net) {
+                        self.highlight_net = Some(kept);
+                    }
+                    if self
+                        .tree
+                        .selected_key
+                        .as_deref()
+                        .is_some_and(|k| k.ends_with(&format!("/net:{}", prompt.net)))
+                    {
+                        self.tree.selected_key = Some(format!("nets/net:{kept}"));
+                    }
+                }
+            }
+            if close {
+                self.net_join_prompt = None;
+            }
+        }
     }
 }

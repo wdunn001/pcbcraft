@@ -126,6 +126,7 @@ mod tests {
         project.nets.push(pcbcraft_doc::Net {
             id: 1,
             name: "GND".into(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             current: Default::default(),
