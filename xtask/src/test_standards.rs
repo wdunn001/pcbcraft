@@ -1,19 +1,11 @@
-//! `cargo xtask test-standards`: the mechanical part of docs/testing-standard.md.
-//!
-//! Reads every Rust file under `crates/` and `apps/` and reports, per rule:
-//! a `#[test]` that asserts nothing, an `#[ignore]` without a reason and an
-//! issue number, a clock, sleep, network or real user-folder use in test code,
-//! an unseeded random source in test code, and any golden-file variable other
-//! than `PCBCRAFT_BLESS`. Two uses are allowed: a `TcpStream::connect` whose
-//! address is visibly 127.0.0.1 or ::1, and the sleep inside one bounded
-//! `wait_until` per test crate. The first four rules are ratcheted against
-//! `ci/test-standards-baseline.txt` (a count per rule and file may only fall);
-//! the bless and second-helper rules have no baseline.
-//!
+//! `cargo xtask test-standards` enforces docs/testing-standard.md over `crates/` and `apps/`.
 //! # Rules
-//! - A rule is a plain token or shape check over text; nothing here compiles code.
-//! - `--bless` rewrites the baseline; it never adds a bless-variable exemption.
-//!
+//! - Scans for empty tests, bad `#[ignore]`, clock, sleep, network, user folders and unseeded randomness in tests.
+//! - An `#[ignore]` needs both a reason and an issue number in the attribute.
+//! - The only golden file bless variable is `PCBCRAFT_BLESS`.
+//! - Baseline counts in `ci/test-standards-baseline.txt` may only fall for ratcheted rules.
+//! - `--bless` rewrites that baseline file.
+//! - `--bless` never adds bless-variable exemptions.
 //! # Dependencies
 //! - docs/testing-standard.md
 //! - ci/test-standards-baseline.txt
@@ -228,6 +220,10 @@ pub fn extra_wait_helpers(files: &[(String, String)]) -> Vec<Finding> {
 }
 
 /// Checks one file's text. `path` is relative to the repository root.
+///
+/// # Rules
+/// - `TcpStream::connect` is allowed only when the host is a loopback constant or a `127.0.0.1` or `[::1]` literal on the same line.
+/// - `thread::sleep` is allowed only inside one bounded `wait_until` per test crate: a literal `for` range and a single sleep of literal milliseconds.
 pub fn scan(path: &str, source: &str) -> Vec<Finding> {
     let lines: Vec<&str> = source.lines().collect();
     let ranges = test_module_ranges(source);
@@ -412,6 +408,10 @@ fn files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
 }
 
 /// `cargo xtask test-standards [--bless]`.
+///
+/// # Rules
+/// - Every check is text-only.
+/// - Loopback `TcpStream::connect` and one bounded `wait_until` per crate are allowed only in [`scan`].
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let mut paths = Vec::new();
     for top in ["crates", "apps"] {

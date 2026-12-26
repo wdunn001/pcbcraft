@@ -1,16 +1,8 @@
-//! Schematic placement and drawing of the showcase, page by page.
-//!
-//! Every part is listed once with its page, centre and rotation in grid steps
-//! of 2.54 mm. The drawing functions then add the wires, supply symbols,
-//! labels and page ports that read the three pages left to right: supply at
-//! the top of a block, ground at the bottom, signals in between.
+//! Schematic placement and drawing for the showcase, one `SPOTS` table and page functions.
 //!
 //! # Rules
-//! - Coordinates in `SPOTS` and in the page functions are grid steps; every
-//!   pin end and wire vertex lands on the 2.54 mm grid.
-//! - A wire is never drawn through a symbol: a part either touches a rail wire
-//!   with a pin end, or reaches a supply symbol or label by a short stub.
-//! - Net labels sit above their stub; page ports sit past the end of a stub.
+//! - Coordinates are 2.54 mm grid steps; wires do not cross symbol bodies.
+//! - Labels sit above stubs; page ports sit past stub ends.
 //!
 //! # Dependencies
 //! - xtask/src/showcase/design.rs (pin to net assignments)
@@ -981,16 +973,13 @@ fn frame(p: &pcbcraft_doc::Project) -> (Rect, Rect) {
     (inner, block)
 }
 
-/// Every problem the three pages show, as plain sentences; empty when the
-/// drawing is clean.
+/// Every layout problem on the three pages, as plain sentences; empty when clean.
 ///
-/// Why: the pages are read as a drawing, so text on text, a wire through a
-/// part, an object past the frame or off the grid must fail a test instead of
-/// waiting for a screenshot.
+/// Catches overlap, wires through parts, objects past the frame and off-grid
+/// placement before screenshots.
 ///
 /// # Rules
-/// - Text is measured as the canvas paints it at the A4 fit of a 1600 x 1000
-///   window (`PX`); the frame is derived the way the canvas derives it.
+/// - Text size uses the A4 fit of a 1600 x 1000 window (`PX`); the frame matches the canvas.
 ///
 /// # Dependencies
 /// - `crates/ui-egui/src/canvas.rs` (text sizes and offsets, mirrored by the constants here)

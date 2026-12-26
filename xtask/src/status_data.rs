@@ -1,34 +1,15 @@
-//! `cargo xtask status-data`: the implementation status the website renders.
-//!
-//! Context: the status page must be computed, never typed. This module reads a cached
-//! snapshot of the tracker (issues, merged pull requests, CI runs, releases) from the
-//! fork, the feature list in `site/src/data/features.yaml`, `ROADMAP.md` and the Rust
-//! sources, and writes `site/src/data/status.json`. In a git checkout, merges, `v*`
-//! tags and the ROADMAP timeline come from git. The snapshot is the only network
-//! product: `--refresh` rewrites it with `curl`, every other run works offline.
-//!
+//! `cargo xtask status-data` writes `site/src/data/status.json` from snapshot, sources and ROADMAP.md.
 //! # Rules
-//! - The tracker is `wdunn001/pcbcraft` (`DEFAULT_REPO`). The old tracker is never read.
-//! - A warm ETag cache sends `If-None-Match`. Deleting it still yields the same status.
-//! - A state is Built only with a merged pull request and a green run (the first
-//!   completed green run on its merge commit or a later one); Released only when a
-//!   numbered `v*` tag contains the merge, or, outside a git checkout, with a release
-//!   published after the merge. Everything else comes from the Tags line.
-//! - A feature is `tested` only when a `test:` evidence name matches a `#[test]`
-//!   function in the sources; a name that matches nothing is listed in `missing_tests`.
-//! - Output is byte stable: no wall clock, sorted keys, sorted lists, one trailing newline.
-//! - No internal host, address or path reaches the output: every string is scrubbed and
-//!   a final guard fails the run if one survives.
-//! - Unknown tags, a missing Tags line and unmatched references are warnings, never errors.
-//!
+//! - `DEFAULT_REPO` is the default for `--repo`.
+//! - The old tracker is never read.
+//! - Git supplies merges, numbered `v*` tags and the ROADMAP timeline when the checkout is a repo.
+//! - Refresh, stale snapshots, delivery state, warnings and scrubbing are defined on [`run`], [`state_of`] and [`generate`].
 //! # Dependencies
 //! - site/src/data/status.schema.json
 //! - site/src/data/features.yaml
-//! - ROADMAP.md
 //! - xtask/src/status_schema.rs
 //! - xtask/src/status_git.rs
 //! - xtask/tests/fixtures/status/snapshot.json
-//!
 //! # Do not
 //! - Call the network from a test or from a run without `--refresh`.
 //! - Count closed issues or promise dates; the page shows evidence only.
@@ -374,8 +355,10 @@ pub fn parse_tags(body: &str) -> Option<Tags> {
 /// Delivery state of one issue: the tags alone, lifted by evidence.
 ///
 /// # Rules
-/// - `built` and `released` come only from evidence; a `status:built` tag without it
-///   reads as awaiting-test (and the run warns).
+/// - Built needs a merge and a first green CI run on the merge commit or later.
+/// - Released needs a numbered `v*` tag on the merge in git, or outside git a published release after the merge.
+/// - All other states come from the Tags line.
+/// - A `status:built` tag without merge and green evidence reads as awaiting-test and the run warns.
 /// - `blocked` never changes the state.
 pub fn state_of(tags: &Tags, evidence: &Evidence) -> State {
     if evidence.merged && evidence.green {
@@ -755,7 +738,11 @@ fn scrub(value: &mut Value) -> usize {
 ///
 /// # Rules
 /// - `generated_at` is the snapshot time, so two runs on one snapshot are identical.
-/// - Warnings are summarised, one line per kind, never one line per merge.
+/// - Issues and warnings are sorted; warning text is one line per kind, never one line per merge.
+/// - A `test:` feature name must match a `#[test]` function; misses are listed under `missing_tests`.
+/// - Unknown tags, a missing Tags line and bad issue refs add warnings.
+/// - Internal hosts, addresses and paths are scrubbed from string values before write.
+/// - If scrubbed tokens still appear in the rendered JSON, the run refuses to publish it.
 ///
 /// # Dependencies
 /// - site/src/data/status.schema.json (the shape of the result)
@@ -1591,10 +1578,11 @@ fn apply_git_evidence(root: &Path, snap: &mut Value) -> Result<(), String> {
 /// The subcommand: `status-data [--refresh] [--no-network] [--repo OWNER/NAME] [--snapshot FILE] [--out FILE] [--check FILE]`.
 ///
 /// # Rules
+/// - `--repo` overrides [`DEFAULT_REPO`]; the old tracker is never read.
 /// - Without `--refresh` nothing touches the network.
+/// - `--refresh` fetches through `curl`; a failed refresh keeps the cached snapshot and marks output `stale`.
 /// - `--no-network` refuses `--refresh` and reads git plus the cached snapshot.
 /// - A snapshot with no CI runs proves nothing; no test fixture stands in for them.
-/// - A failed refresh falls back to the cached snapshot and marks the output `stale`.
 /// - A second failure in a row on a snapshot older than 7 days exits non-zero.
 /// - `--check FILE` validates the schema and the `features.yaml` joins.
 pub fn run(args: &[String], root: &Path) -> Result<(), String> {
