@@ -445,7 +445,7 @@ impl App {
         at: Point,
     ) {
         let d = &self.pad_draft;
-        let stroke = Stroke::new(1.5, self.accent());
+        let stroke = Stroke::new(1.5, self.ghost_tint());
         let centre = camera.screen(at, rect);
         let zoom = camera.zoom;
         if d.kind == 2

@@ -128,13 +128,16 @@ fn measure(ctx: &egui::Context, app: &mut App, screen: &str) -> Row {
     row
 }
 
-/// Status nodes with no text label rely on colour alone.
+/// Status and image nodes with no text label rely on colour alone. Hidden decorative nodes do not count.
 pub(crate) fn count_colour_only_status(out: &egui::FullOutput, _app: &mut App) -> usize {
     let Some(update) = &out.platform_output.accesskit_update else {
         return 0;
     };
     let mut count = 0;
     for (_, node) in update.nodes.iter() {
+        if node.is_hidden() {
+            continue;
+        }
         if matches!(
             node.role(),
             egui::accesskit::Role::Status | egui::accesskit::Role::Image

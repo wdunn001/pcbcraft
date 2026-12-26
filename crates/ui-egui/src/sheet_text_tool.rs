@@ -1,6 +1,6 @@
 //! Schematic sheet text tool: put a free-standing note on the sheet.
 //!
-//! Context: the Add menu arms the tool. A click on the canvas stores the spot
+//! Context: the Schematic strip arms the tool. A click on the canvas stores the spot
 //! and opens a one-line field beside it. Enter places the note with the engine
 //! command `graphic.add`, Esc drops it.
 //! Local rules: the typed draft lives on the app until it is placed or dropped;
@@ -54,13 +54,14 @@ impl App {
         };
         let text = self.sheet_text_input.trim().to_owned();
         if !text.is_empty() {
+            let width = self.project.page_settings_of(self.active_page).text_size;
             self.run(
                 "graphic.add",
                 json!({
                     "layer": "schematic",
                     "shape": "text",
                     "points": [at],
-                    "width": TextRole::Reference.mm(),
+                    "width": width,
                     "text": text,
                 }),
             );

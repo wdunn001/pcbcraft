@@ -1,5 +1,5 @@
-//! The tool bar row under the tab nav: tool buttons, the Layer and Corners options and
-//! the schematic update button, drawn with the kit and never clipped.
+//! The tool bar row under the tab nav: Layout and Schematic tool buttons, route
+//! options on Layout, and the schematic Add menu, drawn with the kit and never clipped.
 //!
 //! Context: design system 5.14 and the Layout mockup. One 40 high row; tools that do not
 //! fit the width move into a "More" menu, so the row never scrolls or cuts a label.
@@ -33,6 +33,7 @@ enum Act {
     BusEntry,
     NoConnect,
     Port,
+    Wire,
     Route,
     Via,
     Keepout,
@@ -166,6 +167,7 @@ impl App {
                 menu: Vec::new(),
             });
         };
+        let schematic = self.tab == Tab::Schematic;
         let pcb = self.tab == Tab::Pcb;
         push(
             "tool-select",
@@ -180,7 +182,7 @@ impl App {
             Act::Select,
             false,
         );
-        if pcb {
+        if schematic || pcb {
             push(
                 "tool-move",
                 "move",
@@ -195,7 +197,75 @@ impl App {
                 false,
             );
         }
-        if self.tab == Tab::Schematic {
+        if schematic {
+            push(
+                "tool-wire",
+                "wire",
+                t!("board.tool_strip.wire"),
+                self.tool_tip(command_tip("wire.connect"), ToolKind::Wire, None),
+                matches!(self.tool, Tool::Wire(_)),
+                Act::Wire,
+                true,
+            );
+            push(
+                "tool-noconnect",
+                "no-connect",
+                t!("board.tool_strip.no_connect"),
+                self.tool_tip(command_tip("pin.no_connect"), ToolKind::NoConnect, None),
+                matches!(self.tool, Tool::NoConnect),
+                Act::NoConnect,
+                false,
+            );
+            let sch_shapes = [
+                (
+                    sheet_shape_tool::SheetShapeKind::Line,
+                    "tool-line",
+                    "line",
+                    t!("board.tool_strip.line"),
+                    t!("schematic.shape.line.tip"),
+                ),
+                (
+                    sheet_shape_tool::SheetShapeKind::Rect,
+                    "tool-box",
+                    "box",
+                    t!("board.tool_strip.box"),
+                    t!("schematic.shape.rect.tip"),
+                ),
+                (
+                    sheet_shape_tool::SheetShapeKind::Circle,
+                    "tool-circle",
+                    "circle",
+                    t!("board.tool_strip.circle"),
+                    t!("schematic.shape.circle.tip"),
+                ),
+                (
+                    sheet_shape_tool::SheetShapeKind::Arc,
+                    "tool-arc",
+                    "arc",
+                    t!("schematic.shape.arc"),
+                    t!("schematic.shape.arc.tip"),
+                ),
+                (
+                    sheet_shape_tool::SheetShapeKind::Polygon,
+                    "tool-outline",
+                    "board-outline",
+                    t!("board.tool_strip.outline"),
+                    t!("schematic.shape.polygon.tip"),
+                ),
+            ];
+            for (i, (kind, id, icon, label, tip)) in sch_shapes.into_iter().enumerate() {
+                let armed = matches!(self.tool, Tool::SheetShape(active) if active == kind);
+                push(id, icon, label, tip, armed, Act::SheetShape(kind), i == 0);
+            }
+            push(
+                "tool-text",
+                "text",
+                t!("board.tool_strip.text"),
+                self.tool_tip(t!("board.tool_strip.text.tip"), ToolKind::DrawLayer, None),
+                matches!(self.tool, Tool::SheetText),
+                Act::SheetText,
+                true,
+            );
             push(
                 "tool-add",
                 "part",
@@ -399,7 +469,7 @@ impl App {
     /// - crates/ui-egui/src/tool_modifiers.rs (tool tips)
     ///
     /// # Do not
-    /// - Put a drawing tool here: wires start at a pin and parts come from the Library.
+    /// - Put a strip drawing tool here: lines, boxes and sheet text stay on the strip.
     fn add_menu(&self) -> Vec<Item> {
         use tool_modifiers::ToolKind;
         let entry = |id, icon, label: String, tip: String, armed, act| Item {
@@ -460,18 +530,6 @@ impl App {
                 Act::Port,
             ),
             entry(
-                "tool-noconnect",
-                "no-connect",
-                t!("board.tool_strip.no_connect"),
-                self.tool_tip(
-                    t!("board.tool_strip.mark_a_pin_deliberately_unconnected"),
-                    ToolKind::NoConnect,
-                    None,
-                ),
-                matches!(self.tool, Tool::NoConnect),
-                Act::NoConnect,
-            ),
-            entry(
                 "tool-probe",
                 "focus",
                 t!("probe.tool"),
@@ -486,70 +544,6 @@ impl App {
                 self.tool_tip(t!("board.tool_strip.pad.tip"), ToolKind::Place, None),
                 matches!(self.tool, Tool::Pad),
                 Act::Pad,
-            ),
-            entry(
-                "tool-text",
-                "text",
-                t!("board.tool_strip.text"),
-                self.tool_tip(t!("board.tool_strip.text.tip"), ToolKind::DrawLayer, None),
-                matches!(self.tool, Tool::SheetText),
-                Act::SheetText,
-            ),
-            entry(
-                "tool-line",
-                "line",
-                "Line".to_string(),
-                "Draw a straight line on the sheet.".to_string(),
-                matches!(
-                    self.tool,
-                    Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Line)
-                ),
-                Act::SheetShape(sheet_shape_tool::SheetShapeKind::Line),
-            ),
-            entry(
-                "tool-rect",
-                "rect",
-                "Rectangle".to_string(),
-                "Draw a rectangle on the sheet.".to_string(),
-                matches!(
-                    self.tool,
-                    Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Rect)
-                ),
-                Act::SheetShape(sheet_shape_tool::SheetShapeKind::Rect),
-            ),
-            entry(
-                "tool-circle",
-                "circle",
-                "Circle".to_string(),
-                "Draw a circle on the sheet.".to_string(),
-                matches!(
-                    self.tool,
-                    Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Circle)
-                ),
-                Act::SheetShape(sheet_shape_tool::SheetShapeKind::Circle),
-            ),
-            entry(
-                "tool-arc",
-                "arc",
-                "Arc".to_string(),
-                "Draw a curve through three points on the sheet.".to_string(),
-                matches!(
-                    self.tool,
-                    Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Arc)
-                ),
-                Act::SheetShape(sheet_shape_tool::SheetShapeKind::Arc),
-            ),
-            entry(
-                "tool-polygon",
-                "polygon",
-                "Polygon".to_string(),
-                "Draw a closed outline; click each corner and click the first one to finish."
-                    .to_string(),
-                matches!(
-                    self.tool,
-                    Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Polygon)
-                ),
-                Act::SheetShape(sheet_shape_tool::SheetShapeKind::Polygon),
             ),
         ]
     }
@@ -579,6 +573,10 @@ impl App {
             }
             Act::NoConnect => self.tool = Tool::NoConnect,
             Act::Port => self.tool = Tool::Port,
+            Act::Wire => {
+                self.clear_wire_draft();
+                self.tool = Tool::Wire(None);
+            }
             Act::Route => self.tool = Tool::Route(None),
             Act::Via => self.tool = Tool::Via,
             Act::Keepout => {

@@ -67,14 +67,29 @@ pub(crate) fn click(ctx: &egui::Context, app: &mut App, at: Pos2, m: Modifiers) 
 
 /// Press at one spot, glide to another and let go.
 pub(crate) fn drag(ctx: &egui::Context, app: &mut App, from: Pos2, to: Pos2, m: Modifiers) {
-    hover(ctx, app, from, m);
-    hover(ctx, app, from, m);
-    press(ctx, app, from, true, m);
+    let button = |pos: Pos2, pressed: bool| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: m,
+    };
+    frame(ctx, app, vec![Event::PointerMoved(from)], m);
+    frame(
+        ctx,
+        app,
+        vec![Event::PointerMoved(from), button(from, true)],
+        m,
+    );
     for step in 1..=6 {
         let at = from + (to - from) * (step as f32 / 6.0);
-        hover(ctx, app, at, m);
+        frame(ctx, app, vec![Event::PointerMoved(at)], m);
     }
-    press(ctx, app, to, false, m);
+    frame(
+        ctx,
+        app,
+        vec![Event::PointerMoved(to), button(to, false)],
+        m,
+    );
     frame(ctx, app, vec![], m);
 }
 

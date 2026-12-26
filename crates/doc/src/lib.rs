@@ -502,12 +502,18 @@ pub struct PageSettings {
     /// Stroke width in millimetres new graphics on this page start with.
     #[serde(default = "default_page_line_width")]
     pub line_width: f64,
+    /// Text height in millimetres new sheet notes on this page start with.
+    #[serde(default = "default_page_text_size")]
+    pub text_size: f64,
     /// Stroke colour `#rrggbb` new graphics start with; empty is the theme ink.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub line_color: String,
 }
 fn default_page_line_width() -> f64 {
     0.25
+}
+fn default_page_text_size() -> f64 {
+    2.5
 }
 impl PageSettings {
     /// Settings with every field at its default for page `sheet`.
@@ -522,6 +528,7 @@ impl PageSettings {
             drawn_by: String::new(),
             title_hidden: false,
             line_width: default_page_line_width(),
+            text_size: default_page_text_size(),
             line_color: String::new(),
         }
     }

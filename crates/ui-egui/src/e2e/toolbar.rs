@@ -3,6 +3,7 @@
 //! in More. Tools on the Schematic page are told in `board.rs`.
 use super::super::*;
 use super::support::*;
+use crate::authoring;
 
 fn layout_page() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -156,5 +157,42 @@ fn a_newcomer_sees_the_width_field_only_when_routing() -> Result<(), String> {
         "the Width field must not show with Select active again"
     );
 
+    Ok(())
+}
+
+#[test]
+fn schematic_tool_strip_only_on_schematic_tab() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        on_screen(&ctx, &mut app, "icon:tool-wire"),
+        "Wire appears on the Schematic strip"
+    );
+    assert!(
+        on_screen(&ctx, &mut app, "icon:tool-box"),
+        "Box appears on the Schematic strip"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Layout")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !on_screen(&ctx, &mut app, "icon:tool-wire"),
+        "Wire is not on the Layout strip"
+    );
+    assert!(
+        on_screen(&ctx, &mut app, "icon:tool-box"),
+        "Box stays on the Layout strip for board art"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Files")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !on_screen(&ctx, &mut app, "icon:tool-select"),
+        "the Files page has no tool strip"
+    );
     Ok(())
 }

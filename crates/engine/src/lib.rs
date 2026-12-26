@@ -1084,9 +1084,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "schematic.set_page_setting",
-            "Set one setting of a schematic page: the title block fields title, revision, date, size, company and drawn_by, title_shown (true or false), or the drawing defaults line_width (millimetres) and line_color (#rrggbb, empty for the theme ink); setting the value a field already holds is refused",
+            "Set one setting of a schematic page: the title block fields title, revision, date, size, company and drawn_by, title_shown (true or false), or the drawing defaults line_width (millimetres), text_size (millimetres) and line_color (#rrggbb, empty for the theme ink); setting the value a field already holds is refused",
             schema(
-                json!({"sheet":{"type":"integer","minimum":0},"field":{"type":"string","enum":["title","revision","date","size","company","drawn_by","title_shown","line_width","line_color"]},"value":{"type":"string","maxLength":256}}),
+                json!({"sheet":{"type":"integer","minimum":0},"field":{"type":"string","enum":["title","revision","date","size","company","drawn_by","title_shown","line_width","text_size","line_color"]},"value":{"type":"string","maxLength":256}}),
                 &["sheet", "field", "value"],
             ),
         ),
@@ -16226,6 +16226,7 @@ fn run_command_part_8(
             let defaults = p.page_settings_of(0);
             let width = match a.width {
                 Some(w) => w,
+                None if a.layer == "schematic" && a.shape == "text" => defaults.text_size,
                 None if a.layer == "schematic" => defaults.line_width,
                 None => {
                     return Err(Error::Invalid(
@@ -16855,6 +16856,21 @@ fn run_command_part_9(
                         ));
                     }
                     settings.line_width = width;
+                    &mut scratch
+                }
+                "text_size" => {
+                    let size: f64 = value
+                        .parse()
+                        .map_err(|_| Error::Invalid("text_size is a number".into()))?;
+                    if !size.is_finite() || size <= 0.0 || size > 50.0 {
+                        return Err(Error::Invalid("text_size is within 0 to 50 mm".into()));
+                    }
+                    if (settings.text_size - size).abs() < 1e-9 {
+                        return Err(Error::Invalid(
+                            "that page setting already holds that value".into(),
+                        ));
+                    }
+                    settings.text_size = size;
                     &mut scratch
                 }
                 "line_color" => {
@@ -29340,6 +29356,7 @@ mod tests {
             ("size", "a3"),
             ("title_shown", "false"),
             ("line_width", "0.5"),
+            ("text_size", "3.0"),
             ("line_color", "#ff8800"),
         ] {
             s.execute(
@@ -29353,6 +29370,7 @@ mod tests {
         assert_eq!(settings.size, "A3", "sizes are stored upper case");
         assert!(settings.title_hidden);
         assert_eq!(settings.line_width, 0.5);
+        assert_eq!(settings.text_size, 3.0);
         assert_eq!(settings.line_color, "#ff8800");
         assert!(
             s.project.page_settings_of(0).revision.is_empty(),
@@ -29399,6 +29417,20 @@ mod tests {
             .ok_or(Error::Invalid("graphic".into()))?
             .clone();
         assert_eq!((g.width, g.color.as_str()), (0.4, "#00aa00"));
+        s.execute(
+            "graphic.add",
+            json!({"layer":"schematic","shape":"text","points":[{"x":1.0,"y":2.0}],"text":"Note"}),
+            None,
+        )?;
+        let note = s
+            .project
+            .graphics
+            .last()
+            .ok_or(Error::Invalid("text".into()))?;
+        assert_eq!(
+            note.width, 2.5,
+            "text without width takes the page text size"
+        );
         assert!(
             s.execute(
                 "graphic.add",

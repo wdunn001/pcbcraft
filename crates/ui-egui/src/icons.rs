@@ -170,13 +170,17 @@ pub(crate) fn icon_inline(ui: &mut Ui, name: &str) -> Response {
 /// placeholder picture on a card. `color` comes from the theme.
 ///
 /// # Rules
-/// - Decorative: whatever it stands for is named by its neighbour.
+/// - Decorative: whatever it stands for is named by its neighbour. The image node is hidden from the accessibility tree.
 pub(crate) fn icon_at(ui: &mut Ui, rect: egui::Rect, name: &str, color: Color32) {
     let image = Image::new(set().source(name))
         .fit_to_exact_size(rect.size())
         .tint(color);
     let mut at = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    at.add(image);
+    let response = at.add(image);
+    // The neighbour names this icon; do not count it as a colour-only status.
+    at.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_hidden();
+    });
 }
 
 /// An icon-only button. The tip is required: it is the hover text and the

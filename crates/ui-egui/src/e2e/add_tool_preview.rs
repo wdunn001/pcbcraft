@@ -69,6 +69,7 @@ fn a_newcomer_sees_every_schematic_add_tool_under_the_pointer() -> Result<(), St
         ("icon:tool-busentry", GhostKind::BusEntry),
         ("icon:tool-port", GhostKind::Port),
         ("icon:tool-noconnect", GhostKind::NoConnect),
+        ("icon:tool-pad", GhostKind::Pad),
         ("icon:tool-text", GhostKind::Text),
     ];
     for (id, kind) in cases {
@@ -88,9 +89,8 @@ fn a_newcomer_sees_every_schematic_add_tool_under_the_pointer() -> Result<(), St
 #[test]
 fn a_newcomer_sees_a_shape_tool_under_the_pointer() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
-    tap_strip(&ctx, &mut app, "icon:tool-add")?;
+    tap_strip(&ctx, &mut app, "icon:tool-line")?;
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    crate::authoring::tests::tap(&ctx, &mut app, "Line")?;
     let at = app.canvas_rect.center();
     let out = hover(&ctx, &mut app, at);
     let ghost = app.ghost.ok_or("no ghost for the Line tool")?;

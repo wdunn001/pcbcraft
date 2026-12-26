@@ -1,6 +1,6 @@
 //! Schematic sheet shape tool: draw a line, rectangle or circle on the sheet.
 //!
-//! Context: the Add menu arms the tool. The first click stores the start
+//! Context: the Schematic strip arms the tool. The first click stores the start
 //! point, the second click completes the shape with the engine command
 //! `graphic.add` on the schematic layer. The tool stays armed until Esc.
 //! Local rules: the start point lives on the app until the shape is placed;
@@ -64,6 +64,35 @@ impl SheetShapeKind {
 }
 
 impl App {
+    /// Place a line, rectangle or circle from two corners on the sheet.
+    pub(crate) fn sheet_shape_place_two(&mut self, kind: SheetShapeKind, start: Point, end: Point) {
+        let start = snap(start);
+        let end = snap(end);
+        if start.distance(end) < 0.01 {
+            return;
+        }
+        let shape = kind.shape_string().to_owned();
+        let params = match kind {
+            SheetShapeKind::Circle => {
+                let radius = end.distance(start).max(0.1);
+                json!({
+                    "layer": "schematic",
+                    "shape": shape,
+                    "points": [start],
+                    "width": radius,
+                })
+            }
+            SheetShapeKind::Line | SheetShapeKind::Rect => json!({
+                "layer": "schematic",
+                "shape": shape,
+                "points": [start, end],
+            }),
+            _ => return,
+        };
+        self.run("graphic.add", params);
+        self.sheet_shape_start = None;
+    }
+
     /// Handle a click while the sheet shape tool is armed.
     ///
     /// # Rules
@@ -86,25 +115,7 @@ impl App {
                         self.sheet_shape_start = Some(snapped);
                     }
                     Some(start) => {
-                        let shape = kind.shape_string().to_owned();
-                        let params = match kind {
-                            SheetShapeKind::Circle => {
-                                let radius = snapped.distance(start).max(0.1);
-                                json!({
-                                    "layer": "schematic",
-                                    "shape": shape,
-                                    "points": [start],
-                                    "width": radius,
-                                })
-                            }
-                            _ => json!({
-                                "layer": "schematic",
-                                "shape": shape,
-                                "points": [start, snapped],
-                            }),
-                        };
-                        self.run("graphic.add", params);
-                        self.sheet_shape_start = None;
+                        self.sheet_shape_place_two(kind, start, snapped);
                     }
                 }
             }

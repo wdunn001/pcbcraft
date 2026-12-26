@@ -1,6 +1,5 @@
-//! Stories for the Schematic tool bar after the slim-down (#1171): one Add menu
-//! for labels, power, buses, ports and flags, no Wire or Place part button, and
-//! placing that keeps going until Esc.
+//! Stories for the Schematic tool strip: wiring and drawing on the row, one Add
+//! menu for labels, power, buses and ports, and placing that keeps going until Esc.
 
 use super::super::*;
 use super::board::right_click;
@@ -44,14 +43,18 @@ fn undo(app: &mut App) -> Result<(), String> {
 #[test]
 fn a_newcomer_finds_labels_and_flags_under_add() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
-    for gone in ["icon:tool-wire", "icon:tool-place-part", "icon:tool-label"] {
+    for gone in ["icon:tool-place-part", "icon:tool-label"] {
         assert!(
             !on_screen(&ctx, &mut app, gone),
             "{gone} is not a button on the Schematic strip"
         );
     }
+    assert!(
+        on_screen(&ctx, &mut app, "icon:tool-wire"),
+        "Wire sits on the Schematic strip"
+    );
     tap_strip(&ctx, &mut app, "icon:tool-add")?;
-    for name in ["Label", "Power symbol", "Bus", "Port", "No connect"] {
+    for name in ["Label", "Power symbol", "Bus", "Port"] {
         assert!(
             paints_text(&ctx, &mut app, name)?,
             "the Add menu lists {name}"
@@ -131,8 +134,8 @@ fn a_newcomer_flags_a_pin_no_connect_and_keeps_going() -> Result<(), String> {
 fn a_newcomer_moves_a_part_by_dragging_it() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     assert!(
-        !on_screen(&ctx, &mut app, "icon:tool-move"),
-        "the Schematic strip has no Move button: dragging does the job"
+        on_screen(&ctx, &mut app, "icon:tool-move"),
+        "Move sits on the Schematic strip"
     );
     let c = app.schematic.center;
     app.run(
@@ -326,6 +329,11 @@ fn a_newcomer_adds_text_to_the_sheet() -> Result<(), String> {
         .find(|g| g.shape == "text" && g.text == "Power stage")
         .ok_or_else(|| format!("no note on the sheet: {}", app.message))?;
     assert_eq!(note.layer, "schematic", "the note belongs to the schematic");
+    assert!(
+        (note.width - 2.5).abs() < 1e-9,
+        "sheet text uses the readable default height, not the stroke default: {}",
+        note.width
+    );
     assert_eq!(app.project.graphics.len(), before + 1, "one note was added");
     assert!(
         matches!(app.tool, Tool::Select),
@@ -387,15 +395,13 @@ fn a_newcomer_places_nothing_for_an_empty_note() -> Result<(), String> {
 fn a_newcomer_draws_a_rectangle_on_the_sheet() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     let before = app.project.graphics.len();
-    tap_strip(&ctx, &mut app, "icon:tool-add")?;
-    let rect_pos = painted_text_at(&ctx, &mut app, "Rectangle")?.ok_or("Rectangle not found")?;
-    click(&ctx, &mut app, rect_pos, Modifiers::NONE);
+    tap_strip(&ctx, &mut app, "icon:tool-box")?;
     assert!(
         matches!(
             app.tool,
             Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Rect)
         ),
-        "Add then Rectangle arms the rectangle tool: {}",
+        "Box on the strip arms the rectangle tool: {}",
         app.message
     );
     let at1 = open_patch(&app);
@@ -444,6 +450,21 @@ fn a_newcomer_draws_a_rectangle_on_the_sheet() -> Result<(), String> {
         app.project.graphics.len(),
         before,
         "one undo removes the rectangle"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_arms_the_arc_tool_from_the_schematic_strip() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    tap_strip(&ctx, &mut app, "icon:tool-arc")?;
+    assert!(
+        matches!(
+            app.tool,
+            Tool::SheetShape(crate::sheet_shape_tool::SheetShapeKind::Arc)
+        ),
+        "Arc arms the sheet arc tool: {}",
+        app.message
     );
     Ok(())
 }

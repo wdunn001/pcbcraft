@@ -1449,6 +1449,7 @@ props.sheet.drawing.section.tip = Lignes, rectangles et texte pour les notes, et
 props.sheet.drawing.defaults = Les nouveaux tracés commencent avec
 props.sheet.drawing.width = Épaisseur de trait
 props.sheet.drawing.width.tip = L'épaisseur de trait en millimètres pour les nouveaux tracés sur cette page.
+props.sheet.drawing.text_size.tip = La hauteur du texte en millimètres pour les nouvelles notes de feuille sur cette page.
 props.sheet.drawing.colour = Couleur de trait
 props.sheet.drawing.colour.tip = La couleur des nouveaux tracés, au format #rrggbb. Vide utilise l'encre du thème.
 props.sheet.drawing.colour.reset = Encre du thème

@@ -1431,6 +1431,7 @@ props.sheet.drawing.section.tip = Lines, boxes and text for notes, and the defau
 props.sheet.drawing.defaults = New graphics start with
 props.sheet.drawing.width = Line width
 props.sheet.drawing.width.tip = The stroke width in millimetres that new drawing graphics on this page start with.
+props.sheet.drawing.text_size.tip = Die Texthöhe in Millimetern, mit der neue Blattnotizen auf dieser Seite beginnen.
 props.sheet.drawing.colour = Line colour
 props.sheet.drawing.colour.tip = The colour new drawing graphics start with, as #rrggbb. Empty uses the theme ink.
 props.sheet.drawing.colour.reset = Theme ink

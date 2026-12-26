@@ -102,21 +102,14 @@ fn a_newcomer_sees_no_move_buttons_over_a_hidden_part() -> Result<(), String> {
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let names = |ctx: &egui::Context, app: &mut App| {
-        let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
-        crate::a11y::audit::interactive_nodes(&out)
-            .iter()
-            .filter(|(role, label)| *role == egui::accesskit::Role::Button && label == "Move")
-            .count()
-    };
-    if names(&ctx, &mut app) == 0 {
-        return Err("a drawn, selected part shows its move button".into());
+    if !on_screen(&ctx, &mut app, "icon:handle-move") {
+        return Err("a drawn, selected part shows its move button on the canvas".into());
     }
     tap_id(&ctx, &mut app, "button:Hide Symbols")?;
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    if names(&ctx, &mut app) != 0 {
+    if on_screen(&ctx, &mut app, "icon:handle-move") {
         return Err("a hidden part must not keep a move button floating".into());
     }
     Ok(())
