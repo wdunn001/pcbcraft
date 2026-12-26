@@ -142,11 +142,11 @@ fn main() -> eframe::Result {
     }
     let capture = option("--capture");
     let tab = option("--tab");
-    if let Some(ref name) = tab {
-        if let Err(reason) = pcbcraft_ui_egui::reject_retired_startup_tab(Some(name.as_str())) {
-            eprintln!("{reason}");
-            std::process::exit(1);
-        }
+    if let Some(ref name) = tab
+        && let Err(reason) = pcbcraft_ui_egui::reject_retired_startup_tab(Some(name.as_str()))
+    {
+        eprintln!("{reason}");
+        std::process::exit(1);
     }
     let light = args.iter().any(|a| a == "--light");
     let project_path = project("--project");

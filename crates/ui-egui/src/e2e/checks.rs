@@ -8,8 +8,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
-use super::super::*;
 use super::super::bottom_sheet::SheetTab;
+use super::super::*;
 use super::support::*;
 
 #[test]
@@ -763,6 +763,20 @@ fn a_newcomer_opens_about_these_checks_and_reads_what_is_not_covered() -> Result
             &t!("checks.checks_view.electrical_does_not_cover")
         )?,
         "the disclosure also says what the electrical checks skip"
+    );
+    scrolled_to_at(
+        &ctx,
+        &mut app,
+        &t!("checks.checks_view.board_does_not_cover"),
+        720.0,
+    )?;
+    assert!(
+        paints_text(
+            &ctx,
+            &mut app,
+            &t!("checks.checks_view.board_does_not_cover")
+        )?,
+        "the disclosure also says what the board checks skip"
     );
     Ok(())
 }

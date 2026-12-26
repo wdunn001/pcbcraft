@@ -75,11 +75,11 @@ sensor node with 55 parts on three schematic pages, a four-layer board with
 ground and power pours, stitching vias, a USB pair, two builds and no check
 findings. Open it from the Start page (**Showcase board**). Regenerate it with
 `cargo xtask showcase`; `examples/showcase-with-findings.pcbcraft` is the same
-design with one error and two warnings, for reading the Checks page.
+design with one error and two warnings, for reading the Findings sheet.
 
 ## What the checks cover
 
-The Checks tab runs after every edit and lists what it finds, grouped by check.
+Design checks run after every edit. Open the Findings sheet from View or the status counts to read what they found, grouped by check.
 
 - Pins with no connection (pins flagged no-connect are skipped), parts with no footprint, and power pins left floating.
 - Copper clearance, using the strictest of the board default and the net classes on either side. A rule between two named nets can ask for a bigger gap.

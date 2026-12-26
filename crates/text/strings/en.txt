@@ -1004,9 +1004,9 @@ library.files_tab.builds = Builds
 
 # library_quality.rs quality_badge
 library.quality_badge.errors_to_fix = {errors} to fix
-library.quality_badge.this_footprint_has_mistakes_that = This footprint has mistakes that can make a bad board. Open the Checks tab for what to change.
+library.quality_badge.this_footprint_has_mistakes_that = This footprint has mistakes that can make a bad board. Open the Findings sheet for what to change.
 library.quality_badge.warnings_to_review = {warnings} to review
-library.quality_badge.this_footprint_is_usable_but = This footprint is usable but breaks a common good habit. Open the Checks tab for the details.
+library.quality_badge.this_footprint_is_usable_but = This footprint is usable but breaks a common good habit. Open the Findings sheet for the details.
 library.quality_badge.clean = Clean
 library.quality_badge.the_library_checks_found_nothing = The library checks found nothing wrong with this footprint.
 
@@ -1052,7 +1052,7 @@ checks.checks_view.whether_the_wiring_makes_electrical = Whether the wiring make
 checks.checks_view.electrical_does_not_cover = It does not check every pin-type rule, copper zones, or sheet hierarchy.
 checks.checks_view.board = Board
 checks.checks_view.whether_the_copper_can_actually = Whether the copper can actually be made: gaps too small, wires not joined, and widths the factory cannot etch.
-checks.checks_view.board_does_not_cover = It does not check signal integrity, impedance along a route, or every limit your board maker might ask for.
+checks.checks_view.board_does_not_cover = It does not run a full signal-integrity simulation or check every limit your board maker might ask for.
 checks.checks_view.a_check_you_wrote = A check you wrote.
 checks.checks_view.the_board_is_checked_against = The board is checked against this rule after every edit.
 checks.checks_view.whose_who_the_list_below.tip = {whose}{who}The list below shows every place it fired; click one to jump to it.
@@ -2142,10 +2142,10 @@ library.browser.show_or_hide_the_starter.tip = Show or hide the starter symbols 
 
 board.footer.errors.one = {count} error
 board.footer.errors.other = {count} errors
-board.footer.errors.tip = Mistakes the checks say you must fix. Click to open the Checks tab.
+board.footer.errors.tip = Mistakes the checks say you must fix. Click to open the Findings sheet.
 board.footer.warnings.one = {count} warning
 board.footer.warnings.other = {count} warnings
-board.footer.warnings.tip = Warnings worth a look, but not blockers. Click to open the Checks tab.
+board.footer.warnings.tip = Warnings worth a look, but not blockers. Click to open the Findings sheet.
 checks.checks_view.no_problems = No problems found
 checks.checks_view.places.one = {count} place
 checks.checks_view.places.other = {count} places

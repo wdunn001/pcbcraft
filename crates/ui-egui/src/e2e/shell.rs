@@ -1222,8 +1222,9 @@ fn a_newcomer_opens_settings_from_the_app_bar_with_the_keyboard_only() -> Result
 
 #[test]
 fn no_checks_tab_remains() -> Result<(), String> {
+    use super::super::theme;
     use super::super::tour::anchor;
-    let (ctx, app) = practice_app();
+    let (ctx, mut app) = practice_app();
     for id in [
         "shell.tab.files",
         "shell.tab.schematic",
@@ -1235,15 +1236,18 @@ fn no_checks_tab_remains() -> Result<(), String> {
         anchor::lookup(&ctx, id).ok_or_else(|| format!("the tab row is missing {id}"))?;
     }
     assert!(
-        anchor::lookup(&ctx, "shell.tab.checks").is_none(),
-        "there is no Checks tab anchor in the row"
-    );
-    assert!(
         reject_retired_startup_tab(Some("checks")).is_err(),
         "--tab checks is no longer accepted"
     );
+    let tab_row_top = App::APP_BAR_HEIGHT;
+    let tab_row_bottom = tab_row_top + theme::BAR_HEIGHT;
+    let checks = t!("docks.workbench_tabs.checks");
+    let row = text_row(&ctx, &mut app, &checks);
+    assert!(
+        row.is_none_or(|y| y < tab_row_top || y > tab_row_bottom),
+        "the workbench tab row must not paint {checks}"
+    );
     let _ = ctx;
-    let _ = app;
     Ok(())
 }
 
