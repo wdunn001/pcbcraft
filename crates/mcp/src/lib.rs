@@ -1,4 +1,13 @@
 //! MCP stdio server plus a loopback bridge into the desktop's actual engine session.
+//!
+//! # Rules
+//! - This crate consumes the engine command registry. The rules of a command live in the engine.
+//! - `tool_list` names every tool. A call is checked against its schema before it runs.
+//!
+//! # Dependencies
+//! - crates/engine/src/lib.rs (`Session`, `commands()`)
+//! - crates/mcp/src/document_hub.rs (several open designs)
+#![warn(missing_docs)]
 mod document_hub;
 #[cfg(not(target_arch = "wasm32"))]
 mod gated_bridge;
@@ -50,15 +59,25 @@ impl SharedSession {
         &self.config
     }
 }
+/// Largest JSON-RPC message accepted, in bytes: 1 MiB.
 pub const MAX_MESSAGE: u64 = 1024 * 1024;
 /// Protocol versions `initialize` accepts, newest first; the HTTP transport checks its header against it.
 pub(crate) const SUPPORTED_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
+/// Wraps a session so the window, the tools and the server can share it.
 pub fn shared(session: Session) -> SharedSession {
     SharedSession {
         config: Arc::new(session.config.clone()),
         session: Arc::new(Mutex::new(session)),
     }
 }
+/// Lists every MCP tool with its schemas, title and behaviour hints.
+///
+/// # Rules
+/// - A tool written here wins over an engine command with the same id.
+/// - Every other engine command is listed as a tool under its id.
+///
+/// # Dependencies
+/// - crates/engine/src/lib.rs (`commands()`)
 pub fn tool_list() -> Value {
     let object = |properties: Value, required: &[&str]| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     let loose = |properties: Value, required: &[&str]| json!({"type":"object","properties":properties,"required":required,"additionalProperties":true});
@@ -286,17 +305,21 @@ fn title_for(name: &str) -> String {
         None => String::new(),
     }
 }
+/// A successful tool result: the value as text and as structured content.
 pub(crate) fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
 }
+/// A failed tool result that carries the reason as text.
 pub(crate) fn error_result(error: String) -> Value {
     json!({"content":[{"type":"text","text":error}],"isError":true})
 }
+/// The required string argument `key`.
 fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("missing string parameter: {key}"))
 }
+/// The optional list of strings `key`. A missing or null value is an empty list.
 fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(Vec::new()),
@@ -311,6 +334,7 @@ fn strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
         _ => Err(format!("{key} must be an array of strings")),
     }
 }
+/// The optional `expected_revision` argument used to refuse a stale edit.
 fn revision(args: &Value) -> Result<Option<u64>, String> {
     args.get("expected_revision")
         .map(|v| {
@@ -320,6 +344,13 @@ fn revision(args: &Value) -> Result<Option<u64>, String> {
         .transpose()
 }
 
+/// Runs one tool by name against the shared session and returns the MCP result.
+///
+/// # Rules
+/// - A failure comes back as an error result, never as a panic.
+///
+/// # Dependencies
+/// - crates/engine/src/lib.rs
 pub fn call_tool(session: &SharedSession, name: &str, args: &Value) -> Value {
     match invoke_session(session, name, args) {
         Ok(v) => v,
@@ -385,6 +416,11 @@ pub(crate) fn validate_tool_schema(name: &str, args: &Value) -> Result<(), Strin
         .ok_or("unknown tool")?;
     validate_schema(args, schema, "arguments")
 }
+/// Checks the arguments of one tool call and runs it on the session.
+///
+/// # Rules
+/// - The schema check runs first.
+/// - The multi-document tools are refused here. `DocumentHub` answers them.
 pub(crate) fn invoke_session(
     session: &SharedSession,
     name: &str,
@@ -932,6 +968,10 @@ pub(crate) fn invoke_session(
     Ok(text_result(result))
 }
 
+/// Checks a value against the subset of JSON Schema that the tool schemas use.
+///
+/// # Rules
+/// - `path` names the failing argument in the error text.
 fn validate_schema(value: &Value, schema: &Value, path: &str) -> Result<(), String> {
     let kind = schema.get("type").and_then(Value::as_str);
     let valid = match kind {
@@ -1005,9 +1045,15 @@ fn validate_schema(value: &Value, schema: &Value, path: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// A JSON-RPC error reply with the given code and message.
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
+/// Answers one JSON-RPC request. Returns `None` for a notification.
+///
+/// # Rules
+/// - With `connect`, `tools/call` is forwarded to the running desktop over the loopback bridge.
+/// - Without it, the call runs on `hub`.
 pub fn handle_rpc(
     hub: &DocumentHub,
     request: Value,
@@ -1132,6 +1178,7 @@ pub fn handle_rpc(
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
+/// Reads one line of at most `MAX_MESSAGE` bytes. `None` means the input ended.
 fn read_message(reader: &mut impl BufRead) -> Result<Option<String>, String> {
     let mut bytes = vec![];
     let count = reader
@@ -1195,6 +1242,7 @@ pub fn serve(
     }
     Ok(())
 }
+/// Parses a socket address and refuses one that is not loopback.
 #[cfg(not(target_arch = "wasm32"))]
 fn loopback(address: &str) -> Result<std::net::SocketAddr, String> {
     let address: std::net::SocketAddr = address
@@ -1205,6 +1253,11 @@ fn loopback(address: &str) -> Result<std::net::SocketAddr, String> {
     }
     Ok(address)
 }
+/// Sends one request to a running desktop and returns its reply.
+///
+/// # Rules
+/// - The address must be loopback.
+/// - `bridge_token` is added to the request only when the request has no token.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn forward(
     address: &str,
@@ -1235,6 +1288,11 @@ pub fn forward(
         read_message(&mut BufReader::new(stream))?.ok_or("bridge closed without a response")?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
+/// Serves `hub` on a loopback port from a background thread.
+///
+/// # Rules
+/// - One connection is handled at a time and carries one request.
+/// - This bridge checks no token. The assistant bridge in `gated_bridge.rs` does.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_bridge(hub: DocumentHub, address: &str) -> Result<(), String> {
     let listener = std::net::TcpListener::bind(loopback(address)?).map_err(|e| e.to_string())?;

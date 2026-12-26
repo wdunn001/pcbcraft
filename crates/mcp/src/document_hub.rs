@@ -370,6 +370,7 @@ fn paths_match(stored: &str, candidate: &str) -> bool {
 
 #[cfg(test)]
 impl DocumentHub {
+    /// Revision of the design in slot `index`.
     pub fn session_revision(&self, index: usize) -> Result<u64, String> {
         let state = self
             .inner
@@ -386,6 +387,7 @@ impl DocumentHub {
             .revision)
     }
 
+    /// Slot number of the active design.
     pub fn active_index(&self) -> Result<usize, String> {
         Ok(self
             .inner
