@@ -10,7 +10,10 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/files_home.rs (state, probes, commands)
-//! - crates/ui-egui/src/ui_kit/ (card, rows, button, menu, empty_state)
+//! - crates/ui-egui/src/ui_kit/card.rs
+//! - crates/ui-egui/src/ui_kit/rows.rs
+//! - crates/ui-egui/src/ui_kit/menu.rs
+//! - crates/ui-egui/src/ui_kit/empty_state.rs
 //!
 //! # Do not
 //! - Read a file here; the worker in `files_home.rs` does that.

@@ -583,6 +583,11 @@ impl App {
     ///
     /// # Rules
     /// - Below [`TWO_COLUMNS_FROM`] Next and Recent projects stack.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/files_home/home.rs (`files_header`, `files_recent_card`)
+    /// - crates/ui-egui/src/files_home/tree.rs
+    /// - crates/ui-egui/src/files_home/props.rs
     pub(crate) fn files_home_page(&mut self, ui: &mut egui::Ui) {
         let gap = theme::SPACE[3];
         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);

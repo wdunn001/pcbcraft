@@ -3,8 +3,9 @@
 //! [`cursor_for`] picks the cursor.
 //!
 //! # Rules
-//! - Glow over 120 ms, marching dash over 1.2 s; wire pins pulse; sibling net segments glow faintly.
-//! - Reduce motion (#607) uses a static outline; repaints run only during animation.
+//! - Glow over 120 ms. The marching dash loops over 1.2 s. Wire pins pulse.
+//! - Sibling net segments glow faintly.
+//! - Reduce motion (#607) uses a static outline. Repaints run only during animation.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/tool_modifiers.rs
