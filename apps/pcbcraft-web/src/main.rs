@@ -252,10 +252,9 @@ fn show_crash_notice() {
 /// - Read files from disk; the browser has none.
 #[cfg(any(target_arch = "wasm32", test))]
 fn opening_session(storage: Option<&dyn eframe::Storage>) -> pcbcraft_engine::Session {
-    if let Some(text) = storage.and_then(|storage| storage.get_string("recovery"))
-        && text.len() <= pcbcraft_io_limit()
-        && let Ok(project) = serde_json::from_str::<pcbcraft_doc::Project>(&text)
-        && project.validate().is_ok()
+    if let Some(storage) = storage
+        && let Some(project) =
+            pcbcraft_ui_egui::browser_recovery::recovery_project_from_storage(storage)
     {
         let mut session = pcbcraft_engine::Session::default();
         if session.replace(project).is_ok() {

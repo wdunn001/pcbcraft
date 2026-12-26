@@ -2727,6 +2727,12 @@ web.needs_desktop = Some exports still need the desktop app. Open, Save and the 
 web.limits = Browser version: edits are kept in this browser until the storage is cleared. Open picks a file and Save and Export download files. Some exports and library folders still need the desktop app.
 web.online_cross_origin_refused = This page cannot read the open library host. Online parts stay off; drop a symbol or footprint file to import it.
 web.source_key_kept = This key is kept in this browser's storage for this site, where any script of this page can read it.
+web.recovery.banner = Recovered your last session from this browser.
+web.recovery.discard = Discard
+web.recovery.discard.tip = Start fresh and forget the recovered autosave.
+web.recovery.discarded = Started fresh. The recovered copy was removed from this browser.
+dialogs.start_home.pick_a_file_in_browser = Choose a file from your computer; there is no folder path in the browser.
+dialogs.start_home.open_in_browser.tip = Open your file picker and load a design file.
 # Layers tree: what each row is (hover text on every row of both trees)
 docks.workbench_tabs.library = Library
 library.dock.open_in_library = Open in Library tab

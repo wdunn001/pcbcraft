@@ -142,6 +142,7 @@ impl App {
         self.needs_fit = true;
         self.files_home.error.clear();
         self.change_tab(Tab::Schematic);
+        self.home_open = false;
         self.message = t!("webfs.opened", name = name);
     }
 

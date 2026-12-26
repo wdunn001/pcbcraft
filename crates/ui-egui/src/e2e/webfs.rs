@@ -209,3 +209,74 @@ fn a_newcomer_loads_and_saves_a_library_collection_in_the_browser() -> Result<()
     );
     Ok(())
 }
+
+/// The host can queue a file before the app asks for a pick; that path opens the design
+/// without using a drag-and-drop listener on the page.
+#[test]
+fn a_newcomer_gets_a_host_queued_design_opened_in_the_browser() -> Result<(), String> {
+    let host = Shared::default();
+    host.host
+        .borrow_mut()
+        .open_queue
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    let (ctx, mut app) = browser_app(&host);
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project, sample,
+        "the queued file opens like a pick: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_a_design_from_the_browser_start_screen() -> Result<(), String> {
+    let host = Shared::default();
+    host.staged
+        .borrow_mut()
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_project_host(Box::new(host.clone()));
+    app.browser = true;
+    app.home_open = true;
+    app.refresh();
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !paints_text(&ctx, &mut app, "design file path")?,
+        "the browser start screen should not offer a path box"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Open one you worked on recently")?,
+        "the browser start screen should not list recent files from disk"
+    );
+    assert!(
+        app.home_open,
+        "asking for the picker should keep the start screen up until a file opens"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Open")?;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    assert_eq!(
+        app.project, sample,
+        "Open loads the picked file: {}",
+        app.message
+    );
+    assert!(
+        !app.home_open,
+        "opening the file should leave the start screen"
+    );
+    Ok(())
+}

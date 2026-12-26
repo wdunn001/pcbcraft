@@ -128,7 +128,10 @@ as a save, so a killed process loses at most the edits after the last one. An
 entry whose lock nobody holds belongs to an app that died; the next launch
 offers the newest first and asks before opening it. A clean close with nothing
 unsaved leaves no entry. The browser has no folder, so it keeps one slot in the
-page's own storage.
+page's own storage. After a reload the web entry point restores that copy when it
+reads back cleanly; the UI shows a top banner only then, not when the stored text
+is missing or invalid, and Discard starts fresh while the next save persists the
+open design into the slot.
 
 Large boards are bounded by `MAX_COPPER_ITEMS` (tracks plus placed pads). The
 copper checks find their pairs through a uniform grid keyed on each item's box

@@ -33,6 +33,7 @@ mod bom_export;
 mod bottom_sheet;
 pub mod brand;
 mod browser;
+pub mod browser_recovery;
 mod bus_entry_tool;
 mod canvas;
 mod contrast;
@@ -1593,6 +1594,10 @@ pub struct App {
     recovery_open: bool,
     /// The folder this window autosaves into and offers snapshots from.
     recovery_dir: Option<std::path::PathBuf>,
+    /// The browser build reloaded a design from page storage; show the top banner.
+    browser_recovery_banner: bool,
+    /// Remove `recovery` from page storage on the next `save` call.
+    browser_recovery_forget: bool,
     /// Stored position for the sheet text tool while waiting for text input.
     sheet_text_position: Option<Point>,
     /// The text the user is typing for the sheet text tool.
@@ -2165,6 +2170,7 @@ impl App {
         let mut app = Self::create(session, preferences, capture, tab);
         app.home_open = show_home && app.project.components.is_empty();
         app.recovery_open = app.capture.is_none() && !app.recovery_offer.is_empty();
+        browser_recovery::apply_browser_recovery_banner(&mut app, cc.storage);
         // Install the fonts now, so the fallback font added next lands behind them.
         fonts::install(&cc.egui_ctx);
         cc.egui_ctx
@@ -2481,6 +2487,8 @@ impl App {
             recovery_open: !recovery_offer.is_empty(),
             recovery_offer,
             recovery_dir: recovery,
+            browser_recovery_banner: false,
+            browser_recovery_forget: false,
             sheet_text_position: None,
             sheet_text_input: String::new(),
         };
@@ -4018,9 +4026,13 @@ impl App {
                                         );
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(t!(
-                                                    "dialogs.start_home.type_a_path_or_pick"
-                                                ))
+                                                egui::RichText::new(if self.browser
+                                                    && self.host.takes_bytes()
+                                                {
+                                                    t!("dialogs.start_home.pick_a_file_in_browser")
+                                                } else {
+                                                    t!("dialogs.start_home.type_a_path_or_pick")
+                                                })
                                                 .small()
                                                 .color(muted),
                                             )
@@ -4028,42 +4040,59 @@ impl App {
                                         );
                                     });
                                     ui.add_space(6.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        let path_box = ui
-                                            .add(
-                                                crate::targets::text_field(&mut self.path)
-                                                    .hint_text(t!(
-                                                        "dialogs.start_home.design_file_path"
-                                                    ))
-                                                    .desired_width(if inner_w < 170.0 {
-                                                        inner_w
-                                                    } else {
-                                                        inner_w - 80.0
-                                                    }),
-                                            )
-                                            .named("design file path")
-                                            .on_hover_text(t!(
-                                                "dialogs.start_home.design_file_path.tip"
-                                            ));
-                                        if self.home_path_focus {
-                                            path_box.request_focus();
-                                            self.home_path_focus = false;
-                                        }
+                                    if self.browser && self.host.takes_bytes() {
                                         if ui
                                             .button(t!("dialogs.start_home.open"))
-                                            .on_hover_text(t!("dialogs.start_home.open.tip"))
+                                            .on_hover_text(t!(
+                                                "dialogs.start_home.open_in_browser.tip"
+                                            ))
                                             .clicked()
-                                            && self.tool_call("open", json!({"path": self.path}))
                                         {
-                                            self.home_open = false;
+                                            let _ = self.webfs_open();
                                         }
-                                    });
+                                    } else {
+                                        ui.horizontal_wrapped(|ui| {
+                                            let path_box = ui
+                                                .add(
+                                                    crate::targets::text_field(&mut self.path)
+                                                        .hint_text(t!(
+                                                            "dialogs.start_home.design_file_path"
+                                                        ))
+                                                        .desired_width(if inner_w < 170.0 {
+                                                            inner_w
+                                                        } else {
+                                                            inner_w - 80.0
+                                                        }),
+                                                )
+                                                .named("design file path")
+                                                .on_hover_text(t!(
+                                                    "dialogs.start_home.design_file_path.tip"
+                                                ));
+                                            if self.home_path_focus {
+                                                path_box.request_focus();
+                                                self.home_path_focus = false;
+                                            }
+                                            if ui
+                                                .button(t!("dialogs.start_home.open"))
+                                                .on_hover_text(t!("dialogs.start_home.open.tip"))
+                                                .clicked()
+                                                && self
+                                                    .tool_call("open", json!({"path": self.path}))
+                                            {
+                                                self.home_open = false;
+                                            }
+                                        });
+                                    }
                                 });
                             record_start_tile(ui.ctx(), open_tile.response.rect);
-                            open_tile
-                                .response
-                                .on_hover_text(t!("dialogs.start_home.type_a_path_or_pick.tip"));
-                            if !self.recent_designs.is_empty() {
+                            open_tile.response.on_hover_text(
+                                if self.browser && self.host.takes_bytes() {
+                                    t!("dialogs.start_home.open_in_browser.tip")
+                                } else {
+                                    t!("dialogs.start_home.type_a_path_or_pick.tip")
+                                },
+                            );
+                            if !self.browser && !self.recent_designs.is_empty() {
                                 ui.add_space(18.0);
                                 ui.label(
                                     egui::RichText::new(t!(
@@ -8352,6 +8381,7 @@ impl App {
         self.datasheet_extract_frame(&ctx);
         self.edit_events(&ctx);
         self.header(ui);
+        self.browser_recovery_banner(ui);
         self.footer(ui);
         self.renumber_window(&ctx);
         self.rules_dialog_window(&ctx);
@@ -8414,6 +8444,10 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "preferences", &self.preferences);
         self.assistant_save();
+        if self.browser_recovery_forget {
+            storage.remove_string("recovery");
+            self.browser_recovery_forget = false;
+        }
         if self.browser
             && let Ok(session) = self.session.lock()
         {
@@ -8486,7 +8520,7 @@ fn recovery_slots(
     }
 }
 
-fn pcbcraft_io_limit() -> usize {
+pub(crate) fn pcbcraft_io_limit() -> usize {
     8 * 1024 * 1024
 }
 
