@@ -203,7 +203,6 @@ pub(crate) fn each_screen(
         Tab::Pcb,
         Tab::Board3d,
         Tab::Rules,
-        Tab::Checks,
         Tab::Settings,
         Tab::PlotFiles,
     ] {

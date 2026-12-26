@@ -392,18 +392,32 @@ impl App {
     /// What the model should know now: the design summary, the view and the selection.
     fn assistant_context(&self) -> pcbcraft_assistant::Context {
         let summary = self.session.lock().map_or(Value::Null, |s| s.summary());
+        let layout = self
+            .preferences
+            .layouts
+            .get(self.workspace().id())
+            .cloned()
+            .unwrap_or_else(|| self.workspace().default_layout());
         let tab = match self.tab {
             Tab::Schematic => "schematic",
             Tab::Pcb => "pcb",
             Tab::Board3d => "3d",
             Tab::Rules => "rules",
-            Tab::Checks => "checks",
             Tab::PlotFiles => "output files",
             Tab::Files => "files",
             Tab::Library => "library",
             Tab::Analyze => "analyze",
             Tab::Settings => "settings",
         };
+        let bottom_sheet = layout
+            .bottom_open
+            .then_some(match layout.bottom_tab.as_str() {
+                "output" => "output",
+                "console" => "console",
+                "parts" => "parts",
+                "simulation" => "simulation",
+                _ => "findings",
+            });
         let selection = self.selected.map(|id| {
             let part = self.project.component(id).or_else(|| {
                 self.project
@@ -434,6 +448,7 @@ impl App {
         });
         pcbcraft_assistant::Context {
             tab,
+            bottom_sheet,
             selection,
             summary,
         }

@@ -312,7 +312,7 @@ fn walk(path: &Path) {
         ("pcb", None, Some(Tab::Pcb)),
         ("3d", None, Some(Tab::Board3d)),
         ("rules", None, Some(Tab::Rules)),
-        ("checks", None, Some(Tab::Checks)),
+        ("checks", None, Some(Tab::Pcb)),
         ("settings", None, Some(Tab::Settings)),
         ("analyze-scope", None, Some(Tab::Analyze)),
         ("analyze-checks", None, Some(Tab::Analyze)),
@@ -341,6 +341,9 @@ fn walk(path: &Path) {
         let mut app = sample_app(arg);
         if let Some(tab) = tab {
             app.tab = tab;
+        }
+        if name == "checks" {
+            app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
         }
         if let Some(entry) = analyze_entry(name) {
             app.analyze.entry = entry;

@@ -40,6 +40,8 @@ pub struct Selection {
 pub struct Context {
     /// The view.
     pub tab: &'static str,
+    /// The bottom sheet tab when the sheet is open.
+    pub bottom_sheet: Option<&'static str>,
     /// What is selected, if anything.
     pub selection: Option<Selection>,
     /// The output of `design.summary`.
@@ -55,6 +57,8 @@ pub struct Sent {
     pub selection: Option<u64>,
     /// The view.
     pub tab: &'static str,
+    /// The bottom sheet tab when the sheet was open.
+    pub bottom_sheet: Option<&'static str>,
 }
 
 impl Context {
@@ -64,6 +68,7 @@ impl Context {
             revision: self.summary["revision"].as_u64().unwrap_or(0),
             selection: self.selection.as_ref().map(|s| s.id),
             tab: self.tab,
+            bottom_sheet: self.bottom_sheet,
         }
     }
 }
@@ -117,6 +122,12 @@ pub fn note(ctx: &Context, since: Option<&Sent>) -> String {
         if before.tab != now.tab {
             lines.push(format!("View: {}.", now.tab));
         }
+        if before.bottom_sheet != now.bottom_sheet {
+            match now.bottom_sheet {
+                Some(sheet) => lines.push(format!("Bottom sheet: {sheet}.")),
+                None => lines.push("Bottom sheet: closed.".to_string()),
+            }
+        }
         if before.selection != now.selection {
             lines.push(selection.unwrap_or_else(|| "Nothing is selected.".to_string()));
         }
@@ -125,28 +136,28 @@ pub fn note(ctx: &Context, since: Option<&Sent>) -> String {
     }
     let s = &ctx.summary;
     let num = |v: &Value| v.as_u64().unwrap_or(0);
-    let mut lines = vec![
-        "<context>".to_string(),
-        format!("View: {}.", ctx.tab),
-        format!(
-            "Design \"{}\", revision {}. Board {} x {} mm, {} layers.",
-            s["name"].as_str().unwrap_or(""),
-            num(&s["revision"]),
-            s["board"]["width"],
-            s["board"]["height"],
-            num(&s["board"]["layers"]),
-        ),
-        format!(
-            "{} components, {} nets, {} tracks, {} vias. Findings: {} errors, {} warnings, {} notes.",
-            num(&s["counts"]["components"]),
-            num(&s["counts"]["nets"]),
-            num(&s["counts"]["tracks"]),
-            num(&s["counts"]["vias"]),
-            num(&s["findings"]["errors"]),
-            num(&s["findings"]["warnings"]),
-            num(&s["findings"]["notes"]),
-        ),
-    ];
+    let mut lines = vec!["<context>".to_string(), format!("View: {}.", ctx.tab)];
+    if let Some(sheet) = ctx.bottom_sheet {
+        lines.push(format!("Bottom sheet: {sheet}."));
+    }
+    lines.push(format!(
+        "Design \"{}\", revision {}. Board {} x {} mm, {} layers.",
+        s["name"].as_str().unwrap_or(""),
+        num(&s["revision"]),
+        s["board"]["width"],
+        s["board"]["height"],
+        num(&s["board"]["layers"]),
+    ));
+    lines.push(format!(
+        "{} components, {} nets, {} tracks, {} vias. Findings: {} errors, {} warnings, {} notes.",
+        num(&s["counts"]["components"]),
+        num(&s["counts"]["nets"]),
+        num(&s["counts"]["tracks"]),
+        num(&s["counts"]["vias"]),
+        num(&s["findings"]["errors"]),
+        num(&s["findings"]["warnings"]),
+        num(&s["findings"]["notes"]),
+    ));
     if let Some(line) = selection {
         lines.push(line);
     }
@@ -224,6 +235,7 @@ mod tests {
     fn ctx(revision: u64, selected: Option<u64>) -> Context {
         Context {
             tab: "schematic",
+            bottom_sheet: None,
             selection: selected.map(|id| Selection {
                 kind: "resistor".into(),
                 id,
@@ -257,6 +269,14 @@ mod tests {
             "the delta does not repeat the design"
         );
         assert_eq!(note(&c, Some(&c.sent())), "", "nothing new, nothing sent");
+    }
+
+    #[test]
+    fn the_note_names_the_open_bottom_sheet_separately_from_the_view() {
+        let mut open = ctx(1, None);
+        open.bottom_sheet = Some("findings");
+        let n = note(&open, None);
+        assert!(n.contains("View: schematic.") && n.contains("Bottom sheet: findings."));
     }
 
     #[test]

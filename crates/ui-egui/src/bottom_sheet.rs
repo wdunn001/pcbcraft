@@ -292,6 +292,35 @@ impl App {
             ui.push_id(i, |ui| self.sheet_row(ui, row));
         }
         ui.add_space(8.0);
+        self.about_these_checks(ui);
+    }
+
+    /// Scope text for the built-in checks, tucked under a closed disclosure.
+    fn about_these_checks(&mut self, ui: &mut egui::Ui) {
+        let muted = self.muted();
+        let header = egui::CollapsingHeader::new(t!("sheet.about_these_checks"))
+            .id_salt("about-these-checks")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(t!("checks.checks_view.electrical"))
+                        .strong()
+                        .color(muted),
+                );
+                ui.label(t!("checks.checks_view.whether_the_wiring_makes_electrical"));
+                ui.label(t!("checks.checks_view.electrical_does_not_cover"));
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(t!("checks.checks_view.board"))
+                        .strong()
+                        .color(muted),
+                );
+                ui.label(t!("checks.checks_view.whether_the_copper_can_actually"));
+                ui.label(t!("checks.checks_view.board_does_not_cover"));
+            });
+        header
+            .header_response
+            .on_hover_text(t!("sheet.about_these_checks.tip"));
     }
 
     fn sheet_row(&mut self, ui: &mut egui::Ui, row: Row) {
