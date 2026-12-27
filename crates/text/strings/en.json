@@ -2437,6 +2437,8 @@
   "props.general": "General",
   "props.general.tip": "The name, value and footprint of this part.",
   "props.reference": "Reference",
+  "props.reference.tip": "The name of this part. No two parts may share one.",
+  "props.reference.taken": "Another part is already named {name}.",
   "props.unit": "Unit",
   "props.value": "Value",
   "props.value.hint": "A name or value, like R1 or 10k. Press Enter to apply.",

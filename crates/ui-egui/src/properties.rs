@@ -51,6 +51,44 @@ impl App {
             });
     }
 
+    /// The part's name, edited in place and committed on Enter or on leaving the field.
+    ///
+    /// # Rules
+    /// - A name another part has is refused with a sentence and the old name stays.
+    /// - One rename is one `components.update`, so one undo step.
+    fn reference_field(&mut self, ui: &mut egui::Ui, c: &pcbcraft_doc::Component) {
+        let memory = egui::Id::new(("prop-reference", c.id));
+        let mut text: String = ui
+            .data(|d| d.get_temp(memory))
+            .unwrap_or_else(|| c.reference.clone());
+        let r = ui
+            .add(crate::targets::text_field(&mut text).desired_width(f32::INFINITY))
+            .named(&t!("props.reference"))
+            .on_hover_text(t!("props.reference.tip"));
+        if r.lost_focus() {
+            ui.data_mut(|d| d.remove_temp::<String>(memory));
+            let name = text.trim();
+            if name.is_empty() || name == c.reference {
+                return;
+            }
+            if self
+                .project
+                .components
+                .iter()
+                .any(|other| other.id != c.id && other.reference == name)
+            {
+                self.message = t!("props.reference.taken", name = name);
+                return;
+            }
+            self.run(
+                "components.update",
+                json!({"updates": [{"id": c.id, "reference": name}]}),
+            );
+        } else if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(memory, text));
+        }
+    }
+
     /// A part (schematic symbol or board footprint) as sections.
     ///
     /// # Rules
@@ -79,7 +117,7 @@ impl App {
             &t!("props.general.tip"),
             |ui| {
                 form_row(ui, ROW, &t!("props.reference"), None, None, |ui| {
-                    value_text(ui, &c.reference);
+                    self.reference_field(ui, c);
                 });
                 if !c.units.is_empty() && self.project.component(id).is_some() {
                     let before = self.selected_unit;
