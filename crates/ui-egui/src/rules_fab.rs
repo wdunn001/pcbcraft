@@ -4,13 +4,13 @@
 //!
 //! # Rules
 //! - Every change goes through an engine command; this file holds no rule data.
-//! - Text comes from the catalog (`rules.fab.*` in crates/text/strings/en.txt).
+//! - Text comes from the catalog (`rules.fab.*` in crates/text/strings/en.json).
 //! - Draft numbers live in egui memory, not in `App`, so lib.rs stays small.
 //!
 //! # Dependencies
 //! - crates/doc/src/fab.rs
 //! - crates/engine/src/lib.rs#rules.preset_apply
-//! - crates/text/strings/en.txt
+//! - crates/text/strings/en.json
 
 use super::*;
 use pcbcraft_doc::{FabRules, fab_preset, fab_preset_list};

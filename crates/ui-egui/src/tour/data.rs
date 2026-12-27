@@ -160,7 +160,7 @@ fn validate_with_catalog(doc: &Doc, keys: &BTreeSet<String>) -> Result<(), Strin
 }
 
 fn catalog_keys() -> BTreeSet<String> {
-    pcbcraft_text::parse(ENGLISH)
+    pcbcraft_text::parse_json(ENGLISH)
         .0
         .into_iter()
         .map(|(k, _)| k)

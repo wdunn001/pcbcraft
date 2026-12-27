@@ -1,11 +1,11 @@
 //! The pseudo-locale `en-XA`: English made accented and 40% longer.
 //!
-//! Context: built from `crates/text/strings/en.txt` at test time, never shipped
+//! Context: built from `crates/text/strings/en.json` at test time, never shipped
 //! as a language. A screen that clips it, or lets a control leave its region,
 //! will do the same to German or Finnish. Used by `crates/ui-egui/src/e2e/i18n.rs`.
 //! Local rules: `{placeholder}` names are copied untouched so format calls still fill them.
 
-use crate::{Catalog, parse};
+use crate::{Catalog, parse_json};
 
 /// The tag of the pseudo-locale.
 pub const PSEUDO_TAG: &str = "en-XA";
@@ -33,7 +33,7 @@ fn accent(c: char) -> char {
 /// - Padding is words of `~~` so the line can still wrap; an empty value stays empty.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.txt` supplies the values.
+/// - `crates/text/strings/en.json` supplies the values.
 ///
 /// # Do not
 /// - Ship the result as a language; it exists for tests.
@@ -76,7 +76,7 @@ impl Catalog {
     /// # Rules
     /// - Only for tests; the tag is not in `shipped_languages`.
     pub fn pseudo() -> Self {
-        let text: String = parse(crate::ENGLISH)
+        let text: String = parse_json(crate::ENGLISH)
             .0
             .iter()
             .map(|(key, value)| format!("{key} = {}\n", pseudo_localize(value)))

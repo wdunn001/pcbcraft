@@ -217,7 +217,7 @@ fn no_user_visible_literal_outside_the_catalog() -> Result<(), String> {
     let problems = pcbcraft_text::scan::problems(&files);
     assert!(
         problems.is_empty(),
-        "text must come from the catalog (crates/text/strings/en.txt):\n{}",
+        "text must come from the catalog (crates/text/strings/en.json):\n{}",
         problems.join("\n")
     );
     Ok(())

@@ -36,7 +36,7 @@ Where the old tabs went: Checks is the bottom sheet Findings tab (Run checks but
 13. One command, many surfaces. The same action may sit in the tool bar, the right-click menu and the Properties of the selected object; all run one engine command and the tooltip or menu row names the shortcut.
 14. Hover on anything actionable shows an affordance (outline, ring on pins and pads, net highlight, cursor, status text). It is static when Reduce motion is on.
 15. A choice between two or a few settings is a segmented button group (section 5.4), never two loose buttons and never a drop-down.
-16. All UI text comes from the string catalog (`crates/text/strings/en.txt`), never inline in code.
+16. All UI text comes from the string catalog (`crates/text/strings/en.json`), never inline in code.
 
 ## 2. Colour tokens
 

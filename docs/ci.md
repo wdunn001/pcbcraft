@@ -231,7 +231,7 @@ matches by prefix). The current list is the first run's backlog, tracked in
 - **Tests return `Result`.** The workspace denies `unwrap_used` and `expect_used` for all targets, tests included. Clippy runs with `--all-targets`. A test returns `Result<(), String>` and uses `?`. It does not call `unwrap` or `expect`.
 - **No lint opt-outs.** `cargo xtask lint` fails on any `allow` or `expect` attribute that names `unsafe_code` or one of `unwrap_used`, `expect_used`, `panic`, `unimplemented`, `todo` or `unreachable`. Only `crates/clock` may opt out of the clock ban in `clippy.toml`. Every crate inherits the workspace lints.
 - **Fonts.** Text that sits on the drawing asks `role_font` in `crates/ui-egui/src/canvas/text_style.rs` for its font, or `font_mm` when the designer sized it. No painter picks a fixed point size for drawing text.
-- **Strings.** User facing text lives in `crates/text/strings/en.txt`. `cargo xtask strings check` runs in the Lint job. It rejects duplicate keys and a translation that changes a placeholder or has no English key.
+- **Strings.** User facing text lives in `crates/text/strings/en.json`. `cargo xtask strings check` runs in the Lint job. It rejects duplicate keys and a translation that changes a placeholder or has no English key.
 - **Docs check.** `cargo xtask docs check` runs in the Lint job (rules in [doc-standard.md](doc-standard.md)). A `# Dependencies` list in a module header names repo-root paths that exist. A module with no dependencies has no such section.
 
 ## Status data (`cargo xtask status-data`)

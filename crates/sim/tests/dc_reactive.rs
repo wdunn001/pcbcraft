@@ -55,7 +55,6 @@ fn near(got: f64, want: f64) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-04, #474"]
 fn dc_cap_is_open_divider_unchanged() -> Result<(), String> {
     let net = build(
         3,
@@ -77,7 +76,6 @@ fn dc_cap_is_open_divider_unchanged() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-04, #474"]
 fn dc_inductor_is_short() -> Result<(), String> {
     let net = build(3, vec![v("V1", 1, 0, 10.0), ind("L1", 1, 2), r("R1", 2, 0)])?;
     let solution = solve_dc(&net)?;
@@ -91,7 +89,6 @@ fn dc_inductor_is_short() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-04, #474"]
 fn vsource_inductor_loop_refused_naming_parts() -> Result<(), String> {
     let net = build(2, vec![v("V1", 1, 0, 1.0), ind("L1", 1, 0)])?;
     let why = solve_dc(&net).err().ok_or("the loop was solved")?;

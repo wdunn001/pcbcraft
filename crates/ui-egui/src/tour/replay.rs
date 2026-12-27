@@ -18,7 +18,7 @@ pub fn gate_catalog_labels(tours: &[Tour]) -> Result<(), String> {
 }
 
 fn catalog_keys() -> std::collections::BTreeSet<String> {
-    pcbcraft_text::parse(pcbcraft_text::ENGLISH)
+    pcbcraft_text::parse_json(pcbcraft_text::ENGLISH)
         .0
         .into_iter()
         .map(|(k, _)| k)

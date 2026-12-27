@@ -3294,7 +3294,8 @@ impl Session {
         }
         if compliance_lists::command_is_host_only(id) {
             self.check_revision(expected)?;
-            let result = compliance_lists::run_host_command(id, &params).map_err(Error::Invalid)?;
+            let result = compliance_lists::run_host_command(&self.config, id, &params)
+                .map_err(Error::Invalid)?;
             return Ok(json!({"revision": self.revision, "result": result}));
         }
         if collab::join::handles(id) {
@@ -3319,7 +3320,7 @@ impl Session {
     /// What applying an interface profile would do to this design: the profile
     /// as `rules.profile_read` returns it, with the design untouched.
     pub fn profile_preview(&self, params: &Value) -> Result<Value, Error> {
-        profiles::profile_read(&self.project, params).map_err(Error::Invalid)
+        profiles::profile_read(&self.project, &self.config, params).map_err(Error::Invalid)
     }
     /// Run a read-only command against the current design without changing it
     /// or the undo history.
@@ -3376,8 +3377,12 @@ impl Session {
             let mut results = vec![];
             for command in commands {
                 results.push(
-                    compliance_lists::run_host_command(&command.command, &command.params)
-                        .map_err(Error::Invalid)?,
+                    compliance_lists::run_host_command(
+                        &self.config,
+                        &command.command,
+                        &command.params,
+                    )
+                    .map_err(Error::Invalid)?,
                 );
             }
             return Ok(json!({"revision": self.revision, "results": results}));
@@ -21687,9 +21692,11 @@ fn run_command_part_17(
         }
         // rules.profile_list: lists built-in interface rule profiles.
         "rules.profile_list" => Ok(profiles::profile_list()),
-        "rules.profile_read" => profiles::profile_read(p, params).map_err(Error::Invalid),
+        "rules.profile_read" => profiles::profile_read(p, config, params).map_err(Error::Invalid),
         // rules.profile_apply: applies one interface rule profile by id or path.
-        "rules.profile_apply" => profiles::profile_apply(p, next, params).map_err(Error::Invalid),
+        "rules.profile_apply" => {
+            profiles::profile_apply(p, next, config, params).map_err(Error::Invalid)
+        }
         "plugins.list" => plugins::plugins_list(params).map_err(Error::Invalid),
         "plugins.approve" => plugins::plugins_approve(params).map_err(Error::Invalid),
         "plugins.export" => plugins::plugins_export(p, params).map_err(Error::Invalid),

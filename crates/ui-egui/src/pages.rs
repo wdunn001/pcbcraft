@@ -37,7 +37,7 @@ fn rename_key() -> egui::Id {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs (`Project::root_sheet_name`, `Project::sheets`)
-/// - crates/text/strings/en.txt (`schematic.pages.root`)
+/// - crates/text/strings/en.json (`schematic.pages.root`)
 ///
 /// # Do not
 /// - Build a page name anywhere else.

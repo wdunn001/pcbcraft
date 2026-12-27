@@ -7,7 +7,7 @@
 //! - `apps/pcbcraft-web/src/browser_keys.rs` (assistant keys and requests, wasm only)
 //! - `apps/pcbcraft-web/src/browser_fetch.rs` (the browser transport, wasm only)
 //! - `apps/pcbcraft-web/src/browser_http.rs` (distributor requests, wasm only)
-//! - `crates/text/strings/en.txt` (message text)
+//! - `crates/text/strings/en.json` (message text)
 //! - `apps/pcbcraft-web/index.html`
 //! - `apps/pcbcraft-web/webgpu-check.js`
 //! - `apps/pcbcraft-web/Trunk.toml` (the loader that waits for the check)

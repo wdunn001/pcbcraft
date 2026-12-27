@@ -128,9 +128,8 @@ impl Element {
             Element::Resistor { ohms, .. } => Ok(DcRule::Conducts(1.0 / ohms)),
             Element::VoltageSource { volts, .. } => Ok(DcRule::Branch(*volts)),
             Element::CurrentSource { amps, .. } => Ok(DcRule::Injects(*amps)),
-            Element::Capacitor { .. } | Element::Inductor { .. } => {
-                Err("not built yet: SIM-0-04 (#474)".to_string())
-            }
+            Element::Capacitor { .. } => Ok(DcRule::Open),
+            Element::Inductor { .. } => Ok(DcRule::Branch(0.0)),
         }
     }
 }
@@ -181,12 +180,6 @@ impl Netlist {
     /// - The name must be new, non-empty and at most 64 bytes.
     /// - The netlist never grows past `MAX_ELEMENTS`.
     pub fn add(&mut self, element: Element) -> Result<(), String> {
-        if matches!(
-            element,
-            Element::Capacitor { .. } | Element::Inductor { .. }
-        ) {
-            return Err("not built yet: SIM-0-04 (#474)".to_string());
-        }
         if self.elements.len() >= MAX_ELEMENTS {
             return Err(format!(
                 "a netlist holds at most {MAX_ELEMENTS} elements; it already has {}",

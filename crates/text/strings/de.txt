@@ -1,4 +1,4 @@
-# Deutscher Katalog, uebersetzt aus strings/en.txt.
+# Deutscher Katalog, uebersetzt aus strings/en.json.
 # Schluessel bleiben unveraendert; nur die Werte sind uebersetzt.
 language.name = Deutsch
 language.direction = ltr

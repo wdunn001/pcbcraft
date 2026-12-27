@@ -3,12 +3,12 @@
 //! Context: issue #704, part of the Parts grid epic (#44). When the Layout columns
 //! checkbox is on, the Parts grid shows five read-only columns after the Part number
 //! column: Side, Rotation, Locked, X and Y. These come from the placed footprint, not
-//! the component. Words come from `crates/text/strings/en.txt`.
+//! the component. Words come from `crates/text/strings/en.json`.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (Project, Footprint, Layer)
 //! - crates/ui-egui/src/parts_table.rs (calls layout_cells for each row)
-//! - crates/text/strings/en.txt (parts_table.side_*)
+//! - crates/text/strings/en.json (parts_table.side_*)
 //!
 //! # Do not
 //! - Write footprints from here; the grid only reads them.

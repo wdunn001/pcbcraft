@@ -1,4 +1,4 @@
-# Spanish catalog. Translated from en.txt; keep every key and every
+# Spanish catalog. Translated from en.json; keep every key and every
 # {placeholder} exactly as English has them and change only the values.
 language.name = Español
 language.direction = ltr

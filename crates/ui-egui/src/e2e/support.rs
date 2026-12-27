@@ -1064,3 +1064,40 @@ pub(crate) fn canvas_marks_of(app: &App, output: &egui::FullOutput, rgb: [u8; 3]
     }
     out
 }
+
+/// Sorted entry names in the real settings folder when the environment names one.
+pub(crate) fn real_settings_names() -> Result<Option<Vec<String>>, String> {
+    let folder = match pcbcraft_engine::user_config::UserConfig::from_environment().folder() {
+        Some(folder) => folder.to_path_buf(),
+        None => return Ok(None),
+    };
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(None),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(Some(names))
+}
+
+/// Recents and other host files stay in each test's own folder and never touch
+/// the machine's real settings directory.
+#[test]
+fn test_run_does_not_touch_the_real_config_dir() -> Result<(), String> {
+    let before = real_settings_names()?;
+    let (config, _folder) = private_config("config-dir-sentinel")?;
+    pcbcraft_engine::recents::record_recent_path(&config, "/tmp/example.pcbcraft");
+    assert_eq!(
+        real_settings_names()?,
+        before,
+        "the real settings folder gained nothing while a test used its own config"
+    );
+    Ok(())
+}

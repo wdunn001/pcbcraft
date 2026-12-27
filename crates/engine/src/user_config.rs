@@ -6,6 +6,9 @@
 //! # Dependencies
 //! - crates/engine/src/recents.rs
 //! - crates/engine/src/library.rs
+//! - crates/engine/src/compliance_lists.rs
+//! - crates/engine/src/profiles.rs
+//! - crates/engine/src/recovery.rs
 //! - crates/assistant/src/store.rs
 //! # Do not
 //! - Read `XDG_CONFIG_HOME`, `APPDATA` or `HOME` anywhere else.
@@ -71,6 +74,15 @@ impl UserConfig {
             .map(|folder| folder.join(name))
             .ok_or_else(|| "no user configuration folder was found".into())
     }
+
+    /// A subdirectory below the settings folder, such as `recovery` or
+    /// `compliance-lists`.
+    pub fn subfolder(&self, name: &str) -> Result<PathBuf, String> {
+        self.folder
+            .as_ref()
+            .map(|folder| folder.join(name))
+            .ok_or_else(|| "no user configuration folder was found".into())
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +96,10 @@ mod tests {
         assert_eq!(
             config.file("x.json"),
             Ok(PathBuf::from("/somewhere/pcbcraft/x.json"))
+        );
+        assert_eq!(
+            config.subfolder("recovery"),
+            Ok(PathBuf::from("/somewhere/pcbcraft/recovery"))
         );
     }
 }

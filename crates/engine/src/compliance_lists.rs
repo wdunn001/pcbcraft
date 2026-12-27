@@ -4,6 +4,10 @@
 //! # Rules
 //! - List content lives on disk under the user config folder, not in the project file.
 //! - Commands here do not change the design revision or undo history.
+//!
+//! # Dependencies
+//! - crates/engine/src/user_config.rs
+use crate::user_config::UserConfig;
 use pcbcraft_io::{
     EntityMatchConfidence, ListUpdateSummary, builtin_compliance_list, builtin_compliance_list_ids,
     compliance_list_from_toml, compliance_list_to_toml, diff_compliance_lists, match_entity_name,
@@ -13,10 +17,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
-pub static LISTS_DIR_TEST: Mutex<Option<PathBuf>> = Mutex::new(None);
-pub static LISTS_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 const MAX_PATH: usize = 4096;
 
@@ -30,34 +30,19 @@ pub fn command_is_host_only(id: &str) -> bool {
     )
 }
 
-fn lists_dir() -> Result<PathBuf, String> {
-    if let Some(path) = LISTS_DIR_TEST
-        .lock()
-        .ok()
-        .and_then(|locked| locked.as_ref().cloned())
-    {
-        return Ok(path);
-    }
-    let directory = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    directory("XDG_CONFIG_HOME")
-        .or_else(|| directory("APPDATA"))
-        .or_else(|| directory("HOME").map(|home| home.join(".config")))
-        .map(|base| base.join("pcbcraft").join("compliance-lists"))
-        .ok_or_else(|| "no user configuration folder was found".into())
+fn lists_dir(config: &UserConfig) -> Result<PathBuf, String> {
+    config.subfolder("compliance-lists")
 }
 
-fn list_path(id: &str) -> Result<PathBuf, String> {
-    Ok(lists_dir()?.join(format!("{id}.toml")))
+fn list_path(config: &UserConfig, id: &str) -> Result<PathBuf, String> {
+    Ok(lists_dir(config)?.join(format!("{id}.toml")))
 }
 
-fn load_installed(id: &str) -> Result<pcbcraft_doc::ComplianceListSnapshot, String> {
-    let path = list_path(id)?;
+fn load_installed(
+    config: &UserConfig,
+    id: &str,
+) -> Result<pcbcraft_doc::ComplianceListSnapshot, String> {
+    let path = list_path(config, id)?;
     if path.is_file() {
         let text = pcbcraft_io::read_text(&path)?;
         return compliance_list_from_toml(&text);
@@ -65,12 +50,14 @@ fn load_installed(id: &str) -> Result<pcbcraft_doc::ComplianceListSnapshot, Stri
     builtin_compliance_list(id)
 }
 
-fn load_all_installed() -> Result<BTreeMap<String, pcbcraft_doc::ComplianceListSnapshot>, String> {
+fn load_all_installed(
+    config: &UserConfig,
+) -> Result<BTreeMap<String, pcbcraft_doc::ComplianceListSnapshot>, String> {
     let mut out = BTreeMap::new();
     for id in builtin_compliance_list_ids() {
-        out.insert((*id).to_owned(), load_installed(id)?);
+        out.insert((*id).to_owned(), load_installed(config, id)?);
     }
-    if let Ok(dir) = lists_dir()
+    if let Ok(dir) = lists_dir(config)
         && dir.is_dir()
     {
         for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -88,12 +75,16 @@ fn load_all_installed() -> Result<BTreeMap<String, pcbcraft_doc::ComplianceListS
     Ok(out)
 }
 
-fn write_installed(snapshot: &pcbcraft_doc::ComplianceListSnapshot) -> Result<(), String> {
+fn write_installed(
+    config: &UserConfig,
+    snapshot: &pcbcraft_doc::ComplianceListSnapshot,
+) -> Result<(), String> {
     snapshot.validate()?;
-    let dir = lists_dir()?;
+    let dir = lists_dir(config)?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let text = compliance_list_to_toml(snapshot)?;
-    pcbcraft_io::atomic_write(&list_path(&snapshot.id)?, text.as_bytes()).map_err(|e| e.to_string())
+    pcbcraft_io::atomic_write(&list_path(config, &snapshot.id)?, text.as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -181,18 +172,22 @@ fn fetch_list_url(url: &str) -> Result<String, String> {
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
 
-pub fn run_host_command(command: &str, params: &Value) -> Result<Value, String> {
+pub fn run_host_command(
+    config: &UserConfig,
+    command: &str,
+    params: &Value,
+) -> Result<Value, String> {
     match command {
-        "compliance.lists" => lists_summary(),
-        "compliance.lists_update" => lists_update(params),
-        "compliance.entity_match" => entity_match(params),
-        "compliance.list_staleness" => list_staleness(params),
+        "compliance.lists" => lists_summary(config),
+        "compliance.lists_update" => lists_update(config, params),
+        "compliance.entity_match" => entity_match(config, params),
+        "compliance.list_staleness" => list_staleness(config, params),
         _ => Err(format!("unknown compliance command: {command}")),
     }
 }
 
-fn lists_summary() -> Result<Value, String> {
-    let lists = load_all_installed()?;
+fn lists_summary(config: &UserConfig) -> Result<Value, String> {
+    let lists = load_all_installed(config)?;
     let rows: Vec<Value> = lists
         .values()
         .map(|snapshot| {
@@ -209,13 +204,13 @@ fn lists_summary() -> Result<Value, String> {
     Ok(json!({"lists": rows, "count": rows.len()}))
 }
 
-fn lists_update(params: &Value) -> Result<Value, String> {
+fn lists_update(config: &UserConfig, params: &Value) -> Result<Value, String> {
     let a: ListsUpdateParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("compliance.lists_update params: {e}"))?;
     let text = read_update_body(&a)?;
     let incoming = compliance_list_from_toml(&text)?;
-    let before = load_installed(&incoming.id).ok();
-    write_installed(&incoming)?;
+    let before = load_installed(config, &incoming.id).ok();
+    write_installed(config, &incoming)?;
     let summary = if let Some(ref old) = before {
         diff_compliance_lists(old, &incoming)?
     } else {
@@ -250,7 +245,7 @@ fn lists_update(params: &Value) -> Result<Value, String> {
     }))
 }
 
-fn entity_match(params: &Value) -> Result<Value, String> {
+fn entity_match(config: &UserConfig, params: &Value) -> Result<Value, String> {
     let a: EntityMatchParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("compliance.entity_match params: {e}"))?;
     if a.list_id.is_empty() || a.list_id.len() > 64 {
@@ -259,7 +254,7 @@ fn entity_match(params: &Value) -> Result<Value, String> {
     if a.name.is_empty() || a.name.len() > 256 {
         return Err("name must be 1 to 256 bytes".into());
     }
-    let snapshot = load_installed(&a.list_id)?;
+    let snapshot = load_installed(config, &a.list_id)?;
     let matched = match_entity_name(&snapshot, &a.name);
     Ok(match matched {
         Some(m) => json!({
@@ -274,7 +269,7 @@ fn entity_match(params: &Value) -> Result<Value, String> {
     })
 }
 
-fn list_staleness(params: &Value) -> Result<Value, String> {
+fn list_staleness(config: &UserConfig, params: &Value) -> Result<Value, String> {
     let a: StalenessParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("compliance.list_staleness params: {e}"))?;
     if a.list_id.is_empty() || a.list_id.len() > 64 {
@@ -283,7 +278,7 @@ fn list_staleness(params: &Value) -> Result<Value, String> {
     if a.today.is_empty() || a.today.len() > 32 {
         return Err("today must be 1 to 32 bytes".into());
     }
-    let snapshot = load_installed(&a.list_id)?;
+    let snapshot = load_installed(config, &a.list_id)?;
     let note = snapshot_staleness_note(&snapshot, &a.today);
     Ok(json!({
         "id": snapshot.id,
@@ -292,4 +287,43 @@ fn list_staleness(params: &Value) -> Result<Value, String> {
         "stale": note.is_some(),
         "note": note,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::user_config::UserConfig;
+
+    #[test]
+    fn list_update_writes_only_under_the_session_folder() -> Result<(), String> {
+        let base =
+            std::env::temp_dir().join(format!("pcbcraft-lists-detached-{}", std::process::id()));
+        std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+        let config = UserConfig::in_folder(base.join("pcbcraft"));
+        let err = run_host_command(
+            &UserConfig::detached(),
+            "compliance.lists_update",
+            &json!({
+                "text": include_str!(
+                    "../../io/tests/fixtures/compliance-lists/synthetic-demo-entities-v2.toml"
+                )
+            }),
+        );
+        assert!(
+            err.is_err(),
+            "a detached session does not write compliance lists"
+        );
+        let out = run_host_command(
+            &config,
+            "compliance.lists_update",
+            &json!({
+                "text": include_str!(
+                    "../../io/tests/fixtures/compliance-lists/synthetic-demo-entities-v2.toml"
+                )
+            }),
+        )?;
+        assert_eq!(out["id"].as_str(), Some("synthetic-demo-entities"));
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    }
 }

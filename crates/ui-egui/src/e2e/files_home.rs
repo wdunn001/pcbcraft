@@ -457,30 +457,6 @@ fn a_newcomer_with_no_recent_projects_is_offered_to_open_one() -> Result<(), Str
     Ok(())
 }
 
-/// The sorted names inside the settings folder the environment points at,
-/// or `None` when the machine has none. Read only: the story compares the
-/// listing before and after its work to prove the suite wrote nothing there.
-fn real_settings_names() -> Result<Option<Vec<String>>, String> {
-    let folder = match pcbcraft_engine::user_config::UserConfig::from_environment().folder() {
-        Some(folder) => folder.to_path_buf(),
-        None => return Ok(None),
-    };
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(_) => return Ok(None),
-    };
-    let mut names: Vec<String> = Vec::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        names.push(entry.file_name().to_string_lossy().into_owned());
-    }
-    names.sort();
-    Ok(Some(names))
-}
-
 /// A newcomer saves two designs through the Files workspace. Everything the
 /// app remembers about them lands in the settings folder that session was
 /// given, and the real settings folder on the machine is left exactly as it

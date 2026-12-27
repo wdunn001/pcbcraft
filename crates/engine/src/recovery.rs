@@ -9,46 +9,20 @@
 //! holds belongs to an app that died: the next launch offers to reopen it, and
 //! a clean close that saved its work leaves nothing behind.
 //!
-//! The folder sits beside the recent-designs list, so both use the same per-user
-//! configuration base, and both can be pointed elsewhere by a test through the
-//! override below.
+//! The folder sits beside the recent-designs list under the session settings
+//! folder from [`UserConfig`].
+//!
+//! # Dependencies
+//! - crates/engine/src/user_config.rs
 use crate::Session;
+use crate::user_config::UserConfig;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-/// Overrides the recovery folder; tests set it so they never touch the real
-/// one. Guard writes with [`RECOVERY_TEST_LOCK`] like the recents list does.
-pub static RECOVERY_PATH_TEST: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// Tests share one folder, so they take turns.
-pub static RECOVERY_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-/// The folder a test pointed [`RECOVERY_PATH_TEST`] at, if it set one.
-pub fn override_dir() -> Option<PathBuf> {
-    RECOVERY_PATH_TEST
-        .lock()
-        .ok()
-        .and_then(|locked| locked.as_ref().cloned())
-}
-
-/// The recovery folder beside the recent-designs list.
-pub fn default_dir() -> Result<PathBuf, String> {
-    if let Some(path) = override_dir() {
-        return Ok(path);
-    }
-    let directory = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    directory("XDG_CONFIG_HOME")
-        .or_else(|| directory("APPDATA"))
-        .or_else(|| directory("HOME").map(|home| home.join(".config")))
-        .map(|base| base.join("pcbcraft").join("recovery"))
-        .ok_or_else(|| "no user configuration folder was found".into())
+/// The recovery folder for this session's settings folder.
+pub fn folder(config: &UserConfig) -> Result<PathBuf, String> {
+    config.subfolder("recovery")
 }
 
 /// What an entry's `<id>.json` records about the snapshot beside it.

@@ -1,5 +1,5 @@
 # In-app tour structure for English. Title, body and list labels are catalog keys
-# in strings/en.txt (each needs a matching .tip line).
+# in strings/en.json (each needs a matching .tip line).
 
 [[tour]]
 id = "window_and_tabs"

@@ -560,7 +560,7 @@
   name: Your language
   summary: Interface text comes from a catalog, and the app can switch to another language.
   status: browser
-  evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.txt]
+  evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.json]
 - area: access
   name: Your own tool keys
   summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.

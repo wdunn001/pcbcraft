@@ -77,7 +77,7 @@ pub(super) enum Draft {
 /// - Pin and Pad tools auto-advance to Select after placement.
 ///
 /// # Dependencies
-/// - crates/text/strings/en.txt (tool tooltip string keys)
+/// - crates/text/strings/en.json (tool tooltip string keys)
 pub(super) enum LibraryTool {
     #[default]
     Select,
@@ -296,7 +296,7 @@ pub(super) fn new_footprint() -> FootprintDefinition {
 /// - Words come from the text catalog; unknown shapes show as stored.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.txt` keys `library.library_editor.shape_*`.
+/// - `crates/text/strings/en.json` keys `library.library_editor.shape_*`.
 ///
 /// # Do not
 /// - Change the stored shape names; the library and the writers match them.
@@ -1510,7 +1510,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/library_workspace/mod.rs (`Page::Edit`)
-    /// - crates/text/strings/en.txt (library.library_workspaces string keys)
+    /// - crates/text/strings/en.json (library.library_workspaces string keys)
     ///
     /// # Do not
     /// - Draw the editor here; the Edit page owns it.
@@ -1812,7 +1812,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/authoring.rs (library_editor_canvas, footprint_wizard)
-    /// - crates/text/strings/en.txt (library.editor string keys)
+    /// - crates/text/strings/en.json (library.editor string keys)
     ///
     /// # Do not
     /// - Change the save flow without updating the tool call names.

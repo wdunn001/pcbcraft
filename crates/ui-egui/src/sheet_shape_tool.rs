@@ -9,7 +9,7 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`graphic.add`)
 //! - crates/ui-egui/src/canvas.rs (snap, preview painting)
-//! - crates/text/strings/en.txt (every label and tooltip)
+//! - crates/text/strings/en.json (every label and tooltip)
 //!
 //! # Do not
 //! - Use this on the board tab; the shape belongs to the schematic only.

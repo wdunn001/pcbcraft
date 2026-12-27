@@ -1,6 +1,6 @@
 //! One text catalog for every user-visible string.
 //!
-//! English is the base: `strings/en.txt` is embedded in the program and is
+//! English is the base: `strings/en.json` is embedded in the program and is
 //! the authority on which keys exist. Another language is a plain
 //! `key = value` file that overrides some or all of those keys; any key it
 //! leaves out shows the English text and is reported once.
@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 
 /// The English base catalog, embedded so the desktop and browser builds both
 /// carry it.
-pub const ENGLISH: &str = include_str!("../strings/en.txt");
+pub const ENGLISH: &str = include_str!("../strings/en.json");
 /// Functions whose text already goes through the catalog; see the file.
 pub const CONVERTED_FNS: &str = include_str!("../strings/converted-fns.txt");
 /// The Spanish catalog, the first real translation, shipped in every build.
@@ -90,6 +90,72 @@ pub fn parse(text: &str) -> (Vec<(String, String)>, Vec<ParseError>) {
     (entries, errors)
 }
 
+/// Read a flat `{ "key": "value" }` JSON catalog. Keeps file order and keeps
+/// duplicate keys so a checker can report them; malformed JSON, non-string
+/// values and bad keys are returned in the error list.
+pub fn parse_json(text: &str) -> (Vec<(String, String)>, Vec<ParseError>) {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+
+    struct CatalogVisitor;
+
+    impl<'de> Visitor<'de> for CatalogVisitor {
+        type Value = (Vec<(String, String)>, Vec<ParseError>);
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON object mapping string keys to string values")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut entries = Vec::new();
+            let mut errors = Vec::new();
+            let mut index = 0usize;
+            while let Some(key) = map.next_key::<String>()? {
+                index += 1;
+                let value = map.next_value::<serde_json::Value>()?;
+                if !valid_key(&key) {
+                    errors.push(ParseError {
+                        line: index,
+                        reason: format!("bad key `{key}`"),
+                    });
+                    continue;
+                }
+                let Some(text) = value.as_str() else {
+                    errors.push(ParseError {
+                        line: index,
+                        reason: format!("non-string value for `{key}`"),
+                    });
+                    continue;
+                };
+                entries.push((key, text.to_string()));
+            }
+            Ok((entries, errors))
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_str(text);
+    match de.deserialize_map(CatalogVisitor) {
+        Ok(result) => {
+            if let Err(err) = de.end() {
+                return (
+                    Vec::new(),
+                    vec![ParseError {
+                        line: err.line().max(1),
+                        reason: err.to_string(),
+                    }],
+                );
+            }
+            result
+        }
+        Err(err) => (
+            Vec::new(),
+            vec![ParseError {
+                line: err.line().max(1),
+                reason: err.to_string(),
+            }],
+        ),
+    }
+}
+
 /// The `{name}` placeholders a value uses, sorted and unique.
 pub fn placeholders(value: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -125,7 +191,7 @@ pub struct Language {
 /// - A real translation owns its plain tag; fixtures use `qps-` pseudo tags
 ///   so they never collide with a shipped language.
 /// # Dependencies
-/// - `crates/text/strings/en.txt`
+/// - `crates/text/strings/en.json`
 /// - `crates/text/strings/es.txt`
 /// - `crates/text/strings/de.txt`
 /// - `crates/text/strings/fr.txt`
@@ -136,7 +202,7 @@ pub fn shipped_languages() -> Vec<Language> {
     let mut list = vec![
         Language {
             tag: "en".into(),
-            name: language_name(ENGLISH),
+            name: language_name_json(ENGLISH),
         },
         Language {
             tag: "es".into(),
@@ -197,7 +263,7 @@ pub const FIXTURE_DE_TAG: &str = "qps-de";
 /// mirrors nothing.
 ///
 /// # Dependencies
-/// `strings/en.txt` defines `language.direction`.
+/// `strings/en.json` defines `language.direction`.
 ///
 /// # Do not
 /// Add a mixed or vertical value here.
@@ -211,6 +277,15 @@ pub enum Direction {
 
 fn language_name(text: &str) -> String {
     parse(text)
+        .0
+        .into_iter()
+        .find(|(key, _)| key == "language.name")
+        .map(|(_, value)| value)
+        .unwrap_or_default()
+}
+
+fn language_name_json(text: &str) -> String {
+    parse_json(text)
         .0
         .into_iter()
         .find(|(key, _)| key == "language.name")
@@ -494,12 +569,34 @@ impl Default for Catalog {
 impl Catalog {
     /// The English catalog.
     pub fn english() -> Self {
-        Self {
+        match Self::from_english_json(ENGLISH) {
+            Ok(catalog) => catalog,
+            Err(_) => {
+                let catalog = Self {
+                    tag: "en".into(),
+                    english: BTreeMap::new(),
+                    overrides: BTreeMap::new(),
+                    reported: Mutex::new(Vec::new()),
+                };
+                catalog.report("en.json");
+                catalog
+            }
+        }
+    }
+
+    /// Build the English catalog from a JSON string, rejecting malformed JSON,
+    /// non-string values or bad keys instead of returning a half-empty map.
+    pub fn from_english_json(text: &str) -> Result<Self, Vec<ParseError>> {
+        let (entries, errors) = parse_json(text);
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(Self {
             tag: "en".into(),
-            english: parse(ENGLISH).0.into_iter().collect(),
+            english: entries.into_iter().collect(),
             overrides: BTreeMap::new(),
             reported: Mutex::new(Vec::new()),
-        }
+        })
     }
 
     /// The catalog for a tag. `system` follows the computer; an unknown or
@@ -552,7 +649,7 @@ impl Catalog {
     /// Reports only; no screen is mirrored from here.
     ///
     /// # Dependencies
-    /// `strings/en.txt` for the key.
+    /// `strings/en.json` for the key.
     ///
     /// # Do not
     /// Call it per widget; read it once per frame.
@@ -623,7 +720,7 @@ impl Catalog {
     /// French and Portuguese count 0 as one (see `is_one`).
     ///
     /// # Dependencies
-    /// `strings/en.txt` for the `.one` and `.other` keys.
+    /// `strings/en.json` for the `.one` and `.other` keys.
     ///
     /// # Do not
     /// Build a plural with an inline `s` in screen code.
@@ -955,7 +1052,7 @@ mod tests {
 
     #[test]
     fn the_english_file_still_passes_the_well_formed_test_with_the_new_key() {
-        let (entries, errors) = parse(ENGLISH);
+        let (entries, errors) = parse_json(ENGLISH);
         assert!(errors.is_empty(), "{errors:?}");
         let count = entries
             .iter()
@@ -1078,7 +1175,7 @@ mod tests {
 
     #[test]
     fn the_english_file_is_well_formed() {
-        let (entries, errors) = parse(ENGLISH);
+        let (entries, errors) = parse_json(ENGLISH);
         assert!(errors.is_empty(), "{errors:?}");
         let mut seen = BTreeSet::new();
         for (key, _) in &entries {
@@ -1126,6 +1223,86 @@ mod tests {
             t!("menu.edit.clear_net", name = "GND"),
             "Clear wiring on GND"
         );
+    }
+
+    #[test]
+    fn english_catalog_loads_from_the_json_file() -> Result<(), String> {
+        let (entries, errors) = parse_json(ENGLISH);
+        if !errors.is_empty() {
+            return Err(format!("en.json failed to parse: {errors:?}"));
+        }
+        let catalog = Catalog::english();
+        assert_eq!(
+            catalog.english.len(),
+            entries.len(),
+            "every entry in the file is in the catalog"
+        );
+        assert_eq!(catalog.get("language.name"), "English");
+        assert_eq!(catalog.get("language.direction"), "ltr");
+        assert_eq!(catalog.get("app.name"), "PCBCraft");
+        assert_eq!(
+            catalog.get("libws.refresh_started"),
+            "Asking the suppliers for current prices."
+        );
+        assert_eq!(
+            catalog.get("library.drop.unreadable"),
+            "Could not read {file}: {why}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn json_catalog_rejects_a_non_string_value() -> Result<(), String> {
+        for bad in [
+            r#"{"app.name": 42}"#,
+            r#"{"app.name": true}"#,
+            r#"{"app.name": null}"#,
+            r#"{"app.name": ["PCBCraft"]}"#,
+            r#"{"app.name": {"nested": "PCBCraft"}}"#,
+        ] {
+            let err = Catalog::from_english_json(bad)
+                .err()
+                .ok_or_else(|| format!("expected non-string value to fail: {bad}"))?;
+            assert!(
+                err.iter().any(|e| e.reason.contains("non-string value")),
+                "expected non-string error for {bad}, got {err:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn json_catalog_rejects_a_bad_key() -> Result<(), String> {
+        let err = Catalog::from_english_json(r#"{"Bad.Key": "Hello"}"#)
+            .err()
+            .ok_or_else(|| "expected uppercase key to fail".to_string())?;
+        assert!(
+            err.iter().any(|e| e.reason.contains("bad key")),
+            "expected bad key error, got {err:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn json_catalog_keeps_plural_and_placeholder_entries() -> Result<(), String> {
+        let catalog = Catalog::english();
+        assert_eq!(
+            catalog.get("menu.file.compare.changes.one"),
+            "Compare: {count} change from the baseline."
+        );
+        assert_eq!(
+            catalog.get("menu.file.compare.changes.other"),
+            "Compare: {count} changes from the baseline."
+        );
+        assert_eq!(
+            catalog.plural("menu.file.compare.changes", 1),
+            "Compare: 1 change from the baseline."
+        );
+        assert_eq!(
+            catalog.plural("menu.file.compare.changes", 3),
+            "Compare: 3 changes from the baseline."
+        );
+        Ok(())
     }
 }
 
@@ -1279,7 +1456,7 @@ pub mod scan {
     /// string literals inside converted functions. `files` is
     /// `(file name, source)`.
     pub fn problems(files: &[(String, String)]) -> Vec<String> {
-        let english: std::collections::BTreeSet<String> = super::parse(super::ENGLISH)
+        let english: std::collections::BTreeSet<String> = super::parse_json(super::ENGLISH)
             .0
             .into_iter()
             .map(|(k, _)| k)
@@ -1288,7 +1465,7 @@ pub mod scan {
         for (file, source) in files {
             for key in referenced_keys(source) {
                 if !english.contains(&key) {
-                    out.push(format!("{file}: key `{key}` is not in en.txt"));
+                    out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
         }
@@ -1318,9 +1495,9 @@ mod area_tests {
     use super::*;
 
     /// Every `t!` key used inside `fns` (`file function` pairs under
-    /// crates/ui-egui/src) exists in en.txt.
+    /// crates/ui-egui/src) exists in en.json.
     fn keys_exist(fns: &[(&str, &str)]) -> Result<(), String> {
-        let english: BTreeSet<String> = parse(ENGLISH).0.into_iter().map(|(k, _)| k).collect();
+        let english: BTreeSet<String> = parse_json(ENGLISH).0.into_iter().map(|(k, _)| k).collect();
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
         for (file, function) in fns {
             let text = std::fs::read_to_string(src.join(file)).map_err(|e| e.to_string())?;

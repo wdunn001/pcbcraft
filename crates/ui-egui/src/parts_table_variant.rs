@@ -7,7 +7,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/select.rs (`select`)
 //! - crates/engine/src/lib.rs (`variant.set_dnp`)
-//! - crates/text/strings/en.txt (parts_table.variant.*, parts_table.dnp.*)
+//! - crates/text/strings/en.json (parts_table.variant.*, parts_table.dnp.*)
 //!
 //! # Do not
 //! - Change the document directly; call back to the caller who runs the command.
@@ -64,7 +64,7 @@ pub(crate) fn variant_picker(
 /// - Returns `Some(new_value)` when the checkbox changed, `None` otherwise.
 ///
 /// # Dependencies
-/// - crates/text/strings/en.txt (parts_table.dnp.name, parts_table.dnp.tip)
+/// - crates/text/strings/en.json (parts_table.dnp.name, parts_table.dnp.tip)
 ///
 /// # Do not
 /// - Use this without a variant selected; the DNP set is per-variant.

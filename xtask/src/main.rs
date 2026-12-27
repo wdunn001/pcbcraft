@@ -1071,66 +1071,88 @@ fn i18n_gate(args: &[String]) -> Result<(), String> {
 }
 
 /// `strings extract` prints every catalog key with its English text.
-/// `strings check` fails on a malformed or duplicated key in en.txt, a
+/// `strings check` fails on a malformed or duplicated key in en.json, a
 /// translation file with unknown keys or changed placeholders, a `t!("key")`
-/// in ui-egui that en.txt lacks, or a string literal inside a function that
+/// in ui-egui that en.json lacks, or a string literal inside a function that
 /// strings/converted-fns.txt lists as converted.
 fn strings(mode: Option<&str>) -> Result<(), String> {
-    use pcbcraft_text::{ENGLISH, parse, placeholders, scan};
-    let (english, errors) = parse(ENGLISH);
+    use pcbcraft_text::ENGLISH;
     match mode {
         Some("extract") => {
-            for (key, value) in &english {
-                println!("{key} = {value}");
+            for line in extract_english_lines(ENGLISH)? {
+                println!("{line}");
             }
             Ok(())
         }
         Some("check") => {
-            let mut problems: Vec<String> = errors.iter().map(|e| format!("en.txt {e}")).collect();
-            let mut seen = std::collections::BTreeMap::new();
-            for (key, value) in &english {
-                if seen.insert(key.clone(), value.clone()).is_some() {
-                    problems.push(format!("en.txt: duplicate key `{key}`"));
-                }
-            }
-            let strings_dir = root()?.join("crates/text/strings");
-            let entries = std::fs::read_dir(&strings_dir).map_err(|e| e.to_string())?;
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name == "en.txt"
-                    || !name.ends_with(".txt")
-                    || name == "converted-fns.txt"
-                    || name == "plural-known.txt"
-                    || name == "i18n-ratchet.txt"
-                {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                let (lines, errors) = parse(&text);
-                problems.extend(errors.iter().map(|e| format!("{name} {e}")));
-                for (key, value) in lines {
-                    match seen.get(&key) {
-                        None => problems.push(format!("{name}: key `{key}` is not in en.txt")),
-                        Some(base) if placeholders(base) != placeholders(&value) => {
-                            problems.push(format!("{name}: `{key}` changes the placeholders"));
-                        }
-                        Some(_) => {}
-                    }
-                }
-            }
-            let mut files = Vec::new();
-            let src = root()?.join("crates/ui-egui/src");
-            collect_rs(&src, &src, &mut files)?;
-            problems.extend(scan::problems(&files));
-            if problems.is_empty() {
-                println!("strings check: {} keys, catalog clean", english.len());
-                Ok(())
-            } else {
-                Err(problems.join("\n"))
-            }
+            let root = root()?;
+            let strings_dir = root.join("crates/text/strings");
+            let ui_src = root.join("crates/ui-egui/src");
+            let count = check_strings_with(ENGLISH, &strings_dir, &ui_src)?;
+            println!("strings check: {count} keys, catalog clean");
+            Ok(())
         }
         _ => Err("usage: cargo xtask strings extract|check".into()),
+    }
+}
+
+fn extract_english_lines(english_json: &str) -> Result<Vec<String>, String> {
+    let (english, errors) = pcbcraft_text::parse_json(english_json);
+    if !errors.is_empty() {
+        let msgs: Vec<String> = errors.iter().map(|e| format!("en.json {e}")).collect();
+        return Err(msgs.join("\n"));
+    }
+    Ok(english
+        .into_iter()
+        .map(|(key, value)| format!("{key} = {value}"))
+        .collect())
+}
+
+fn check_strings_with(
+    english_json: &str,
+    strings_dir: &Path,
+    ui_src: &Path,
+) -> Result<usize, String> {
+    use pcbcraft_text::{parse, parse_json, placeholders, scan};
+    let (english, errors) = parse_json(english_json);
+    let mut problems: Vec<String> = errors.iter().map(|e| format!("en.json {e}")).collect();
+    let mut seen = std::collections::BTreeMap::new();
+    for (key, value) in &english {
+        if seen.insert(key.clone(), value.clone()).is_some() {
+            problems.push(format!("en.json: duplicate key `{key}`"));
+        }
+    }
+    let entries = std::fs::read_dir(strings_dir).map_err(|e| e.to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".txt")
+            || name == "converted-fns.txt"
+            || name == "plural-known.txt"
+            || name == "i18n-ratchet.txt"
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let (lines, errors) = parse(&text);
+        problems.extend(errors.iter().map(|e| format!("{name} {e}")));
+        for (key, value) in lines {
+            match seen.get(&key) {
+                None => problems.push(format!("{name}: key `{key}` is not in en.json")),
+                Some(base) if placeholders(base) != placeholders(&value) => {
+                    problems.push(format!("{name}: `{key}` changes the placeholders"));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect_rs(ui_src, ui_src, &mut files)?;
+    problems.extend(scan::problems(&files));
+    if problems.is_empty() {
+        Ok(english.len())
+    } else {
+        Err(problems.join("\n"))
     }
 }
 
@@ -1252,5 +1274,50 @@ mod screenshot_args_tests {
             !args.iter().any(|a| a == "ignored"),
             "layout views already name --sheet for the bottom panel"
         );
+    }
+}
+
+#[cfg(test)]
+mod strings_tests {
+    use super::{check_strings_with, extract_english_lines};
+
+    #[test]
+    fn strings_check_fails_on_a_duplicate_json_key() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dup = r#"{"app.name": "PCBCraft", "app.name": "Duplicate"}"#;
+        let err = check_strings_with(dup, dir.path(), dir.path())
+            .err()
+            .ok_or_else(|| "expected duplicate key to fail".to_string())?;
+        assert!(
+            err.contains("duplicate key `app.name`"),
+            "expected duplicate key error, got: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn strings_check_fails_on_a_malformed_json_catalog() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let malformed = r#"{"app.name": "PCBCraft""#;
+        let err = check_strings_with(malformed, dir.path(), dir.path())
+            .err()
+            .ok_or_else(|| "expected malformed JSON to fail".to_string())?;
+        assert!(
+            err.contains("en.json"),
+            "expected en.json parse error, got: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn strings_extract_from_json_matches_the_key_list() -> Result<(), String> {
+        let lines = extract_english_lines(pcbcraft_text::ENGLISH)?;
+        let keys: Vec<(String, String)> = pcbcraft_text::parse_json(pcbcraft_text::ENGLISH).0;
+        assert_eq!(lines.len(), keys.len());
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("language.name = English")
+        );
+        Ok(())
     }
 }

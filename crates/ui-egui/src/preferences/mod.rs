@@ -8,7 +8,7 @@
 //! Local rules: changes apply at once and are saved with the other preferences when the
 //! window saves its state. Done and Escape only close the dialog. Reset to defaults puts
 //! back the settings of the tab in view and never deletes a saved connection or its key.
-//! Text comes from the catalog (`prefs.*` in `crates/text/strings/en.txt`).
+//! Text comes from the catalog (`prefs.*` in `crates/text/strings/en.json`).
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/dialog.rs (frame, tabs, footer, keys)

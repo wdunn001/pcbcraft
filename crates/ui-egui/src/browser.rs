@@ -7,7 +7,7 @@
 //! Open and Save are not refused: they go through the project host (`webfs.rs`).
 //!
 //! Local rules: the wording lives in the text catalog (`web.*` keys in
-//! `../../text/strings/en.txt`). The flag is `App::browser`, true on wasm32
+//! `../../text/strings/en.json`). The flag is `App::browser`, true on wasm32
 //! builds and settable in tests.
 
 /// True for the engine tool names that read or write files on disk.

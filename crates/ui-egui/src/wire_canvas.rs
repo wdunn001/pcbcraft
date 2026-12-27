@@ -549,7 +549,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/a11y.rs (`Named` gives each field its spoken name)
-    /// - crates/text/strings/en.txt (every label and tooltip)
+    /// - crates/text/strings/en.json (every label and tooltip)
     ///
     /// # Do not
     /// - Place anything from here; placing is the canvas click.

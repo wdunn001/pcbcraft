@@ -1,4 +1,4 @@
-# Catalogue français, traduit depuis strings/en.txt.
+# Catalogue français, traduit depuis strings/en.json.
 # Les clés restent identiques ; seules les valeurs sont traduites.
 language.name = Français
 language.direction = ltr
