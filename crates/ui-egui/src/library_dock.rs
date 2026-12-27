@@ -1360,7 +1360,7 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if (hovered || starred) {
+        if hovered || starred {
             let star = star_button(ui, rect, starred);
             self.record_icon("library-card-star", star.rect);
             if star.clicked() {

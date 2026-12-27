@@ -234,7 +234,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-const CONNECTOR_CHIP: &str = "button:Show only connectors and headers. Click again to clear.";
+const CONNECTOR_CHIP: &str = "icon:library-chip-plug";
 
 #[test]
 fn a_newcomer_sees_the_samtec_series_at_once_and_with_connectors_on() -> Result<(), String> {
@@ -283,11 +283,7 @@ fn a_newcomer_types_samtec_and_finds_the_series() -> Result<(), String> {
 fn a_newcomer_who_turns_on_resistors_sees_no_connector_series() -> Result<(), String> {
     let (ctx, mut app) = library_open();
     settle(&ctx, &mut app);
-    tap_id(
-        &ctx,
-        &mut app,
-        "button:Show only resistors, capacitors, inductors, diodes and simil",
-    )?;
+    tap_id(&ctx, &mut app, "icon:library-chip-omega")?;
     settle(&ctx, &mut app);
     assert!(
         !paints_text(&ctx, &mut app, "TSW series")?,

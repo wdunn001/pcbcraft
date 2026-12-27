@@ -5,7 +5,7 @@ use super::support::*;
 use pcbcraft_library::connector_catalog::ConnectorCatalog;
 use pcbcraft_library::{ConnectorSeriesOptions, generate_connector_part, series_spec};
 
-const CONNECTOR_CHIP: &str = "button:Show only connectors and headers. Click again to clear.";
+const CONNECTOR_CHIP: &str = "icon:library-chip-plug";
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());

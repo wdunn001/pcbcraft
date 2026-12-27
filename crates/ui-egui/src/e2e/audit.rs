@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame};
+use super::support::{TALL_SCREEN, frame, key};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -534,7 +534,9 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
                 button_label_words(&spoken)
             };
             if words > 3 {
-                problems.push(format!("{id} on {name} has {words} words in its spoken name"));
+                problems.push(format!(
+                    "{id} on {name} has {words} words in its spoken name"
+                ));
             }
         }
     }
@@ -682,6 +684,10 @@ fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
+    app.icon_rects.keys().cloned().collect()
+}
+
 /// Layout, library filter chips, and 3D toolbar icon-only controls must show a
 /// hover tooltip when their ids are published on screen.
 #[test]
@@ -697,11 +703,16 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
+    key(&ctx, &mut app, egui::Key::PageDown);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let mut recorded = snapshot_recorded_icons(&app);
     let mut layout = filter_icon_ids(&inventory, "canvas-");
     layout.extend(filter_icon_ids(&inventory, "handle-"));
     layout.extend(filter_icon_ids(&inventory, "layout-"));
-    layout.remove("layout-unpin".to_owned());
     icon_only_controls_with_tooltips(&ctx, &mut app, layout, "on the layout tab")?;
+    recorded.extend(snapshot_recorded_icons(&app));
 
     app.change_tab(Tab::Library);
     app.region().left_tab = "library".to_owned();
@@ -714,11 +725,11 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
         filter_icon_ids(&inventory, "library-chip-"),
         "in the library dock filters",
     )?;
+    recorded.extend(snapshot_recorded_icons(&app));
     let card = controls(&ctx, &app)
         .into_iter()
         .find(|c| {
-            c.id
-                .as_deref()
+            c.id.as_deref()
                 .is_some_and(|id| id.contains("Resistor, Built in"))
         })
         .ok_or("a built-in resistor card should be on the Library tab")?;
@@ -735,6 +746,32 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     on_card.insert("library-card-star".to_owned());
     icon_only_controls_with_tooltips(&ctx, &mut app, on_card, "on a hovered library card")?;
 
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let card = controls(&ctx, &app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.contains("Resistor, Built in"))
+        })
+        .ok_or("a built-in resistor card should appear beside the schematic")?;
+    let center = card.rect.center();
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    let mut open_card = BTreeSet::new();
+    open_card.insert("library-card-open".to_owned());
+    icon_only_controls_with_tooltips(&ctx, &mut app, open_card, "on a hovered library card")?;
+    recorded.extend(snapshot_recorded_icons(&app));
+
     app.change_tab(Tab::Board3d);
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -745,11 +782,11 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
         filter_icon_ids(&inventory, "view3d-"),
         "on the 3D toolbar",
     )?;
+    recorded.extend(snapshot_recorded_icons(&app));
 
     let catalog = control_ids_from_docs_inventory()?;
-    let mut stray: Vec<String> = app
-        .icon_rects
-        .keys()
+    let mut stray: Vec<String> = recorded
+        .iter()
         .filter(|id| !catalog.contains(*id) && !id.starts_with("minimap-sheet-"))
         .cloned()
         .collect();

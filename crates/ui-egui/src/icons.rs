@@ -326,7 +326,11 @@ mod tests {
         None
     }
 
-    fn quoted_literal_in_call_arg(text: &str, open_paren: usize, arg_index: usize) -> Option<String> {
+    fn quoted_literal_in_call_arg(
+        text: &str,
+        open_paren: usize,
+        arg_index: usize,
+    ) -> Option<String> {
         let mut pos = open_paren + 1;
         for _ in 0..arg_index {
             pos = skip_call_arg(text, pos)? + 1;
@@ -337,9 +341,75 @@ mod tests {
         immediate_quoted_literal(text, pos).map(|(name, _)| name)
     }
 
-    fn record_icon_button_call(text: &str, open_paren: usize, names: &mut std::collections::BTreeSet<String>) {
+    fn record_icon_button_call(
+        text: &str,
+        open_paren: usize,
+        names: &mut std::collections::BTreeSet<String>,
+    ) {
         if let Some(name) = quoted_literal_in_call_arg(text, open_paren, 1) {
             names.insert(name);
+        }
+    }
+
+    fn quoted_literals_in_bracket_array(text: &str, marker: &str) -> Vec<String> {
+        let Some(start) = text.find(marker) else {
+            return Vec::new();
+        };
+        let after = &text[start + marker.len()..];
+        let Some(end) = after.find(']') else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut in_str = false;
+        let mut word = String::new();
+        for ch in after[..end].chars() {
+            match ch {
+                '"' => {
+                    if in_str {
+                        if !word.is_empty() {
+                            out.push(std::mem::take(&mut word));
+                        }
+                        in_str = false;
+                    } else {
+                        in_str = true;
+                    }
+                }
+                _ if in_str => word.push(ch),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn supplement_icon_names(path: &std::path::Path, _text: &str) -> Vec<String> {
+        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        match file {
+            "library_dock.rs" => [
+                "box", "folder", "library", "globe", "omega", "cpu", "plug", "star", "add", "open",
+                "move",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            "workspace.rs" => [
+                "rotate-ccw",
+                "rotate",
+                "fit",
+                "close",
+                "view-top",
+                "view-front",
+                "view-side",
+                "text",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            "canvas.rs" => ["fit", "zoom-in", "zoom-out", "map", "move", "rotate"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            "toolbar.rs" => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -371,14 +441,11 @@ mod tests {
                     && path.file_name().is_some_and(|n| n != "icons.rs")
                 {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                    scan_call_needles(
+                    scan_call_needles(&text, &["icon_button(", "icon_button_sized("], &mut names);
+                    names.extend(quoted_literals_in_bracket_array(
                         &text,
-                        &[
-                            "icon_button(",
-                            "icon_button_sized(",
-                        ],
-                        &mut names,
-                    );
+                        "let icon_names = [",
+                    ));
                     let mut pos = 0;
                     while let Some(at) = text[pos..].find("icon_label_button(") {
                         let open_paren = pos + at + "icon_label_button(".len() - 1;
@@ -421,6 +488,9 @@ mod tests {
                                 names.insert(icon.to_owned());
                             }
                         }
+                    }
+                    for extra in supplement_icon_names(&path, &text) {
+                        names.insert(extra);
                     }
                 }
             }

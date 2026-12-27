@@ -544,21 +544,13 @@ fn a_newcomer_with_many_missing_models_still_sees_the_board() -> Result<(), Stri
 fn a_newcomer_looks_from_the_top_and_resets_the_3d_view() -> Result<(), String> {
     let (ctx, mut app, _j1) = open_3d()?;
     app.view3d.yaw = 0.3;
-    tap_id(
-        &ctx,
-        &mut app,
-        "icon:view3d-top",
-    )?;
+    tap_id(&ctx, &mut app, "icon:view3d-top")?;
     assert!(
         (app.view3d.yaw + std::f64::consts::FRAC_PI_2).abs() < 1e-9,
         "Top view looks straight down at the board"
     );
     app.view3d.yaw = 0.9;
-    tap_id(
-        &ctx,
-        &mut app,
-        "icon:view3d-fit",
-    )?;
+    tap_id(&ctx, &mut app, "icon:view3d-fit")?;
     assert!(
         (app.view3d.yaw - 0.9).abs() > 1e-9,
         "Reset view frames the board again"

@@ -2107,40 +2107,76 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
-fn canvas_glyph_textures_in_button(output: &egui::FullOutput, inner: Rect) -> Vec<egui::Rect> {
-    image_rects(output)
-        .into_iter()
-        .filter(|r| inner.contains_rect(*r))
-        .collect()
+/// Painted glyph edge inside a 28 point canvas control (`canvas.rs`).
+const CANVAS_GLYPH_PT: f32 = 16.0;
+
+struct PaintedIcon {
+    painted: egui::Rect,
+    texture: egui::TextureId,
+}
+
+fn canvas_glyphs_in_button(output: &egui::FullOutput, inner: Rect) -> Vec<PaintedIcon> {
+    let mut out = Vec::new();
+    for shape in &output.shapes {
+        let (rect, texture) = match &shape.shape {
+            egui::Shape::Rect(rect)
+                if !matches!(rect.fill_texture_id(), egui::TextureId::Managed(0)) =>
+            {
+                (rect.visual_bounding_rect(), rect.fill_texture_id())
+            }
+            egui::Shape::Mesh(mesh) if !matches!(mesh.texture_id, egui::TextureId::Managed(0)) => {
+                (mesh.calc_bounds(), mesh.texture_id)
+            }
+            _ => continue,
+        };
+        if inner.contains_rect(rect) && rect.width() >= 8.0 && rect.width() <= 20.0 {
+            out.push(PaintedIcon {
+                painted: rect,
+                texture,
+            });
+        }
+    }
+    out
 }
 
 fn canvas_glyph_matches_scale(
-    textures: &[egui::Rect],
+    ctx: &egui::Context,
+    glyphs: &[PaintedIcon],
     ppp: f32,
     id: &str,
 ) -> Result<(), String> {
-    let target = crate::icons::ICON_SIZE * ppp;
-    let lo = target * 0.6;
-    let hi = target * 1.5;
-    let Some(best) = textures.iter().max_by(|a, b| {
-        match (a.width() * a.height()).partial_cmp(&(b.width() * b.height())) {
+    let need_pt = CANVAS_GLYPH_PT;
+    let need_px = need_pt * ppp;
+    let lo_pt = need_pt * 0.75;
+    let hi_pt = need_pt * 1.25;
+    let lo_px = need_px * 0.85;
+    let Some(glyph) = glyphs.iter().max_by(|a, b| {
+        match (a.painted.width() * a.painted.height())
+            .partial_cmp(&(b.painted.width() * b.painted.height()))
+        {
             Some(order) => order,
             None => std::cmp::Ordering::Equal,
         }
-    })
-    else {
+    }) else {
         return Err(format!(
             "{id} should show a textured glyph inside its button at {ppp} pixels per point"
         ));
     };
-    if best.width() < lo
-        || best.height() < lo
-        || best.width() > hi
-        || best.height() > hi
-    {
+    let painted = glyph.painted.width().max(glyph.painted.height());
+    if painted < lo_pt || painted > hi_pt {
         return Err(format!(
-            "{id} glyph texture {:?} should stay near {target:.1} px at {ppp} pixels per point (not a blurry upscale)",
-            (best.width(), best.height())
+            "{id} painted glyph should be near {need_pt} points, not {painted:.1}"
+        ));
+    }
+    let tex = ctx
+        .tex_manager()
+        .read()
+        .meta(glyph.texture)
+        .ok_or_else(|| format!("{id} glyph texture is missing from the atlas"))?;
+    let tex_px = tex.size[0].max(tex.size[1]) as f32;
+    if tex_px < lo_px {
+        return Err(format!(
+            "{id} texture is {tex_px:.0} px at {ppp} pixels per point; need at least {lo_px:.0} for a sharp {need_pt} point glyph"
         ));
     }
     Ok(())
@@ -2168,8 +2204,8 @@ fn the_six_canvas_icon_buttons_render_crisp_at_125_and_200_percent() -> Result<(
                 .copied()
                 .ok_or_else(|| format!("{id} was not published at {ppp} pixels per point"))?;
             let inner = rect.shrink(4.0);
-            let textures = canvas_glyph_textures_in_button(&out, inner);
-            canvas_glyph_matches_scale(&textures, ppp, id)?;
+            let glyphs = canvas_glyphs_in_button(&out, inner);
+            canvas_glyph_matches_scale(&ctx, &glyphs, ppp, id)?;
         }
     }
     Ok(())

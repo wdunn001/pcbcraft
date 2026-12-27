@@ -6,9 +6,6 @@ use super::support::*;
 use pcbcraft_library::generate_passive;
 use pcbcraft_library::passive_series::PassiveKind;
 
-const PASSIVE_CHIP: &str =
-    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
-
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -34,8 +31,7 @@ fn press(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
 }
 
 fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), String> {
-    let chip = format!("button:{}", super::audit::fold_label(PASSIVE_CHIP));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, "icon:library-chip-omega")?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

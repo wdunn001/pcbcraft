@@ -505,29 +505,17 @@ fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> 
     app.change_tab(Tab::Board3d);
     settled(&ctx, &mut app);
     let before = app.view3d.yaw;
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "icon:view3d-rotate",
-    )?;
+    super::support::tap_id(&ctx, &mut app, "icon:view3d-rotate")?;
     assert!(
         (app.view3d.yaw - before).abs() > 1e-9,
         "Turn rotates the view"
     );
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "icon:view3d-front",
-    )?;
+    super::support::tap_id(&ctx, &mut app, "icon:view3d-front")?;
     assert!(
         app.view3d.pitch.abs() < 1e-9,
         "Front looks level at the board"
     );
-    super::support::tap_id(
-        &ctx,
-        &mut app,
-        "icon:view3d-side",
-    )?;
+    super::support::tap_id(&ctx, &mut app, "icon:view3d-side")?;
     assert!(
         app.view3d.yaw.abs() < 1e-9,
         "Side looks along the long edge"
