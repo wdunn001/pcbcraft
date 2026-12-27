@@ -426,15 +426,14 @@ mod tests {
                         let mut pos = 0;
                         while let Some(at) = text[pos..].find(func) {
                             let tail = &text[pos + at + func.len()..];
-                            if let Some((name, rest)) = quoted_after(tail) {
-                                if let Some((tip, _)) = quoted_after(rest) {
-                                    if tip.is_empty() {
-                                        bad.push(format!(
-                                            "{:?} passes an empty tooltip for icon {name}",
-                                            path.file_name()
-                                        ));
-                                    }
-                                }
+                            if let Some((name, rest)) = quoted_after(tail)
+                                && let Some((tip, _)) = quoted_after(rest)
+                                && tip.is_empty()
+                            {
+                                bad.push(format!(
+                                    "{:?} passes an empty tooltip for icon {name}",
+                                    path.file_name()
+                                ));
                             }
                             pos += at + func.len();
                         }
