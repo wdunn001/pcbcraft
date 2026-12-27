@@ -223,6 +223,7 @@ impl App {
                 self.region().bottom_open = !open;
             }
             if open && current == SheetTab::Findings {
+                self.tour_panel_hints(ui);
                 let run = t!("sheet.run_checks");
                 if secondary_button(
                     ui,

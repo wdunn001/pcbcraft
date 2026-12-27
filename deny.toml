@@ -7,7 +7,11 @@ all-features = true
 # yanked versions fail.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = []
+ignore = [
+    # zbus: only fixed in 6.9.0, which our dependencies cannot use yet. A local
+    # bus peer can cut the app off from the bus. Remove with issue 1119.
+    "RUSTSEC-2026-0724",
+]
 
 [licenses]
 # PCBCraft is MIT OR Apache-2.0. Every dependency license must be permissive

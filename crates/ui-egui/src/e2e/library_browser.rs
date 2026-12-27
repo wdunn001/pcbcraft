@@ -82,6 +82,47 @@ fn drag_card_to(
 }
 
 #[test]
+fn a_newcomer_places_a_part_with_two_clicks_and_no_drag() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    let before = app.project.components.len();
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let card = painted_at(&output, "Resistor").ok_or("no Resistor card")?;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(card)],
+        egui::Modifiers::NONE,
+    );
+    authoring::tests::tap(&ctx, &mut app, "Place")?;
+    assert!(
+        matches!(app.tool, Tool::Place(_)),
+        "the Place button arms the placement tool: {:?}",
+        app.tool
+    );
+    let drop = egui::pos2(900.0, 500.0);
+    tap_at(&ctx, &mut app, drop)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "the second click places the part: {}",
+        app.message
+    );
+    let placed = app
+        .project
+        .components
+        .last()
+        .ok_or("the new part should be last")?;
+    let at = canvas::snap(app.schematic.world(drop, app.canvas_rect));
+    assert!(
+        (placed.position.x - at.x).abs() < 1e-6 && (placed.position.y - at.y).abs() < 1e-6,
+        "the symbol lands where the second click went: {:?} vs {:?}",
+        placed.position,
+        at
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
     assert_eq!(app.tab, Tab::Schematic, "the sample opens on the schematic");

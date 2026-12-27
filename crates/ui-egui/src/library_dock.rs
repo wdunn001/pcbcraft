@@ -424,6 +424,8 @@ enum CardAction {
     OpenInLibrary,
     /// Add the part to the compare list and open the Library tab.
     Compare,
+    /// Arm the placement tool; the next click on the drawing places the part.
+    Arm,
 }
 
 /// Run `work` off the frame and hand back where its answer will arrive. In
@@ -1951,6 +1953,27 @@ impl App {
                 action = Some(CardAction::Import);
             }
         }
+        if self.tab != Tab::Library && (hovered || facts.armed) {
+            let mut spot = Rect::from_min_size(
+                egui::pos2(rect.right() - 12.0 - 74.0, rect.bottom() - 30.0),
+                egui::vec2(74.0, 24.0),
+            );
+            if hovered && facts.outside && matches!(card, Card::Installed(_)) {
+                spot = spot.translate(egui::vec2(-140.0, 0.0));
+            }
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            if icons::icon_label_button(
+                &mut child,
+                "move",
+                &t!("library.dock.place_two_click"),
+                &t!("library.dock.place_two_click.tip"),
+                facts.armed,
+            )
+            .clicked()
+            {
+                action = Some(CardAction::Arm);
+            }
+        }
         if let Some(picked) = crate::ui_kit::menu::context(&response, "library-card", || {
             use crate::ui_kit::menu::{Item, Menu};
             use crate::ui_kit::menu_icons as glyph;
@@ -2105,7 +2128,11 @@ impl App {
             self.dock_pick(ui, card);
         }
         if let Some(action) = action {
-            self.dock_act(ui.ctx(), card, action);
+            if matches!(action, CardAction::Arm) {
+                self.dock_pick(ui, card);
+            } else {
+                self.dock_act(ui.ctx(), card, action);
+            }
         }
     }
 
@@ -2321,6 +2348,7 @@ impl App {
                 self.library_open_part(ctx, card);
                 self.libws.active = Active::Compare;
             }
+            CardAction::Arm => {}
         }
     }
 

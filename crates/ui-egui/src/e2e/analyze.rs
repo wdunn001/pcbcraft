@@ -474,5 +474,134 @@ fn a_newcomer_reads_the_net_classes_of_the_design() -> Result<(), String> {
         project_settings::TAB_CLASSES,
         "on the Net classes tab"
     );
+    press(&ctx, &mut app, "Cancel")?;
+    assert!(
+        !app.project_settings.open,
+        "Cancel closes Project settings so the Net classes table is reachable"
+    );
+    press(&ctx, &mut app, "Remove High speed")?;
+    assert!(
+        app.project.net_classes.is_empty(),
+        "Remove drops the class that was added for the read test: {}",
+        app.message
+    );
+    Ok(())
+}
+
+fn undo(app: &mut App) -> Result<(), String> {
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?
+        .undo()
+        .map_err(|e| e.to_string())?;
+    app.refresh();
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_and_removes_a_net_class() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Net classes")?;
+    press(&ctx, &mut app, "New class")?;
+    press(&ctx, &mut app, "New class")?;
+    assert_eq!(
+        app.project.net_classes.len(),
+        2,
+        "two default classes were added: {}",
+        app.message
+    );
+    let class_one = app
+        .project
+        .net_classes
+        .iter()
+        .find(|c| c.name == "Class 1")
+        .ok_or("Class 1 should exist")?;
+    let class_id = class_one.id;
+    let net = app
+        .project
+        .nets
+        .first()
+        .ok_or("the sample should have a net")?
+        .id;
+    app.tool_call("netclass.assign", json!({"net": net, "class": class_id}));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project
+            .net_classes
+            .iter()
+            .find(|c| c.id == class_id)
+            .map(|c| c.nets.len())
+            .unwrap_or(0),
+        1,
+        "one net joined Class 1"
+    );
+    press(&ctx, &mut app, "Remove Class 1")?;
+    assert_eq!(
+        app.project.net_classes.len(),
+        1,
+        "Class 1 is gone: {}",
+        app.message
+    );
+    assert!(
+        app.project.net_classes[0].name == "Class 2",
+        "Class 2 should remain"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "follow the project rules")?,
+        "removing a class with nets says they follow the project rules: {}",
+        painted(&ctx, &mut app)
+    );
+    let loose = app
+        .project
+        .net_classes
+        .iter()
+        .flat_map(|k| k.nets.iter())
+        .any(|id| *id == net);
+    assert!(!loose, "the net is not in any class after the remove");
+    undo(&mut app)?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project.net_classes.len(),
+        2,
+        "one Undo brings Class 1 back"
+    );
+    assert_eq!(
+        app.project
+            .net_classes
+            .iter()
+            .find(|c| c.name == "Class 1")
+            .map(|c| c.nets.len())
+            .unwrap_or(0),
+        1,
+        "one Undo puts the net back in Class 1"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "follow the project rules")?,
+        "the remove note clears when the revision changes: {}",
+        painted(&ctx, &mut app)
+    );
+    press(&ctx, &mut app, "Remove Class 1")?;
+    assert_eq!(
+        app.project.net_classes.len(),
+        1,
+        "Class 1 is gone again: {}",
+        app.message
+    );
+    press(&ctx, &mut app, "New class")?;
+    assert_eq!(
+        app.project.net_classes.len(),
+        2,
+        "Add works after a removal: {}",
+        app.message
+    );
+    assert!(
+        app.project.net_classes.iter().any(|c| c.name == "Class 1"),
+        "the next class reuses the first free number Class 1"
+    );
     Ok(())
 }

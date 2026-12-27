@@ -12,11 +12,15 @@
 //! - xtask/src/status_git.rs
 //! - xtask/src/i18n.rs
 //! - xtask/src/a11y.rs
+//! - xtask/src/commands.rs
+//!
 //! # Do not
 //! - Add a CI step with no matching `cargo xtask` subcommand.
 mod a11y;
 mod changeset;
 mod ci_contract;
+#[cfg(test)]
+mod commands;
 mod compliance_lists;
 mod coverage;
 mod doc_check;
@@ -37,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
-const USAGE: &str = "usage: cargo xtask <command>
+pub(crate) const USAGE: &str = "usage: cargo xtask <command>
 
   ci           policy, fmt, clippy, test, wasm and docs (run before committing)
   lint         stage 1: conflict markers, workflow files, ci-contract, fmt, policy, layers, docs check, strings check [--json]
@@ -66,21 +70,8 @@ const USAGE: &str = "usage: cargo xtask <command>
   changeset    check | require | list: judge a pull request's change file, require one for product changes, or print them as JSON
   changelog    [--version X] print the unreleased change files as a changelog section, or archive them
   showcase     regenerate the sample projects in examples/ from engine commands
-tooltips     [--strict] check tooltip text against docs/tooltips.md
-  docs         rustdoc with warnings denied
-  docs check   documentation standard: paths, trait implementation lists, AGENTS.md, missing-docs ratchet
-  deny         cargo-deny licenses, advisories, bans and sources
-  msrv         check the workspace with the declared rust-version toolchain
-  bless-parity regenerate the reference-project parity goldens
-  strings      extract | check: list text catalog keys, or fail on a bad catalog
-  a11y         accessibility gate: names, duplicates, target size, keyboard reach, contrast, motion
-  i18n         [--write] localization gate: key parity, placeholders, literals, pseudo-locale, fonts
-  coverage     [--bless] [--base REF] [--no-run] tests under cargo-llvm-cov, per-crate table, gate and ratchet
-  e2e          full a_newcomer suite plus the tooltip and story coverage gate
-  showcase     regenerate the sample projects in examples/ from engine commands
   test-standards [--bless] test hygiene ratchet over crates/ and apps/ against ci/test-standards-baseline.txt
   screenshots  [--out DIR] [--bin PATH] [--sheet PAGE] capture the desktop UI views as PNG files
-  visual-gate  compare current screenshots against baselines in target/baselines (run screenshots first)
   board3d-bench  run the six-hundred-part 3D render regression test
   status-data  [--refresh] [--no-network] [--check FILE] write site/src/data/status.json from the cached tracker snapshot
 ";

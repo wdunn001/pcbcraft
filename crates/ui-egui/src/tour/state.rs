@@ -215,6 +215,12 @@ impl Controller {
     }
 
     pub fn dismiss_chip(&mut self, tour_id: &str) {
+        if matches!(
+            self.session.pending.as_ref().map(|p| p.kind),
+            Some(OfferKind::VersionChip)
+        ) {
+            self.session.version_chip_shown.insert(tour_id.to_owned());
+        }
         self.session.chip_dismissed.insert(tour_id.to_owned());
         self.session.pending = None;
     }
@@ -611,17 +617,65 @@ mod tests {
     }
 
     #[test]
+    fn modal_open_blocks_unprompted_offers() -> Result<(), String> {
+        let catalog = vec![TourMeta {
+            id: "visit".into(),
+            version: 1,
+            trigger: Trigger::FirstVisit,
+            workspace: WorkspaceId::Layout,
+            step_count: 3,
+        }];
+        let progress = BTreeMap::new();
+        let mut ctrl = Controller::new(catalog);
+        ctrl.session.visits.insert(WorkspaceId::Layout);
+        let mut view = shell(&progress, true);
+        view.modal_open = true;
+        view.tab_changed_at = None;
+        ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(ctrl.pending_offer().is_none());
+        view.modal_open = false;
+        ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(ctrl.pending_offer().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn unprompted_tab_chip_shows_once_per_session_after_start() -> Result<(), String> {
+        let catalog = vec![TourMeta {
+            id: "visit".into(),
+            version: 1,
+            trigger: Trigger::FirstVisit,
+            workspace: WorkspaceId::Layout,
+            step_count: 3,
+        }];
+        let mut progress = BTreeMap::new();
+        let mut ctrl = Controller::new(catalog);
+        ctrl.session.visits.insert(WorkspaceId::Layout);
+        let view = shell(&progress, true);
+        ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(ctrl.pending_offer().is_some());
+        ctrl.accept_offer(&mut progress, "visit");
+        ctrl.skip(&mut progress);
+        let view = shell(&progress, true);
+        ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(ctrl.pending_offer().is_none());
+        Ok(())
+    }
+
+    #[test]
     fn tour_progress_survives_preferences_round_trip() -> Result<(), String> {
-        let mut prefs = crate::Preferences::default();
-        prefs.tour_progress.insert(
-            "e2e_resume".into(),
-            TourRecord {
-                version: 1,
-                state: PersistedState::InProgress,
-                step: 2,
-            },
-        );
-        prefs.offer_tours = false;
+        let prefs = crate::Preferences {
+            offer_tours: false,
+            tour_progress: std::collections::BTreeMap::from([(
+                "e2e_resume".into(),
+                TourRecord {
+                    version: 1,
+                    state: PersistedState::InProgress,
+                    step: 2,
+                },
+            )]),
+            ..crate::Preferences::default()
+        };
         let text = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
         let back: crate::Preferences = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         assert!(!back.offer_tours);

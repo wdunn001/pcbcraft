@@ -4,10 +4,22 @@
 //! (Properties and Assistant) used to have fixed point widths, so a window with
 //! few points gave most of its width to the asides. This module is the one place
 //! that decides their default, minimum and maximum widths from the window width.
+//! Persisted panel widths and the Preferences dock controls call the helpers
+//! at the bottom of this file (WCAG 2.5.7).
 
 /// Window width in points under which side docks give way to the drawing (WCAG
 /// 1.4.10 reflow at 320 points).
 pub(crate) const NARROW_WINDOW: f32 = 640.0;
+
+/// Persisted id of the right Properties aside.
+pub(crate) const INSPECTOR_ID: &str = "inspector";
+/// Persisted id of the left aside on drawing tabs.
+pub(crate) const LEFT_ASIDE_ID: &str = "left-aside";
+/// Persisted id of the left aside on the Library tab.
+pub(crate) const LEFT_LIBRARY_ID: &str = "left-aside-library";
+
+/// How many points the dock width step buttons add or remove.
+pub(crate) const DOCK_WIDTH_STEP: f32 = 20.0;
 
 /// The drawing keeps this share of the window.
 const CENTRE_SHARE: f32 = 0.40;
@@ -129,6 +141,77 @@ pub(crate) fn aside_widths(window: f32, library: bool) -> AsideWidths {
 pub(crate) fn is_narrow(window: f32) -> bool {
     let w = aside_widths(window, false);
     window < NARROW_WINDOW || w.left_min + w.right_min + window * CENTRE_SHARE > window + 0.5
+}
+
+/// Width in points the person last set for one aside, if any.
+pub(crate) fn loaded_panel_width(ctx: &egui::Context, id: &str) -> Option<f32> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new(id)).map(|s| s.outer_rect.width())
+}
+
+/// Remember one aside width the way a drag on its edge does.
+pub(crate) fn persist_panel_width(ctx: &egui::Context, id: &str, width: f32) {
+    let height = ctx.content_rect().height().max(1.0);
+    let state = egui::containers::panel::PanelState {
+        outer_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(width, height)),
+    };
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::new(id), state));
+    ctx.request_repaint();
+}
+
+fn left_width_for_inspector(ctx: &egui::Context, window: f32, library: bool) -> f32 {
+    let rule = aside_widths(window, library);
+    let id = if library {
+        LEFT_LIBRARY_ID
+    } else {
+        LEFT_ASIDE_ID
+    };
+    loaded_panel_width(ctx, id).unwrap_or(rule.left_default)
+}
+
+/// Right aside width in points for this window, clamped to what fits beside the left aside.
+pub(crate) fn inspector_width(ctx: &egui::Context, window: f32, library: bool) -> f32 {
+    let rule = aside_widths(window, library);
+    let left = left_width_for_inspector(ctx, window, library);
+    let default = rule
+        .right_default
+        .clamp(rule.right_min, rule.right_max_beside(left));
+    loaded_panel_width(ctx, INSPECTOR_ID)
+        .unwrap_or(default)
+        .clamp(rule.right_min, rule.right_max_beside(left))
+}
+
+/// Set the right aside width in points without dragging its edge.
+pub(crate) fn set_inspector_width(ctx: &egui::Context, window: f32, library: bool, width: f32) {
+    let left = left_width_for_inspector(ctx, window, library);
+    let rule = aside_widths(window, library);
+    persist_panel_width(
+        ctx,
+        INSPECTOR_ID,
+        width.clamp(rule.right_min, rule.right_max_beside(left)),
+    );
+}
+
+/// Left aside width in points for this window.
+pub(crate) fn left_aside_width(ctx: &egui::Context, window: f32, library: bool) -> f32 {
+    let rule = aside_widths(window, library);
+    let id = if library {
+        LEFT_LIBRARY_ID
+    } else {
+        LEFT_ASIDE_ID
+    };
+    loaded_panel_width(ctx, id)
+        .unwrap_or(rule.left_default)
+        .clamp(rule.left_min, rule.left_max)
+}
+
+/// Set the left aside width in points without dragging its edge.
+pub(crate) fn set_left_aside_width(ctx: &egui::Context, window: f32, library: bool, width: f32) {
+    let rule = aside_widths(window, library);
+    let clamped = width.clamp(rule.left_min, rule.left_max);
+    persist_panel_width(ctx, LEFT_ASIDE_ID, clamped);
+    persist_panel_width(ctx, LEFT_LIBRARY_ID, clamped);
+    let right = loaded_panel_width(ctx, INSPECTOR_ID).unwrap_or(rule.right_default);
+    set_inspector_width(ctx, window, library, right);
 }
 
 #[cfg(test)]
