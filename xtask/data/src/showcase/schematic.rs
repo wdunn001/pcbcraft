@@ -7,8 +7,8 @@
 //! - Page ports sit past stub ends.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/design.rs (pin to net assignments)
-//! - xtask/src/showcase/mod.rs (`Gen`, `outward`)
+//! - xtask/data/src/showcase/design.rs (pin to net assignments)
+//! - xtask/data/src/showcase/mod.rs (`Gen`, `outward`)
 //! - crates/engine/src/lib.rs (`wire.draw`, `wire.connect`, `label.place`, `schematic.place_port`)
 //!
 //! # Do not
@@ -35,7 +35,7 @@ pub const CHAR_MM: f64 = 2.7;
 ///   1 at the bottom or the top.
 ///
 /// # Dependencies
-/// - `xtask/src/showcase/design.rs` (`PARTS`: every part listed there needs a spot)
+/// - `xtask/data/src/showcase/design.rs` (`PARTS`: every part listed there needs a spot)
 ///
 /// # Do not
 /// - Give two parts of one page the same spot.
@@ -130,7 +130,7 @@ pub const U3_UNITS: &[(u32, f64, f64)] = &[(2, 86.0, 21.0), (3, 90.0, 60.0), (4,
 /// - Total: a reference without a spot gives `None`, never a panic.
 ///
 /// # Dependencies
-/// - `xtask/src/showcase/schematic.rs` (`SPOTS`).
+/// - `xtask/data/src/showcase/schematic.rs` (`SPOTS`).
 ///
 /// # Do not
 /// - Look a part up by anything but its reference.
@@ -307,7 +307,7 @@ impl Pen<'_> {
 /// - Only wires, labels, junctions and ports are added; no net changes.
 ///
 /// # Dependencies
-/// - `xtask/src/showcase/mod.rs` (`Gen`), `crates/engine/src/lib.rs` (drawing commands)
+/// - `xtask/data/src/showcase/mod.rs` (`Gen`), `crates/engine/src/lib.rs` (drawing commands)
 ///
 /// # Do not
 /// - Place a part here; parts are placed from `SPOTS`.

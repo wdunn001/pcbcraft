@@ -3,11 +3,11 @@
 //! - Only engine commands mutate the project. The final save is the sole file write.
 //! - Output ignores time, environment and hash-map iteration order.
 //! # Dependencies
-//! - xtask/src/showcase/design.rs
-//! - xtask/src/showcase/parts.rs
-//! - xtask/src/showcase/board.rs
-//! - xtask/src/showcase/schematic.rs
-//! - xtask/src/showcase/simulation.rs
+//! - xtask/data/src/showcase/design.rs
+//! - xtask/data/src/showcase/parts.rs
+//! - xtask/data/src/showcase/board.rs
+//! - xtask/data/src/showcase/schematic.rs
+//! - xtask/data/src/showcase/simulation.rs
 //! - crates/engine/src/lib.rs
 //! - crates/io/src/lib.rs
 //! # Do not
@@ -624,6 +624,7 @@ mod tests {
 
     fn examples() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
             .join("..")
             .join("examples")
     }

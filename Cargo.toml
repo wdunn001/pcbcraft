@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "xtask"]
+members = ["crates/*", "apps/*", "xtask", "xtask/data"]
 # A patched copy of a third-party crate is built as a dependency only.
 exclude = ["vendor/*"]
 

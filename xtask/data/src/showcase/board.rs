@@ -9,7 +9,7 @@
 //! - A failed attempt must leave the session exactly as it was.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/design.rs
+//! - xtask/data/src/showcase/design.rs
 //!
 //! # Do not
 //! - Move a part after routing has started.

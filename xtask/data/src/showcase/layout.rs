@@ -7,7 +7,7 @@
 //! - Parts of one block share a rotation unless a pin order demands otherwise.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/design.rs
+//! - xtask/data/src/showcase/design.rs
 //! - crates/ui-egui/src/canvas.rs (label offsets, mirrored by the constants below)
 //!
 //! # Do not

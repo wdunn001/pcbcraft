@@ -161,6 +161,10 @@ The site builds its Changelog page from those files. `site/src/lib/changelog-cor
 
 The `publish-native` job in `cd.yml` writes the same entries into the notes of the `main-latest` release with `site/scripts/release-notes.mjs`. It lists the entries added since the commit named in the previous notes. `npm run test:changelog` in `site/` tests the reader and the notes.
 
+### xtask stays small
+
+`xtask` depends on no crate of the app beyond the clock and the text catalog, so `cargo xtask <job>` starts quickly in every job. The tasks that need the engine or the file formats live in `xtask/data` (package `xtask-data`): the sample projects, the compliance list check and the registry fixture check. `cargo xtask` runs that program for them.
+
 ## Nightly and off the pull request path
 
 These checks do not run per pull request. They run in `nightly.yml`, each with
