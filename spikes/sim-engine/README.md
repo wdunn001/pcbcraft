@@ -16,4 +16,6 @@ The browser test needs a `wasm-bindgen-test-runner` of the same version as
 Some tests are expected to fail: they record what an engine cannot read.
 
 This is a workspace of its own, so the repository build and CI do not see it.
-`dune-core` is built without its `bsim` feature.
+The `bsim` feature (on by default) builds the BSIM3 and BSIM4 MOSFET models of
+`dune-core`; the BSIM4 files are ECL-2.0, allowed for that crate in `deny.toml`.
+`--no-default-features --features dune,sindr` builds without them.

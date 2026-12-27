@@ -8,9 +8,11 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-default = ["dune", "sindr"]
+default = ["dune", "sindr", "bsim"]
 dune = ["dep:dune-core", "dep:dune-netlist"]
 sindr = ["dep:sindr"]
+# The BSIM3 and BSIM4 MOSFET models; the BSIM4 files are ECL-2.0 (#1121).
+bsim = ["dune", "dune-core?/bsim"]
 
 [dependencies]
 dune-core = { version = "=0.12.1", default-features = false, features = ["solver-faer"], optional = true }

@@ -144,6 +144,38 @@ fn transient_of_each_model() {
     }
 }
 
+/// Minimal BSIM3 and BSIM4 cards: on pulls the drain down, off leaves it at
+/// the rail. Without the `bsim` feature the refusal names it.
+#[test]
+fn bsim_levels() -> Result<(), String> {
+    for (level, version) in [(8, "3.3.0"), (14, "4.8.3")] {
+        let text = format!(
+            "bsim\nV1 vcc 0 1.8\nVG g 0 1.8\nR1 vcc d 10k\nR2 vcc off 10k\nM1 d g 0 0 NM W=10u L=0.2u\nM2 off 0 0 0 NM W=10u L=0.2u\n.model NM NMOS(LEVEL={level} VERSION={version} VTH0=0.5)\n.end\n"
+        );
+        let result = Dune::op(&text);
+        println!(
+            "level {level}: {:?}",
+            result.as_ref().map(|v| (v.get("d"), v.get("off")))
+        );
+        println!(
+            "  sindr: {:?}",
+            Sindr::op(&text).map(|v| v.get("d").copied())
+        );
+        if cfg!(feature = "bsim") {
+            let v = result?;
+            if !(v["d"] < 0.5 && v["off"] > 1.7) {
+                return Err(format!("level {level}: {} and {}", v["d"], v["off"]));
+            }
+        } else {
+            let why = result.err().ok_or("loaded without the feature")?;
+            if !why.contains("not available in this build") {
+                return Err(why);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The model file arrives from memory through the include hook.
 #[test]
 fn dune_loads_an_include_from_memory() -> Result<(), String> {
