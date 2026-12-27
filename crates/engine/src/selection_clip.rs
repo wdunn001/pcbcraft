@@ -27,6 +27,9 @@ struct SelectionFragment {
     graphics: Vec<Graphic>,
     no_connects: Vec<NoConnectFlag>,
     texts: Vec<BoardText>,
+    /// Schematic page of each copied wire or label, keyed by its id in the fragment.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    schematic_pages: BTreeMap<Id, Id>,
 }
 
 fn shift_point(p: Point, offset: Point) -> Result<Point, Error> {
@@ -333,6 +336,7 @@ pub fn copy_text(p: &Project, ids: &[Id], context: Option<&str>) -> Result<Strin
         graphics: vec![],
         no_connects: vec![],
         texts: vec![],
+        schematic_pages: BTreeMap::new(),
     };
     for id in &work {
         match classify(p, *id)? {
@@ -368,11 +372,17 @@ pub fn copy_text(p: &Project, ids: &[Id], context: Option<&str>) -> Result<Strin
             }
             ObjectSlot::DrawnWire => {
                 if let Some(w) = p.drawn_wires.iter().find(|w| w.id == *id) {
+                    fragment
+                        .schematic_pages
+                        .insert(*id, p.schematic_drawn_wire_page(w));
                     fragment.drawn_wires.push(w.clone());
                 }
             }
             ObjectSlot::Label => {
                 if let Some(l) = p.labels.iter().find(|l| l.id == *id) {
+                    fragment
+                        .schematic_pages
+                        .insert(*id, p.schematic_label_page(l));
                     fragment.labels.push(l.clone());
                 }
             }
@@ -472,6 +482,7 @@ pub fn paste(
     text: &str,
     offset: Point,
     renumber: bool,
+    target_sheet: Option<Id>,
     unique_reference: fn(&Project, &str) -> String,
 ) -> Result<(usize, BTreeMap<Id, Id>), Error> {
     if !offset.valid() {
@@ -656,6 +667,20 @@ pub fn paste(
         text_obj.id = remap(old)?;
         text_obj.position = shift_point(text_obj.position, offset)?;
         p.board.texts.push(text_obj);
+    }
+    let wire_or_label = |old: Id| -> bool {
+        fragment.drawn_wires.iter().any(|w| w.id == old)
+            || fragment.labels.iter().any(|l| l.id == old)
+    };
+    for (&old, &new) in &id_map {
+        if let Some(&page) = fragment.schematic_pages.get(&old) {
+            p.schematic_pages.insert(new, page);
+        } else if let Some(page) = target_sheet
+            && (page == 0 || p.sheets.iter().any(|s| s.id == page))
+            && wire_or_label(old)
+        {
+            p.schematic_pages.insert(new, page);
+        }
     }
     let count = id_map.len();
     Ok((count, id_map))

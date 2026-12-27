@@ -20,7 +20,7 @@ use pcbcraft_doc::PinRef;
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "wire.bus_entry",
-        description: "Tap one member net off a drawn bus with a short 45-degree stub that joins a pin to the bus; the member index selects which net (0 is DB0) and the tap point must be within 0.5 mm of the bus; the stub is 2.54 mm long and the whole tap is one undo step",
+        description: "Tap one member net off a drawn bus with a stub wire from the tap point to the pin; the member index selects which net (0 is DB0) and the tap point must be within 0.5 mm of the bus; the whole tap is one undo step",
         input_schema: schema(
             json!({
                 "bus": id_schema(),
@@ -99,21 +99,11 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
         .ok_or_else(|| Error::Invalid("member net not found".into()))?
         .id;
     let pin_pos = p.pin_position(&a.pin).ok_or_else(missing)?;
-    // Compute 2.54 mm stub from tap point toward pin position.
-    let dx = pin_pos.x - a.at.x;
-    let dy = pin_pos.y - a.at.y;
-    let length = (dx * dx + dy * dy).sqrt();
-    let (ux, uy) = if length < 1e-6 {
-        (1.0, 0.0)
-    } else {
-        (dx / length, dy / length)
-    };
-    let stub_end = Point::new(a.at.x + ux * 2.54, a.at.y + uy * 2.54);
     let stub_id = allocate(next)?;
     p.drawn_wires.push(DrawnWire {
         id: stub_id,
         net: Some(member_net),
-        points: vec![a.at, stub_end],
+        points: vec![a.at, pin_pos],
     });
     assign(p, member_net, std::slice::from_ref(&a.pin))?;
     Ok(json!({"stub": stub_id, "member": a.member, "net": member_net}))
@@ -220,6 +210,26 @@ mod tests {
             None,
         );
         assert!(err.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn bus_entry_leaves_the_schematic_wiring_sound() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (bus_id, comp_id, pin_num) = create_bus_and_part(&mut s)?;
+
+        s.execute(
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": comp_id, "pin": pin_num}
+            }),
+            None,
+        )?;
+
+        assert_eq!(pcbcraft_doc::schematic_wiring_breaks(&s.project).len(), 0);
         Ok(())
     }
 

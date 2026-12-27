@@ -242,6 +242,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_on_a_disconnected_pin_is_reported() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        let pin = Point::new(21.5, 1.0);
+        p.components
+            .push(resistor(1, "R1", 26.58, 1.0, [None, None]));
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![Point::new(10.0, 1.0), pin],
+        });
+        p.validate()?;
+        let breaks = schematic_wiring_breaks(&p);
+        assert!(
+            breaks
+                .iter()
+                .any(|b| b.code == "wire_loose_end" && b.objects == vec![20]),
+            "netted wire on a pin with no net: {breaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_square_wire_to_pin_and_symbol_passes() -> Result<(), String> {
         let mut p = Project::default();
         p.nets.push(Net {

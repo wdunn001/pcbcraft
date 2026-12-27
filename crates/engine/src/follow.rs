@@ -489,6 +489,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_pasted_on_a_second_page_stays_on_that_page() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0}],"sheet":page}),
+        )?)?;
+        let copied = run(&mut s, "selection.copy_text", json!({"ids":[wire]}))?;
+        run(
+            &mut s,
+            "selection.paste",
+            json!({"text":copied["text"],"offset":{"x":5.0,"y":5.0},"sheet":page}),
+        )?;
+        let pasted = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != wire)
+            .ok_or_else(missing)?;
+        assert!(s.project.on_schematic_page(page, pasted.id));
+        assert!(!s.project.on_schematic_page(0, pasted.id));
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_duplicate_or_paste_shows_what_it_is_connected_to() -> Result<(), Error> {
         for command in ["object.duplicate", "selection.paste"] {
             let mut s = Session::default();

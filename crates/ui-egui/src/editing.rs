@@ -523,10 +523,11 @@ impl App {
                 (step, step)
             }
         };
-        let result = self.run_and_keep(
-            "selection.paste",
-            json!({"text":text,"offset":{"x":dx,"y":dy},"renumber":true}),
-        );
+        let mut params = json!({"text":text,"offset":{"x":dx,"y":dy},"renumber":true});
+        if self.tab == Tab::Schematic {
+            params["sheet"] = json!(self.schematic_page());
+        }
+        let result = self.run_and_keep("selection.paste", params);
         self.refresh();
         let Some(map) = result.get("ids").and_then(Value::as_object) else {
             return true;

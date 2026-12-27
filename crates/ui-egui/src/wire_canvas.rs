@@ -86,7 +86,7 @@ impl App {
     /// Snap a schematic click for wire/bus drafting, honouring live angle locks.
     pub(super) fn wire_click_point(&self, pos: Point) -> Point {
         let at = snap(pos);
-        if let Tool::Wire(Some(_)) = &self.tool
+        if (matches!(self.tool, Tool::Wire(Some(_))) || self.wire_from_port.is_some())
             && let Some(anchor) = self.wire_route.last().copied()
             && self
                 .edit
@@ -232,9 +232,9 @@ impl App {
     }
 
     fn finish_wire_tee(&mut self, wire_id: Id, at: Point) {
-        let Tool::Wire(Some(_start)) = self.tool.clone() else {
+        if !matches!(self.tool, Tool::Wire(Some(_))) && self.wire_from_port.is_none() {
             return;
-        };
+        }
         let mut points = self.wire_route.clone();
         if points.last().copied() != Some(at) {
             points.push(at);
@@ -255,6 +255,8 @@ impl App {
         });
         if let Tool::Wire(Some(start)) = &self.tool {
             params["pins"] = json!([{"component": start.component, "pin": start.pin}]);
+        } else if let Some(port) = &self.wire_from_port {
+            params["net"] = json!(port.net);
         }
         let _ = self.try_wire_place(params);
     }
@@ -316,7 +318,7 @@ impl App {
             return;
         }
         if let Some((wire, at)) = self.pick_wire_tee(pos, zoom) {
-            if start.is_some() && !self.wire_route.is_empty() {
+            if (start.is_some() || from_port.is_some()) && !self.wire_route.is_empty() {
                 let bend = self.wire_click_point(at);
                 self.wire_route.push(bend);
                 self.finish_wire_tee(wire, bend);

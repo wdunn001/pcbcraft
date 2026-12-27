@@ -9449,6 +9449,8 @@ struct SelectionPasteParams {
     offset: Point,
     #[serde(default = "selection_paste_renumber_default")]
     renumber: bool,
+    #[serde(default, rename = "sheet")]
+    sheet: Option<Id>,
 }
 fn selection_paste_renumber_default() -> bool {
     true
@@ -24758,8 +24760,15 @@ fn run_command_part_23(
             if a.text.is_empty() || a.text.len() > 524_288 {
                 return Err(Error::Invalid("paste text length is out of range".into()));
             }
-            let (count, id_map) =
-                selection_clip::paste(p, next, &a.text, a.offset, a.renumber, unique_reference)?;
+            let (count, id_map) = selection_clip::paste(
+                p,
+                next,
+                &a.text,
+                a.offset,
+                a.renumber,
+                a.sheet,
+                unique_reference,
+            )?;
             let map = id_map
                 .iter()
                 .map(|(from, to)| (from.to_string(), json!(*to)))

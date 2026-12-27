@@ -13,7 +13,7 @@
 //! - Treat two different nets as joinable here.
 
 use crate::{Id, Project};
-use pcbcraft_geom::Point;
+use pcbcraft_geom::{Point, point_segment};
 
 /// Two points this close are the same spot, in millimetres.
 pub(crate) const SAME_SPOT: f64 = 0.05;
@@ -118,12 +118,40 @@ impl<'a> Drawing<'a> {
             .any(|(n, p, q)| *n == net && *p == page && same_spot(*q, at))
     }
 
+    /// True when `at` on `page` lies on a drawn bus wire (netless wire with a
+    /// bus label at its first vertex).
+    fn on_bus(&self, page: Id, at: Point) -> bool {
+        self.project
+            .drawn_wires
+            .iter()
+            .zip(&self.wire_pages)
+            .any(|(w, on)| {
+                if w.net.is_some() || *on != page {
+                    return false;
+                }
+                let Some(head) = w.points.first() else {
+                    return false;
+                };
+                let bus = self
+                    .project
+                    .labels
+                    .iter()
+                    .any(|l| l.kind == "bus" && same_spot(l.position, *head));
+                if !bus {
+                    return false;
+                }
+                w.points
+                    .windows(2)
+                    .any(|pair| point_segment(at, pair[0], pair[1]) < SAME_SPOT)
+            })
+    }
+
     /// True when `at` on `page` is held by a pin, symbol, label, port or a
     /// vertex of another wire of `net`. `dots` also counts a junction dot.
     pub(crate) fn held(&self, page: Id, net: Id, at: Point, skip_wire: Id, dots: bool) -> bool {
         self.points
             .iter()
-            .any(|a| a.page == page && a.net.is_none_or(|n| n == net) && same_spot(a.at, at))
+            .any(|a| a.page == page && same_spot(a.at, at) && a.net.is_some_and(|n| n == net))
             || self
                 .project
                 .drawn_wires
@@ -135,6 +163,7 @@ impl<'a> Drawing<'a> {
                         && w.net == Some(net)
                         && w.points.iter().any(|q| same_spot(*q, at))
                 })
+            || self.on_bus(page, at)
             || (dots && self.junction_at(page, net, at))
     }
 
