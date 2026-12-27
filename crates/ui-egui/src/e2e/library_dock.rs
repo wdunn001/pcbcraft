@@ -398,7 +398,7 @@ fn a_newcomer_picks_a_stack_height_for_a_board_to_board_series() -> Result<(), S
     Ok(())
 }
 
-#[test]
+/// Open the library, tap a builtin catalog row by its accessible name, and check that it opens.
 fn builtin_part_open(row_id: &str) -> Result<(egui::Context, App), String> {
     let (ctx, mut app) = library_open();
     settle(&ctx, &mut app);
