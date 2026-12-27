@@ -3037,7 +3037,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "selection.paste",
             "Paste a text clipboard selection at an offset, renumbering references when asked and matching nets by name",
             schema(
-                json!({"text":{"type":"string","minLength":1,"maxLength":524288},"offset":point_schema(),"renumber":{"type":"boolean","default":true}}),
+                json!({"text":{"type":"string","minLength":1,"maxLength":524288},"offset":point_schema(),"renumber":{"type":"boolean","default":true},"sheet":id_schema()}),
                 &["text", "offset"],
             ),
         ),
@@ -16276,6 +16276,9 @@ fn run_command_part_8(
                 .ok_or_else(missing)?;
             let moved_points = moved.clone();
             wire.points = moved;
+            if net.is_none() {
+                p.follow_bus_wire_drag(a.id, &old, &moved_points);
+            }
             for label in &mut p.labels {
                 if label.kind != "junction"
                     || net.is_none_or(|n| label.net != n)

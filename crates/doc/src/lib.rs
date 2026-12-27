@@ -36,6 +36,7 @@ mod schematic_wiring;
 mod wire_follow;
 mod wire_repair;
 pub use net_merge::NetMerge;
+pub use schematic_connections::project_onto_polyline;
 pub use schematic_wiring::{SchematicWiringBreak, schematic_wiring_breaks};
 pub use wire_repair::WiringRepair;
 mod corner;

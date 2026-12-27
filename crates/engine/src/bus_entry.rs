@@ -92,7 +92,7 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
     if !on_bus {
         return Err(Error::Invalid("point is not on the bus".into()));
     }
-    let tap = project_onto_bus(a.at, &bus_wire.points);
+    let tap = pcbcraft_doc::project_onto_polyline(a.at, &bus_wire.points);
     let member_net = p
         .nets
         .iter()
@@ -108,29 +108,6 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
     });
     assign(p, member_net, std::slice::from_ref(&a.pin))?;
     Ok(json!({"stub": stub_id, "member": a.member, "net": member_net}))
-}
-
-/// Nearest point on the bus polyline to `at`, using the same segment logic as `point_segment`.
-fn project_onto_bus(at: Point, points: &[Point]) -> Point {
-    let mut best = (f64::INFINITY, at);
-    for pair in points.windows(2) {
-        let a = pair[0];
-        let b = pair[1];
-        let d = pcbcraft_geom::point_segment(at, a, b);
-        if d >= best.0 {
-            continue;
-        }
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        let len_sq = dx * dx + dy * dy;
-        let t = if len_sq < 1e-20 {
-            0.0
-        } else {
-            (((at.x - a.x) * dx + (at.y - a.y) * dy) / len_sq).clamp(0.0, 1.0)
-        };
-        best = (d, Point::new(a.x + t * dx, a.y + t * dy));
-    }
-    best.1
 }
 
 #[cfg(test)]

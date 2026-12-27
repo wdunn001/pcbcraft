@@ -224,28 +224,33 @@ impl Project {
 
     fn unbind_loose_new_wires(&mut self, before: &Project) {
         let old: BTreeSet<Id> = before.drawn_wires.iter().map(|w| w.id).collect();
-        let loose: Vec<Id> = {
-            let drawing = Drawing::new(self);
-            self.drawn_wires
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| !old.contains(&w.id))
-                .filter_map(|(i, w)| {
-                    let net = w.net?;
-                    [w.points.first(), w.points.last()]
-                        .into_iter()
-                        .flatten()
-                        .any(|q| !drawing.held(drawing.wire_page(i), net, *q, w.id, true))
-                        .then_some(w.id)
-                })
-                .collect()
-        };
-        for wire in self
-            .drawn_wires
-            .iter_mut()
-            .filter(|w| loose.contains(&w.id))
-        {
-            wire.net = None;
+        loop {
+            let loose: Vec<Id> = {
+                let drawing = Drawing::new(self);
+                self.drawn_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| !old.contains(&w.id))
+                    .filter_map(|(i, w)| {
+                        let net = w.net?;
+                        [w.points.first(), w.points.last()]
+                            .into_iter()
+                            .flatten()
+                            .any(|q| !drawing.held(drawing.wire_page(i), net, *q, w.id, true))
+                            .then_some(w.id)
+                    })
+                    .collect()
+            };
+            if loose.is_empty() {
+                break;
+            }
+            for wire in self
+                .drawn_wires
+                .iter_mut()
+                .filter(|w| loose.contains(&w.id))
+            {
+                wire.net = None;
+            }
         }
     }
 }

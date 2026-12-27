@@ -23,6 +23,36 @@ pub(crate) fn same_spot(a: Point, b: Point) -> bool {
     a.distance(b) < SAME_SPOT
 }
 
+/// True when `at` lies within `max_dist` of some segment of `points`.
+pub(crate) fn on_polyline(at: Point, points: &[Point], max_dist: f64) -> bool {
+    points
+        .windows(2)
+        .any(|pair| point_segment(at, pair[0], pair[1]) < max_dist)
+}
+
+/// Nearest point on `points` to `at`.
+pub fn project_onto_polyline(at: Point, points: &[Point]) -> Point {
+    let mut best = (f64::INFINITY, at);
+    for pair in points.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let d = point_segment(at, a, b);
+        if d >= best.0 {
+            continue;
+        }
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len_sq = dx * dx + dy * dy;
+        let t = if len_sq < 1e-20 {
+            0.0
+        } else {
+            (((at.x - a.x) * dx + (at.y - a.y) * dy) / len_sq).clamp(0.0, 1.0)
+        };
+        best = (d, Point::new(a.x + t * dx, a.y + t * dy));
+    }
+    best.1
+}
+
 /// Which kind of thing owns a connection point.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ConnectionOwner<'a> {
@@ -126,31 +156,36 @@ impl<'a> Drawing<'a> {
             .any(|(n, p, q)| *n == net && *p == page && same_spot(*q, at))
     }
 
-    /// True when `at` on `page` lies on a drawn bus wire (netless wire with a
-    /// bus label at its first vertex).
+    /// True when `at` on `page` lies on a drawn bus wire (netless polyline that
+    /// carries a bus label at its head or already has member stubs on it).
     fn on_bus(&self, page: Id, at: Point) -> bool {
         self.project
             .drawn_wires
             .iter()
             .zip(&self.wire_pages)
             .any(|(w, on)| {
-                if w.net.is_some() || *on != page {
-                    return false;
-                }
-                let Some(head) = w.points.first() else {
-                    return false;
-                };
-                let bus = self
-                    .project
-                    .labels
-                    .iter()
-                    .any(|l| l.kind == "bus" && same_spot(l.position, *head));
-                if !bus {
-                    return false;
-                }
-                w.points
-                    .windows(2)
-                    .any(|pair| point_segment(at, pair[0], pair[1]) < SAME_SPOT)
+                *on == page && self.on_bus_wire(w) && on_polyline(at, &w.points, SAME_SPOT)
+            })
+    }
+
+    fn on_bus_wire(&self, wire: &crate::DrawnWire) -> bool {
+        if wire.net.is_some() {
+            return false;
+        }
+        let Some(head) = wire.points.first() else {
+            return false;
+        };
+        self.project
+            .labels
+            .iter()
+            .any(|l| l.kind == "bus" && same_spot(l.position, *head))
+            || self.project.drawn_wires.iter().any(|stub| {
+                stub.id != wire.id
+                    && stub.net.is_some()
+                    && stub
+                        .points
+                        .first()
+                        .is_some_and(|tap| on_polyline(*tap, &wire.points, SAME_SPOT))
             })
     }
 

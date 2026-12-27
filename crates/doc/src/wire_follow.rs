@@ -25,7 +25,8 @@
 
 use crate::power_port::drag_wire_end;
 use crate::schematic_connections::{
-    ConnectionOwner, ConnectionPoint, connection_points, same_spot,
+    ConnectionOwner, ConnectionPoint, SAME_SPOT, connection_points, on_polyline,
+    project_onto_polyline, same_spot,
 };
 use crate::{DrawnWire, Id, Project};
 use pcbcraft_geom::Point;
@@ -152,12 +153,21 @@ impl Project {
         before: &Project,
         mut new_id: impl FnMut() -> Result<Id, String>,
     ) -> Result<(), String> {
-        if self.components == before.components
-            && self.labels == before.labels
-            && self.ports == before.ports
-        {
-            return Ok(());
+        let pin_geometry_changed = self.components != before.components
+            || self.labels != before.labels
+            || self.ports != before.ports;
+        if pin_geometry_changed {
+            self.follow_moved_pins_inner(before, &mut new_id)?;
         }
+        self.follow_moved_wire_vertices(before);
+        Ok(())
+    }
+
+    fn follow_moved_pins_inner(
+        &mut self,
+        before: &Project,
+        new_id: &mut impl FnMut() -> Result<Id, String>,
+    ) -> Result<(), String> {
         let old = anchors(before, true);
         let now = anchors(self, false);
         let at_now = |owner: Owner<'_>| now.iter().find(|a| a.owner == owner);
@@ -360,6 +370,74 @@ impl Project {
         self.drawn_wires.retain(|w| !doomed.contains(&w.id));
         for id in doomed {
             self.schematic_pages.remove(&id);
+        }
+    }
+
+    /// After a bus polyline moves, carry its label and member stubs with it.
+    pub fn follow_bus_wire_drag(&mut self, bus_id: Id, before: &[Point], after: &[Point]) {
+        if before == after {
+            return;
+        }
+        if let (Some(old_head), Some(new_head)) = (before.first(), after.first()) {
+            for label in &mut self.labels {
+                if label.kind == "bus" && same(old_head, label.position) {
+                    label.position = *new_head;
+                }
+            }
+        }
+        for wire in &mut self.drawn_wires {
+            if wire.id == bus_id || wire.net.is_none() {
+                continue;
+            }
+            let Some(tap) = wire.points.first().copied() else {
+                continue;
+            };
+            if !on_polyline(tap, before, SAME_SPOT) {
+                continue;
+            }
+            wire.points[0] = project_onto_polyline(tap, after);
+        }
+    }
+
+    /// Move wire ends that sat on a vertex another wire dragged away.
+    fn follow_moved_wire_vertices(&mut self, before: &Project) {
+        let mut shifts: Vec<(Id, Point, Point)> = vec![];
+        for w in &self.drawn_wires {
+            let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
+                continue;
+            };
+            if was.points.len() != w.points.len() {
+                continue;
+            }
+            for (old, new) in was.points.iter().zip(&w.points) {
+                if !same(*old, *new) {
+                    shifts.push((w.id, *old, *new));
+                }
+            }
+        }
+        for (skip, from, to) in shifts {
+            let page = self
+                .drawn_wires
+                .iter()
+                .find(|w| w.id == skip)
+                .map(|w| self.schematic_drawn_wire_page(w))
+                .unwrap_or(0);
+            for wire in &mut self.drawn_wires {
+                if wire.id == skip {
+                    continue;
+                }
+                let wire_page = self.schematic_drawn_wire_page(wire);
+                if wire_page != page {
+                    continue;
+                }
+                if wire.points.first().is_some_and(|p| same(*p, from)) {
+                    wire.points[0] = to;
+                }
+                let last = wire.points.len().saturating_sub(1);
+                if wire.points.last().is_some_and(|p| same(*p, from)) {
+                    wire.points[last] = to;
+                }
+            }
         }
     }
 }

@@ -51,7 +51,8 @@ fn repair_of(command: &str, before: &Project, after: &Project) -> Option<WiringR
         "object.delete"
         | "wire.remove_point"
         | "schematic.remove_port"
-        | "schematic.instance_remove" => Some(WiringRepair::Deleted),
+        | "schematic.instance_remove"
+        | "net.disconnect" => Some(WiringRepair::Deleted),
         "selection.paste"
         | "schematic.instance_add"
         | "object.duplicate"
@@ -985,6 +986,248 @@ mod tests {
         s.undo()?;
         assert!(net_on(&s, r, "1").is_some());
         assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_bus_carries_its_label_and_member_stubs() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 0.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let label_before = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .position;
+        let stub_id = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id && w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let stub_before = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == stub_id)
+            .ok_or_else(missing)?
+            .points[0];
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_id, "delta": {"x": 3.0, "y": 4.0}}),
+        )?;
+        let label_after = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .position;
+        assert!(label_before.distance(label_after) > 1.0);
+        let stub_after = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == stub_id)
+            .ok_or_else(missing)?
+            .points[0];
+        assert!(stub_before.distance(stub_after) > 1.0);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_only_the_bus_label_keeps_the_member_stubs() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 0.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let label = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        let stubs = s.project.drawn_wires.len();
+        run(&mut s, "object.delete", json!({"id": label}))?;
+        assert_eq!(s.project.drawn_wires.len(), stubs);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn net_disconnect_trims_the_drawn_wire_end() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        let net = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == wire)
+            .and_then(|w| w.net)
+            .ok_or_else(missing)?;
+        run(
+            &mut s,
+            "net.disconnect",
+            json!({"net": net, "pins": [pin_of(r, "1")]}),
+        )?;
+        assert_eq!(net_on(&s, r, "1"), None);
+        assert_eq!(breaks(&s), 0);
+        assert!(
+            s.project.drawn_wires.iter().all(|w| w.id != wire)
+                || s.project
+                    .drawn_wires
+                    .iter()
+                    .find(|w| w.id == wire)
+                    .is_some_and(|w| w.points.len() < 2),
+            "the wire should be gone or cut back"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_wire_carries_an_end_on_its_bend() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let p2 = pin_at(&s, b, "1")?;
+        let bend = Point::new(p1.x, p2.y);
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, bend, p2],
+                   "pins":[pin_of(a, "2"), pin_of(b, "1")],"net":net}),
+        )?;
+        let trunk = s.project.drawn_wires[0].id;
+        let c = part(&mut s, bend.x, bend.y + 20.0, 0)?;
+        let p3 = pin_at(&s, c, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[bend, p3], "pins":[pin_of(c, "1")], "net":net}),
+        )?;
+        let branch = s.project.drawn_wires[1].id;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": trunk, "delta": {"x": 5.0, "y": 0.0}}),
+        )?;
+        let moved_bend = Point::new(bend.x + 5.0, bend.y);
+        let branch_end = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == branch)
+            .ok_or_else(missing)?
+            .points[0];
+        assert!(
+            branch_end.distance(moved_bend) < 0.1,
+            "the branch should follow the bend: {branch_end:?} vs {moved_bend:?}"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn nudging_a_net_label_slides_the_wire_leg_to_it() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 0.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let pin = pin_at(&s, r, "1")?;
+        let at = Point::new(pin.x - 12.0, pin.y);
+        let label = id_of(&run(
+            &mut s,
+            "label.place",
+            json!({"kind":"label","net":net,"position":at}),
+        )?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, Point::new(at.x, pin.y), at],
+                   "pins":[pin_of(r, "1")],"net":net}),
+        )?)?;
+        run(
+            &mut s,
+            "object.nudge",
+            json!({"id":label,"dx":5.0,"dy":0.0}),
+        )?;
+        let to = Point::new(at.x + 5.0, at.y);
+        let pts = points(&s, wire)?;
+        assert!(joins(&pts, pin, to), "{pts:?}");
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_chained_paste_does_not_leave_a_loose_netted_end() -> Result<(), Error> {
+        let mut s = Session::default();
+        let b = part(&mut s, 30.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p2 = pin_at(&s, b, "1")?;
+        let mid = Point::new(p2.x - 15.0, p2.y);
+        let free = Point::new(mid.x, mid.y + 10.0);
+        let loose = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"net":net,"points":[mid, free]}),
+        )?)?;
+        let branch = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"net":net,"points":[p2, mid]}),
+        )?)?;
+        let copied = run(
+            &mut s,
+            "selection.copy_text",
+            json!({"ids":[loose, branch]}),
+        )?;
+        run(
+            &mut s,
+            "selection.paste",
+            json!({"text":copied["text"],"offset":{"x":50.0,"y":0.0}}),
+        )?;
+        assert_eq!(
+            breaks(&s),
+            0,
+            "{:?}",
+            pcbcraft_doc::schematic_wiring_breaks(&s.project)
+        );
         Ok(())
     }
 }
