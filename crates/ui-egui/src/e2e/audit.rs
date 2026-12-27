@@ -582,13 +582,66 @@ fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
     Ok(out)
 }
 
-/// Layout tab with a selection: floating canvas buttons, handles, and other
-/// icon-only controls from the inventory must show a hover tooltip.
+fn icon_only_controls_with_tooltips(
+    ctx: &egui::Context,
+    app: &mut App,
+    want: BTreeSet<String>,
+    min_on_screen: usize,
+    where_: &str,
+) -> Result<(), String> {
+    let on_screen: Vec<String> = want
+        .into_iter()
+        .filter(|id| app.icon_rects.contains_key(id))
+        .collect();
+    let n_on_screen = on_screen.len();
+    assert!(
+        n_on_screen >= min_on_screen,
+        "expected at least {min_on_screen} icon-only controls {where_}, saw {:?}",
+        on_screen
+    );
+    let mut checked = 0usize;
+    let mut missing = Vec::new();
+    for id in on_screen {
+        let key = format!("icon:{id}");
+        let listed = controls(ctx, app);
+        let Some(control) = listed
+            .into_iter()
+            .find(|c| c.id.as_deref() == Some(key.as_str()))
+        else {
+            return Err(format!(
+                "icon-only control {id} was painted {where_} but did not appear in the control list"
+            ));
+        };
+        checked += 1;
+        if !shows_tooltip(ctx, app, &control) {
+            missing.push(id);
+        }
+    }
+    assert_eq!(
+        checked, n_on_screen,
+        "every published icon-only control {where_} should be hover-checked"
+    );
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "icon-only controls {where_} without a hover tooltip: {missing:?}"
+        ))
+    }
+}
+
+fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
+    ids.iter()
+        .filter(|id| id.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+/// Layout, library filter chips, and 3D toolbar icon-only controls must show a
+/// hover tooltip when their ids are published on screen.
 #[test]
 fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String> {
-    const MIN_ON_LAYOUT: usize = 5;
-
-    let want = icon_only_ids_from_docs()?;
+    let inventory = icon_only_ids_from_docs()?;
     let mut app = sample_app(None);
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -599,45 +652,34 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let on_screen: Vec<String> = want
-        .into_iter()
-        .filter(|id| app.icon_rects.contains_key(id))
-        .collect();
-    let n_on_screen = on_screen.len();
-    assert!(
-        n_on_screen >= MIN_ON_LAYOUT,
-        "expected at least {MIN_ON_LAYOUT} icon-only controls on the layout tab, saw {:?}",
-        on_screen
-    );
-    let mut checked = 0usize;
-    let mut missing = Vec::new();
-    for id in on_screen {
-        let key = format!("icon:{id}");
-        let listed = controls(&ctx, &app);
-        let Some(control) = listed
-            .into_iter()
-            .find(|c| c.id.as_deref() == Some(key.as_str()))
-        else {
-            return Err(format!(
-                "icon-only control {id} was painted but did not appear in the control list"
-            ));
-        };
-        checked += 1;
-        if !shows_tooltip(&ctx, &mut app, &control) {
-            missing.push(id);
-        }
+    let mut layout = filter_icon_ids(&inventory, "canvas-");
+    layout.extend(filter_icon_ids(&inventory, "handle-"));
+    layout.extend(filter_icon_ids(&inventory, "layout-"));
+    icon_only_controls_with_tooltips(&ctx, &mut app, layout, 5, "on the layout tab")?;
+
+    app.change_tab(Tab::Library);
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    assert_eq!(
-        checked, n_on_screen,
-        "every published icon-only control on this tab should be hover-checked"
-    );
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "icon-only controls on screen without a hover tooltip: {missing:?}"
-        ))
+    icon_only_controls_with_tooltips(
+        &ctx,
+        &mut app,
+        filter_icon_ids(&inventory, "library-chip-"),
+        8,
+        "in the library dock filters",
+    )?;
+
+    app.change_tab(Tab::Board3d);
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
+    icon_only_controls_with_tooltips(
+        &ctx,
+        &mut app,
+        filter_icon_ids(&inventory, "view3d-"),
+        6,
+        "on the 3D toolbar",
+    )
 }
 
 #[test]

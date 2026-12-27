@@ -277,19 +277,13 @@ mod tests {
         Ok(names)
     }
 
-    fn quoted_after(s: &str) -> Option<(String, &str)> {
-        let start = s.find('"')?;
-        let rest = &s[start + 1..];
-        let end = rest.find('"')?;
-        Some((rest[..end].to_owned(), &rest[end + 1..]))
-    }
-
-    fn take_quoted_literal(text: &str, pos: usize) -> Option<(String, usize)> {
-        let rest = &text[pos..];
-        let q = rest.find('"')? + pos;
-        let after = &text[q + 1..];
-        let end = after.find('"')? + q + 1;
-        Some((text[q + 1..end].to_owned(), end + 1))
+    /// The next `"…"` token at `pos`, allowing only leading whitespace.
+    fn immediate_quoted_literal(text: &str, pos: usize) -> Option<(String, usize)> {
+        let rest = text[pos..].trim_start();
+        let base = pos + text[pos..].len() - rest.len();
+        let after_open = rest.strip_prefix('"')?;
+        let end = after_open.find('"')?;
+        Some((after_open[..end].to_owned(), base + 1 + end + 1))
     }
 
     fn icon_names_used_in_code() -> Result<std::collections::BTreeSet<String>, String> {
@@ -309,8 +303,9 @@ mod tests {
                         "icon_button(ui, ",
                         "icon_button_sized(ui, ",
                         "icons::icon_button(&mut child, ",
+                        "icons::icon_button(",
                         "icon(ui, ",
-                        "icon: Some(",
+                        "icon: Some(\"",
                     ] {
                         let mut pos = 0;
                         while pos < text.len() {
@@ -318,7 +313,7 @@ mod tests {
                                 break;
                             };
                             let start = pos + at + needle.len();
-                            if let Some((name, next)) = take_quoted_literal(&text, start) {
+                            if let Some((name, next)) = immediate_quoted_literal(&text, start) {
                                 names.insert(name);
                                 pos = next;
                             } else {
@@ -328,12 +323,19 @@ mod tests {
                     }
                     let mut pos = 0;
                     while let Some(at) = text[pos..].find("icon_label_button(") {
-                        let mut at_pos = pos + at + "icon_label_button(".len();
-                        if let Some((_, next)) = take_quoted_literal(&text, at_pos) {
-                            at_pos = next;
-                            if let Some((name, _)) = take_quoted_literal(&text, at_pos) {
-                                names.insert(name);
-                            }
+                        let at_pos = pos + at + "icon_label_button(".len();
+                        if let Some((name, _)) = immediate_quoted_literal(&text, at_pos) {
+                            names.insert(name);
+                        }
+                        pos += at + 1;
+                    }
+                    let mut pos = 0;
+                    while let Some(at) = text[pos..].find(".canvas_icon(") {
+                        let at_pos = pos + at + ".canvas_icon(".len();
+                        if let Some((_, after_id)) = immediate_quoted_literal(&text, at_pos)
+                            && let Some((icon_name, _)) = immediate_quoted_literal(&text, after_id)
+                        {
+                            names.insert(icon_name);
                         }
                         pos += at + 1;
                     }
@@ -357,32 +359,6 @@ mod tests {
                             ) && id.starts_with("tool-")
                             {
                                 names.insert(icon.to_owned());
-                            }
-                        }
-                    }
-                    if path.file_name().is_some_and(|n| n == "library_dock.rs") {
-                        for chunk in ["box", "folder", "library", "globe"] {
-                            if text.contains(&format!("\"{chunk}\"")) {
-                                names.insert(chunk.to_owned());
-                            }
-                        }
-                        for chunk in [
-                            "omega",
-                            "cpu",
-                            "plug",
-                            "star",
-                            "star-filled",
-                            "open",
-                            "add",
-                            "sheet",
-                        ] {
-                            if text.contains(&format!("\"{chunk}\"")) {
-                                names.insert(chunk.to_owned());
-                            }
-                        }
-                        for chunk in ["sheet", "footprint", "layers"] {
-                            if text.contains(&format!("icon: Some(\"{chunk}\")")) {
-                                names.insert(chunk.to_owned());
                             }
                         }
                     }
@@ -428,14 +404,16 @@ mod tests {
                         let mut pos = 0;
                         while let Some(at) = text[pos..].find(func) {
                             let tail = &text[pos + at + func.len()..];
-                            if let Some((name, rest)) = quoted_after(tail)
-                                && let Some((tip, _)) = quoted_after(rest)
-                                && tip.is_empty()
-                            {
-                                bad.push(format!(
-                                    "{:?} passes an empty tooltip for icon {name}",
-                                    path.file_name()
-                                ));
+                            if let Some((name, rest)) = immediate_quoted_literal(tail, 0) {
+                                let rest = rest.trim_start().strip_prefix(',').unwrap_or(rest);
+                                if let Some((tip, _)) = immediate_quoted_literal(rest, 0)
+                                    && tip.is_empty()
+                                {
+                                    bad.push(format!(
+                                        "{:?} passes an empty tooltip for icon {name}",
+                                        path.file_name()
+                                    ));
+                                }
                             }
                             pos += at + func.len();
                         }

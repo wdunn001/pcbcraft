@@ -556,36 +556,42 @@ impl App {
                                 ],
                             );
                             if view_idx == 0 {
-                                if crate::icons::icon_button(
+                                let ccw = crate::icons::icon_button(
                                     ui,
                                     "rotate-ccw",
                                     &rotate_left_tip,
                                     false,
-                                )
-                                .clicked()
-                                {
+                                );
+                                self.record_icon("layout-rotate-ccw", ccw.rect);
+                                if ccw.clicked() {
                                     turn = -1;
                                 }
-                                if crate::icons::icon_button(ui, "rotate", &rotate_right_tip, false)
-                                    .clicked()
-                                {
+                                let cw = crate::icons::icon_button(
+                                    ui,
+                                    "rotate",
+                                    &rotate_right_tip,
+                                    false,
+                                );
+                                self.record_icon("layout-rotate", cw.rect);
+                                if cw.clicked() {
                                     turn = 1;
                                 }
-                                if crate::icons::icon_button(ui, "fit", &reset_tip, false).clicked()
-                                {
+                                let fit = crate::icons::icon_button(ui, "fit", &reset_tip, false);
+                                self.record_icon("layout-fit", fit.rect);
+                                if fit.clicked() {
                                     reset = true;
                                 }
                                 if let Some(pinned) = pinned_name.as_deref() {
                                     let chip = t!("view.viewing", layer = pinned);
                                     ui.label(crate::fonts::caption(chip).color(tokens.muted));
-                                    if crate::icons::icon_button(
+                                    let close = crate::icons::icon_button(
                                         ui,
                                         "close",
                                         &t!("view.unpin"),
                                         false,
-                                    )
-                                    .clicked()
-                                    {
+                                    );
+                                    self.record_icon("layout-unpin", close.rect);
+                                    if close.clicked() {
                                         unpin = true;
                                     }
                                 }
@@ -677,32 +683,59 @@ impl App {
                     ui.add_space(Self::PAGE_GUTTER);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let v = &mut self.view3d;
-                    let icon = crate::icons::icon_button;
-                    if icon(ui, "rotate", &t!("workspace.turn.tip"), false).clicked() {
+                    let turn =
+                        crate::icons::icon_button(ui, "rotate", &t!("workspace.turn.tip"), false);
+                    self.record_icon("view3d-rotate", turn.rect);
+                    if turn.clicked() {
                         v.yaw += FRAC_PI_2;
                     }
-                    for (name, tip, yaw, pitch) in [
+                    for (id, name, tip, yaw, pitch) in [
                         (
+                            "view3d-top",
                             "view-top",
                             t!("board.board3d.top_view.tip"),
                             -FRAC_PI_2,
                             1.5,
                         ),
-                        ("view-front", t!("workspace.front.tip"), -FRAC_PI_2, 0.0),
-                        ("view-side", t!("workspace.side.tip"), 0.0, 0.0),
+                        (
+                            "view3d-front",
+                            "view-front",
+                            t!("workspace.front.tip"),
+                            -FRAC_PI_2,
+                            0.0,
+                        ),
+                        (
+                            "view3d-side",
+                            "view-side",
+                            t!("workspace.side.tip"),
+                            0.0,
+                            0.0,
+                        ),
                     ] {
-                        if icon(ui, name, &tip, false).clicked() {
+                        let r = crate::icons::icon_button(ui, name, &tip, false);
+                        self.record_icon(id, r.rect);
+                        if r.clicked() {
                             v.yaw = yaw;
                             v.pitch = pitch;
                         }
                     }
-                    if icon(ui, "fit", &t!("board.board3d.reset_view.tip"), false).clicked() {
+                    let fit = crate::icons::icon_button(
+                        ui,
+                        "fit",
+                        &t!("board.board3d.reset_view.tip"),
+                        false,
+                    );
+                    self.record_icon("view3d-fit", fit.rect);
+                    if fit.clicked() {
                         v.fit();
                     }
                     // Part marking is a view option: flipping it makes the next refresh
                     // rebuild the mesh with or without the text on chip bodies.
                     let marking_tip = t!("board.board3d.part_marking.tip");
-                    if icon(ui, "text", &marking_tip, v.show_marking).clicked() {
+                    let marking =
+                        crate::icons::icon_button(ui, "text", &marking_tip, v.show_marking);
+                    self.record_icon("view3d-marking", marking.rect);
+                    if marking.clicked() {
                         v.show_marking = !v.show_marking;
                     }
                 });

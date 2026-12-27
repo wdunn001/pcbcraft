@@ -56,6 +56,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | library-card-star | Library dock card | icon | star-filled |
 | library-card-open | Library dock card | icon | open |
 | library-card-add | Library dock card | both | add |
+| library-card-place | Library dock card | both | move |
 | layout-rotate-ccw | Layout canvas overlay | icon | rotate-ccw |
 | layout-rotate | Layout canvas overlay | icon | rotate |
 | layout-fit | Layout canvas overlay | icon | fit |
@@ -88,3 +89,5 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | menu-row-glyph | Context menus | both | kit painted |
 | status-chip-glyph | Status chips | both | kit painted |
 | files-tree-kind | Files tree row | both | kit painted |
+| files-toolbar-icon | Files toolbar (narrow) | icon | kit painted |
+| sheet-collapse | Bottom sheet chrome | icon | kit painted |

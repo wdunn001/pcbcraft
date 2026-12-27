@@ -2107,23 +2107,10 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
-fn canvas_button_has_visible_shape(shapes: &[egui::epaint::ClippedShape], area: Rect) -> bool {
-    shapes.iter().any(|clipped| {
-        if !clipped.clip_rect.intersects(area) {
-            return false;
-        }
-        match &clipped.shape {
-            egui::Shape::Mesh(mesh) => !mesh.indices.is_empty(),
-            egui::Shape::Vec(shapes) => shapes.iter().any(|s| {
-                matches!(
-                    s,
-                    egui::Shape::Mesh(mesh) if !mesh.indices.is_empty()
-                )
-            }),
-            egui::Shape::LineSegment { .. } | egui::Shape::Path(..) => true,
-            _ => false,
-        }
-    })
+fn canvas_button_shows_icon_texture(output: &egui::FullOutput, inner: Rect) -> bool {
+    image_rects(output)
+        .iter()
+        .any(|r| inner.contains_rect(*r) && r.width() > 2.0 && r.height() > 2.0)
 }
 
 #[test]
@@ -2141,8 +2128,8 @@ fn the_three_canvas_buttons_render_crisp_at_125_and_200_percent() -> Result<(), 
                 .ok_or_else(|| format!("{id} was not published at {ppp} pixels per point"))?;
             let inner = rect.shrink(4.0);
             assert!(
-                canvas_button_has_visible_shape(&out.shapes, inner),
-                "{id} should still show ink inside its button at {ppp} pixels per point"
+                canvas_button_shows_icon_texture(&out, inner),
+                "{id} should still show a shared-set glyph inside its button at {ppp} pixels per point"
             );
         }
     }

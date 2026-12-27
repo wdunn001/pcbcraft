@@ -488,8 +488,8 @@ fn view_tab_bucket(tab: Tab) -> usize {
     }
 }
 
-/// The star in a row's corner. True when it was pressed.
-fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
+/// The star in a row's corner.
+fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
     let spot = Rect::from_min_size(
         egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
         egui::Vec2::splat(26.0),
@@ -500,7 +500,7 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
     } else {
         ("star", t!("library.dock.star.tip"))
     };
-    icons::icon_button(&mut child, icon, &tip, starred).clicked()
+    icons::icon_button(&mut child, icon, &tip, starred)
 }
 
 /// A generator's name, tooltip, description and picture.
@@ -953,15 +953,16 @@ impl App {
                 ("globe", self.dock.hide_online, "library.dock.online.tip"),
             ];
             for (i, (icon, hidden, tip)) in sources.into_iter().enumerate() {
-                if icons::icon_button_sized(
+                let id = format!("library-chip-{icon}");
+                let chip = icons::icon_button_sized(
                     ui,
                     icon,
                     &pcbcraft_text::lookup(tip, &[]),
                     !hidden,
                     SIDE,
-                )
-                .clicked()
-                {
+                );
+                self.record_icon(&id, chip.rect);
+                if chip.clicked() {
                     match i {
                         0 => self.dock.hide_built_in = !hidden,
                         1 => self.dock.hide_project = !hidden,
@@ -973,9 +974,11 @@ impl App {
             let icon_names = ["omega", "cpu", "plug", "settings"];
             for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names).take(3) {
                 let on = self.dock.kinds.contains(*name);
-                if icons::icon_button_sized(ui, icon, &pcbcraft_text::lookup(tip, &[]), on, SIDE)
-                    .clicked()
-                {
+                let id = format!("library-chip-{icon}");
+                let chip =
+                    icons::icon_button_sized(ui, icon, &pcbcraft_text::lookup(tip, &[]), on, SIDE);
+                self.record_icon(&id, chip.rect);
+                if chip.clicked() {
                     if on {
                         self.dock.kinds.remove(*name);
                     } else {
@@ -983,15 +986,15 @@ impl App {
                     }
                 }
             }
-            if icons::icon_button_sized(
+            let star = icons::icon_button_sized(
                 ui,
                 "star",
                 &pcbcraft_text::lookup("library.dock.favourites.tip", &[]),
                 self.dock.favourites_only,
                 SIDE,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon("library-chip-star", star.rect);
+            if star.clicked() {
                 self.dock.favourites_only = !self.dock.favourites_only;
             }
             // A full 24 px target, like the icon buttons beside it.
@@ -1357,8 +1360,12 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if (hovered || starred) && star_button(ui, rect, starred) {
-            self.dock_toggle_favourite(key);
+        if (hovered || starred) {
+            let star = star_button(ui, rect, starred);
+            self.record_icon("library-card-star", star.rect);
+            if star.clicked() {
+                self.dock_toggle_favourite(key);
+            }
         } else if response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
@@ -1915,8 +1922,12 @@ impl App {
                 .chain(facts.licence.clone()),
         );
         let mut action: Option<CardAction> = None;
-        if (hovered || starred) && star_button(ui, rect, starred) {
-            action = Some(CardAction::Favourite);
+        if hovered || starred {
+            let star = star_button(ui, rect, starred);
+            self.record_icon("library-card-star", star.rect);
+            if star.clicked() {
+                action = Some(CardAction::Favourite);
+            }
         }
         if hovered && self.tab != Tab::Library {
             let spot = Rect::from_min_size(
@@ -1924,14 +1935,14 @@ impl App {
                 egui::Vec2::splat(26.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_button(
+            let open = icons::icon_button(
                 &mut child,
                 "open",
                 &t!("library.dock.open_in_library.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon("library-card-open", open.rect);
+            if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }
         }
@@ -1941,15 +1952,15 @@ impl App {
                 egui::vec2(132.0, 24.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let add = icons::icon_label_button(
                 &mut child,
                 "add",
                 &t!("library.dock.add_to_project"),
                 &t!("library.dock.add_to_project.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon("library-card-add", add.rect);
+            if add.clicked() {
                 action = Some(CardAction::Import);
             }
         }
@@ -1962,15 +1973,15 @@ impl App {
                 spot = spot.translate(egui::vec2(-140.0, 0.0));
             }
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let place = icons::icon_label_button(
                 &mut child,
                 "move",
                 &t!("library.dock.place_two_click"),
                 &t!("library.dock.place_two_click.tip"),
                 facts.armed,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon("library-card-place", place.rect);
+            if place.clicked() {
                 action = Some(CardAction::Arm);
             }
         }
