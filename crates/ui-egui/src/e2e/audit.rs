@@ -523,20 +523,25 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
                 continue;
             }
             button_ids.push(id.clone());
-            if button_label_exempt(&exempt, id) {
-                continue;
-            }
             let words = if control.kind == "button" {
                 let Some(label) = id.strip_prefix("button:") else {
                     continue;
                 };
-                button_label_words(label)
+                Some(button_label_words(label))
             } else {
-                let Some(spoken) = control_spoken_label(&control) else {
-                    continue;
-                };
-                button_label_words(&spoken)
+                control_spoken_label(&control).map(|spoken| button_label_words(&spoken))
             };
+            let Some(words) = words else {
+                continue;
+            };
+            if button_label_exempt(&exempt, id) {
+                if words <= 3 {
+                    problems.push(format!(
+                        "{id} is exempt in button-label-exemptions.txt but its spoken name has only {words} words; remove the line"
+                    ));
+                }
+                continue;
+            }
             if words > 3 {
                 problems.push(format!(
                     "{id} on {name} has {words} words in its spoken name"
@@ -560,7 +565,7 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
         problems.sort();
         problems.dedup();
         Err(format!(
-            "{} long button labels; shorten each or add `id | reason` to button-label-exemptions.txt:\n{}",
+            "{} button label problems; shorten each long name, remove stale exemptions, or add `id | reason` to button-label-exemptions.txt:\n{}",
             problems.len(),
             problems.join("\n")
         ))
