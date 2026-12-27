@@ -1952,22 +1952,25 @@ fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), Strin
             egui::Modifiers::NONE,
         );
     }
+    let mut tip = None;
     for _ in 0..2 {
-        frame(
+        let out = frame(
             &ctx,
             &mut app,
             vec![egui::Event::PointerMoved(center)],
             egui::Modifiers::NONE,
         );
+        tip = out.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let painted = text.galley.text();
+                painted
+                    .contains("whole design fits")
+                    .then(|| painted.to_owned())
+            } else {
+                None
+            }
+        });
     }
-    let tip = ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .values()
-            .map(|t| t.text())
-            .find(|t| t.contains("whole design fits"))
-    });
     assert_eq!(
         tip.as_deref(),
         Some("Fit: zoom the view so the whole design fits."),
