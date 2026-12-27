@@ -971,8 +971,8 @@ impl App {
                     }
                 }
             }
-            let icon_names = ["omega", "cpu", "plug", "settings"];
-            for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names).take(3) {
+            let icon_names = ["omega", "cpu", "plug"];
+            for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names) {
                 let on = self.dock.kinds.contains(*name);
                 let id = format!("library-chip-{icon}");
                 let chip =

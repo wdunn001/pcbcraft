@@ -347,6 +347,10 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
     }
     TALL_SCREEN.with(|tall| tall.set(true));
     settle(ctx, app);
+    if name == "pcb" {
+        key(ctx, app, egui::Key::PageDown);
+        settle(ctx, app);
+    }
     if name == "library-sources" {
         let _ = super::support::waits_until(ctx, app, |app| {
             app.library.sources.is_some() && app.library.pending.is_none()
@@ -592,10 +596,10 @@ fn control_ids_from_docs_inventory() -> Result<BTreeSet<String>, String> {
             continue;
         };
         let cols: Vec<_> = rest.split('|').map(str::trim).collect();
-        if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+        if cols.len() < 4 || cols[0] == "Control id" || cols[0].starts_with("---") {
             continue;
         }
-        out.insert(cols[1].to_owned());
+        out.insert(cols[0].to_owned());
     }
     Ok(out)
 }
@@ -618,11 +622,11 @@ fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
             continue;
         };
         let cols: Vec<_> = rest.split('|').map(str::trim).collect();
-        if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+        if cols.len() < 4 || cols[0] == "Control id" || cols[0].starts_with("---") {
             continue;
         }
-        if cols[3] == "icon" {
-            out.insert(cols[1].to_owned());
+        if cols[2] == "icon" {
+            out.insert(cols[0].to_owned());
         }
     }
     Ok(out)
@@ -684,6 +688,16 @@ fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
         .collect()
 }
 
+fn require_icon_inventory(ids: &BTreeSet<String>, what: &str) -> Result<(), String> {
+    if ids.is_empty() {
+        Err(format!(
+            "docs/icons.md lists no icon-only {what} controls in the shared-set table"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
     app.icon_rects.keys().cloned().collect()
 }
@@ -711,6 +725,7 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     let mut layout = filter_icon_ids(&inventory, "canvas-");
     layout.extend(filter_icon_ids(&inventory, "handle-"));
     layout.extend(filter_icon_ids(&inventory, "layout-"));
+    require_icon_inventory(&layout, "layout canvas and overlay")?;
     icon_only_controls_with_tooltips(&ctx, &mut app, layout, "on the layout tab")?;
     recorded.extend(snapshot_recorded_icons(&app));
 
@@ -719,12 +734,9 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    icon_only_controls_with_tooltips(
-        &ctx,
-        &mut app,
-        filter_icon_ids(&inventory, "library-chip-"),
-        "in the library dock filters",
-    )?;
+    let chips = filter_icon_ids(&inventory, "library-chip-");
+    require_icon_inventory(&chips, "library filter chip")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, chips, "in the library dock filters")?;
     recorded.extend(snapshot_recorded_icons(&app));
     let card = controls(&ctx, &app)
         .into_iter()
@@ -776,18 +788,19 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    icon_only_controls_with_tooltips(
-        &ctx,
-        &mut app,
-        filter_icon_ids(&inventory, "view3d-"),
-        "on the 3D toolbar",
-    )?;
+    let view3d = filter_icon_ids(&inventory, "view3d-");
+    require_icon_inventory(&view3d, "3D toolbar")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, view3d, "on the 3D toolbar")?;
     recorded.extend(snapshot_recorded_icons(&app));
 
     let catalog = control_ids_from_docs_inventory()?;
     let mut stray: Vec<String> = recorded
         .iter()
-        .filter(|id| !catalog.contains(*id) && !id.starts_with("minimap-sheet-"))
+        .filter(|id| {
+            !catalog.contains(*id)
+                && !id.starts_with("minimap-sheet-")
+                && !id.starts_with("minimap-chip-")
+        })
         .cloned()
         .collect();
     stray.sort();

@@ -264,10 +264,10 @@ mod tests {
                 continue;
             };
             let cols: Vec<_> = rest.split('|').map(str::trim).collect();
-            if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+            if cols.len() < 4 || cols[0] == "Control id" || cols[0].starts_with("---") {
                 continue;
             }
-            for part in cols[4].split('/') {
+            for part in cols[3].split('/') {
                 let stem = part.trim();
                 if !stem.is_empty() && stem != "painted" && stem != "kit painted" {
                     names.insert(stem.to_owned());
@@ -351,66 +351,98 @@ mod tests {
         }
     }
 
-    fn quoted_literals_in_bracket_array(text: &str, marker: &str) -> Vec<String> {
-        let Some(start) = text.find(marker) else {
-            return Vec::new();
-        };
-        let after = &text[start + marker.len()..];
-        let Some(end) = after.find(']') else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
+    fn array_body_after_marker(text: &str, marker: &str) -> Option<&str> {
+        let start = text.find(marker)? + marker.len();
+        let after = &text[start..];
+        let end = after.find(']')?;
+        Some(&after[..end])
+    }
+
+    fn quoted_strings_in_paren_group(text: &str, open: usize) -> Option<(Vec<String>, usize)> {
+        if !text[open..].starts_with('(') {
+            return None;
+        }
+        let mut strings = Vec::new();
         let mut in_str = false;
         let mut word = String::new();
-        for ch in after[..end].chars() {
+        let mut depth = 0i32;
+        let mut escape = false;
+        for (offset, ch) in text[open..].char_indices() {
+            let i = open + offset;
+            if in_str {
+                if escape {
+                    word.push(ch);
+                    escape = false;
+                } else if ch == '\\' {
+                    escape = true;
+                } else if ch == '"' {
+                    strings.push(std::mem::take(&mut word));
+                    in_str = false;
+                } else {
+                    word.push(ch);
+                }
+                continue;
+            }
             match ch {
-                '"' => {
-                    if in_str {
-                        if !word.is_empty() {
-                            out.push(std::mem::take(&mut word));
-                        }
-                        in_str = false;
-                    } else {
-                        in_str = true;
+                '"' => in_str = true,
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((strings, i + ch.len_utf8()));
                     }
                 }
-                _ if in_str => word.push(ch),
                 _ => {}
             }
         }
-        out
+        None
     }
 
-    fn supplement_icon_names(path: &std::path::Path, _text: &str) -> Vec<String> {
-        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        match file {
-            "library_dock.rs" => [
-                "box", "folder", "library", "globe", "omega", "cpu", "plug", "star", "add", "open",
-                "move",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-            "workspace.rs" => [
-                "rotate-ccw",
-                "rotate",
-                "fit",
-                "close",
-                "view-top",
-                "view-front",
-                "view-side",
-                "text",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
-            "canvas.rs" => ["fit", "zoom-in", "zoom-out", "map", "move", "rotate"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
-            "toolbar.rs" => Vec::new(),
-            _ => Vec::new(),
+    fn quoted_strings_per_tuple_in_array(text: &str, marker: &str) -> Vec<Vec<String>> {
+        let Some(body) = array_body_after_marker(text, marker) else {
+            return Vec::new();
+        };
+        let mut groups = Vec::new();
+        let mut i = 0;
+        let bytes = body.as_bytes();
+        while i < bytes.len() {
+            if bytes[i] == b'(' {
+                if let Some((strings, next)) = quoted_strings_in_paren_group(body, i) {
+                    groups.push(strings);
+                    i = next;
+                    continue;
+                }
+            }
+            i += 1;
         }
+        groups
+    }
+
+    fn icon_names_from_tuple_arrays(path: &std::path::Path, text: &str) -> Vec<String> {
+        let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let mut out = Vec::new();
+        match file {
+            "library_dock.rs" => {
+                for group in quoted_strings_per_tuple_in_array(text, "let sources = [") {
+                    if let Some(icon) = group.into_iter().next() {
+                        out.push(icon);
+                    }
+                }
+            }
+            "workspace.rs" => {
+                for group in
+                    quoted_strings_per_tuple_in_array(text, "for (id, name, tip, yaw, pitch) in [")
+                {
+                    if let Some(name) = group.get(1).cloned()
+                        && !name.starts_with("view3d-")
+                    {
+                        out.push(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
     }
 
     fn scan_call_needles(
@@ -442,10 +474,6 @@ mod tests {
                 {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     scan_call_needles(&text, &["icon_button(", "icon_button_sized("], &mut names);
-                    names.extend(quoted_literals_in_bracket_array(
-                        &text,
-                        "let icon_names = [",
-                    ));
                     let mut pos = 0;
                     while let Some(at) = text[pos..].find("icon_label_button(") {
                         let open_paren = pos + at + "icon_label_button(".len() - 1;
@@ -489,7 +517,7 @@ mod tests {
                             }
                         }
                     }
-                    for extra in supplement_icon_names(&path, &text) {
+                    for extra in icon_names_from_tuple_arrays(&path, &text) {
                         names.insert(extra);
                     }
                 }

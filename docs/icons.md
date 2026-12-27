@@ -78,7 +78,12 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 
 | Control id | Group | Presentation | Icon |
 | --- | --- | --- | --- |
+| minimap-surface | Minimap chrome | icon | painted |
 | minimap-pin | Minimap chrome | icon | painted |
+| minimap-resize | Minimap chrome | icon | painted |
+| minimap-resize-right | Minimap chrome | icon | painted |
+| minimap-resize-bottom | Minimap chrome | icon | painted |
+| minimap-opacity-slider | Minimap chrome | icon | painted |
 | minimap-opacity | Minimap chrome | icon | painted |
 | minimap-hide | Minimap chrome | icon | painted |
 | minimap-eject | Minimap chrome | icon | painted |
