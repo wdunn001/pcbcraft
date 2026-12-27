@@ -23,7 +23,10 @@ pub struct GeneratedBuiltinPart {
 }
 
 /// Build one package variant from a validated part file.
-pub fn generate_builtin_part(file: &PartFile, package_id: &str) -> Result<GeneratedBuiltinPart, String> {
+pub fn generate_builtin_part(
+    file: &PartFile,
+    package_id: &str,
+) -> Result<GeneratedBuiltinPart, String> {
     let pkg = file
         .package
         .iter()
@@ -98,11 +101,18 @@ fn symbol_for_package(
     let rows = left.max(1);
     let mut pins = Vec::with_capacity(numbers.len());
     for (i, n) in numbers.iter().take(left).enumerate() {
-        pins.push(symbol_pin(by_number, pkg.id.as_str(), n, -(HALF_WIDTH + GRID), i as f64 * GRID, 0.0)?);
+        pins.push(symbol_pin(
+            &by_number,
+            pkg.id.as_str(),
+            n,
+            -(HALF_WIDTH + GRID),
+            i as f64 * GRID,
+            0.0,
+        )?);
     }
     for (i, n) in numbers.iter().skip(left).take(right).enumerate() {
         pins.push(symbol_pin(
-            by_number,
+            &by_number,
             pkg.id.as_str(),
             n,
             HALF_WIDTH + GRID,

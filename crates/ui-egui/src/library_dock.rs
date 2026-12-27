@@ -1341,11 +1341,7 @@ impl App {
                 )
             }
             Entry::BuiltinPart(row) => (
-                t!(
-                    "library.dock.part.row",
-                    mpn = row.mpn,
-                    maker = row.maker
-                ),
+                t!("library.dock.part.row", mpn = row.mpn, maker = row.maker),
                 t!(
                     "library.dock.part.row.tip",
                     mpn = row.mpn,
