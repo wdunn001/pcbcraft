@@ -6,7 +6,7 @@
 //! - A route that fails leaves the session exactly as it was.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/board.rs
+//! - xtask/data/src/showcase/board.rs
 //!
 //! # Do not
 //! - Call this before every footprint is placed.

@@ -6,7 +6,7 @@
 //!   first so no two lanes cross.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/copper.rs
+//! - xtask/data/src/showcase/copper.rs
 //!
 //! # Do not
 //! - Route a plane net here; the pours and plane vias take those.

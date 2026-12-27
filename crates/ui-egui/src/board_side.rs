@@ -302,7 +302,7 @@ impl App {
     /// # Rules
     /// - Ignored while a text field has the keyboard.
     pub(crate) fn step_layers_by_key(&mut self, ui: &egui::Ui) {
-        if ui.ctx().egui_wants_keyboard_input() {
+        if self.field_has_keyboard(ui.ctx()) {
             return;
         }
         let (up, down, esc) = ui.input(|i| {

@@ -6542,16 +6542,24 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "pcbcraft-clock",
+ "pcbcraft-text",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "xtask-data"
+version = "0.1.0"
+dependencies = [
+ "pcbcraft-clock",
  "pcbcraft-doc",
  "pcbcraft-engine",
  "pcbcraft-geom",
  "pcbcraft-io",
  "pcbcraft-library",
  "pcbcraft-rules",
- "pcbcraft-text",
- "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

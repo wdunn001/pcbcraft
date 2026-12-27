@@ -21,7 +21,6 @@ mod changeset;
 mod ci_contract;
 #[cfg(test)]
 mod commands;
-mod compliance_lists;
 mod coverage;
 mod doc_check;
 mod doc_issue_refs;
@@ -29,9 +28,7 @@ mod e2e;
 mod i18n;
 mod lint;
 mod packaging_id;
-mod registry_check;
 mod release_signing;
-mod showcase;
 mod status_data;
 mod status_git;
 mod status_schema;
@@ -229,6 +226,11 @@ fn has_cargo_subcommand(name: &str) -> bool {
         .args([name, "--version"])
         .output()
         .is_ok_and(|output| output.status.success())
+}
+
+/// Runs one task of `xtask-data`, the tasks that build the app's crates.
+fn data_task(task: &str) -> Result<(), String> {
+    cargo(&["run", "--locked", "--quiet", "-p", "xtask-data", "--", task])
 }
 
 /// Checks formatting of the whole workspace.
@@ -667,7 +669,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 /// clippy; this check makes sure nothing quietly opts out of it.
 fn lint_policy() -> Result<(), String> {
     let root = root()?;
-    compliance_lists::run(&root)?;
+    data_task("compliance-lists")?;
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
     if !manifest.contains("unsafe_code = \"forbid\"") {
         return Err("workspace lints must keep unsafe_code = \"forbid\"".into());
@@ -968,7 +970,7 @@ fn run() -> Result<(), String> {
             wasm(&[])?;
             docs()?;
             doc_check::run(&[])?;
-            registry_check::run(&root()?, false)?;
+            data_task("registry-check")?;
         }
         "policy" => {
             layers()?;
@@ -1000,7 +1002,7 @@ fn run() -> Result<(), String> {
         "deny" => deny()?,
         "msrv" => msrv()?,
         "strings" => strings(args.get(1).map(String::as_str))?,
-        "showcase" => showcase::run(&root()?)?,
+        "showcase" => data_task("showcase")?,
         "status-data" => status_data::run(args.get(1..).unwrap_or(&[]), &root()?)?,
         "screenshots" => screenshots(args.get(1..).unwrap_or(&[]))?,
         "bless-parity" => {

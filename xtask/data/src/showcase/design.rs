@@ -8,7 +8,7 @@
 //! - Board coordinates are millimetres from the top-left corner of the board.
 //!
 //! # Dependencies
-//! - xtask/src/showcase/parts.rs
+//! - xtask/data/src/showcase/parts.rs
 //!
 //! # Do not
 //! - Name a real manufacturer part; values stay generic.

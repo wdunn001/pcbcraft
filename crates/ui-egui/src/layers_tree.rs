@@ -316,6 +316,11 @@ pub(crate) struct TreeView {
 }
 
 impl TreeView {
+    /// True when a tree row held keyboard focus on the last paint.
+    pub(crate) fn keyboard_focused(&self) -> bool {
+        self.has_focus
+    }
+
     /// Scroll the row with this key into view; opening its parents is the caller's job.
     pub(crate) fn reveal_row(&mut self, key: &str) {
         self.scroll_to = Some(key.to_owned());
