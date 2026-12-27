@@ -305,7 +305,7 @@ mod tests {
                         "icons::icon_button(&mut child, ",
                         "icons::icon_button(",
                         "icon(ui, ",
-                        "icon: Some(\"",
+                        "icon: Some(",
                     ] {
                         let mut pos = 0;
                         while pos < text.len() {
