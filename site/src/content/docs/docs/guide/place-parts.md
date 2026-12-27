@@ -46,8 +46,6 @@ Use any one of these ways.
 
 Dropping a part on the schematic adds only the symbol. Dropping a footprint on the board adds the footprint, and the part also joins the schematic. Its symbol waits at the left edge of the sheet until you move it.
 
-The **Place part** button in the schematic tool strip opens the Library with the search box ready.
-
 ## Search online for a footprint
 
 This needs a network connection.

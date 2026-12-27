@@ -32,6 +32,24 @@ pub(crate) fn name_control(response: &Response, name: &str, selected: Option<boo
     });
 }
 
+/// Give a combo box the name a screen reader announces, built on the same
+/// AccessKit label as [`Named::named`].
+///
+/// # Rules
+/// - The name says what the list chooses, not the current value.
+/// - Prefer a visible label in the row when there is room.
+///
+/// # Dependencies
+/// - `crates/ui-egui/src/e2e/shell.rs` counts controls left without a name.
+///
+/// # Do not
+/// - Use on buttons; those use `name_control`.
+pub(crate) fn name_combo(response: &Response, name: &str) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+}
+
 /// Give a field a spoken name in one call: `ui.add(field).named("Width")`.
 ///
 /// # Rules

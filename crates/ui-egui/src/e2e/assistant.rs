@@ -303,10 +303,7 @@ fn a_newcomer_adds_a_local_model_server_and_tests_it() -> Result<(), String> {
         app.preferences.assistant_default, app.preferences.assistant_connections[0].id,
         "the first connection is the one in use"
     );
-    assert!(
-        paints_text(&ctx, &mut app, "Local model server")?,
-        "the row is listed"
-    );
+    assert!(paints_text(&ctx, &mut app, "Ollama")?, "the row is listed");
     Ok(())
 }
 

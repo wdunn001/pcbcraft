@@ -11,3 +11,6 @@
 //! - Block the UI thread on the browser fetch API inside `Fetcher::get`.
 
 pub mod transport;
+
+#[cfg(test)]
+mod cloud_standalone;

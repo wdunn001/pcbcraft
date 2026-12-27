@@ -250,7 +250,7 @@ pub static CALCULATORS: [CalculatorMeta; 33] = [
         formula: "A = pi/4 ((drill + 2 plating)^2 - drill^2)  [mm^2]; A_mil2 = A / 0.0254^2.\nI = 0.024 dT^0.44 A_mil2^0.725   (IPC-2221 internal-conductor constant, the usual via convention).\nR = RHO_CU length / A.  count = ceil(target_current / I).\n",
         source: "IPC-2221 formula as for trace_width; via convention (barrel area with internal k) as described in Altium 'PCB via size and pad size guidelines' (sources/standards/via-pad-size-altium.txt). Copper resistivity 1.72e-8 ohm m (CRC Handbook).",
         validity: "Plating thickness is what the fab actually deposits (IPC-6012 Class 2 average 20 um, Class 3 25 um); barrel resistance ignores the pad to barrel transition.",
-        accuracy: "same as IPC-2221; resistance exact for the modelled cylinder",
+        accuracy: "IPC-2221 internal-conductor k on the barrel annulus (usual via convention); the standard gives no measured via ampacity tolerance; pad spreading and plating variance not modelled. Resistance exact for the modelled cylinder",
         inputs: &[
             InputMeta::num("drill", "mm", 0.05, 10.0),
             InputMeta::num("plating", "um", 5.0, 100.0),

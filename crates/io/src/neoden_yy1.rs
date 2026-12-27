@@ -5,6 +5,7 @@
 //! - Coordinates come from `placed_rows_unchecked` with the flavour record. Values are positive millimetres to two decimals. Top origin is lower-left. Bottom origin is lower-right with X mirrored.
 //! - No nozzle column. The nozzle shows as `Head` and `NozzleChange` rows.
 //! # Dependencies
+//! - crates/doc/src/panel.rs (`panel_layout` for the panel preamble row)
 //! - crates/doc/src/machine_profile.rs (kind, board limit, dialect)
 //! - crates/doc/src/placement_machine.rs (nozzle, feeder, speed, heights)
 //! - crates/io/src/placement_flavour.rs (placed rows and flavour record)
@@ -13,7 +14,7 @@
 use crate::placement_flavour::{
     PlacementOptions, flavour_rotation, placed_rows_unchecked, placement_flavour_from_toml,
 };
-use pcbcraft_doc::{Layer, MachineProfile, Project, plan_placement};
+use pcbcraft_doc::{Layer, MachineProfile, Project, panel_layout, plan_placement};
 use std::collections::BTreeMap;
 
 const MAX_PARTS: usize = 5_000;
@@ -288,7 +289,7 @@ fn generate(
     for (bottom, name) in sides {
         let changes = assign_heads(&mut parts, *bottom);
         let text = match options.layout {
-            YyLayout::Native => native_file(p, &parts, *bottom, &changes, &mut warnings),
+            YyLayout::Native => native_file(p, &parts, *bottom, &changes, &mut warnings)?,
             YyLayout::Import => import_file(&parts, *bottom),
         };
         files.push(((*name).to_string(), text.into_bytes()));
@@ -350,13 +351,28 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0 + 0.0
 }
 
+/// Builds the `PanelizedPCB` preamble row; unit size and grid come from panel settings when enabled.
+fn panelized_pcb_row(p: &Project) -> Result<String, String> {
+    if !p.panel.enabled {
+        return Ok("PanelizedPCB,UnitLength,0,UnitWidth,0,Rows,1,Columns,1,".to_string());
+    }
+    let layout = panel_layout(p)?;
+    Ok(format!(
+        "PanelizedPCB,UnitLength,{:.2},UnitWidth,{:.2},Rows,{},Columns,{},",
+        round2(layout.board_width),
+        round2(layout.board_height),
+        layout.rows,
+        layout.columns
+    ))
+}
+
 fn native_file(
     p: &Project,
     parts: &[Part],
     bottom: bool,
     changes: &[Change],
     warnings: &mut Vec<String>,
-) -> String {
+) -> Result<String, String> {
     let wanted = if bottom { Layer::Back } else { Layer::Front };
     let (fx, fy) = match p.board.fiducials.iter().find(|f| f.layer == wanted) {
         Some(f) => (
@@ -378,7 +394,7 @@ fn native_file(
     let mut rows = vec![
         NATIVE_PREAMBLE_HEAD.to_string(),
         BLANK_ROW.to_string(),
-        "PanelizedPCB,UnitLength,0,UnitWidth,0,Rows,1,Columns,1,".to_string(),
+        panelized_pcb_row(p)?,
         BLANK_ROW.to_string(),
         format!(
             "Fiducial,1-X,{:.2},1-Y,{:.2},OverallOffsetX,0,OverallOffsetY,0,",
@@ -416,7 +432,7 @@ fn native_file(
             u8::from(part.skip)
         ));
     }
-    join_crlf(&rows)
+    Ok(join_crlf(&rows))
 }
 
 fn import_file(parts: &[Part], bottom: bool) -> String {
@@ -804,6 +820,36 @@ mod tests {
                 .ok_or("an oversize board was accepted")?;
             assert!(err.contains("at most 350 x 249 mm"), "{err}");
         }
+        Ok(())
+    }
+
+    fn panel_line(csv: &str) -> Result<&str, String> {
+        csv.lines()
+            .find(|line| line.starts_with("PanelizedPCB,"))
+            .ok_or_else(|| "panel line missing from native file".into())
+    }
+
+    #[test]
+    fn neoden_yy1_panel_line_stays_default_without_panel_settings() -> Result<(), String> {
+        let out = placement_neoden_yy1(&sample(), YySide::Top, &yy1()?, &native())?;
+        assert_eq!(
+            panel_line(&text(&out, "Top.csv")?)?,
+            "PanelizedPCB,UnitLength,0,UnitWidth,0,Rows,1,Columns,1,"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn neoden_yy1_panel_line_reads_project_panel_grid() -> Result<(), String> {
+        let mut p = sample();
+        p.panel.enabled = true;
+        p.panel.columns = 2;
+        p.panel.rows = 3;
+        let out = placement_neoden_yy1(&p, YySide::Top, &yy1()?, &native())?;
+        assert_eq!(
+            panel_line(&text(&out, "Top.csv")?)?,
+            "PanelizedPCB,UnitLength,50.00,UnitWidth,40.00,Rows,3,Columns,2,"
+        );
         Ok(())
     }
 

@@ -27,7 +27,7 @@ pub fn materialize(model: &StarterModel, cache_root: &Path) -> Result<PathBuf, S
 
 #[cfg(target_arch = "wasm32")]
 pub fn materialize(_model: &StarterModel, _cache_root: &Path) -> Result<PathBuf, String> {
-    Err("Starter 3D models materialize in the desktop app.".into())
+    Err("Bundled starter 3D models cannot be used in the browser yet.".into())
 }
 
 /// If `path` exists on disk, return it. Otherwise try a bundled starter model.
@@ -63,5 +63,5 @@ pub fn resolve_path(
     _cache_root: &Path,
 ) -> Result<PathBuf, String> {
     let _ = path;
-    Err("Starter 3D models resolve in the desktop app.".into())
+    Err("Bundled starter 3D models cannot be used in the browser yet.".into())
 }

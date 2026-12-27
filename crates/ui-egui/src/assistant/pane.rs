@@ -8,6 +8,7 @@
 use super::cards::{self, Pressed};
 use super::{Phase, text};
 use crate::App;
+use crate::a11y::Named;
 use pcbcraft_assistant::{Item, StepState};
 
 /// Draw the pane into `ui`.
@@ -246,6 +247,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                     }
                 })
                 .response
+                .named(&text::connection())
                 .on_hover_text(text::switch_tip());
             if let Some(id) = chosen {
                 app.preferences.assistant_default = id;

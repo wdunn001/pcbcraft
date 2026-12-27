@@ -157,17 +157,21 @@ fn fetch_list_url(url: &str) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err("list url must use https".into());
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirects(2)
-        .build();
-    let response = agent
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .max_redirects(2)
+        .build()
+        .into();
+    let mut response = agent
         .get(url)
         .call()
         .map_err(|e| format!("list download failed: {e}"))?;
     let mut body = String::new();
     response
-        .into_reader()
+        .body_mut()
+        .with_config()
+        .limit(pcbcraft_doc::MAX_COMPLIANCE_LIST_BYTES as u64)
+        .reader()
         .take(pcbcraft_doc::MAX_COMPLIANCE_LIST_BYTES as u64)
         .read_to_string(&mut body)
         .map_err(|e| e.to_string())?;

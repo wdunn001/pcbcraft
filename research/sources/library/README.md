@@ -29,3 +29,7 @@ One file per part in `parts/`. Fields map to #218 records:
 - `[[requirement]]`: decoupling and similar rules with `page` and `confirmed`
 
 Unverified extractions set `confirmed = false`.
+
+## Verification
+
+`cargo test -p pcbcraft-library --test research_library_harvest` checks manifest rows, PDF bytes, part TOMLs and `gaps.toml` in `crates/library/tests/research_library_harvest.rs`.

@@ -1,0 +1,124 @@
+//! Stories for plugin approval before export on the Manufacture tab.
+use super::super::*;
+use super::support::*;
+use pcbcraft_doc::{Component, Net, Pin, Project};
+use pcbcraft_geom::Point;
+use std::path::PathBuf;
+
+fn fixtures_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugin/tests/fixtures")
+}
+
+fn isolated_registry() -> Result<(tempfile::TempDir, PathBuf), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let registry = dir.path().join("registry");
+    let plugin_dir = registry.join("example-pin-map");
+    std::fs::create_dir_all(plugin_dir.join("templates")).map_err(|e| e.to_string())?;
+    let fixture = fixtures_root().join("example-pin-map");
+    std::fs::copy(fixture.join("plugin.toml"), plugin_dir.join("plugin.toml"))
+        .map_err(|e| e.to_string())?;
+    std::fs::copy(
+        fixture.join("templates/pin-map.tsv.toml"),
+        plugin_dir.join("templates/pin-map.tsv.toml"),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((dir, registry))
+}
+
+fn wired_project() -> Project {
+    let mut p = Project::default();
+    p.nets.push(Net {
+        id: 2,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    p.components.push(Component {
+        sheet: 0,
+        id: 10,
+        reference: "R1".into(),
+        value: "1k".into(),
+        kind: "resistor".into(),
+        position: Point::new(0.0, 0.0),
+        rotation: 0.0,
+        pins: vec![Pin {
+            number: "1".into(),
+            name: String::new(),
+            offset: Point::new(0.0, 0.0),
+            net: Some(2),
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        }],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
+    p
+}
+
+#[test]
+fn a_newcomer_approves_a_plugin_before_exporting_its_template() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let out_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    app.make_dir = out_dir.path().to_string_lossy().into_owned();
+    let (_registry_dir, registry) = isolated_registry()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Plugin export")?,
+        "the outputs list names plugin export"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Example pin map export")?,
+        "the example plugin title is listed"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Export template")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !out_dir.path().join("pin-map.tsv").exists(),
+        "export without approval must not write a file"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Approved for export")?,
+        "approval is shown on the row"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Export template")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        out_dir.path().join("pin-map.tsv").exists(),
+        "after approval the template file is written: {}",
+        app.message
+    );
+    Ok(())
+}

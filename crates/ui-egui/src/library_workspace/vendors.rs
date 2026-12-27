@@ -268,29 +268,6 @@ impl App {
             {
                 self.open_chooser(crate::path_chooser::Purpose::AddSource);
             }
-            ui.add(
-                crate::targets::text_field(&mut self.library.new_source)
-                    .hint_text(t!("library.collection_browser.folder_to_add_as_a"))
-                    .desired_width(260.0),
-            )
-            .named(&t!("library.collection_browser.folder_to_add_as_a"))
-            .on_hover_text(t!("library.collection_browser.folder_to_add_as_a.tip"));
-            let ready =
-                !self.library.new_source.trim().is_empty() && self.library.pending.is_none();
-            if secondary_button(
-                ui,
-                None,
-                &t!("libws.sources.add"),
-                &t!("library.collection_browser.add_folder.tip"),
-                Size::Small,
-                ready,
-            )
-            .clicked()
-            {
-                let path = self.library.new_source.trim().to_owned();
-                self.library
-                    .request(ui.ctx(), "library.add_folder", json!({"path": path}));
-            }
         });
         if !self.library.notice.is_empty() {
             ui.label(fonts::caption(&self.library.notice).color(t.muted));

@@ -48,7 +48,8 @@ Every edit is one undoable step. Use **Edit**, then **Undo**, or press **Ctrl+Z*
 ## Limits
 
 - The browser build has no disk. File, Open picks a design file (or drop one on the window), and Save or Save as downloads the design as a `.pcbcraft` file. Export of a picture, a board interchange file, a bill of materials or the Gerber files downloads too (several files arrive as one zip). Other exports still need the desktop app.
-- There is no Save as command. To keep a second copy, copy the file in your file manager.
+- The browser keeps a copy of your work. After a reload it opens that copy and shows a banner that says so.
+- **File**, then **Save as** writes the design under another name.
 
 ## What you should see
 

@@ -57,6 +57,12 @@ impl App {
         self
     }
 
+    /// Open a URL in the user browser, for cloud sign-in and provider linking.
+    pub fn with_cloud_open_url(mut self, open: crate::cloud::CloudOpenUrl) -> Self {
+        self.cloud_open_url = Some(open);
+        self
+    }
+
     /// Ask the host for a file to open; false when the host leaves open to the Files page.
     ///
     /// # Rules
@@ -148,6 +154,9 @@ impl App {
 
     /// Hand the design to the host as a download; false when the host saves through paths.
     pub(crate) fn webfs_save(&mut self) -> bool {
+        if crate::cloud::available(self) && crate::cloud::has_target(self) {
+            return crate::cloud::save(self).is_ok();
+        }
         if !self.host.takes_bytes() {
             return false;
         }

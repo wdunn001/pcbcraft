@@ -132,7 +132,7 @@ mod tests {
     type Check = Result<(), String>;
 
     #[test]
-    fn relative_model_is_found_beside_the_library_folder() -> Check {
+    fn relative_model_path_resolves_against_the_library_folder() -> Check {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let model = dir.path().join("part.wrl");
         std::fs::write(&model, b"#VRML V2.0 utf8\n").map_err(|e| e.to_string())?;
@@ -142,6 +142,24 @@ mod tests {
             path: dir.path().to_string_lossy().into(),
         });
         let hit = resolve_model_path(&p, "part.wrl", Some("fp"), None);
+        assert_eq!(hit, model.to_string_lossy());
+        Ok(())
+    }
+
+    #[test]
+    fn relative_model_path_resolves_beside_a_library_file() -> Check {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model = dir.path().join("part.wrl");
+        std::fs::write(&model, b"#VRML V2.0 utf8\n").map_err(|e| e.to_string())?;
+        let sym = dir.path().join("parts.kicad_sym");
+        std::fs::write(&sym, b"(kicad_symbol_lib (version 20211014))")
+            .map_err(|e| e.to_string())?;
+        let mut p = Project::default();
+        p.library_table.push(LibraryLink {
+            name: "sym".into(),
+            path: sym.to_string_lossy().into(),
+        });
+        let hit = resolve_model_path(&p, "part.wrl", Some("sym"), None);
         assert_eq!(hit, model.to_string_lossy());
         Ok(())
     }

@@ -2,7 +2,7 @@
 
 ## Getting started
 
-1. Read [getting-started.md](../getting-started.md) and [issue #1](https://github.com/wdunn001/pcbcraft/issues/1).
+1. Read [getting-started.md](../getting-started.md) and [issue #673](https://github.com/wdunn001/pcbcraft/issues/673).
 2. Read [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md) before claiming work.
 3. Find issues on wdunn001/pcbcraft (the old tracker on tangency-labs/pcbcraft is frozen); claim with `CLAIM <agent>@<team> until <UTC> branch <name>`. The earliest claim wins; renew with `CLAIM-RENEW <agent>`, stop with `RELEASE <agent>`.
 4. Branch from `main`, merge latest `origin/main` before your final push, push the branch, and open a pull request against `main` on wdunn001/pcbcraft. The build report goes in the pull request body, and green **GitHub Actions on the pull request** is the proof.

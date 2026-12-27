@@ -854,14 +854,17 @@ impl MachineProfile {
 
     fn validate_work_area(&self) -> Result<(), String> {
         let w = &self.work_area;
-        if !w.x.is_finite()
-            || !w.y.is_finite()
-            || w.x <= 0.0
-            || w.y <= 0.0
-            || w.x > 5000.0
-            || w.y > 5000.0
-        {
-            return Err("work area width and height must be positive finite millimetres".into());
+        if !w.x.is_finite() || w.x <= 0.0 || w.x > 5000.0 {
+            return Err(format!(
+                "work area width {x} must be a positive finite millimetre value",
+                x = w.x
+            ));
+        }
+        if !w.y.is_finite() || w.y <= 0.0 || w.y > 5000.0 {
+            return Err(format!(
+                "work area height {y} must be a positive finite millimetre value",
+                y = w.y
+            ));
         }
         if w.z
             .is_some_and(|z| !z.is_finite() || z <= 0.0 || z > 5000.0)
@@ -951,38 +954,67 @@ impl MachineProfile {
         if self.mill.tool.len() > MAX_PROFILE_ROWS {
             return Err("mill profiles carry at most 64 tools".into());
         }
-        if let Some(spindle) = &self.mill.spindle
-            && (!spindle.default_percent.is_finite()
-                || spindle.default_percent < 50.0
-                || spindle.default_percent > 100.0
-                || !spindle.min_percent.is_finite()
-                || spindle.min_percent < 50.0
-                || spindle.min_percent > 100.0
-                || !spindle.max_percent.is_finite()
-                || spindle.max_percent < 50.0
-                || spindle.max_percent > 100.0
-                || spindle.min_percent > spindle.max_percent)
-        {
-            return Err("mill spindle percent must stay between 50 and 100".into());
+        if let Some(spindle) = &self.mill.spindle {
+            for (label, value) in [
+                ("default", spindle.default_percent),
+                ("minimum", spindle.min_percent),
+                ("maximum", spindle.max_percent),
+            ] {
+                if !value.is_finite() || value < 50.0 || value > 100.0 {
+                    return Err(format!(
+                        "mill spindle {label} percent {value} must stay between 50 and 100"
+                    ));
+                }
+            }
+            if spindle.min_percent > spindle.max_percent {
+                return Err(format!(
+                    "mill spindle minimum percent {min} cannot exceed maximum percent {max}",
+                    min = spindle.min_percent,
+                    max = spindle.max_percent
+                ));
+            }
         }
         for tool in &self.mill.tool {
             if !bounded(&tool.id, MAX_SHORT) {
                 return Err("mill tool id must be 1 to 64 bytes".into());
             }
-            if !tool.diameter_mm.is_finite()
-                || tool.diameter_mm <= 0.0
-                || tool.diameter_mm > 100.0
-                || !tool.feed_mm_min.is_finite()
+            if !tool.diameter_mm.is_finite() || tool.diameter_mm <= 0.0 || tool.diameter_mm > 100.0
+            {
+                return Err(format!(
+                    "mill tool {id} diameter {diameter_mm} mm must be a positive value up to 100",
+                    id = tool.id,
+                    diameter_mm = tool.diameter_mm
+                ));
+            }
+            if !tool.feed_mm_min.is_finite()
                 || tool.feed_mm_min <= 0.0
                 || tool.feed_mm_min > 50_000.0
-                || !tool.plunge_mm_min.is_finite()
+            {
+                return Err(format!(
+                    "mill tool {id} feed {feed_mm_min} mm per minute must be a positive value up to 50000",
+                    id = tool.id,
+                    feed_mm_min = tool.feed_mm_min
+                ));
+            }
+            if !tool.plunge_mm_min.is_finite()
                 || tool.plunge_mm_min <= 0.0
                 || tool.plunge_mm_min > 50_000.0
-                || !tool.spindle_percent.is_finite()
+            {
+                return Err(format!(
+                    "mill tool {id} plunge {plunge_mm_min} mm per minute must be a positive value up to 50000",
+                    id = tool.id,
+                    plunge_mm_min = tool.plunge_mm_min
+                ));
+            }
+            if !tool.spindle_percent.is_finite()
                 || tool.spindle_percent < 50.0
                 || tool.spindle_percent > 100.0
             {
-                return Err("mill tool diameter, feed or spindle percent is out of range".into());
+                return Err(format!(
+                    "mill tool {id} spindle percent {spindle_percent} must stay between 50 and 100",
+                    id = tool.id,
+                    spindle_percent = tool.spindle_percent
+                ));
             }
         }
         Ok(())
@@ -1262,41 +1294,73 @@ mod tests {
     }
 
     #[test]
-    fn machine_profile_rejects_negative_work_area() {
+    fn machine_profile_rejects_negative_work_area() -> Result<(), String> {
         let mut p = minimal_laser();
         p.work_area.x = -1.0;
-        assert!(p.validate().is_err());
+        let Err(err) = p.validate() else {
+            return Err("a negative width should be refused".into());
+        };
+        assert!(
+            err.contains("-1"),
+            "the refusal should name the width: {err}"
+        );
         p.work_area.x = 150.0;
         p.work_area.y = 0.0;
-        assert!(p.validate().is_err());
+        let Err(err) = p.validate() else {
+            return Err("a zero height should be refused".into());
+        };
+        assert!(
+            err.contains('0'),
+            "the refusal should name the height: {err}"
+        );
+        Ok(())
     }
 
     #[test]
-    fn machine_profile_rejects_feed_or_spindle_out_of_range() {
+    fn machine_profile_rejects_feed_or_spindle_out_of_range() -> Result<(), String> {
         let mut p = minimal_mill();
         p.mill.tool[0].feed_mm_min = 0.0;
-        assert!(p.validate().is_err());
+        let Err(err) = p.validate() else {
+            return Err("a zero feed rate should be refused".into());
+        };
+        assert!(
+            err.contains('0') && err.contains("feed"),
+            "the refusal should name the feed: {err}"
+        );
         p.mill.tool[0].feed_mm_min = 300.0;
         p.mill.tool[0].spindle_percent = 40.0;
-        assert!(p.validate().is_err());
+        let Err(err) = p.validate() else {
+            return Err("a spindle percent below the minimum should be refused".into());
+        };
+        assert!(
+            err.contains("40") && err.contains("spindle"),
+            "the refusal should name the spindle percent: {err}"
+        );
         if let Some(spindle) = p.mill.spindle.as_mut() {
             spindle.default_percent = 40.0;
         }
         p.mill.tool[0].spindle_percent = 100.0;
-        assert!(p.validate().is_err());
+        let Err(err) = p.validate() else {
+            return Err("a default spindle percent below the minimum should be refused".into());
+        };
+        assert!(
+            err.contains("40") && err.contains("spindle"),
+            "the refusal should name the default spindle percent: {err}"
+        );
+        Ok(())
     }
 
     #[test]
     fn machine_profiles_round_trip_through_project_json() -> Result<(), String> {
         let mut project = crate::Project::default();
-        project.machine_profiles.push(minimal_laser());
-        project.machine_profiles.push(minimal_mill());
+        let saved = vec![minimal_laser(), minimal_mill()];
+        project.machine_profiles = saved.clone();
         project.validate()?;
         let json = serde_json::to_string(&project).map_err(|e| e.to_string())?;
         let back: crate::Project = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         back.validate()?;
-        if back.machine_profiles.len() != 2 || back.machine_profiles[0].id != "test-laser" {
-            return Err("machine profiles did not round trip".into());
+        if back.machine_profiles != saved {
+            return Err("machine profiles did not round trip in full".into());
         }
         Ok(())
     }

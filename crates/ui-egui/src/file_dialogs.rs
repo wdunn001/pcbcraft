@@ -14,6 +14,7 @@
 //! - Add a File menu item for one format. Mark the registry row `common` instead.
 //! - Invent packages. `packages()` reads the bundled records from the io crate.
 use crate::App;
+use crate::a11y::Named;
 use crate::bom_export;
 use crate::ui_kit::button::{self, Size};
 use pcbcraft_doc::{BOM_EXCLUDE_FIELD, Id, PackageDef, Project};
@@ -1336,6 +1337,7 @@ fn option_row(
                         }
                     })
                     .response
+                    .named(o.label)
                     .on_hover_text(o.tip);
             });
             let current = bom_export::flavour_of(&d.values);

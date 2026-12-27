@@ -1,7 +1,5 @@
 //! Hand-planned copper: Manhattan waypoints with 45-degree corner cuts.
-//!
-//! Corners cut at 45 degrees. Vias switch layer at marked waypoints.
-//! One batch commits only when it adds no finding; refusal prints the first finding.
+//! Vias switch layer at marked waypoints. One batch commits when it adds no finding.
 //!
 //! # Rules
 //! - Waypoints are millimetres from the top-left corner of the board.

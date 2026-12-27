@@ -125,6 +125,46 @@ fn a_newcomer_types_a_decimal_comma_in_german() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn a_newcomer_types_a_comma_decimal_into_the_impedance_panel_in_german() -> Result<(), String> {
+    let mut app = fresh();
+    app.tool_call("sample_design", json!({}));
+    app.tool_call(
+        "track.route",
+        json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
+    );
+    app.refresh();
+    let middle = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| Point::new((t.start.x + t.end.x) / 2.0, (t.start.y + t.end.y) / 2.0))
+        .ok_or("routing should leave a wire to tune")?;
+    app.change_tab(Tab::Pcb);
+    app.canvas_click(middle, 15.0);
+    let ctx = egui::Context::default();
+    app.set_language(&ctx, "de");
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        scrolled_to_at(&ctx, &mut app, "Allowed miss", 1280.0)?,
+        "the impedance panel shows Allowed miss in German"
+    );
+    app.impedance_ui.tune_tolerance = 1.0;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    type_into(&ctx, &mut app, "spinbutton:Allowed miss", "0,2")?;
+    assert!(
+        (app.impedance_ui.tune_tolerance - 0.2).abs() < 1e-9,
+        "typing 0,2 stores 0.2"
+    );
+    type_into(&ctx, &mut app, "spinbutton:Allowed miss", "abc")?;
+    assert!(
+        (app.impedance_ui.tune_tolerance - 0.2).abs() < 1e-9,
+        "abc leaves the last good value"
+    );
+    Ok(())
+}
+
 /// Turn the wheel once over the board and report the zoom before and after.
 fn zoom_after_one_wheel_frame(reduced: bool) -> (f32, f32) {
     let mut app = fresh();
@@ -523,6 +563,31 @@ fn a_newcomer_decides_how_much_the_assistant_may_change() -> Result<(), String> 
     assert!(
         app.preferences.assistant_always_allow.is_empty(),
         "one click forgets every standing allowance"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_the_ollama_preset_and_reads_the_context_size_note() -> Result<(), String> {
+    let mut app = fresh();
+    let ctx = egui::Context::default();
+    app.open_preferences(crate::preferences::TAB_ASSISTANT);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Add connection")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "combobox:Start from")?;
+    tap_id(&ctx, &mut app, "button:llama.cpp server")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "combobox:Start from")?;
+    tap_id(&ctx, &mut app, "button:Ollama")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "PARAMETER num_ctx")?,
+        "the context size warning is painted under the preset list"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "http://localhost:11434/v1")?,
+        "the Ollama address is shown in the form"
     );
     Ok(())
 }

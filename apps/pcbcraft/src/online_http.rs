@@ -100,11 +100,13 @@ pub struct HttpFetcher {
 impl HttpFetcher {
     /// A transport under `policy`, switched off while `offline` is set.
     pub fn new(policy: Policy, offline: Arc<AtomicBool>) -> Self {
-        let agent = ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout_connect(policy.connect_timeout)
-            .user_agent(&user_agent())
-            .build();
+        let agent = ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_connect(Some(policy.connect_timeout))
+            .user_agent(user_agent())
+            .build()
+            .into();
         Self {
             agent,
             policy,
@@ -175,17 +177,23 @@ impl Fetcher for HttpFetcher {
         let mut current = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
             self.pace();
-            let reply = self.agent.get(&current).timeout(self.policy.timeout).call();
-            let response = match reply {
-                Ok(r) => r,
-                Err(ureq::Error::Status(_, r)) => r,
-                Err(e) => return Err(transport_error(&e)),
-            };
-            let status = response.status();
+            let response = self
+                .agent
+                .get(&current)
+                .config()
+                .timeout_global(Some(self.policy.timeout))
+                .build()
+                .call()
+                .map_err(|e| transport_error(&e))?;
+            let status = response.status().as_u16();
             match status {
                 200..=299 => return read_capped(response, self.policy.max_bytes),
                 301 | 302 | 303 | 307 | 308 => {
-                    let Some(location) = response.header("location") else {
+                    let Some(location) = response
+                        .headers()
+                        .get("location")
+                        .and_then(|v| v.to_str().ok())
+                    else {
                         return Err(FetchError::Failed("The host sent a bad redirect.".into()));
                     };
                     let next = resolve(&current, location)?;
@@ -202,7 +210,9 @@ impl Fetcher for HttpFetcher {
                 404 | 410 => return Err(FetchError::NotFound),
                 429 => {
                     let wait = response
-                        .header("retry-after")
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
                         .and_then(|v| v.trim().parse::<u64>().ok())
                         .unwrap_or(30);
                     return Err(FetchError::RateLimited {
@@ -221,11 +231,16 @@ impl Fetcher for HttpFetcher {
 }
 
 /// Read a body up to the cap; one byte more is a refusal.
-fn read_capped(response: ureq::Response, max: usize) -> Result<Vec<u8>, FetchError> {
+fn read_capped(
+    response: ureq::http::Response<ureq::Body>,
+    max: usize,
+) -> Result<Vec<u8>, FetchError> {
     let too_big =
         || FetchError::Failed("The file is larger than the size limit, so it was not read.".into());
     if let Some(len) = response
-        .header("content-length")
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<usize>().ok())
         && len > max
     {
@@ -233,7 +248,11 @@ fn read_capped(response: ureq::Response, max: usize) -> Result<Vec<u8>, FetchErr
     }
     let mut body = Vec::new();
     response
-        .into_reader()
+        .into_parts()
+        .1
+        .with_config()
+        .limit(max as u64 + 1)
+        .reader()
         .take(max as u64 + 1)
         .read_to_end(&mut body)
         .map_err(|e| io_error(&e))?;
@@ -254,14 +273,14 @@ fn io_error(e: &std::io::Error) -> FetchError {
 
 fn transport_error(e: &ureq::Error) -> FetchError {
     match e {
-        ureq::Error::Transport(t) => match t.kind() {
-            ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => {
-                FetchError::Offline("No connection to the online library.".into())
-            }
-            ureq::ErrorKind::Io => FetchError::Failed("The host took too long to answer.".into()),
-            _ => FetchError::Failed("The request could not be sent.".into()),
-        },
-        ureq::Error::Status(code, _) => FetchError::Failed(format!("The host answered {code}.")),
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
+            FetchError::Offline("No connection to the online library.".into())
+        }
+        ureq::Error::Io(_) | ureq::Error::Timeout(_) => {
+            FetchError::Failed("The host took too long to answer.".into())
+        }
+        ureq::Error::StatusCode(code) => FetchError::Failed(format!("The host answered {code}.")),
+        _ => FetchError::Failed("The request could not be sent.".into()),
     }
 }
 

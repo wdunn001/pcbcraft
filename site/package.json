@@ -13,7 +13,7 @@
     "precheck": "npm run sync:docs",
     "check": "astro check",
     "prebuild": "npm run sync:docs",
-    "build": "astro build && node scripts/externalize-inline.mjs",
+    "build": "astro build && node scripts/externalize-inline.mjs && node scripts/code-block-focus.mjs",
     "preview": "astro preview",
     "test:contrast": "node --test scripts/check-contrast.mjs",
     "test:a11y": "node scripts/check-a11y.mjs",

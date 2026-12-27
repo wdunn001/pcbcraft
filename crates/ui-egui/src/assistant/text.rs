@@ -350,6 +350,10 @@ pub(super) fn testing() -> String {
     t!("assistant.testing")
 }
 
+pub(super) fn connection() -> String {
+    t!("assistant.connection")
+}
+
 pub(super) fn switch_tip() -> String {
     t!("assistant.switch.tip")
 }

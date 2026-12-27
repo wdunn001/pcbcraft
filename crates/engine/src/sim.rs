@@ -74,7 +74,10 @@ fn sim_dc(p: &Project, params: &Value) -> Result<Value, Error> {
     for element in netlist.net.elements() {
         let name = element.name().to_string();
         let amps = match element {
-            Element::VoltageSource { .. } => currents.get(&name).copied(),
+            Element::VoltageSource { .. } | Element::Inductor { .. } => {
+                currents.get(&name).copied()
+            }
+            Element::Capacitor { .. } => Some(0.0),
             Element::CurrentSource { amps, .. } => Some(*amps),
             Element::Resistor { a, b, ohms, .. } => {
                 let va = solution.node_volts[*a];

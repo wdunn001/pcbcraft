@@ -1,8 +1,10 @@
 //! Anchor registry: where a tour step points on screen this frame.
 //!
-//! Controls call [`anchor`] once per frame when they are painted. The map holds
-//! one entry per id until the next frame; when no tour is running the cost is
-//! only those inserts.
+//! Controls call [`anchor`] once per frame when they are painted. Canvas
+//! sub-targets (`canvas.{workspace}.part:first`, `.net:first`) are filled from
+//! board or sheet units in `canvas.rs`, not from pixel rects alone. The map
+//! holds one entry per id until the next frame; when no tour is running the
+//! cost is only those inserts.
 
 use egui::{Context, Rect, Response, Ui};
 
@@ -67,6 +69,21 @@ pub(crate) fn tool_id(workspace: &str, item_id: &str) -> String {
 /// Region tab anchor id: `region.{workspace}.{tab}`.
 pub(crate) fn region_tab_id(workspace: &str, tab: &str) -> String {
     format!("region.{workspace}.{tab}")
+}
+
+/// Whole canvas anchor id: `canvas.{workspace}`.
+pub(crate) fn canvas_id(workspace: &str) -> String {
+    format!("canvas.{workspace}")
+}
+
+/// First part on the canvas, located in board or sheet units each frame.
+pub(crate) fn canvas_part_id(workspace: &str) -> String {
+    format!("canvas.{workspace}.part:first")
+}
+
+/// First net that has geometry on the canvas, in board or sheet units.
+pub(crate) fn canvas_net_id(workspace: &str) -> String {
+    format!("canvas.{workspace}.net:first")
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! Installed library browser: pick a collection, search, filter and preview.
 //!
 //! # Rules
-//! - Every request runs on a worker thread; the UI never blocks.
+//! - Every request runs on a worker thread, except the browser build and tests with
+//!   `App::browser` set, which refuse installed-folder reads without spawning.
 //! - Search results are limited to 100 items per request.
 //!
 //! # Dependencies
@@ -30,9 +31,10 @@ pub(super) struct Browser {
     pub(super) error: String,
     pub(super) sources: Option<Value>,
     pub(super) source_filter: String,
-    pub(super) new_source: String,
     pub(super) notice: String,
     pub(super) quality: super::library_quality::Quality,
+    /// Refuse installed-folder reads like the wasm build; follows `App::browser` in tests.
+    pub(super) refuse_installed_roots: bool,
 }
 impl Browser {
     /// Start one library read on a worker, unless a request is already pending.
@@ -50,30 +52,30 @@ impl Browser {
         self.error.clear();
         // Notices stay on screen until the next source change; a refresh
         // request right after an add must not erase the confirmation.
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let ctx = ctx.clone();
-            let name = name.to_owned();
-            let config = self.config.clone();
-            match std::thread::Builder::new()
-                .name("pcbcraft-library".into())
-                .spawn(move || {
-                    let result = pcbcraft_engine::library::read_tool(&config, &name, &args);
-                    let _ = tx.send((name, result));
-                    ctx.request_repaint();
-                }) {
-                Ok(_) => self.pending = Some(rx),
-                Err(e) => self.error = e.to_string(),
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
+        if cfg!(target_arch = "wasm32") || self.refuse_installed_roots {
             let _ = (ctx, name, args);
             self.error = t!("library.request.installed_library_browsing_is_available");
             self.catalog = Some(json!({}));
             if name == "library.sources" {
                 self.sources = Some(json!({"sources": []}));
+            }
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let ctx = ctx.clone();
+                let name = name.to_owned();
+                let config = self.config.clone();
+                match std::thread::Builder::new()
+                    .name("pcbcraft-library".into())
+                    .spawn(move || {
+                        let result = pcbcraft_engine::library::read_tool(&config, &name, &args);
+                        let _ = tx.send((name, result));
+                        ctx.request_repaint();
+                    }) {
+                    Ok(_) => self.pending = Some(rx),
+                    Err(e) => self.error = e.to_string(),
+                }
             }
         }
     }
@@ -104,7 +106,6 @@ impl Browser {
                         );
                         self.sources = Some(json!({"sources": v["sources"].clone()}));
                         self.catalog = None;
-                        self.new_source.clear();
                     }
                     "library.remove_folder" => {
                         self.notice = t!(
@@ -356,14 +357,12 @@ impl App {
                 .response
                 .on_hover_text(t!("library.collection_browser.library_source.tip"))
                 .named("Library source");
-            ui.horizontal(|ui| {
-                ui.label(t!("library.collection_browser.library_path"));
-                ui.add(crate::targets::text_field(&mut self.library.path).desired_width(480.0))
-                    .named(&t!("library.collection_browser.library_path"))
-                    .on_hover_text(t!(
-                        "library.collection_browser.the_collection_the_search_box.tip"
-                    ));
-            });
+            if !self.library.path.is_empty() {
+                ui.label(t!(
+                    "library.collection_browser.chosen_collection",
+                    path = self.library.path.as_str()
+                ));
+            }
             ui.horizontal(|ui| {
                 let response = ui
                     .add(
@@ -470,7 +469,13 @@ impl App {
                     }
                     if !supported {right.label(t!("library.collection_browser.inspection_available_unsupported_pin_graphic"));}
                 }
-            } else {right.label(t!("library.collection_browser.choose_an_entry_to_preview"));}
+            } else {
+                right
+                    .label(t!("library.collection_browser.choose_an_entry_to_preview"))
+                    .on_hover_text(t!(
+                        "library.collection_browser.choose_an_entry_to_preview.tip"
+                    ));
+            }
         });
         ui.separator();
         ui.hyperlink_to(

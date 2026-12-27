@@ -44,6 +44,67 @@ fn app_in(browser: bool) -> App {
 }
 
 #[test]
+fn a_newcomer_in_the_browser_reads_the_status_bar_without_desktop_only_wording()
+-> Result<(), String> {
+    let start = browser::start_message();
+    assert!(
+        !start.to_ascii_lowercase().contains("desktop app"),
+        "the opening status line: {start}"
+    );
+    let refusal = browser::refusal();
+    assert!(
+        !refusal.to_ascii_lowercase().contains("desktop app"),
+        "the export refusal line: {refusal}"
+    );
+    let mut app = app_in(true);
+    assert!(
+        app.library.refuse_installed_roots,
+        "browser stories must refuse installed library folders"
+    );
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !paints_text(&ctx, &mut app, "desktop app")?,
+        "the status strip at start: {}",
+        app.message
+    );
+    app.tool_call("export", json!({"path": "x.pcbcraft"}));
+    assert!(
+        paints_text(&ctx, &mut app, "cannot be used in the browser yet")?,
+        "export refusal on screen: {}",
+        app.message
+    );
+    let installed = pcbcraft_text::Catalog::english()
+        .get("library.request.installed_library_browsing_is_available");
+    assert!(
+        !installed.to_ascii_lowercase().contains("desktop app"),
+        "the installed-library line: {installed}"
+    );
+    app.open_library_sources();
+    let ready = waits_until(&ctx, &mut app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    if !ready {
+        return Err("the Sources page never settled".into());
+    }
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, &installed)?,
+        "installed-library notice on the Sources page: {}",
+        app.library.error
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "desktop app")?,
+        "the Sources page does not send people to the desktop app"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_in_the_browser_is_told_the_truth_about_where_edits_go() -> Result<(), String> {
     let said = browser::start_message();
     assert!(

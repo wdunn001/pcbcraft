@@ -33,6 +33,62 @@ fn a_newcomer_opens_help_tours_and_sees_every_tour_listed() -> Result<(), String
 }
 
 #[test]
+fn canvas_tour_anchors_resolve_the_first_part_in_board_units() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", serde_json::json!({}));
+    app.change_tab(Tab::Schematic);
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let canvas = anchor::lookup(&ctx, "canvas.schematic")
+        .ok_or("expected canvas.schematic after a frame on the schematic tab")?;
+    let part = anchor::lookup(&ctx, "canvas.schematic.part:first")
+        .ok_or("expected the first part anchor in board units")?;
+    assert!(
+        part.width() > 0.0 && part.height() > 0.0,
+        "the part anchor should be a visible box"
+    );
+    assert!(
+        canvas.contains_rect(part),
+        "the part box should sit inside the canvas"
+    );
+    assert!(
+        part.width() < canvas.width() * 0.95 && part.height() < canvas.height() * 0.95,
+        "the part box should be smaller than the whole canvas"
+    );
+    Ok(())
+}
+
+#[test]
+fn canvas_tour_anchors_resolve_the_first_net_in_board_units_on_layout() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", serde_json::json!({}));
+    app.change_tab(Tab::Pcb);
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let net = anchor::lookup(&ctx, "canvas.layout.net:first")
+        .ok_or("expected the first net anchor on the layout canvas")?;
+    assert!(
+        net.width() > 0.0 && net.height() > 0.0,
+        "the net anchor should be a visible box"
+    );
+    let canvas = anchor::lookup(&ctx, "canvas.layout")
+        .ok_or("expected canvas.layout after a frame on the layout tab")?;
+    assert!(
+        canvas.contains_rect(net),
+        "the net box should sit inside the canvas"
+    );
+    Ok(())
+}
+
+#[test]
 fn every_shipped_tour_step_target_is_registered() -> Result<(), String> {
     let doc = data::embedded()?;
     for tour in &doc.tour {

@@ -1,15 +1,20 @@
-//! The plain netlist the solver works on: numbered nodes and three element kinds.
+//! The plain netlist the solver works on: numbered nodes, five element kinds and the
+//! waveforms of its sources.
 //!
 //! # Rules
 //! - Node 0 is ground. Nodes are dense indices; `Netlist::new(nodes)` counts ground.
 //! - Sizes are bounded by `MAX_NODES` and `MAX_ELEMENTS`; the error states the limit and the count seen.
 //! - Element names are unique and non-empty so every message can name the part.
+//! - At DC a capacitor is open and an inductor is a zero volt branch (`Element::dc_rules`).
 //!
 //! # Dependencies
-//! - docs/adr-0001-simulation.md section 2
+//! - docs/adr-0001-simulation.md sections 2 and 4
+//! - crates/sim/src/source.rs
 //!
 //! # Do not
 //! - Do not store a hash map here; solving walks the elements in insertion order for determinism.
+
+use crate::source::SourceWave;
 
 /// Most nodes a netlist may have, ground included.
 pub const MAX_NODES: usize = 512;
@@ -54,6 +59,41 @@ pub enum Element {
         /// Amps through the source.
         amps: f64,
     },
+    /// A capacitor of `farads` between nodes `a` and `b`. Must be above zero.
+    Capacitor {
+        /// Unique name used in messages.
+        name: String,
+        /// First node.
+        a: usize,
+        /// Second node.
+        b: usize,
+        /// Capacitance in farads.
+        farads: f64,
+    },
+    /// An inductor of `henries` between nodes `a` and `b`. Must be above zero.
+    Inductor {
+        /// Unique name used in messages.
+        name: String,
+        /// First node.
+        a: usize,
+        /// Second node.
+        b: usize,
+        /// Inductance in henries.
+        henries: f64,
+    },
+}
+
+/// How an element enters the direct current equations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DcRule {
+    /// A conductance in siemens between the two nodes.
+    Conducts(f64),
+    /// A branch current unknown holding the first node this many volts above the second.
+    Branch(f64),
+    /// This many amps out of the first node and into the second.
+    Injects(f64),
+    /// No connection.
+    Open,
 }
 
 impl Element {
@@ -62,7 +102,9 @@ impl Element {
         match self {
             Element::Resistor { name, .. }
             | Element::VoltageSource { name, .. }
-            | Element::CurrentSource { name, .. } => name,
+            | Element::CurrentSource { name, .. }
+            | Element::Capacitor { name, .. }
+            | Element::Inductor { name, .. } => name,
         }
     }
 
@@ -72,6 +114,23 @@ impl Element {
             Element::Resistor { a, b, .. } => (*a, *b),
             Element::VoltageSource { plus, minus, .. } => (*plus, *minus),
             Element::CurrentSource { from, to, .. } => (*from, *to),
+            Element::Capacitor { a, b, .. } | Element::Inductor { a, b, .. } => (*a, *b),
+        }
+    }
+
+    /// The element's direct current rule.
+    ///
+    /// # Rules
+    /// - A capacitor is `Open`, since no current flows through `C dv/dt` at DC.
+    /// - An inductor is `Branch(0.0)`, since `L di/dt` leaves no voltage across it at DC.
+    pub fn dc_rules(&self) -> Result<DcRule, String> {
+        match self {
+            Element::Resistor { ohms, .. } => Ok(DcRule::Conducts(1.0 / ohms)),
+            Element::VoltageSource { volts, .. } => Ok(DcRule::Branch(*volts)),
+            Element::CurrentSource { amps, .. } => Ok(DcRule::Injects(*amps)),
+            Element::Capacitor { .. } | Element::Inductor { .. } => {
+                Err("not built yet: SIM-0-04 (#474)".to_string())
+            }
         }
     }
 }
@@ -81,6 +140,8 @@ impl Element {
 pub struct Netlist {
     nodes: usize,
     elements: Vec<Element>,
+    /// Source waveforms by element name, in the order set.
+    waves: Vec<(String, SourceWave)>,
 }
 
 impl Netlist {
@@ -97,6 +158,7 @@ impl Netlist {
         Ok(Self {
             nodes,
             elements: Vec::new(),
+            waves: Vec::new(),
         })
     }
 
@@ -114,10 +176,17 @@ impl Netlist {
     ///
     /// # Rules
     /// - Node references must be below the node count; values must be finite.
-    /// - A resistor must be above zero; both ends of any element must differ.
+    /// - Resistance, capacitance and inductance must be above zero.
+    /// - Both ends of any element must differ.
     /// - The name must be new, non-empty and at most 64 bytes.
     /// - The netlist never grows past `MAX_ELEMENTS`.
     pub fn add(&mut self, element: Element) -> Result<(), String> {
+        if matches!(
+            element,
+            Element::Capacitor { .. } | Element::Inductor { .. }
+        ) {
+            return Err("not built yet: SIM-0-04 (#474)".to_string());
+        }
         if self.elements.len() >= MAX_ELEMENTS {
             return Err(format!(
                 "a netlist holds at most {MAX_ELEMENTS} elements; it already has {}",
@@ -150,15 +219,47 @@ impl Netlist {
             Element::Resistor { ohms, .. } => (*ohms, "resistance"),
             Element::VoltageSource { volts, .. } => (*volts, "voltage"),
             Element::CurrentSource { amps, .. } => (*amps, "current"),
+            Element::Capacitor { farads, .. } => (*farads, "capacitance"),
+            Element::Inductor { henries, .. } => (*henries, "inductance"),
         };
         if !value.is_finite() {
             return Err(format!("{name} has a {what} that is not a finite number"));
         }
-        if matches!(element, Element::Resistor { .. }) && value <= 0.0 {
-            return Err(format!("{name} must have a resistance above zero"));
+        let passive = !matches!(
+            element,
+            Element::VoltageSource { .. } | Element::CurrentSource { .. }
+        );
+        if passive && value <= 0.0 {
+            return Err(format!("{name} must have a {what} above zero"));
         }
         self.elements.push(element);
         Ok(())
+    }
+
+    /// Gives a voltage or current source a waveform, replacing any it had.
+    ///
+    /// # Rules
+    /// - `name` is a source already added; the waveform passes `SourceWave::validate`.
+    pub fn set_wave(&mut self, name: &str, wave: SourceWave) -> Result<(), String> {
+        let is_source = self.elements.iter().any(|e| {
+            e.name() == name
+                && matches!(
+                    e,
+                    Element::VoltageSource { .. } | Element::CurrentSource { .. }
+                )
+        });
+        if !is_source {
+            return Err(format!("{name} is not a source in this circuit"));
+        }
+        wave.validate().map_err(|e| format!("{name}: {e}"))?;
+        self.waves.retain(|(n, _)| n != name);
+        self.waves.push((name.to_string(), wave));
+        Ok(())
+    }
+
+    /// The waveform of the source called `name`, when it has one.
+    pub fn wave(&self, name: &str) -> Option<&SourceWave> {
+        self.waves.iter().find(|(n, _)| n == name).map(|(_, w)| w)
     }
 }
 

@@ -117,6 +117,8 @@ pub(super) struct Editor {
     export_symbol_path: String,
     /// Folder that receives one footprint library file per chosen footprint.
     export_footprint_dir: String,
+    /// Export waiting for a chooser answer; cleared on cancel.
+    export_pending: Option<(String, Vec<String>)>,
     selected_symbols: BTreeSet<String>,
     selected_footprints: BTreeSet<String>,
 }
@@ -125,8 +127,9 @@ impl Default for Editor {
         Self {
             mode: 0,
             draft: None,
-            export_symbol_path: "symbols.kicad_sym".into(),
-            export_footprint_dir: "exported_footprints".into(),
+            export_symbol_path: String::new(),
+            export_footprint_dir: String::new(),
+            export_pending: None,
             selected_symbols: BTreeSet::new(),
             selected_footprints: BTreeSet::new(),
             notice: None,
@@ -325,19 +328,23 @@ fn pad_shape_label(shape: &str) -> String {
 /// - Save from here; the footprint editor's save button validates.
 fn pad_shape_controls(ui: &mut egui::Ui, pad: &mut FootprintPad) {
     let before = pad.shape.clone();
-    egui::ComboBox::from_id_salt("pad-shape")
-        .selected_text(pad_shape_label(&pad.shape))
-        .show_ui(ui, |ui| {
-            for shape in ["circle", "rect", "oval", "roundrect", "chamfered", "custom"] {
-                let tip = match shape {
-                    "chamfered" => t!("library.library_editor.shape_chamfered.tip"),
-                    "custom" => t!("library.library_editor.shape_custom.tip"),
-                    _ => t!("library.library_editor.copper_outline_of_the_pad.tip"),
-                };
-                ui.selectable_value(&mut pad.shape, shape.into(), pad_shape_label(shape))
-                    .on_hover_text(tip);
-            }
-        });
+    crate::a11y::name_combo(
+        &egui::ComboBox::from_id_salt("pad-shape")
+            .selected_text(pad_shape_label(&pad.shape))
+            .show_ui(ui, |ui| {
+                for shape in ["circle", "rect", "oval", "roundrect", "chamfered", "custom"] {
+                    let tip = match shape {
+                        "chamfered" => t!("library.library_editor.shape_chamfered.tip"),
+                        "custom" => t!("library.library_editor.shape_custom.tip"),
+                        _ => t!("library.library_editor.copper_outline_of_the_pad.tip"),
+                    };
+                    ui.selectable_value(&mut pad.shape, shape.into(), pad_shape_label(shape))
+                        .on_hover_text(tip);
+                }
+            })
+            .response,
+        &t!("library.library_editor.pad_shape"),
+    );
     if before != pad.shape {
         if pad.shape == "chamfered" && pad.chamfer.is_none() {
             pad.chamfer = Some(PadChamfer {
@@ -1424,6 +1431,44 @@ fn graphic_translate(graphic: &mut Graphic, delta: Point) {
 }
 
 impl App {
+    /// Drop a pending export when the chooser is cancelled.
+    pub(crate) fn library_export_cancel(&mut self) {
+        self.library.editor.export_pending = None;
+    }
+
+    /// Open the chooser for one export; the engine runs in `library_export_done`.
+    fn library_export_start(&mut self, kind: &str, names: Vec<String>) {
+        if names.is_empty() {
+            self.library.editor.notice =
+                Some(t!("library.project_library.export_pick_at_least_one"));
+            return;
+        }
+        if self.host.takes_bytes() {
+            self.library.editor.notice = Some(t!("library.project_library.export_needs_desktop"));
+            return;
+        }
+        self.library.editor.export_pending = Some((kind.to_owned(), names));
+        let purpose = if kind == "symbol" {
+            crate::path_chooser::Purpose::ExportSymbol
+        } else {
+            crate::path_chooser::Purpose::ExportFootprint
+        };
+        self.open_chooser(purpose);
+    }
+
+    /// Take the chosen export path and run `library.export`.
+    pub(crate) fn library_export_done(&mut self, path: &str) {
+        let Some((kind, names)) = self.library.editor.export_pending.take() else {
+            return;
+        };
+        if kind == "symbol" {
+            self.library.editor.export_symbol_path = path.to_owned();
+        } else {
+            self.library.editor.export_footprint_dir = path.to_owned();
+        }
+        self.run_library_export(&kind, names, path);
+    }
+
     /// Write project-library definitions through `library.export` without changing the design.
     fn run_library_export(&mut self, kind: &str, names: Vec<String>, path: &str) {
         if names.is_empty() {
@@ -1578,12 +1623,12 @@ impl App {
         ui.separator();
         ui.heading(t!("library.project_library.symbols"));
         ui.vertical(|ui| {
-            ui.label(t!("library.project_library.symbol_export_path"));
-            ui.add(crate::targets::text_field(
-                &mut self.library.editor.export_symbol_path,
-            ))
-            .named(&t!("library.project_library.symbol_export_path"))
-            .on_hover_text(t!("library.project_library.symbol_export_path.tip"));
+            if !self.library.editor.export_symbol_path.is_empty() {
+                ui.label(t!(
+                    "library.project_library.chosen_symbol_export",
+                    path = self.library.editor.export_symbol_path.as_str()
+                ));
+            }
             let export_selected = !self.library.editor.selected_symbols.is_empty();
             if ui
                 .add_enabled(
@@ -1600,8 +1645,7 @@ impl App {
                     .iter()
                     .cloned()
                     .collect();
-                let path = self.library.editor.export_symbol_path.clone();
-                self.run_library_export("symbol", names, &path);
+                self.library_export_start("symbol", names);
             }
         });
         ui.add_space(4.0);
@@ -1628,8 +1672,7 @@ impl App {
                     .on_hover_text(t!("library.project_library.export.tip"))
                     .clicked()
                 {
-                    let path = self.library.editor.export_symbol_path.clone();
-                    self.run_library_export("symbol", vec![def.name.clone()], &path);
+                    self.library_export_start("symbol", vec![def.name.clone()]);
                 }
                 if ui
                     .button(t!("library.project_library.edit"))
@@ -1670,12 +1713,12 @@ impl App {
         ui.separator();
         ui.heading(t!("library.project_library.footprints"));
         ui.vertical(|ui| {
-            ui.label(t!("library.project_library.footprint_export_folder"));
-            ui.add(crate::targets::text_field(
-                &mut self.library.editor.export_footprint_dir,
-            ))
-            .named(&t!("library.project_library.footprint_export_folder"))
-            .on_hover_text(t!("library.project_library.footprint_export_folder.tip"));
+            if !self.library.editor.export_footprint_dir.is_empty() {
+                ui.label(t!(
+                    "library.project_library.chosen_footprint_export",
+                    path = self.library.editor.export_footprint_dir.as_str()
+                ));
+            }
             let export_selected = !self.library.editor.selected_footprints.is_empty();
             if ui
                 .add_enabled(
@@ -1692,8 +1735,7 @@ impl App {
                     .iter()
                     .cloned()
                     .collect();
-                let path = self.library.editor.export_footprint_dir.clone();
-                self.run_library_export("footprint", names, &path);
+                self.library_export_start("footprint", names);
             }
         });
         ui.add_space(4.0);
@@ -1719,8 +1761,7 @@ impl App {
                     .on_hover_text(t!("library.project_library.export_footprint.tip"))
                     .clicked()
                 {
-                    let path = self.library.editor.export_footprint_dir.clone();
-                    self.run_library_export("footprint", vec![def.name.clone()], &path);
+                    self.library_export_start("footprint", vec![def.name.clone()]);
                 }
                 if ui
                     .button(t!("library.project_library.edit"))
@@ -2223,7 +2264,7 @@ pub(crate) mod tests {
             .iter()
             .find_map(|s| {
                 if let egui::Shape::Text(t) = &s.shape {
-                    if t.galley.text() == "Save symbol to project library" {
+                    if t.galley.text() == "Save" {
                         Some(t.pos + t.galley.size() / 2.0)
                     } else {
                         None
@@ -2458,7 +2499,7 @@ pub(crate) mod tests {
             ["1", "2", "3", "4"],
             "new pins get the next free numbers"
         );
-        tap(&ctx, &mut app, "Save symbol to project library")?;
+        tap(&ctx, &mut app, "Save")?;
         let session = shared.lock().map_err(|_| "session unavailable")?;
         assert_eq!(session.project.library.symbols[0].pins.len(), 4);
         Ok(())
@@ -2483,7 +2524,7 @@ pub(crate) mod tests {
     #[test]
     fn duplicating_the_preview_unit_copies_the_pins_into_a_second_unit() -> Result<(), String> {
         let (_shared, mut app, ctx) = editor("symbol-editor")?;
-        tap(&ctx, &mut app, "Duplicate preview unit")?;
+        tap(&ctx, &mut app, "Duplicate")?;
         let draft = draft_symbol(&app)?;
         assert_eq!(draft.pins.len(), 4, "the unit copy doubles the pins");
         assert!(
@@ -2527,7 +2568,7 @@ pub(crate) mod tests {
     fn edit_then_remove_on_a_saved_definition_round_trip_the_project_library() -> Result<(), String>
     {
         let (shared, mut app, ctx) = editor("symbol-editor")?;
-        tap(&ctx, &mut app, "Save symbol to project library")?;
+        tap(&ctx, &mut app, "Save")?;
         tap(&ctx, &mut app, "Collections")?;
         tap(&ctx, &mut app, "Edit")?;
         assert_eq!(

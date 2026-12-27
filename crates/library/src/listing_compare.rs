@@ -1,6 +1,6 @@
 //! Side-by-side diff rows for two to five normalized part listings.
 //!
-//! Context: issue #710. The Library tab UI builds the same table from richer
+//! Context: issue #362. The Library tab UI builds the same table from richer
 //! facts; this module is the pure listing layer MCP and the engine call.
 //!
 //! Local rules: a row differs when its cells are not all equal, and a missing

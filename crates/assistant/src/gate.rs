@@ -119,6 +119,9 @@ pub const FILE_KEYS: &[&str] = &[
     "filename",
     "folder",
     "output_path",
+    "root",
+    "symbol_path",
+    "footprint_path",
 ];
 /// Parameter names that sometimes hold a file name.
 pub const AMBIGUOUS_KEYS: &[&str] = &["name", "source", "target"];
@@ -158,15 +161,20 @@ fn reads_like_a_file(value: &str) -> bool {
             .any(|e| value.to_ascii_lowercase().ends_with(e))
 }
 
-/// True when a command's parameters name a file or folder.
+fn entry_names_a_path(key: &str, value: &Value) -> bool {
+    (FILE_KEYS.contains(&key) && value.is_string())
+        || (AMBIGUOUS_KEYS.contains(&key) && value.as_str().is_some_and(reads_like_a_file))
+}
+
+/// True when a command's parameters name a file or folder, including nested objects.
 fn params_touch_files(params: &Value) -> bool {
-    let Some(map) = params.as_object() else {
-        return false;
-    };
-    map.iter().any(|(k, v)| {
-        (FILE_KEYS.contains(&k.as_str()) && v.is_string())
-            || (AMBIGUOUS_KEYS.contains(&k.as_str()) && v.as_str().is_some_and(reads_like_a_file))
-    })
+    match params {
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| entry_names_a_path(k, v) || params_touch_files(v)),
+        Value::Array(items) => items.iter().any(params_touch_files),
+        _ => false,
+    }
 }
 
 /// True when an engine command writes symbol, footprint and sidecar files on disk.
@@ -176,6 +184,24 @@ fn command_writes_folder_library(command: &str, params: &Value) -> bool {
             .get("target")
             .and_then(Value::as_str)
             .is_some_and(|t| t == "personal" || t == "shared")
+}
+
+fn command_needs_plugin_approval(command: &str) -> bool {
+    command == "plugins.approve"
+}
+
+fn calls_plugin_approve(tool: &str, args: &Value) -> bool {
+    if tool == "execute" {
+        return args
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(command_needs_plugin_approval);
+    }
+    commands_of(tool, args).iter().any(|c| {
+        c.get("command")
+            .and_then(Value::as_str)
+            .is_some_and(command_needs_plugin_approval)
+    })
 }
 
 fn commands_of(tool: &str, args: &Value) -> Vec<Value> {
@@ -254,6 +280,9 @@ pub fn request(
             Verdict::Ask("works with files or replaces the design".into())
         };
     }
+    if calls_plugin_approve(tool, args) && mode != Mode::All {
+        return Verdict::Ask("plugin approval is your decision".into());
+    }
     if mode != Mode::Ask || always.contains(&tool_key(tool, args)) {
         Verdict::Run { change: true }
     } else {
@@ -331,6 +360,91 @@ mod tests {
             request("batch", &many, Mode::All, 0, &[]),
             Verdict::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn plugins_list_asks_before_reading_a_folder() {
+        let root = json!({"root": "/tmp/plugins"});
+        for mode in [Mode::Ask, Mode::Edits] {
+            assert!(
+                matches!(
+                    request("plugins.list", &root, mode, 0, &[]),
+                    Verdict::Ask(_)
+                ),
+                "plugins.list must ask in {mode:?}"
+            );
+            let via_execute = json!({
+                "command": "plugins.list",
+                "params": {"root": "/tmp/plugins"}
+            });
+            assert!(
+                matches!(
+                    request("execute", &via_execute, mode, 0, &[]),
+                    Verdict::Ask(_)
+                ),
+                "execute plugins.list must ask in {mode:?}"
+            );
+            let via_batch = json!({
+                "commands": [via_execute]
+            });
+            assert!(
+                matches!(request("batch", &via_batch, mode, 0, &[]), Verdict::Ask(_)),
+                "batch plugins.list must ask in {mode:?}"
+            );
+        }
+        assert_eq!(
+            request("plugins.list", &root, Mode::All, 0, &[]),
+            Verdict::Run { change: true }
+        );
+    }
+
+    #[test]
+    fn part_import_asks_before_reading_library_files() {
+        let params = json!({
+            "symbol_path": "/tmp/parts/R.kicad_sym",
+            "symbol_name": "R",
+            "footprint_path": "/tmp/parts/R.kicad_mod",
+            "mpn": "TEST-001"
+        });
+        for mode in [Mode::Ask, Mode::Edits] {
+            let via_execute = json!({
+                "command": "part.import",
+                "params": params
+            });
+            assert!(
+                matches!(
+                    request("execute", &via_execute, mode, 0, &[]),
+                    Verdict::Ask(_)
+                ),
+                "execute part.import must ask in {mode:?}"
+            );
+            let via_batch = json!({"commands": [via_execute]});
+            assert!(
+                matches!(request("batch", &via_batch, mode, 0, &[]), Verdict::Ask(_)),
+                "batch part.import must ask in {mode:?}"
+            );
+        }
+        let via_execute = json!({
+            "command": "part.import",
+            "params": params
+        });
+        assert_eq!(
+            request("execute", &via_execute, Mode::All, 0, &[]),
+            Verdict::Run { change: true }
+        );
+    }
+
+    #[test]
+    fn nested_object_parameters_with_library_paths_count_as_files() {
+        let params = json!({
+            "incumbent": {"mpn": "A"},
+            "candidate_geometry": {
+                "symbol_path": "/tmp/s.kicad_sym",
+                "symbol": "R",
+                "footprint_path": "/tmp/f.kicad_mod"
+            }
+        });
+        assert!(params_touch_files(&params));
     }
 
     #[test]
@@ -446,6 +560,24 @@ mod tests {
         assert_eq!(
             describe("batch", &json!({"commands":[{},{}]})),
             "Batch of 2 commands"
+        );
+    }
+
+    #[test]
+    fn plugin_approval_waits_for_the_user() {
+        let approve = json!({
+            "command": "plugins.approve",
+            "params": {"root": "/tmp/plugins", "plugin_id": "demo"},
+        });
+        for mode in [Mode::Ask, Mode::Edits] {
+            assert!(matches!(
+                request("execute", &approve, mode, 0, &[]),
+                Verdict::Ask(_)
+            ));
+        }
+        assert_eq!(
+            request("execute", &approve, Mode::All, 0, &[]),
+            Verdict::Run { change: true }
         );
     }
 }

@@ -94,11 +94,13 @@ mod registry;
 mod schematic_import;
 mod schematic_sim;
 mod si_export;
+mod spice_netlist;
 mod step_merge;
 mod step_read;
 pub use part_bodies::part_boxes;
 mod uv_print;
 mod vrml_read;
+mod wave_csv;
 pub use bitmap_trace::{
     MAX_IMAGE_SIDE, MAX_TRACE_CONTOURS, MAX_TRACE_VERTICES, TraceOptions, bitmap_trace_polygons,
     decode_embedded_png, decode_png, embedded_bytes, read_png_base64,
@@ -340,6 +342,7 @@ pub use solidcraft_format::{
     read_solidcraft, read_solidcraft_container, read_solidcraft_json, write_solidcraft_container,
     write_solidcraft_json,
 };
+pub use spice_netlist::{TranCard, spice_number, write_spice_netlist};
 pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
     AreaRatioWarning, StencilManifest, StencilOptions, area_ratio_warnings, paste_gerber_files,
@@ -358,6 +361,7 @@ pub use uv_print::{
     UvPrintArtwork, UvPrintExperiment, UvPrintOptions, UvPrintSide, UvPrintWhiteLayer,
     eufymake_e1_profile, uv_print_artwork, write_uv_print_job_files,
 };
+pub use wave_csv::{read_wave_csv, write_wave_csv};
 
 /// Maximum size in bytes for project files, 8 MiB.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -4135,7 +4139,7 @@ fn gerber_files_core(
     let mut names: Vec<String> = files.keys().cloned().collect();
     names.push("README-fabrication.txt".into());
     names.sort();
-    let mut readme = fab_export::fab_readme_text(p, &names)?;
+    let mut readme = fab_export::fab_readme_text(p, &names, None)?;
     if !warnings.is_empty() {
         readme.push_str("\nExport warnings\n");
         for warning in &warnings {
@@ -4152,8 +4156,12 @@ pub fn drill_map_plot(p: &Project) -> Result<String, String> {
 }
 
 /// Plain-text fabrication readme for the gerber bundle.
-pub fn fab_readme_text(p: &Project, file_names: &[String]) -> Result<String, String> {
-    fab_export::fab_readme_text(p, file_names)
+pub fn fab_readme_text(
+    p: &Project,
+    file_names: &[String],
+    variant: Option<&str>,
+) -> Result<String, String> {
+    fab_export::fab_readme_text(p, file_names, variant)
 }
 
 /// Generic CSV bill of materials. Identical parts share one row.
@@ -4392,6 +4400,35 @@ pub fn bom_rows(
     fields: &[String],
     variant: Option<&str>,
 ) -> Result<BomArtifact, String> {
+    bom_rows_grouped(p, fields, variant, true)
+}
+
+/// Compute the bill of materials rows for a project, optionally leaving each
+/// component on its own line when `group` is false.
+///
+/// # What
+/// Collects assembled and DNP rows, either grouped by value, footprint, MPN
+/// and requested properties, or one row per component.
+///
+/// # Why
+/// Artifact settings can turn grouping off to list one row per reference.
+///
+/// # Rules
+/// - Same validation, variant resolution and field limits as `bom_rows`.
+/// - When `group` is false, each component becomes its own line with quantity 1.
+///
+/// # Dependencies
+/// - `crates/io/src/bom_sheet.rs` for validation and variant resolution.
+/// - `crates/doc/src/lib.rs` for `Component` and `Project`.
+///
+/// # Do not
+/// - Do not change the grouped key rule when `group` is true.
+pub fn bom_rows_grouped(
+    p: &Project,
+    fields: &[String],
+    variant: Option<&str>,
+    group: bool,
+) -> Result<BomArtifact, String> {
     p.validate()?;
     if fields.len() > 16 {
         return Err("a bill of materials lists at most 16 properties".into());
@@ -4410,8 +4447,9 @@ pub fn bom_rows(
     } else {
         fields.to_vec()
     };
-    let mut groups: BTreeMap<(String, String, String, Vec<String>), BomGroup> = BTreeMap::new();
-    let mut dnp_groups: BTreeMap<(String, String, String, Vec<String>), BomGroup> = BTreeMap::new();
+    type BomRowKey = (String, String, String, Vec<String>, String);
+    let mut groups: BTreeMap<BomRowKey, BomGroup> = BTreeMap::new();
+    let mut dnp_groups: BTreeMap<BomRowKey, BomGroup> = BTreeMap::new();
     for c in &p.components {
         if !c.in_bom() {
             continue;
@@ -4430,19 +4468,24 @@ pub fn bom_rows(
                         "yes" | "y" | "true" | "x" | "dnp" | "1"
                     )
             });
-        let key = (c.value.clone(), footprint, mpn, property_values);
-        let group = if is_dnp {
+        let apart = if group {
+            String::new()
+        } else {
+            format!("{}\0{}", c.reference, c.id)
+        };
+        let key = (c.value.clone(), footprint, mpn, property_values, apart);
+        let entry = if is_dnp {
             dnp_groups.entry(key).or_default()
         } else {
             groups.entry(key).or_default()
         };
-        if !manufacturer.is_empty() && group.manufacturer.is_empty() {
-            group.manufacturer = manufacturer;
+        if !manufacturer.is_empty() && entry.manufacturer.is_empty() {
+            entry.manufacturer = manufacturer;
         }
         if !distributor_pn.is_empty() {
-            group.distributor_pns.insert(distributor_pn);
+            entry.distributor_pns.insert(distributor_pn);
         }
-        group.references.push(c.reference.clone());
+        entry.references.push(c.reference.clone());
     }
     let lines = build_bom_lines(groups);
     let dnp_lines = build_bom_lines(dnp_groups);
@@ -4465,10 +4508,10 @@ struct BomGroup {
 }
 
 fn build_bom_lines(
-    groups: BTreeMap<(String, String, String, Vec<String>), BomGroup>,
+    groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
-    for ((value, footprint, mpn, property_values), group) in groups {
+    for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
@@ -4542,7 +4585,30 @@ pub fn bom_artifact_table(
     variant: Option<&str>,
     dnp: BomDnp,
 ) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
-    let artifact = bom_rows(p, fields, variant)?;
+    bom_artifact_table_grouped(p, fields, variant, dnp, true)
+}
+
+/// Build the header and body rows shared by the CSV and workbook writers,
+/// optionally leaving each component on its own row when `group` is false.
+///
+/// # Rules
+/// - Same columns, DNP handling and summary row as `bom_artifact_table`.
+/// - Passes `group` through to `bom_rows_grouped`.
+///
+/// # Dependencies
+/// - crates/io/src/bom_sheet.rs for bom_rows_grouped and bom_reference_ranges.
+/// - crates/doc/src/lib.rs for Project and BomDnp.
+///
+/// # Do not
+/// - Add formatting or escaping; callers do that per their format.
+pub fn bom_artifact_table_grouped(
+    p: &Project,
+    fields: &[String],
+    variant: Option<&str>,
+    dnp: BomDnp,
+    group: bool,
+) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    let artifact = bom_rows_grouped(p, fields, variant, group)?;
     let columns = bom_field_columns(p, fields)?;
     let mut header = vec![
         "Designator".to_string(),
@@ -4619,7 +4685,29 @@ pub fn bom_artifact_csv(
     variant: Option<&str>,
     dnp: BomDnp,
 ) -> Result<String, String> {
-    let (header, rows) = bom_artifact_table(p, fields, variant, dnp)?;
+    bom_artifact_csv_grouped(p, fields, variant, dnp, true)
+}
+
+/// Write the bill of materials as a CSV string, optionally leaving each
+/// component on its own row when `group` is false.
+///
+/// # Rules
+/// - Same quoting, DNP section and summary line as `bom_artifact_csv`.
+///
+/// # Dependencies
+/// - crates/io/src/bom_sheet.rs for bom_rows_grouped and bom_reference_ranges.
+/// - crates/doc/src/lib.rs for Project and BomDnp.
+///
+/// # Do not
+/// - Add a BOM or change the line ending.
+pub fn bom_artifact_csv_grouped(
+    p: &Project,
+    fields: &[String],
+    variant: Option<&str>,
+    dnp: BomDnp,
+    group: bool,
+) -> Result<String, String> {
+    let (header, rows) = bom_artifact_table_grouped(p, fields, variant, dnp, group)?;
     let mut out = String::new();
     out.push_str(
         &header
@@ -4666,7 +4754,29 @@ pub fn bom_xlsx(
     variant: Option<&str>,
     dnp: BomDnp,
 ) -> Result<Vec<u8>, String> {
-    let (header, rows) = bom_artifact_table(p, fields, variant, dnp)?;
+    bom_xlsx_grouped(p, fields, variant, dnp, true)
+}
+
+/// Write the bill of materials as an XLSX workbook, optionally leaving each
+/// component on its own row when `group` is false.
+///
+/// # Rules
+/// - Same sheet limits, inline strings and zip entries as `bom_xlsx`.
+///
+/// # Dependencies
+/// - crates/io/src/bom_sheet.rs for bom_rows_grouped and bom_reference_ranges.
+/// - crates/doc/src/lib.rs for Project and BomDnp.
+///
+/// # Do not
+/// - Add compression or change the zip entry order.
+pub fn bom_xlsx_grouped(
+    p: &Project,
+    fields: &[String],
+    variant: Option<&str>,
+    dnp: BomDnp,
+    group: bool,
+) -> Result<Vec<u8>, String> {
+    let (header, rows) = bom_artifact_table_grouped(p, fields, variant, dnp, group)?;
     if header.len() > 702 || rows.len() > 65_536 {
         return Err("the bill of materials workbook exceeds the sheet limits".into());
     }
@@ -9650,8 +9760,8 @@ mod tests {
         };
         p.validate()?;
         let names = vec!["pcb-F.Cu.gbr".into(), "pcb-B.Cu.gbr".into()];
-        let from_lib = fab_readme_text(&p, &names)?;
-        let from_export = fab_export::fab_readme_text(&p, &names)?;
+        let from_lib = fab_readme_text(&p, &names, None)?;
+        let from_export = fab_export::fab_readme_text(&p, &names, None)?;
         assert_eq!(from_lib, from_export);
         Ok(())
     }
@@ -16623,6 +16733,30 @@ mod tests {
     }
 
     #[test]
+    fn gerber_files_every_plot_opens_with_file_function_attribute() -> Result<(), String> {
+        let project = Project::default();
+        project.validate()?;
+        let files = gerber_files(&project)?;
+        let mut checked = 0usize;
+        for (name, text) in &files {
+            if !name.ends_with(".gbr") {
+                continue;
+            }
+            let header: String = text.lines().take(24).collect::<Vec<_>>().join("\n");
+            assert!(
+                header.contains("%TF.FileFunction,"),
+                "{name} should open with its file function attribute"
+            );
+            checked += 1;
+        }
+        assert!(
+            checked >= 10,
+            "copper, mask, paste, silk, edge, drill map and assembly layers were checked"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn gerber_files_plated_and_unplated_drill_files_list_only_their_tools() -> Result<(), String> {
         let mut project = Project::default();
         project.nets.push(pcbcraft_doc::Net {
@@ -16743,18 +16877,54 @@ mod tests {
         Ok(())
     }
 
+    const PANEL_MOUSE_BITE_DIAMETER_MM: f64 = 0.6;
+    const PANEL_TOOLING_DIAMETER_MM: f64 = 3.0;
+
+    fn excellon_hit_count(text: &str) -> Result<usize, String> {
+        let (_, hits) = parse_excellon_drill(text)?;
+        Ok(hits.len())
+    }
+
+    fn classify_npth_hits(text: &str) -> Result<(usize, usize, usize), String> {
+        let (tools, hits) = parse_excellon_drill(text)?;
+        let diameter_mm = |tool: u32| -> Option<f64> {
+            tools
+                .iter()
+                .find(|t| t.number == tool)
+                .map(|t| t.diameter_mm)
+        };
+        let mut board_hits = 0usize;
+        let mut breakout_hits = 0usize;
+        let mut tooling_hits = 0usize;
+        for hit in &hits {
+            let Some(d) = diameter_mm(hit.tool) else {
+                continue;
+            };
+            if (d - PANEL_MOUSE_BITE_DIAMETER_MM).abs() < 0.05 {
+                breakout_hits += 1;
+            } else if (d - PANEL_TOOLING_DIAMETER_MM).abs() < 0.05 {
+                tooling_hits += 1;
+            } else {
+                board_hits += 1;
+            }
+        }
+        Ok((board_hits, breakout_hits, tooling_hits))
+    }
+
     #[test]
     fn panel_two_by_two_sample_board_drill_and_placement() -> Result<(), String> {
         let p = sample_board_with_two_by_two_panel()?;
-        let hit_count = |files: &BTreeMap<String, String>| -> usize {
-            ["pcb-Plated.drl", "pcb-NPTH.drl"]
-                .iter()
-                .filter_map(|name| files.get(*name))
-                .flat_map(|text| text.lines())
-                .filter(|line| line.starts_with('X'))
-                .count()
-        };
-        let single_hits = hit_count(&gerber_files(&p)?);
+        let single = gerber_files(&p)?;
+        let single_plated = excellon_hit_count(
+            single
+                .get("pcb-Plated.drl")
+                .ok_or("single board plated drill missing")?,
+        )?;
+        let single_npth = excellon_hit_count(
+            single
+                .get("pcb-NPTH.drl")
+                .ok_or("single board unplated drill missing")?,
+        )?;
         let files = panel_fabrication_files(&p)?;
         assert!(
             !files.contains_key("pcb-Drill.drl"),
@@ -16771,17 +16941,36 @@ mod tests {
             drill.contains("MechanicalDrill,Tooling"),
             "tooling holes must carry the tooling aperture function"
         );
-        let panel_hits = hit_count(&files);
+        let panel_plated = excellon_hit_count(
+            files
+                .get("pcb-Plated.drl")
+                .ok_or("panel plated drill missing")?,
+        )?;
+        assert_eq!(
+            panel_plated,
+            single_plated * 4,
+            "panel plated hits are four copies of the board drills"
+        );
+        let (panel_board_npth, breakout_hits, tooling_hits) = classify_npth_hits(drill)?;
+        assert_eq!(
+            panel_board_npth,
+            single_npth * 4,
+            "panel repeats each board unplated hit on every copy"
+        );
         assert!(
-            panel_hits > single_hits * 4,
-            "panel drill must repeat every board hit on each copy plus mechanical holes"
+            breakout_hits > 0 && tooling_hits > 0,
+            "breakaway and tooling holes sit outside the four board copies"
         );
         let placement = panel_placement_text(&p)?;
-        for reference in ["J1_1", "R1_2", "D1_3", "J1_4"] {
-            assert!(
-                placement.contains(reference),
-                "placement must suffix {reference}"
-            );
+        for reference in ["J1", "R1", "D1"] {
+            for suffix in 1u8..=4 {
+                let line_ref = format!("{reference}_{suffix}");
+                let count = placement.matches(&line_ref).count();
+                assert_eq!(
+                    count, 1,
+                    "placement lists {line_ref} exactly once among four copies"
+                );
+            }
         }
         assert!(
             !placement.contains("FID"),

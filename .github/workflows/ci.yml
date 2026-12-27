@@ -95,7 +95,7 @@ jobs:
   # Stage 1: cheap checks, fail fast. Drafts run this stage only.
   lint:
     name: Lint
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -133,7 +133,7 @@ jobs:
     name: Clippy
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -161,7 +161,7 @@ jobs:
     name: Licenses and advisories
     needs: changes
     if: needs.changes.outputs.deny == 'true'
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -191,7 +191,7 @@ jobs:
     name: Unit tests
     needs: [changes, lint, clippy]
     if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
-    runs-on: [self-hosted, pcbcraft-heavy]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-heavy"]') }}
     permissions:
       contents: read
     env:
@@ -255,7 +255,7 @@ jobs:
     name: Check (wasm)
     needs: [changes, lint, clippy]
     if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -288,7 +288,7 @@ jobs:
     name: Build (wasm)
     needs: [changes, lint, clippy]
     if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -350,7 +350,7 @@ jobs:
     name: Build (Linux x86_64)
     needs: [changes, lint, clippy]
     if: ${{ needs.changes.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') }}
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     steps:
@@ -386,7 +386,7 @@ jobs:
     name: Build (Windows x86_64)
     needs: [changes, unit]
     if: ${{ needs.changes.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') }}
-    runs-on: [self-hosted, pcbcraft-laptop]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
     permissions:
       contents: read
     env:
@@ -429,7 +429,7 @@ jobs:
     name: E2E
     needs: [changes, lint, clippy]
     if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
-    runs-on: [self-hosted, pcbcraft-heavy]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-heavy"]') }}
     permissions:
       contents: read
     steps:
@@ -488,7 +488,7 @@ jobs:
     name: Site
     needs: changes
     if: needs.changes.outputs.site == 'true'
-    runs-on: [self-hosted, pcbcraft]
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft"]') }}
     permissions:
       contents: read
     defaults:

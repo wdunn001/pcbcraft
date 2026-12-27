@@ -1,4 +1,4 @@
-//! "Add a downloaded file": some sites forbid automated access, so the person
+//! "Add downloaded file": some sites forbid automated access, so the person
 //! downloads a symbol or footprint file and drops it on the Library aside.
 //!
 //! Local rules:

@@ -87,10 +87,16 @@ pub static CONTENT_FORMATS: &[ContentFormat] = &[
         options: &[
             ("profile", &["generic"]),
             ("flavour", &["plain", "grouped"]),
+            ("dnp", &["list", "exclude"]),
         ],
         status: Status::Ready,
     },
-    ready("bom_xlsx", "Bill of materials (spreadsheet)"),
+    ContentFormat {
+        id: "bom_xlsx",
+        label: "Bill of materials (spreadsheet)",
+        options: &[("dnp", &["list", "exclude"])],
+        status: Status::Ready,
+    },
     ContentFormat {
         id: "cpl_csv",
         label: "Component placement (CSV)",
@@ -415,6 +421,14 @@ fn text_entry(name: String, kind: &str, text: String) -> PackageEntry {
     }
 }
 
+fn package_bom_dnp(options: &BTreeMap<String, String>) -> Result<crate::BomDnp, String> {
+    match options.get("dnp").map(String::as_str) {
+        None | Some("list") => Ok(crate::BomDnp::List),
+        Some("exclude") => Ok(crate::BomDnp::Exclude),
+        Some(other) => Err(format!("unknown dnp option: {other}")),
+    }
+}
+
 fn render_content(
     p: &Project,
     c: &PackageContent,
@@ -510,13 +524,13 @@ fn render_content(
         ),
         "bom_csv" if c.options.get("flavour").is_some_and(|v| v == "grouped") => one(
             "csv",
-            crate::bom_artifact_csv(p, &[], variant, crate::BomDnp::List)?,
+            crate::bom_artifact_csv(p, &[], variant, package_bom_dnp(&c.options)?)?,
         ),
         "bom_csv" => one("csv", crate::bom_csv(p, &[], variant)?),
         "bom_xlsx" => Ok(vec![PackageEntry {
             name: name(None, None, Some("xlsx"))?,
             kind: c.kind.clone(),
-            bytes: crate::bom_xlsx(p, &[], variant, crate::BomDnp::List)?,
+            bytes: crate::bom_xlsx(p, &[], variant, package_bom_dnp(&c.options)?)?,
         }]),
         "cpl_csv" => one("csv", cpl_prototype(p, variant)?),
         "ipc2581" => one("xml", crate::ipc2581_text(p)?),
@@ -693,7 +707,11 @@ pub fn build_package_with_previous(
         let mut names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
         names.push(n.clone());
         names.sort();
-        entries.push(text_entry(n, &c.kind, crate::fab_readme_text(p, &names)?));
+        entries.push(text_entry(
+            n,
+            &c.kind,
+            crate::fab_readme_text(p, &names, variant)?,
+        ));
     }
     for c in def.files.iter().filter(|c| c.format == "revision_notes") {
         let n = expand(&c.name, &t, None, Some("NOTES"), Some("txt"))?;
@@ -842,6 +860,25 @@ mod tests {
     }
 
     #[test]
+    fn prototype_fab_package_carries_revision_notes() -> Result<(), String> {
+        let def = bundled_packages()
+            .iter()
+            .find(|d| d.id == "fab_prototype")
+            .cloned()
+            .ok_or("missing")?;
+        let p = Project {
+            name: "TestBoard".into(),
+            ..Project::default()
+        };
+        let out = build_package(&p, &def, None)?;
+        assert!(
+            out.entries.iter().any(|e| e.contains("-revision-notes-")),
+            "the prototype fab package lists revision notes"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn repeat_export_is_byte_identical() -> Result<(), String> {
         let by = |id: &str| bundled_packages().iter().find(|d| d.id == id).cloned();
         let def = by("fab_prototype").ok_or("missing")?;
@@ -929,6 +966,88 @@ mod tests {
             String::from_utf8_lossy(grouped).contains("# 0 lines, 0 parts"),
             "the grouped list ends with its summary line"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn bom_package_entries_honour_dnp_option() -> Result<(), String> {
+        use pcbcraft_doc::{Component, Pin, Variant};
+        use pcbcraft_geom::Point;
+        let mut p = Project {
+            name: "TestBoard".into(),
+            ..Project::default()
+        };
+        for (id, reference) in [(1, "R1"), (2, "R2")] {
+            p.components.push(Component {
+                sourcing: Default::default(),
+                sheet: 0,
+                instance: None,
+                prototype: None,
+                id,
+                reference: reference.into(),
+                value: "10k".into(),
+                kind: "resistor".into(),
+                position: Point::new(10.0, 10.0),
+                rotation: 0.0,
+                pins: vec![
+                    Pin {
+                        number: "1".into(),
+                        offset: Point::new(-1.0, 0.0),
+                        net: None,
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        appearances: vec![],
+                        name: String::new(),
+                        unit: 1,
+                    },
+                    Pin {
+                        number: "2".into(),
+                        name: String::new(),
+                        offset: Point::new(1.0, 0.0),
+                        net: None,
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        unit: 1,
+                        appearances: vec![],
+                    },
+                ],
+                units: vec![],
+                library_symbol: None,
+                library_footprint: None,
+                fields: vec![],
+                compliance: Default::default(),
+                include_in_bom: true,
+                include_in_placement: true,
+                part: None,
+            });
+        }
+        p.variants.push(Variant {
+            name: "Build A".into(),
+            note: None,
+            dnp: vec![2],
+            footprints: vec![],
+        });
+        p.validate()?;
+
+        let mut def = bundled_packages()
+            .iter()
+            .find(|d| d.id == "assembly_workbook")
+            .cloned()
+            .ok_or("missing")?;
+        for f in &mut def.files {
+            f.options.insert("dnp".into(), "exclude".into());
+        }
+        assert!(availability(&def)?.available);
+        let out = build_package(&p, &def, Some("Build A"))?;
+        let (_, grouped) = out
+            .files
+            .iter()
+            .find(|(n, _)| n.ends_with("-grouped-A.csv"))
+            .ok_or("no grouped list was rendered")?;
+        let text = String::from_utf8_lossy(grouped);
+        assert!(!text.contains("DNP"));
+        assert!(!text.contains("R2"));
+        assert!(text.contains("R1"));
         Ok(())
     }
 }

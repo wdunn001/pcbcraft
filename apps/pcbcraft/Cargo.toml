@@ -18,7 +18,7 @@ serde_json.workspace = true
 eframe = { workspace = true, features = ["accesskit"] }
 pcbcraft-assistant.workspace = true
 pcbcraft-library.workspace = true
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 rfd = "0.15"
 

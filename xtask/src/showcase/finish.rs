@@ -1,13 +1,10 @@
 //! Board finish: holes, plane vias, pours, stitching, classes, pair rules, silk, user layers, builds and jobs.
-//!
 //! # Rules
 //! - Pour after tracks; each fill uses the copper present at check time.
 //! - Post-pour vias use geometry first, then one whole-board check per round.
-//!
 //! # Dependencies
 //! - xtask/src/showcase/board.rs
 //! - xtask/src/showcase/design.rs
-//!
 //! # Do not
 //! - Place a part here.
 use super::board::{self, pad_at};

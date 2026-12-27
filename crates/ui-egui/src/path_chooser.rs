@@ -36,6 +36,10 @@ pub(crate) enum Purpose {
     SaveLibrary,
     /// Add a folder of collections as a library source.
     AddSource,
+    /// Write selected symbols to one library file.
+    ExportSymbol,
+    /// Write selected footprints into a folder.
+    ExportFootprint,
     /// Pick an earlier fabrication package ZIP for the revision notes.
     PreviousPackage,
     /// Pick an interface rule profile file to preview.
@@ -57,8 +61,8 @@ impl Purpose {
     fn kind(self) -> Kind {
         match self {
             Self::LoadLibrary => Kind::File,
-            Self::SaveLibrary => Kind::Save,
-            Self::AddSource => Kind::Folder,
+            Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
+            Self::AddSource | Self::ExportFootprint => Kind::Folder,
             Self::PreviousPackage | Self::RuleProfile => Kind::File,
         }
     }
@@ -66,6 +70,8 @@ impl Purpose {
     fn extension(self) -> &'static str {
         match self {
             Self::PreviousPackage => PACKAGE_EXTENSION,
+            Self::ExportSymbol => "kicad_sym",
+            Self::ExportFootprint => LIBRARY_EXTENSION,
             Self::RuleProfile => "toml",
             _ => LIBRARY_EXTENSION,
         }
@@ -75,6 +81,8 @@ impl Purpose {
             Self::LoadLibrary => t!("chooser.title.load_library"),
             Self::SaveLibrary => t!("chooser.title.save_library"),
             Self::AddSource => t!("chooser.title.add_source"),
+            Self::ExportSymbol => t!("chooser.title.export_symbol"),
+            Self::ExportFootprint => t!("chooser.title.export_footprint"),
             Self::PreviousPackage => t!("chooser.title.previous_package"),
             Self::RuleProfile => t!("chooser.title.rule_profile"),
         }
@@ -82,14 +90,35 @@ impl Purpose {
     fn file_tip(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.package.tip"),
+            Self::ExportSymbol => t!("chooser.export_symbol.file.tip"),
             _ => t!("chooser.file.tip"),
         }
     }
     fn empty_text(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.empty.packages"),
+            Self::ExportSymbol => t!("chooser.export_symbol.empty"),
+            Self::ExportFootprint => t!("chooser.export_footprint.empty"),
             Self::RuleProfile => t!("chooser.empty.profiles"),
             _ => t!("chooser.empty"),
+        }
+    }
+    fn folder_accept_label_and_tip(self) -> (String, String) {
+        match self {
+            Self::ExportFootprint => (
+                t!("chooser.export_footprint.folder"),
+                t!("chooser.export_footprint.folder.tip"),
+            ),
+            _ => (t!("chooser.choose_folder"), t!("chooser.choose_folder.tip")),
+        }
+    }
+    fn save_accept_label_and_tip(self) -> (String, String) {
+        match self {
+            Self::ExportSymbol => (
+                t!("chooser.export_symbol.save"),
+                t!("chooser.export_symbol.save.tip"),
+            ),
+            _ => (t!("chooser.save_here"), t!("chooser.save_here.tip")),
         }
     }
     fn accept_label_and_tip(self) -> (String, String) {
@@ -209,12 +238,14 @@ impl App {
         let start = make_folder.or(beside_design).unwrap_or_else(home_dir);
         let chooser = &mut self.chooser;
         chooser.purpose = Some(purpose);
-        chooser.name = format!("library.{LIBRARY_EXTENSION}");
+        chooser.name = match purpose {
+            Purpose::ExportSymbol => "symbols.kicad_sym".into(),
+            _ => format!("library.{LIBRARY_EXTENSION}"),
+        };
         chooser.enter(start);
     }
 
     /// True while the chooser is on screen.
-    #[cfg(test)]
     pub(crate) fn chooser_open(&self) -> bool {
         self.chooser.purpose.is_some()
     }
@@ -379,11 +410,9 @@ impl App {
                 };
                 ui.horizontal(|ui| {
                     let (label, tip) = match kind {
-                        Kind::Folder => {
-                            (t!("chooser.choose_folder"), t!("chooser.choose_folder.tip"))
-                        }
+                        Kind::Folder => purpose.folder_accept_label_and_tip(),
                         Kind::File => purpose.accept_label_and_tip(),
-                        Kind::Save => (t!("chooser.save_here"), t!("chooser.save_here.tip")),
+                        Kind::Save => purpose.save_accept_label_and_tip(),
                     };
                     let accepted =
                         button::primary_button(ui, None, &label, &tip, Size::Normal, ok).clicked();

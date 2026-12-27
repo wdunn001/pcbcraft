@@ -392,7 +392,7 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
             ("323", 3, 0.65, 2.0, 1.25, 2.2, 1.0),
             ("523", 5, 0.65, 1.7, 1.25, 1.9, 1.0),
             ("89", 3, 1.0, 4.5, 2.5, 6.2, 1.5),
-            ("23", 3, 0.95, 2.9, 1.3, 2.8, 1.1),
+            ("23", 3, 0.95, 2.9, 1.3, 2.4, 1.1),
         ];
         if let Some((code, pins, pitch, length, width, span, height)) =
             table.iter().find(|entry| digits.starts_with(entry.0))
@@ -402,13 +402,19 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
                 .ok()
                 .filter(|over| [3, 4, 5, 6, 8].contains(over))
                 .unwrap_or(*pins);
+            // SOT-23-5 and SOT-23-6 have a wider body and span than SOT-23.
+            let (width, span) = if *code == "23" && pin_count > 3 {
+                (1.6, 2.8)
+            } else {
+                (*width, *span)
+            };
             return Ok((
                 PackageFamily::Sot,
                 pin_count,
                 *pitch,
                 *length,
-                *width,
-                *span,
+                width,
+                span,
                 *height,
             ));
         }
@@ -437,7 +443,7 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
                     }
                     "SSOP" => {
                         let length = ((pins / 2) as f64 - 1.0) * 0.635 + 2.4;
-                        (pins, 0.635, 3.9, 5.6, length, 1.1)
+                        (pins, 0.635, 3.9, 6.0, length, 1.1)
                     }
                     _ => {
                         let length = ((pins / 2) as f64 - 1.0) * 1.27 + 2.4;
@@ -466,7 +472,7 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
             }
             let per_side = pins / 4;
             let body_side = (per_side as f64 - 1.0) * 0.5 + 1.5;
-            let span = body_side + 2.9;
+            let span = body_side + 2.0;
             return Ok((
                 PackageFamily::GullWing,
                 pins,
@@ -503,7 +509,8 @@ fn parse_package_name(name: &str) -> Result<PackageShape, String> {
                 return Ok((PackageFamily::Dip, pins, 2.54, length, 2.54, 2.54, 3.3));
             }
             let length = ((pins / 2) as f64 - 1.0) * 2.54 + 4.06;
-            let span = length + 2.54;
+            // The span is the distance between the pin rows.
+            let span = if pins >= 32 { 15.24 } else { 7.62 };
             return Ok((PackageFamily::Dip, pins, 2.54, length, 6.35, span, 3.3));
         }
     }

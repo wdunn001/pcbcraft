@@ -41,6 +41,8 @@ fn main() {
     });
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "cloud-web"))]
+mod cloud;
 #[cfg(target_arch = "wasm32")]
 mod wasm_host;
 
@@ -81,20 +83,32 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
             eframe::WebOptions::default(),
             Box::new(move |cc| {
                 let session = pcbcraft_mcp::shared(opening_session(cc.storage));
-                Ok(Box::new(WithFonts::new(
-                    pcbcraft_ui_egui::App::new(cc, session, None, None, false)
-                        .with_web_transport(transport, offline)
-                        .with_distributors(
-                            distributors,
-                            std::sync::Arc::new(browser_keys::BrowserSourceKeys),
-                        )
-                        .with_host(pcbcraft_ui_egui::Host {
-                            http: None,
-                            transport: Some(std::sync::Arc::new(browser_keys::BrowserTransport)),
-                            keys: Some(std::sync::Arc::new(browser_keys::BrowserKeys)),
-                        })
-                        .with_project_host(Box::new(wasm_host)),
-                )))
+                let app = pcbcraft_ui_egui::App::new(cc, session, None, None, false)
+                    .with_web_transport(transport, offline)
+                    .with_distributors(
+                        distributors,
+                        std::sync::Arc::new(browser_keys::BrowserSourceKeys),
+                    )
+                    .with_host(pcbcraft_ui_egui::Host {
+                        http: None,
+                        transport: Some(std::sync::Arc::new(browser_keys::BrowserTransport)),
+                        keys: Some(std::sync::Arc::new(browser_keys::BrowserKeys)),
+                    })
+                    .with_project_host(Box::new(wasm_host))
+                    .with_cloud_open_url(Box::new(|url: &str| {
+                        if let Some(window) = web_sys::window() {
+                            let _ = window.open_with_url_and_target(url, "_blank");
+                        }
+                    }));
+                #[cfg(feature = "cloud-web")]
+                let app = {
+                    let mut wired = app;
+                    wired
+                        .cloud
+                        .connect(crate::cloud::Service::new(cc.egui_ctx.clone()));
+                    wired
+                };
+                Ok(Box::new(WithFonts::new(app)))
             }),
         )
         .await

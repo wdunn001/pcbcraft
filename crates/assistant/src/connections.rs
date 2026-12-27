@@ -54,13 +54,13 @@ const NOTE_LLAMA_CPP: &str = "Start the server with a model whose chat template 
 /// Local servers first, then a custom address of each protocol.
 pub const PRESETS: &[Preset] = &[
     Preset {
-        name: "Local model server",
+        name: "Ollama",
         base_url: "http://localhost:11434/v1",
         protocol: Protocol::OpenAi,
         note: NOTE_OLLAMA,
     },
     Preset {
-        name: "Second local server",
+        name: "llama.cpp server",
         base_url: "http://localhost:8080/v1",
         protocol: Protocol::OpenAi,
         note: NOTE_LLAMA_CPP,

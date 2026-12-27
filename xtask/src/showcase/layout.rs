@@ -1,6 +1,5 @@
 //! Showcase part placement by block, plus a reference and value label audit.
-//!
-//! The audit flags labels on another label, part or board edge without opening the app.
+//! The audit flags overlap with another label, a part or the board edge without opening the app.
 //!
 //! # Rules
 //! - Coordinates are millimetres from the top-left corner of the board.

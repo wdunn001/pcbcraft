@@ -327,6 +327,7 @@ fn paint(ui: &Ui, rect: egui::Rect, unit: &str, focused: bool, error: bool, t: &
 mod tests {
     use super::*;
     use crate::ui_kit::testing::{context, frame, key};
+    use egui::Event;
 
     /// The box paints its value, and the value is visible (not clipped away).
     #[test]
@@ -497,6 +498,41 @@ mod tests {
             });
         }
         assert_eq!(value, 10.0, "clamped at the maximum");
+    }
+
+    /// A refused entry keeps the stored value and paints the plain message.
+    #[test]
+    fn a_bad_entry_keeps_the_old_value_and_shows_the_plain_message() -> Result<(), String> {
+        let ctx = context(true);
+        let spec = NumberSpec::default();
+        let mut value = 0.25;
+        focus_and_settle(&ctx, &mut value, &spec);
+        let select_all = |pressed: bool| Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::A),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frame(&ctx, vec![select_all(true), select_all(false)], |ui| {
+            number_field(ui, "x", &mut value, &spec, "X position", "Move along X");
+        });
+        frame(&ctx, vec![Event::Text("abc".into())], |ui| {
+            number_field(ui, "x", &mut value, &spec, "X position", "Move along X");
+        });
+        frame(&ctx, key(Key::Enter), |ui| {
+            number_field(ui, "x", &mut value, &spec, "X position", "Move along X");
+        });
+        let out = frame(&ctx, vec![], |ui| {
+            number_field(ui, "x", &mut value, &spec, "X position", "Move along X");
+        });
+        assert_eq!(value, 0.25, "abc leaves the stored value alone");
+        let msg = "Type a number such as 0,2";
+        let painted = out.shapes.iter().any(
+            |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == msg),
+        );
+        assert!(painted, "the plain refusal is painted: {msg}");
+        Ok(())
     }
 
     /// Escape puts the shown text back to the stored value.

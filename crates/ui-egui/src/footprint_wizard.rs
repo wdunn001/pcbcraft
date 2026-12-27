@@ -1,18 +1,33 @@
 //! The "Generate footprint" form of the library editor: pick a package
 //! family, type the datasheet numbers, see the pads, and load the result
 //! into the footprint editor like any hand-made footprint.
+//!
+//! # Rules
+//! - Families match `pcbcraft_library::generate_footprint` ids, including TSSOP, DFN, LGA, SOD and TO.
+//! - Optional terminal width maps to land pattern `lead_width`; zero keeps each family's default.
+//!
+//! # Dependencies
+//! - crates/library/src/footprint_generate.rs [`generate_footprint`]
+//! - crates/ui-egui/src/authoring.rs (library editor draft)
 use super::*;
 use crate::a11y::Named;
 use pcbcraft_library::{FootprintDefinition, LandPatternDensity, LandPatternParams};
 
-const FAMILIES: [(&str, &str); 11] = [
+const FAMILIES: [(&str, &str); 18] = [
     ("chip_2terminal", "Chip (two pins)"),
+    ("sod", "SOD"),
     ("sot", "SOT"),
     ("soic", "SOIC"),
+    ("tssop", "TSSOP"),
+    ("ssop", "SSOP"),
+    ("msop", "MSOP"),
     ("qfp", "QFP"),
     ("qfn", "QFN"),
+    ("dfn", "DFN"),
     ("bga", "BGA"),
+    ("lga", "LGA"),
     ("dip", "DIP"),
+    ("to_single", "TO, single row"),
     ("header_single", "Header, one row"),
     ("header_double", "Header, two rows"),
     ("radial", "Radial leads"),
@@ -30,6 +45,7 @@ pub(super) struct Wizard {
     pub body_length: f64,
     pub body_width: f64,
     pub row_spacing: f64,
+    pub lead_width: f64,
     pub lead_diameter: f64,
     pub grid_rows: u32,
     pub grid_cols: u32,
@@ -48,6 +64,7 @@ impl Default for Wizard {
             body_length: 5.0,
             body_width: 5.0,
             row_spacing: 0.0,
+            lead_width: 0.0,
             lead_diameter: 0.0,
             grid_rows: 8,
             grid_cols: 8,
@@ -72,6 +89,7 @@ impl Wizard {
             body_length: self.body_length,
             body_width: self.body_width,
             row_spacing: self.row_spacing,
+            lead_width: self.lead_width,
             lead_diameter: self.lead_diameter,
             grid_rows: self.grid_rows,
             grid_cols: self.grid_cols,
@@ -151,13 +169,32 @@ impl App {
                         .named("Footprint name")
                         .on_hover_text("Name the footprint will have in the project library.");
                 });
-                field(ui, "Pitch", "Distance from one pin centre to the next.", &mut w.pitch);
-                if w.family == "bga" {
-                    count(ui, "Rows", "Balls from top to bottom.", &mut w.grid_rows, 40);
-                    count(ui, "Columns", "Balls from left to right.", &mut w.grid_cols, 40);
-                    field(ui, "Ball size", "Ball diameter; leave 0 for the default.", &mut w.lead_diameter);
-                } else if !matches!(w.family, "chip_2terminal" | "radial" | "axial") {
-                    count(ui, "Pins", "Total number of pins.", &mut w.pin_count, 256);
+                if !matches!(w.family, "chip_2terminal" | "sod") {
+                    field(ui, "Pitch", "Distance from one pin centre to the next.", &mut w.pitch);
+                }
+                if matches!(w.family, "bga" | "lga") {
+                    let grid_label = if w.family == "bga" {
+                        ("Rows", "Balls from top to bottom.", "Columns", "Balls from left to right.")
+                    } else {
+                        ("Rows", "Lands from top to bottom.", "Columns", "Lands from left to right.")
+                    };
+                    count(ui, grid_label.0, grid_label.1, &mut w.grid_rows, 40);
+                    count(ui, grid_label.2, grid_label.3, &mut w.grid_cols, 40);
+                    if w.family == "bga" {
+                        field(
+                            ui,
+                            "Ball size",
+                            "Ball diameter; leave 0 for the default.",
+                            &mut w.lead_diameter,
+                        );
+                    }
+                } else if !matches!(w.family, "chip_2terminal" | "radial" | "axial" | "sod") {
+                    let (pin_label, pin_tip, pin_max) = if w.family == "to_single" {
+                        ("Pins", "Number of leads in the row.", 7)
+                    } else {
+                        ("Pins", "Total number of pins.", 256)
+                    };
+                    count(ui, pin_label, pin_tip, &mut w.pin_count, pin_max);
                 }
                 if w.family != "header_single" {
                     field(ui, "Body length", "Package body, left to right.", &mut w.body_length);
@@ -166,8 +203,34 @@ impl App {
                 if matches!(w.family, "dip" | "header_double") {
                     field(ui, "Row spacing", "Distance between the two pin rows; 0 picks the standard.", &mut w.row_spacing);
                 }
-                if matches!(w.family, "dip" | "header_single" | "header_double" | "radial" | "axial") {
+                if matches!(w.family, "soic" | "sot" | "tssop" | "ssop" | "msop" | "qfp") {
+                    field(ui, "Lead span", "Width across the lead tips, from the drawing; 0 picks a typical one.", &mut w.row_spacing);
+                }
+                if matches!(
+                    w.family,
+                    "dip" | "header_single" | "header_double" | "radial" | "axial" | "to_single"
+                ) {
                     field(ui, "Lead size", "Lead diameter; 0 picks a default.", &mut w.lead_diameter);
+                }
+                if matches!(
+                    w.family,
+                    "soic"
+                        | "sot"
+                        | "tssop"
+                        | "ssop"
+                        | "msop"
+                        | "qfp"
+                        | "qfn"
+                        | "dfn"
+                        | "lga"
+                        | "sod"
+                ) {
+                    field(
+                        ui,
+                        "Terminal width",
+                        "Pad width on the footprint; 0 picks a default.",
+                        &mut w.lead_width,
+                    );
                 }
                 if w.family == "qfn" {
                     field(ui, "Thermal pad", "Centre pad size; 0 sizes it from the body.", &mut w.thermal_size);

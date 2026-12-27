@@ -9,6 +9,7 @@
 //! # Dependencies
 //! - docs/doc-standard.md
 //! - xtask/doc-ratchet.toml
+//! - xtask/src/doc_issue_refs.rs
 //! - xtask/src/main.rs
 //!
 //! # Do not
@@ -598,6 +599,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         impls.extend(find_impls(rel, text));
     }
     errors.extend(check_traits(&defs, &impls, &ratchet.pending));
+    if let Err(message) = crate::doc_issue_refs::check(&root) {
+        errors.push(message);
+    }
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).map_err(|e| e.to_string())?;
     errors.extend(check_agents(&agents));
     if !args.iter().any(|a| a == "--static") || args.iter().any(|a| a == "--write-ratchet") {

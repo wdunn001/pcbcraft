@@ -88,7 +88,15 @@ pub struct RasterOptions {
 }
 
 impl RasterOptions {
-    /// Checks dpi, margin and registration fields before any raster work runs.
+    /// Checks the raster settings against their limits.
+    ///
+    /// # Rules
+    /// - `dpi` must be between 300 and 4800.
+    /// - `margin_mm` must be between 0 and 50.
+    /// - When `registration` is set, `inset_mm` is 0 to 20 and `size_mm` is
+    ///   positive up to 50.
+    /// - The finished image may not exceed 64 million pixels (checked in
+    ///   `layer_raster`).
     pub fn validate(&self) -> Result<(), String> {
         if !(MIN_DPI..=MAX_DPI).contains(&self.dpi) {
             return Err(format!(

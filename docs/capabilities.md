@@ -17,8 +17,9 @@ project recovery, including on a normal close.
 
 ## Schematic
 
-Built-in two-pin symbols (resistor, capacitor, LED, connector). Explicit logical
-nets. Orthogonal pin-to-pin wires and free-form wires with editable vertices.
+Built-in two-pin symbols (resistor, capacitor, LED, connector). Project-library
+symbols support graphical pin styles. Explicit logical nets. Orthogonal pin-to-pin
+wires and free-form wires with editable vertices.
 Local, global, hierarchical and power symbols; junctions; no-connect flags.
 Free graphics: line, rectangle, circle, arc, polygon, text. Multi-unit symbols
 share one reference and footprint; units move independently.
@@ -30,24 +31,27 @@ inclusion flags, bill of materials grouping.
 ## Board
 
 Front SMD and plated through-hole pads (circle, rectangle, roundrect, oval).
-Straight, two-segment orthogonal and arc tracks. Plated vias, including stitch
-grids. Teardrop copper grown where tracks meet pads and vias, removed in one
-pass, exported with other filled copper. Poured zones with cutouts; unfilled
-zones are outline only. Rectangular
-or polygonal outline, circular cutouts, Edge.Cuts export. Copper move, width
-and layer edits update clearance findings. Step-and-repeat arrays, placement
-locks, edge docking, castellated pad flags.
+Unplated footprint pads plus board mounting holes, routed slots and rectangular
+edge notches. Straight, two-segment orthogonal and arc tracks. Plated vias,
+including stitch grids. Teardrop copper grown where tracks meet pads and vias,
+removed in one pass, exported with other filled copper. Poured zones with
+cutouts; unfilled zones are outline only. Rectangular or polygonal outline,
+circular cutouts, Edge.Cuts export. Copper move, width and layer edits update
+clearance findings. Step-and-repeat arrays, placement locks, edge docking,
+castellated pad flags.
 
 Net classes set default width, clearance, length targets and a maximum routed
 length that the design rule check enforces. Per-net length targets, width
-bounds, net-pair gaps, rectangular rule areas. Assembly variants with
-do-not-populate sets and footprint swaps.
+bounds, net-pair gaps, rectangular rule areas. Built-in interface rule profiles
+and profiles loaded from disk apply as one undo step from the Rules tab.
+Assembly variants with do-not-populate sets and footprint swaps.
 
 ## Libraries
 
 Search and preview installed symbol and footprint libraries, including inherited
 definitions. Place, assign in bulk by reference wildcard, embed used geometry.
-Project-library editors for pins, pads and drawing primitives. `.pcbcraft-lib`
+Project-library editors for pins, pads and drawing primitives. IPC land-pattern
+generate and read-only footprint or symbol check commands. `.pcbcraft-lib`
 round-trip. The 3D view draws a part's model file, or a generated body when it
 has none.
 Per-footprint clearance and mask/paste margin overrides are stored; only the
@@ -78,17 +82,22 @@ File > Export > More… > Compliance data report writes it into the make folder.
 ## Export
 
 RS-274X Gerber (front/back copper, outline with cutouts), Excellon (including
-plated/unplated split and oval slots), solder mask and paste, stencil SVG with pad apertures, drill map,
-fabrication readme, netlist, BOM CSV, DXF, pick-and-place and silkscreen
-layers. PNG and SVG previews; plot report CSVs. Native project
-is `.pcbcraft`.
+plated/unplated split and oval slots), solder mask and paste, stencil SVG with
+pad apertures, drill map, fabrication readme, netlist, BOM CSV, DXF,
+pick-and-place and positive plots of drawn machine layers. Named output jobs
+rerun gerbers, netlist, bill of materials, placement, DXF, panel copies,
+layer plots and fabrication-layer PNG rasters. Panel export duplicates
+fabrication outputs for every copy in the grid. PNG and SVG previews; plot
+report CSVs. Native project is `.pcbcraft`.
 
 ## Engine and MCP
 
 Typed commands with JSON schemas, atomic batches, stable IDs, revision guards,
-32-step undo, validated saves. `pcbcraft-cli commands` lists the engine
-surface. MCP exposes those commands plus library search, recent files, inspect,
-export and rasters. Headless session or loopback bridge into the live desktop.
+32-step undo, validated saves. Fork `main` lists **306** engine commands and
+**359** MCP tools; see [getting-started.md](getting-started.md#cli-and-mcp).
+`pcbcraft-cli commands` prints the engine surface. MCP exposes those commands
+plus library search, recent files, inspect, export helpers and rasters.
+Headless session or loopback bridge into the live desktop.
 The shared UI compiles to WebAssembly. In the browser, Open picks a design
 file, Save and some exports download files, and the other exports need the
 desktop app.

@@ -1,9 +1,7 @@
 //! `cargo xtask showcase` builds `examples/` from `design.rs` with byte-stable engine commands.
-//!
 //! # Rules
-//! - Only engine commands mutate the project; the final save is the sole file write.
+//! - Only engine commands mutate the project. The final save is the sole file write.
 //! - Output ignores time, environment and hash-map iteration order.
-//!
 //! # Dependencies
 //! - xtask/src/showcase/design.rs
 //! - xtask/src/showcase/parts.rs
@@ -12,7 +10,6 @@
 //! - xtask/src/showcase/simulation.rs
 //! - crates/engine/src/lib.rs
 //! - crates/io/src/lib.rs
-//!
 //! # Do not
 //! - Read a third-party library file; every part is defined in `parts.rs`.
 mod board;

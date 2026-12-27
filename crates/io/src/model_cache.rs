@@ -184,7 +184,7 @@ impl ModelCache {
     #[cfg(target_arch = "wasm32")]
     pub fn lookup(&self, path: &str, cad_part: Option<&str>) -> ModelLookup {
         let _ = (path, cad_part);
-        ModelLookup::Failed("Model files load in the desktop app.".into())
+        ModelLookup::Failed("Model files cannot be used in the browser yet.".into())
     }
 
     #[cfg(not(target_arch = "wasm32"))]

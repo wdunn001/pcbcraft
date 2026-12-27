@@ -139,6 +139,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_shipped_preset_file_records_source_and_retrieved_comments() -> Result<(), String> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machine-profiles");
+        for id in builtin_machine_profile_ids() {
+            let path = root.join(format!("{id}.toml"));
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| format!("read preset file {id}: {e}"))?;
+            let mut lines = text.lines();
+            let source = lines.next().ok_or_else(|| format!("{id}.toml is empty"))?;
+            let retrieved = lines
+                .next()
+                .ok_or_else(|| format!("{id}.toml has no retrieved line"))?;
+            if !source.starts_with("# Source:") {
+                return Err(format!("{id}.toml must start with a Source comment"));
+            }
+            if !retrieved.starts_with("# Retrieved:") {
+                return Err(format!("{id}.toml must have a Retrieved comment on line 2"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_builtin_preset_parses_and_validates() -> Result<(), String> {
         for id in builtin_machine_profile_ids() {
             let profile = builtin_machine_profile(&id)?;

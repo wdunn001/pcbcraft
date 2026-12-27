@@ -622,6 +622,35 @@ impl App {
         }
     }
 
+    /// Dismiss the marks and reading of a measure nobody is holding any more.
+    ///
+    /// Run once at the end of every frame, so a toolbar button, a hotkey, a
+    /// menu entry, a tab switch or anything added later dismisses them without
+    /// a line of its own. Covers the canvas ruler and the plot viewer's.
+    pub(super) fn dismiss_unused_measures(&mut self) {
+        let mut dropped = self.plot_viewer.end_frame();
+        if !matches!(self.tool, Tool::Measure)
+            && let Some((a, second)) = self.edit.measure.take()
+        {
+            // The status strip still carries the prompt or the reading.
+            let said = match second {
+                // A tab switch flips the sign of the angle, so match both.
+                Some(b) => [true, false]
+                    .iter()
+                    .any(|up| self.message == measure_text(a, b, *up)),
+                None => self.message == t!("status.measure_click.measure_click_the_second_point"),
+            };
+            if said {
+                self.message.clear();
+            }
+            dropped = true;
+        }
+        if dropped && let Some(ctx) = &self.repaint {
+            // Parts of this frame were painted before the tool changed.
+            ctx.request_repaint();
+        }
+    }
+
     // ----- cleanup -----
 
     pub(super) fn cleanup_tracks(&mut self) {

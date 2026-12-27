@@ -11,6 +11,8 @@ const MAX_PATH: usize = 256;
 const MAX_DESC: usize = 256;
 const MAX_OUTPUT: usize = 128;
 const MAX_MANIFEST_BYTES: usize = 65_536;
+/// Largest referenced file read while verifying or computing `content_hash`.
+const MAX_REFERENCED_FILE_BYTES: u64 = 8_388_608;
 const MAX_TEMPLATES: usize = 32;
 const MAX_BUNDLES: usize = 32;
 const MAX_IMPORTERS: usize = 32;
@@ -93,7 +95,39 @@ fn check_relative_path(label: &str, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_content_hash(expected: &str, bytes: &[u8]) -> Result<(), String> {
+fn read_referenced_file(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let full = root.join(path);
+    let meta = std::fs::metadata(&full)
+        .map_err(|e| format!("could not read referenced file {path}: {e}"))?;
+    if meta.len() > MAX_REFERENCED_FILE_BYTES {
+        return Err(format!("referenced file too large: {path}"));
+    }
+    std::fs::read(&full).map_err(|e| format!("could not read referenced file {path}: {e}"))
+}
+
+fn digest_referenced_files(root: &Path, paths: &[String]) -> Result<[u8; 32], String> {
+    let mut hasher = Sha256::new();
+    for path in paths {
+        hasher.update(path.as_bytes());
+        hasher.update([0]);
+        let data = read_referenced_file(root, path)?;
+        let len =
+            u64::try_from(data.len()).map_err(|_| format!("referenced file too large: {path}"))?;
+        hasher.update(len.to_le_bytes());
+        hasher.update(&data);
+    }
+    Ok(hasher.finalize().into())
+}
+
+fn format_content_hash(digest: [u8; 32]) -> String {
+    let hex = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    format!("sha256:{hex}")
+}
+
+fn verify_content_hash(expected: &str, digest: [u8; 32]) -> Result<(), String> {
     if expected.is_empty() {
         return Ok(());
     }
@@ -105,45 +139,37 @@ fn verify_content_hash(expected: &str, bytes: &[u8]) -> Result<(), String> {
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("content_hash must be 64 hex digits after sha256:".into());
     }
-    let digest = Sha256::digest(bytes);
     let got = digest
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     if got != hex {
-        return Err("content_hash does not match the manifest file".into());
+        return Err("content_hash does not match the referenced plugin files".into());
     }
     Ok(())
 }
 
-/// Parse and validate `plugin.toml` bytes relative to `root`.
+/// Returns the `sha256:` digest of files referenced by a manifest (manifest excluded).
 ///
-/// # Rules
-/// - Schema must be 1; ids must be unique within export templates.
-/// - Every referenced path must exist under `root`.
-///
-/// # Dependencies
-/// - crates/plugin/SCHEMA.md
-///
-/// # Do not
-/// - Load template bodies here; only manifest metadata.
-pub fn parse_manifest(root: &Path, bytes: &[u8]) -> Result<PluginManifest, String> {
+/// Paths are taken from export templates, rule set bundles and importers, sorted by
+/// relative path. Each file contributes its path, length and bytes to the hash.
+pub fn referenced_files_content_hash(root: &Path, bytes: &[u8]) -> Result<String, String> {
+    let paths = referenced_paths_from_manifest_bytes(root, bytes)?;
+    let digest = digest_referenced_files(root, &paths)?;
+    Ok(format_content_hash(digest))
+}
+
+fn referenced_paths_from_manifest_bytes(root: &Path, bytes: &[u8]) -> Result<Vec<String>, String> {
     if bytes.len() > MAX_MANIFEST_BYTES {
         return Err("plugin manifest is too large".into());
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "plugin manifest must be utf-8")?;
     let doc: ManifestDoc =
         toml::from_str(text).map_err(|e| format!("invalid plugin manifest: {e}"))?;
-    if doc.schema != 1 {
-        return Err(format!("unsupported plugin schema {}", doc.schema));
-    }
-    if !valid_id(&doc.id) {
-        return Err("plugin id must be lowercase letters, digits or hyphens".into());
-    }
-    bounded("plugin name", &doc.name, MAX_NAME)?;
-    bounded("plugin version", &doc.version, MAX_VERSION)?;
-    bounded("plugin license", &doc.license, MAX_LICENSE)?;
-    verify_content_hash(&doc.content_hash, bytes)?;
+    validate_referenced_paths(root, &doc)
+}
+
+fn validate_referenced_paths(root: &Path, doc: &ManifestDoc) -> Result<Vec<String>, String> {
     if doc.export_templates.len() > MAX_TEMPLATES {
         return Err(format!("at most {MAX_TEMPLATES} export templates allowed"));
     }
@@ -153,6 +179,7 @@ pub fn parse_manifest(root: &Path, bytes: &[u8]) -> Result<PluginManifest, Strin
     if doc.importers.len() > MAX_IMPORTERS {
         return Err(format!("at most {MAX_IMPORTERS} importers allowed"));
     }
+    let mut paths = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     for entry in &doc.export_templates {
         if !valid_id(&entry.id) {
@@ -172,12 +199,14 @@ pub fn parse_manifest(root: &Path, bytes: &[u8]) -> Result<PluginManifest, Strin
         if !full.is_file() {
             return Err(format!("export template file missing: {}", entry.path));
         }
+        paths.insert(entry.path.clone());
     }
     for path in &doc.rule_set_bundles {
         check_relative_path("rule set bundle path", path)?;
         if !root.join(path).is_file() {
             return Err(format!("rule set bundle file missing: {path}"));
         }
+        paths.insert(path.clone());
     }
     for entry in &doc.importers {
         if !valid_id(&entry.id) {
@@ -187,6 +216,45 @@ pub fn parse_manifest(root: &Path, bytes: &[u8]) -> Result<PluginManifest, Strin
         if !root.join(&entry.path).is_file() {
             return Err(format!("importer file missing: {}", entry.path));
         }
+        paths.insert(entry.path.clone());
+    }
+    Ok(paths.into_iter().collect())
+}
+
+/// Parse and validate `plugin.toml` bytes relative to `root`.
+///
+/// # Rules
+/// - Schema must be 1; ids must be unique within export templates.
+/// - Every referenced path must exist under `root`.
+/// - When `content_hash` is empty, referenced paths are existence-checked only.
+/// - When `content_hash` is set it must match referenced files (each at most
+///   `MAX_REFERENCED_FILE_BYTES`), not the manifest bytes.
+///
+/// # Dependencies
+/// - crates/plugin/SCHEMA.md
+///
+/// # Do not
+/// - Read referenced file bodies when `content_hash` is empty.
+pub fn parse_manifest(root: &Path, bytes: &[u8]) -> Result<PluginManifest, String> {
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err("plugin manifest is too large".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "plugin manifest must be utf-8")?;
+    let doc: ManifestDoc =
+        toml::from_str(text).map_err(|e| format!("invalid plugin manifest: {e}"))?;
+    if doc.schema != 1 {
+        return Err(format!("unsupported plugin schema {}", doc.schema));
+    }
+    if !valid_id(&doc.id) {
+        return Err("plugin id must be lowercase letters, digits or hyphens".into());
+    }
+    bounded("plugin name", &doc.name, MAX_NAME)?;
+    bounded("plugin version", &doc.version, MAX_VERSION)?;
+    bounded("plugin license", &doc.license, MAX_LICENSE)?;
+    let paths = validate_referenced_paths(root, &doc)?;
+    if !doc.content_hash.is_empty() {
+        let digest = digest_referenced_files(root, &paths)?;
+        verify_content_hash(&doc.content_hash, digest)?;
     }
     Ok(PluginManifest {
         id: doc.id,

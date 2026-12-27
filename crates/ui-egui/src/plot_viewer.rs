@@ -67,6 +67,8 @@ pub struct State {
     hidden_layers: Vec<String>,
     measure_mode: bool,
     measure_pts: Vec<Point>,
+    /// Set by `ui` when the viewer is drawn, cleared by `end_frame`.
+    shown: bool,
     camera: Camera,
     needs_fit: bool,
     hint_banner: Option<String>,
@@ -81,6 +83,7 @@ impl Default for State {
             hidden_layers: Vec::new(),
             measure_mode: false,
             measure_pts: Vec::new(),
+            shown: false,
             camera: Camera {
                 center: Point::new(30.0, 20.0),
                 zoom: 8.0,
@@ -92,6 +95,18 @@ impl Default for State {
 }
 
 impl State {
+    /// Close the frame: a viewer that was not drawn leaves measure mode and
+    /// drops its marks. True when that dismissed something.
+    pub(crate) fn end_frame(&mut self) -> bool {
+        if std::mem::take(&mut self.shown) {
+            return false;
+        }
+        let dropped = self.measure_mode || !self.measure_pts.is_empty();
+        self.measure_mode = false;
+        self.measure_pts.clear();
+        dropped
+    }
+
     /// True when `id` is not in the hidden-layer list.
     pub fn layer_visible(&self, id: &str) -> bool {
         !self.hidden_layers.iter().any(|h| h == id)
@@ -138,6 +153,7 @@ pub fn ui(
     message: &mut String,
     make_dir: &str,
 ) {
+    state.shown = true;
     ui.ctx().input(|i| {
         if i.key_pressed(egui::Key::Escape) && state.measure_mode {
             state.measure_mode = false;

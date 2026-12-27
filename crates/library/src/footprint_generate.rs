@@ -4,6 +4,7 @@
 //! - [`LandPatternParams`] dimensions are millimetres unless a family derives pad size from pitch.
 //! - Density follows IPC-7351B levels on [`LandPatternDensity`].
 //! - `generate_footprint` validates the result before returning.
+//! - Leaded and no lead packages are laid out in crates/library/src/footprint_generate/leaded.rs.
 //!
 //! # Dependencies
 //! - crates/library/src/lib.rs [`FootprintDefinition`], [`FootprintPad`], [`Graphic`]
@@ -11,6 +12,8 @@
 use crate::{Drill, FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
 use serde::{Deserialize, Serialize};
+
+mod leaded;
 
 const COURTYARD_LAYER: &str = "pcbcraft.courtyard";
 const SILK_LAYER: &str = "F.SilkS";
@@ -106,7 +109,8 @@ pub struct LandPatternParams {
     pub body_length: f64,
     /// Package body width in millimetres (fab outline and row spacing).
     pub body_width: f64,
-    /// Row spacing in millimetres for dual-row through-hole and SMT families; defaults when zero.
+    /// Row spacing for DIP and two row families; the lead span, tip to tip, for SOT, SOIC, TSSOP, SSOP,
+    /// MSOP and QFP. Millimetres; defaults when zero.
     #[serde(default)]
     pub row_spacing: f64,
     /// Terminal or pad width in millimetres; optional with family-specific defaults when zero.
@@ -129,7 +133,7 @@ pub struct LandPatternParams {
 /// Generate a footprint from an IPC-7351B land pattern family.
 ///
 /// # Rules
-/// - Density governs courtyard clearance, silk stroke, and pad size
+/// - Density governs courtyard clearance and silk stroke
 /// - All package dimensions are validated before generation
 /// - The resulting footprint is validated and must pass
 ///
@@ -149,19 +153,19 @@ pub fn generate_footprint(
     }
     let mut def = match family {
         "chip_2terminal" => chip_two_terminal(density, params)?,
-        "sot" => sot(density, params)?,
-        "soic" => soic(density, params)?,
-        "qfp" => qfp(density, params)?,
-        "qfn" => qfn(density, params)?,
+        "sot" => leaded::sot(density, params)?,
+        "soic" => leaded::soic(density, params)?,
+        "qfp" => leaded::qfp(density, params)?,
+        "qfn" => leaded::qfn(density, params)?,
         "bga" => bga(density, params)?,
-        "dip" => dip(density, params)?,
+        "dip" => leaded::dip(density, params)?,
         "header_single" => header_single(density, params)?,
         "header_double" => header_double(density, params)?,
         "smt_dual_row" => smt_dual_row(density, params)?,
         "radial" => radial(density, params)?,
         "axial" => axial(density, params)?,
-        "tssop" | "ssop" | "msop" => tssop(density, params)?,
-        "dfn" => dfn(density, params)?,
+        "tssop" | "ssop" | "msop" => leaded::tssop(family, density, params)?,
+        "dfn" => leaded::dfn(density, params)?,
         "lga" => lga(density, params)?,
         "sod" => sod(density, params)?,
         "to_single" => to_single(density, params)?,
@@ -227,207 +231,6 @@ fn chip_two_terminal(
     ))
 }
 
-fn sot(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 3, 6, "pin count")?;
-    let body_l = require_finite_positive(params.body_length, "body length")?;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let pad_w = pitch * 0.6;
-    let pad_l = pitch * 0.45;
-    let mut pads = Vec::new();
-    let mut number = 1_u32;
-    match count {
-        3 => {
-            for i in 0..3 {
-                let x = (i as f64 - 1.0) * pitch;
-                pads.push(smd_roundrect(
-                    &number.to_string(),
-                    x,
-                    body_w / 2.0 + pad_l / 2.0,
-                    pad_l,
-                    pad_w,
-                    0.25,
-                ));
-                number += 1;
-            }
-        }
-        5 | 6 => {
-            let left_y = [-pitch / 2.0, pitch / 2.0];
-            for y in left_y {
-                pads.push(smd_roundrect(
-                    &number.to_string(),
-                    -body_l / 2.0 - pad_l / 2.0,
-                    y,
-                    pad_l,
-                    pad_w,
-                    0.25,
-                ));
-                number += 1;
-            }
-            pads.push(smd_roundrect(
-                &number.to_string(),
-                0.0,
-                body_w / 2.0 + pad_l / 2.0,
-                pad_l,
-                pad_w,
-                0.25,
-            ));
-            number += 1;
-            let right_ys = if count == 5 {
-                vec![-pitch / 2.0, pitch / 2.0]
-            } else {
-                vec![-pitch, 0.0, pitch]
-            };
-            for y in right_ys {
-                pads.push(smd_roundrect(
-                    &number.to_string(),
-                    body_l / 2.0 + pad_l / 2.0,
-                    y,
-                    pad_l,
-                    pad_w,
-                    0.25,
-                ));
-                number += 1;
-            }
-        }
-        _ => return Err("SOT pin count must be 3, 5, or 6".into()),
-    }
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "SOT{count}P{pitch_mm}{density}",
-            pitch_mm = pitch_mils(pitch),
-            density = density.suffix()
-        ),
-    ))
-}
-
-fn soic(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 4, 32, "pin count")?;
-    if !count.is_multiple_of(2) {
-        return Err("SOIC pin count must be even".into());
-    }
-    let per_side = count / 2;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let span = (per_side as f64 - 1.0) * pitch;
-    let pad_l = pitch * 0.55;
-    let pad_w = pitch * 0.35;
-    let row_y = body_w / 2.0 + pad_w / 2.0;
-    let mut pads = Vec::new();
-    for i in 0..per_side {
-        let x = -span / 2.0 + i as f64 * pitch;
-        let num = (i + 1).to_string();
-        pads.push(smd_roundrect(&num, x, -row_y, pad_l, pad_w, 0.25));
-    }
-    for i in 0..per_side {
-        let x = span / 2.0 - i as f64 * pitch;
-        let num = (per_side + i + 1).to_string();
-        pads.push(smd_roundrect(&num, x, row_y, pad_l, pad_w, 0.25));
-    }
-    let body_l = span + pitch;
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "SOIC{pitch_mm}P{body}-{count}{density}",
-            pitch_mm = pitch_mils(pitch),
-            body = (body_w * 100.0).round() as u32,
-            count = count,
-            density = density.suffix()
-        ),
-    ))
-}
-
-fn qfp(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 16, 208, "pin count")?;
-    if !count.is_multiple_of(4) {
-        return Err("QFP pin count must be a multiple of four".into());
-    }
-    let per_side = count / 4;
-    let body_l = require_finite_positive(params.body_length, "body length")?;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let pad_l = pitch * 0.55;
-    let pad_w = pitch * 0.30;
-    let pads = gullwing_pads(per_side, pitch, body_l, body_w, pad_l, pad_w);
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "QFP{pitch_mm}-{count}{density}",
-            pitch_mm = pitch_mils(pitch),
-            count = count,
-            density = density.suffix()
-        ),
-    ))
-}
-
-fn qfn(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 8, 128, "pin count")?;
-    if !count.is_multiple_of(4) {
-        return Err("QFN pin count must be a multiple of four".into());
-    }
-    let per_side = count / 4;
-    let body_l = require_finite_positive(params.body_length, "body length")?;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let pad_l = pitch * 0.45;
-    let pad_w = pitch * 0.25;
-    let mut pads = gullwing_pads(per_side, pitch, body_l, body_w, pad_l, pad_w);
-    let thermal = if params.thermal_size > 0.0 {
-        require_finite_positive(params.thermal_size, "thermal pad size")?
-    } else {
-        body_l.min(body_w) * 0.5
-    };
-    pads.push(smd_rect("EP", 0.0, 0.0, thermal, thermal));
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "QFN{pitch_mm}X{body_l}X{body_w}-{count}{density}",
-            pitch_mm = pitch_mils(pitch),
-            body_l = (body_l * 100.0).round() as u32,
-            body_w = (body_w * 100.0).round() as u32,
-            count = count,
-            density = density.suffix()
-        ),
-    ))
-}
-
 fn bga(
     density: LandPatternDensity,
     params: &LandPatternParams,
@@ -468,68 +271,6 @@ fn bga(
             pitch_mm = pitch_mils(pitch),
             cols = cols,
             rows = rows,
-            density = density.suffix()
-        ),
-    ))
-}
-
-fn dip(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 4, 64, "pin count")?;
-    if !count.is_multiple_of(2) {
-        return Err("DIP pin count must be even".into());
-    }
-    let row_spacing = if params.row_spacing > 0.0 {
-        require_finite_positive(params.row_spacing, "row spacing")?
-    } else {
-        7.62
-    };
-    let per_row = count / 2;
-    let span = (per_row as f64 - 1.0) * pitch;
-    let pad = 1.6;
-    let drill = if params.lead_diameter > 0.0 {
-        require_finite_positive(params.lead_diameter, "lead diameter")?
-    } else {
-        0.8
-    };
-    let mut pads = Vec::new();
-    for i in 0..per_row {
-        let x = -span / 2.0 + i as f64 * pitch;
-        pads.push(th_pad(
-            &(2 * i + 1).to_string(),
-            x,
-            -row_spacing / 2.0,
-            pad,
-            drill,
-        ));
-    }
-    for i in 0..per_row {
-        let x = span / 2.0 - i as f64 * pitch;
-        pads.push(th_pad(
-            &(2 * i + 2).to_string(),
-            x,
-            row_spacing / 2.0,
-            pad,
-            drill,
-        ));
-    }
-    let body_l = span + pitch;
-    let body_w = row_spacing;
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "DIP-{count}_W{row}{density}",
-            count = count,
-            row = (row_spacing * 100.0).round() as u32,
             density = density.suffix()
         ),
     ))
@@ -772,85 +513,6 @@ fn axial(
     ))
 }
 
-fn tssop(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 4, 48, "pin count")?;
-    if !count.is_multiple_of(2) {
-        return Err("TSSOP pin count must be even".into());
-    }
-    let per_side = count / 2;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let span = (per_side as f64 - 1.0) * pitch;
-    let pad_l = pitch * 0.55;
-    let pad_w = optional_lead_width(params, pitch * 0.28)?;
-    let row_y = body_w / 2.0 + pad_w / 2.0;
-    let mut pads = Vec::new();
-    for i in 0..per_side {
-        let x = -span / 2.0 + i as f64 * pitch;
-        let num = (i + 1).to_string();
-        pads.push(smd_roundrect(&num, x, -row_y, pad_l, pad_w, 0.25));
-    }
-    for i in 0..per_side {
-        let x = span / 2.0 - i as f64 * pitch;
-        let num = (per_side + i + 1).to_string();
-        pads.push(smd_roundrect(&num, x, row_y, pad_l, pad_w, 0.25));
-    }
-    let body_l = span + pitch;
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "TSSOP{pitch_mm}P{body}-{count}{density}",
-            pitch_mm = pitch_mils(pitch),
-            body = (body_w * 100.0).round() as u32,
-            count = count,
-            density = density.suffix()
-        ),
-    ))
-}
-
-fn dfn(
-    density: LandPatternDensity,
-    params: &LandPatternParams,
-) -> Result<FootprintDefinition, String> {
-    let pitch = require_finite_positive(params.pitch, "pitch")?;
-    let count = require_pin_count(params.pin_count, 4, 32, "pin count")?;
-    if !count.is_multiple_of(2) {
-        return Err("DFN pin count must be even".into());
-    }
-    let per_side = count / 2;
-    let body_l = require_finite_positive(params.body_length, "body length")?;
-    let body_w = require_finite_positive(params.body_width, "body width")?;
-    let pad_l = pitch * 0.5;
-    let pad_w = optional_lead_width(params, pitch * 0.28)?;
-    let pads = dfn_two_side_pads(per_side, pitch, body_l, pad_l, pad_w);
-    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
-    Ok(base_footprint(
-        density,
-        pads,
-        body_l,
-        body_w,
-        half_x,
-        half_y,
-        format!(
-            "DFN{pitch_mm}X{body_l}X{body_w}-{count}{density}",
-            pitch_mm = pitch_mils(pitch),
-            body_l = (body_l * 100.0).round() as u32,
-            body_w = (body_w * 100.0).round() as u32,
-            count = count,
-            density = density.suffix()
-        ),
-    ))
-}
-
 fn lga(
     density: LandPatternDensity,
     params: &LandPatternParams,
@@ -980,115 +642,6 @@ fn optional_lead_width(params: &LandPatternParams, default: f64) -> Result<f64, 
     } else {
         Ok(default)
     }
-}
-
-fn dfn_two_side_pads(
-    per_side: u32,
-    pitch: f64,
-    body_l: f64,
-    pad_l: f64,
-    pad_w: f64,
-) -> Vec<FootprintPad> {
-    let span = if per_side <= 1 {
-        0.0
-    } else {
-        (per_side as f64 - 1.0) * pitch
-    };
-    let off_x = body_l / 2.0 + pad_l / 2.0;
-    let mut pads = Vec::new();
-    let mut number = 1_u32;
-    for i in 0..per_side {
-        let y = -span / 2.0 + i as f64 * pitch;
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            -off_x,
-            y,
-            pad_l,
-            pad_w,
-            0.25,
-        ));
-        number += 1;
-    }
-    for i in 0..per_side {
-        let y = span / 2.0 - i as f64 * pitch;
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            off_x,
-            y,
-            pad_l,
-            pad_w,
-            0.25,
-        ));
-        number += 1;
-    }
-    pads
-}
-
-fn gullwing_pads(
-    per_side: u32,
-    pitch: f64,
-    body_l: f64,
-    body_w: f64,
-    pad_l: f64,
-    pad_w: f64,
-) -> Vec<FootprintPad> {
-    let mut pads = Vec::new();
-    let mut number = 1_u32;
-    let span = (per_side as f64 - 1.0) * pitch;
-    let off_y = body_w / 2.0 + pad_w / 2.0;
-    let off_x = body_l / 2.0 + pad_w / 2.0;
-    let along = |i: u32| {
-        if per_side <= 1 {
-            0.0
-        } else {
-            -span / 2.0 + i as f64 * pitch
-        }
-    };
-    for i in 0..per_side {
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            along(i),
-            -off_y,
-            pad_l,
-            pad_w,
-            0.25,
-        ));
-        number += 1;
-    }
-    for i in 0..per_side {
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            off_x,
-            along(i),
-            pad_w,
-            pad_l,
-            0.25,
-        ));
-        number += 1;
-    }
-    for i in 0..per_side {
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            along(per_side - 1 - i),
-            off_y,
-            pad_l,
-            pad_w,
-            0.25,
-        ));
-        number += 1;
-    }
-    for i in 0..per_side {
-        pads.push(smd_roundrect(
-            &number.to_string(),
-            -off_x,
-            along(per_side - 1 - i),
-            pad_w,
-            pad_l,
-            0.25,
-        ));
-        number += 1;
-    }
-    pads
 }
 
 fn base_footprint(

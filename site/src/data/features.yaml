@@ -69,6 +69,11 @@
   summary: Add tools show a translucent preview of the item under the pointer on the schematic and the layout.
   status: available
   evidence: [test:a_newcomer_sees_a_shape_tool_under_the_pointer, test:a_newcomer_sees_a_library_part_painted_like_the_library_preview]
+- area: schematic
+  name: Drawing tools on the schematic
+  summary: Draw lines, boxes, circles, arcs, outlines and text from the Schematic tool strip, with a separate text size for notes.
+  status: available
+  evidence: [test:a_newcomer_boxes_a_block_of_the_schematic_and_names_it, test:a_newcomer_adds_text_to_the_sheet]
 
 # ---------- Board layout and routing ----------
 - area: layout
@@ -271,6 +276,16 @@
   summary: Write an edited symbol to a library file you choose.
   status: desktop
   evidence: [test:a_newcomer_exports_their_edited_part_to_a_file]
+- area: libraries
+  name: Mouser search with your own key
+  summary: Add your own Mouser key and see stock in part search, beside Digi-Key. Both also work in the browser build.
+  status: browser
+  evidence: [test:a_newcomer_adds_a_mouser_key_and_sees_stock, test:a_newcomer_on_the_web_searches_digikey_and_mouser_with_their_own_keys]
+- area: libraries
+  name: Drop a downloaded library file
+  summary: Drop a footprint file you downloaded on the Library tab and it joins the project library with a notice of where it came from.
+  status: available
+  evidence: [test:a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it]
 
 # ---------- Rules and checks ----------
 - area: rules
@@ -337,6 +352,16 @@
   summary: Give a net class a target impedance and an allowed error, and get a finding when a differential pair misses it.
   status: available
   evidence: [test:a_newcomer_gives_a_class_a_target_impedance_and_an_allowed_error, test:a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target]
+- area: rules
+  name: Interface rule profiles
+  summary: Preview a ready made interface profile, such as USB, on the Rules page and apply it in one step.
+  status: available
+  evidence: [test:a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule]
+- area: rules
+  name: Set the width for an impedance target
+  summary: One command sets the track width that meets the impedance target of a net, with one undo. There is no button for it yet.
+  status: browser
+  evidence: [command:impedance.apply_width, test:a_newcomer_applies_the_suggested_width_to_fix_an_impedance_finding]
 
 # ---------- 3D view ----------
 - area: view3d
@@ -403,6 +428,11 @@
   status: desktop
   key: true
   evidence: [command:output_job.run]
+- area: outputs
+  name: Assembly and fabrication drawings
+  summary: Write assembly drawings for the top and bottom and a fabrication drawing as PDF or SVG, from an output job or the Documentation package.
+  status: available
+  evidence: [command:output_job.package, test:a_newcomer_exports_the_documentation_package_with_assembly_drawings]
 - area: outputs
   name: Netlist
   summary: Export every net with its pins, and import a netlist table back in.
@@ -536,6 +566,11 @@
   summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.
   status: available
   evidence: [test:a_newcomer_changes_a_tool_key_and_a_modifier]
+- area: access
+  name: Turn off single letter shortcuts
+  summary: A switch in Preferences turns off the one letter tool keys and keeps the Ctrl shortcuts.
+  status: available
+  evidence: [test:a_newcomer_turns_off_one_letter_shortcuts_and_w_no_longer_starts_wiring]
 
 # ---------- Browser build ----------
 - area: browser
@@ -552,9 +587,9 @@
   evidence: [mcp:sample_design]
 - area: browser
   name: Edits survive a reload
-  summary: The browser keeps a copy of the project as you work and opens it again after a reload.
+  summary: The browser keeps a copy of the project as you work, opens it again after a reload and tells you that it did.
   status: browser
-  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit]
+  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back]
 - area: browser
   name: Project archive
   summary: Write the whole design with its attached files to one archive a colleague can open.

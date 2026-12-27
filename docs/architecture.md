@@ -41,7 +41,9 @@ in `pcbcraft_mcp`.
 ### Single-window flow
 
 Schematic, PCB, Libraries and Checks are workspace tabs in one window. Browser,
-inspector and command entry are inline panes. 3D is reserved for a future real renderer.
+inspector and command entry are inline panes. The 3D tab shows the board slab,
+drills, cutouts, parametric bodies and attached model files; a photorealistic
+renderer remains future work.
 Switching tabs carries the selected component into its corresponding board footprint.
 Properties apply through commands, and checks can select the affected item.
 

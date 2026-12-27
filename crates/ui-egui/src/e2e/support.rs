@@ -307,6 +307,21 @@ pub(crate) fn frame(
     output
 }
 
+/// One frame at an explicit window size. [`frame`] keeps 1440 by 940 unless
+/// [`REPLAY_SCREEN`] is set; this helper sets it for one call.
+pub(crate) fn frame_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: Vec2,
+    events: Vec<egui::Event>,
+    modifiers: egui::Modifiers,
+) -> egui::FullOutput {
+    REPLAY_SCREEN.with(|cell| cell.set(Some((size.x, size.y))));
+    let output = frame(ctx, app, events, modifiers);
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    output
+}
+
 /// One frame at a tour replay size, then optional extra painting on top.
 pub(crate) fn replay_frame(
     ctx: &egui::Context,
@@ -336,6 +351,99 @@ pub(crate) fn replay_frame(
     REPLAY_SCREEN.with(|cell| cell.set(None));
     output.textures_delta.clear();
     output
+}
+
+/// Interactive nodes from the AccessKit tree the frame published.
+///
+/// Why: name gates read `platform_output.accesskit_update` after
+/// `frame` so every story uses the same role filter.
+///
+/// # Rules
+/// - The output must come from a frame run with accesskit enabled.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/a11y.rs (`audit::nodes`, role filter)
+///
+/// # Do not
+/// - Walk nodes by hand in a story; call this instead.
+pub(crate) fn accesskit_nodes(
+    output: &egui::FullOutput,
+) -> Vec<(u64, egui::accesskit::Role, String)> {
+    a11y::audit::nodes(output)
+}
+
+/// Fail when any interactive AccessKit node in this frame has an empty name.
+pub(crate) fn assert_named_accesskit_nodes(output: &egui::FullOutput) -> Result<(), String> {
+    let mut unnamed = Vec::new();
+    for (id, role, name) in accesskit_nodes(output) {
+        if name.is_empty() {
+            unnamed.push(format!("{id} | {role:?}"));
+        }
+    }
+    if unnamed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "a control has no accessible name; name it with a11y::name_combo or label it: {unnamed:?}"
+        ))
+    }
+}
+
+/// Select a via on the board so inspector combo boxes are on screen.
+pub(crate) fn select_first_via(app: &mut App) -> Result<(), String> {
+    if app.project.board.vias.is_empty() {
+        let net = app
+            .project
+            .nets
+            .first()
+            .map(|n| n.id)
+            .ok_or_else(|| "the board has no net for a via".to_owned())?;
+        app.run(
+            "via.place",
+            serde_json::json!({
+                "net": net,
+                "position": {"x": 10.0, "y": 10.0},
+                "diameter": 0.6,
+                "drill": 0.3
+            }),
+        );
+        app.refresh();
+    }
+    let id = app
+        .project
+        .board
+        .vias
+        .first()
+        .ok_or_else(|| "could not place a via to inspect".to_owned())?
+        .id;
+    app.select(Some(id));
+    Ok(())
+}
+
+/// Two saved assistant connections so the connection picker is on screen.
+pub(crate) fn seed_assistant_connection_picker(app: &mut App) {
+    use pcbcraft_assistant::{Connection, Protocol};
+    app.preferences.assistant_connections = vec![
+        Connection {
+            id: "conn-a".into(),
+            name: "First server".into(),
+            protocol: Protocol::OpenAi,
+            base_url: "http://localhost:11434/v1".into(),
+            model: "m".into(),
+            has_key: false,
+            images: false,
+        },
+        Connection {
+            id: "conn-b".into(),
+            name: "Second server".into(),
+            protocol: Protocol::OpenAi,
+            base_url: "http://localhost:8080/v1".into(),
+            model: "m".into(),
+            has_key: false,
+            images: false,
+        },
+    ];
+    app.preferences.assistant_default = "conn-a".into();
 }
 
 /// Every interactive control the last frame published to assistive

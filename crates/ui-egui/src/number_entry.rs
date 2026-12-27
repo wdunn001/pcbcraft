@@ -94,8 +94,8 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_entry_keeps_the_old_value_and_shows_the_plain_message() {
-        // egui keeps a DragValue's value when its parser gives None.
+    fn a_bad_drag_entry_keeps_the_old_value_and_has_no_on_screen_message() {
+        // Drag boxes use the parser path only: None leaves the stored value alone.
         let value = 0.25_f64;
         let typed = parse_box("1,2,3").ok().unwrap_or(value);
         assert_eq!(typed, 0.25, "a refused entry leaves the number alone");

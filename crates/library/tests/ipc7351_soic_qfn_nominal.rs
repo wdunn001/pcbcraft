@@ -29,7 +29,7 @@ fn nominal_soic8_pad_geometry_within_one_hundredth_mm() -> Result<(), String> {
         pitch_mm: 1.27,
         body_length_mm: 4.9,
         body_width_mm: 3.9,
-        lead_span_mm: 4.9,
+        lead_span_mm: 6.0,
         exposed_pad_mm: 0.0,
         height_mm: 0.0,
         courtyard_half_x: None,

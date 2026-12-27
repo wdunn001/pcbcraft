@@ -185,3 +185,69 @@ fn a_newcomer_leaves_a_part_out_of_the_parts_list() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_uses_save_actions_at_the_end_of_the_sourcing_section() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let (ctx, mut app) = board(dir.path());
+    let mut fp = authoring::new_footprint();
+    fp.name = "SourcingSave_FP".into();
+    app.tool_call("library.footprint.upsert", json!({"definition": fp}));
+    let mut sym = authoring::new_symbol();
+    sym.name = "SourcingSave".into();
+    sym.footprint = "SourcingSave_FP".into();
+    app.tool_call("library.symbol.upsert", json!({"definition": sym}));
+    app.tool_call(
+        "component.place_custom",
+        json!({
+            "name": "SourcingSave",
+            "position": {"x": 12.0, "y": 12.0},
+            "reference": "U9"
+        }),
+    );
+    app.refresh();
+    let component = app
+        .project
+        .components
+        .last()
+        .ok_or("the savable part was placed")?
+        .id;
+    app.tool_call(
+        "footprint.assign_custom",
+        json!({"id": component, "name": "SourcingSave_FP"}),
+    );
+    let footprint = app
+        .project
+        .board
+        .footprints
+        .last()
+        .ok_or("the footprint was placed")?
+        .id;
+    app.select(Some(footprint));
+    app.refresh();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        scrolled_to(&ctx, &mut app, "Save to project library")?,
+        "the Sourcing section ends with save targets: {}",
+        painted(&ctx, &mut app)
+    );
+    assert!(
+        scrolled_to(&ctx, &mut app, "Copy to personal library")?,
+        "copy to personal is offered for a project part: {}",
+        painted(&ctx, &mut app)
+    );
+    tap_properties(&ctx, &mut app, "button:Save to project library")?;
+    app.refresh();
+    assert!(
+        app.project
+            .library
+            .part_sidecars
+            .iter()
+            .any(|p| p.symbol == "SourcingSave"),
+        "save to project library ran from the part editor: {}",
+        app.message
+    );
+    Ok(())
+}

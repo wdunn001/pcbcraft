@@ -12,6 +12,8 @@
 | [mcp-http.md](mcp-http.md) | Connect a client over HTTP |
 | [mcp-conformance.md](mcp-conformance.md) | MCP spec conformance table and test list |
 | [ci.md](ci.md) | GitHub Actions jobs |
+| [craft-launcher.md](craft-launcher.md) | Craft Launcher registration, ids, and optional launch URL rules |
+| [releasing.md](releasing.md) | Tag, draft review, and publish |
 | [adr-0001-simulation.md](adr-0001-simulation.md) | Decision record (Proposed): how circuit simulation will work |
 | [adr-0002-transient-simulation.md](adr-0002-transient-simulation.md) | Decision record (Proposed): transient and AC simulation scope |
 | [design-system.md](design-system.md) | UI design system: frame, tokens, components, menus, Layers tree, mockup issue table |

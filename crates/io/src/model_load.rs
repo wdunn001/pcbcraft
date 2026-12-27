@@ -293,7 +293,7 @@ fn read_sibling(uri: &str, dir: Option<&Path>) -> Result<Vec<u8>, ModelError> {
 }
 #[cfg(target_arch = "wasm32")]
 fn read_sibling(_uri: &str, _dir: Option<&Path>) -> Result<Vec<u8>, ModelError> {
-    err("Separate buffer files load in the desktop app.")
+    err("Separate model buffer files cannot be used in the browser yet.")
 }
 
 type M = [[f64; 4]; 4];

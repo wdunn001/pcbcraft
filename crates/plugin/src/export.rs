@@ -1,4 +1,8 @@
 //! Data-only export templates over the generic pin map.
+//!
+//! # Rules
+//! - Placeholders `{net}`, `{reference}` and `{pin}` substitute in one left-to-right pass.
+//! - Optional `escape` on the template quotes field values for `csv` or `tsv` rows.
 use crate::pin_map::{PinMapRow, pin_map_rows};
 use pcbcraft_doc::Project;
 use serde::Deserialize;
@@ -6,6 +10,13 @@ use std::path::Path;
 
 const MAX_TEMPLATE_BYTES: usize = 65_536;
 const MAX_OUTPUT_BYTES: usize = 8_388_608;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RowEscape {
+    None,
+    Csv,
+    Tsv,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,10 +28,25 @@ struct PinMapTemplate {
     row: String,
     #[serde(default = "default_sort")]
     sort: String,
+    #[serde(default = "default_escape")]
+    escape: String,
 }
 
 fn default_sort() -> String {
     "net_then_reference".into()
+}
+
+fn default_escape() -> String {
+    "none".into()
+}
+
+fn parse_escape(raw: &str) -> Result<RowEscape, String> {
+    match raw {
+        "none" => Ok(RowEscape::None),
+        "csv" => Ok(RowEscape::Csv),
+        "tsv" => Ok(RowEscape::Tsv),
+        _ => Err(format!("unsupported template escape {raw}")),
+    }
 }
 
 /// Parsed export template ready to run over a project.
@@ -30,6 +56,7 @@ pub struct ExportTemplate {
     header: String,
     row: String,
     sort: String,
+    escape: RowEscape,
 }
 
 /// Load one export template TOML from disk.
@@ -67,19 +94,68 @@ pub fn load_export_template(path: &Path) -> Result<ExportTemplate, String> {
     if sort != "net_then_reference" && sort != "reference_then_pin" {
         return Err(format!("unsupported template sort {sort}"));
     }
+    let escape = parse_escape(&doc.escape)?;
     Ok(ExportTemplate {
         kind: doc.kind,
         header: doc.header,
         row: doc.row,
         sort,
+        escape,
     })
 }
 
-fn apply_row(template: &str, row: &PinMapRow) -> String {
-    template
-        .replace("{net}", &row.net)
-        .replace("{reference}", &row.reference)
-        .replace("{pin}", &row.pin)
+fn escape_field(value: &str, escape: RowEscape) -> String {
+    match escape {
+        RowEscape::None => value.to_string(),
+        RowEscape::Csv => {
+            if value.contains(',')
+                || value.contains('"')
+                || value.contains('\n')
+                || value.contains('\r')
+            {
+                let quoted = value.replace('"', "\"\"");
+                format!("\"{quoted}\"")
+            } else {
+                value.to_string()
+            }
+        }
+        RowEscape::Tsv => {
+            if value.contains('\t')
+                || value.contains('"')
+                || value.contains('\n')
+                || value.contains('\r')
+            {
+                let quoted = value.replace('"', "\"\"");
+                format!("\"{quoted}\"")
+            } else {
+                value.to_string()
+            }
+        }
+    }
+}
+
+fn apply_row(template: &str, row: &PinMapRow, escape: RowEscape) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let (suffix, replaced) = if let Some(tail) = after_open.strip_prefix("net}") {
+            (tail, escape_field(&row.net, escape))
+        } else if let Some(tail) = after_open.strip_prefix("reference}") {
+            (tail, escape_field(&row.reference, escape))
+        } else if let Some(tail) = after_open.strip_prefix("pin}") {
+            (tail, escape_field(&row.pin, escape))
+        } else {
+            out.push('{');
+            rest = after_open;
+            continue;
+        };
+        out.push_str(&replaced);
+        rest = suffix;
+    }
+    out.push_str(rest);
+    out
 }
 
 fn sort_rows(rows: &mut [PinMapRow], sort: &str) {
@@ -111,7 +187,7 @@ pub fn render_pin_map(p: &Project, template: &ExportTemplate) -> Result<String, 
     sort_rows(&mut rows, &template.sort);
     let mut out = template.header.clone();
     for row in rows {
-        out.push_str(&apply_row(&template.row, &row));
+        out.push_str(&apply_row(&template.row, &row, template.escape));
         if out.len() > MAX_OUTPUT_BYTES {
             return Err("export output is too large".into());
         }

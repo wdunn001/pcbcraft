@@ -1,6 +1,5 @@
 //! Changeset gate and changelog for `cargo xtask changeset` and `changelog`.
-//! Each PR adds `.changes/<branch-slug>.md` per `.changes/README.md`.
-//! `check` diffs `origin/main...HEAD`; `changelog` compiles; `list` emits JSON.
+//! PRs add `.changes/<branch-slug>.md` per `.changes/README.md`. `check` diffs `origin/main...HEAD`; `changelog` compiles; `list` emits JSON.
 //!
 //! # Rules
 //! - Frontmatter is `key: value` between `---`, split at the first colon.

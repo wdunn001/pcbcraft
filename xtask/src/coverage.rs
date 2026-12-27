@@ -1,16 +1,13 @@
-//! Coverage gate: checks `cargo-llvm-cov` lcov output against `ci/coverage.json` and the baseline.
-//!
+//! Coverage gate: `cargo-llvm-cov` lcov against `ci/coverage.json` and the baseline.
 //! # Rules
 //! - Only `ci/coverage.json` exclusions apply, each with a reason. Test modules are stripped.
 //! - `ci/coverage-baseline.json` is rewritten only with `--bless`.
 //! - `workspace` or `patch` minimum, plus per-crate ratchet.
-//!
 //! # Dependencies
 //! - ci/coverage.json
 //! - ci/coverage-baseline.json
 //! - docs/ci.md
 //! - xtask/src/main.rs
-//!
 //! # Do not
 //! - Exclude a file because it is poorly covered; add a test instead.
 use std::collections::{BTreeMap, BTreeSet};

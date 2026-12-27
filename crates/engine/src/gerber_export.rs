@@ -5,6 +5,7 @@
 //!
 //! # Rules
 //! - Reads the project only; the directory is the one thing it writes.
+//! - Preview or export leaves revision and undo history alone.
 //! - Unknown preset or option values are refused with the allowed words.
 //!
 //! # Dependencies
@@ -134,4 +135,29 @@ pub(crate) fn run(p: &Project, params: &Value, mutating: bool) -> Result<Value, 
         .map(|(name, text)| json!({"file": name, "bytes": text.len()}))
         .collect();
     Ok(json!({"files": list, "written": written}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use serde_json::json;
+
+    #[test]
+    fn listing_the_fabrication_files_leaves_revision_and_history_alone() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        let revision = s.revision;
+        let can_undo = s.can_undo();
+        let listed = s.execute("gerber.files", json!({}), None)?;
+        assert!(
+            listed["result"]["files"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty()),
+            "preview lists at least one fabrication file"
+        );
+        assert_eq!(s.revision, revision);
+        assert_eq!(s.can_undo(), can_undo);
+        s.execute("net.create", json!({"name":"SPARE"}), Some(revision))?;
+        Ok(())
+    }
 }

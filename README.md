@@ -15,9 +15,11 @@ complete EDA workflow in one window.
 
 MIT OR Apache-2.0. UI toolkit: pinned `craft-ui` from `wdunn001/craft-libs`.
 
-This is a working foundation: a schematic, assigned footprints, basic routing,
-checks, and fabrication output. It is not a finished production suite. Open
-items live in [ROADMAP.md](ROADMAP.md).
+This is a working foundation: a schematic, assigned footprints, routing, vias,
+pours, checks and fabrication output. What ships today is in
+[docs/capabilities.md](docs/capabilities.md). Command and MCP tool counts on
+`main` are in [docs/getting-started.md](docs/getting-started.md). It is not a
+finished production suite. Open items live in [ROADMAP.md](ROADMAP.md).
 
 **Start here:** [docs/getting-started.md](docs/getting-started.md)
 

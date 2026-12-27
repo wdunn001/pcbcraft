@@ -186,6 +186,113 @@ pub(crate) fn selection_bounds(project: &Project, id: Id) -> Option<(Point, Poin
     None
 }
 
+fn merge_world_bounds(
+    acc: Option<(Point, Point)>,
+    add: Option<(Point, Point)>,
+) -> Option<(Point, Point)> {
+    match (acc, add) {
+        (None, None) => None,
+        (Some(b), None) | (None, Some(b)) => Some(b),
+        (Some((l0, h0)), Some((l1, h1))) => Some((
+            Point::new(l0.x.min(l1.x), l0.y.min(l1.y)),
+            Point::new(h0.x.max(h1.x), h0.y.max(h1.y)),
+        )),
+    }
+}
+
+fn point_bounds(points: &[Point]) -> Option<(Point, Point)> {
+    let first = *points.first()?;
+    let mut lo = first;
+    let mut hi = first;
+    for p in points.iter().skip(1) {
+        lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+    }
+    Some((lo, hi))
+}
+
+fn pad_bounds(center: Point, reach: f64) -> (Point, Point) {
+    (
+        Point::new(center.x - reach, center.y - reach),
+        Point::new(center.x + reach, center.y + reach),
+    )
+}
+
+fn schematic_net_bounds(project: &Project, view: Id, net_id: Id) -> Option<(Point, Point)> {
+    let mut acc = None;
+    for w in &project.drawn_wires {
+        if w.net != Some(net_id) {
+            continue;
+        }
+        let page = project.schematic_drawn_wire_page(w);
+        if !crate::page_scope::in_view(project, view, page) {
+            continue;
+        }
+        if w.points.len() >= 2 {
+            acc = merge_world_bounds(acc, point_bounds(&w.points));
+        }
+    }
+    for c in &project.components {
+        if !crate::page_scope::in_view(project, view, c.sheet) {
+            continue;
+        }
+        for pin in &c.pins {
+            if pin.net != Some(net_id) {
+                continue;
+            }
+            if let Some(pos) = c.pin_position(&pin.number) {
+                acc = merge_world_bounds(acc, Some(pad_bounds(pos, 1.0)));
+            }
+        }
+    }
+    acc
+}
+
+fn board_net_bounds(project: &Project, net_id: Id) -> Option<(Point, Point)> {
+    let mut acc = None;
+    for t in &project.board.tracks {
+        if t.net != net_id {
+            continue;
+        }
+        acc = merge_world_bounds(acc, point_bounds(&[t.start, t.end]));
+    }
+    for fp in &project.board.footprints {
+        for pad in &fp.pads {
+            if pad.net != Some(net_id) {
+                continue;
+            }
+            if let Some(pos) = fp.pad_position(&pad.number) {
+                let reach = pad.diameter * 0.5;
+                acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
+            }
+        }
+    }
+    acc
+}
+
+fn world_bounds_to_screen(camera: Camera, canvas: Rect, lo: Point, hi: Point) -> Option<Rect> {
+    let corners = [
+        camera.screen(lo, canvas),
+        camera.screen(Point::new(hi.x, lo.y), canvas),
+        camera.screen(hi, canvas),
+        camera.screen(Point::new(lo.x, hi.y), canvas),
+    ];
+    let mut min = corners[0];
+    let mut max = corners[0];
+    for c in corners.iter().skip(1) {
+        min.x = min.x.min(c.x);
+        min.y = min.y.min(c.y);
+        max.x = max.x.max(c.x);
+        max.y = max.y.max(c.y);
+    }
+    let rect = Rect::from_min_max(min, max).intersect(canvas);
+    if rect.width() > 0.0 && rect.height() > 0.0 {
+        Some(rect)
+    } else {
+        None
+    }
+}
+
 /// The world rectangle each tab should show by default: the board outline on
 /// the PCB tab, the whole drawing sheet on the schematic tab.
 /// Track records that one stroke can stand for, with the segments themselves.
@@ -611,6 +718,16 @@ impl App {
         } else {
             self.schematic
         };
+        // When side docks step aside for reflow, fit again so schematic labels stay inside.
+        let reflow_key = egui::Id::new("reflow-window-width");
+        let window_w = ui.ctx().content_rect().width().round() as i32;
+        let last_window_w: Option<i32> = ui.ctx().data(|d| d.get_temp(reflow_key));
+        if last_window_w.is_some_and(|last| {
+            !crate::aside::is_narrow(last as f32) && crate::aside::is_narrow(window_w as f32)
+        }) {
+            self.needs_fit = true;
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(reflow_key, window_w));
         // The window and the asides settle over the first frames, so an
         // automatic fit follows the canvas size until the user moves the view.
         let fit_key = egui::Id::new(("auto-fit", self.tab == Tab::Pcb));
@@ -1294,6 +1411,68 @@ impl App {
         if let Some((screen, kind)) = self.canvas_menu.take() {
             self.show_canvas_menu(ui.ctx(), screen, kind);
         }
+        if let Some(ws) = workspace::workspace_for(self.tab) {
+            let id = ws.id();
+            if matches!(id, "schematic" | "layout") {
+                self.publish_tour_canvas_anchors(ui, id, camera, rect);
+            }
+        }
+    }
+
+    /// Register tour anchors for the drawing area and for the first part and net.
+    fn publish_tour_canvas_anchors(
+        &self,
+        ui: &egui::Ui,
+        workspace: &str,
+        camera: Camera,
+        canvas: Rect,
+    ) {
+        use crate::tour::anchor;
+        anchor::anchor_rect(ui, &anchor::canvas_id(workspace), canvas);
+        if let Some((lo, hi)) = self.first_canvas_part_bounds(workspace)
+            && let Some(screen) = world_bounds_to_screen(camera, canvas, lo, hi)
+        {
+            anchor::anchor_rect(ui, &anchor::canvas_part_id(workspace), screen);
+        }
+        if let Some((lo, hi)) = self.first_canvas_net_bounds(workspace)
+            && let Some(screen) = world_bounds_to_screen(camera, canvas, lo, hi)
+        {
+            anchor::anchor_rect(ui, &anchor::canvas_net_id(workspace), screen);
+        }
+    }
+
+    fn first_canvas_part_bounds(&self, workspace: &str) -> Option<(Point, Point)> {
+        match workspace {
+            "schematic" => {
+                let view = self.schematic_page();
+                let id = self
+                    .project
+                    .components
+                    .iter()
+                    .find(|c| crate::page_scope::in_view(&self.project, view, c.sheet))?
+                    .id;
+                self.bounds_of(id)
+            }
+            "layout" => {
+                let id = self.project.board.footprints.first()?.id;
+                self.bounds_of(id)
+            }
+            _ => None,
+        }
+    }
+
+    fn first_canvas_net_bounds(&self, workspace: &str) -> Option<(Point, Point)> {
+        for net in &self.project.nets {
+            let bounds = match workspace {
+                "schematic" => schematic_net_bounds(&self.project, self.schematic_page(), net.id),
+                "layout" => board_net_bounds(&self.project, net.id),
+                _ => None,
+            };
+            if bounds.is_some() {
+                return bounds;
+            }
+        }
+        None
     }
 
     /// Draw the shapes the designer put on their own layers. Cut layers read

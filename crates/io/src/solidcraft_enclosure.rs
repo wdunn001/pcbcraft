@@ -464,7 +464,7 @@ mod tests {
             .keys()
             .cloned()
             .collect::<Vec<_>>();
-        let readme = crate::fab_readme_text(&project, &names)?;
+        let readme = crate::fab_readme_text(&project, &names, None)?;
         assert!(
             !readme.contains("solidcraft") && !readme.contains("enclosure"),
             "fab readme must not mention the enclosure layer"

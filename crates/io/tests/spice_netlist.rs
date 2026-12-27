@@ -1,0 +1,91 @@
+//! The netlist file with capacitors and waveforms, built in SIM-0-14.
+
+use pcbcraft_io::{TranCard, spice_number, write_spice_netlist};
+use pcbcraft_sim::{Element, Netlist, SourceWave};
+
+fn rc(farads: f64) -> Result<(Netlist, Vec<String>), String> {
+    let mut net = Netlist::new(3)?;
+    net.add(Element::VoltageSource {
+        name: "V1".to_string(),
+        plus: 1,
+        minus: 0,
+        volts: 5.0,
+    })?;
+    net.add(Element::Resistor {
+        name: "R1".to_string(),
+        a: 1,
+        b: 2,
+        ohms: 1000.0,
+    })?;
+    net.add(Element::Capacitor {
+        name: "C1".to_string(),
+        a: 2,
+        b: 0,
+        farads,
+    })?;
+    net.set_wave("V1", SourceWave::parse("step 0 5 0")?)?;
+    let names = ["GND", "IN", "OUT"].map(str::to_string).to_vec();
+    Ok((net, names))
+}
+
+const CARD: TranCard = TranCard {
+    step: 1e-5,
+    stop: 5e-3,
+};
+
+#[test]
+fn numbers_are_written_without_scale_letters() -> Result<(), String> {
+    for (value, want) in [
+        (1.0, "1e+00"),
+        (1e-7, "1e-07"),
+        (4700.0, "4.7e+03"),
+        (0.0, "0e+00"),
+        (-2.5e-12, "-2.5e-12"),
+        (1e100, "1e+100"),
+    ] {
+        let got = spice_number(value);
+        if got != want {
+            return Err(format!("{value} written as {got}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "built in SIM-0-14, #484"]
+#[expect(
+    non_snake_case,
+    reason = "the farad unit letter is the point of the test"
+)]
+fn one_farad_is_not_written_as_1F() -> Result<(), String> {
+    let (net, names) = rc(1.0)?;
+    let text = write_spice_netlist("one farad", &net, &names, None)?;
+    if text.contains("C1 2 0 1e+00\n") && !text.contains("1F") && !text.contains(".tran") {
+        Ok(())
+    } else {
+        Err(text)
+    }
+}
+
+#[test]
+#[ignore = "built in SIM-0-14, #484"]
+fn rc_fixture_netlist_golden() -> Result<(), String> {
+    let (net, names) = rc(1e-6)?;
+    let text = write_spice_netlist("rc step", &net, &names, Some(CARD))?;
+    assert_eq!(text, include_str!("fixtures/sim/rc_step.cir"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "built in SIM-0-14, #484"]
+fn net_names_mapped_in_comments() -> Result<(), String> {
+    let (net, names) = rc(1e-6)?;
+    let text = write_spice_netlist("rc", &net, &names, Some(CARD))?;
+    if !text.contains("* net OUT is SPICE node 2\n") {
+        return Err(text);
+    }
+    if write_spice_netlist("rc", &net, &names[..2], None).is_ok() {
+        return Err("a missing node name was accepted".to_string());
+    }
+    Ok(())
+}

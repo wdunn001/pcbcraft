@@ -1,7 +1,8 @@
 //! Local plugin registry commands (data-only manifests and export templates).
 use pcbcraft_doc::Project;
 use pcbcraft_plugin::{
-    export_output_name, export_template_path, load_export_template, load_registry, render_pin_map,
+    approval_digest_for_manifest, export_output_name, export_template_path, is_approved,
+    load_export_template, load_registry, record_approval, render_pin_map,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -26,6 +27,33 @@ fn find_plugin(root: &Path, plugin_id: &str) -> Result<pcbcraft_plugin::PluginMa
         .ok_or_else(|| format!("plugin {plugin_id} not found"))
 }
 
+fn plugin_hash(manifest: &pcbcraft_plugin::PluginManifest) -> Result<String, String> {
+    approval_digest_for_manifest(manifest)
+}
+
+fn plugin_list_entry(
+    root: &Path,
+    manifest: pcbcraft_plugin::PluginManifest,
+) -> Result<Value, String> {
+    let hash = plugin_hash(&manifest)?;
+    let approved = is_approved(root, &manifest.id, &hash)?;
+    Ok(json!({
+        "id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "license": manifest.license,
+        "manifest_hash": hash,
+        "approved": approved,
+        "export_templates": manifest.export_templates.iter().map(|t| json!({
+            "id": t.id,
+            "description": t.description,
+            "output_name": if t.output_name.is_empty() { Value::Null } else { json!(t.output_name) },
+        })).collect::<Vec<_>>(),
+        "rule_set_bundles": manifest.rule_set_bundles,
+        "importers": manifest.importers.iter().map(|i| json!({"id": i.id})).collect::<Vec<_>>(),
+    }))
+}
+
 /// List plugins discovered under a local root directory.
 pub fn plugins_list(params: &Value) -> Result<Value, String> {
     let root = params
@@ -33,26 +61,37 @@ pub fn plugins_list(params: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "missing root".to_string())?;
     bounded("root", root, MAX_ROOT)?;
-    let manifests = load_registry(Path::new(root))?;
+    let registry = Path::new(root);
+    let manifests = load_registry(registry)?;
     let plugins: Vec<Value> = manifests
         .into_iter()
-        .map(|m| {
-            json!({
-                "id": m.id,
-                "name": m.name,
-                "version": m.version,
-                "license": m.license,
-                "export_templates": m.export_templates.iter().map(|t| json!({
-                    "id": t.id,
-                    "description": t.description,
-                    "output_name": if t.output_name.is_empty() { Value::Null } else { json!(t.output_name) },
-                })).collect::<Vec<_>>(),
-                "rule_set_bundles": m.rule_set_bundles,
-                "importers": m.importers.iter().map(|i| json!({"id": i.id})).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
+        .map(|m| plugin_list_entry(registry, m))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"root": root, "plugins": plugins}))
+}
+
+/// Record that the user approved one plugin at its current manifest hash.
+pub fn plugins_approve(params: &Value) -> Result<Value, String> {
+    let root = params
+        .get("root")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing root".to_string())?;
+    bounded("root", root, MAX_ROOT)?;
+    let plugin_id = params
+        .get("plugin_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing plugin_id".to_string())?;
+    bounded("plugin_id", plugin_id, MAX_PLUGIN_ID)?;
+    let registry = Path::new(root);
+    let manifest = find_plugin(registry, plugin_id)?;
+    let hash = plugin_hash(&manifest)?;
+    record_approval(registry, plugin_id, &hash)?;
+    Ok(json!({
+        "root": root,
+        "plugin_id": plugin_id,
+        "manifest_hash": hash,
+        "approved": true,
+    }))
 }
 
 /// Render a plugin export template and optionally write it under `directory`.
@@ -72,7 +111,14 @@ pub fn plugins_export(p: &Project, params: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "missing template_id".to_string())?;
     bounded("template_id", template_id, MAX_TEMPLATE_ID)?;
-    let manifest = find_plugin(Path::new(root), plugin_id)?;
+    let registry = Path::new(root);
+    let manifest = find_plugin(registry, plugin_id)?;
+    let hash = plugin_hash(&manifest)?;
+    if !is_approved(registry, plugin_id, &hash)? {
+        return Err(format!(
+            "plugin {plugin_id} is not approved yet; approve it after you check the name, version, licence and manifest hash"
+        ));
+    }
     let template_path = export_template_path(&manifest, template_id)?;
     let template = load_export_template(&template_path)?;
     let text = render_pin_map(p, &template)?;

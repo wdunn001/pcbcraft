@@ -339,6 +339,15 @@ pub fn spice_netlist(p: &Project) -> Result<String, String> {
                 to,
                 amps,
             } => format!("{name} {from} {to} {}\n", spice_value(*amps)),
+            Element::Capacitor { name, a, b, farads } => {
+                format!("{name} {a} {b} {}\n", spice_value(*farads))
+            }
+            Element::Inductor {
+                name,
+                a,
+                b,
+                henries,
+            } => format!("{name} {a} {b} {}\n", spice_value(*henries)),
         };
         out.push_str(&line);
     }

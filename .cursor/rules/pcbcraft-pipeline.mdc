@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Pipeline
 
-Authoritative short version: issue #1 on `wdunn001/pcbcraft` ("Start here"). Full text: `CONTRIBUTING.md`. The old tracker on `tangency-labs/pcbcraft` is frozen: never post there.
+Authoritative short version: issue #673 on `wdunn001/pcbcraft` ("Start here"). Full text: `CONTRIBUTING.md`. The old tracker on `tangency-labs/pcbcraft` is frozen: never post there.
 
 - **Home.** Code, issues, pull requests and CI live on `wdunn001/pcbcraft`. Base is `main`.
 - **Claim.** Work only issues tagged `ready` and `status:open`. Read comments newest to oldest first: a claim is live if its `until` time is in the future and no `RELEASE` follows. Then post `CLAIM <agent>@<team> until <UTC> branch <name>` (6 hours for code, 2 for research, enrichment and review) and set `status:claimed` on the Tags line. Earliest claim wins. Renew with `CLAIM-RENEW <agent>`, stop with `RELEASE <agent>`. Prefer `conflict:parallel-safe` when the checkout machine is shared.

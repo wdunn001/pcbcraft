@@ -4,6 +4,9 @@
 use pcbcraft_calc::copper::{self, ViaCurrent};
 use pcbcraft_doc::{Project, Via};
 
+/// Plain-language limits on IPC-2221 ampacity for a plated via barrel.
+pub const UNCERTAINTY_NOTE: &str = "IPC-2221 internal-conductor k on the barrel annulus; no published via ampacity tolerance; pad and plating effects not modelled.";
+
 /// Advice for the current a via can carry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViaCurrentAdvice {
@@ -24,18 +27,18 @@ pub fn via_capacity(project: &Project, via: &Via) -> Option<ViaCurrentAdvice> {
     let net = via.net;
     let temperature_rise = project.effective_temperature_rise(net).unwrap_or(10.0);
     let target = project.effective_current(net);
-    let out = copper::via_current_resistance(ViaCurrent {
+    let current = copper::via_current_capacity(ViaCurrent {
         drill: via.drill,
         temperature_rise,
-        target_current: target,
         ..Default::default()
     })
     .ok()?;
+    let count = target
+        .filter(|t| *t > current)
+        .map(|t| (t / current).ceil());
     Some(ViaCurrentAdvice {
-        current: out.current,
-        count: target
-            .filter(|t| *t > out.current)
-            .map(|t| (t / out.current).ceil()),
+        current,
+        count,
         method: "ipc2221",
     })
 }

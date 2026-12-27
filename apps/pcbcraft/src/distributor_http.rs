@@ -22,6 +22,7 @@ use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use ureq::http::{Method, Request};
 
 /// Hosts distributor sources may call.
 const ALLOWED_HOSTS: &[&str] = &[
@@ -48,11 +49,13 @@ impl DistributorHttp {
     /// A client that stops when `offline` is set.
     pub fn new(offline: Arc<AtomicBool>) -> Self {
         Self {
-            agent: ureq::AgentBuilder::new()
-                .redirects(0)
-                .timeout(TIMEOUT)
+            agent: ureq::Agent::config_builder()
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .timeout_global(Some(TIMEOUT))
                 .user_agent(concat!("PCBCraft/", env!("CARGO_PKG_VERSION")))
-                .build(),
+                .build()
+                .into(),
             offline,
         }
     }
@@ -75,37 +78,49 @@ impl HttpClient for DistributorHttp {
         if !allowed {
             return Err(HttpError::Failed("That address is not allowed.".into()));
         }
-        let mut call = self.agent.request(&request.method, &request.url);
+        let method = Method::from_bytes(request.method.as_bytes())
+            .map_err(|_| HttpError::Failed("That method is not supported.".into()))?;
+        let mut builder = Request::builder().method(method).uri(&request.url);
         for (name, value) in &request.headers {
-            call = call.set(name, value);
+            builder = builder.header(name, value);
         }
         if request.method == "POST" && !request.headers.contains_key("Content-Type") {
-            call = call.set("Content-Type", "application/x-www-form-urlencoded");
+            builder = builder.header("Content-Type", "application/x-www-form-urlencoded");
         }
-        let reply = if request.body.is_empty() && request.method != "POST" {
-            call.call()
+        let payload: &[u8] = if request.body.is_empty() && request.method != "POST" {
+            &[]
         } else {
-            call.send_bytes(&request.body)
+            &request.body
         };
-        let response = match reply {
-            Ok(r) => r,
-            Err(ureq::Error::Status(_, r)) => r,
-            Err(ureq::Error::Transport(t)) => {
-                return Err(HttpError::Failed(match t.kind() {
-                    ureq::ErrorKind::Dns => "The address could not be found.".into(),
-                    ureq::ErrorKind::ConnectionFailed => "The server did not answer.".into(),
-                    _ => "The connection broke or timed out.".into(),
-                }));
+        let http_request = builder
+            .body(payload)
+            .map_err(|e| HttpError::Failed(e.to_string()))?;
+        let response = self.agent.run(http_request).map_err(|e| match e {
+            ureq::Error::HostNotFound => {
+                HttpError::Failed("The address could not be found.".into())
             }
-        };
-        let status = response.status();
+            ureq::Error::ConnectionFailed => HttpError::Failed("The server did not answer.".into()),
+            ureq::Error::Io(_) | ureq::Error::Timeout(_) => {
+                HttpError::Failed("The connection broke or timed out.".into())
+            }
+            other => HttpError::Failed(other.to_string()),
+        })?;
+        let status = response.status().as_u16();
         let mut headers = BTreeMap::new();
-        if let Some(wait) = response.header("Retry-After") {
+        if let Some(wait) = response
+            .headers()
+            .get("Retry-After")
+            .and_then(|v| v.to_str().ok())
+        {
             headers.insert("Retry-After".to_owned(), wait.to_owned());
         }
         let mut body = Vec::new();
         response
-            .into_reader()
+            .into_parts()
+            .1
+            .with_config()
+            .limit(MAX_REPLY)
+            .reader()
             .take(MAX_REPLY)
             .read_to_end(&mut body)
             .map_err(|_| HttpError::Failed("The reply could not be read.".into()))?;

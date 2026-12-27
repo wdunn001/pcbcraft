@@ -1219,38 +1219,140 @@ fn a_newcomer_widens_the_right_dock_and_the_canvas_buttons_move_with_it() -> Res
             .copied()
             .ok_or(format!("canvas-fit was not drawn at {what} dock width"))
     };
+    let icons_inside_canvas = |app: &App, label: &str| -> Result<(), String> {
+        let canvas = app.canvas_rect;
+        for id in ["canvas-fit", "handle-move", "handle-rotate"] {
+            let icon = app
+                .icon_rects
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("{id} was not drawn at {label} dock width"))?;
+            assert!(
+                canvas.min.x <= icon.min.x
+                    && canvas.min.y <= icon.min.y
+                    && icon.max.x <= canvas.max.x
+                    && icon.max.y <= canvas.max.y,
+                "{id} lies fully inside the canvas at {label}: icon {icon:?} canvas {canvas:?}"
+            );
+        }
+        Ok(())
+    };
 
     settle(&ctx, &mut app);
     let fit_default = fit(&app, "default")?;
 
-    let wide = (rule.right_default + 60.0).min(rule.right_max);
-    drag_to(&ctx, wide);
+    drag_to(&ctx, rule.right_max);
     settle(&ctx, &mut app);
     let fit_wide = fit(&app, "widened")?;
     assert!(
         fit_wide.max.x <= fit_default.max.x - 30.0,
         "canvas-fit moved left when the right dock widened: default {fit_default:?} vs wide {fit_wide:?}"
     );
-    assert!(
-        fit_wide.max.x <= width - wide + 4.0,
-        "canvas-fit stays inside the canvas at the widened dock: right edge {} <= {}",
-        fit_wide.max.x,
-        width - wide
-    );
+    icons_inside_canvas(&app, "widened to the maximum")?;
 
     drag_to(&ctx, rule.right_min);
     settle(&ctx, &mut app);
     let fit_min = fit(&app, "minimum")?;
-    assert!(
-        fit_min.max.x <= width - rule.right_min + 4.0,
-        "canvas-fit stays inside the canvas at the minimum dock: right edge {} <= {}",
-        fit_min.max.x,
-        width - rule.right_min
-    );
+    icons_inside_canvas(&app, "narrowed to the minimum")?;
     assert!(
         fit_min.max.x > fit_wide.max.x,
         "canvas-fit moved back right when the dock narrowed: wide {fit_wide:?} vs min {fit_min:?}"
     );
+    Ok(())
+}
+
+/// Space-drag on the canvas, matching the pan gesture in `canvas.rs`.
+fn pan_canvas_drag(ctx: &egui::Context, app: &mut App, from: egui::Pos2, to: egui::Pos2) {
+    let space = |pressed: bool| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: Some(egui::Key::Space),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(ctx, app, vec![space(true)], egui::Modifiers::NONE);
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(from), button(from, true)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(to), button(to, false)],
+        egui::Modifiers::NONE,
+    );
+    frame(ctx, app, vec![space(false)], egui::Modifiers::NONE);
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+}
+
+#[test]
+fn a_newcomer_pans_near_the_right_edge_and_the_selection_handles_flip_left() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.select(Some(app.project.components[0].id));
+    let ctx = egui::Context::default();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let part = app.project.components[0].position;
+    let screen = app.schematic.screen(part, app.canvas_rect);
+    let move_default = app
+        .icon_rects
+        .get("handle-move")
+        .copied()
+        .ok_or("handle-move was not drawn before the pan")?;
+    assert!(
+        move_default.min.x > screen.x,
+        "handles sit to the right of the part before the pan: part {screen:?} move {move_default:?}"
+    );
+
+    let canvas = app.canvas_rect;
+    let center = canvas.center();
+    for _ in 0..24 {
+        let at = app.schematic.screen(part, app.canvas_rect);
+        if at.x > canvas.right() - 72.0 && canvas.contains(at) {
+            break;
+        }
+        pan_canvas_drag(&ctx, &mut app, center, center - Vec2::new(90.0, 0.0));
+    }
+    let screen = app.schematic.screen(part, app.canvas_rect);
+    assert!(
+        screen.x > canvas.right() - 72.0 && canvas.contains(screen),
+        "the selected part sits near the right edge inside the canvas: {screen:?} in {canvas:?}"
+    );
+    let move_left = app
+        .icon_rects
+        .get("handle-move")
+        .copied()
+        .ok_or("handle-move was not drawn after the pan")?;
+    let rotate_left = app
+        .icon_rects
+        .get("handle-rotate")
+        .copied()
+        .ok_or("handle-rotate was not drawn after the pan")?;
+    assert!(
+        move_left.max.x <= screen.x && rotate_left.max.x <= screen.x,
+        "both handles flipped to the left of the part: part {screen:?} move {move_left:?} rotate {rotate_left:?}"
+    );
+    for (id, icon) in [("handle-move", move_left), ("handle-rotate", rotate_left)] {
+        assert!(
+            canvas.min.x <= icon.min.x
+                && canvas.min.y <= icon.min.y
+                && icon.max.x <= canvas.max.x
+                && icon.max.y <= canvas.max.y,
+            "{id} stays fully inside the canvas after the pan: icon {icon:?} canvas {canvas:?}"
+        );
+    }
     Ok(())
 }
 
@@ -1405,6 +1507,41 @@ fn a_newcomer_cycles_the_tabs_with_the_keyboard_and_wraps_library_to_files() -> 
 }
 
 #[test]
+fn a_newcomer_reaches_the_view_tabs_with_a_few_tab_presses() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let view_tabs = [
+        "Files",
+        "Schematic",
+        "Layout",
+        "Analyze",
+        "Manufacture",
+        "Library",
+    ];
+    let mut presses = 0usize;
+    for _ in 0..15 {
+        let out = frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::Tab)],
+            egui::Modifiers::NONE,
+        );
+        presses += 1;
+        if let Some(label) = a11y::audit::focused_name(&ctx, &out)
+            && view_tabs.contains(&label.as_str())
+        {
+            assert!(
+                presses <= 15,
+                "the workbench tabs should come early in Tab order; took {presses} presses, path so far included {label}"
+            );
+            return Ok(());
+        }
+    }
+    Err("Tab did not reach a workbench tab in 15 presses on the Layout page".to_owned())
+}
+
+#[test]
 fn a_newcomer_switches_view_with_the_keyboard_only() -> Result<(), String> {
     let (ctx, mut app) = practice_app();
     tab_to(&ctx, &mut app, "Layout")?;
@@ -1448,7 +1585,7 @@ fn unnamed_controls() -> Result<Vec<String>, String> {
             app.change_tab(tab);
             frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
             let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-            let nodes = a11y::audit::nodes(&out);
+            let nodes = super::support::accesskit_nodes(&out);
             if nodes.is_empty() {
                 return Err(format!("{tab:?} exposes no controls to a screen reader"));
             }
@@ -1463,7 +1600,7 @@ fn unnamed_controls() -> Result<Vec<String>, String> {
     app.home_open = true;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (id, role, name) in a11y::audit::nodes(&out) {
+    for (id, role, name) in super::support::accesskit_nodes(&out) {
         if name.is_empty() {
             found.push(format!("{id} | {role:?}"));
         }
@@ -1502,6 +1639,56 @@ fn unnamed_by_role() -> Result<Vec<(String, usize)>, String> {
         }
     }
     Ok(counts)
+}
+
+#[test]
+fn every_interactive_accesskit_node_has_a_name_on_each_tab() -> Result<(), String> {
+    for lower in [0u8, 1u8] {
+        for tab in [
+            Tab::Files,
+            Tab::Schematic,
+            Tab::Pcb,
+            Tab::Board3d,
+            Tab::Rules,
+            Tab::Checks,
+            Tab::Settings,
+        ] {
+            let (ctx, mut app) = practice_app();
+            app.preferences.aside_lower_tab = lower;
+            if lower == 1 {
+                seed_assistant_connection_picker(&mut app);
+            }
+            app.change_tab(tab);
+            if tab == Tab::Pcb {
+                select_first_via(&mut app)?;
+            }
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+            let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+            if super::support::accesskit_nodes(&out).is_empty() {
+                return Err(format!("{tab:?} exposes no controls to a screen reader"));
+            }
+            assert_named_accesskit_nodes(&out)?;
+        }
+    }
+    let (ctx, mut app) = practice_app();
+    app.home_open = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_named_accesskit_nodes(&out)?;
+
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Pad 1 · thru_hole")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_named_accesskit_nodes(&out)?;
+    TALL_SCREEN.with(|tall| tall.set(false));
+
+    let (ctx, mut app) = practice_app();
+    app.open_dialog(file_dialogs::Mode::Export, Some("bom"), None, vec![]);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_named_accesskit_nodes(&out)?;
+    Ok(())
 }
 
 #[test]
@@ -1576,7 +1763,7 @@ fn reachable_names() -> Result<Vec<String>, String> {
             app.change_tab(tab);
             frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
             let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-            let nodes = a11y::audit::nodes(&out);
+            let nodes = super::support::accesskit_nodes(&out);
             if nodes.is_empty() {
                 return Err(format!("{tab:?} exposes no controls to a screen reader"));
             }
@@ -1591,7 +1778,7 @@ fn reachable_names() -> Result<Vec<String>, String> {
     app.home_open = true;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (_, _, name) in a11y::audit::nodes(&out) {
+    for (_, _, name) in super::support::accesskit_nodes(&out) {
         if !name.is_empty() {
             found.push(name);
         }
@@ -2035,7 +2222,7 @@ fn a_newcomer_sees_the_mark_on_the_start_page() -> Result<(), String> {
 }
 
 #[test]
-fn a_newcomer_sees_that_exporting_needs_the_desktop_app() -> Result<(), String> {
+fn a_newcomer_in_the_browser_is_told_when_export_is_not_available_yet() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.browser = true;
@@ -2046,9 +2233,13 @@ fn a_newcomer_sees_that_exporting_needs_the_desktop_app() -> Result<(), String> 
         let tool = "export";
         app.tool_call(tool, json!({"path": "design.pcbcraft"}));
         assert!(
-            paints_text(&ctx, &mut app, "need the desktop app")?,
-            "{tool} should say it needs the desktop app: {}",
+            paints_text(&ctx, &mut app, "cannot be used in the browser yet")?,
+            "{tool} should say it is not available in the browser: {}",
             app.message
+        );
+        assert!(
+            !paints_text(&ctx, &mut app, "desktop app")?,
+            "the refusal does not send people to the desktop app"
         );
         assert!(
             !std::path::Path::new("design.pcbcraft").exists(),

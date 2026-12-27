@@ -133,6 +133,82 @@ fn a_newcomer_measures_between_two_holes() -> Result<(), String> {
     Ok(())
 }
 
+/// The sample board with two holes, measured by hand with the toolbar ruler.
+fn measured_board() -> Result<(App, egui::Context), String> {
+    let mut app = sample();
+    app.change_tab(Tab::Pcb);
+    let holes = [Point::new(10.0, 10.0), Point::new(16.0, 18.0)];
+    for at in holes {
+        app.run("board.hole_place", json!({"position": at, "diameter": 3.2}));
+    }
+    let ctx = egui::Context::default();
+    tap_strip(&ctx, &mut app, "icon:tool-measure")?;
+    for at in holes {
+        let screen = pcb_screen(&app, at);
+        tap_at(&ctx, &mut app, screen)?;
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "10.00 mm")?,
+        "the ruler draws its length: {}",
+        app.message
+    );
+    Ok((app, ctx))
+}
+
+fn assert_ruler_gone(ctx: &egui::Context, app: &mut App, way: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    assert!(app.edit.measure.is_none(), "{way} dismisses the drawn line");
+    assert!(
+        app.measure_readout().is_none(),
+        "{way} dismisses the reading"
+    );
+    assert!(
+        !paints_text(ctx, app, "10.00 mm")?,
+        "{way} leaves no length on screen"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_puts_the_ruler_away_by_picking_another_tool() -> Result<(), String> {
+    let (mut app, ctx) = measured_board()?;
+    tap_strip(&ctx, &mut app, "icon:tool-select")?;
+    assert!(matches!(app.tool, Tool::Select), "Select is picked");
+    assert_ruler_gone(&ctx, &mut app, "Picking Select")?;
+
+    let (mut app, ctx) = measured_board()?;
+    tap_strip(&ctx, &mut app, "icon:tool-via")?;
+    assert!(matches!(app.tool, Tool::Via), "Via is picked");
+    assert_ruler_gone(&ctx, &mut app, "Picking Via")?;
+
+    let (mut app, ctx) = measured_board()?;
+    crate::authoring::tests::tap(&ctx, &mut app, "Schematic")?;
+    assert_eq!(app.tab, Tab::Schematic, "the Schematic tab is open");
+    assert_ruler_gone(&ctx, &mut app, "Switching tabs")
+}
+
+#[test]
+fn a_newcomer_leaves_the_plot_ruler_by_switching_tabs() -> Result<(), String> {
+    let mut app = sample();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    {
+        let _tall = TallScope::enter();
+        crate::authoring::tests::tap(&ctx, &mut app, "Measure")?;
+    }
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Measure (on)")?,
+        "the plot ruler is on"
+    );
+    crate::authoring::tests::tap(&ctx, &mut app, "Schematic")?;
+    crate::authoring::tests::tap(&ctx, &mut app, "Manufacture")?;
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "Measure (on)")?,
+        "coming back finds the plot ruler off"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_extends_selection_with_shift_click() -> Result<(), String> {
     let mut app = sample();

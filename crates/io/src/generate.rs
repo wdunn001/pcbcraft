@@ -21,13 +21,14 @@ use crate::cam_drill::{
 use crate::machine_library::resolve_machine_profile;
 use crate::snapmaker::{snapmaker_cnc_profile, snapmaker_files, snapmaker_settings};
 use crate::{
-    ComplianceReportOptions, GerberArcOptions, PACKAGE_CREATION_DATE, PlacementOptions, bom_csv,
-    bundled_placement_flavours, cmp_text, compliance_report_markdown, drill_chart_csv, dxf_board,
-    fab_drawing_pdf, gencad_text, gerber_files, gerber_files_with_options, hpgl_plot,
-    hyperlynx_csv, idf_board, idf_library, impedance_table_csv, ipc356_netlist, ipc2581_text,
-    netlist_text, odb_package, pdf_document, placement_flavoured, placement_text, plot_csv,
-    postscript, report_text, si_net_results_csv, specctra_dsn, spice_netlist, stackup_text,
-    stats_text, step_board, svg, testpoints_csv, touchstone_text, vrml_board,
+    BomDnp, ComplianceReportOptions, GerberArcOptions, PACKAGE_CREATION_DATE, PlacementOptions,
+    bom_artifact_csv_grouped, bom_csv, bom_xlsx_grouped, bundled_placement_flavours, cmp_text,
+    compliance_report_markdown, drill_chart_csv, dxf_board, fab_drawing_pdf, gencad_text,
+    gerber_files, gerber_files_with_options, hpgl_plot, hyperlynx_csv, idf_board, idf_library,
+    impedance_table_csv, ipc356_netlist, ipc2581_text, netlist_text, odb_package, pdf_document,
+    placement_flavoured, placement_text, plot_csv, postscript, report_text, si_net_results_csv,
+    specctra_dsn, spice_netlist, stackup_text, stats_text, step_board, svg, testpoints_csv,
+    touchstone_text, vrml_board,
 };
 
 /// What one artifact produces: one text file, one binary file, or a named set
@@ -123,6 +124,90 @@ fn nibble(value: u8) -> char {
         0..=9 => (b'0' + value) as char,
         10..=15 => (b'a' + (value - 10)) as char,
         _ => '0',
+    }
+}
+
+/// The bill of materials artifact: the classic CSV when `settings` is empty,
+/// or the artifact CSV/XLSX writer configured by `dnp`, `variant`, `fields`,
+/// `format` and `group`.
+///
+/// # Rules
+/// - Empty settings (`null` or `{}`) keep the exact output of `bom_csv`.
+/// - Allowed setting keys: `dnp` (`list` | `exclude`), `variant` (string | null),
+///   `fields` (array of strings), `format` (`csv` | `xlsx`), `group` (bool).
+/// - Unknown keys or invalid values are refused.
+///
+/// # Dependencies
+/// - `crates/io/src/lib.rs` (`bom_csv`, `bom_artifact_csv_grouped`, `bom_xlsx_grouped`).
+///
+/// # Do not
+/// - Ignore unknown settings; refuse them loudly.
+fn bom_artifact(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, String> {
+    if artifact.settings.is_null() {
+        return Ok(GeneratedOutput::Text(bom_csv(p, &[], None)?));
+    }
+    let map = artifact
+        .settings
+        .as_object()
+        .ok_or("bom settings must be a JSON object")?;
+    if map.is_empty() {
+        return Ok(GeneratedOutput::Text(bom_csv(p, &[], None)?));
+    }
+    for key in map.keys() {
+        if !matches!(
+            key.as_str(),
+            "dnp" | "variant" | "fields" | "format" | "group"
+        ) {
+            return Err(format!("unknown bom setting: {key}"));
+        }
+    }
+    let dnp = match map.get("dnp") {
+        None => BomDnp::List,
+        Some(v) => match v.as_str() {
+            Some("list") => BomDnp::List,
+            Some("exclude") => BomDnp::Exclude,
+            _ => return Err("bom dnp setting must be \"list\" or \"exclude\"".into()),
+        },
+    };
+    let variant = match map.get("variant") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => Some(v.as_str().ok_or("bom variant setting must be a string")?),
+    };
+    let fields: Vec<String> = match map.get("fields") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(v) => {
+            let arr = v
+                .as_array()
+                .ok_or("bom fields setting must be an array of strings")?;
+            arr.iter()
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "bom fields entries must be strings".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    let format = match map.get("format") {
+        None => "csv",
+        Some(v) => match v.as_str() {
+            Some("csv") => "csv",
+            Some("xlsx") => "xlsx",
+            _ => return Err("bom format setting must be \"csv\" or \"xlsx\"".into()),
+        },
+    };
+    let group = match map.get("group") {
+        None => true,
+        Some(v) => v.as_bool().ok_or("bom group setting must be a boolean")?,
+    };
+    match format {
+        "csv" => Ok(GeneratedOutput::Text(bom_artifact_csv_grouped(
+            p, &fields, variant, dnp, group,
+        )?)),
+        "xlsx" => Ok(GeneratedOutput::Bytes(bom_xlsx_grouped(
+            p, &fields, variant, dnp, group,
+        )?)),
+        _ => Err("bom format setting must be \"csv\" or \"xlsx\"".into()),
     }
 }
 
@@ -406,7 +491,7 @@ pub fn generate(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, Str
         return Err("artifact record is invalid".into());
     }
     match artifact.kind.as_str() {
-        "bom" => Ok(GeneratedOutput::Text(bom_csv(p, &[], None)?)),
+        "bom" => bom_artifact(p, artifact),
         "placement" => placement_artifact(p, artifact),
         "drill_map" => Ok(GeneratedOutput::Text(drill_chart_csv(p)?)),
         "fab_drawing" => Ok(GeneratedOutput::Bytes(fab_drawing_pdf(p)?)),
@@ -845,6 +930,175 @@ mod generate_tests {
             generate(
                 &project,
                 &placement_artifact_with(serde_json::json!({"flavour": "nope"})),
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    fn bom_artifact_with(settings: serde_json::Value) -> Artifact {
+        Artifact {
+            id: 3,
+            name: "bom".into(),
+            kind: "bom".into(),
+            layers: vec![],
+            settings,
+            machine: None,
+            path: "bom.csv".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        }
+    }
+
+    fn bom_sample_project() -> Result<Project, String> {
+        use pcbcraft_doc::{Component, ComponentField, Pin, Variant};
+        use pcbcraft_geom::Point;
+        let mut project = Project::default();
+        for (id, reference) in [(1, "R1"), (2, "R2"), (3, "R3")] {
+            project.components.push(Component {
+                sourcing: Default::default(),
+                sheet: 0,
+                instance: None,
+                prototype: None,
+                id,
+                reference: reference.into(),
+                value: "10k".into(),
+                kind: "resistor".into(),
+                position: Point::new(10.0, 10.0),
+                rotation: 0.0,
+                pins: vec![
+                    Pin {
+                        number: "1".into(),
+                        offset: Point::new(-1.0, 0.0),
+                        net: None,
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        appearances: vec![],
+                        name: String::new(),
+                        unit: 1,
+                    },
+                    Pin {
+                        number: "2".into(),
+                        name: String::new(),
+                        offset: Point::new(1.0, 0.0),
+                        net: None,
+                        electrical_type: "passive".into(),
+                        direction: None,
+                        unit: 1,
+                        appearances: vec![],
+                    },
+                ],
+                units: vec![],
+                library_symbol: None,
+                library_footprint: None,
+                fields: vec![ComponentField {
+                    key: "MPN".into(),
+                    value: "AC-10K".into(),
+                }],
+                compliance: Default::default(),
+                include_in_bom: true,
+                include_in_placement: true,
+                part: None,
+            });
+        }
+        project.variants.push(Variant {
+            name: "Build A".into(),
+            note: None,
+            dnp: vec![3],
+            footprints: vec![],
+        });
+        project.validate()?;
+        Ok(project)
+    }
+
+    #[test]
+    fn bom_artifact_without_settings_keeps_the_current_file() -> Result<(), String> {
+        let project = bom_sample_project()?;
+        let out = generate(&project, &bom_artifact_with(serde_json::json!({})))?;
+        assert_eq!(out, GeneratedOutput::Text(bom_csv(&project, &[], None)?));
+        Ok(())
+    }
+
+    #[test]
+    fn bom_artifact_excludes_dnp_when_set() -> Result<(), String> {
+        let project = bom_sample_project()?;
+        let listed = generate(
+            &project,
+            &bom_artifact_with(serde_json::json!({"variant": "Build A", "dnp": "list"})),
+        )?;
+        let GeneratedOutput::Text(listed_csv) = listed else {
+            return Err("expected CSV text".into());
+        };
+        assert!(listed_csv.contains("DNP"));
+        assert!(listed_csv.contains("R3"));
+
+        let excluded = generate(
+            &project,
+            &bom_artifact_with(serde_json::json!({"variant": "Build A", "dnp": "exclude"})),
+        )?;
+        let GeneratedOutput::Text(excluded_csv) = excluded else {
+            return Err("expected CSV text".into());
+        };
+        assert!(!excluded_csv.contains("DNP"));
+        assert!(!excluded_csv.contains("R3"));
+        Ok(())
+    }
+
+    #[test]
+    fn bom_artifact_can_list_one_row_per_part() -> Result<(), String> {
+        let project = bom_sample_project()?;
+        let out = generate(
+            &project,
+            &bom_artifact_with(serde_json::json!({"group": false})),
+        )?;
+        let GeneratedOutput::Text(csv) = out else {
+            return Err("expected CSV text".into());
+        };
+        assert!(csv.contains("R1,1,10k"));
+        assert!(csv.contains("R2,1,10k"));
+        assert!(csv.contains("R3,1,10k"));
+        assert!(csv.contains("# 3 lines, 3 parts"));
+
+        let xlsx = generate(
+            &project,
+            &bom_artifact_with(serde_json::json!({"format": "xlsx", "group": false})),
+        )?;
+        let GeneratedOutput::Bytes(bytes) = xlsx else {
+            return Err("expected XLSX bytes".into());
+        };
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+        Ok(())
+    }
+
+    #[test]
+    fn bom_artifact_refuses_an_unknown_setting() -> Result<(), String> {
+        let project = bom_sample_project()?;
+        assert!(
+            generate(
+                &project,
+                &bom_artifact_with(serde_json::json!({"unknown": true})),
+            )
+            .is_err()
+        );
+        assert!(
+            generate(
+                &project,
+                &bom_artifact_with(serde_json::json!({"dnp": "maybe"})),
+            )
+            .is_err()
+        );
+        assert!(
+            generate(
+                &project,
+                &bom_artifact_with(serde_json::json!({"format": "pdf"})),
+            )
+            .is_err()
+        );
+        assert!(
+            generate(
+                &project,
+                &bom_artifact_with(serde_json::json!({"group": "no"})),
             )
             .is_err()
         );

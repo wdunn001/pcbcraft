@@ -41,6 +41,7 @@ pub fn command_is_read_only(id: &str) -> bool {
             | "library.online_status"
             | "machine.library_list"
             | "sim.dc"
+            | "sim.tran"
             | "probe.list"
             | "probe.read"
     )

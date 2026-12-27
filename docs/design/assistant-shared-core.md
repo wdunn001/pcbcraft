@@ -1,38 +1,40 @@
 # Assistant shared core: where it should live
 
-Status: Proposed (2026-10-30). Parent: #185. This note records facts, three options, a recommendation, and an owner decision. No code moves in #201.
+Status: Proposed (2026-12-26). Parent: #52. Issue: #59. Facts, three options, a recommendation, and an owner decision. No code moves in #59.
 
 ## 1. Problem
 
 SolidCraft and PCBCraft both ship an assistant: chat transcript, permission gate, HTTP and API backends, and tool calls into each app's engine. Much of that logic is the same shape but lives in two trees today. Sharing it is the end state, but craft-libs is MIT OR Apache-2.0 while PCBCraft is GPL-3.0-or-later, so only code the author relicenses can move upward. SolidCraft's UI pane stays bound to `SolveApp`, `Prefs`, and its control channel; PCBCraft's pane stays in `crates/ui-egui` with PCBCraft settings and MCP tools.
 
-## 2. Verified facts (2026-10-28, PCBCraft tree rechecked 2026-10-30)
+## 2. Verified facts
 
-### craft-libs upstream (`storytold/craft-libs`, main at 1a11a48)
+### craft-libs upstream (`storytold/craft-libs`, main at 1a11a48, checked 2026-10-28)
 
 - `crates/ai-core` (`craft-ai-core`): shared data model for AI connections, roles, requests and jobs. Described in its `lib.rs` as an interim contract.
 - Surface includes `Provider { models, estimate, submit, poll, cancel }`, `JobState`, `JobSnapshot`, `Request`, `Connection`, `Auth { None, ApiKey, Subscription }`, `Endpoint::is_loopback`, `SecretString`, `redact`, `ConnectionDraft` with `PRESETS`, `HistoryRecord`, `ConsentLedger`, `StoreFile` (launcher shared store), `picks::choose`.
 - No chat turn, no tool call, no permission gate. Compiles for wasm; no I/O in the crate.
 - Same revision also has `i18n`, `settings` (`craft_settings::SettingsStore`, TOML with migrations), `keymap`, `menu`, `update`.
 
-### Pins today
+### Pins today (rechecked 2026-12-26, PCBCraft tree)
 
 | App | craft-libs remote | Revision | Crates used from craft-libs |
 | --- | --- | --- | --- |
-| PCBCraft | `storytold/craft-libs` | `1aa81a7` (2026-10-11) | `print`, `ui` only |
-| SolidCraft | `wdunn001/craft-libs` | `316a7ad` | `craft-ui`, `craft-cloud`; no AI crate on that fork |
+| PCBCraft | `wdunn001/craft-libs` | `0e9d4a6` | `craft-ui`, `craft-cloud` only; no `craft-ai-core` on this fork |
+| SolidCraft | `wdunn001/craft-libs` | `316a7ad` (per #59 inventory) | `craft-ui`, `craft-cloud`; no AI crate on that fork |
+
+Upstream `storytold/craft-libs` still carries `craft-ai-core` as described above; PCBCraft does not pin that remote today.
 
 ### SolidCraft assistant (MIT OR Apache-2.0)
 
-- Path: `crates/ui-egui/src/agent_chat/`, about 16 files and 11,323 lines (issue inventory).
+- Path: `crates/ui-egui/src/agent_chat/`, about 16 files and 11,323 lines (issue inventory, 2026-10-28).
 - Core-ish modules with little or no egui: `backend.rs`, `gate.rs`, `api_client.rs`, `acp.rs`, `acp_client.rs`, `process.rs`, `discover.rs`, `markdown.rs`.
 - UI-bound modules: `mod.rs`, `panel.rs`, `settings.rs`, `attach.rs` (tied to `SolveApp` and `Prefs`).
 
 ### PCBCraft assistant (GPL-3.0-or-later, vendored)
 
-- Path: `crates/assistant` (`pcbcraft-assistant`), about 4,500 lines of Rust across 17 source files (2026-10-30).
-- Public seam: `ChatBackend`, `Event`, `PromptPart`, `ApiBackend`, transcript `Item`, turn accounting, `gate::{Mode, Verdict}`, connections and presets, plain HTTP helpers, MCP-oriented tool naming.
-- Adapted from SolidCraft MIT OR Apache-2.0 sources (see file headers in `backend.rs`, `gate.rs`, and related modules). No ACP client in this crate yet; wire-format work lives in `docs/assistant-backends.md` and tests in `api_tests.rs` and `tests/openai_wire.rs`.
+- Path: `crates/assistant` (`pcbcraft-assistant`), about 9,850 lines of Rust across 30 source files (2026-12-26).
+- Public seam: `ChatBackend`, `Event`, `PromptPart`, `ApiBackend`, transcript `Item`, turn accounting, `gate::{Mode, Verdict}`, connections and presets, plain HTTP helpers, MCP-oriented tool naming, ACP client under `src/acp/`.
+- Adapted from SolidCraft MIT OR Apache-2.0 sources (see file headers in `backend.rs`, `gate.rs`, and related modules). Wire-format work lives in `docs/assistant-backends.md` and tests in `api_tests.rs`, `tests/openai_wire.rs`, and `tests/anthropic_wire.rs`.
 - Depends on `pcbcraft-engine` and `pcbcraft-mcp` for gate schema and tool lists (app-specific).
 
 ### Licences (direction of travel)
@@ -47,10 +49,10 @@ SolidCraft keeps `agent_chat` as today.
 | Topic | Cost |
 | --- | --- |
 | Files that move | None |
-| craft-libs pin | PCBCraft stays on `1aa81a7` for `print` and `ui` only |
+| craft-libs pin | PCBCraft stays on `0e9d4a6` for `craft-ui` and `craft-cloud` only |
 | SolidCraft pin | Unchanged (`316a7ad`, no AI crate) |
 | Licence step | None |
-| Tests | Two suites drift: SolidCraft's ~90 agent_chat tests; PCBCraft's ~63 unit tests plus 7 loopback wire tests in `crates/assistant` |
+| Tests | Two suites drift: SolidCraft's ~90 agent_chat tests; PCBCraft's ~120 unit and wire tests in `crates/assistant` |
 | Maintenance | Two owners of the same bug fixes (gate rules, protocol quirks, security redaction) |
 | SolidCraft change | None |
 | PCBCraft change | None |
@@ -65,12 +67,12 @@ A dedicated crate for conversational assistants: backend trait and events, trans
 
 | Topic | Cost |
 | --- | --- |
-| Files that move from PCBCraft | Roughly `backend.rs`, `transcript.rs`, `turn.rs`, `api.rs`, `http.rs`, `text.rs`, `prompt.rs`, `script.rs`, `store.rs`, `describe.rs`, `guard.rs`, and a generic `gate.rs` (tool list via trait). Leave `tool_names.rs`, `context.rs`, `connections.rs`, and MCP-specific glue in PCBCraft or a thin `pcbcraft-assistant` shim |
+| Files that move from PCBCraft | Roughly `backend.rs`, `transcript.rs`, `turn.rs`, `api.rs`, `http.rs`, `text.rs`, `prompt.rs`, `script.rs`, `store.rs`, `describe.rs`, `guard.rs`, `src/acp/*`, and a generic `gate.rs` (tool list via trait). Leave `tool_names.rs`, `context.rs`, `connections.rs`, and MCP-specific glue in PCBCraft or a thin `pcbcraft-assistant` shim |
 | Files that move from SolidCraft | `backend.rs`, `api_client.rs`, `gate.rs` (genericized), plus `acp.rs`, `acp_client.rs`, `process.rs`, `discover.rs`, `markdown.rs` as they are stripped of `SolveApp` |
 | craft-libs pin (PCBCraft) | Bump to a revision that publishes `craft-assistant`; add dependency; keep or add `craft-ai-core` only if connection types are shared instead of duplicated |
 | craft-libs pin (SolidCraft) | Move fork or track storytold main after `craft-assistant` exists; depend on `craft-assistant` and optionally `craft-ai-core` |
 | Licence step | Owner relicenses contributed PCBCraft and SolidCraft core modules MIT OR Apache-2.0 in craft-libs; retain attribution in PCBCraft `ATTRIBUTION.md` for SolidCraft origin |
-| Tests | Port SolidCraft agent_chat tests that target backend, gate, and API client; port PCBCraft `api_tests.rs`, gate tests, and `openai_wire.rs` into craft-libs CI; apps keep pane e2e tests only |
+| Tests | Port SolidCraft agent_chat tests that target backend, gate, and API client; port PCBCraft `api_tests.rs`, gate tests, and wire tests into craft-libs CI; apps keep pane e2e tests only |
 | Maintenance | One crate, semver in craft-libs; breaking gate or backend changes need both apps in the same release train |
 
 **Pros:** Clear boundary between chat assistant and job-oriented `craft-ai-core`; both apps share one implementation; wasm-friendly core can stay I/O at the edges via injected HTTP.
@@ -102,23 +104,23 @@ Reasoning:
 1. The sharing goal is the chat backend, gate, and wire protocols, not the job provider API. Keeping chat out of `craft-ai-core` avoids coupling to an interim job contract.
 2. `craft-assistant` can depend on `craft-ai-core` for `Connection`, `SecretString`, and presets without owning job lifecycle.
 3. PCBCraft keeps a thin GPL layer for MCP tool names, engine gate mapping, and UI; SolidCraft keeps `SolveApp`-bound panes. That matches how much code is already split in SolidCraft's tree.
-4. Option A fails the parent epic (#185). Option C saves one crate name but trades a clean boundary for migration risk when the job model changes.
+4. Option A fails the parent epic (#52). Option C saves one crate name but trades a clean boundary for migration risk when the job model changes.
 
-Suggested first port slice (child work under #185): extract types and tests that already match between PCBCraft `crates/assistant` and SolidCraft `backend.rs` / `api_client.rs`, with gate parameterized by a `ToolClass` trait implemented once per app.
+Suggested first port slice (child work under #52): extract types and tests that already match between PCBCraft `crates/assistant` and SolidCraft `backend.rs` / `api_client.rs`, with gate parameterized by a `ToolClass` trait implemented once per app.
 
 ## 7. Decision
 
 | Field | Value |
 | --- | --- |
-| Date | Pending |
-| Owner pick | Pending comment on #201 |
+| Recorded | 2026-12-26 |
+| Owner pick | Awaiting a comment on #59 (issue tagged `owner-decision`) |
 | Chosen option | Not recorded yet |
 
-When the owner comments the pick, update this table and set Status to Accepted with the date.
+When the owner comments the pick, update this table and set Status at the top to Accepted with the date of the pick.
 
 ## 8. References
 
-- #201 (this decision), #185 (parent handoff)
+- #59 (this decision), #52 (parent handoff)
 - `docs/assistant-backends.md` (PCBCraft wire conformance)
 - `crates/assistant/src/lib.rs` (current PCBCraft seam)
 - craft-libs `crates/ai-core` at storytold main 1a11a48 (job and connection model)

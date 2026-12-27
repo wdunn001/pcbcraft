@@ -18,7 +18,7 @@ pub fn load_bytes(source: &str) -> Result<Vec<u8>, LoadError> {
         {
             let _ = source;
             return Err(LoadError::Failed(
-                "Fetching a datasheet needs the desktop app.".into(),
+                "Fetching a datasheet from the web cannot be used in the browser yet.".into(),
             ));
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -42,15 +42,20 @@ fn read_path(path: &str) -> Result<Vec<u8>, LoadError> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn fetch_url(url: &str) -> Result<Vec<u8>, LoadError> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirects(5)
-        .build();
-    let response = agent
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .max_redirects(5)
+        .build()
+        .into();
+    let mut response = agent
         .get(url)
         .call()
         .map_err(|e| LoadError::Failed(e.to_string()))?;
-    let mut reader = response.into_reader();
+    let mut reader = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_BYTES as u64 + 1)
+        .reader();
     let mut bytes = Vec::new();
     let mut buf = [0u8; 8192];
     loop {

@@ -348,6 +348,40 @@ fn meta_or_not_recorded(p: &Project, key: &str) -> String {
         .unwrap_or_else(|| "(not recorded)".into())
 }
 
+fn project_title(p: &Project) -> String {
+    if p.name.trim().is_empty() {
+        "untitled board".into()
+    } else {
+        p.name.trim().to_string()
+    }
+}
+
+/// Metadata block shared by revision notes and the fabrication readme.
+pub(crate) fn fabrication_metadata_block(
+    p: &Project,
+    variant: Option<&str>,
+    job: Option<&str>,
+) -> Result<String, String> {
+    p.validate()?;
+    let title = project_title(p);
+    let variant_label = variant.filter(|v| !v.is_empty()).unwrap_or("(default)");
+    let mut out = format!(
+        "Project: {title}\nRevision: {}\nDate: {}\nVariant: {variant_label}\n",
+        meta_or_not_recorded(p, "revision"),
+        meta_or_not_recorded(p, "date"),
+    );
+    if let Some(job) = job.filter(|j| !j.is_empty()) {
+        out.push_str(&format!("Job: {job}\n"));
+    }
+    out.push_str(&format!(
+        "Layer count: {}\nBoard thickness: {:.3} mm\nSurface finish: {}\n",
+        copper_layer_count(p),
+        p.board.thickness,
+        p.board.finish,
+    ));
+    Ok(out)
+}
+
 /// Deterministic revision notes for a fabrication package.
 pub fn package_revision_notes(
     p: &Project,
@@ -356,21 +390,8 @@ pub fn package_revision_notes(
     file_names: &[String],
     previous_bom_csv: Option<Option<&str>>,
 ) -> Result<String, String> {
-    p.validate()?;
-    let title = if p.name.trim().is_empty() {
-        "untitled board".to_string()
-    } else {
-        p.name.trim().to_string()
-    };
-    let variant_label = variant.filter(|v| !v.is_empty()).unwrap_or("(default)");
-    let mut out = format!(
-        "Project: {title}\nRevision: {}\nDate: {}\nVariant: {variant_label}\nJob: {job}\nLayer count: {}\nBoard thickness: {:.3} mm\nSurface finish: {}\n\nFiles:\n",
-        meta_or_not_recorded(p, "revision"),
-        meta_or_not_recorded(p, "date"),
-        copper_layer_count(p),
-        p.board.thickness,
-        p.board.finish,
-    );
+    let mut out = fabrication_metadata_block(p, variant, Some(job))?;
+    out.push_str("\nFiles:\n");
     for name in file_names {
         out.push_str(name);
         out.push('\n');
@@ -665,8 +686,22 @@ mod tests {
     }
 
     #[test]
-    fn revision_notes_list_parts_added_and_removed_since_the_previous_package() -> Result<(), String>
-    {
+    fn two_exports_of_an_unchanged_design_are_identical() -> Result<(), String> {
+        let def = complete_fab()?;
+        let mut project = board();
+        project.components.push(part(1, "R1"));
+        project.validate()?;
+        let first = crate::export_package::build_package(&project, &def, None)?;
+        let second = crate::export_package::build_package(&project, &def, None)?;
+        assert_eq!(
+            archive_of(&first)?,
+            archive_of(&second)?,
+            "two exports must match byte for byte"
+        );
+        Ok(())
+    }
+
+    fn assert_revision_notes_compare_two_packages() -> Result<(), String> {
         let def = complete_fab()?;
         let mut before = board();
         before.components.push(part(1, "R1"));
@@ -699,6 +734,17 @@ mod tests {
             "without a previous package the notes say so: {alone}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn changes_section_lists_added_and_removed_parts() -> Result<(), String> {
+        assert_revision_notes_compare_two_packages()
+    }
+
+    #[test]
+    fn revision_notes_list_parts_added_and_removed_since_the_previous_package() -> Result<(), String>
+    {
+        assert_revision_notes_compare_two_packages()
     }
 
     #[test]

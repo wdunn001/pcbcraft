@@ -402,6 +402,110 @@ fn a_newcomer_sees_why_a_model_did_not_load() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_sees_a_model_load_failure_in_the_message_strip() -> Result<(), String> {
+    let path = scratch_file("broken.gltf", b"this is not a model")?;
+    let (_ctx, app, _j1) = open_3d_with_model(&path)?;
+    assert!(
+        app.message.contains("Model load failed"),
+        "the message strip names the failed file: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("broken.gltf"),
+        "the message strip names the file: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_finds_a_relative_model_beside_the_library_folder() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let bytes = include_bytes!("../../../io/tests/fixtures/wedge.gltf");
+    std::fs::write(dir.path().join("wedge.gltf"), bytes).map_err(|e| e.to_string())?;
+    let folder = dir.path().to_string_lossy().into_owned();
+    let (ctx, mut app, j1) = open_3d()?;
+    assert!(
+        app.tool_call("library.link", json!({"name": "test", "path": folder})),
+        "the library folder links: {}",
+        app.message
+    );
+    {
+        let mut s = app.session.lock().map_err(|_| "session lock")?;
+        let mut pads = vec![];
+        for f in s
+            .project
+            .board
+            .footprints
+            .iter_mut()
+            .filter(|f| f.component == j1)
+        {
+            for p in &mut f.pads {
+                let mut g = authoring::new_pad(&p.number, p.diameter);
+                g.position = p.offset;
+                g.size = pcbcraft_geom::Point::new(p.diameter, p.diameter);
+                p.geometry = Some(g.clone());
+                pads.push(g);
+            }
+        }
+        let c = s
+            .project
+            .components
+            .iter_mut()
+            .find(|c| c.id == j1)
+            .ok_or("J1 vanished")?;
+        c.library_footprint = Some(pcbcraft_doc::LibraryFootprint {
+            library: "test".into(),
+            definition: pcbcraft_library::FootprintDefinition {
+                name: "WithModel".into(),
+                description: String::new(),
+                keywords: String::new(),
+                pads,
+                graphics: vec![],
+                model: Some(pcbcraft_library::Model3D {
+                    path: "wedge.gltf".into(),
+                    offset: [0.0; 3],
+                    scale: [1.0; 3],
+                    rotate: [0.0; 3],
+                    cad_part: None,
+                    raw_source: String::new(),
+                    body_id: Default::default(),
+                    embedded: Default::default(),
+                }),
+                rules: None,
+                box_body: None,
+                raw_source: String::new(),
+                unsupported: vec![],
+                retained: vec![],
+            },
+        });
+        s.revision += 1;
+    }
+    app.refresh();
+    waits_until(&ctx, &mut app, |app| {
+        app.view3d.build_error().is_some()
+            || !matches!(
+                app.view3d.model_status(j1),
+                None | Some(pcbcraft_io::ModelStatus::Loading)
+            )
+    });
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    if let Some(e) = app.view3d.build_error() {
+        return Err(format!("the 3D view could not be built: {e}"));
+    }
+    assert_eq!(
+        app.view3d.model_status(j1),
+        Some(pcbcraft_io::ModelStatus::Loaded),
+        "the relative model beside the library folder loads"
+    );
+    let triangles = app.view3d.body_triangles(j1).ok_or("J1 body")?;
+    assert_eq!(triangles, 2, "the wedge has two faces");
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_with_many_missing_models_still_sees_the_board() -> Result<(), String> {
     let (ctx, mut app, _j1) = open_3d()?;
     let before = app.view3d.rect.height();

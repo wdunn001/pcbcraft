@@ -64,7 +64,7 @@ fn a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it() -> Result<(), St
     let names = on_screen_names(&ctx, &app);
     let title = names
         .iter()
-        .find(|n| n.contains("Add a downloaded file"))
+        .find(|n| n.contains("Add downloaded file"))
         .ok_or_else(|| format!("no drop area among {names:?}"))?
         .clone();
     tap_id(&ctx, &mut app, &title)?;

@@ -9,8 +9,8 @@ escaped | Pcb | 320 | 2
 clipped | Rules | 1280 | 3
 clipped | Rules | 320 | 2
 escaped | Rules | 320 | 35
-clipped | Settings | 320 | 1
-escaped | Settings | 320 | 2
+clipped | Settings | 320 | 0
+escaped | Settings | 320 | 1
 clipped | PlotFiles | 320 | 3
 escaped | PlotFiles | 320 | 2
 clipped | Pcb, lower dock page 2 | 1280 | 1

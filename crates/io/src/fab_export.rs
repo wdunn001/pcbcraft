@@ -850,15 +850,23 @@ pub fn drill_map_plot(p: &Project) -> Result<String, String> {
 }
 
 /// Plain-text fabrication readme listing bundle files and stackup metadata.
-pub fn fab_readme_text(p: &Project, file_names: &[String]) -> Result<String, String> {
-    p.validate()?;
+pub fn fab_readme_text(
+    p: &Project,
+    file_names: &[String],
+    variant: Option<&str>,
+) -> Result<String, String> {
     let title = if p.name.trim().is_empty() {
         "untitled board"
     } else {
         p.name.trim()
     };
-    let mut out = format!("Fabrication package for {title}\n\nFILES\n");
-    for name in file_names {
+    let mut out = format!(
+        "Fabrication package for {title}\n\n{}\nFILES\n",
+        crate::package::fabrication_metadata_block(p, variant, None)?
+    );
+    let mut names: Vec<&String> = file_names.iter().collect();
+    names.sort();
+    for name in names {
         out.push_str(name);
         out.push('\n');
     }
@@ -1254,7 +1262,10 @@ pub fn gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
     let mut names: Vec<String> = files.keys().cloned().collect();
     names.push("README-fabrication.txt".into());
     names.sort();
-    files.insert("README-fabrication.txt".into(), fab_readme_text(p, &names)?);
+    files.insert(
+        "README-fabrication.txt".into(),
+        fab_readme_text(p, &names, None)?,
+    );
     Ok(files)
 }
 
@@ -1349,11 +1360,14 @@ mod fab_export_tests {
             "pcb-B.Cu.gbr".into(),
             "pcb-PTH.drl".into(),
         ];
-        let text = fab_readme_text(&p, &names)?;
+        let text = fab_readme_text(&p, &names, None)?;
         for name in &names {
             assert_eq!(text.matches(name.as_str()).count(), 1, "{name}");
         }
         assert!(text.contains("oracle board"));
+        assert!(text.contains("Revision:"));
+        assert!(text.contains("Layer count:"));
+        assert!(text.contains("Surface finish:"));
         Ok(())
     }
 }

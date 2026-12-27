@@ -621,6 +621,7 @@ pub(crate) fn behaviour_card(app: &mut App, ui: &mut egui::Ui) {
 /// # Rules
 /// - Test and Add behave as the old window did; a key goes to the key store only.
 /// - Cancel closes the card without saving anything.
+/// - The chosen preset's note sits under the preset list when it is not empty.
 ///
 /// # Dependencies
 /// - crates/ui-egui/src/ui_kit/form_row.rs, select.rs
@@ -655,6 +656,11 @@ pub(crate) fn add_form(app: &mut App, ui: &mut egui::Ui) {
             });
             if at != d.preset {
                 d.apply_preset(at);
+            }
+            if let Some(p) = PRESETS.get(d.preset)
+                && !p.note.is_empty()
+            {
+                ui.label(fonts::caption(p.note).color(t.muted));
             }
             let kinds: Vec<String> = ProviderKind::ALL.iter().map(|k| kind_name(*k)).collect();
             let kind_options: Vec<&str> = kinds.iter().map(String::as_str).collect();

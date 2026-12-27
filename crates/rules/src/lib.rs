@@ -936,6 +936,26 @@ fn polygon_segment(points: &[Point], start: Point, end: Point) -> f64 {
         .map(|edge| segment_distance(edge[0], edge[1], start, end))
         .fold(f64::INFINITY, f64::min)
 }
+/// Distance from a point to a copper region with knock-out holes.
+///
+/// Returns zero when the point lies on copper (inside the outline and outside
+/// every hole). Otherwise returns the distance to the nearest edge of the
+/// outline or a hole.
+fn region_point_distance(outline: &[Point], holes: &[Vec<Point>], point: Point) -> f64 {
+    if inside(point, outline) && !holes.iter().any(|hole| inside(point, hole)) {
+        return 0.0;
+    }
+    let mut best = f64::INFINITY;
+    for edge in outline.windows(2) {
+        best = best.min(point_segment(point, edge[0], edge[1]));
+    }
+    for hole in holes {
+        for edge in hole.windows(2) {
+            best = best.min(point_segment(point, edge[0], edge[1]));
+        }
+    }
+    best
+}
 fn root(parent: &[usize], mut node: usize) -> usize {
     for _ in 0..parent.len() {
         let Some(next) = parent.get(node).copied() else {
@@ -2038,7 +2058,7 @@ fn copper_findings(
         }
         for cut in &board.cutouts {
             let clearance = if let Some(points) = &a.outline {
-                polygon_segment(points, cut.center, cut.center) - cut.radius - a.outline_error
+                region_point_distance(points, &a.cutouts, cut.center) - cut.radius - a.outline_error
             } else {
                 point_segment(cut.center, a.start, a.end) - cut.radius - a.radius
             };
@@ -2157,7 +2177,15 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                         via.drill,
                     ),
                     objects: vec![via.id],
-                    hint: None,
+                    hint: {
+                        let mut parts = vec![via_current::UNCERTAINTY_NOTE.into()];
+                        if let Some(count) = advice.count {
+                            parts.push(format!(
+                                "Use about {count:.0} vias in parallel or enlarge the drill."
+                            ));
+                        }
+                        Some(parts.join(" "))
+                    },
                 });
         }
     }
@@ -6714,8 +6742,8 @@ mod tests {
 mod pour_tests {
     use super::*;
     use pcbcraft_doc::{
-        CopperZone, DiffPair, Footprint, Keepout, Label, Net, NetClass, Pad, RuleArea, RuleRegion,
-        Track, Via, ZoneIslands, ZonePour, component_template,
+        CopperZone, Cutout, DiffPair, Footprint, Keepout, Label, Net, NetClass, Pad, RuleArea,
+        RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
     };
     use pcbcraft_library::{Drill, FootprintPad};
 
@@ -6831,6 +6859,108 @@ mod pour_tests {
     fn fill(p: &Project) -> Result<pcbcraft_doc::ZoneFill, String> {
         let zone = p.board.zones.first().ok_or("no zone")?;
         pcbcraft_doc::zone_fill(p, zone)
+    }
+
+    fn solid_zone_copper(outline: Vec<Point>, cutouts: Vec<Vec<Point>>) -> Copper {
+        let anchor = match outline.first() {
+            Some(point) => *point,
+            None => Point::default(),
+        };
+        Copper {
+            id: 10,
+            net: 1,
+            start: anchor,
+            end: anchor,
+            radius: 0.0,
+            contact_radius: 0.0,
+            conservative: false,
+            outline: Some(outline),
+            outline_error: 0.0,
+            layer: Layer::Front,
+            pad: false,
+            clearance: None,
+            bridge: None,
+            hole: None,
+            cutouts,
+        }
+    }
+
+    #[test]
+    fn a_pour_that_clears_a_cutout_has_no_cutout_finding() -> Result<(), String> {
+        let mut p = board();
+        p.board.cutouts.push(Cutout {
+            id: 100,
+            center: Point::new(20.0, 20.0),
+            radius: 1.6,
+        });
+        p.validate()?;
+        assert!(
+            !drc(&p).iter().any(|f| f.code == "cutout_clearance"),
+            "a filled pour with a clearance hole round the cutout should not fail cutout clearance"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pour_hole_that_is_too_tight_round_a_cutout_is_still_reported() -> Result<(), String> {
+        let mut p = board();
+        let center = Point::new(20.0, 20.0);
+        let cut_radius = 1.6;
+        let board_clearance = p.board.clearance;
+        p.board.cutouts.push(Cutout {
+            id: 100,
+            center,
+            radius: cut_radius,
+        });
+        let hole_radius = cut_radius + board_clearance - 0.05;
+        let hole = pcbcraft_geom::poly::circle(center, hole_radius)[0].clone();
+        let outline = square(5.0, 5.0, 35.0, 35.0);
+        let items = vec![solid_zone_copper(outline, vec![hole])];
+        let finding = copper_findings(&p, &items, None)
+            .into_iter()
+            .find(|f| f.code == "cutout_clearance")
+            .ok_or("expected a cutout clearance finding for a tight hole")?;
+        assert!(
+            !finding.message.contains("-1.600"),
+            "the reported gap should be the true clearance, got {}",
+            finding.message
+        );
+        let gap: f64 = finding
+            .message
+            .split('(')
+            .nth(1)
+            .and_then(|tail| tail.split_whitespace().next())
+            .and_then(|token| token.parse().ok())
+            .ok_or("could not parse clearance from the finding message")?;
+        assert!(
+            gap > 0.0 && gap < board_clearance,
+            "a tight hole should report a positive gap below the board clearance, got {gap}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn copper_over_a_cutout_is_still_reported() -> Result<(), String> {
+        let mut p = board();
+        let center = Point::new(20.0, 20.0);
+        let cut_radius = 1.6;
+        p.board.cutouts.push(Cutout {
+            id: 100,
+            center,
+            radius: cut_radius,
+        });
+        let outline = square(5.0, 5.0, 35.0, 35.0);
+        let items = vec![solid_zone_copper(outline, vec![])];
+        let finding = copper_findings(&p, &items, None)
+            .into_iter()
+            .find(|f| f.code == "cutout_clearance")
+            .ok_or("solid copper over a cutout should fail cutout clearance")?;
+        assert!(
+            finding.message.contains("-1.600"),
+            "copper through the cutout centre reports -radius: {}",
+            finding.message
+        );
+        Ok(())
     }
 
     #[test]

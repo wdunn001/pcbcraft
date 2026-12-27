@@ -2,6 +2,8 @@
 use super::super::*;
 use super::support::*;
 use crate::board_visibility::LayerCount;
+use crate::canvas::gestures::Hit;
+use crate::layer_visibility::SubLayer;
 use pcbcraft_doc::Layer;
 
 /// The sample board with a track, a drawn rectangle and the Layers tree open.
@@ -161,6 +163,11 @@ fn a_newcomer_hidden_layers_are_not_pickable() -> Result<(), String> {
     // Verify nothing is pickable when layer is hidden
     let picked = app.pick_object(pick_pos, 10.0);
     assert_eq!(picked, None, "nothing is pickable when layer is hidden");
+    assert_ne!(
+        app.hit_at(pick_pos, 10.0),
+        Hit::TrackSegment(track),
+        "hover does not land on a hidden track"
+    );
 
     // 3. Show the layer again
     tap_id(&ctx, &mut app, "button:Show Layer # \u{b7} Top")?;
@@ -176,7 +183,7 @@ fn a_newcomer_hidden_layers_are_not_pickable() -> Result<(), String> {
 
     // 4. Hide the tracks sub-layer
     // The Tracks eye of the Top layer is stored as a hidden sub-layer; the tree stories press it.
-    let key = crate::layer_visibility::SubLayer::Tracks.storage_key(&app.layer_path(Layer::Front));
+    let key = SubLayer::Tracks.storage_key(&app.layer_path(Layer::Front));
     app.preferences.hidden_layers.push(key);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let (_, shown) = app.layer_counts(Layer::Front);
@@ -188,6 +195,11 @@ fn a_newcomer_hidden_layers_are_not_pickable() -> Result<(), String> {
         picked != Some(track),
         "hidden track sub-layer is not pickable"
     );
+    assert_ne!(
+        app.hit_at(pick_pos, 10.0),
+        Hit::TrackSegment(track),
+        "hover does not land on a hidden track sub-layer"
+    );
 
     // 5. Box select skips hidden objects
     let lo = pick_pos.offset(Point::new(-1.0, -1.0));
@@ -195,5 +207,61 @@ fn a_newcomer_hidden_layers_are_not_pickable() -> Result<(), String> {
     let boxed = app.ids_in_rect(lo, hi);
     assert!(!boxed.contains(&track), "box select skips hidden track");
 
+    Ok(())
+}
+
+/// Hides the Tracks sub-layer on a shown layer, runs copper through a pad,
+/// and checks the pad is still under the pointer for click and hover.
+#[test]
+fn a_newcomer_picks_a_pad_when_tracks_are_hidden_at_the_same_spot() -> Result<(), String> {
+    let (ctx, mut app) = layout_with_extras()?;
+    let top = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.board_side() == Layer::Front)
+        .ok_or("a footprint on Top")?;
+    let pad = top.pads.first().ok_or("the footprint has a pad")?;
+    let (fp_id, pad_no) = (top.id, pad.number.clone());
+    let pad_at = app
+        .project
+        .footprint(fp_id)
+        .and_then(|f| f.pad_position(&pad_no))
+        .ok_or("the pad has a place on the board")?;
+    let net = app.project.nets.first().ok_or("sample has nets")?.id;
+    app.run(
+        "track.add",
+        json!({
+            "net": net,
+            "start": {"x": pad_at.x - 2.0, "y": pad_at.y},
+            "end": {"x": pad_at.x + 2.0, "y": pad_at.y},
+            "width": 0.25
+        }),
+    );
+    app.refresh();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.hit_at(pad_at, 10.0).target() == crate::tool_modifiers::Target::Pad,
+        "with tracks on, the pad wins at its centre"
+    );
+    let key = SubLayer::Tracks.storage_key(&app.layer_path(Layer::Front));
+    app.preferences.hidden_layers.push(key);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !app.board_sub_effective("side:top", SubLayer::Tracks),
+        "Top tracks are hidden while the layer stays on"
+    );
+    assert_eq!(
+        app.hit_at(pad_at, 10.0),
+        Hit::Pad(fp_id, pad_no.clone()),
+        "hover still finds the pad when tracks are hidden at the same spot"
+    );
+    app.select_at(pad_at, 10.0);
+    assert_eq!(
+        app.selected,
+        Some(fp_id),
+        "a click selects the pad, not the hidden track copper"
+    );
     Ok(())
 }

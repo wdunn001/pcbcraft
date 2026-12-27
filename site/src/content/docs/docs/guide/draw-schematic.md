@@ -14,18 +14,16 @@ Open the sample with `cargo run -p pcbcraft -- --sample` and stay on the **Schem
 ## Pick a tool
 
 1. Look at the tool strip under the tabs.
-2. The tools are **Select**, **Move**, **Place part**, **Wire**, **Label**, **Power**, **Bus**, **No connect**, **Port** and **Measure**.
+2. The tools are **Select**, **Move**, **Wire**, **No connect**, the drawing tools (**Line**, **Box**, **Circle**, **Arc**, **Outline** and **Text**), **Add** and **Measure**. **Add** holds **Label**, **Power symbol**, **Bus**, **Bus entry**, **Port**, **Probe** and **Pad**.
 3. Hover a tool to read what it does. The active tool is outlined.
-
-   ![The schematic tool strip. Select is active. Move, Place part, Wire, Label, Power, Bus, No connect, Port and Measure follow.](../../../../assets/guide/schematic-tools.png)
 
 Press **Esc** at any time to go back to Select.
 
 ## Place a part
 
-1. Click **Place part**. The Library opens with the search box ready.
+1. Open the **Library** beside the Layers tree.
 2. Pick a card, for example **Resistor**.
-3. Click the sheet where the part goes.
+3. Drag the card onto the sheet where the part goes.
 
 The Library page explains the other ways to place a part.
 

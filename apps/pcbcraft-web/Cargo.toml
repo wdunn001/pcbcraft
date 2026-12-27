@@ -16,7 +16,15 @@ path = "src/lib.rs"
 name = "pcbcraft-web"
 path = "src/main.rs"
 
+[features]
+# CollabCraft-hosted bundle: cookie sign-in and cloud Open/Save on the same origin.
+# Standalone hosting and CI use the default (no feature). Set `PCBCRAFT_CLOUD_WEB=1`
+# on the build host and pass `--features cloud-web` to trunk or cargo.
+default = []
+cloud-web = ["dep:craft-cloud-client"]
+
 [dependencies]
+egui.workspace = true
 pcbcraft-assistant.workspace = true
 pcbcraft-ui-egui.workspace = true
 eframe.workspace = true
@@ -31,4 +39,5 @@ serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Request", "Response", "console", "Element", "Navigator", "Headers", "RequestInit", "RequestMode", "RequestCredentials", "Blob", "BlobPropertyBag", "File", "FileList", "FileReader", "HtmlAnchorElement", "HtmlInputElement", "ProgressEvent", "Event", "Url", "Storage", "RequestRedirect", "DragEvent", "DataTransfer", "EventTarget"] }
+craft-cloud-client = { workspace = true, optional = true }
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Request", "Response", "console", "Element", "Navigator", "Headers", "RequestInit", "RequestMode", "RequestCredentials", "Blob", "BlobPropertyBag", "File", "FileList", "FileReader", "HtmlAnchorElement", "HtmlInputElement", "ProgressEvent", "Event", "Url", "Storage", "RequestRedirect", "DragEvent", "DataTransfer", "EventTarget", "Location"] }

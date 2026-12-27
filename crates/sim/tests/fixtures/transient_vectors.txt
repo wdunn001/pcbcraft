@@ -1,0 +1,47 @@
+# Reference values of the transient engine, each with a second method.
+# name | planner value | second method | tolerance between them
+# tests/vectors.rs recomputes every second method and compares.
+
+# RC step, R=1k C=1uF V=5: closed form against fourth order Runge Kutta, h=tau/1000.
+rc_exact_1ms | 3.160603 | 3.160602794142773 | 5e-7
+rc_exact_5ms | 4.966310 | 4.966310265004576 | 5e-7
+
+# Backward Euler: recurrence iterated against the closed power.
+be_10us_1ms | 3.151445 | 3.1514439383544057 | 2e-6
+be_10us_error | 9.2e-3 | 9.158855788391485e-3 | 5e-5
+be_20us_error | 18.2e-3 | 18.242204777596083e-3 | 5e-5
+
+# Trapezoidal, h=10us. The planner value 3.16053 is the run whose first step is one whole
+# backward Euler step. The recurrence factor to the 100th power assumes the capacitor
+# current after the step edge is already known, and gives 3.160618. Both pass the 0.5 mV
+# bound of SIM-0-07. The engine takes the first step as two backward Euler half steps,
+# which keeps one factorization, and gives 3.160572.
+trap_10us_power | 3.16053 | 3.160618122618888 | 5e-4
+trap_10us_whole_be_start | 3.16053 | 3.160526606529673 | 5e-6
+trap_10us_engine | 3.16053 | 3.16057213692232 | 5e-4
+trap_error_ratio | 4.0 | 4.000235020164221 | 0.05
+
+# Companion conductances from i = C dv/dt and v = L di/dt on paper.
+cap_be_siemens | 1e-3 | 1e-3 | 1e-15
+cap_trap_siemens | 2e-3 | 2e-3 | 1e-15
+ind_be_siemens | 1e-3 | 1e-3 | 1e-15
+ind_trap_siemens | 5e-4 | 5e-4 | 1e-15
+
+# L=1mH C=1uF: closed form against zero crossings of a Runge Kutta run.
+lc_hertz | 5032.9 | 5032.921210448703 | 0.05
+lc_period | 198.69e-6 | 198.69176531999e-6 | 5e-9
+lc_impedance | 31.62 | 31.622776601683796 | 5e-3
+
+# Series RLC, R=1: envelope after 2L/R against a Runge Kutta run, within 3 percent.
+rlc_alpha | 500.0 | 500.0 | 1e-9
+rlc_envelope_2ms | 0.36787944117144233 | 0.36999759851153413 | 0.011
+rlc_q | 31.6 | 31.622776601683796 | 0.05
+
+# Sources, by hand.
+sine_quarter | 1.0 | 1.0 | 1e-12
+sine_half | 0.0 | 0.0 | 1e-12
+pulse_midrise | 1.65 | 1.65 | 1e-12
+
+# Dense LU cost at n=512: formula against counted operations.
+lu_factor_512 | 8.9e7 | 89608960 | 1e6
+lu_solve_512 | 5.2e5 | 524288 | 5e3

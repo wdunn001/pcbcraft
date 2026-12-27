@@ -38,6 +38,17 @@ The rule for upgrading to a sparse solver is based on operation count, not wall 
 
 The sparse solver dependency is not added until a user story requires more than 128 nodes. The candidate is faer 0.24 (MIT, dense and sparse LU), as named in ADR 0001.
 
+## Frame decisions
+
+The frame in `crates/sim` fixes these choices.
+
+- The run starts from the DC operating point with every source at its value at time zero. A step source holds its first level up to and including its step time.
+- Trapezoidal takes its first step, and every step that holds a source breakpoint, as two backward Euler steps of half the length. Both use the same conductances, so the matrix is factored once. The RC fixture at 10 us then gives 3.160572 V at 1 ms, against the exact 3.160603 V.
+- A part states a source waveform in its `sim.wave` field: `dc v`, `step before after at`, `pulse v1 v2 delay rise fall width period`, `sine offset amplitude hertz [delay]` or `pwl t1 v1 t2 v2 ...`.
+- The step is at most a tenth of the fastest sloped edge of a pulse or piecewise linear source.
+
+Reference values and their second methods are in `crates/sim/tests/fixtures/transient_vectors.txt`.
+
 ## AC analysis
 
 AC analysis uses the same MNA matrix assembly as DC. The conductances are replaced by impedances at the requested frequency. One solve is performed per frequency point. The number of frequency points is bounded by MAX_STEPS.

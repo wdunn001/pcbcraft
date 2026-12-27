@@ -1,8 +1,9 @@
 //! Topology checks that run before solving, so the user reads a part name instead of a pivot failure.
 //!
 //! # Rules
-//! - Three findings, each naming elements or nodes: a loop of voltage sources, a cut-set of
-//!   current sources, a node with no DC path to ground.
+//! - Three findings, each naming elements or nodes: a loop of voltage sources and inductors,
+//!   a cut-set of current sources, a node with no DC path to ground (naming any capacitors
+//!   that are its only link).
 //! - Every walk is iterative and bounded by the netlist size.
 //!
 //! # Dependencies
@@ -11,7 +12,7 @@
 //!
 //! # Do not
 //! - Do not factor a matrix here; this module only reads the graph.
-use crate::net::{Element, Netlist, node_label};
+use crate::net::{DcRule, Element, Netlist, node_label};
 use std::collections::VecDeque;
 
 /// Runs all three checks and returns every finding in one message, or `Ok` when the circuit is sound.
@@ -33,29 +34,36 @@ pub fn check(net: &Netlist) -> Result<(), String> {
     }
 }
 
-/// Finds voltage sources that close a loop with earlier ones, naming the sources on the loop.
+/// Finds branch elements that close a loop with earlier ones, naming the elements on the loop.
 fn voltage_loops(net: &Netlist) -> Vec<String> {
     let n = net.nodes();
     let mut findings = Vec::new();
     // Adjacency of the sources accepted so far: node -> (neighbour, source name).
     let mut adjacent: Vec<Vec<(usize, String)>> = vec![Vec::new(); n];
     for element in net.elements() {
-        let Element::VoltageSource {
-            name, plus, minus, ..
-        } = element
-        else {
+        if !matches!(element.dc_rules(), Ok(DcRule::Branch(_))) {
             continue;
-        };
-        if let Some(path) = path_between(&adjacent, *plus, *minus) {
+        }
+        let name = element.name().to_string();
+        let (plus, minus) = element.nodes();
+        if let Some(path) = path_between(&adjacent, plus, minus) {
             let mut names = path;
-            names.push(name.clone());
+            names.push(name);
+            let inductor = net.elements().iter().any(|e| {
+                matches!(e, Element::Inductor { .. }) && names.iter().any(|n| n == e.name())
+            });
+            let kinds = if inductor {
+                "voltage sources and inductors"
+            } else {
+                "voltage sources"
+            };
             findings.push(format!(
-                "voltage sources {} form a loop, which no circuit can satisfy",
+                "{kinds} {} form a loop, which no circuit can satisfy",
                 names.join(" and ")
             ));
         } else {
-            adjacent[*plus].push((*minus, name.clone()));
-            adjacent[*minus].push((*plus, name.clone()));
+            adjacent[plus].push((minus, name.clone()));
+            adjacent[minus].push((plus, name));
         }
     }
     findings
@@ -90,14 +98,14 @@ fn path_between(adjacent: &[Vec<(usize, String)>], from: usize, to: usize) -> Op
     None
 }
 
-/// Splits nodes into groups joined by resistors and voltage sources, then reports each group
+/// Splits nodes into groups joined by conducting and branch elements, then reports each group
 /// that cannot reach ground: as a current-source cut-set when current sources touch it, else
 /// as a node with no DC path.
 fn dc_paths(net: &Netlist) -> (Vec<String>, Vec<String>) {
     let n = net.nodes();
     let mut parent: Vec<usize> = (0..n).collect();
     for element in net.elements() {
-        if matches!(element, Element::CurrentSource { .. }) {
+        if matches!(element.dc_rules(), Ok(DcRule::Injects(_) | DcRule::Open)) {
             continue;
         }
         let (p, q) = element.nodes();
@@ -132,7 +140,22 @@ fn dc_paths(net: &Netlist) -> (Vec<String>, Vec<String>) {
             })
             .map(Element::name)
             .collect();
-        if sources.is_empty() {
+        let capacitors: Vec<&str> = net
+            .elements()
+            .iter()
+            .filter(|e| matches!(e, Element::Capacitor { .. }))
+            .filter(|e| {
+                let (p, q) = e.nodes();
+                members.contains(&p) != members.contains(&q)
+            })
+            .map(Element::name)
+            .collect();
+        if sources.is_empty() && !capacitors.is_empty() {
+            floating.push(format!(
+                "{list} has no DC path to ground; only capacitors {} join it",
+                capacitors.join(" and ")
+            ));
+        } else if sources.is_empty() {
             floating.push(format!("{list} has no DC path to ground"));
         } else {
             cut_sets.push(format!(

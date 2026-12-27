@@ -3,7 +3,7 @@
 [wdunn001/pcbcraft](https://github.com/wdunn001/pcbcraft) is the project's home:
 code, issues, pull requests and CI all live there. The old tracker on
 tangency-labs/pcbcraft is frozen history. Start with
-[issue #1](https://github.com/wdunn001/pcbcraft/issues/1).
+[issue #673](https://github.com/wdunn001/pcbcraft/issues/673).
 
 ## Install and run
 
@@ -53,8 +53,12 @@ cargo run -p pcbcraft-cli -- mcp
 cargo run -p pcbcraft-cli -- mcp --connect 127.0.0.1:7991
 ```
 
-`commands` prints the engine command list. MCP is JSON-RPC over newline-delimited
-stdio; logs go to stderr. Client setup: [mcp.md](mcp.md).
+`commands` prints the engine command list. Fork `main` exposes **306** engine
+commands and **359** MCP tools (session helpers plus every command). Counts are
+also in [architecture.md](architecture.md#limits).
+
+MCP is JSON-RPC over newline-delimited stdio; logs go to stderr. Client setup:
+[mcp.md](mcp.md).
 
 Bridge the CLI into a running desktop with `--control 127.0.0.1:7991` on the
 app and `--connect` on `pcbcraft-cli mcp`. Bind loopback only.
@@ -146,7 +150,7 @@ builds the whole workspace. If your machine struggles, push and read the CI run.
 Every pull request also adds one change file under `.changes/`
 ([.changes/README.md](../.changes/README.md)). Rules: [CONTRIBUTING.md](../CONTRIBUTING.md),
 [AGENTS.md](../AGENTS.md), [ci.md](ci.md). Onboarding:
-[issue #1](https://github.com/wdunn001/pcbcraft/issues/1).
+[issue #673](https://github.com/wdunn001/pcbcraft/issues/673).
 
 ## What to read next
 

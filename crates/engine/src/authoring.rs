@@ -44,6 +44,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.footprint.attach_starter_model","Attach a bundled starter 3D model to a project-library footprint when one matches its name or an explicit starter id, materializing the file into the user cache and recording the licence notice",schema(json!({"name":{"type":"string"},"id":{"type":"string","description":"starter model id; omit to match by footprint name"}}),&["name"])),
         ("library.footprint.set_model_transform","Change the offset, scale or rotation on an existing project-library 3D model without replacing its file path; use preset rotate_90, mirror or pin1_cycle for quick alignment, or give offset, scale and rotate arrays in millimetres and degrees; placed instances keep their embedded copy until footprint.refresh",schema(json!({"name":{"type":"string"},"offset":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotate":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"preset":{"type":"string","enum":["rotate_90","mirror","pin1_cycle"]}}),&["name"])),
         ("library.footprint.embed_model","Store the converted compact model on a project-library footprint so the project renders without the original file; reads from the footprint path or an override on the desktop",schema(json!({"name":{"type":"string"},"path":{"type":"string","maxLength":1024}}),&["name"])),
+        ("library.footprint.export_body_step","Write the parametric body of a project-library footprint as an AP214 STEP file on disk without changing the design; the solid is the axis-aligned bounding box of the body",schema(json!({"name":{"type":"string"},"directory":{"type":"string","maxLength":1024}}),&["name","directory"])),
         ("library.footprint.clear_model","Remove the 3D model reference from a project-library footprint",schema(json!({"name":{"type":"string"}}),&["name"])),
         ("library.footprint.model_auto_align","Fit a footprint's 3D model to its pads from a triangle list in model space: tries quarter turns and an optional mirror, reports the residual in millimetres, and when apply is true writes the new offset, rotation and scale as one undoable step",schema(json!({"name":{"type":"string"},"positions":{"type":"array","items":{"type":"number"},"description":"model vertex positions as x,y,z triples in millimetres"},"indices":{"type":"array","items":{"type":"integer"},"description":"triangle corner indices, three per face"},"allow_flip":{"type":"boolean","description":"when true, also try mirroring the model about Y"},"apply":{"type":"boolean","description":"when false, preview only; default true"}}),&["name","positions"])),
         ("library.footprint.export_companion_cad","Write a footprint package body as a companion CAD project with a STEP sidecar in a folder on disk, then attach the project as the footprint 3D model",schema(json!({"name":{"type":"string"},"directory":{"type":"string","maxLength":1024},"base_name":{"type":"string","maxLength":128},"height_mm":{"type":"number","minimum":0.05,"maximum":100}}),&["name","directory","base_name"])),
@@ -56,7 +57,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.footprint.clear_box_body","Remove the explicit box body from a project-library footprint so 3D and exports fall back to pad-derived defaults",schema(json!({"name":{"type":"string"}}),&["name"])),
         ("library.footprint.renumber_pads","Renumber pads on a project-library footprint with an ordered old-to-new map; embedded copies, their placed pads and matching component pins follow, and a target number already held by an untouched pad is refused",schema(json!({"name":{"type":"string"},"renames":{"type":"array","maxItems":512,"items":{"type":"object","properties":{"old":{"type":"string","maxLength":32},"new":{"type":"string","maxLength":32}},"required":["old","new"],"additionalProperties":false}}}),&["name","renames"])),
         ("library.footprint.generate_courtyard","Generate a courtyard rectangle on a project-library footprint: the outline of its pads and artwork grown by a margin, replacing any courtyard the footprint already carries",schema(json!({"name":{"type":"string"},"margin":{"type":"number","minimum":0.1,"maximum":5,"description":"ring beyond the outermost copper and artwork, millimetres, at least 0.1 so the result passes the courtyard check"}}),&["name","margin"])),
-        ("library.footprint.generate","Build an IPC-style land pattern from a bounded family name and package parameters, then create or replace that footprint in the project library",schema(json!({"family":{"type":"string","enum":["chip_2terminal","sot","soic","tssop","ssop","msop","qfp","qfn","dfn","bga","lga","dip","header_single","header_double","radial","axial","sod","to_single"]},"density":{"type":"string","enum":["A","B","C"],"default":"B"},"name":{"type":"string","minLength":1,"maxLength":128},"description":{"type":"string"},"keywords":{"type":"string"},"pitch":{"type":"number"},"pin_count":{"type":"integer","minimum":1,"maximum":256},"body_x":{"type":"number"},"body_y":{"type":"number"},"body_z":{"type":"number"},"rows":{"type":"integer","minimum":2,"maximum":50},"cols":{"type":"integer","minimum":2,"maximum":50},"row_spacing":{"type":"number"},"terminal_width":{"type":"number"},"thermal":{"type":"boolean"}}),&["family","name"])),
+        ("library.footprint.generate","Build an IPC-style land pattern from a bounded family name and package parameters, then create or replace that footprint in the project library",schema(json!({"family":{"type":"string","enum":["chip_2terminal","sot","soic","tssop","ssop","msop","qfp","qfn","dfn","bga","lga","dip","header_single","header_double","radial","axial","sod","to_single"]},"density":{"type":"string","enum":["A","B","C"],"default":"B"},"name":{"type":"string","minLength":1,"maxLength":128},"description":{"type":"string"},"keywords":{"type":"string"},"pitch":{"type":"number"},"pin_count":{"type":"integer","minimum":1,"maximum":256},"body_x":{"type":"number"},"body_y":{"type":"number"},"body_z":{"type":"number"},"rows":{"type":"integer","minimum":2,"maximum":50},"cols":{"type":"integer","minimum":2,"maximum":50},"row_spacing":{"type":"number","description":"DIP and two row header row spacing; for sot, soic, tssop, ssop, msop and qfp the lead span tip to tip; 0 picks a typical value"},"terminal_width":{"type":"number"},"thermal":{"type":"boolean"}}),&["family","name"])),
         ("library.footprint.check","Read-only library-quality check on a project-library footprint by name or on an inline definition; returns structured findings",schema(json!({"name":{"type":"string"},"definition":{"type":"object"}}),&[])),
         ("library.pinpad.validate","Validate symbol pins against footprint pads and return structured findings for the Verified badge; auto-fills the map from matching numbers",schema(json!({"symbol_name":{"type":"string"},"symbol_definition":{"type":"object"},"footprint_name":{"type":"string"},"footprint_definition":{"type":"object"}}),&[])),
 
@@ -864,6 +865,15 @@ struct EmbedModelParams {
     #[serde(default)]
     path: Option<String>,
 }
+/// Input of `library.footprint.export_body_step`.
+/// `directory` is 1 to 1024 bytes on the desktop.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+struct ExportBodyStepParams {
+    name: String,
+    directory: String,
+}
 /// Parameters of `library.footprint.set_rules`: local clearance and mask or paste margin overrides.
 ///
 /// # Rules
@@ -1054,6 +1064,32 @@ fn apply_model_transform(
     }
     pcbcraft_library::refresh_model_raw_source(model);
     Ok(())
+}
+
+/// Turn a footprint name into a single path segment for `<name>.step`.
+#[cfg(not(target_arch = "wasm32"))]
+fn sanitized_step_basename(footprint_name: &str) -> Result<String, Error> {
+    if footprint_name.is_empty() || footprint_name.len() > 128 {
+        return Err(Error::Invalid(
+            "footprint name must be 1 to 128 bytes".into(),
+        ));
+    }
+    let base: String = footprint_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if base.is_empty() || base == "." || base == ".." {
+        return Err(Error::Invalid(
+            "footprint name has no safe file name".into(),
+        ));
+    }
+    Ok(base)
 }
 
 #[derive(Deserialize)]
@@ -1285,7 +1321,7 @@ pub(super) fn run(
             #[cfg(target_arch = "wasm32")]
             {
                 Err(Error::Invalid(
-                    "embedding a model needs the desktop app".into(),
+                    "Embedding a model cannot be used in the browser yet.".into(),
                 ))
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -1366,6 +1402,50 @@ pub(super) fn run(
                 }
                 def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
                 Ok(json!({"name": a.name, "embedded": true}))
+            }
+        }
+        "library.footprint.export_body_step" => {
+            #[cfg(target_arch = "wasm32")]
+            {
+                Err(Error::Invalid(
+                    "exporting a parametric body as STEP needs the desktop app".into(),
+                ))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let a: ExportBodyStepParams = parse(params)?;
+                if a.directory.is_empty() || a.directory.len() > 1024 {
+                    return Err(Error::Invalid(
+                        "export directory must be 1 to 1024 bytes".into(),
+                    ));
+                }
+                let directory = std::path::Path::new(&a.directory);
+                if directory
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(Error::Invalid(
+                        "export directory must not contain ..".into(),
+                    ));
+                }
+                let def = p
+                    .library
+                    .footprints
+                    .iter()
+                    .find(|s| s.name == a.name)
+                    .ok_or_else(missing)?;
+                let body = pcbcraft_library::ParamBody::from_footprint(def, None)
+                    .map_err(Error::Invalid)?;
+                let text = pcbcraft_io::step_param_body(&body).map_err(Error::Invalid)?;
+                std::fs::create_dir_all(directory).map_err(|e| Error::Invalid(e.to_string()))?;
+                let file_name = format!("{}.step", sanitized_step_basename(&a.name)?);
+                let path = directory.join(&file_name);
+                pcbcraft_io::atomic_write(&path, text.as_bytes()).map_err(Error::Invalid)?;
+                Ok(json!({
+                    "name": a.name,
+                    "path": path.to_string_lossy(),
+                    "file": file_name,
+                }))
             }
         }
         "library.footprint.clear_model" => {
@@ -1485,7 +1565,7 @@ pub(super) fn run(
             {
                 let _ = a;
                 Err(Error::Invalid(
-                    "Opening a companion CAD project needs the desktop app.".into(),
+                    "Opening a companion CAD project cannot be used in the browser yet.".into(),
                 ))
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2329,7 +2409,7 @@ pub(super) fn run(
                 }
                 let rad = a.degrees.unwrap_or(0.0).to_radians();
                 pad.position = rot(pad.position, rad.cos(), rad.sin())?;
-                pad.rotation = turn(pad.rotation, rad.sin())?;
+                pad.rotation = turn(pad.rotation, rad.sin(), rad.cos())?;
                 if let Some(drill) = &mut pad.drill {
                     drill.offset = rot(drill.offset, rad.cos(), rad.sin())?;
                 }
@@ -2640,7 +2720,7 @@ pub(super) fn run(
                 }
                 let rad = a.degrees.unwrap_or(0.0).to_radians();
                 pin.position = rot(pin.position, rad.cos(), rad.sin())?;
-                pin.angle = turn(pin.angle, rad.sin())?;
+                pin.angle = turn(pin.angle, rad.sin(), rad.cos())?;
             } else {
                 if a.axis.as_deref() != Some("y") {
                     return Err(Error::Invalid("mirror needs axis \"y\"".into()));
@@ -4204,10 +4284,9 @@ fn rot(p: Point, cos: f64, sin: f64) -> Result<Point, Error> {
     }
 }
 
-/// Add the angle whose sine is `sin` to `angle`, in degrees.
-/// The arcsine only covers turns from -90 to 90 degrees.
-fn turn(angle: f64, sin: f64) -> Result<f64, Error> {
-    let turned = angle + sin.clamp(-1.0, 1.0).asin().to_degrees();
+/// Add the turn whose sine is `sin` and cosine is `cos` to `angle`, in degrees.
+fn turn(angle: f64, sin: f64, cos: f64) -> Result<f64, Error> {
+    let turned = angle + sin.atan2(cos).to_degrees();
     if turned.is_finite() {
         Ok(turned)
     } else {
@@ -4264,7 +4343,7 @@ fn rotate_graphic(g: &mut Graphic, cos: f64, sin: f64) -> Result<(), Error> {
             position, angle, ..
         } => {
             *position = rot(*position, cos, sin)?;
-            *angle = turn(*angle, sin)?;
+            *angle = turn(*angle, sin, cos)?;
         }
     }
     Ok(())
@@ -4315,7 +4394,7 @@ fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, 
     let (cos, sin) = (rad.cos(), rad.sin());
     for pin in symbol.pins.iter_mut() {
         pin.position = rot(pin.position, cos, sin)?;
-        pin.angle = turn(pin.angle, sin)?;
+        pin.angle = turn(pin.angle, sin, cos)?;
     }
     let mut count = 0;
     for art in symbol.graphics.iter_mut() {
@@ -4348,7 +4427,7 @@ fn rotate_footprint(
     let (cos, sin) = (rad.cos(), rad.sin());
     for pad in footprint.pads.iter_mut() {
         pad.position = rot(pad.position, cos, sin)?;
-        pad.rotation = turn(pad.rotation, sin)?;
+        pad.rotation = turn(pad.rotation, sin, cos)?;
         if let Some(drill) = &mut pad.drill {
             drill.offset = rot(drill.offset, cos, sin)?;
         }

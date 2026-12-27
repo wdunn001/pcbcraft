@@ -164,6 +164,7 @@ pub(crate) struct Basis {
 pub struct BenchBasis(Basis);
 
 impl BenchBasis {
+    /// The fit view angles around `target` at `dist`.
     pub fn isometric(target: V, dist: f64) -> Self {
         let view = View3d {
             yaw: FIT_YAW,

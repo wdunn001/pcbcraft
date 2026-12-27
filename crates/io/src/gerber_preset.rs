@@ -567,7 +567,7 @@ fn rename_all(
         names.sort();
         out.insert(
             "README-fabrication.txt".into(),
-            fab_export::fab_readme_text(p, &names)?,
+            fab_export::fab_readme_text(p, &names, None)?,
         );
     }
     Ok(out)

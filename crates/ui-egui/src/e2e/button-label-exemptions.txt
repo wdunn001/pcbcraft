@@ -1,0 +1,60 @@
+# Reviewed button labels longer than three words on audit walk pages.
+# Format: control id | reason
+# Lines may only shrink: fix the label, then delete the line.
+# `no_button_label_is_longer_than_three_words` fails stale lines.
+button:# electrical · # board > | spoken status line; shorten in a later wording pass
+button:# unrouted, #.# mm | footer routing summary; shorten in a later wording pass
+button:#-pin connector, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
+button:Board edge, shown, unlocked | layers tree row; shorten in a later wording pass
+button:Board shape, Rectangle, # corners | layers tree row; shorten in a later wording pass
+button:Capacitor, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
+button:Collapse Layer # · Bottom | layers tree row; shorten in a later wording pass
+button:Collapse Layer # · Top | layers tree row; shorten in a later wording pass
+button:Copper & drill files | manufacture card; shorten in a later wording pass
+button:D#, Green LED top | layers tree row; shorten in a later wording pass
+button:Edit shape in Layout | files card link; shorten in a later wording pass
+button:Front. Look at the board from the front edge. | 3D view preset; shorten in a later wording pass
+button:Graphic # · unit # | symbol editor row; shorten in a later wording pass
+button:Hide Drills and vias | layers tree row; shorten in a later wording pass
+button:Hide Layer # · Bottom | layers tree row; shorten in a later wording pass
+button:Hide Layer # · Top | layers tree row; shorten in a later wording pass
+button:Import as board edge | files shape card; shorten in a later wording pass
+button:J#, #V input top | layers tree row; shorten in a later wording pass
+button:Keep all copper out | rules row; shorten in a later wording pass
+button:LED, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
+button:Layer # of # · Top copper | minimap layer row; shorten in a later wording pass
+button:Layer # · Bottom, shown, unlocked | layers tree row; shorten in a later wording pass
+button:Layer # · Top, shown, unlocked | layers tree row; shorten in a later wording pass
+button:Lock Layer # · Bottom | layers tree row; shorten in a later wording pass
+button:Lock Layer # · Top | layers tree row; shorten in a later wording pass
+button:Open design setup wizard | settings card; shorten in a later wording pass
+button:Pick and place file | manufacture card; shorten in a later wording pass
+button:Pin # · unit # | symbol editor row; shorten in a later wording pass
+button:Print art, bottom silkscreen | manufacture card; shorten in a later wording pass
+button:Print art, top silkscreen | manufacture card; shorten in a later wording pass
+button:Protection diode, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
+button:Push other tracks aside | routing setting; shorten in a later wording pass
+button:R#, # Ω top | layers tree row; shorten in a later wording pass
+button:Replace from SVG or DXF | files shape card; shorten in a later wording pass
+button:Reset view. Fit the board, turn it upright, look from the to | 3D toolbar; shorten in a later wording pass
+button:Reset view. Fit the whole board in the window again. | 3D toolbar; shorten in a later wording pass
+button:Resistor, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
+button:Rotate left. Turn the view a quarter turn to the left. The b | board toolbar; shorten in a later wording pass
+button:Rotate right. Turn the view a quarter turn to the right. The | board toolbar; shorten in a later wording pass
+button:Show only connectors and headers. Click again to clear. | library filter; shorten in a later wording pass
+button:Show only integrated circuits and transistors. Click again t | library filter; shorten in a later wording pass
+button:Show only resistors, capacitors, inductors, diodes and simil | library filter; shorten in a later wording pass
+button:Show only the parts you starred. Click again to show every p | library filter; shorten in a later wording pass
+button:Show or hide parts from online part sources* | library source toggle; shorten in a later wording pass
+button:Show or hide parts from the libraries installed on this comp | library source toggle; shorten in a later wording pass
+button:Show or hide the common parts that ship with the app. | library source toggle; shorten in a later wording pass
+button:Show or hide the part number or value printed on the top of * | 3D setting; shorten in a later wording pass
+button:Show or hide the parts saved in this design's own library. | library source toggle; shorten in a later wording pass
+button:Side. Look at the board from the side edge. | 3D view preset; shorten in a later wording pass
+button:Solder mask, shown, unlocked | layers tree row; shorten in a later wording pass
+button:Start from a rectangle | files shape card; shorten in a later wording pass
+button:Top view. Look straight down at the board. | 3D view preset; shorten in a later wording pass
+button:Turn on Open library | library sources card; shorten in a later wording pass
+button:Turn. Turn the board a quarter turn. | 3D toolbar; shorten in a later wording pass
+button:Two layers · #.# mm | settings stackup summary; shorten in a later wording pass
+button:Two layers · thin #.# mm | settings stackup summary; shorten in a later wording pass

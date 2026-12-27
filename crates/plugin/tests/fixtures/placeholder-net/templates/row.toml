@@ -1,0 +1,4 @@
+schema = 1
+kind = "pin_map"
+row = "{net},{reference},{pin}\n"
+sort = "net_then_reference"

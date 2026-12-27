@@ -21,6 +21,13 @@ pub fn generate_footprint_from_key(
             return Err("package family has no IPC land pattern generator".into());
         }
     };
+    // A square gull wing package of 16 pins or more, under 1 mm pitch, is a QFP.
+    let square = (key.body_length_mm - key.body_width_mm).abs() < 0.01;
+    let family = if family == "soic" && square && key.pin_count >= 16 && key.pitch_mm < 1.0 {
+        "qfp"
+    } else {
+        family
+    };
     let mut params = LandPatternParams {
         name: name.to_owned(),
         description: String::new(),

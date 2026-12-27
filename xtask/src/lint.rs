@@ -1,15 +1,15 @@
 //! `cargo xtask lint` runs conflict-marker and workflow checks, then other subcommands in order.
-//!
 //! # Rules
 //! - Workflow check rejects tabs, duplicate keys, unknown top keys, bad `needs:`, and jobs without `runs-on` or `uses`.
 //! - `--json` ends output with a `[{"step","ok","seconds"}, ...]` array.
 //! - Every step runs even after failure.
-//!
 //! # Dependencies
 //! - xtask/src/main.rs
+//! - xtask/src/ci_contract.rs
 //! - .github/workflows/ci.yml
+//! - .github/workflows/release.yml
 //! - docs/ci.md
-//!
+//! - docs/releasing.md
 //! # Do not
 //! - Add a YAML dependency; the structural reader is enough for workflow files.
 //! - Reimplement a check that already has a subcommand.
@@ -195,6 +195,56 @@ pub fn workflows(root: &Path) -> Result<(), String> {
     }
     if problems.is_empty() {
         println!("workflows: {count} files parse and every needs names a job");
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// Each `release.yml` job id and the `name:` shown in Actions.
+const RELEASE_GUIDE_JOBS: [(&str, &str); 4] = [
+    ("verify", "Verify tag"),
+    ("dist", "Distributables"),
+    ("source", "Source archives"),
+    ("draft", "Draft GitHub Release"),
+];
+
+/// Checks that `docs/releasing.md` tracks `release.yml` and that CI docs link to it.
+pub fn releasing_guide(root: &Path) -> Result<(), String> {
+    let release_yml = root.join(".github/workflows/release.yml");
+    let guide = root.join("docs/releasing.md");
+    let ci = root.join("docs/ci.md");
+    let contributing = root.join("CONTRIBUTING.md");
+    let workflow_text = std::fs::read_to_string(&release_yml)
+        .map_err(|e| format!("{}: {e}", release_yml.display()))?;
+    let flow = check_workflow(&workflow_text).map_err(|e| format!("release.yml: {e}"))?;
+    let guide_text =
+        std::fs::read_to_string(&guide).map_err(|e| format!("{}: {e}", guide.display()))?;
+    let ci_text = std::fs::read_to_string(&ci).map_err(|e| format!("{}: {e}", ci.display()))?;
+    let contributing_text = std::fs::read_to_string(&contributing)
+        .map_err(|e| format!("{}: {e}", contributing.display()))?;
+    let mut problems = Vec::new();
+    for (id, display) in RELEASE_GUIDE_JOBS {
+        if !flow.jobs.contains_key(id) {
+            problems.push(format!("release.yml missing job `{id}`"));
+        }
+        if !guide_text.contains(&format!("`{id}`")) {
+            problems.push(format!("docs/releasing.md does not mention job id `{id}`"));
+        }
+        if !guide_text.contains(display) {
+            problems.push(format!(
+                "docs/releasing.md does not mention workflow name `{display}`"
+            ));
+        }
+    }
+    if !ci_text.contains("releasing.md") {
+        problems.push("docs/ci.md does not link to releasing.md".into());
+    }
+    if !contributing_text.contains("docs/releasing.md") {
+        problems.push("CONTRIBUTING.md does not mention docs/releasing.md".into());
+    }
+    if problems.is_empty() {
+        println!("releasing-guide: docs match release.yml job list");
         Ok(())
     } else {
         Err(problems.join("\n"))
@@ -447,6 +497,12 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(error.contains("tab in indentation"), "{error}");
+    }
+
+    #[test]
+    fn releasing_guide_matches_the_repo_release_workflow() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        releasing_guide(&root)
     }
 
     #[test]

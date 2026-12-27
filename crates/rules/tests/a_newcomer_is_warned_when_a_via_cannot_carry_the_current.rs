@@ -90,5 +90,13 @@ fn a_newcomer_is_warned_when_a_via_cannot_carry_the_current() -> T {
         msg.contains("current") || msg.contains("5.0") || msg.contains("via"),
         "the warning mentions current or vias"
     );
+    let hint = via_warnings[0]
+        .hint
+        .as_deref()
+        .ok_or("via capacity warning should explain method and uncertainty")?;
+    assert!(
+        hint.contains("IPC-2221") && hint.contains("no published via ampacity tolerance"),
+        "the hint states the method and uncertainty"
+    );
     Ok(())
 }

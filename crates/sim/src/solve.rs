@@ -1,7 +1,8 @@
 //! Direct-current solver: modified nodal analysis with a hand-written dense LU.
 //!
 //! # Rules
-//! - Unknowns: node voltages 1.., then one current per voltage source. Ground is 0 V.
+//! - Unknowns: node voltages 1.., then one current per voltage source and inductor.
+//!   Ground is 0 V.
 //! - `check` runs first. Refused circuits are never factored.
 //! - Partial pivoting. A pivot under 1e-18 is singular and names the node or source.
 //!   One retry then adds a 1e-12 S shunt from every node to ground.
@@ -10,21 +11,22 @@
 //! # Dependencies
 //! - docs/adr-0001-simulation.md sections 2 and 4
 //! - crates/sim/src/check.rs, crates/sim/src/net.rs
+//! - crates/sim/src/source.rs
 //!
 //! # Do not
 //! - Do not return a non-finite number; turn it into an error.
 use crate::check::check;
-use crate::net::{Element, Netlist};
+use crate::net::{DcRule, Element, Netlist};
 
 /// Pivots below this are treated as zero.
 const PIVOT_MIN: f64 = 1e-18;
 /// Conductance to ground used by the retry, in siemens.
 const SHUNT: f64 = 1e-12;
 
-/// The current through one voltage source.
+/// The current through one voltage source or inductor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceCurrent {
-    /// The source's name.
+    /// The element's name.
     pub name: String,
     /// Amps flowing in at the plus terminal, through the source, out of the minus terminal.
     /// A source that delivers power therefore reports a negative number.
@@ -36,11 +38,11 @@ pub struct SourceCurrent {
 pub struct Solution {
     /// Volts at each node; index 0 is ground and is always 0.
     pub node_volts: Vec<f64>,
-    /// One entry per voltage source, in netlist order.
+    /// One entry per voltage source and inductor, in netlist order.
     pub source_currents: Vec<SourceCurrent>,
 }
 
-/// Solves the circuit at DC.
+/// Solves the circuit at DC with every source at its DC value.
 ///
 /// # Rules
 /// - Runs `check` first and returns its message when the circuit is unsound.
@@ -51,27 +53,52 @@ pub struct Solution {
 /// # Do not
 /// - Do not call it with a netlist you intend to edit; it only reads.
 pub fn solve_dc(net: &Netlist) -> Result<Solution, String> {
+    solve_with(net, None)
+}
+
+/// Solves the circuit at DC with each source that has a waveform at its value at `time`.
+///
+/// This is the operating point a transient run starts from.
+///
+/// # Rules
+/// - The same checks and messages as [`solve_dc`].
+pub fn solve_at(net: &Netlist, time: f64) -> Result<Solution, String> {
+    solve_with(net, Some(time))
+}
+
+/// Builds the rules with sources taken at `time`, then solves.
+fn solve_with(net: &Netlist, time: Option<f64>) -> Result<Solution, String> {
     check(net)?;
     let nodes = net.nodes() - 1;
-    let sources: Vec<&str> = net
-        .elements()
-        .iter()
-        .filter_map(|e| match e {
-            Element::VoltageSource { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    let size = nodes + sources.len();
-    let x = match stamp_and_solve(net, nodes, size, 0.0, &sources) {
+    let mut rules = Vec::with_capacity(net.elements().len());
+    let mut branches: Vec<&str> = Vec::new();
+    for element in net.elements() {
+        let mut rule = element.dc_rules()?;
+        if let Some(t) = time
+            && let Some(wave) = net.wave(element.name())
+        {
+            let level = wave.eval(t)?;
+            rule = match element {
+                Element::CurrentSource { .. } => DcRule::Injects(level),
+                _ => DcRule::Branch(level),
+            };
+        }
+        if matches!(rule, DcRule::Branch(_)) {
+            branches.push(element.name());
+        }
+        rules.push((element.nodes(), rule));
+    }
+    let size = nodes + branches.len();
+    let x = match stamp_and_solve(&rules, nodes, size, 0.0, &branches) {
         Ok(x) => x,
-        Err(_) => stamp_and_solve(net, nodes, size, SHUNT, &sources)?,
+        Err(_) => stamp_and_solve(&rules, nodes, size, SHUNT, &branches)?,
     };
     if x.iter().any(|v| !v.is_finite()) {
         return Err("the solution is not a finite number; check the element values".to_string());
     }
     let mut node_volts = vec![0.0];
     node_volts.extend_from_slice(&x[..nodes]);
-    let source_currents = sources
+    let source_currents = branches
         .iter()
         .enumerate()
         .map(|(k, name)| SourceCurrent {
@@ -85,117 +112,162 @@ pub fn solve_dc(net: &Netlist) -> Result<Solution, String> {
     })
 }
 
+/// Matrix row of a node; ground has none.
+fn row(node: usize) -> Option<usize> {
+    node.checked_sub(1)
+}
+
+/// Adds a conductance of `g` siemens between nodes `p` and `q`.
+pub(crate) fn stamp_conductance(a: &mut [f64], size: usize, p: usize, q: usize, g: f64) {
+    if let Some(i) = row(p) {
+        a[i * size + i] += g;
+    }
+    if let Some(j) = row(q) {
+        a[j * size + j] += g;
+    }
+    if let (Some(i), Some(j)) = (row(p), row(q)) {
+        a[i * size + j] -= g;
+        a[j * size + i] -= g;
+    }
+}
+
+/// Adds `amps` leaving node `from` and entering node `to` to the right hand side.
+pub(crate) fn stamp_current(z: &mut [f64], from: usize, to: usize, amps: f64) {
+    if let Some(i) = row(from) {
+        z[i] -= amps;
+    }
+    if let Some(j) = row(to) {
+        z[j] += amps;
+    }
+}
+
 /// Builds `A x = z` with the given shunt and solves it.
 fn stamp_and_solve(
-    net: &Netlist,
+    rules: &[((usize, usize), DcRule)],
     nodes: usize,
     size: usize,
     shunt: f64,
-    sources: &[&str],
+    branches: &[&str],
 ) -> Result<Vec<f64>, String> {
     let mut a = vec![0.0; size * size];
     let mut z = vec![0.0; size];
-    // Matrix row for a node; ground has none.
-    let row = |node: usize| node.checked_sub(1);
     for d in 0..nodes {
         a[d * size + d] += shunt;
     }
     let mut k = 0;
-    for element in net.elements() {
-        match element {
-            Element::Resistor {
-                a: p, b: q, ohms, ..
-            } => {
-                let g = 1.0 / ohms;
-                if let Some(i) = row(*p) {
-                    a[i * size + i] += g;
-                }
-                if let Some(j) = row(*q) {
-                    a[j * size + j] += g;
-                }
-                if let (Some(i), Some(j)) = (row(*p), row(*q)) {
-                    a[i * size + j] -= g;
-                    a[j * size + i] -= g;
-                }
-            }
-            Element::VoltageSource {
-                plus, minus, volts, ..
-            } => {
+    for ((p, q), rule) in rules {
+        match rule {
+            DcRule::Conducts(g) => stamp_conductance(&mut a, size, *p, *q, *g),
+            DcRule::Branch(volts) => {
                 let r = nodes + k;
-                if let Some(i) = row(*plus) {
+                if let Some(i) = row(*p) {
                     a[i * size + r] += 1.0;
                     a[r * size + i] += 1.0;
                 }
-                if let Some(j) = row(*minus) {
+                if let Some(j) = row(*q) {
                     a[j * size + r] -= 1.0;
                     a[r * size + j] -= 1.0;
                 }
                 z[r] = *volts;
                 k += 1;
             }
-            Element::CurrentSource { from, to, amps, .. } => {
-                if let Some(i) = row(*from) {
-                    z[i] -= amps;
-                }
-                if let Some(j) = row(*to) {
-                    z[j] += amps;
-                }
-            }
+            DcRule::Injects(amps) => stamp_current(&mut z, *p, *q, *amps),
+            DcRule::Open => {}
         }
     }
-    lu_solve(&mut a, &mut z, size, nodes, sources)
+    let lu = Lu::factor(a, size).map_err(|col| {
+        if col < nodes {
+            format!("the circuit is singular at node {}", col + 1)
+        } else {
+            let name = branches.get(col - nodes).copied().unwrap_or("?");
+            format!("the circuit is singular at voltage source {name}")
+        }
+    })?;
+    lu.solve(&mut z)?;
+    Ok(z)
 }
 
-/// Solves in place by LU with partial pivoting.
-fn lu_solve(
-    a: &mut [f64],
-    z: &mut [f64],
+/// A dense matrix factored once by LU with partial pivoting, to be solved many times.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lu {
+    /// Upper triangle on and above the diagonal, multipliers below it, row major.
+    a: Vec<f64>,
+    /// The row swapped with each column, in column order.
+    swaps: Vec<usize>,
     size: usize,
-    nodes: usize,
-    sources: &[&str],
-) -> Result<Vec<f64>, String> {
-    for col in 0..size {
-        let mut best = col;
-        for r in col + 1..size {
-            if a[r * size + col].abs() > a[best * size + col].abs() {
-                best = r;
+}
+
+impl Lu {
+    /// Factors the row major `size` by `size` matrix `a`.
+    ///
+    /// # Rules
+    /// - Fails with the column whose pivot is under 1e-18, or with `size` when `a` has the
+    ///   wrong length.
+    pub fn factor(mut a: Vec<f64>, size: usize) -> Result<Self, usize> {
+        if size.checked_mul(size) != Some(a.len()) {
+            return Err(size);
+        }
+        let mut swaps = Vec::with_capacity(size);
+        for col in 0..size {
+            let mut best = col;
+            for r in col + 1..size {
+                if a[r * size + col].abs() > a[best * size + col].abs() {
+                    best = r;
+                }
+            }
+            if a[best * size + col].abs() < PIVOT_MIN {
+                return Err(col);
+            }
+            if best != col {
+                for c in 0..size {
+                    a.swap(col * size + c, best * size + c);
+                }
+            }
+            swaps.push(best);
+            let pivot = a[col * size + col];
+            for r in col + 1..size {
+                let factor = a[r * size + col] / pivot;
+                a[r * size + col] = factor;
+                if factor == 0.0 {
+                    continue;
+                }
+                for c in col + 1..size {
+                    a[r * size + c] -= factor * a[col * size + c];
+                }
             }
         }
-        if a[best * size + col].abs() < PIVOT_MIN {
-            return Err(if col < nodes {
-                format!("the circuit is singular at node {}", col + 1)
-            } else {
-                let name = sources.get(col - nodes).copied().unwrap_or("?");
-                format!("the circuit is singular at voltage source {name}")
-            });
-        }
-        if best != col {
-            for c in 0..size {
-                a.swap(col * size + c, best * size + c);
-            }
-            z.swap(col, best);
-        }
-        let pivot = a[col * size + col];
-        for r in col + 1..size {
-            let factor = a[r * size + col] / pivot;
-            if factor == 0.0 {
-                continue;
-            }
-            for c in col..size {
-                a[r * size + c] -= factor * a[col * size + c];
-            }
-            z[r] -= factor * z[col];
-        }
+        Ok(Self { a, swaps, size })
     }
-    let mut x = vec![0.0; size];
-    for r in (0..size).rev() {
-        let mut sum = z[r];
-        for c in r + 1..size {
-            sum -= a[r * size + c] * x[c];
+
+    /// Replaces the right hand side `z` with the solution.
+    ///
+    /// # Rules
+    /// - Refuses a `z` whose length is not the matrix size.
+    pub fn solve(&self, z: &mut [f64]) -> Result<(), String> {
+        let (a, size) = (&self.a, self.size);
+        if z.len() != size {
+            return Err(format!(
+                "the right hand side has {} rows and the matrix {size}",
+                z.len()
+            ));
         }
-        x[r] = sum / a[r * size + r];
+        for (col, best) in self.swaps.iter().enumerate() {
+            z.swap(col, *best);
+        }
+        for r in 1..size {
+            for c in 0..r {
+                z[r] -= a[r * size + c] * z[c];
+            }
+        }
+        for r in (0..size).rev() {
+            let mut sum = z[r];
+            for c in r + 1..size {
+                sum -= a[r * size + c] * z[c];
+            }
+            z[r] = sum / a[r * size + r];
+        }
+        Ok(())
     }
-    Ok(x)
 }
 
 #[cfg(test)]

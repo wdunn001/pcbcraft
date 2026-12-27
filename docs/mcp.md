@@ -78,7 +78,7 @@ How the server measures against the specification, and the test list, are in
 1. `design.summary`: a short, bounded view of the design (counts, board, parts, nets, findings). Read it first.
 2. `inspect_design`: read current revision, stable IDs and capability limits when you need a full record.
 3. `list_commands`: inspect schemas and millimetre/degree units.
-4. `execute` or `batch`: supply `expected_revision` when coordinating concurrent edits.
+4. `execute` or `batch`: supply `expected_revision` when coordinating concurrent edits. Preview and export commands that only read the design (for example `gerber.files` with no directory, `netlist.export`, `components.table.export`, `laser_job.export`, and `bom.export`) do not change the revision or undo history.
 5. `checks`: inspect scope, findings and object IDs; initial checks are not full ERC/DRC.
 6. `screenshot`: obtain a PNG design preview of `schematic` or `pcb`.
 7. `save` / `export`: use server-host paths. WSL paths differ from Windows paths.
@@ -215,8 +215,9 @@ pcbcraft-cli tool library.search --args '{"path":"/usr/share/kicad/symbols/Devic
 
 ## Fabrication and output jobs
 
-`gerber.export` writes front and back copper, outline and Excellon drill into a
-directory without editing the project. `output_job.add` records a named recipe
+`gerber.export` writes the full fabrication Gerber set (copper, mask, paste, silk,
+outline, drill map, split plated and unplated Excellon, readme) into a directory
+without editing the project. `output_job.add` records a named recipe
 (listing export kinds such as `gerbers`, `netlist`, `bom`, `placement`, `dxf`,
 `panel`, `layer_plots`, `conformal_coat` and `raster`). `output_job.run` writes every file in that
 recipe into one folder after layout changes. Drawn silk, mask and machine layers
@@ -268,6 +269,12 @@ the solve cannot run. An assistant can set expectations from a datasheet or from
 rail (for example 3.3 V within 5 percent on the supply of a part), place the probes, and read back
 `pass` or `fail` through these same commands, with nothing added for it. The check is DC only and
 follows `sim.dc`.
+
+## Transient simulation
+
+`sim.tran` is listed with its parameters (`t_end`, `step`, `method`, `probes`) and their bounds,
+but it is not built yet (#482): a call inside the bounds returns an error that says so. No
+waveform is produced until then.
 
 ## Limits
 

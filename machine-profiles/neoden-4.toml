@@ -1,3 +1,5 @@
+# Source: NeoDen XN-series nozzle table and package guidance for the NeoDen 4 class.
+# Retrieved: 2026-10-29
 id = "neoden-4"
 name = "NeoDen 4"
 kind = "pick_place"

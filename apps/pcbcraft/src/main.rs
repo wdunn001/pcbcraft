@@ -38,8 +38,8 @@ mod providers;
 fn first_bare_word(args: &[String]) -> Option<String> {
     let mut skip_next = false;
     for arg in args {
-        if skip_next {
-            skip_next = false;
+        // A flag is never another flag's value: `--sheet` may stand alone.
+        if std::mem::take(&mut skip_next) && !arg.starts_with("--") {
             continue;
         }
         if let Some(key) = arg.strip_prefix("--") {
@@ -309,10 +309,27 @@ fn egui_viewport(size: Option<&str>) -> eframe::egui::ViewportBuilder {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{first_bare_word, sheet_capture_flags};
 
     fn words(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_file_argument_opens_that_design() -> Result<(), String> {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/io/tests/fixtures/four_layer_saved_before_stackup_names.pcbcraft");
+        let path = fixture
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", fixture.display()))?;
+        let path_arg = path.to_string_lossy().to_string();
+        let bare = first_bare_word(&words(&path_arg)).ok_or("expected a bare project path")?;
+        let project = pcbcraft_io::load_for_open(Path::new(&bare))?;
+        let mut session = pcbcraft_engine::Session::default();
+        session.open_project(project).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     #[test]
@@ -356,6 +373,12 @@ mod tests {
             (true, None),
             "pcb layout still uses the bare flag"
         );
+    }
+
+    #[test]
+    fn a_bare_flag_does_not_shift_the_next_value_into_the_file() {
+        let line = "--sample --tab pcb --sheet --size 1920x1240 --capture /tmp/shot.png";
+        assert_eq!(first_bare_word(&words(line)), None, "{line}");
     }
 
     #[test]
