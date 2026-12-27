@@ -8,7 +8,8 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Tree rows: kind icon plus name (kind icons are still kit-painted; see issue #224).
 - Menus: text first; a menu row may show a kit glyph when it names a tool.
 - Status chips: icon plus text.
-- Floating canvas buttons and layout view toggles: icon with tooltip and the same string as the accessible name.
+- Floating canvas buttons: icon with tooltip and a short accessible name (see `canvas_icon` in `crates/ui-egui/src/canvas.rs`).
+- Layout view toggles on the canvas overlay: icon with tooltip; tooltip and accessible name are the same string.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
 
@@ -53,7 +54,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | library-chip-cpu | Library dock filters | icon | cpu |
 | library-chip-plug | Library dock filters | icon | plug |
 | library-chip-star | Library dock filters | icon | star |
-| library-card-star | Library dock card | icon | star-filled |
+| library-card-star | Library dock card | icon | star / star-filled |
 | library-card-open | Library dock card | icon | open |
 | library-card-add | Library dock card | both | add |
 | library-card-place | Library dock card | both | move |
@@ -91,6 +92,11 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | minimap-move | Minimap chrome | icon | painted |
 | layers-tree-eye | Layers tree row | icon | kit painted |
 | layers-tree-lock | Layers tree row | icon | kit painted |
+| layers-tree-focus | Layers tree row | icon | kit painted |
+| dialog-close | Dialog chrome | icon | kit painted |
+| library-workspace-close-part | Library workspace aside | icon | kit painted |
+| stackup-remove | Project settings stack table | icon | kit painted |
+| analyze-add | Analyze sidebar | both | kit painted |
 | menu-row-glyph | Context menus | both | kit painted |
 | status-chip-glyph | Status chips | both | kit painted |
 | files-tree-kind | Files tree row | both | kit painted |

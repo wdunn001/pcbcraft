@@ -282,6 +282,25 @@ fn a_newcomer_clicks_a_sublayer_and_the_view_stays() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_unpins_a_layer_with_the_overlay_close_button() -> Result<(), String> {
+    let (mut app, ctx) = open_layout();
+    app.preferences.reduced_motion = true;
+    click_left(&ctx, &mut app, "Silkscreen")?;
+    assert_eq!(
+        app.pinned_view,
+        Some(Target::Silk(Side::Top)),
+        "clicking the row pins the silkscreen view"
+    );
+    tap_id(&ctx, &mut app, "icon:layout-unpin")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.pinned_view, None,
+        "the overlay close button clears the pin"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_flips_the_board_in_3d_and_looks_from_below() -> Result<(), String> {
     let (mut app, ctx) = open_layout();
     authoring::tests::tap(&ctx, &mut app, "3D")?;

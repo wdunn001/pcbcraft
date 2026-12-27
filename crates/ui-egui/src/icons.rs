@@ -500,6 +500,16 @@ mod tests {
                 {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     scan_call_needles(&text, &["icon_button(", "icon_button_sized("], &mut names);
+                    for needle in ["icons::icon_at(", "crate::icons::icon_at("] {
+                        let mut pos = 0;
+                        while let Some(at) = text[pos..].find(needle) {
+                            let open_paren = pos + at + needle.len() - 1;
+                            if let Some(name) = quoted_literal_in_call_arg(&text, open_paren, 2) {
+                                names.insert(name);
+                            }
+                            pos = open_paren + 1;
+                        }
+                    }
                     let mut pos = 0;
                     while let Some(at) = text[pos..].find("icon_label_button(") {
                         let open_paren = pos + at + "icon_label_button(".len() - 1;
