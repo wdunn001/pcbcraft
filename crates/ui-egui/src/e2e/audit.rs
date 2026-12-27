@@ -589,12 +589,16 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     const MIN_ON_LAYOUT: usize = 5;
 
     let want = icon_only_ids_from_docs()?;
-    let ctx = egui::Context::default();
     let mut app = sample_app(None);
-    app.tab = Tab::Pcb;
-    app.minimap.click_open = true;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.select(Some(app.project.components[0].id));
-    settle(&ctx, &mut app);
+    app.change_tab(Tab::Pcb);
+    app.minimap.click_open = true;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
     let on_screen: Vec<String> = want
         .into_iter()
         .filter(|id| app.icon_rects.contains_key(id))

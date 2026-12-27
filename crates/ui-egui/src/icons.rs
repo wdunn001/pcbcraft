@@ -301,7 +301,9 @@ mod tests {
                 let path = entry.map_err(|e| e.to_string())?.path();
                 if path.is_dir() {
                     stack.push(path);
-                } else if path.extension().is_some_and(|e| e == "rs") {
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "icons.rs")
+                {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     for needle in [
                         "icon_button(ui, ",
