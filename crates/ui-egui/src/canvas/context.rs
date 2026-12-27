@@ -538,6 +538,7 @@ impl App {
             (CanvasAct::Align(mode), _) => self.align_selection(mode),
             (CanvasAct::Delete, _) => {
                 if let Some(id) = id {
+                    self.clear_wire_highlight_before_delete(&[id]);
                     self.run("object.delete", json!({"id": id}));
                     self.select(None);
                 }

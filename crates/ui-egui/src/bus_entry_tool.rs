@@ -1,4 +1,4 @@
-//! Bus entry tool: tap a single member net off a drawn bus with a short 45-degree stub.
+//! Bus entry tool: tap a single member net off a drawn bus with a straight stub.
 //!
 //! The tool finds the bus wire under the cursor, picks the next unused member index,
 //! and runs `wire.bus_entry` to create the stub. The tool stays armed until Esc,

@@ -345,9 +345,30 @@ impl App {
         );
     }
 
+    /// Net lit by a drawn wire before it is removed from the project.
+    fn net_lit_by_wires(&self, ids: &[Id]) -> Option<Id> {
+        let lit = self.highlight_net?;
+        ids.iter().find_map(|id| {
+            self.project
+                .drawn_wires
+                .iter()
+                .find(|w| w.id == *id)
+                .and_then(|w| w.net)
+                .filter(|net| *net == lit)
+        })
+    }
+
+    /// Clears a wire-lit net when those wires are about to be deleted.
+    pub(super) fn clear_wire_highlight_before_delete(&mut self, ids: &[Id]) {
+        if self.net_lit_by_wires(ids).is_some() {
+            self.highlight_net = None;
+        }
+    }
+
     /// Delete every selected object.
     pub(super) fn delete_selection(&mut self) {
         let ids = self.selection();
+        self.clear_wire_highlight_before_delete(&ids);
         for id in &ids {
             if self.project.component(*id).is_some() || self.project_has(*id) {
                 self.run("object.delete", json!({"id":id}));

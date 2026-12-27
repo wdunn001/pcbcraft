@@ -92,6 +92,7 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
     if !on_bus {
         return Err(Error::Invalid("point is not on the bus".into()));
     }
+    let tap = project_onto_bus(a.at, &bus_wire.points);
     let member_net = p
         .nets
         .iter()
@@ -103,10 +104,33 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
     p.drawn_wires.push(DrawnWire {
         id: stub_id,
         net: Some(member_net),
-        points: vec![a.at, pin_pos],
+        points: vec![tap, pin_pos],
     });
     assign(p, member_net, std::slice::from_ref(&a.pin))?;
     Ok(json!({"stub": stub_id, "member": a.member, "net": member_net}))
+}
+
+/// Nearest point on the bus polyline to `at`, using the same segment logic as `point_segment`.
+fn project_onto_bus(at: Point, points: &[Point]) -> Point {
+    let mut best = (f64::INFINITY, at);
+    for pair in points.windows(2) {
+        let a = pair[0];
+        let b = pair[1];
+        let d = pcbcraft_geom::point_segment(at, a, b);
+        if d >= best.0 {
+            continue;
+        }
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len_sq = dx * dx + dy * dy;
+        let t = if len_sq < 1e-20 {
+            0.0
+        } else {
+            (((at.x - a.x) * dx + (at.y - a.y) * dy) / len_sq).clamp(0.0, 1.0)
+        };
+        best = (d, Point::new(a.x + t * dx, a.y + t * dy));
+    }
+    best.1
 }
 
 #[cfg(test)]
@@ -229,6 +253,37 @@ mod tests {
             None,
         )?;
 
+        assert_eq!(pcbcraft_doc::schematic_wiring_breaks(&s.project).len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn bus_entry_sound_with_an_off_centre_tap() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (bus_id, comp_id, pin_num) = create_bus_and_part(&mut s)?;
+
+        s.execute(
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.3},
+                "pin": {"component": comp_id, "pin": pin_num}
+            }),
+            None,
+        )?;
+
+        let stub = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.net.is_some() && w.id != bus_id)
+            .ok_or_else(missing)?;
+        assert!(
+            stub.points[0].y.abs() < 0.05,
+            "the stub should start on the bus, not at the raw tap: {:?}",
+            stub.points
+        );
         assert_eq!(pcbcraft_doc::schematic_wiring_breaks(&s.project).len(), 0);
         Ok(())
     }

@@ -112,6 +112,15 @@ fn a_newcomer_wires_a_resistor_to_3v3_and_drags_the_resistor() -> Result<(), Str
     tap_world(&ctx, &mut app, mid);
     assert_eq!(app.selected, Some(wire), "a click should select the wire");
     assert_eq!(app.highlight_net, Some(port.net), "and light its net");
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert!(
+        app.project.drawn_wires.is_empty(),
+        "deleting the wire should remove it"
+    );
+    assert_eq!(
+        app.highlight_net, None,
+        "deleting the selected wire should put out its net"
+    );
     let part = app.project.component(r).ok_or("part")?.position;
     tap_world(&ctx, &mut app, part);
     assert_eq!(app.selected, Some(r), "a click should select the part");
