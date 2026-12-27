@@ -398,6 +398,31 @@ mod tests {
         None
     }
 
+    fn quoted_strings_in_bracket_array(text: &str, marker: &str) -> Vec<String> {
+        let Some(body) = array_body_after_marker(text, marker) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut i = 0;
+        let bytes = body.as_bytes();
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                let start = i + 1;
+                let mut j = start;
+                while j < bytes.len() && bytes[j] != b'"' {
+                    j += 1;
+                }
+                if j < bytes.len() {
+                    out.push(String::from_utf8_lossy(&bytes[start..j]).into_owned());
+                }
+                i = j.saturating_add(1);
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
     fn quoted_strings_per_tuple_in_array(text: &str, marker: &str) -> Vec<Vec<String>> {
         let Some(body) = array_body_after_marker(text, marker) else {
             return Vec::new();
@@ -428,6 +453,7 @@ mod tests {
                         out.push(icon);
                     }
                 }
+                out.extend(quoted_strings_in_bracket_array(text, "let icon_names = ["));
             }
             "workspace.rs" => {
                 for group in

@@ -721,6 +721,12 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
+    app.pin_view(crate::draw_target::Target::Silk(
+        crate::draw_target::Side::Top,
+    ));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
     let mut recorded = snapshot_recorded_icons(&app);
     let mut layout = filter_icon_ids(&inventory, "canvas-");
     layout.extend(filter_icon_ids(&inventory, "handle-"));

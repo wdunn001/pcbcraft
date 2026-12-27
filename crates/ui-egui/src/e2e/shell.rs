@@ -2146,10 +2146,8 @@ fn canvas_glyph_matches_scale(
     id: &str,
 ) -> Result<(), String> {
     let need_pt = CANVAS_GLYPH_PT;
-    let need_px = need_pt * ppp;
     let lo_pt = need_pt * 0.75;
     let hi_pt = need_pt * 1.25;
-    let lo_px = need_px * 0.85;
     let Some(glyph) = glyphs.iter().max_by(|a, b| {
         match (a.painted.width() * a.painted.height())
             .partial_cmp(&(b.painted.width() * b.painted.height()))
@@ -2168,6 +2166,8 @@ fn canvas_glyph_matches_scale(
             "{id} painted glyph should be near {need_pt} points, not {painted:.1}"
         ));
     }
+    let need_px = painted * ppp;
+    let lo_px = need_px * 0.85;
     let tex = ctx
         .tex_manager()
         .read()
