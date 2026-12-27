@@ -12,7 +12,7 @@
 //! # Do not
 //! - Treat two different nets as joinable here.
 
-use crate::{Id, Project};
+use crate::{Component, Id, Pin, Project};
 use pcbcraft_geom::{Point, point_segment};
 
 /// Two points this close are the same spot, in millimetres.
@@ -40,25 +40,33 @@ pub(crate) struct ConnectionPoint<'a> {
     pub at: Point,
 }
 
+/// Every place pin `pin` of `c` is drawn, its home unit first.
+pub(crate) fn pin_spots(c: &Component, pin: &Pin) -> Vec<(u32, Point)> {
+    let mut units: Vec<u32> = vec![pin.unit];
+    for a in &pin.appearances {
+        if !units.contains(&a.unit) {
+            units.push(a.unit);
+        }
+    }
+    units
+        .into_iter()
+        .filter_map(|unit| Some((unit, c.pin_world_position(&pin.number, Some(unit))?)))
+        .collect()
+}
+
 /// Every pin, label and port as a connection point. `paged` records each label's
 /// page, which needs a search through the design.
 pub(crate) fn connection_points(p: &Project, paged: bool) -> Vec<ConnectionPoint<'_>> {
     let mut out = vec![];
     for c in &p.components {
         for pin in &c.pins {
-            let mut units: Vec<u32> = vec![pin.unit];
-            units.extend(pin.appearances.iter().map(|a| a.unit));
-            units.sort_unstable();
-            units.dedup();
-            for unit in units {
-                if let Some(at) = c.pin_world_position(&pin.number, Some(unit)) {
-                    out.push(ConnectionPoint {
-                        owner: ConnectionOwner::Pin(c.id, &pin.number, unit),
-                        page: c.sheet,
-                        net: pin.net,
-                        at,
-                    });
-                }
+            for (unit, at) in pin_spots(c, pin) {
+                out.push(ConnectionPoint {
+                    owner: ConnectionOwner::Pin(c.id, &pin.number, unit),
+                    page: c.sheet,
+                    net: pin.net,
+                    at,
+                });
             }
         }
     }

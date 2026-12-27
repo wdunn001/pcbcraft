@@ -1,5 +1,6 @@
 //! Reusable schematic page instances: materialized copies on a parent page.
 
+use crate::schematic_connections::{pin_spots, same_spot};
 use crate::{
     Component, ComponentField, DrawnWire, Id, Label, MAX_ITEMS, Net, Pin, PinRef, Point, Project,
     Wire,
@@ -317,6 +318,44 @@ pub fn expand_instance(
             style: label.style.clone(),
         });
     }
+    // Ports are not copied, so a label of the parent net holds each wire end
+    // that sat on one.
+    let ports: Vec<(Id, Point)> = project
+        .ports
+        .iter()
+        .filter(|p| p.sheet == template)
+        .map(|p| (p.net, p.position))
+        .collect();
+    for (port_net, at) in ports {
+        let ended = project.drawn_wires.iter().any(|w| {
+            project.schematic_drawn_wire_page(w) == template
+                && [w.points.first(), w.points.last()]
+                    .into_iter()
+                    .flatten()
+                    .any(|q| same_spot(*q, at))
+        });
+        if !ended {
+            continue;
+        }
+        let net = *net_map
+            .get(&port_net)
+            .ok_or_else(|| "port net missing after expansion".to_string())?;
+        let position = Point::new(at.x + inst.entry.x, at.y + inst.entry.y);
+        if !position.valid() {
+            return Err("materialized label position is out of range".into());
+        }
+        let id = allocate_id(project, next)?;
+        project.schematic_pages.insert(id, inst.parent);
+        project.labels.push(Label {
+            id,
+            kind: "label".into(),
+            net,
+            position,
+            rotation: 0.0,
+            text: String::new(),
+            style: String::new(),
+        });
+    }
     let new_nets = net_map
         .values()
         .filter(|id| {
@@ -345,6 +384,7 @@ pub fn collapse_instance(project: &mut Project, instance: Id) -> Result<(), Stri
         .filter(|c| c.instance == Some(instance))
         .map(|c| c.id)
         .collect();
+    remove_copied_wiring(project, &inst, &materialized);
     project.components.retain(|c| c.instance != Some(instance));
     let local_nets: BTreeSet<Id> = project
         .nets
@@ -364,8 +404,82 @@ pub fn collapse_instance(project: &mut Project, instance: Id) -> Result<(), Stri
         .no_connects
         .retain(|f| !materialized.contains(&f.pin.component));
     project.sheet_instances.remove(inst_index);
-    let _ = inst;
     Ok(())
+}
+
+/// Remove the wires and labels an instance drew on its parent page on nets it
+/// shares with that page. A wire that was changed since, or that the parent
+/// drew to a copied part, is left for `repair_schematic_wiring` to cut back.
+fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTreeSet<Id>) {
+    let moved = |p: Point| Point::new(p.x + inst.entry.x, p.y + inst.entry.y);
+    let template_wires: Vec<Vec<Point>> = project
+        .drawn_wires
+        .iter()
+        .filter(|w| project.schematic_drawn_wire_page(w) == inst.sheet)
+        .map(|w| w.points.iter().map(|p| moved(*p)).collect())
+        .collect();
+    let wires: BTreeSet<Id> = project
+        .drawn_wires
+        .iter()
+        .filter(|w| {
+            project.schematic_drawn_wire_page(w) == inst.parent
+                && template_wires.iter().any(|t| {
+                    t.len() == w.points.len()
+                        && t.iter().zip(&w.points).all(|(a, b)| same_spot(*a, *b))
+                })
+        })
+        .map(|w| w.id)
+        .collect();
+    // Where the copy put labels: template labels and ports, and its own pins.
+    let mut spots: Vec<Point> = project
+        .labels
+        .iter()
+        .filter(|l| project.schematic_label_page(l) == inst.sheet)
+        .map(|l| moved(l.position))
+        .collect();
+    spots.extend(
+        project
+            .ports
+            .iter()
+            .filter(|p| p.sheet == inst.sheet)
+            .map(|p| moved(p.position)),
+    );
+    for c in project.components.iter().filter(|c| parts.contains(&c.id)) {
+        for pin in &c.pins {
+            spots.extend(pin_spots(c, pin).into_iter().map(|(_, at)| at));
+        }
+    }
+    // A label the parent page also uses stays.
+    let used = |at: Point| {
+        project.drawn_wires.iter().any(|w| {
+            !wires.contains(&w.id)
+                && project.schematic_drawn_wire_page(w) == inst.parent
+                && w.points.iter().any(|q| same_spot(*q, at))
+        }) || project
+            .components
+            .iter()
+            .filter(|c| c.sheet == inst.parent && !parts.contains(&c.id))
+            .any(|c| {
+                c.pins
+                    .iter()
+                    .any(|pin| pin_spots(c, pin).iter().any(|(_, q)| same_spot(*q, at)))
+            })
+    };
+    let labels: BTreeSet<Id> = project
+        .labels
+        .iter()
+        .filter(|l| {
+            project.schematic_label_page(l) == inst.parent
+                && spots.iter().any(|q| same_spot(*q, l.position))
+                && !used(l.position)
+        })
+        .map(|l| l.id)
+        .collect();
+    project.drawn_wires.retain(|w| !wires.contains(&w.id));
+    project.labels.retain(|l| !labels.contains(&l.id));
+    for id in wires.iter().chain(&labels) {
+        project.schematic_pages.remove(id);
+    }
 }
 
 pub fn validate_sheet_instances(project: &Project) -> Result<(), String> {

@@ -31,6 +31,7 @@ fn moves_parts(command: &str) -> bool {
             | "align.distribute"
             | "object.snap"
             | "label.move"
+            | "schematic.move_port"
             | "power_port.move"
     )
 }
@@ -38,20 +39,29 @@ fn moves_parts(command: &str) -> bool {
 /// How the wiring is repaired after `command`, when it needs to be.
 fn repair_of(command: &str, before: &Project, after: &Project) -> Option<WiringRepair> {
     match command {
-        "object.delete" | "wire.remove_point" => Some(WiringRepair::Deleted),
+        "object.delete"
+        | "wire.remove_point"
+        | "schematic.remove_port"
+        | "schematic.instance_remove" => Some(WiringRepair::Deleted),
         "selection.paste"
+        | "schematic.instance_add"
         | "object.duplicate"
         | "schematic.import_sheet"
         | "schematic.import_design_block" => Some(WiringRepair::Added),
-        _ => after
-            .components
-            .iter()
-            .any(|c| {
+        _ => {
+            let part_left = after.components.iter().any(|c| {
                 before
                     .component(c.id)
                     .is_some_and(|was| was.sheet != c.sheet)
-            })
-            .then_some(WiringRepair::Added),
+            });
+            let port_left = after.ports.iter().any(|q| {
+                before
+                    .ports
+                    .iter()
+                    .any(|was| was.id == q.id && was.sheet != q.sheet)
+            });
+            (part_left || port_left).then_some(WiringRepair::Added)
+        }
     }
 }
 
@@ -91,7 +101,7 @@ impl Follow {
             self.base = p.clone();
             return Ok(());
         }
-        record_new(p, &command.params, known)?;
+        record_new(p, command, known)?;
         let name = command.command.as_str();
         if following.is_some_and(|after| {
             moves_parts(name) && moves_parts(after) || name == "object.delete" && after == name
@@ -114,14 +124,16 @@ impl Follow {
 }
 
 /// Record the page of the wires and labels this command added.
-fn record_new(p: &mut Project, params: &Value, known: &BTreeSet<Id>) -> Result<(), Error> {
-    if p.sheets.is_empty() {
+fn record_new(p: &mut Project, command: &Command, known: &BTreeSet<Id>) -> Result<(), Error> {
+    // An instance names its template in `sheet`; expanding it records the pages.
+    if p.sheets.is_empty() || command.command == "schematic.instance_add" {
         return Ok(());
     }
     let added: Vec<Id> = Follow::drawn(p).difference(known).copied().collect();
     if added.is_empty() {
         return Ok(());
     }
+    let params = &command.params;
     let page_of_part = |v: Option<&Value>| {
         let id = v?.get("component")?.as_u64()?;
         p.component(id).map(|c| c.sheet)
@@ -636,8 +648,10 @@ mod tests {
         Ok(())
     }
 
+    /// A sheet file carries no pin nets and no wires, so there is nothing to
+    /// repair: this only holds the existing wiring still across the import.
     #[test]
-    fn an_imported_sheet_leaves_the_wiring_sound() -> Result<(), Error> {
+    fn an_imported_sheet_adds_no_wiring_break() -> Result<(), Error> {
         let mut s = Session::default();
         let (r, _, _) = wired(&mut s)?;
         let was = netted(&s);
@@ -661,6 +675,159 @@ mod tests {
         assert_eq!(netted(&s), was);
         assert_eq!(s.project.components.first().map(|c| c.id), Some(r));
         assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_or_removing_a_port_leaves_the_wiring_sound() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let r = part(&mut s, 20.0, 20.0, 0)?;
+        let pin = pin_at(&s, r, "1")?;
+        let at = Point::new(pin.x - 10.0, pin.y - 10.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let port = id_of(&run(
+            &mut s,
+            "schematic.add_port",
+            json!({"name":"SIG","net":net,"sheet":0,"position":at}),
+        )?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, Point::new(at.x, pin.y), at],
+                   "pins":[pin_of(r, "1")],"net":net}),
+        )?)?;
+        assert_eq!(breaks(&s), 0);
+        let to = Point::new(at.x - 5.0, at.y - 5.0);
+        run(
+            &mut s,
+            "schematic.move_port",
+            json!({"id":port,"position":to}),
+        )?;
+        assert!(
+            joins(&points(&s, wire)?, pin, to),
+            "{:?}",
+            points(&s, wire)?
+        );
+        assert_eq!(breaks(&s), 0);
+        run(
+            &mut s,
+            "schematic.move_port",
+            json!({"id":port,"sheet":page}),
+        )?;
+        assert_eq!(breaks(&s), 0, "{:?}", s.project.drawn_wires);
+        assert!(net_on(&s, r, "1").is_some());
+        s.undo()?;
+        run(&mut s, "schematic.remove_port", json!({"id":port}))?;
+        assert_eq!(breaks(&s), 0, "{:?}", s.project.drawn_wires);
+        assert_eq!(net_on(&s, r, "1"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn an_instance_of_a_port_wired_page_is_sound_and_leaves_nothing() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let r = part(&mut s, 20.0, 20.0, page)?;
+        let pin = pin_at(&s, r, "1")?;
+        let at = Point::new(pin.x - 10.0, pin.y - 10.0);
+        for sheet in [0, page] {
+            run(
+                &mut s,
+                "schematic.add_port",
+                json!({"name":"SIG","net":net,"sheet":sheet,"position":at}),
+            )?;
+        }
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, Point::new(at.x, pin.y), at],
+                   "pins":[pin_of(r, "1")],"net":net,"sheet":page}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        let inst = id_of(&run(
+            &mut s,
+            "schematic.instance_add",
+            json!({"sheet":page,"parent":0,"name":"a","reference_offset":100,
+                   "entry":{"x":100.0,"y":0.0}}),
+        )?)?;
+        assert_eq!(breaks(&s), 0, "{:?}", s.project.drawn_wires);
+        assert_eq!(s.project.drawn_wires.len(), 2);
+        for w in &s.project.drawn_wires {
+            assert_eq!(w.net, Some(net));
+        }
+        let pages: Vec<Id> = s
+            .project
+            .drawn_wires
+            .iter()
+            .map(|w| s.project.schematic_drawn_wire_page(w))
+            .collect();
+        assert_eq!(pages, [page, 0], "the copy shows on the parent page");
+        run(&mut s, "schematic.instance_remove", json!({"id":inst}))?;
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(s.project.drawn_wires.len(), 1);
+        assert!(s.project.labels.is_empty(), "{:?}", s.project.labels);
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_a_part_under_a_junction_dot_works() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 20.0, 20.0, 0)?;
+        let pin = pin_at(&s, r, "1")?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, Point::new(pin.x - 10.0, pin.y),
+                             Point::new(pin.x - 10.0, pin.y - 10.0)],
+                   "pins":[pin_of(r, "1")],"net":net}),
+        )?;
+        run(
+            &mut s,
+            "label.place",
+            json!({"kind":"junction","net":net,"position":pin}),
+        )?;
+        run(&mut s, "object.delete", json!({"id":r}))?;
+        assert!(s.project.labels.is_empty(), "{:?}", s.project.labels);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn copying_after_adding_a_page_keeps_revision_and_redo() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, _, _) = wired(&mut s)?;
+        run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?;
+        run(&mut s, "net.create", json!({"name":"SPARE"}))?;
+        s.undo()?;
+        let revision = s.revision;
+        run(&mut s, "selection.copy_text", json!({"ids":[r]}))?;
+        assert_eq!(s.revision, revision);
+        assert!(s.can_redo());
+        Ok(())
+    }
+
+    #[test]
+    fn a_dry_run_reports_the_wiring_the_edit_would_take() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, _, _) = wired(&mut s)?;
+        let delete = [Command {
+            command: "object.delete".into(),
+            params: json!({"id":r}),
+        }];
+        let previewed = s.dry_run(&delete, None)?.summary;
+        let was = s.project.drawn_wires.len();
+        s.batch(&delete, None)?;
+        assert_eq!(was - s.project.drawn_wires.len(), 1);
+        assert!(
+            previewed
+                .removed
+                .iter()
+                .any(|(kind, _)| kind == "drawn wire"),
+            "{previewed:?}"
+        );
         Ok(())
     }
 

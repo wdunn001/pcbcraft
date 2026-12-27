@@ -226,3 +226,22 @@ fn a_newcomer_opens_a_broken_drawing_and_reads_why() -> Result<(), String> {
     assert_eq!(wiring_findings(&app).len(), 3, "two loose ends and a pin");
     Ok(())
 }
+
+#[test]
+fn a_newcomer_clicks_empty_schematic_space() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Schematic);
+    app.needs_fit = true;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    }
+    let empty = Point::new(-40.0, -40.0);
+    assert!(app.pick_object(empty, 10.0).is_none());
+    tap_world(&ctx, &mut app, empty);
+    assert!(app.selected.is_none());
+    Ok(())
+}

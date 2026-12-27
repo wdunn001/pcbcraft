@@ -17,8 +17,8 @@
 //! # Do not
 //! - Move a pin from one net to another here.
 
-use crate::schematic_connections::{Drawing, same_spot};
-use crate::{DrawnWire, Id, Label, Project};
+use crate::schematic_connections::{Drawing, pin_spots, same_spot};
+use crate::{Id, Label, Project};
 use pcbcraft_geom::Point;
 use std::collections::BTreeSet;
 
@@ -31,17 +31,19 @@ pub enum WiringRepair {
     Added,
 }
 
-/// A netted pin as component, pin number, net, page and spot.
-type NettedPin = (Id, String, Id, Id, Point);
+/// A netted pin as component, pin number, net, page and every spot it is drawn
+/// at, home unit first.
+type NettedPin = (Id, String, Id, Id, Vec<Point>);
 
 fn netted_pins(p: &Project) -> Vec<NettedPin> {
     let mut out = vec![];
     for c in &p.components {
         for pin in &c.pins {
-            if let Some(net) = pin.net
-                && let Some(at) = c.pin_world_position(&pin.number, Some(pin.unit))
-            {
-                out.push((c.id, pin.number.clone(), net, c.sheet, at));
+            if let Some(net) = pin.net {
+                let spots: Vec<Point> = pin_spots(c, pin).into_iter().map(|(_, at)| at).collect();
+                if !spots.is_empty() {
+                    out.push((c.id, pin.number.clone(), net, c.sheet, spots));
+                }
             }
         }
     }
@@ -68,7 +70,11 @@ impl Project {
             let drawing = Drawing::new(before);
             netted_pins(before)
                 .into_iter()
-                .filter(|(c, n, net, page, at)| drawing.pin_joined(*page, *net, *at, *c, n))
+                .filter(|(c, n, net, page, spots)| {
+                    spots
+                        .iter()
+                        .any(|at| drawing.pin_joined(*page, *net, *at, *c, n))
+                })
                 .map(|(c, n, net, ..)| (c, n, net))
                 .collect()
         };
@@ -77,16 +83,21 @@ impl Project {
             let drawing = Drawing::new(self);
             netted_pins(self)
                 .into_iter()
-                .filter(|(c, n, net, page, at)| {
+                .filter(|(c, n, net, page, spots)| {
                     let fresh = repair == WiringRepair::Added && !old_parts.contains(c);
                     (fresh || was.contains(&(*c, n.clone(), *net)))
-                        && !drawing.pin_joined(*page, *net, *at, *c, n)
+                        && !spots
+                            .iter()
+                            .any(|at| drawing.pin_joined(*page, *net, *at, *c, n))
                 })
                 .collect()
         };
         // Stacked pins need one label between them.
         let mut labelled: Vec<(Id, Id, Point)> = vec![];
-        for (component, number, net, page, at) in unjoined {
+        for (component, number, net, page, spots) in unjoined {
+            let Some(&at) = spots.first() else {
+                continue;
+            };
             match repair {
                 WiringRepair::Deleted => self.release_pin(component, &number),
                 WiringRepair::Added => {
@@ -118,7 +129,26 @@ impl Project {
                 }
             }
         }
+        self.drop_stray_dots();
         Ok(())
+    }
+
+    /// Remove junction dots left on no vertex of a wire of their net. The design
+    /// the edit started from had none, so each one is left over from the repair
+    /// or the delete, and would make the whole edit invalid.
+    fn drop_stray_dots(&mut self) {
+        let wires = &self.drawn_wires;
+        let pages = &mut self.schematic_pages;
+        self.labels.retain(|l| {
+            let kept = l.kind != "junction"
+                || wires
+                    .iter()
+                    .any(|w| w.net == Some(l.net) && w.points.contains(&l.position));
+            if !kept {
+                pages.remove(&l.id);
+            }
+            kept
+        });
     }
 
     fn release_pin(&mut self, component: Id, number: &str) {
@@ -156,7 +186,6 @@ impl Project {
                 })
                 .collect()
         };
-        let mut dropped: Vec<DrawnWire> = vec![];
         loop {
             let cut = {
                 let drawing = Drawing::new(self);
@@ -181,7 +210,6 @@ impl Project {
             let Some(wire) = self.drawn_wires.get_mut(index) else {
                 break;
             };
-            let whole = wire.clone();
             if first && !wire.points.is_empty() {
                 wire.points.remove(0);
             } else {
@@ -190,17 +218,8 @@ impl Project {
             if wire.points.len() < 2 {
                 self.schematic_pages.remove(&wire.id);
                 self.drawn_wires.remove(index);
-                dropped.push(whole);
             }
         }
-        // A dot whose wires are all gone marks nothing.
-        let wires = &self.drawn_wires;
-        let on = |w: &DrawnWire, q: Point| w.points.iter().any(|x| same_spot(*x, q));
-        self.labels.retain(|l| {
-            l.kind != "junction"
-                || wires.iter().any(|w| on(w, l.position))
-                || !dropped.iter().any(|w| on(w, l.position))
-        });
     }
 
     fn unbind_loose_new_wires(&mut self, before: &Project) {

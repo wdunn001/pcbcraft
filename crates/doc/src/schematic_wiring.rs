@@ -12,7 +12,7 @@
 //! # Do not
 //! - Repair breaks here; `wire_follow.rs` and `wire_repair.rs` keep wiring sound.
 
-use crate::schematic_connections::Drawing;
+use crate::schematic_connections::{Drawing, pin_spots};
 use crate::{Id, Project};
 use pcbcraft_geom::Point;
 
@@ -110,10 +110,12 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
             if pin_flagged_no_connect(project, c.id, &pin.number) {
                 continue;
             }
-            let Some(at) = c.pin_world_position(&pin.number, Some(pin.unit)) else {
-                continue;
-            };
-            if drawing.pin_joined(c.sheet, net, at, c.id, &pin.number) {
+            let spots = pin_spots(c, pin);
+            if spots.is_empty()
+                || spots
+                    .iter()
+                    .any(|(_, at)| drawing.pin_joined(c.sheet, net, *at, c.id, &pin.number))
+            {
                 continue;
             }
             out.push(SchematicWiringBreak {

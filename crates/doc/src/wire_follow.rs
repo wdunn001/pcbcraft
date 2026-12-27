@@ -152,7 +152,10 @@ impl Project {
         before: &Project,
         mut new_id: impl FnMut() -> Result<Id, String>,
     ) -> Result<(), String> {
-        if self.components == before.components && self.labels == before.labels {
+        if self.components == before.components
+            && self.labels == before.labels
+            && self.ports == before.ports
+        {
             return Ok(());
         }
         let old = anchors(before, true);
@@ -164,8 +167,8 @@ impl Project {
             .filter_map(|(i, was)| {
                 let is = at_now(was.owner)?;
                 let new_page = match was.owner {
-                    Owner::Pin(..) => is.page,
-                    Owner::Label(_) | Owner::Port(_) => was.page,
+                    Owner::Pin(..) | Owner::Port(_) => is.page,
+                    Owner::Label(_) => was.page,
                 };
                 let moved = was.at.distance(is.at) > 1e-6 || was.page != new_page;
                 moved.then_some((

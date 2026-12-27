@@ -2,14 +2,14 @@
 //!
 //! Context: the assistant gate shows what a batch would change before the user allows it, and
 //! squashes everything one message changed into a single undo step. Both live beside `batch()`
-//! in `lib.rs` and use the same `run()`.
+//! in `lib.rs` and use the same `apply_edits()`.
 //! Rules: a dry run never touches the session (revision, project, undo, redo and `next_id` stay);
 //! lists are bounded at `LIST_LIMIT` entries with the overflow counted in `more`.
 //! The summary also carries what the review card shows: counts per kind, new net names, new
 //! track length, untouched objects and the saved size before and after.
 //! Do not: turn `squash_undo_since` into a tool; outside agents must not rewrite history.
 
-use super::{Command, Error, Session, run};
+use super::{Command, Error, Session, apply_edits};
 use pcbcraft_doc::Project;
 use serde::Serialize;
 use serde_json::Value;
@@ -68,7 +68,7 @@ impl Session {
     /// the session is untouched either way.
     ///
     /// # Dependencies
-    /// `run()` in `lib.rs`; `Project::validate` in `../../doc/src/lib.rs`.
+    /// `apply_edits()` in `lib.rs`; `Project::validate` in `../../doc/src/lib.rs`.
     ///
     /// # Do not
     /// Commit the candidate: that is `batch()`.
@@ -79,19 +79,13 @@ impl Session {
         }
         let mut candidate = self.project.clone();
         let mut next = self.next_id;
-        let mut results = vec![];
-        for command in commands {
-            results.push(run(
-                &self.config,
-                &mut candidate,
-                &mut next,
-                &command.command,
-                &command.params,
-                self.revision.saturating_add(1),
-                true,
-            )?);
-            candidate.validate()?;
-        }
+        let results = apply_edits(
+            &self.config,
+            &mut candidate,
+            &mut next,
+            commands,
+            self.revision.saturating_add(1),
+        )?;
         Ok(DryRun {
             results,
             summary: summarize(&self.project, &candidate),

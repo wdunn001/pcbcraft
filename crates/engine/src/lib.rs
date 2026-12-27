@@ -3408,30 +3408,19 @@ impl Session {
         let post_revision = self.revision.saturating_add(1);
         let mut candidate = self.project.clone();
         let mut next = self.next_id;
-        let mut results = vec![];
         let auto_sync = candidate.auto_sync;
-        let mut needs_sync = false;
+        let needs_sync = auto_sync
+            && commands
+                .iter()
+                .any(|c| command_triggers_board_sync(&c.command));
         let manual_sync = commands.iter().any(|c| c.command == "board.sync");
-        let mut wiring = follow::Follow::start(&mut candidate);
-        for (at, command) in commands.iter().enumerate() {
-            if auto_sync && command_triggers_board_sync(&command.command) {
-                needs_sync = true;
-            }
-            let drawn = follow::Follow::drawn(&candidate);
-            results.push(run(
-                &self.config,
-                &mut candidate,
-                &mut next,
-                &command.command,
-                &command.params,
-                post_revision,
-                true,
-            )?);
-            let following = commands.get(at + 1).map(|c| c.command.as_str());
-            wiring.after(&mut candidate, &mut next, command, &drawn, following)?;
-            candidate.prune_object_refs();
-            candidate.validate()?;
-        }
+        let mut results = apply_edits(
+            &self.config,
+            &mut candidate,
+            &mut next,
+            commands,
+            post_revision,
+        )?;
         if auto_sync && needs_sync && !manual_sync {
             results.push(sync_board_from_schematic(&mut candidate, &mut next)?);
             candidate.validate()?;
@@ -3439,7 +3428,13 @@ impl Session {
         // Every command is one undo step, even when it leaves the design equal to
         // what it was (a link set to its current value, a glossary lookup). Only
         // commands that write files or the clipboard and never edit the design
-        // leave history alone.
+        // leave history alone, so the page records the wiring pass wrote for
+        // them are dropped again.
+        if commands.iter().all(|c| command_never_edits(&c.command)) {
+            candidate
+                .schematic_pages
+                .clone_from(&self.project.schematic_pages);
+        }
         if candidate != self.project || commands.iter().any(|c| !command_never_edits(&c.command)) {
             self.commit(candidate);
         }
@@ -3696,6 +3691,40 @@ impl Session {
         s.project.auto_sync = true;
         Ok(s)
     }
+}
+
+/// Run editing commands on `candidate` in order, settling the schematic wiring
+/// after each.
+///
+/// # Dependencies
+/// - crates/engine/src/follow.rs
+/// - crates/engine/src/dry_run.rs (previews through the same pass)
+fn apply_edits(
+    config: &user_config::UserConfig,
+    candidate: &mut Project,
+    next: &mut Id,
+    commands: &[Command],
+    revision: u64,
+) -> Result<Vec<Value>, Error> {
+    let mut results = vec![];
+    let mut wiring = follow::Follow::start(candidate);
+    for (at, command) in commands.iter().enumerate() {
+        let drawn = follow::Follow::drawn(candidate);
+        results.push(run(
+            config,
+            candidate,
+            next,
+            &command.command,
+            &command.params,
+            revision,
+            true,
+        )?);
+        let following = commands.get(at + 1).map(|c| c.command.as_str());
+        wiring.after(candidate, next, command, &drawn, following)?;
+        candidate.prune_object_refs();
+        candidate.validate()?;
+    }
+    Ok(results)
 }
 
 /// Deserialize command parameters from JSON into a typed struct.
@@ -16221,9 +16250,6 @@ fn run_command_part_8(
             if !moved.iter().all(|point| point.valid()) {
                 return Err(Error::Invalid("wire vertex is out of range".into()));
             }
-            if a.delta.x == 0.0 && a.delta.y == 0.0 {
-                return Err(Error::Invalid("wire move is a no-op".into()));
-            }
             let wire = p
                 .drawn_wires
                 .iter()
@@ -16231,6 +16257,10 @@ fn run_command_part_8(
                 .ok_or_else(missing)?;
             let old = wire.points.clone();
             let net = wire.net;
+            // Dragging a held wire along its own run tidies back to where it was.
+            if a.delta.x == 0.0 && a.delta.y == 0.0 || moved == old {
+                return Err(Error::Invalid("wire move is a no-op".into()));
+            }
             let wire = p
                 .drawn_wires
                 .iter_mut()
