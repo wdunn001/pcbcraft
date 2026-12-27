@@ -421,6 +421,15 @@ fn walk(path: &Path) {
 }
 
 /// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.
+#[test]
+fn e2e_audit_walk() -> Result<(), String> {
+    if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
+        walk(Path::new(&path));
+    }
+    Ok(())
+}
+
+/// Control ids marked `icon` in the shared-set table of `docs/icons.md`.
 fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
@@ -448,29 +457,51 @@ fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
     Ok(out)
 }
 
+/// Layout tab with a selection: floating canvas buttons, handles, and other
+/// icon-only controls from the inventory must show a hover tooltip.
 #[test]
 fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String> {
+    const MIN_ON_LAYOUT: usize = 5;
+
     let want = icon_only_ids_from_docs()?;
-    let (ctx, mut app) = super::support::practice_app();
-    app.change_tab(Tab::Pcb);
-    app.tool_call("sample_design", json!({}))?;
+    let ctx = egui::Context::default();
+    let mut app = sample_app(None);
+    app.tab = Tab::Pcb;
+    app.minimap.click_open = true;
     app.select(Some(app.project.components[0].id));
     settle(&ctx, &mut app);
+    let on_screen: Vec<String> = want
+        .into_iter()
+        .filter(|id| app.icon_rects.contains_key(id))
+        .collect();
+    let n_on_screen = on_screen.len();
+    assert!(
+        n_on_screen >= MIN_ON_LAYOUT,
+        "expected at least {MIN_ON_LAYOUT} icon-only controls on the layout tab, saw {:?}",
+        on_screen
+    );
+    let mut checked = 0usize;
     let mut missing = Vec::new();
-    for id in want {
+    for id in on_screen {
         let key = format!("icon:{id}");
-        if !app.icon_rects.contains_key(&id) {
-            continue;
-        }
         let listed = controls(&ctx, &app);
-        let Some(control) = listed.into_iter().find(|c| c.id.as_deref() == Some(key.as_str()))
+        let Some(control) = listed
+            .into_iter()
+            .find(|c| c.id.as_deref() == Some(key.as_str()))
         else {
-            continue;
+            return Err(format!(
+                "icon-only control {id} was painted but did not appear in the control list"
+            ));
         };
+        checked += 1;
         if !shows_tooltip(&ctx, &mut app, &control) {
             missing.push(id);
         }
     }
+    assert_eq!(
+        checked, n_on_screen,
+        "every published icon-only control on this tab should be hover-checked"
+    );
     if missing.is_empty() {
         Ok(())
     } else {
@@ -478,14 +509,6 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
             "icon-only controls on screen without a hover tooltip: {missing:?}"
         ))
     }
-}
-
-#[test]
-fn e2e_audit_walk() -> Result<(), String> {
-    if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
-        walk(Path::new(&path));
-    }
-    Ok(())
 }
 
 #[test]

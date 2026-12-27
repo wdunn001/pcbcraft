@@ -336,9 +336,7 @@ mod tests {
                         pos += at + 1;
                     }
                     if path.file_name().is_some_and(|n| n == "canvas.rs") {
-                        for name in [
-                            "zoom-out", "zoom-in", "fit", "map", "move", "rotate",
-                        ] {
+                        for name in ["zoom-out", "zoom-in", "fit", "map", "move", "rotate"] {
                             if text.contains(&format!("\"{name}\"")) {
                                 names.insert(name.to_owned());
                             }
@@ -348,8 +346,12 @@ mod tests {
                         let lines: Vec<_> = text.lines().collect();
                         for w in lines.windows(2) {
                             if let (Some(id), Some(icon)) = (
-                                w[0].trim().strip_prefix('"').and_then(|s| s.strip_suffix("\",")),
-                                w[1].trim().strip_prefix('"').and_then(|s| s.strip_suffix("\",")),
+                                w[0].trim()
+                                    .strip_prefix('"')
+                                    .and_then(|s| s.strip_suffix("\",")),
+                                w[1].trim()
+                                    .strip_prefix('"')
+                                    .and_then(|s| s.strip_suffix("\",")),
                             ) && id.starts_with("tool-")
                             {
                                 names.insert(icon.to_owned());
@@ -362,9 +364,16 @@ mod tests {
                                 names.insert(chunk.to_owned());
                             }
                         }
-                        for chunk in
-                            ["omega", "cpu", "plug", "star", "star-filled", "open", "add", "sheet"]
-                        {
+                        for chunk in [
+                            "omega",
+                            "cpu",
+                            "plug",
+                            "star",
+                            "star-filled",
+                            "open",
+                            "add",
+                            "sheet",
+                        ] {
                             if text.contains(&format!("\"{chunk}\"")) {
                                 names.insert(chunk.to_owned());
                             }
@@ -385,22 +394,17 @@ mod tests {
     fn every_icon_name_used_in_code_exists_in_the_set_and_has_a_docs_row() -> Result<(), String> {
         let docs = icon_names_in_docs()?;
         let used = icon_names_used_in_code()?;
-        let missing_set: Vec<String> = used
-            .iter()
-            .filter(|n| !exists(n))
-            .cloned()
-            .collect();
+        let missing_set: Vec<String> = used.iter().filter(|n| !exists(n)).cloned().collect();
         if !missing_set.is_empty() {
             return Err(format!("icon names missing from the set: {missing_set:?}"));
         }
-        let missing_docs: Vec<String> = used
-            .into_iter()
-            .filter(|n| !docs.contains(n))
-            .collect();
+        let missing_docs: Vec<String> = used.into_iter().filter(|n| !docs.contains(n)).collect();
         if missing_docs.is_empty() {
             Ok(())
         } else {
-            Err(format!("icon names missing from docs/icons.md: {missing_docs:?}"))
+            Err(format!(
+                "icon names missing from docs/icons.md: {missing_docs:?}"
+            ))
         }
     }
 

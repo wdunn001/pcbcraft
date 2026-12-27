@@ -1699,20 +1699,19 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
-fn canvas_button_has_visible_shape(
-    shapes: &[egui::ClippedShape],
-    area: Rect,
-) -> bool {
+fn canvas_button_has_visible_shape(shapes: &[egui::ClippedShape], area: Rect) -> bool {
     shapes.iter().any(|clipped| {
         if !clipped.clip_rect.intersects(area) {
             return false;
         }
         match &clipped.shape {
             egui::Shape::Mesh(mesh) => !mesh.indices.is_empty(),
-            egui::Shape::Vec(shapes) => shapes.iter().any(|s| matches!(
-                s,
-                egui::Shape::Mesh(mesh) if !mesh.indices.is_empty()
-            )),
+            egui::Shape::Vec(shapes) => shapes.iter().any(|s| {
+                matches!(
+                    s,
+                    egui::Shape::Mesh(mesh) if !mesh.indices.is_empty()
+                )
+            }),
             egui::Shape::LineSegment { .. } | egui::Shape::Path(..) => true,
             _ => false,
         }
