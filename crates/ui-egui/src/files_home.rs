@@ -312,13 +312,14 @@ impl App {
         }
     }
 
-    /// Close the project: a blank one takes its place.
+    /// Close the project: a blank one takes its place and the start screen opens.
     fn files_close_now(&mut self) {
         self.tool_call("new_design", json!({}));
         self.select(None);
         self.path = DEFAULT_PROJECT_PATH.into();
         self.saved_revision = None;
         self.files_home.page = Page::Home;
+        self.home_open = true;
         self.message = t!("files.close.done");
     }
 

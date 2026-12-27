@@ -20,7 +20,7 @@ use crate::ui_kit::menu_icons as glyph;
 
 /// What picking a row of the canvas menu does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CanvasAct {
+pub(crate) enum CanvasAct {
     FitView,
     Paste,
     ClearSelection,
@@ -42,6 +42,7 @@ pub(super) enum CanvasAct {
     ExportBomSelection,
     ToggleBomExclude,
     AddPad,
+    Align(&'static str),
 }
 
 impl App {
@@ -125,6 +126,9 @@ impl App {
                         .icon(icons::CLOSE)
                         .into(),
                     ]);
+                if self.selection().len() >= 2 && matches!(self.tab, Tab::Schematic | Tab::Pcb) {
+                    menu = menu.group(Self::align_context_rows());
+                }
             }
             CanvasMenuKind::Pin(_) => {
                 menu = menu
@@ -423,7 +427,9 @@ impl App {
                 }
             }
             (CanvasAct::ClearSelection, _) => self.select(None),
-            (CanvasAct::Copy, _) => self.copy_selection(ctx),
+            (CanvasAct::Copy, _) => {
+                self.copy_selection(ctx);
+            }
             (CanvasAct::StartWire, CanvasMenuKind::Pin(pin)) => {
                 if let Some(at) = self.sheet_view().pin_position(&PinRef {
                     component: pin.component,
@@ -529,6 +535,7 @@ impl App {
                     self.set_bom_exclusion(&targets, exclude);
                 }
             }
+            (CanvasAct::Align(mode), _) => self.align_selection(mode),
             (CanvasAct::Delete, _) => {
                 if let Some(id) = id {
                     self.run("object.delete", json!({"id": id}));

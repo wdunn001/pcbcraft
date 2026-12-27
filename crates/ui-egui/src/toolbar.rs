@@ -48,6 +48,11 @@ enum Act {
     Measure,
     Probe,
     Arrange,
+    CleanupTracks,
+    OpenArray,
+    RoundCorners,
+    ClearLitNet,
+    ClearAllWiring,
 }
 
 /// One entry of the bar.
@@ -437,6 +442,55 @@ impl App {
                 Act::Arrange,
                 false,
             );
+            push(
+                "tool-cleanup",
+                "trash",
+                t!("menu.edit.cleanup"),
+                t!("menu.edit.cleanup.tip"),
+                false,
+                Act::CleanupTracks,
+                false,
+            );
+            push(
+                "tool-array",
+                "part",
+                t!("toolbar.layout.array"),
+                t!("toolbar.layout.array.tip"),
+                false,
+                Act::OpenArray,
+                false,
+            );
+            push(
+                "tool-round",
+                "route",
+                t!("menu.edit.round_corners"),
+                t!("menu.edit.round_corners.tip"),
+                false,
+                Act::RoundCorners,
+                false,
+            );
+            if let Some(lit) = self.highlight_net
+                && let Some(net) = self.project.nets.iter().find(|n| n.id == lit)
+            {
+                push(
+                    "tool-clear-net",
+                    "trash",
+                    t!("menu.edit.clear_net", name = net.name),
+                    t!("menu.edit.clear_net.tip"),
+                    false,
+                    Act::ClearLitNet,
+                    false,
+                );
+            }
+            push(
+                "tool-clear-all",
+                "trash",
+                t!("menu.edit.clear_all"),
+                t!("menu.edit.clear_all.tip"),
+                false,
+                Act::ClearAllWiring,
+                false,
+            );
         }
         if pcb {
             // The layout has no Add menu, and the strip folds into More when it is narrow.
@@ -617,6 +671,15 @@ impl App {
                 self.tool = Tool::Probe;
             }
             Act::Arrange => self.arrange_parts(),
+            Act::CleanupTracks => self.cleanup_tracks(),
+            Act::OpenArray => self.open_array_dialog(),
+            Act::RoundCorners => self.open_round_corners_dialog(),
+            Act::ClearLitNet => {
+                if let Some(lit) = self.highlight_net {
+                    self.run("net.unroute", json!({"net": lit}));
+                }
+            }
+            Act::ClearAllWiring => self.run("board.unroute", json!({})),
         }
     }
 

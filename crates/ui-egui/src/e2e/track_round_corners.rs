@@ -1,7 +1,7 @@
 //! Acceptance story: a_newcomer_rounds_every_corner_of_a_board_in_one_step
 //!
 //! A newcomer routes a track with a sharp right-angle corner, opens
-//! Edit > Round corners, types a radius, applies it and sees the corner turn
+//! Layout tool bar More > Round corners, types a radius, applies it and sees the corner turn
 //! into an arc. One Undo brings the sharp corner back.
 
 use super::super::*;
@@ -74,7 +74,7 @@ fn a_newcomer_rounds_every_corner_of_a_board_in_one_step() -> Result<(), String>
 
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    tap_strip(&ctx, &mut app, "button:More")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Round corners")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

@@ -124,3 +124,7 @@ A track whose end lies on a pad of its own net, where the pad has no copper on t
 ## Inner layer roles
 
 When a board has inner copper layers, the designer can mark each one as a ground plane or a power plane, or leave it as signal routing. This is set in the Layers panel by selecting a copper layer and choosing its role. A pour drawn on a layer marked as a plane is understood as a plane pour in the checks and in the stackup report, so the user can tell at a glance that a layer carries power or ground. Only inner copper layers can carry a role; the top and bottom layers are always signal. The role travels with the layer when the stackup is reordered.
+
+## Renaming a part
+
+Properties edits a part's reference in place, on the schematic and the layout. Enter or leaving the field applies it as one undo step. A name another part has is refused. Nets, labels, the bill of materials, placement files and simulation refer to the part itself, so they show the new name.

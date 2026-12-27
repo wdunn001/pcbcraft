@@ -382,7 +382,6 @@ fn dialogs_strings_are_all_catalog_keys() -> Result<(), String> {
         ("lib.rs", "write_uv_print_files"),
         ("lib.rs", "write_job_file"),
         ("lib.rs", "capture"),
-        ("lib.rs", "copy_plot_to_clipboard"),
     ] {
         assert!(
             listed.contains(&(file.to_string(), function.to_string())),
@@ -674,9 +673,292 @@ fn a_newcomer_sees_a_slim_bar_with_only_the_brand_and_the_menus() -> Result<(), 
         assert!(paints_text(&ctx, &mut app, needle)?, "Help lists {needle}");
     }
     authoring::tests::tap(&ctx, &mut app, "File")?;
-    for needle in ["New", "Open", "Save", "Settings", "Export", "Copy picture"] {
+    for needle in [
+        "New",
+        "Open",
+        "Open recent",
+        "Save",
+        "Import",
+        "Export",
+        "Copy picture",
+        "Generate fabrication files",
+        "Project settings",
+        "Close project",
+    ] {
         assert!(paints_text(&ctx, &mut app, needle)?, "File lists {needle}");
     }
+    Ok(())
+}
+
+fn menu_item_order(
+    ctx: &egui::Context,
+    app: &mut App,
+    menu: &str,
+    labels: &[&str],
+) -> Result<Vec<String>, String> {
+    authoring::tests::tap(ctx, app, menu)?;
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let mut seen: Vec<(String, egui::Pos2)> = Vec::new();
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let word = text.galley.text().to_string();
+            if labels.contains(&word.as_str()) {
+                seen.push((word, text.pos));
+            }
+        }
+    }
+    // The open menu is the left edge most of the wanted words share; the same
+    // words elsewhere in the window are not rows of it.
+    let column = seen
+        .iter()
+        .map(|(_, at)| at.x)
+        .max_by_key(|x| seen.iter().filter(|(_, o)| (o.x - x).abs() < 1.0).count())
+        .ok_or_else(|| format!("{menu} did not open"))?;
+    seen.retain(|(_, at)| (at.x - column).abs() < 1.0);
+    seen.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    Ok(seen.into_iter().map(|(word, _)| word).collect())
+}
+
+#[test]
+fn a_newcomer_reads_the_final_file_menu_in_order() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let want = [
+        "New",
+        "Open…",
+        "Open recent",
+        "Save",
+        "Save as…",
+        "Import",
+        "Export",
+        "Copy picture",
+        "Generate fabrication files",
+        "Project settings…",
+        "Close project",
+    ];
+    let order = menu_item_order(&ctx, &mut app, "File", &want)?;
+    assert_eq!(
+        order,
+        want.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        "File menu order"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_final_edit_menu_in_order() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let want = [
+        "Undo",
+        "Redo",
+        "Cut",
+        "Copy",
+        "Paste",
+        "Delete",
+        "Renumber parts",
+        "Rules and checks…",
+        "Update board from schematic",
+        "Preferences",
+    ];
+    let order = menu_item_order(&ctx, &mut app, "Edit", &want)?;
+    assert_eq!(
+        order,
+        want.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        "Edit menu order"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reopens_a_recent_project_from_the_file_menu() -> Result<(), String> {
+    struct IsolatedRecents {
+        config: pcbcraft_engine::user_config::UserConfig,
+        dir: tempfile::TempDir,
+    }
+    impl IsolatedRecents {
+        fn new() -> Result<Self, String> {
+            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let config =
+                pcbcraft_engine::user_config::UserConfig::in_folder(dir.path().join("config"));
+            pcbcraft_engine::recents::clear_recent_paths(&config);
+            Ok(Self { config, dir })
+        }
+        fn file(&self, name: &str) -> String {
+            self.dir.path().join(name).to_string_lossy().into_owned()
+        }
+    }
+    let recents = IsolatedRecents::new()?;
+    let shared = super::support::session_with(&recents.config);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let alpha = recents.file("alpha.pcbcraft");
+    let beta = recents.file("beta.pcbcraft");
+    for file in [&alpha, &beta] {
+        app.path = file.clone();
+        if !app.tool_call("save", json!({"path": file})) {
+            return Err(format!("could not save {file}: {}", app.message));
+        }
+    }
+    app.path = beta.clone();
+    if !app.tool_call("open", json!({"path": &beta})) {
+        return Err(format!("could not open beta: {}", app.message));
+    }
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Open recent")?;
+    authoring::tests::tap(&ctx, &mut app, &alpha)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(app.path, alpha, "the recent path opened: {}", app.message);
+    assert!(
+        !app.project.components.is_empty(),
+        "alpha loaded parts: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cuts_and_deletes_from_the_edit_menu_and_undoes_both() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Schematic);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let id = app.project.components[0].id;
+    app.set_selection(vec![id]);
+    let before = app.project.components.len();
+    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    authoring::tests::tap(&ctx, &mut app, "Cut")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.components.len(),
+        before - 1,
+        "cut removes the part: {}",
+        app.message
+    );
+    assert!(app.edit.clip.is_some(), "cut copies to the clipboard");
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "one undo restores the part"
+    );
+    app.set_selection(vec![id]);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    authoring::tests::tap(&ctx, &mut app, "Delete")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.components.len(),
+        before - 1,
+        "delete removes the part: {}",
+        app.message
+    );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "one undo after delete restores the part"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cuts_a_part_with_the_keyboard() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Schematic);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let id = app.project.components[0].id;
+    app.set_selection(vec![id]);
+    let before = app.project.components.len();
+    // Ctrl+X reaches the app as the platform's cut event.
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Cut],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.project.components.len(),
+        before - 1,
+        "cut removes the part: {}",
+        app.message
+    );
+    assert!(app.edit.clip.is_some(), "cut copies to the clipboard");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_generates_fabrication_files_from_the_file_menu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.run(
+        "artifact.add",
+        json!({"name": "Top copper plot", "kind": "copper_plot", "path": "pcb-F.Cu.gbr", "layers": ["F.Cu"]}),
+    );
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Generate fabrication files")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.project
+            .artifacts
+            .iter()
+            .all(|a| a.generated_hash.is_some()),
+        "every artifact is current: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_closes_the_project_and_lands_on_the_start_screen() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir
+        .path()
+        .join("close.pcbcraft")
+        .to_string_lossy()
+        .into_owned();
+    app.path = path.clone();
+    if !app.tool_call("save", json!({"path": &path})) {
+        return Err(format!("could not save before close: {}", app.message));
+    }
+    app.home_open = false;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Close project")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(app.home_open, "Close project shows the start screen");
+    assert!(
+        app.project.components.is_empty(),
+        "the project is blank: {}",
+        app.message
+    );
     Ok(())
 }
 
