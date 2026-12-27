@@ -421,7 +421,7 @@ mod tests {
                 } else if path.extension().is_some_and(|e| e == "rs")
                     && path.file_name().is_some_and(|n| n != "icons.rs")
                 {
-                    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     for func in ["icon_button(", "icon_button_sized("] {
                         let mut pos = 0;
                         while let Some(at) = text[pos..].find(func) {

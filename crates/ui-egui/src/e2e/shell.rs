@@ -1699,7 +1699,7 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
-fn canvas_button_has_visible_shape(shapes: &[egui::ClippedShape], area: Rect) -> bool {
+fn canvas_button_has_visible_shape(shapes: &[egui::epaint::ClippedShape], area: Rect) -> bool {
     shapes.iter().any(|clipped| {
         if !clipped.clip_rect.intersects(area) {
             return false;
@@ -1751,21 +1751,26 @@ fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), Strin
         .get("canvas-fit")
         .copied()
         .ok_or("the Fit button sits on the board canvas")?;
-    for _ in 0..2 {
-        frame(
+    let center = rect.center();
+    let mut has_tip = false;
+    for _ in 0..3 {
+        let out = frame(
             &ctx,
             &mut app,
-            vec![egui::Event::PointerMoved(rect.center())],
+            vec![egui::Event::PointerMoved(center)],
             egui::Modifiers::NONE,
         );
+        has_tip = out.shapes.iter().any(|shape| {
+            matches!(
+                &shape.shape,
+                egui::Shape::Text(text)
+                    if text.galley.text().contains("whole design fits")
+            )
+        });
+        if has_tip {
+            break;
+        }
     }
-    let has_tip = ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .values()
-            .any(|t| t.text().contains("view") || t.text().contains("Fit"))
-    });
     assert!(
         has_tip,
         "hovering Fit should show the long tooltip that explains the view command"
