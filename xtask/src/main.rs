@@ -30,6 +30,7 @@ mod i18n;
 mod lint;
 mod packaging_id;
 mod registry_check;
+mod release_signing;
 mod showcase;
 mod status_data;
 mod status_git;
@@ -928,6 +929,7 @@ fn lint_stage(args: &[String]) -> Result<(), String> {
     let results = vec![
         lint::timed("conflict-markers", || lint::conflict_markers(&root)),
         lint::timed("workflows", || lint::workflows(&root)),
+        lint::timed("release-signing", || release_signing::run(&root)),
         lint::timed("ci-contract", || ci_contract::check(&root)),
         lint::timed("releasing-guide", || lint::releasing_guide(&root)),
         lint::timed("fmt", fmt),

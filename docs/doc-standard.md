@@ -120,12 +120,13 @@ Registry, on `commands()` in crates/engine/src/lib.rs:
 
 ## What the checker enforces and what review reads
 
-`cargo xtask docs check` (a step of the Lint job, see docs/ci.md) enforces four things:
+`cargo xtask docs check` (a step of the Lint job, see docs/ci.md) enforces five things:
 
 1. Every `Contract:` path and every item under `# Dependencies` or `# Implementations` exists.
 2. Each public trait lists exactly the files that implement it, and each implementation carries a `Contract:` line.
 3. AGENTS.md is 60 lines or fewer, has no business-rules heading, and keeps its three `Pre-edit:` lines.
-4. Missing-docs warnings per crate do not rise above xtask/doc-ratchet.toml.
+4. Every relative link in CONTRIBUTING.md, README.md and AGENTS.md resolves to a repo-root path that exists.
+5. Missing-docs warnings per crate do not rise above xtask/doc-ratchet.toml.
 
 Review still reads whether the prose is true, whether the rule belongs at that layer, and whether a `# Do not` section was shortened.
 

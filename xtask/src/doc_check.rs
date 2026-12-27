@@ -1,6 +1,7 @@
 //! The documentation standard check behind `cargo xtask docs check`.
-//! Four checks: paths named in doc blocks exist, trait implementation lists
-//! match the code, AGENTS.md stays small, and missing-docs warnings only fall.
+//! Five checks: paths named in doc blocks exist, trait implementation lists
+//! match the code, AGENTS.md stays small, relative links in root docs resolve,
+//! and missing-docs warnings only fall.
 //!
 //! # Rules
 //! - Every check is a pure function over text and an existence closure; only `run` touches the disk.
@@ -23,6 +24,7 @@ const AGENTS_MIN_PRE_EDIT: usize = 3;
 const LONG_BLOCK_LINES: usize = 15;
 const RATCHET_FILE: &str = "xtask/doc-ratchet.toml";
 const ENGINE_LIB: &str = "crates/engine/src/lib.rs";
+const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
 
 /// A run of consecutive `///` or `//!` lines, prefix removed.
 struct Block {
@@ -328,7 +330,77 @@ fn check_traits(defs: &[TraitDef], impls: &[ImplSite], pending: &BTreeSet<String
     errors
 }
 
-/// Check (c): AGENTS.md size, banned headings and the pre-edit lines.
+/// Whether a markdown link target is external or non-file (skip resolution).
+fn link_target_skipped(target: &str) -> bool {
+    let t = target.trim();
+    t.is_empty()
+        || t.starts_with('#')
+        || t.starts_with("http://")
+        || t.starts_with("https://")
+        || t.starts_with("mailto:")
+}
+
+/// Repo-root path from a relative markdown link target, without a `#anchor` suffix.
+fn link_target_path(target: &str) -> String {
+    let t = target.trim().trim_matches('<').trim_matches('>');
+    t.split('#').next().unwrap_or("").to_string()
+}
+
+/// Every `(line, target)` for `](relative)` markdown links in `text`.
+fn relative_markdown_link_targets(text: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line_no = i + 1;
+        let bytes = line.as_bytes();
+        let mut j = 0usize;
+        while j + 2 < bytes.len() {
+            if bytes[j] == b']' && bytes[j + 1] == b'(' {
+                let start = j + 2;
+                let mut k = start;
+                while k < bytes.len() && bytes[k] != b')' {
+                    k += 1;
+                }
+                if k < bytes.len() {
+                    let target = line.get(start..k).unwrap_or("").to_string();
+                    if !link_target_skipped(&target) {
+                        out.push((line_no, target));
+                    }
+                }
+                j = k.saturating_add(1);
+            } else {
+                j += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Check (c): relative links in CONTRIBUTING.md, README.md and AGENTS.md exist.
+fn check_root_doc_links(root: &Path) -> Vec<String> {
+    let mut errors = Vec::new();
+    for file in ROOT_DOC_LINK_FILES {
+        let path = root.join(file);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                errors.push(format!("{file}: {e}"));
+                continue;
+            }
+        };
+        for (line, target) in relative_markdown_link_targets(&text) {
+            let rel = link_target_path(&target);
+            if rel.is_empty() {
+                continue;
+            }
+            if !root.join(&rel).exists() {
+                errors.push(format!("{file}:{line}: link target does not exist: {rel}"));
+            }
+        }
+    }
+    errors
+}
+
+/// AGENTS.md size, banned headings and the pre-edit lines.
 fn check_agents(text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     let count = text.lines().count();
@@ -562,7 +634,7 @@ fn count_missing_docs(root: &Path) -> Result<BTreeMap<String, u64>, String> {
     Ok(parse_missing_docs(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// Entry point: runs the four checks; `--static` skips (d), `--write-ratchet` rewrites the counts.
+/// Entry point: runs the five checks; `--static` skips (e), `--write-ratchet` rewrites the counts.
 pub fn run(args: &[String]) -> Result<(), String> {
     let root = crate::root()?;
     let mut paths = Vec::new();
@@ -602,6 +674,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Err(message) = crate::doc_issue_refs::check(&root) {
         errors.push(message);
     }
+    errors.extend(check_root_doc_links(&root));
     let agents = std::fs::read_to_string(root.join("AGENTS.md")).map_err(|e| e.to_string())?;
     errors.extend(check_agents(&agents));
     if !args.iter().any(|a| a == "--static") || args.iter().any(|a| a == "--write-ratchet") {
@@ -874,6 +947,46 @@ mod tests {
         let short = fx("|/// line\n|pub fn f() {}");
         assert!(long_block_warnings("f.rs", &parse_blocks(&short)).is_empty());
         assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&[])).is_empty());
+    }
+
+    #[test]
+    fn root_doc_link_skips_external_and_anchor_only() {
+        let text = "see [a](https://x/y) [b](#frag) [c](mailto:a@b.c)\n";
+        assert!(relative_markdown_link_targets(text).is_empty());
+    }
+
+    #[test]
+    fn root_doc_link_collects_relative_targets_with_line_numbers() {
+        let text = "line1\nsee [g](docs/a.md#x) and [h](ROADMAP.md).\n";
+        let got = relative_markdown_link_targets(text);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], (2, "docs/a.md#x".to_string()));
+        assert_eq!(got[1], (2, "ROADMAP.md".to_string()));
+        assert_eq!(link_target_path("docs/a.md#x"), "docs/a.md");
+    }
+
+    #[test]
+    fn root_doc_link_check_flags_missing_file() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-doc-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("README.md"), "[x](gone.md)\n").map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("CONTRIBUTING.md"), "ok\n").map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("AGENTS.md"), "ok\n").map_err(|e| e.to_string())?;
+        let bad = check_root_doc_links(&dir);
+        if bad.len() != 1
+            || !bad
+                .iter()
+                .all(|m| m.contains("README.md:1") && m.contains("gone.md"))
+        {
+            return Err(format!("expected one missing-link error, got {bad:?}"));
+        }
+        std::fs::write(dir.join("gone.md"), "").map_err(|e| e.to_string())?;
+        if !check_root_doc_links(&dir).is_empty() {
+            return Err("expected no errors after creating gone.md".into());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

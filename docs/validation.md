@@ -50,7 +50,8 @@ and zero unconnected items**. Reproduce:
 
 ```sh
 pcbcraft-cli run examples/led-indicator.json --save led.pcbcraft
-pcbcraft-cli run examples/route-led.json --project led.pcbcraft --save routed.pcbcraft --export routed.kicad_pcb
+pcbcraft-cli run examples/route-led.json --project led.pcbcraft \
+  --save routed.pcbcraft --export routed.kicad_pcb
 kicad-cli pcb drc routed.kicad_pcb --output drc.json --format json
 ```
 

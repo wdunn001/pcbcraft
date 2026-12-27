@@ -51,10 +51,8 @@ Stages in words:
 7. **Closing.** The tracker manager closes the issue when the pull request that finishes it has merged and CI on `main` is green. Partial work leaves the issue open with the pull request linked.
 
 A reviewer may add a `### Review` comment on the issue or the pull request. It is optional and never replaces CI.
-5. **Work.** The worker claims, branches off fork `main`, builds, tests, merges the latest fork `main` back in, pushes the branch, waits for the Actions run, and posts a build report.
-6. **Review.** A reviewer checks the pushed branch against the acceptance criteria and posts `### Review`.
-7. **Integration.** The integrator merges the branch into fork `main` with a merge commit. The merge message ends with a line `Issues: #N, #M` listing every issue the branch delivers, with no other text on that line. When the Actions build on fork `main` is green, the change is done.
-8. **Automated proof.** Nobody is asked to test a change by hand. Behaviour is proven by an automated test that runs on green CI, such as a story that clicks the real control. Only then does a pull request to upstream open.
+
+**Automated proof.** Nobody is asked to test a change by hand. Behaviour is proven by an automated test that runs on green CI, such as a story that clicks the real control.
 
 ## 2. Roles, step by step
 
@@ -442,8 +440,6 @@ These come from the rule files in `.cursor/rules/` (listed in AGENTS.md) and app
   ```
   `cargo xtask screenshots --out target/screenshots` (from the CI pipeline, #164) captures the standard views, and CI uploads a side-by-side sheet of base and head. Add a view there when a new tab or dialog deserves one. If your issue carries `track:ui-design`, you produce the screenshots yourself and put the sheet path in your report; never ask the owner for evidence you can produce.
 - **Where to run.** CI runs on GitHub Actions on wdunn001/pcbcraft. Open the pull request early (as a draft if you like) and use the run as proof. A local `cargo xtask ci` is optional.
-  `cargo xtask screenshots --out target/screenshots` captures the standard views locally. Add a view there when a new tab or dialog deserves one. If your issue carries `track:ui-design`, you produce the screenshots yourself and put the sheet path in your report; never ask the owner for evidence you can produce. CI does not capture images.
-- **Where to run.** CI runs on GitHub Actions on the owner's fork. Push early and use the run as proof. A local `cargo xtask ci` is optional.
 
 ## 7. Branches, commits, merge flow
 

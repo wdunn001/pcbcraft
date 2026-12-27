@@ -412,6 +412,44 @@ since the previous tag.
 The nightly and release workflows share `build-dist.yml`, so a nightly run
 proves the release packaging works. Each Linux package job installs or starts what it built and runs `--help`: the AppImage directly, the `.deb` on the runner, the `.rpm` in a Fedora container and the Flatpak bundle after a per-user install. Linux packaging is in `packaging/linux/package.sh`; macOS and the legacy Windows zip use `.github/scripts/package.sh`. Windows MSI and portable zip use `packaging/windows/package.ps1` with WiX sources in `assets/platforms/windows/`. Linux installers are built in `packaging/linux/package.sh` (called from the Linux matrix jobs in `build-dist.yml`). Flatpak and Snap repackage the FHS tarball via `packaging/linux/flatpak-bundle.sh` and `packaging/linux/snap-pack.sh`. Legacy flat Linux tarballs, Windows zip, macOS bundles, and the web zip still come from `.github/scripts/package.sh`.
 
+### Signing
+
+Tagged releases call `build-dist.yml` with `sign: true` (`release.yml` passes `secrets: inherit`).
+Nightly runs and pull requests use the default `sign: false`, so they stay unsigned when secrets exist.
+
+Repository secrets read by `build-dist.yml` (values only on step `env`, never inside `run:` scripts):
+
+| Secret | Role |
+| --- | --- |
+| `WINDOWS_CERTIFICATE` | Base64 PKCS#12 for Authenticode |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the Windows PFX |
+| `APPLE_CERTIFICATE` | Base64 PKCS#12 Developer ID Application |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the Apple PFX |
+| `APPLE_CODESIGN_IDENTITY` | Optional full codesign identity string |
+| `APPLE_ID` | Apple ID for notarytool (app-password path) |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarytool |
+| `APPLE_TEAM_ID` | Team ID for notarytool |
+| `APPLE_NOTARY_KEY` | Base64 App Store Connect API key (`.p8`) |
+| `APPLE_NOTARY_KEY_ID` | Key ID for the notary API key |
+| `APPLE_NOTARY_ISSUER_ID` | Issuer ID for the notary API key |
+
+When a secret is empty, `.github/scripts/sign-windows.ps1` and `sign-macos.sh` print
+`skipped, no certificate` and exit successfully. Signing helpers keep `set +x` and never log secret values.
+
+Windows release exes are signed before zipping (`.github/scripts/sign-windows.ps1`). macOS
+binaries are signed during packaging, then the `.dmg` is signed, notarized, stapled and checked
+in `sign-macos.sh finish`. The universal `.tar.gz` holds signed binaries only; a tarball cannot
+be stapled, so Gatekeeper trust on macOS depends on the notarized `.dmg` or explicit first-open steps.
+
+You cannot reproduce signing or notarization locally without the same paid certificates and Apple
+developer access. On a clean Windows VM, download the release zip and run `signtool verify /pa`
+on `pcbcraft.exe` and `pcbcraft-cli.exe`. On a clean Mac, run `codesign --verify --deep --strict`
+on the `.app`, `spctl --assess --type open` on the `.dmg`, and `xcrun stapler validate` on the
+stapled `.dmg`.
+
+`cargo xtask lint` includes a check that every secret above is named here, that `build-dist.yml`
+never interpolates secrets inside `run:` blocks, and that signing shell scripts do not enable `set -x`.
+
 ### Windows MSI locally (maintainers)
 
 On Windows x86_64 with Rust (MSVC toolchain) and the .NET SDK:
@@ -425,7 +463,7 @@ bash packaging/windows/make-icon.sh icons
 pwsh packaging/windows/package.ps1
 ```
 
-Outputs land in `dist/`. Installers are unsigned until code signing lands (#297); Windows SmartScreen may warn on first run.
+Outputs land in `dist/`. Local MSI builds are unsigned; see [Signing](#signing) for release signing.
 
 ### Building Linux installers locally
 
@@ -455,7 +493,7 @@ CI does not upload to Flathub or the Snap Store; store listing and upload need o
 - Every action is pinned to a commit SHA with the version in a comment. Dependabot opens weekly updates for actions and Cargo (egui, eframe and craft-ui are excluded and bumped by hand).
 - The workflow default is `permissions: {}`; each job asks for `contents: read`. The release draft job and the nightly pre-release publish job have `contents: write`.
 - Checkouts do not persist credentials. Untrusted values (tag names, inputs) reach shell steps through `env`, never inline.
-- Release signing reads repository secrets only in `release.yml` via `build-dist.yml`; values are passed through step `env`, never interpolated in `run:` scripts, and signing scripts keep `set +x`.
+- Release signing secrets and verification commands are documented under [Signing](#signing).
 
 ## Limits
 
@@ -474,7 +512,7 @@ The logo masters and every platform icon live in `assets/brand/`. Run `assets/br
 
 ## Open decisions for the maintainers
 
-- Code signing and notarization: Windows Authenticode and Apple Developer ID need paid certificates stored as repository secrets. Binaries and the Windows MSI are unsigned until then; macOS users must open the app via right-click, and Windows may show SmartScreen on first launch.
+- Code signing and notarization: paid Windows and Apple certificates must be stored as the repository secrets listed under [Signing](#signing). Until they exist, release builds skip signing and platforms may warn on first launch.
 - Package formats: Linux AppImage, deb, rpm, Flatpak, and Snap ship from CI; Windows MSI and portable zip ship from CI. Other formats remain open.
 - Where the web bundle is hosted (Pages or another host) and whether tags publish it.
 - Whether to put Tests, Coverage, E2E, strings, localization or screenshots back on the gate later.
