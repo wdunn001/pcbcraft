@@ -223,6 +223,7 @@ impl Default for Dock {
             tag: None,
             series: Default::default(),
             passive: Default::default(),
+            builtin_part: Default::default(),
             reveal: 0,
             drop: Default::default(),
             roots: None,

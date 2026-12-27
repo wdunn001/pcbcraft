@@ -17,10 +17,15 @@ pub use parse::{PackageVariant, PartFile, parse_part_file, validate_part_file};
 /// Summary row for library search and the dock.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltinPartListing {
+    /// Stable id for the cited part family.
     pub id: String,
+    /// Manufacturer name.
     pub manufacturer: String,
+    /// Manufacturer part number.
     pub mpn: String,
+    /// Catalog description line.
     pub description: String,
+    /// Human labels for each package variant.
     pub package_labels: Vec<String>,
 }
 

@@ -2,6 +2,9 @@
 //!
 //! # Rules
 //! - One TOML file per part family under `crates/library/data/parts/`.
+//!
+//! # Dependencies
+//! - crates/library/data/parts/
 use crate::builtin_part::parse::{PartFile, parse_part_file};
 
 macro_rules! part {
@@ -16,10 +19,13 @@ macro_rules! part {
 /// One embedded part file.
 #[derive(Clone, Copy)]
 pub struct BuiltinPart {
+    /// Stable id returned by `builtin_ids`.
     pub id: &'static str,
+    /// Embedded TOML for this part.
     pub toml: &'static str,
 }
 
+/// Every cited part file compiled into the catalog.
 pub const BUILT_INS: &[BuiltinPart] = &[
     part!("pic12f675", "pic12f675.toml"),
     part!("pic16f628a", "pic16f628a.toml"),
