@@ -286,6 +286,78 @@ mod tests {
         Some((after_open[..end].to_owned(), base + 1 + end + 1))
     }
 
+    /// Start of the next comma-separated argument in a call that opens at `open_paren`.
+    fn skip_call_arg(text: &str, mut pos: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut paren = 0i32;
+        let mut angle = 0i32;
+        let mut sq = 0i32;
+        let mut brace = 0i32;
+        let mut in_str = false;
+        let mut escape = false;
+        while pos < bytes.len() {
+            if in_str {
+                if escape {
+                    escape = false;
+                } else if bytes[pos] == b'\\' {
+                    escape = true;
+                } else if bytes[pos] == b'"' {
+                    in_str = false;
+                }
+                pos += 1;
+                continue;
+            }
+            match bytes[pos] {
+                b'"' => in_str = true,
+                b'(' => paren += 1,
+                b')' if paren == 0 && angle == 0 && sq == 0 && brace == 0 => return Some(pos),
+                b')' => paren -= 1,
+                b'<' if paren == 0 => angle += 1,
+                b'>' if angle > 0 => angle -= 1,
+                b'[' => sq += 1,
+                b']' => sq -= 1,
+                b'{' => brace += 1,
+                b'}' => brace -= 1,
+                b',' if paren == 0 && angle == 0 && sq == 0 && brace == 0 => return Some(pos),
+                _ => {}
+            }
+            pos += 1;
+        }
+        None
+    }
+
+    fn quoted_literal_in_call_arg(text: &str, open_paren: usize, arg_index: usize) -> Option<String> {
+        let mut pos = open_paren + 1;
+        for _ in 0..arg_index {
+            pos = skip_call_arg(text, pos)? + 1;
+            while pos < text.len() && text.as_bytes()[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+        }
+        immediate_quoted_literal(text, pos).map(|(name, _)| name)
+    }
+
+    fn record_icon_button_call(text: &str, open_paren: usize, names: &mut std::collections::BTreeSet<String>) {
+        if let Some(name) = quoted_literal_in_call_arg(text, open_paren, 1) {
+            names.insert(name);
+        }
+    }
+
+    fn scan_call_needles(
+        text: &str,
+        needles: &[&str],
+        names: &mut std::collections::BTreeSet<String>,
+    ) {
+        for needle in needles {
+            let mut pos = 0;
+            while let Some(at) = text[pos..].find(needle) {
+                let open_paren = pos + at + needle.len() - 1;
+                record_icon_button_call(text, open_paren, names);
+                pos = open_paren + 1;
+            }
+        }
+    }
+
     fn icon_names_used_in_code() -> Result<std::collections::BTreeSet<String>, String> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut stack = vec![dir];
@@ -299,52 +371,40 @@ mod tests {
                     && path.file_name().is_some_and(|n| n != "icons.rs")
                 {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                    for needle in [
-                        "icon_button(ui, ",
-                        "icon_button_sized(ui, ",
-                        "icons::icon_button(&mut child, ",
-                        "icons::icon_button(",
-                        "icon(ui, ",
-                        "icon: Some(",
-                    ] {
-                        let mut pos = 0;
-                        while pos < text.len() {
-                            let Some(at) = text[pos..].find(needle) else {
-                                break;
-                            };
-                            let start = pos + at + needle.len();
-                            if let Some((name, next)) = immediate_quoted_literal(&text, start) {
-                                names.insert(name);
-                                pos = next;
-                            } else {
-                                pos = start;
-                            }
-                        }
-                    }
+                    scan_call_needles(
+                        &text,
+                        &[
+                            "icon_button(",
+                            "icon_button_sized(",
+                        ],
+                        &mut names,
+                    );
                     let mut pos = 0;
                     while let Some(at) = text[pos..].find("icon_label_button(") {
-                        let at_pos = pos + at + "icon_label_button(".len();
-                        if let Some((name, _)) = immediate_quoted_literal(&text, at_pos) {
+                        let open_paren = pos + at + "icon_label_button(".len() - 1;
+                        if let Some(name) = quoted_literal_in_call_arg(&text, open_paren, 1) {
                             names.insert(name);
                         }
-                        pos += at + 1;
+                        pos = open_paren + 1;
+                    }
+                    for needle in [".canvas_icon(", "self.canvas_icon("] {
+                        let mut pos = 0;
+                        while let Some(at) = text[pos..].find(needle) {
+                            let open_paren = pos + at + needle.len() - 1;
+                            if let Some(name) = quoted_literal_in_call_arg(&text, open_paren, 2) {
+                                names.insert(name);
+                            }
+                            pos = open_paren + 1;
+                        }
                     }
                     let mut pos = 0;
-                    while let Some(at) = text[pos..].find(".canvas_icon(") {
-                        let at_pos = pos + at + ".canvas_icon(".len();
-                        if let Some((_, after_id)) = immediate_quoted_literal(&text, at_pos)
-                            && let Some((icon_name, _)) = immediate_quoted_literal(&text, after_id)
-                        {
-                            names.insert(icon_name);
-                        }
-                        pos += at + 1;
-                    }
-                    if path.file_name().is_some_and(|n| n == "canvas.rs") {
-                        for name in ["zoom-out", "zoom-in", "fit", "map", "move", "rotate"] {
-                            if text.contains(&format!("\"{name}\"")) {
-                                names.insert(name.to_owned());
-                            }
-                        }
+                    while let Some(at) = text[pos..].find("icon: Some(\"") {
+                        let after_open = pos + at + "icon: Some(\"".len();
+                        let Some(end) = text[after_open..].find('"') else {
+                            break;
+                        };
+                        names.insert(text[after_open..after_open + end].to_owned());
+                        pos = after_open + end + 1;
                     }
                     if path.file_name().is_some_and(|n| n == "toolbar.rs") {
                         let lines: Vec<_> = text.lines().collect();
@@ -383,48 +443,6 @@ mod tests {
             Err(format!(
                 "icon names missing from docs/icons.md: {missing_docs:?}"
             ))
-        }
-    }
-
-    #[test]
-    fn icon_only_helpers_require_a_nonempty_tooltip_in_callers() -> Result<(), String> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![dir];
-        let mut bad = Vec::new();
-        while let Some(d) = stack.pop() {
-            for entry in std::fs::read_dir(d).map_err(|e| e.to_string())? {
-                let path = entry.map_err(|e| e.to_string())?.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|e| e == "rs")
-                    && path.file_name().is_some_and(|n| n != "icons.rs")
-                {
-                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                    for func in ["icon_button(", "icon_button_sized("] {
-                        let mut pos = 0;
-                        while let Some(at) = text[pos..].find(func) {
-                            let tail = &text[pos + at + func.len()..];
-                            if let Some((name, rest)) = immediate_quoted_literal(tail, 0) {
-                                let rest = rest.trim_start().strip_prefix(',').unwrap_or(rest);
-                                if let Some((tip, _)) = immediate_quoted_literal(rest, 0)
-                                    && tip.is_empty()
-                                {
-                                    bad.push(format!(
-                                        "{:?} passes an empty tooltip for icon {name}",
-                                        path.file_name()
-                                    ));
-                                }
-                            }
-                            pos += at + func.len();
-                        }
-                    }
-                }
-            }
-        }
-        if bad.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("{bad:?}"))
         }
     }
 

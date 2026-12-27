@@ -508,7 +508,7 @@ fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> 
     super::support::tap_id(
         &ctx,
         &mut app,
-        "button:Turn. Turn the board a quarter turn.",
+        "icon:view3d-rotate",
     )?;
     assert!(
         (app.view3d.yaw - before).abs() > 1e-9,
@@ -517,7 +517,7 @@ fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> 
     super::support::tap_id(
         &ctx,
         &mut app,
-        "button:Front. Look at the board from the front edge.",
+        "icon:view3d-front",
     )?;
     assert!(
         app.view3d.pitch.abs() < 1e-9,
@@ -526,7 +526,7 @@ fn a_newcomer_turns_the_3d_view_from_the_layout_toolbar() -> Result<(), String> 
     super::support::tap_id(
         &ctx,
         &mut app,
-        "button:Side. Look at the board from the side edge.",
+        "icon:view3d-side",
     )?;
     assert!(
         app.view3d.yaw.abs() < 1e-9,

@@ -2107,30 +2107,69 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
     Ok(())
 }
 
-fn canvas_button_shows_icon_texture(output: &egui::FullOutput, inner: Rect) -> bool {
+fn canvas_glyph_textures_in_button(output: &egui::FullOutput, inner: Rect) -> Vec<egui::Rect> {
     image_rects(output)
-        .iter()
-        .any(|r| inner.contains_rect(*r) && r.width() > 2.0 && r.height() > 2.0)
+        .into_iter()
+        .filter(|r| inner.contains_rect(*r))
+        .collect()
+}
+
+fn canvas_glyph_matches_scale(
+    textures: &[egui::Rect],
+    ppp: f32,
+    id: &str,
+) -> Result<(), String> {
+    let target = crate::icons::ICON_SIZE * ppp;
+    let lo = target * 0.6;
+    let hi = target * 1.5;
+    let Some(best) = textures.iter().max_by(|a, b| {
+        match (a.width() * a.height()).partial_cmp(&(b.width() * b.height())) {
+            Some(order) => order,
+            None => std::cmp::Ordering::Equal,
+        }
+    })
+    else {
+        return Err(format!(
+            "{id} should show a textured glyph inside its button at {ppp} pixels per point"
+        ));
+    };
+    if best.width() < lo
+        || best.height() < lo
+        || best.width() > hi
+        || best.height() > hi
+    {
+        return Err(format!(
+            "{id} glyph texture {:?} should stay near {target:.1} px at {ppp} pixels per point (not a blurry upscale)",
+            (best.width(), best.height())
+        ));
+    }
+    Ok(())
 }
 
 #[test]
-fn the_three_canvas_buttons_render_crisp_at_125_and_200_percent() -> Result<(), String> {
+fn the_six_canvas_icon_buttons_render_crisp_at_125_and_200_percent() -> Result<(), String> {
     let (ctx, mut app) = practice_app();
     app.change_tab(Tab::Pcb);
+    app.select(Some(app.project.components[0].id));
     for ppp in [1.25_f32, 2.0] {
         ctx.set_pixels_per_point(ppp);
         let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-        for id in ["canvas-fit", "canvas-zoom-in", "canvas-zoom-out"] {
+        for id in [
+            "canvas-fit",
+            "canvas-zoom-in",
+            "canvas-zoom-out",
+            "canvas-map",
+            "handle-move",
+            "handle-rotate",
+        ] {
             let rect = app
                 .icon_rects
                 .get(id)
                 .copied()
                 .ok_or_else(|| format!("{id} was not published at {ppp} pixels per point"))?;
             let inner = rect.shrink(4.0);
-            assert!(
-                canvas_button_shows_icon_texture(&out, inner),
-                "{id} should still show a shared-set glyph inside its button at {ppp} pixels per point"
-            );
+            let textures = canvas_glyph_textures_in_button(&out, inner);
+            canvas_glyph_matches_scale(&textures, ppp, id)?;
         }
     }
     Ok(())

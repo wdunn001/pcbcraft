@@ -469,6 +469,15 @@ fn button_label_words(label: &str) -> usize {
     label.split_whitespace().filter(|w| !w.is_empty()).count()
 }
 
+fn control_spoken_label(control: &Control) -> Option<String> {
+    LABELS.with(|labels| {
+        labels
+            .borrow()
+            .get(&control.widget.id.value())
+            .and_then(|(_, label, _)| label.clone())
+    })
+}
+
 /// Every button on audit walk pages has at most three words in its accessible name.
 ///
 /// The walk lists controls as `button:` plus the name from `widget_info`, which can differ
@@ -500,13 +509,10 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
             let _ = app.capture_preferences(name);
         }
         for control in listed_walk_controls(&ctx, &mut app, name) {
-            if control.kind != "button" {
+            if control.kind != "button" && control.kind != "icon" {
                 continue;
             }
             let Some(id) = control.id.as_ref() else {
-                continue;
-            };
-            let Some(label) = id.strip_prefix("button:") else {
                 continue;
             };
             if !seen.insert(id.clone()) {
@@ -516,9 +522,19 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
             if button_label_exempt(&exempt, id) {
                 continue;
             }
-            let words = button_label_words(label);
+            let words = if control.kind == "button" {
+                let Some(label) = id.strip_prefix("button:") else {
+                    continue;
+                };
+                button_label_words(label)
+            } else {
+                let Some(spoken) = control_spoken_label(&control) else {
+                    continue;
+                };
+                button_label_words(&spoken)
+            };
             if words > 3 {
-                problems.push(format!("button:{label} on {name} has {words} words"));
+                problems.push(format!("{id} on {name} has {words} words in its spoken name"));
             }
         }
     }
@@ -554,6 +570,34 @@ fn e2e_audit_walk() -> Result<(), String> {
     Ok(())
 }
 
+fn control_ids_from_docs_inventory() -> Result<BTreeSet<String>, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut out = BTreeSet::new();
+    let mut in_table = false;
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            in_table = false;
+        }
+        if line.contains("| Control id |") {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix('|') else {
+            continue;
+        };
+        let cols: Vec<_> = rest.split('|').map(str::trim).collect();
+        if cols.len() < 5 || cols[1] == "Control id" || cols[1].starts_with("---") {
+            continue;
+        }
+        out.insert(cols[1].to_owned());
+    }
+    Ok(out)
+}
+
 /// Control ids marked `icon` in the shared-set table of `docs/icons.md`.
 fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
@@ -586,19 +630,20 @@ fn icon_only_controls_with_tooltips(
     ctx: &egui::Context,
     app: &mut App,
     want: BTreeSet<String>,
-    min_on_screen: usize,
     where_: &str,
 ) -> Result<(), String> {
-    let on_screen: Vec<String> = want
-        .into_iter()
-        .filter(|id| app.icon_rects.contains_key(id))
+    let missing_rects: Vec<String> = want
+        .iter()
+        .filter(|id| !app.icon_rects.contains_key(*id))
+        .cloned()
         .collect();
+    if !missing_rects.is_empty() {
+        return Err(format!(
+            "icon-only controls {where_} were not published through record_icon: {missing_rects:?}"
+        ));
+    }
+    let on_screen: Vec<String> = want.into_iter().collect();
     let n_on_screen = on_screen.len();
-    assert!(
-        n_on_screen >= min_on_screen,
-        "expected at least {min_on_screen} icon-only controls {where_}, saw {:?}",
-        on_screen
-    );
     let mut checked = 0usize;
     let mut missing = Vec::new();
     for id in on_screen {
@@ -655,9 +700,11 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     let mut layout = filter_icon_ids(&inventory, "canvas-");
     layout.extend(filter_icon_ids(&inventory, "handle-"));
     layout.extend(filter_icon_ids(&inventory, "layout-"));
-    icon_only_controls_with_tooltips(&ctx, &mut app, layout, 5, "on the layout tab")?;
+    layout.remove("layout-unpin".to_owned());
+    icon_only_controls_with_tooltips(&ctx, &mut app, layout, "on the layout tab")?;
 
     app.change_tab(Tab::Library);
+    app.region().left_tab = "library".to_owned();
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
@@ -665,9 +712,28 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
         &ctx,
         &mut app,
         filter_icon_ids(&inventory, "library-chip-"),
-        8,
         "in the library dock filters",
     )?;
+    let card = controls(&ctx, &app)
+        .into_iter()
+        .find(|c| {
+            c.id
+                .as_deref()
+                .is_some_and(|id| id.contains("Resistor, Built in"))
+        })
+        .ok_or("a built-in resistor card should be on the Library tab")?;
+    let center = card.rect.center();
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    let mut on_card = BTreeSet::new();
+    on_card.insert("library-card-star".to_owned());
+    icon_only_controls_with_tooltips(&ctx, &mut app, on_card, "on a hovered library card")?;
 
     app.change_tab(Tab::Board3d);
     for _ in 0..5 {
@@ -677,9 +743,24 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
         &ctx,
         &mut app,
         filter_icon_ids(&inventory, "view3d-"),
-        6,
         "on the 3D toolbar",
-    )
+    )?;
+
+    let catalog = control_ids_from_docs_inventory()?;
+    let mut stray: Vec<String> = app
+        .icon_rects
+        .keys()
+        .filter(|id| !catalog.contains(*id) && !id.starts_with("minimap-sheet-"))
+        .cloned()
+        .collect();
+    stray.sort();
+    if stray.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "record_icon published ids that are missing from docs/icons.md: {stray:?}"
+        ))
+    }
 }
 
 #[test]

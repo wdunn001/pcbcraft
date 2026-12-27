@@ -547,7 +547,7 @@ fn a_newcomer_looks_from_the_top_and_resets_the_3d_view() -> Result<(), String> 
     tap_id(
         &ctx,
         &mut app,
-        "button:Top view. Look straight down at the board.",
+        "icon:view3d-top",
     )?;
     assert!(
         (app.view3d.yaw + std::f64::consts::FRAC_PI_2).abs() < 1e-9,
@@ -557,7 +557,7 @@ fn a_newcomer_looks_from_the_top_and_resets_the_3d_view() -> Result<(), String> 
     tap_id(
         &ctx,
         &mut app,
-        "button:Reset view. Fit the whole board in the window again.",
+        "icon:view3d-fit",
     )?;
     assert!(
         (app.view3d.yaw - 0.9).abs() > 1e-9,
@@ -810,7 +810,7 @@ fn make_j1_a_marked_ic(app: &mut App, j1: Id) -> Result<(), String> {
     Ok(())
 }
 
-const PART_MARKING: &str = "button:Show or hide the part number or value printed on the top of ";
+const PART_MARKING: &str = "icon:view3d-marking";
 
 #[test]
 fn a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off() -> Result<(), String> {
