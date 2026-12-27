@@ -16265,6 +16265,7 @@ fn run_command_part_8(
                 .ok_or_else(missing)?;
             let old = wire.points.clone();
             let net = wire.net;
+            let is_bus = net.is_none() && p.is_schematic_bus_wire(wire);
             // Dragging a held wire along its own run tidies back to where it was.
             if a.delta.x == 0.0 && a.delta.y == 0.0 || moved == old {
                 return Err(Error::Invalid("wire move is a no-op".into()));
@@ -16276,7 +16277,7 @@ fn run_command_part_8(
                 .ok_or_else(missing)?;
             let moved_points = moved.clone();
             wire.points = moved;
-            if net.is_none() {
+            if is_bus {
                 p.follow_bus_wire_drag(a.id, &old, &moved_points);
             }
             for label in &mut p.labels {

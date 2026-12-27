@@ -51,8 +51,8 @@ fn repair_of(command: &str, before: &Project, after: &Project) -> Option<WiringR
         "object.delete"
         | "wire.remove_point"
         | "schematic.remove_port"
-        | "schematic.instance_remove"
-        | "net.disconnect" => Some(WiringRepair::Deleted),
+        | "schematic.instance_remove" => Some(WiringRepair::Deleted),
+        "net.disconnect" => Some(WiringRepair::Added),
         "selection.paste"
         | "schematic.instance_add"
         | "object.duplicate"
@@ -1123,7 +1123,7 @@ mod tests {
     fn dragging_a_wire_carries_an_end_on_its_bend() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
-        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 15.0, 0)?;
         let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
         let p1 = pin_at(&s, a, "1")?;
         let p2 = pin_at(&s, b, "1")?;
@@ -1161,6 +1161,116 @@ mod tests {
             "the branch should follow the bend: {branch_end:?} vs {moved_bend:?}"
         );
         assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn disconnecting_one_end_of_a_two_pin_net_keeps_the_other_on_the_net() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 30.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let p2 = pin_at(&s, b, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, p2], "pins":[pin_of(a, "1"), pin_of(b, "1")], "net": net}),
+        )?;
+        run(
+            &mut s,
+            "net.disconnect",
+            json!({"net": net, "pins": [pin_of(a, "1")]}),
+        )?;
+        assert_eq!(net_on(&s, a, "1"), None);
+        assert_eq!(net_on(&s, b, "1"), Some(net));
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_plain_drawing_line_does_not_move_a_netted_wire_on_it() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 20.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let p2 = pin_at(&s, b, "1")?;
+        run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":p1.x,"y":p1.y - 5.0},{"x":p2.x,"y":p1.y - 5.0}]}),
+        )?;
+        let line = s.project.drawn_wires[0].id;
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[p1, Point::new(p1.x, p1.y - 5.0), Point::new(p2.x, p1.y - 5.0), p2],
+                "pins":[pin_of(a, "1"), pin_of(b, "1")],
+                "net": net
+            }),
+        )?;
+        let signal = s.project.drawn_wires[1].id;
+        let before = points(&s, signal)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": line, "delta": {"x": 3.0, "y": 0.0}}),
+        )?;
+        assert_eq!(points(&s, signal)?, before);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_bus_on_one_page_does_not_reach_stubs_on_another() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(&mut s, "schematic.new_sheet", json!({"name":"Other"}))?;
+        let other = s.project.sheets.last().ok_or_else(missing)?.id;
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"sheet": other, "name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_main = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id)
+            .ok_or_else(missing)?
+            .id;
+        let r = part(&mut s, 15.0, 0.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_main,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let stub_main = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let stub_before = points(&s, stub_main)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_id, "delta": {"x": 4.0, "y": 0.0}}),
+        )?;
+        assert_eq!(points(&s, stub_main)?, stub_before);
         Ok(())
     }
 

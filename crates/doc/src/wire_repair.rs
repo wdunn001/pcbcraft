@@ -5,8 +5,8 @@
 //! - A wire end that was joined and no longer is, is cut back to the next joined
 //!   vertex; a wire with nothing left is removed.
 //! - After a delete, a pin the drawing no longer shows connected leaves its net.
-//! - After a paste, a duplicate or a change of page, such a pin keeps its net and
-//!   gets a label or power symbol of that net on it.
+//! - After a paste, a duplicate, a change of page, or a named `net.disconnect`,
+//!   such a pin keeps its net and gets a label or power symbol of that net on it.
 //! - A pasted wire with a loose end loses its net and is plain drawing.
 //! - What was already broken before the edit is left for Findings to report.
 //!

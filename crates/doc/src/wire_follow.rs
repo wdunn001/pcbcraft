@@ -378,6 +378,15 @@ impl Project {
         if before == after {
             return;
         }
+        let Some(bus_page) = self
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == bus_id)
+            .filter(|w| self.is_schematic_bus_wire(w))
+            .map(|w| self.schematic_drawn_wire_page(w))
+        else {
+            return;
+        };
         if let (Some(old_head), Some(new_head)) = (before.first(), after.first()) {
             for label in &mut self.labels {
                 if label.kind == "bus" && same(old_head, label.position) {
@@ -385,8 +394,20 @@ impl Project {
                 }
             }
         }
+        let stub_pages: Vec<(Id, Id)> = self
+            .drawn_wires
+            .iter()
+            .filter(|w| w.id != bus_id && w.net.is_some())
+            .map(|w| (w.id, self.schematic_drawn_wire_page(w)))
+            .collect();
         for wire in &mut self.drawn_wires {
             if wire.id == bus_id || wire.net.is_none() {
+                continue;
+            }
+            let Some(&(_, page)) = stub_pages.iter().find(|(id, _)| *id == wire.id) else {
+                continue;
+            };
+            if page != bus_page {
                 continue;
             }
             let Some(tap) = wire.points.first().copied() else {
@@ -401,7 +422,7 @@ impl Project {
 
     /// Move wire ends that sat on a vertex another wire dragged away.
     fn follow_moved_wire_vertices(&mut self, before: &Project) {
-        let mut shifts: Vec<(Id, Point, Point)> = vec![];
+        let mut shifts: Vec<(Id, Option<Id>, Point, Point)> = vec![];
         for w in &self.drawn_wires {
             let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
                 continue;
@@ -411,23 +432,31 @@ impl Project {
             }
             for (old, new) in was.points.iter().zip(&w.points) {
                 if !same(*old, *new) {
-                    shifts.push((w.id, *old, *new));
+                    shifts.push((w.id, w.net, *old, *new));
                 }
             }
         }
-        for (skip, from, to) in shifts {
-            let page = self
-                .drawn_wires
+        let wire_meta: Vec<(Id, Id, Option<Id>)> = self
+            .drawn_wires
+            .iter()
+            .map(|w| (w.id, self.schematic_drawn_wire_page(w), w.net))
+            .collect();
+        for (skip, skip_net, from, to) in shifts {
+            let page = wire_meta
                 .iter()
-                .find(|w| w.id == skip)
-                .map(|w| self.schematic_drawn_wire_page(w))
+                .find(|(id, ..)| *id == skip)
+                .map(|(_, p, _)| *p)
                 .unwrap_or(0);
             for wire in &mut self.drawn_wires {
                 if wire.id == skip {
                     continue;
                 }
-                let wire_page = self.schematic_drawn_wire_page(wire);
-                if wire_page != page {
+                let Some((_, wire_page, wire_net)) =
+                    wire_meta.iter().find(|(id, ..)| *id == wire.id)
+                else {
+                    continue;
+                };
+                if *wire_page != page || *wire_net != skip_net {
                     continue;
                 }
                 if wire.points.first().is_some_and(|p| same(*p, from)) {

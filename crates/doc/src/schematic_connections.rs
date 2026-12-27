@@ -12,7 +12,7 @@
 //! # Do not
 //! - Treat two different nets as joinable here.
 
-use crate::{Component, Id, Pin, Project};
+use crate::{Component, DrawnWire, Id, Pin, Project};
 use pcbcraft_geom::{Point, point_segment};
 
 /// Two points this close are the same spot, in millimetres.
@@ -168,25 +168,8 @@ impl<'a> Drawing<'a> {
             })
     }
 
-    fn on_bus_wire(&self, wire: &crate::DrawnWire) -> bool {
-        if wire.net.is_some() {
-            return false;
-        }
-        let Some(head) = wire.points.first() else {
-            return false;
-        };
-        self.project
-            .labels
-            .iter()
-            .any(|l| l.kind == "bus" && same_spot(l.position, *head))
-            || self.project.drawn_wires.iter().any(|stub| {
-                stub.id != wire.id
-                    && stub.net.is_some()
-                    && stub
-                        .points
-                        .first()
-                        .is_some_and(|tap| on_polyline(*tap, &wire.points, SAME_SPOT))
-            })
+    fn on_bus_wire(&self, wire: &DrawnWire) -> bool {
+        self.project.is_schematic_bus_wire(wire)
     }
 
     /// True when `at` on `page` is held by a pin, symbol, label, port or a
@@ -251,5 +234,20 @@ impl<'a> Drawing<'a> {
                     && (w.from.component == component && w.from.pin == number
                         || w.to.component == component && w.to.pin == number)
             })
+    }
+}
+
+impl Project {
+    /// True when `wire` is a netless bus polyline with its bus label at the head.
+    pub fn is_schematic_bus_wire(&self, wire: &DrawnWire) -> bool {
+        if wire.net.is_some() {
+            return false;
+        }
+        let Some(head) = wire.points.first() else {
+            return false;
+        };
+        self.labels
+            .iter()
+            .any(|l| l.kind == "bus" && same_spot(l.position, *head))
     }
 }

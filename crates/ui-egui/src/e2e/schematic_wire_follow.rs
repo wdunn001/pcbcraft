@@ -178,10 +178,15 @@ fn a_newcomer_wires_on_a_second_page_and_it_stays_there() -> Result<(), String> 
         .last()
         .ok_or_else(|| format!("a wire should exist: {}", app.message))?
         .id;
-    let part = app.project.component(r).ok_or("part")?.position;
-    let from = screen_of(&app, part);
-    let to = screen_of(&app, Point::new(part.x + 20.0, part.y + 8.0));
+    let before = app.project.component(r).ok_or("part")?.position;
+    let from = screen_of(&app, before);
+    let to = screen_of(&app, Point::new(before.x + 20.0, before.y + 8.0));
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
+    let after = app.project.component(r).ok_or("part")?.position;
+    assert!(
+        before.distance(after) > 5.0,
+        "the resistor should move with the drag: {before:?} -> {after:?}"
+    );
     for id in [wire, port.id] {
         assert!(app.project.on_schematic_page(page, id), "object {id}");
         assert!(!app.project.on_schematic_page(0, id), "object {id}");
