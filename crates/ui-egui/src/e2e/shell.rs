@@ -1931,6 +1931,11 @@ fn the_three_canvas_buttons_render_crisp_at_125_and_200_percent() -> Result<(), 
 #[test]
 fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), String> {
     let (ctx, mut app) = practice_app();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.tooltip_grace_time = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
     app.change_tab(Tab::Pcb);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let rect = app
@@ -1939,27 +1944,33 @@ fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), Strin
         .copied()
         .ok_or("the Fit button sits on the board canvas")?;
     let center = rect.center();
-    let mut has_tip = false;
-    for _ in 0..3 {
-        let out = frame(
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    for _ in 0..2 {
+        frame(
             &ctx,
             &mut app,
             vec![egui::Event::PointerMoved(center)],
             egui::Modifiers::NONE,
         );
-        has_tip = out.shapes.iter().any(|shape| {
-            matches!(
-                &shape.shape,
-                egui::Shape::Text(text)
-                    if text.galley.text().contains("whole design fits")
-            )
-        });
-        if has_tip {
-            break;
-        }
     }
-    assert!(
-        has_tip,
+    let tip = ctx.viewport(|v| {
+        v.this_pass
+            .tooltips
+            .widget_tooltips
+            .values()
+            .map(|t| t.text())
+            .find(|t| t.contains("whole design fits"))
+    });
+    assert_eq!(
+        tip.as_deref(),
+        Some("Fit: zoom the view so the whole design fits."),
         "hovering Fit should show the long tooltip that explains the view command"
     );
     Ok(())
