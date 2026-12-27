@@ -10559,18 +10559,23 @@ fn merge_design_block_template(
         });
     }
     for wire in block.drawn_wires {
+        let id = *id_map.get(&wire.id).ok_or_else(missing)?;
         p.drawn_wires.push(DrawnWire {
-            id: *id_map.get(&wire.id).ok_or_else(missing)?,
+            id,
             net: wire
                 .net
                 .map(|n| id_map.get(&n).copied().ok_or_else(missing))
                 .transpose()?,
             points: wire.points.clone(),
         });
+        if !p.sheets.is_empty() {
+            p.schematic_pages.insert(id, sheet_id);
+        }
     }
     for label in block.labels {
+        let id = *id_map.get(&label.id).ok_or_else(missing)?;
         p.labels.push(Label {
-            id: *id_map.get(&label.id).ok_or_else(missing)?,
+            id,
             kind: label.kind.clone(),
             net: *id_map.get(&label.net).ok_or_else(missing)?,
             position: label.position,
@@ -10578,6 +10583,9 @@ fn merge_design_block_template(
             text: label.text.clone(),
             style: label.style.clone(),
         });
+        if !p.sheets.is_empty() {
+            p.schematic_pages.insert(id, sheet_id);
+        }
     }
     Ok(sheet_id)
 }

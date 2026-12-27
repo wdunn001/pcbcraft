@@ -1,5 +1,5 @@
 //! Bus entry stub commands: tap a single member net off a drawn bus with a
-//! short 45-degree stub that joins a pin to the bus.
+//! straight stub from the tap point to the pin.
 //!
 //! Each command edits the project, checks that the tap is on the bus, binds
 //! the stub to the member net, and connects the pin. The whole tap is one

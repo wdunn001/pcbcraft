@@ -335,8 +335,18 @@ impl Project {
                 .first()
                 .zip(points.last())
                 .is_some_and(|(a, b)| same(*a, *b));
-            if points.len() < 2 || closed {
+            let other_wiring = |pts: &[Point]| {
+                before.drawn_wires.iter().any(|w| {
+                    w.id != id && w.points.iter().any(|p| pts.iter().any(|q| same(*p, *q)))
+                }) || before
+                    .labels
+                    .iter()
+                    .any(|l| l.kind == "junction" && pts.iter().any(|q| same(l.position, *q)))
+            };
+            if points.len() < 2 || (closed && !other_wiring(&was.points)) {
                 doomed.push(id);
+            } else if closed {
+                wire.points = was.points.clone();
             } else {
                 wire.points = points;
             }

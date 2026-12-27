@@ -565,6 +565,8 @@ pub fn paste(
             .copied()
             .ok_or_else(|| Error::Invalid("clipboard net remap failed".into()))
     };
+    let paste_page =
+        target_sheet.filter(|page| *page == 0 || p.sheets.iter().any(|s| s.id == *page));
     for mut component in fragment.components {
         let old = component.id;
         component.id = remap(old)?;
@@ -576,6 +578,9 @@ pub fn paste(
             if let Some(net) = pin.net {
                 pin.net = Some(remap_net(net)?);
             }
+        }
+        if let Some(page) = paste_page {
+            component.sheet = page;
         }
         if renumber {
             component.reference = unique_reference(p, &component.reference);
@@ -673,12 +678,11 @@ pub fn paste(
             || fragment.labels.iter().any(|l| l.id == old)
     };
     for (&old, &new) in &id_map {
-        if let Some(&page) = fragment.schematic_pages.get(&old) {
-            p.schematic_pages.insert(new, page);
-        } else if let Some(page) = target_sheet
-            && (page == 0 || p.sheets.iter().any(|s| s.id == page))
-            && wire_or_label(old)
-        {
+        if !wire_or_label(old) {
+            continue;
+        }
+        let page = paste_page.or_else(|| fragment.schematic_pages.get(&old).copied());
+        if let Some(page) = page {
             p.schematic_pages.insert(new, page);
         }
     }

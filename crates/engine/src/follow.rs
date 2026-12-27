@@ -36,6 +36,15 @@ fn moves_parts(command: &str) -> bool {
     )
 }
 
+/// True when schematic follow or repair should see a new baseline.
+fn wiring_inputs_changed(before: &Project, after: &Project) -> bool {
+    before.components != after.components
+        || before.ports != after.ports
+        || before.drawn_wires != after.drawn_wires
+        || before.labels != after.labels
+        || before.schematic_pages != after.schematic_pages
+}
+
 /// How the wiring is repaired after `command`, when it needs to be.
 fn repair_of(command: &str, before: &Project, after: &Project) -> Option<WiringRepair> {
     match command {
@@ -116,7 +125,7 @@ impl Follow {
             })
             .map_err(Error::Invalid)?;
         }
-        if following.is_some() {
+        if following.is_some() && wiring_inputs_changed(&self.base, p) {
             self.base = p.clone();
         }
         Ok(())
@@ -528,6 +537,121 @@ mod tests {
     }
 
     #[test]
+    fn a_wired_part_pasted_on_another_page_stays_together() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        let symbol = s.project.labels.first().ok_or_else(missing)?.id;
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let copied = run(
+            &mut s,
+            "selection.copy_text",
+            json!({"ids":[r, wire, symbol]}),
+        )?;
+        run(
+            &mut s,
+            "selection.paste",
+            json!({"text":copied["text"],"offset":{"x":30.0,"y":0.0},"sheet":page}),
+        )?;
+        let pasted = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.id != r)
+            .ok_or_else(missing)?;
+        assert_eq!(pasted.sheet, page);
+        for w in s.project.drawn_wires.iter().filter(|w| w.id != wire) {
+            assert!(s.project.on_schematic_page(page, w.id));
+        }
+        for l in s.project.labels.iter().filter(|l| l.id != symbol) {
+            assert!(s.project.on_schematic_page(page, l.id));
+        }
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wire_pasted_without_a_sheet_uses_the_clipboard_page() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0}],"sheet":page}),
+        )?)?;
+        let copied = run(&mut s, "selection.copy_text", json!({"ids":[wire]}))?;
+        run(
+            &mut s,
+            "selection.paste",
+            json!({"text":copied["text"],"offset":{"x":5.0,"y":5.0}}),
+        )?;
+        let pasted = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != wire)
+            .ok_or_else(missing)?;
+        assert!(s.project.on_schematic_page(page, pasted.id));
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wire_pasted_without_page_data_needs_the_target_sheet() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0}],"sheet":page}),
+        )?)?;
+        let copied = run(&mut s, "selection.copy_text", json!({"ids":[wire]}))?;
+        let text = copied["text"].as_str().ok_or_else(missing)?;
+        let (line, body) = text.split_once('\n').ok_or_else(missing)?;
+        let mut body_json: Value =
+            serde_json::from_str(body).map_err(|_| Error::Invalid("clipboard".into()))?;
+        let Some(object) = body_json.as_object_mut() else {
+            return Err(missing());
+        };
+        object.remove("schematic_pages");
+        let stripped = format!(
+            "{line}\n{}",
+            serde_json::to_string(&body_json).map_err(|_| missing())?
+        );
+        run(
+            &mut s,
+            "selection.paste",
+            json!({"text":stripped,"offset":{"x":5.0,"y":5.0},"sheet":page}),
+        )?;
+        let pasted = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != wire)
+            .ok_or_else(missing)?;
+        assert!(s.project.on_schematic_page(page, pasted.id));
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn schematic_pages_round_trip_through_save() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":50.0,"y":50.0},{"x":60.0,"y":50.0}],"sheet":page}),
+        )?)?;
+        assert!(s.project.on_schematic_page(page, wire));
+        let dir = tempfile::tempdir().map_err(|e| Error::Invalid(e.to_string()))?;
+        let path = dir.path().join("pages.pcbcraft");
+        pcbcraft_io::save(&s.project, &path).map_err(Error::Invalid)?;
+        let loaded = pcbcraft_io::load(&path).map_err(Error::Invalid)?;
+        assert!(loaded.on_schematic_page(page, wire));
+        Ok(())
+    }
+
+    #[test]
     fn a_duplicate_or_paste_shows_what_it_is_connected_to() -> Result<(), Error> {
         for command in ["object.duplicate", "selection.paste"] {
             let mut s = Session::default();
@@ -613,6 +737,11 @@ mod tests {
             json!({"points":[pin, Point::new(at.x, pin.y), at],
                    "pins":[pin_of(r, "1")],"net":net,"sheet":page}),
         )?;
+        run(
+            &mut source,
+            "wire.draw",
+            json!({"points":[{"x":80.0,"y":80.0},{"x":90.0,"y":80.0}],"sheet":page}),
+        )?;
         // Pin 2 carries a net that nothing on the page draws.
         let other = id_of(&run(&mut source, "net.create", json!({"name":"OUT"}))?)?;
         run(
@@ -634,6 +763,21 @@ mod tests {
         )?;
         let _ = std::fs::remove_file(&path);
         assert_eq!(breaks(&s), 0);
+        let block_sheet = s
+            .project
+            .sheets
+            .iter()
+            .find(|sh| sh.name.starts_with("Two"))
+            .ok_or_else(missing)?
+            .id;
+        let imported_loose = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.net.is_none())
+            .ok_or_else(missing)?;
+        assert!(s.project.on_schematic_page(block_sheet, imported_loose.id));
+        assert!(!s.project.on_schematic_page(0, imported_loose.id));
         // The template part and its placed copy keep both connections.
         let nets = netted(&s);
         assert_eq!(nets.len(), 4, "{nets:?}");
