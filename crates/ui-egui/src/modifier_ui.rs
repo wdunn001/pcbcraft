@@ -1,6 +1,6 @@
 //! Words for tool modifiers. Tooltip, menu hint and status bar read `tool_modifiers.rs`.
 //! # Rules
-//! - Text comes from `modifier.*` keys in `crates/text/strings/en.txt`.
+//! - Text comes from `modifier.*` keys in `crates/text/strings/en.json`.
 //! - Chord names follow the platform: Ctrl off macOS, Cmd on macOS, Option for Alt on macOS.
 //!
 //! # Dependencies

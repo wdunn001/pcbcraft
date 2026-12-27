@@ -2,7 +2,7 @@
 //! # Rules
 //! - Import and Export use the File menu registry and `file_dialogs.rs`.
 //! - Project settings use `project_settings/`.
-//! - Every string uses `files.*` keys in `crates/text/strings/en.txt`.
+//! - Every string uses `files.*` keys in `crates/text/strings/en.json`.
 //! - Pins and last-opened times live in `Preferences`.
 //! - Board size is not edited here.
 //! # Dependencies
@@ -312,13 +312,14 @@ impl App {
         }
     }
 
-    /// Close the project: a blank one takes its place.
+    /// Close the project: a blank one takes its place and the start screen opens.
     fn files_close_now(&mut self) {
         self.tool_call("new_design", json!({}));
         self.select(None);
         self.path = DEFAULT_PROJECT_PATH.into();
         self.saved_revision = None;
         self.files_home.page = Page::Home;
+        self.home_open = true;
         self.message = t!("files.close.done");
     }
 
@@ -1049,7 +1050,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/engine/src/net_names.rs (`NetMerge` is the shape of each entry)
-    /// - crates/text/strings/en.txt (`schematic.merge.notice`)
+    /// - crates/text/strings/en.json (`schematic.merge.notice`)
     ///
     /// # Do not
     /// - Merge anything here: the engine already did, as one undo step.

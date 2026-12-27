@@ -10,7 +10,7 @@
 //! - crates/engine/src/lib.rs (`graphic.add`)
 //! - crates/ui-egui/src/a11y.rs (`Named` gives the field its spoken name)
 //! - crates/ui-egui/src/targets.rs (`text_field`)
-//! - crates/text/strings/en.txt (every label and tooltip)
+//! - crates/text/strings/en.json (every label and tooltip)
 //!
 //! # Do not
 //! - Use this on the board tab; the note belongs to the schematic only.

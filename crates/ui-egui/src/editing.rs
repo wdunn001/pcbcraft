@@ -362,6 +362,64 @@ impl App {
         }
     }
 
+    /// True when at least one object is highlighted for copy, cut or delete.
+    pub(super) fn selection_nonempty(&self) -> bool {
+        !self.selection().is_empty()
+    }
+
+    /// Copy the selection to the clipboard, then remove every selected object in one undo step.
+    pub(super) fn cut_selection(&mut self, ctx: &egui::Context) {
+        if !self.selection_nonempty() {
+            self.message = t!("menu.edit.cut.none");
+            return;
+        }
+        // A refused copy keeps its message and deletes nothing.
+        if !self.copy_selection(ctx) {
+            return;
+        }
+        let commands: Vec<Value> = self
+            .selection()
+            .into_iter()
+            .filter(|id| self.project.component(*id).is_some() || self.project_has(*id))
+            .map(|id| {
+                json!({
+                    "command": "object.delete",
+                    "params": {"id": id},
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            self.message = t!("menu.edit.cut.none");
+            return;
+        }
+        if self.tool_call("batch", json!({"commands": commands})) {
+            self.select(None);
+            self.message = t!("menu.edit.cut.done");
+        }
+    }
+
+    /// One File or Edit menu row: label on the left, optional shortcut in Mono on the right.
+    ///
+    /// The shortcut belongs to the button, so a press on it presses the row.
+    pub(super) fn menubar_row(
+        ui: &mut egui::Ui,
+        muted: egui::Color32,
+        label: &str,
+        shortcut: &str,
+        tip: &str,
+        enabled: bool,
+        disabled_tip: &str,
+    ) -> egui::Response {
+        let mut button =
+            egui::Button::new(label).min_size(egui::vec2(0.0, crate::ui_kit::menu::ROW_HEIGHT));
+        if !shortcut.is_empty() {
+            button = button.shortcut_text(crate::fonts::mono(shortcut).color(muted));
+        }
+        ui.add_enabled(enabled, button)
+            .on_hover_text(tip)
+            .on_disabled_hover_text(disabled_tip)
+    }
+
     fn project_has(&self, id: Id) -> bool {
         self.project.ids().any(|i| i == id)
     }
@@ -394,8 +452,8 @@ impl App {
 
     // ----- clipboard -----
 
-    /// Copy the selection to the text clipboard.
-    pub(super) fn copy_selection(&mut self, ctx: &egui::Context) {
+    /// Copy the selection to the text clipboard. True when the copy was made.
+    pub(super) fn copy_selection(&mut self, ctx: &egui::Context) -> bool {
         let mut ids: Vec<Id> = vec![];
         for id in self.selection() {
             let id = self.project.footprint(id).map_or(id, |fp| fp.component);
@@ -405,7 +463,7 @@ impl App {
         }
         if ids.is_empty() {
             self.message = t!("status.copy_selection.select_something_first_then_copy");
-            return;
+            return false;
         }
         let context = if self.tab == Tab::Schematic {
             "schematic"
@@ -420,7 +478,9 @@ impl App {
             self.edit.pastes = 0;
             self.edit.clip_origin = self.selection_centre();
             self.message = t!("status.copy_selection.copied_len_objects", len = ids.len());
+            return true;
         }
+        false
     }
 
     /// The middle of everything selected, in world millimetres.
@@ -499,22 +559,25 @@ impl App {
         }
     }
 
-    /// Copy, paste, select all and the measure key.
+    /// Cut, copy, paste, select all and the measure key.
     pub(super) fn edit_events(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() || ctx.current_pass_index() > 0 {
             return;
         }
-        let (copy, paste, select_all, measure) = ctx.input(|i| {
+        let (cut, copy, paste, select_all, measure) = ctx.input(|i| {
+            let mut cut = false;
             let mut copy = false;
             let mut paste: Option<String> = None;
             for event in &i.events {
                 match event {
+                    egui::Event::Cut => cut = true,
                     egui::Event::Copy => copy = true,
                     egui::Event::Paste(text) => paste = Some(text.clone()),
                     _ => {}
                 }
             }
             (
+                cut,
                 copy,
                 paste,
                 i.modifiers.command && i.key_pressed(egui::Key::A),
@@ -523,6 +586,9 @@ impl App {
                     && i.key_pressed(egui::Key::U),
             )
         });
+        if cut && matches!(self.tab, Tab::Schematic | Tab::Pcb) {
+            self.cut_selection(ctx);
+        }
         if copy {
             self.copy_selection(ctx);
         }

@@ -1,29 +1,25 @@
-use pcbcraft_engine::Session;
+use pcbcraft_engine::{Session, user_config::UserConfig};
 use serde_json::json;
 use std::path::PathBuf;
 
-fn with_lists_dir<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let _lock = pcbcraft_engine::compliance_lists::LISTS_TEST_LOCK
-        .lock()
-        .map_err(|_| "lock poisoned")?;
-    let directory =
-        std::env::temp_dir().join(format!("pcbcraft-compliance-lists-{}", std::process::id()));
+fn session_with_lists_dir() -> Result<(Session, PathBuf), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let directory = std::env::temp_dir().join(format!(
+        "pcbcraft-compliance-lists-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-    *pcbcraft_engine::compliance_lists::LISTS_DIR_TEST
-        .lock()
-        .map_err(|_| "lock poisoned")? = Some(PathBuf::from(&directory));
-    let result = run();
-    let _ = std::fs::remove_dir_all(&directory);
-    *pcbcraft_engine::compliance_lists::LISTS_DIR_TEST
-        .lock()
-        .map_err(|_| "lock poisoned")? = None;
-    result
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(directory.join("pcbcraft"));
+    Ok((session, directory))
 }
 
 #[test]
 fn a_newcomer_imports_a_newer_list_and_sees_what_changed() -> Result<(), String> {
-    with_lists_dir(|| {
-        let mut session = Session::default();
+    let (mut session, directory) = session_with_lists_dir()?;
+    let result = (|| {
         let before = session
             .execute("compliance.lists", json!({}), None)
             .map_err(|e| e.to_string())?;
@@ -58,5 +54,7 @@ fn a_newcomer_imports_a_newer_list_and_sees_what_changed() -> Result<(), String>
             "staleness is reported after cadence"
         );
         Ok(())
-    })
+    })();
+    let _ = std::fs::remove_dir_all(&directory);
+    result
 }

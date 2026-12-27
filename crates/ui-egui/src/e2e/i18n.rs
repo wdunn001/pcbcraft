@@ -194,12 +194,21 @@ fn i18n_every_character_of_every_locale_has_a_glyph() -> Result<(), String> {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let skip = ["converted-fns.txt", "plural-known.txt", "i18n-ratchet.txt"];
-        if !name.ends_with(".txt") || skip.contains(&name.as_str()) || name.starts_with("fixture") {
+        let is_english_json = name == "en.json";
+        if (!is_english_json && !name.ends_with(".txt"))
+            || skip.contains(&name.as_str())
+            || name.starts_with("fixture")
+        {
             continue;
         }
         let text = std::fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
         let mut chars = std::collections::BTreeSet::new();
-        for (_, value) in pcbcraft_text::parse(&text).0 {
+        let entries = if is_english_json {
+            pcbcraft_text::parse_json(&text).0
+        } else {
+            pcbcraft_text::parse(&text).0
+        };
+        for (_, value) in entries {
             chars.extend(value.chars().filter(|c| !c.is_control()));
         }
         for c in chars {
@@ -213,5 +222,43 @@ fn i18n_every_character_of_every_locale_has_a_glyph() -> Result<(), String> {
         "characters no loaded font can draw (add a fallback font in fonts.rs):\n{}",
         missing.join("\n")
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_every_label_in_english_from_the_catalog() -> Result<(), String> {
+    let catalog = pcbcraft_text::Catalog::for_language("en");
+
+    // Start screen (no open project): labels come from the English JSON catalog.
+    let start_ctx = egui::Context::default();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut start_app = App::create(shared, Preferences::default(), None, None);
+    start_app.home_open = true;
+    start_app.catalog = Arc::new(pcbcraft_text::Catalog::for_language("en"));
+    pcbcraft_text::activate(&start_app.catalog);
+    for key in [
+        "menu.file",
+        "menu.edit",
+        "dialogs.start_home.welcome_to_pcbcraft",
+        "dialogs.start_home.new_design",
+    ] {
+        let expected = catalog.get(key);
+        assert!(
+            paints_text(&start_ctx, &mut start_app, &expected)?,
+            "the start screen shows the English catalog label `{expected}` for key `{key}`"
+        );
+    }
+
+    // Schematic tab: top-bar and tab labels match the loaded English catalog.
+    let (ctx, mut app) = practice();
+    app.catalog = Arc::new(pcbcraft_text::Catalog::for_language("en"));
+    pcbcraft_text::activate(&app.catalog);
+    for key in ["menu.file", "menu.edit", "menu.view"] {
+        let expected = catalog.get(key);
+        assert!(
+            paints_text(&ctx, &mut app, &expected)?,
+            "the schematic tab shows the English catalog label `{expected}` for key `{key}`"
+        );
+    }
     Ok(())
 }

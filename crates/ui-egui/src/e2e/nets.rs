@@ -101,9 +101,10 @@ fn a_newcomer_clears_the_wiring_on_one_connection_then_the_whole_board() -> Resu
         .map(|n| n.id)
         .ok_or("the sample should have a VCC connection")?;
     app.highlight_net = Some(vcc);
+    app.change_tab(Tab::Pcb);
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    tap_strip(&ctx, &mut app, "button:More")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         paints_text(&ctx, &mut app, "Clear wiring on VCC")?,
@@ -125,7 +126,7 @@ fn a_newcomer_clears_the_wiring_on_one_connection_then_the_whole_board() -> Resu
         routed > 0,
         "the copper should be back for the whole-board clear"
     );
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    tap_strip(&ctx, &mut app, "button:More")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Clear all wiring")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

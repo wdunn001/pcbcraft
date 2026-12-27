@@ -26,6 +26,12 @@ h1#_top::before {
 .sl-markdown-content code:not(pre code) {
   font-family: var(--pc-font-mono);
 }
+/* Long fenced blocks: wrap so horizontal scroll does not fail the site a11y check. */
+.sl-markdown-content .expressive-code pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: visible;
+}
 :focus-visible {
   outline: 3px solid var(--pc-gold);
   outline-offset: 2px;

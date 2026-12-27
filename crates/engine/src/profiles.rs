@@ -10,8 +10,10 @@
 //!
 //! # Dependencies
 //! - crates/engine/profiles/
+//! - crates/engine/src/user_config.rs
 //! - crates/io/src/lib.rs
 //! - crates/doc/src/lib.rs
+use crate::user_config::UserConfig;
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
     InterfaceProfileDocument, NetClassSpec, Project, collect_unsupported, companion_plan,
@@ -21,15 +23,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 const MAX_PROFILE_ID: usize = 64;
 const MAX_PATH: usize = 4096;
-
-/// Test hook, not for production use: overrides the user profile directory.
-pub static USER_PROFILES_DIR_TEST: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// Test hook, not for production use: serializes tests that touch the user profile directory.
-pub static USER_PROFILES_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// One compiled-in profile body and its stable id slug.
 pub struct BuiltInProfile {
@@ -98,29 +94,15 @@ fn validate_profile_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn user_profiles_dir() -> Result<PathBuf, String> {
-    if let Some(path) = USER_PROFILES_DIR_TEST
-        .lock()
-        .ok()
-        .and_then(|locked| locked.as_ref().cloned())
-    {
-        return Ok(path);
-    }
-    let directory = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    directory("XDG_CONFIG_HOME")
-        .or_else(|| directory("APPDATA"))
-        .or_else(|| directory("HOME").map(|home| home.join(".config")))
-        .map(|base| base.join("pcbcraft").join("interface-profiles"))
-        .ok_or_else(|| "no user configuration folder was found".into())
+fn user_profiles_dir(config: &UserConfig) -> Result<PathBuf, String> {
+    config.subfolder("interface-profiles")
 }
 
-fn resolve_profile_by_id(p: &Project, id: &str) -> Result<(String, String), String> {
+fn resolve_profile_by_id(
+    p: &Project,
+    config: &UserConfig,
+    id: &str,
+) -> Result<(String, String), String> {
     validate_profile_id(id)?;
     if let Some(entry) = p
         .library
@@ -130,7 +112,7 @@ fn resolve_profile_by_id(p: &Project, id: &str) -> Result<(String, String), Stri
     {
         return Ok((entry.toml.clone(), "project".into()));
     }
-    if let Ok(dir) = user_profiles_dir() {
+    if let Ok(dir) = user_profiles_dir(config) {
         let path = dir.join(format!("{id}.toml"));
         if path.is_file() {
             let text = std::fs::read_to_string(&path)
@@ -346,7 +328,7 @@ pub struct ProfileIdOrPathParams {
 /// text was loaded), `classes` and `pairs` matched against the current design,
 /// `values` (numbers the profile would set), and `areas` (rule areas, keepouts and
 /// placement rows it would write).
-pub fn profile_read(p: &Project, params: &Value) -> Result<Value, String> {
+pub fn profile_read(p: &Project, config: &UserConfig, params: &Value) -> Result<Value, String> {
     let a: ProfileIdOrPathParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("profile read parameters: {e}"))?;
     let has_id = a.id.as_ref().is_some_and(|s| !s.is_empty());
@@ -355,7 +337,7 @@ pub fn profile_read(p: &Project, params: &Value) -> Result<Value, String> {
         return Err("give exactly one of id or path".into());
     }
     let (text, origin) = if let Some(id) = a.id.filter(|s| !s.is_empty()) {
-        let (text, origin) = resolve_profile_by_id(p, &id)?;
+        let (text, origin) = resolve_profile_by_id(p, config, &id)?;
         (text, origin)
     } else {
         let path = a.path.as_ref().ok_or_else(|| "missing path".to_string())?;
@@ -404,7 +386,12 @@ pub struct ProfileApplyParams {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
-pub fn profile_apply(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, String> {
+pub fn profile_apply(
+    p: &mut Project,
+    next: &mut Id,
+    config: &UserConfig,
+    params: &Value,
+) -> Result<Value, String> {
     let a: ProfileApplyParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("profile apply parameters: {e}"))?;
     let has_id = a.id.as_ref().is_some_and(|s| !s.is_empty());
@@ -421,7 +408,7 @@ pub fn profile_apply(p: &mut Project, next: &mut Id, params: &Value) -> Result<V
         }
     }
     let (text, profile_id, origin) = if let Some(id) = a.id.filter(|s| !s.is_empty()) {
-        let (text, origin) = resolve_profile_by_id(p, &id)?;
+        let (text, origin) = resolve_profile_by_id(p, config, &id)?;
         (text, id, origin)
     } else {
         let path = a.path.as_ref().ok_or_else(|| "missing path".to_string())?;

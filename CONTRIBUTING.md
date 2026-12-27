@@ -51,10 +51,8 @@ Stages in words:
 7. **Closing.** The tracker manager closes the issue when the pull request that finishes it has merged and CI on `main` is green. Partial work leaves the issue open with the pull request linked.
 
 A reviewer may add a `### Review` comment on the issue or the pull request. It is optional and never replaces CI.
-5. **Work.** The worker claims, branches off fork `main`, builds, tests, merges the latest fork `main` back in, pushes the branch, waits for the Actions run, and posts a build report.
-6. **Review.** A reviewer checks the pushed branch against the acceptance criteria and posts `### Review`.
-7. **Integration.** The integrator merges the branch into fork `main` with a merge commit. The merge message ends with a line `Issues: #N, #M` listing every issue the branch delivers, with no other text on that line. When the Actions build on fork `main` is green, the change is done.
-8. **Automated proof.** Nobody is asked to test a change by hand. Behaviour is proven by an automated test that runs on green CI, such as a story that clicks the real control. Only then does a pull request to upstream open.
+
+**Automated proof.** Nobody is asked to test a change by hand. Behaviour is proven by an automated test that runs on green CI, such as a story that clicks the real control.
 
 ## 2. Roles, step by step
 
@@ -423,7 +421,7 @@ These come from the rule files in `.cursor/rules/` (listed in AGENTS.md) and app
 - **Adapted code.** PCBCraft is MIT OR Apache-2.0, so only code under a compatible permissive license (MIT, Apache-2.0, BSD, ISC, Unlicense and the like) may be adapted. Never copy or translate GPL, LGPL or AGPL code; read it for ideas at most. Record the exact source, revision and license in ATTRIBUTION.md. Translating to Rust does not remove attribution. Check each file's license. Do not copy trademarks or proprietary assets from shared Craft dependencies; pin craft-libs revisions.
 - **Honest limits.** Do not present initial checks as complete ERC/DRC, or a basic route as a shove router. Track parity by workflows and fixtures, not by percentages.
 - **Names.** Never name other EDA tools in code, docs, UI strings, issues or pull requests. Describe formats and behaviours instead ("the board interchange format", "the plot layer format").
-- **UI.** Every control gets a tooltip. Panels keep real margins and padding. Labels are short plain words. UI strings go in `crates/text/strings/en.txt`. Status dots, arrows and ticks are painted shapes or icons, never text characters. UI changes are inspected rendered, not only in tests. The design is in [docs/design-system.md](docs/design-system.md) and [docs/page-layouts.md](docs/page-layouts.md); read them before UI work and update them when you change a documented rule.
+- **UI.** Every control gets a tooltip. Panels keep real margins and padding. Labels are short plain words. UI strings go in `crates/text/strings/en.json`. Status dots, arrows and ticks are painted shapes or icons, never text characters. UI changes are inspected rendered, not only in tests. The design is in [docs/design-system.md](docs/design-system.md) and [docs/page-layouts.md](docs/page-layouts.md); read them before UI work and update them when you change a documented rule.
 - **Changeset and docs.** Every pull request adds one changeset file in `.changes/` (see `.changes/README.md`) and updates the docs it touches, or states `docs: n/a: <reason>`. The Lint job runs `cargo xtask changeset require` and fails a pull request that needs a change file and has none. Run `cargo xtask changeset check` yourself for the full rules.
 - **Publishing.** Do not publish releases or push to third-party repositories without authorization. Tagged release steps for maintainers are in `docs/releasing.md`.
 
@@ -442,8 +440,6 @@ These come from the rule files in `.cursor/rules/` (listed in AGENTS.md) and app
   ```
   `cargo xtask screenshots --out target/screenshots` (from the CI pipeline, #164) captures the standard views, and CI uploads a side-by-side sheet of base and head. Add a view there when a new tab or dialog deserves one. If your issue carries `track:ui-design`, you produce the screenshots yourself and put the sheet path in your report; never ask the owner for evidence you can produce.
 - **Where to run.** CI runs on GitHub Actions on wdunn001/pcbcraft. Open the pull request early (as a draft if you like) and use the run as proof. A local `cargo xtask ci` is optional.
-  `cargo xtask screenshots --out target/screenshots` captures the standard views locally. Add a view there when a new tab or dialog deserves one. If your issue carries `track:ui-design`, you produce the screenshots yourself and put the sheet path in your report; never ask the owner for evidence you can produce. CI does not capture images.
-- **Where to run.** CI runs on GitHub Actions on the owner's fork. Push early and use the run as proof. A local `cargo xtask ci` is optional.
 
 ## 7. Branches, commits, merge flow
 

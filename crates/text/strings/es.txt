@@ -1,4 +1,4 @@
-# Spanish catalog. Translated from en.txt; keep every key and every
+# Spanish catalog. Translated from en.json; keep every key and every
 # {placeholder} exactly as English has them and change only the values.
 language.name = Español
 language.direction = ltr
@@ -35,6 +35,15 @@ menu.file.new.tip = Empezar un diseño nuevo y vacío.
 menu.file.open = Abrir
 menu.file.save_as = Guardar como…
 menu.file.save_as.tip = Guarda todo el proyecto con un nombre nuevo o como archivo. Para generar algo a partir de él, como una lista de materiales, use Exportar.
+menu.file.open_recent = Abrir reciente
+menu.file.open_recent.tip = Abre un diseño en el que trabajaste hace poco.
+menu.file.open_recent.none = Aún no hay diseños recientes; guarda o abre un proyecto primero.
+menu.file.open_recent.entry.tip = Abre otra vez este diseño donde lo dejaste.
+menu.file.generate_fabrication = Generar archivos de fabricación
+menu.file.generate_fabrication.tip = Vuelve a generar cada salida de fabricación desactualizada en la carpeta de fabricación.
+menu.file.generate_fabrication.none = Añade salidas de fabricación en la pestaña Fabricación primero.
+menu.file.generate_fabrication.current = Todas las salidas de fabricación ya están al día.
+menu.file.generate_fabrication.done = Se generaron {count} archivos de fabricación.
 menu.file.open.tip = Elige un diseño para abrir; tus diseños recientes aparecen en la pantalla que se muestra.
 menu.file.save = Guardar
 menu.file.save.tip = Guarda el diseño en su archivo del disco. (Ctrl+S también funciona.)
@@ -57,6 +66,14 @@ menu.edit.undo.tip = Retroceder una acción; cada edición aquí es un paso que 
 menu.edit.undo.none = Nada que deshacer todavía: haz una edición primero.
 menu.edit.copy = Copiar
 menu.edit.copy.tip = Copia como texto los objetos seleccionados; pégalos aquí o en otra ventana.
+menu.edit.copy.none = Selecciona algo primero.
+menu.edit.cut = Cortar
+menu.edit.cut.tip = Copia la selección y la quita; un Deshacer la devuelve.
+menu.edit.cut.none = Selecciona algo primero.
+menu.edit.cut.done = La selección está en el portapapeles.
+menu.edit.delete = Eliminar
+menu.edit.delete.tip = Quita los objetos seleccionados; un Deshacer los devuelve.
+menu.edit.delete.none = Selecciona algo primero.
 menu.edit.paste = Pegar
 menu.edit.paste.tip = Pega la última copia un poco al lado, con nuevos números de referencia.
 menu.edit.cleanup = Limpiar pistas
@@ -321,6 +338,8 @@ toolbar.measure = Medir
 toolbar.measure.tip = Haga clic en dos puntos para leer la distancia, los tramos horizontal y vertical y el ángulo. Agujeros, pads y pines hacen imán. Atajo U; Esc borra.
 toolbar.arrange = Ordenar
 toolbar.arrange.tip = Mueve los componentes no bloqueados para acortar los cables entre ellos, manteniéndolos separados y en la placa. Los bloqueados no se mueven. Un Deshacer lo devuelve todo.
+toolbar.layout.array = Matriz…
+toolbar.layout.array.tip = Crea filas y columnas de copias de la pieza seleccionada en la placa.
 toolbar.corners = Esquinas
 toolbar.corners.tip = Cómo se cortan las esquinas ruteadas.
 toolbar.corners_45 = 45

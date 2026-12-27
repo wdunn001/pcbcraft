@@ -481,6 +481,53 @@ fn kind_label(kind: &str) -> String {
 }
 
 impl App {
+    /// File > Generate fabrication files: export every stale or never-made artifact
+    /// into the make folder and say how many were written.
+    ///
+    /// # Rules
+    /// - Disabled when the project has no artifact records.
+    /// - Each export is its own engine command.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/artifacts.rs (`artifact_is_stale`)
+    /// - crates/ui-egui/src/lib.rs (`make_directory`)
+    pub(super) fn generate_fabrication_files(&mut self) {
+        if self.project.artifacts.is_empty() {
+            self.message = t!("menu.file.generate_fabrication.none");
+            return;
+        }
+        let stale = self.tree.stale_ids(&self.project, self.revision);
+        let targets: Vec<Id> = self
+            .project
+            .artifacts
+            .iter()
+            .filter(|a| stale.contains(&a.id))
+            .map(|a| a.id)
+            .collect();
+        if targets.is_empty() {
+            self.message = t!("menu.file.generate_fabrication.current");
+            return;
+        }
+        let directory = self.make_directory();
+        if std::fs::create_dir_all(&directory).is_err() {
+            self.message = t!("status.write_make_files.that_folder_could_not_be");
+            return;
+        }
+        let made = targets.len();
+        for id in targets {
+            let revision = self.revision;
+            self.run(
+                "artifact.export",
+                serde_json::json!({"id": id, "directory": &directory}),
+            );
+            // Stop at the first failure so its message stays on screen.
+            if self.revision == revision {
+                return;
+            }
+        }
+        self.message = t!("menu.file.generate_fabrication.done", count = made);
+    }
+
     /// Properties of an artifact record: what it is, which layers it comes
     /// from, its settings, its file and whether the file is out of date.
     ///

@@ -1,4 +1,4 @@
-use pcbcraft_engine::{Command, Error, Session};
+use pcbcraft_engine::{Command, Error, Session, user_config::UserConfig};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -319,5 +319,30 @@ fn a_newcomer_picks_usb_2_0_and_gets_the_net_class_and_required_parts() -> Resul
     assert_eq!(s.project.net_classes[0].name, "USB");
     assert_eq!(s.project.board.diff_pairs.len(), 1);
     assert_eq!(s.project.board.diff_pairs[0].target_impedance, Some(90.0));
+    Ok(())
+}
+
+#[test]
+fn profile_read_loads_a_user_file_from_the_session_folder() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profiles-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let text = include_str!("../profiles/usb2.toml");
+    std::fs::write(profiles.join("usb2.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let preview = session.profile_preview(&json!({"id": "usb2"}))?;
+    assert_eq!(
+        preview["origin"].as_str(),
+        Some("user"),
+        "the profile came from the session folder"
+    );
+    let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }

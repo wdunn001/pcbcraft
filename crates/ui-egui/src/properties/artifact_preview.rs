@@ -34,7 +34,7 @@ use pcbcraft_io::GeneratedOutput;
 /// # Dependencies
 /// - crates/io/src/generate.rs (`generate` returns the text)
 /// - crates/io/src/plot_read.rs (`count_flashes_and_draws` counts it)
-/// - crates/text/strings/en.txt (`artifact.preview`)
+/// - crates/text/strings/en.json (`artifact.preview`)
 ///
 /// # Do not
 /// - Write a file or touch the file system here.

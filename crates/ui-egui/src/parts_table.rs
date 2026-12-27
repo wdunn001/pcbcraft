@@ -13,7 +13,7 @@
 //! and value, `component.set_sourcing` for maker and part number), so one edit is one
 //! undo step and a refused edit shows the engine's message and changes nothing. Sorting
 //! and filtering only change what is shown; they never touch the document. Words come
-//! from `crates/text/strings/en.txt`; the text being typed lives in egui memory.
+//! from `crates/text/strings/en.json`; the text being typed lives in egui memory.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/bottom_sheet.rs (hosts the tab)

@@ -6,7 +6,7 @@
 //!
 //! # Dependencies
 //! - `crates/io/src/drill_table.rs` `drill_table`, `DrillRow`.
-//! - `crates/text/strings/en.txt` keys under `drill_table.`.
+//! - `crates/text/strings/en.json` keys under `drill_table.`.
 //!
 //! # Do not
 //! - Compute counts here; ask the io crate.

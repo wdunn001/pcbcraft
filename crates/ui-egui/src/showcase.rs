@@ -58,3 +58,17 @@ impl App {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn showcase_opens_twice_without_a_shared_temp_file() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, Some("files"));
+        assert!(app.open_showcase(), "first open: {}", app.message);
+        assert!(app.open_showcase(), "second open: {}", app.message);
+        Ok(())
+    }
+}

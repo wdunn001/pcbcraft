@@ -1,4 +1,4 @@
-//! The Round corners control: an Edit menu item, a small dialog with a radius
+//! The Round corners control: a Layout tool bar More item, a small dialog with a radius
 //! field, and a button in the track inspector. All three send the typed
 //! `track.round_corners` engine command, so one press is one undo step and
 //! the same code runs in the browser build.
@@ -37,24 +37,14 @@ impl Default for RoundState {
 }
 
 impl App {
-    /// The Round corners entry of the Edit menu.
+    /// Open the Round corners dialog for the current selection, or every track.
     ///
     /// # Rules
-    /// - Shown on the Layout tab only.
-    /// - Opens the dialog; nothing changes until Round corners is pressed there.
-    pub(super) fn round_corners_menu_item(&mut self, ui: &mut egui::Ui) {
-        if self.tab != Tab::Pcb {
-            return;
-        }
-        if ui
-            .button(t!("menu.edit.round_corners"))
-            .on_hover_text(t!("menu.edit.round_corners.tip"))
-            .clicked()
-        {
-            self.edit.round.only = None;
-            self.edit.round.open = true;
-            ui.close();
-        }
+    /// - Layout tab only; the tool bar More menu calls this on Layout.
+    /// - Nothing changes until Apply in the dialog.
+    pub(super) fn open_round_corners_dialog(&mut self) {
+        self.edit.round.only = None;
+        self.edit.round.open = true;
     }
 
     /// The Round corner button of the track inspector, beside Cut corner.

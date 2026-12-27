@@ -5,7 +5,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/a11y.rs (accessible names)
 //! - crates/ui-egui/src/ui_kit/gallery.rs (kit controls under test)
-//! - crates/text/strings/en.txt (catalog strings)
+//! - crates/text/strings/en.json (catalog strings)
 //! - crates/ui-egui/developer-wording-exemptions.txt (wording exemptions)
 //! - crates/ui-egui/src/e2e/accessible-name-exemptions.txt (name exemptions)
 //! - crates/ui-egui/tooltip-exemptions.txt (tooltip exemptions)
@@ -163,15 +163,10 @@ mod tests {
         let exempt = exemptions()?;
         let mut found = Vec::new();
         let mut hit_keys = Vec::new();
-        for line in include_str!("../../../text/strings/en.txt").lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let (key, value) = (key.trim(), value.trim());
+        for (key, value) in
+            pcbcraft_text::parse_json(include_str!("../../../text/strings/en.json")).0
+        {
+            let (key, value) = (key.as_str(), value.as_str());
             if let Some(why) = developer_wording(value) {
                 hit_keys.push(key.to_owned());
                 if !exempt.iter().any(|k| k == key) {

@@ -7,7 +7,7 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs
 //! - crates/engine/src/via_protection.rs
-//! - crates/text/strings/en.txt
+//! - crates/text/strings/en.json
 use super::*;
 use crate::a11y::Named;
 use pcbcraft_doc::ViaCovering;

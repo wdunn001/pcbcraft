@@ -170,7 +170,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/doc/src/lib.rs (ArtKind and the user layer list)
-    /// - crates/text/strings/en.txt (the `draw.purpose.*` strings)
+    /// - crates/text/strings/en.json (the `draw.purpose.*` strings)
     ///
     /// # Do not
     /// - Edit the project here.

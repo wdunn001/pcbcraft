@@ -18,7 +18,7 @@
 //! - crates/ui-egui/src/tour/data.rs
 //! - crates/ui-egui/src/tour/layout.rs
 //! - crates/ui-egui/src/tour/state.rs
-//! - crates/text/strings/en.txt
+//! - crates/text/strings/en.json
 //!
 //! # Do not
 //! - Make the dim layer sense clicks; a person must be able to use the

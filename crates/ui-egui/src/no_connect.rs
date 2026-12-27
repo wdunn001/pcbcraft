@@ -6,7 +6,7 @@
 //!
 //! # Rules
 //! - Never arm a tool; flag or clear the pin under the cursor now.
-//! - If the engine refuses (wired pin, duplicate), set app.message from an en.txt key.
+//! - If the engine refuses (wired pin, duplicate), set app.message from an en.json key.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (PinRef, NoConnectFlag)

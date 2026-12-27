@@ -11,7 +11,7 @@
 //! - crates/engine/src/design_document.rs (display_title, the name rule)
 //! - crates/ui-egui/src/files_home.rs (project_has_unsaved_changes, the unsaved rule)
 //! - crates/ui-egui/src/ui_kit/status_item.rs (the look of the neighbouring footer items)
-//! - crates/text/strings/en.txt (every sentence)
+//! - crates/text/strings/en.json (every sentence)
 //!
 //! # Do not
 //! - Show a tool name or a raw command in the footer.
@@ -42,7 +42,7 @@ fn leaf(path: &str) -> String {
 /// - Paths show as file or folder names the person typed or chose.
 ///
 /// # Dependencies
-/// - crates/text/strings/en.txt (the `status.done.*` sentences)
+/// - crates/text/strings/en.json (the `status.done.*` sentences)
 ///
 /// # Do not
 /// - Return the command name or an id.

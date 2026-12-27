@@ -8,7 +8,7 @@
 //! # Dependencies
 //! - crates/library/src/footprint_check.rs
 //! - crates/ui-egui/src/finding_set.rs
-//! - crates/text/strings/en.txt
+//! - crates/text/strings/en.json
 use super::*;
 
 /// One finding about one library footprint, as the library check reported it.
@@ -83,7 +83,7 @@ impl App {
     /// - Label and tooltip text come from the catalog.
     ///
     /// # Dependencies
-    /// - crates/text/strings/en.txt
+    /// - crates/text/strings/en.json
     pub(super) fn quality_badge(&self, ui: &mut egui::Ui, name: &str) {
         let (errors, warnings) = self
             .library

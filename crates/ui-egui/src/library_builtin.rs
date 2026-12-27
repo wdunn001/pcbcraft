@@ -12,7 +12,7 @@
 //! - crates/doc/src/lib.rs#TEMPLATES
 //! - crates/engine/src/lib.rs#component_pads (the pad positions to match)
 //! - crates/library/src/lib.rs (FootprintDefinition, Graphic)
-//! - crates/text/strings/en.txt (library.dock.builtin.*)
+//! - crates/text/strings/en.json (library.dock.builtin.*)
 
 use pcbcraft_geom::Point;
 use pcbcraft_library::{Drill, FootprintDefinition, FootprintPad, Graphic};

@@ -1,16 +1,21 @@
 # Localization checks
 
 `cargo xtask i18n` is the CI job **Localization**. The catalog is `crates/text/strings/`:
-`en.txt` is the base and `de.txt`, `es.txt` and `fr.txt` override it. Undefined keys and literals
-inside converted functions are caught by `cargo xtask strings check` (job "UI strings are in the
-catalog"); this check adds the rest. Job wiring: [ci.md](ci.md).
+`en.json` is the English base catalog (a flat JSON object mapping each key to its text), and
+`de.txt`, `es.txt` and `fr.txt` override it as `key = value` text files. Undefined keys and
+literals inside converted functions are caught by `cargo xtask strings check` (job "UI strings
+are in the catalog"); this check adds the rest. Job wiring: [ci.md](ci.md).
+
+This setup ships English only as a JSON catalog for now. To add a later language catalog, copy
+the English keys from `crates/text/strings/en.json`, change only the values, and keep all
+`{placeholder}` names and plural suffix keys (such as `.one` and `.other`) intact.
 
 ## What it enforces
 
 | Rule | Counted per | Fix a failure by |
 | --- | --- | --- |
-| Key parity: every key in `en.txt` is in each locale | locale (`missing`) | Translate the key |
-| Placeholder parity: each `{name}` and how often it appears matches `en.txt` | key, always fatal | Copy the placeholders from English |
+| Key parity: every key in `en.json` is in each locale | locale (`missing`) | Translate the key |
+| Placeholder parity: each `{name}` and how often it appears matches `en.json` | key, always fatal | Copy the placeholders from English |
 | Unused keys: nothing in the code refers to the key | catalog (`unused`) | Delete the key or use it |
 | Hard-coded text: a string literal passed to a label, button, heading, tooltip or `RichText` | file (`literals`) | Add a key and call `t!("key")` |
 | Joined fragments: two lookups in one `format!` or added with `+` | file (`concatenation`) | Make one key with `{placeholders}` |

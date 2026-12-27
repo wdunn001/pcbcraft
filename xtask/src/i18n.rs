@@ -308,9 +308,9 @@ fn rust_sources(dir: &Path, out: &mut Vec<(String, String)>) -> Result<(), Strin
 
 /// Runs the checks. `--write` prints the current ratchet lines instead of comparing.
 pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
-    use pcbcraft_text::{ENGLISH, parse};
+    use pcbcraft_text::{ENGLISH, parse, parse_json};
     let strings = root.join("crates/text/strings");
-    let english = parse(ENGLISH).0;
+    let english = parse_json(ENGLISH).0;
     let mut now: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut problems = Vec::new();
     let mut table = String::from("| Check | Scope | Count |\n| --- | --- | --- |\n");

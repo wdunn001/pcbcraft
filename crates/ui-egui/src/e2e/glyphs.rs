@@ -83,7 +83,7 @@ fn every_non_ascii_character_the_interface_draws_is_in_a_loaded_font() -> Result
         for c in line.chars().filter(|c| !c.is_ascii()) {
             found
                 .entry(c)
-                .or_insert_with(|| "crates/text/strings/en.txt".to_string());
+                .or_insert_with(|| "crates/text/strings/en.json".to_string());
         }
     }
     let proportional = crate::fonts::Role::Body.font();

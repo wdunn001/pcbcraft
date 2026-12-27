@@ -36,7 +36,7 @@ Where the old tabs went: Checks is the bottom sheet Findings tab (Run checks but
 13. One command, many surfaces. The same action may sit in the tool bar, the right-click menu and the Properties of the selected object; all run one engine command and the tooltip or menu row names the shortcut.
 14. Hover on anything actionable shows an affordance (outline, ring on pins and pads, net highlight, cursor, status text). It is static when Reduce motion is on.
 15. A choice between two or a few settings is a segmented button group (section 5.4), never two loose buttons and never a drop-down.
-16. All UI text comes from the string catalog (`crates/text/strings/en.txt`), never inline in code.
+16. All UI text comes from the string catalog (`crates/text/strings/en.json`), never inline in code.
 
 ## 2. Colour tokens
 
@@ -225,11 +225,13 @@ Menu panel: `panel` fill, 1 px `edge` border, radius 4, items 28 high with 12 px
 **File menu:**
 - New project, Open (opens a project), Open recent (submenu).
 - Save and Save as write the whole project (native `.pcbcraft`, or another whole-project format).
-- Import (submenu) brings things into the project. Export (submenu) makes things from the project (bill of materials, plot files, PDF, STEP, packages).
+- Import (submenu) brings things into the project. Export (submenu) makes things from the project (bill of materials, plot files, PDF, STEP, packages). Copy picture puts a PNG snapshot of the current schematic or board view on the clipboard. Generate fabrication files makes every stale fabrication output in the make folder.
 - Import and Export submenus list Recent (up to five, remembering the format and its options), then Common, then More…. Every entry opens the same dialog; a specific entry opens it preconfigured. The format lists come from the one format registry in `crates/io/src/formats.rs`, so never add a menu item per format. Packages (named multi-format bundles for a vendor or fab) are a group inside Export.
 - Project settings, Close project.
 
 **Edit menu:** Undo, Redo, Cut, Copy, Paste, Delete, Renumber parts, Rules and checks (Ctrl+Shift+R), Update layout from schematic, Preferences.
+
+**Layout tool bar More menu:** Clean up tracks, Array, Round corners, Clear wiring on the lit connection (when one is lit), Clear all wiring.
 
 ## 9. Companion app alignment
 

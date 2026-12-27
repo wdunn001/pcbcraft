@@ -242,7 +242,7 @@ fn a_newcomer_runs_track_cleanup_from_the_menu() -> Result<(), String> {
     app.tab = Tab::Pcb;
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    tap_strip(&ctx, &mut app, "button:More")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Clean up tracks")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -386,10 +386,10 @@ fn array_dialog_bounds_match_the_engine() -> Result<(), String> {
     Ok(())
 }
 
-/// A newcomer who has never seen the app learns to line up two parts and
-/// make a row of them, using only the Edit menu.
+/// A newcomer who has never seen the app learns to line up two parts from the
+/// canvas menu after selecting them.
 #[test]
-fn a_newcomer_aligns_two_parts_from_the_edit_menu() -> Result<(), String> {
+fn a_newcomer_aligns_two_parts_from_the_canvas_menu() -> Result<(), String> {
     let (mut app, ids) = four_board_parts()?;
     let ctx = egui::Context::default();
 
@@ -405,11 +405,9 @@ fn a_newcomer_aligns_two_parts_from_the_edit_menu() -> Result<(), String> {
         "the box picks both parts"
     );
 
-    // They open the Edit menu and look for the alignment tools.
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Align and distribute")?;
+    let mid = pcb_screen(&app, app.bounds_of(first).ok_or("first part has no box")?.0);
+    super::board::right_click(&ctx, &mut app, mid);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Align top")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -432,12 +430,12 @@ fn a_newcomer_aligns_two_parts_from_the_edit_menu() -> Result<(), String> {
     );
 
     // The newcomer wants to make a row of copies, so they select one part
-    // and open the array dialog from the menu.
+    // and open the array dialog from the Layout tool bar More menu.
     app.set_selection(vec![first]);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    tap_strip(&ctx, &mut app, "button:More")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Array...")?;
+    authoring::tests::tap(&ctx, &mut app, "Array…")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
 
     // The dialog is open; the newcomer clicks "Make array".

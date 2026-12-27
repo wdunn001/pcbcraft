@@ -5,7 +5,7 @@
 //! and draws from them; the background step work lives in a separate issue.
 //!
 //! Local rules:
-//! - Every string comes from `crates/text/strings/en.txt` under `open.loading.*`.
+//! - Every string comes from `crates/text/strings/en.json` under `open.loading.*`.
 //! - Colours and spacing come from `theme`; text styles come from `fonts`.
 //! - The container carries an accessible name and the status line is announced
 //!   politely to screen readers via `a11y::announce_status`.
