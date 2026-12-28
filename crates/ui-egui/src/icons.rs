@@ -566,6 +566,26 @@ mod tests {
     fn every_icon_name_used_in_code_exists_in_the_set_and_has_a_docs_row() -> Result<(), String> {
         let docs = icon_names_in_docs()?;
         let used = icon_names_used_in_code()?;
+        for must in [
+            "fit",
+            "rotate-ccw",
+            "view-top",
+            "box",
+            "open",
+            "zoom-in",
+        ] {
+            if !used.contains(*must) {
+                return Err(format!(
+                    "icon name scanner missed {must}; check call needles and tuple markers"
+                ));
+            }
+        }
+        if used.len() < 35 {
+            return Err(format!(
+                "icon name scanner found only {} names; markers may be stale",
+                used.len()
+            ));
+        }
         let missing_set: Vec<String> = used.iter().filter(|n| !exists(n)).cloned().collect();
         if !missing_set.is_empty() {
             return Err(format!("icon names missing from the set: {missing_set:?}"));

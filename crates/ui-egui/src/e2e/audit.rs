@@ -361,6 +361,9 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
         let _ = super::support::waits_for_library_read(ctx, app);
         settle(ctx, app);
     }
+    // Pinned minimap keeps overlay icons on screen for label limits on PCB; schematic
+    // still walks the ejected popover chrome. The click-open popover pin-off tooltip is
+    // not listed here because every walk page pins or ejects instead of leaving both.
     if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
         let tab_key = if app.tab == Tab::Pcb {
             "layout"

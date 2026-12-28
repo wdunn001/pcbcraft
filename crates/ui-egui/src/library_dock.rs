@@ -1360,11 +1360,8 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if hovered || starred {
-            let star = star_button(ui, rect, starred);
-            if star.clicked() {
-                self.dock_toggle_favourite(key);
-            }
+        if (hovered || starred) && star_button(ui, rect, starred).clicked() {
+            self.dock_toggle_favourite(key);
         } else if response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
