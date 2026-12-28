@@ -110,7 +110,7 @@ fn a_newcomer_rotates_the_board_view() -> Result<(), String> {
         b.x > a.x && (b.y - a.y).abs() < 0.5,
         "the board starts upright"
     );
-    tap_named(&ctx, &mut app, "Rotate right.")?;
+    tap_id(&ctx, &mut app, "icon:layout-rotate")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(app.pcb.turns, 1, "one tap is one quarter turn");
     let rect = app.canvas_rect;
@@ -124,10 +124,10 @@ fn a_newcomer_rotates_the_board_view() -> Result<(), String> {
         (back.x - wide.x).abs() < 1e-3,
         "a click maps back to the same board point"
     );
-    tap_named(&ctx, &mut app, "Rotate left.")?;
-    tap_named(&ctx, &mut app, "Rotate left.")?;
+    tap_id(&ctx, &mut app, "icon:layout-rotate-ccw")?;
+    tap_id(&ctx, &mut app, "icon:layout-rotate-ccw")?;
     assert_eq!(app.pcb.turns, 3, "left turns count back round");
-    tap_named(&ctx, &mut app, "Reset view.")?;
+    tap_id(&ctx, &mut app, "icon:layout-fit")?;
     assert_eq!(app.pcb.turns, 0, "Reset view turns it upright");
     Ok(())
 }
