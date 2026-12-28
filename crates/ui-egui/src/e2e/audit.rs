@@ -780,10 +780,10 @@ fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
     app.icon_rects.keys().cloned().collect()
 }
 
-/// Layout, library filter chips, and 3D toolbar icon-only controls must show a
-/// hover tooltip when their ids are published on screen.
+/// Documented layout, library, and 3D icon-only controls must show a hover tooltip
+/// when their ids are published during the same walk pages the audit uses.
 #[test]
-fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String> {
+fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(), String> {
     let inventory = icon_only_ids_from_docs()?;
     let mut app = sample_app(None);
     let ctx = egui::Context::default();

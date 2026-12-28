@@ -9,7 +9,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Menus: text first; a menu row may show a kit glyph when it names a tool.
 - Status chips: icon plus text.
 - Floating canvas buttons: icon with tooltip and a short accessible name (see `canvas_icon` in `crates/ui-egui/src/canvas.rs`).
-- Layout view toggles on the canvas overlay: icon with tooltip. Most use the same string for tooltip and accessible name; `layout-unpin` uses a short name and a longer tooltip.
+- Layout view toggles on the canvas overlay: icon with tooltip, a short accessible name, and a longer tooltip string.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
 

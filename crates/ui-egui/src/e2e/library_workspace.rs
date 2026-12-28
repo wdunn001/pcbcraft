@@ -115,7 +115,7 @@ fn a_newcomer_opens_a_part_from_the_browser_into_the_library_tab() -> Result<(),
         .iter()
         .find(|c| {
             c.id.as_deref()
-                .is_some_and(|id| id.contains("Open this part"))
+                .is_some_and(|id| id.contains("Open in library"))
         })
         .map(|c| c.rect.center())
         .ok_or_else(|| {

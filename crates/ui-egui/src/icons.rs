@@ -460,6 +460,35 @@ mod tests {
         groups
     }
 
+    fn icon_names_from_star_button(text: &str) -> Vec<String> {
+        let Some(after_fn) = text.find("fn star_button") else {
+            return Vec::new();
+        };
+        let rest = &text[after_fn..];
+        let body_end = rest[1..].find("\nfn ").map(|i| i + 1).unwrap_or(rest.len());
+        let body = &rest[..body_end];
+        let mut names = std::collections::BTreeSet::new();
+        let mut i = 0;
+        let bytes = body.as_bytes();
+        while i < bytes.len() {
+            if bytes[i] == b'(' {
+                if let Some((strings, next)) = quoted_strings_in_paren_group(body, i) {
+                    if let Some(icon) = strings.first()
+                        && !icon.is_empty()
+                        && !icon.contains('.')
+                        && icon.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    {
+                        names.insert(icon.clone());
+                    }
+                    i = next;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        names.into_iter().collect()
+    }
+
     fn icon_names_from_tuple_arrays(path: &std::path::Path, text: &str) -> Vec<String> {
         let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let mut out = Vec::new();
@@ -471,9 +500,7 @@ mod tests {
                     }
                 }
                 out.extend(quoted_strings_in_bracket_array(text, "let icon_names = ["));
-                if text.contains("fn star_button") {
-                    out.extend(["star".to_owned(), "star-filled".to_owned()]);
-                }
+                out.extend(icon_names_from_star_button(text));
             }
             "workspace.rs" => {
                 for group in quoted_strings_per_tuple_in_array(
@@ -501,7 +528,7 @@ mod tests {
             let mut pos = 0;
             while let Some(at) = text[pos..].find(needle) {
                 let abs = pos + at;
-                if needle == "icon_button(" && !is_icon_button_call(text, abs) {
+                if *needle == "icon_button(" && !is_icon_button_call(text, abs) {
                     pos = abs + 1;
                     continue;
                 }
@@ -596,12 +623,15 @@ mod tests {
             "fit",
             "rotate-ccw",
             "view-top",
+            "view-front",
+            "view-side",
             "box",
             "open",
             "zoom-in",
+            "star",
             "star-filled",
         ] {
-            if !used.contains(*must) {
+            if !used.contains(must) {
                 return Err(format!(
                     "icon name scanner missed {must}; check call needles and tuple markers"
                 ));
