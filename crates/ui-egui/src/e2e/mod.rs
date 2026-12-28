@@ -30,6 +30,7 @@ mod connector_series;
 mod context_menus;
 mod copper_layers;
 mod cutout_holes;
+mod cutout_shapes;
 mod datasheet;
 #[cfg(not(target_arch = "wasm32"))]
 mod digikey;

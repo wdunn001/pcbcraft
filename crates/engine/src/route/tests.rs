@@ -4,7 +4,7 @@ use super::walk::{
 };
 use crate::{Error, Session, missing};
 use pcbcraft_doc::{Cutout, Id, Layer, Track};
-use pcbcraft_geom::hull::octagon;
+use pcbcraft_geom::hull::{octagon, strictly_inside};
 use pcbcraft_geom::{Point, segment_distance};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
@@ -761,18 +761,36 @@ fn l_shaped_cutout() -> Cutout {
 }
 
 #[test]
-fn a_concave_cutout_uses_one_hull_over_the_whole_opening() -> Result<(), String> {
+fn a_concave_cutout_blocks_the_opening_interior() -> Result<(), String> {
+    // Triangulated hulls may use several polygons; one interior sample is enough here.
+    // `an_l_shaped_board_cutout_blocks_copper_through_its_leg` also checks notch routing.
     let hulls = cutout_hulls(&l_shaped_cutout(), 0.125);
-    assert_eq!(
-        hulls.len(),
-        1,
-        "per-edge hulls leave shortcuts through the void of an L-shaped opening"
-    );
-    let hull = hulls.first().ok_or("missing hull")?;
     let interior = Point::new(11.5, 11.5);
     assert!(
-        pcbcraft_geom::hull::strictly_inside(hull, interior, 0.0),
-        "the hull must cover the inside of the opening"
+        hulls.iter().any(|h| strictly_inside(h, interior, 0.0)),
+        "routing must treat the inside of an L-shaped opening as blocked"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_l_shaped_board_cutout_blocks_copper_through_its_leg() -> Result<(), String> {
+    let cut = l_shaped_cutout();
+    let keep = 0.2;
+    let hulls = cutout_hulls(&cut, keep);
+    let inside_hole = Point::new(11.0, 17.0);
+    assert!(
+        hulls.iter().any(|h| strictly_inside(h, inside_hole, 0.0)),
+        "the wide leg of an L cutout must be a routing obstacle"
+    );
+    let copper_pocket = Point::new(18.0, 18.0);
+    assert!(
+        !cut.contains(copper_pocket),
+        "the pocket point must sit in the notch beside the L, not in the hole"
+    );
+    assert!(
+        !hulls.iter().any(|h| strictly_inside(h, copper_pocket, 0.0)),
+        "copper in the notch beside the L must stay routable"
     );
     Ok(())
 }

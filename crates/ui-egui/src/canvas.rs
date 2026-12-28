@@ -1236,6 +1236,7 @@ impl App {
         self.paint_canvas_refusal(&painter, rect, camera, cursor);
         self.paint_layer_shapes(&painter, rect, camera, &self.project);
         self.paint_outline_handles(&painter, rect, camera);
+        self.paint_cutout_overlay(&painter, rect, camera, cursor);
         if response.drag_started_by(egui::PointerButton::Primary)
             && matches!(
                 self.tool,
@@ -1274,7 +1275,10 @@ impl App {
         let pressed_at = ui
             .input(|i| i.pointer.press_origin())
             .map(|p| camera.world(p, rect));
-        self.outline_canvas_drag(&response, cursor, pressed_at, camera.zoom);
+        self.cutout_canvas_drag(&response, cursor, pressed_at, camera.zoom);
+        if !self.cutout_ui.drag_active() {
+            self.outline_canvas_drag(&response, cursor, pressed_at, camera.zoom);
+        }
         // A corner handle on a selected symbol resizes its body. This runs
         // before the move press below, so grabbing a corner resizes rather
         // than dragging the whole part somewhere else.
@@ -1284,6 +1288,7 @@ impl App {
             && matches!(self.tool, Tool::Select)
             && !self.route_drag.active()
             && !self.outline_ui.drag_active()
+            && !self.cutout_ui.drag_active()
             && !self.symbol_resize_active()
             && let Some(pos) = ui
                 .input(|i| i.pointer.press_origin())
@@ -1312,6 +1317,12 @@ impl App {
                 (crate::draw_target::Target::User(_), None) => {}
                 _ => self.draw_finish(),
             }
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) && matches!(self.tool, Tool::Cutout) {
+            self.cutout_finish();
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(self.tool, Tool::Cutout) {
+            self.cutout_ui.clear();
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.press.is_some() {
             self.press_cancel();
@@ -2252,10 +2263,7 @@ impl App {
                 "board.hole_place",
                 json!({"position":snap(pos),"diameter":self.hole_diameter}),
             ),
-            Tool::Cutout => self.run(
-                "board.cutout.add",
-                json!({"center":snap(pos),"radius":self.cutout_radius}),
-            ),
+            Tool::Cutout => self.cutout_click(pos, zoom),
             Tool::DrawLayer
                 if !matches!(self.current_target(), crate::draw_target::Target::User(_)) =>
             {

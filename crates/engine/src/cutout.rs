@@ -82,7 +82,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "board.cutout.remove_point",
-            description: "Remove one corner of a board cutout; at least three remain",
+            description: "Remove one corner of a board cutout; at least two remain when arcs close the loop, otherwise at least three",
             input_schema: schema(json!({"id":id_schema(),"index":index}), &["id", "index"]),
         },
         CommandSpec {
@@ -515,8 +515,11 @@ fn remove_point(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: PointIndex = parse(params)?;
     let (mut points, mut arcs) = corners(p, a.id)?;
     check_index(&points, a.index)?;
-    if points.len() <= 3 {
-        return Err(bad("a cutout shape needs at least three corners"));
+    let min_corners = if arcs.is_empty() { 3 } else { 2 };
+    if points.len() <= min_corners {
+        return Err(bad(
+            "a cutout shape needs at least three corners, or two when arcs close the loop",
+        ));
     }
     let before = (a.index + points.len() - 1) % points.len();
     arcs[before] = None;
@@ -547,8 +550,10 @@ mod tests {
         Ok(s)
     }
 
-    fn id_of(out: &Value) -> Id {
-        out["result"]["id"].as_u64().unwrap_or_default()
+    fn id_of(out: &Value) -> Result<Id, Error> {
+        out["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("command returned no id".into()))
     }
 
     fn extent(s: &Session, id: Id) -> Result<(f64, f64, f64, f64), Error> {
@@ -577,7 +582,7 @@ mod tests {
             let mut s = board()?;
             preset["at"] = json!({"x":20.0,"y":20.0});
             let out = s.execute("board.cutout.add", preset.clone(), None)?;
-            let cut = find(&s.project, id_of(&out))?;
+            let cut = find(&s.project, id_of(&out)?)?;
             let centre = cut.center();
             assert!(centre.distance(Point::new(20.0, 20.0)) < 1e-6, "{preset}");
             s.undo()?;
@@ -603,7 +608,7 @@ mod tests {
             "board.cutout.add",
             json!({"kind":"rectangle","width":10.0,"height":6.0,"at":{"x":20.0,"y":20.0}}),
             None,
-        )?);
+        )?)?;
         s.execute(
             "board.cutout.move",
             json!({"id":id,"center":{"x":30.0,"y":20.0}}),
@@ -666,7 +671,11 @@ mod tests {
                 json!({"layer":"board","shape":shape,"points":points,"width":0.15,"sublayer":"F.SilkS"}),
                 None,
             )?;
-            Ok(s.project.graphics.last().map(|g| g.id).unwrap_or_default())
+            s.project
+                .graphics
+                .last()
+                .map(|g| g.id)
+                .ok_or_else(|| Error::Invalid("graphic missing after add".into()))
         };
         let rect = draw(
             &mut s,
@@ -674,7 +683,7 @@ mod tests {
             json!([{"x":5.0,"y":5.0},{"x":12.0,"y":9.0}]),
         )?;
         let out = s.execute("board.cutout.from_shape", json!({"ids":[rect]}), None)?;
-        near(extent(&s, id_of(&out))?, (5.0, 5.0, 12.0, 9.0));
+        near(extent(&s, id_of(&out)?)?, (5.0, 5.0, 12.0, 9.0));
         assert!(s.project.graphics.is_empty());
         let a = draw(
             &mut s,
@@ -691,10 +700,28 @@ mod tests {
                 .is_err()
         );
         let out = s.execute("board.cutout.from_shape", json!({"ids":[a,b]}), None)?;
-        assert!(find(&s.project, id_of(&out))?.contains(Point::new(25.0, 14.0)));
+        assert!(find(&s.project, id_of(&out)?)?.contains(Point::new(25.0, 14.0)));
         s.undo()?;
         assert_eq!(s.project.graphics.len(), 2);
         assert_eq!(s.project.board.cutouts.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn nudging_a_path_cutout_past_the_board_edge_is_refused() -> Result<(), Error> {
+        let mut s = board()?;
+        let id = id_of(&s.execute(
+            "board.cutout.add",
+            json!({"kind":"rectangle","width":10.0,"height":6.0,"at":{"x":8.0,"y":20.0}}),
+            None,
+        )?)?;
+        let before = find(&s.project, id)?;
+        assert!(
+            s.execute("object.nudge", json!({"id":id,"dx":-5.0,"dy":0.0}), None)
+                .is_err(),
+            "a nudge that crosses the board edge"
+        );
+        assert_eq!(find(&s.project, id)?, before);
         Ok(())
     }
 
@@ -724,7 +751,7 @@ mod tests {
             json!([{"x":20.0,"y":10.0},{"x":25.0,"y":18.0},{"x":30.0,"y":10.0}]),
         )?;
         let out = s.execute("board.cutout.from_shape", json!({"ids":[line, arc]}), None)?;
-        let cut = find(&s.project, id_of(&out))?;
+        let cut = find(&s.project, id_of(&out)?)?;
         cut.check(s.project.board.width, s.project.board.height)
             .map_err(Error::Invalid)?;
         assert!(cut.contains(Point::new(25.0, 14.0)));
