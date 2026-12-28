@@ -610,6 +610,7 @@ impl ImportCtx {
             nets.push(Net {
                 id,
                 name,
+                private: false,
                 target_length: None,
                 length_tolerance: None,
                 current: Default::default(),
@@ -650,6 +651,7 @@ impl ImportCtx {
             nets.push(Net {
                 id,
                 name: format!("Net{orphan}"),
+                private: false,
                 target_length: None,
                 length_tolerance: None,
                 current: Default::default(),

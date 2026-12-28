@@ -329,15 +329,48 @@ impl App {
             return;
         }
         let ids = self.selection();
-        let mut moved = 0;
-        for id in ids {
-            if let Some(c) = self.project.component(id) {
-                let to = Point::new(c.position.x + dx, c.position.y + dy);
-                self.run("component.move", json!({"id":id,"position":to}));
-            } else {
-                self.run("object.nudge", json!({"id":id,"dx":dx,"dy":dy}));
+        let mut commands: Vec<Value> = vec![];
+        for id in &ids {
+            let Some(c) = self.project.component(*id) else {
+                continue;
+            };
+            let to = Point::new(c.position.x + dx, c.position.y + dy);
+            commands.push(json!({
+                "command": "component.move",
+                "params": {"id": id, "position": to},
+            }));
+        }
+        for id in &ids {
+            if !self.project.drawn_wires.iter().any(|w| w.id == *id) {
+                continue;
             }
-            moved += 1;
+            commands.push(json!({
+                "command": "wire.move",
+                "params": {"id": id, "delta": {"x": dx, "y": dy}},
+            }));
+        }
+        for id in &ids {
+            if self.project.component(*id).is_some()
+                || self.project.drawn_wires.iter().any(|w| w.id == *id)
+            {
+                continue;
+            }
+            commands.push(json!({
+                "command": "object.nudge",
+                "params": {"id": id, "dx": dx, "dy": dy},
+            }));
+        }
+        let moved = commands.len();
+        if moved == 0 {
+            return;
+        }
+        if moved == 1 {
+            if let Some(command) = commands[0]["command"].as_str() {
+                self.run(command, commands[0]["params"].clone());
+            }
+        } else if self.tool_call("batch", json!({"commands": commands})) {
+        } else {
+            return;
         }
         self.message = t!(
             "status.move_selection.moved_moved_objects_together",

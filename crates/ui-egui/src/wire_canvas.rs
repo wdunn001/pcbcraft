@@ -418,8 +418,9 @@ impl App {
         };
         self.run(
             "label.place",
-            json!({"kind": label_kind, "net": net, "position": position, "rotation": 0.0,
-                "sheet": page}),
+            self.on_current_page(
+                json!({"kind": label_kind, "net": net, "position": position, "rotation": 0.0}),
+            ),
         );
     }
 

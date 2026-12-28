@@ -1529,6 +1529,8 @@ pub struct App {
     net_draft: Option<(pcbcraft_doc::Id, String)>,
     /// The power symbol the wire being drawn started on, when not on a pin.
     wire_from_port: Option<pcbcraft_doc::Label>,
+    net_split_prompt: Option<properties::NetSplitPrompt>,
+    net_join_prompt: Option<properties::NetJoinPrompt>,
     wire_route: Vec<Point>,
     wire_place_pending: Option<wire_canvas::WirePlacePending>,
     bus_draft: Vec<Point>,
@@ -2457,6 +2459,8 @@ impl App {
             pin_pick: None,
             net_draft: None,
             wire_from_port: None,
+            net_split_prompt: None,
+            net_join_prompt: None,
             wire_route: Vec::new(),
             wire_place_pending: None,
             bus_draft: Vec::new(),
@@ -2904,7 +2908,9 @@ impl App {
                         len = skipped.len()
                     );
                 }
-                if let Some(id) = v.pointer("/result/id").and_then(Value::as_u64) {
+                if command != "net.set_private"
+                    && let Some(id) = v.pointer("/result/id").and_then(Value::as_u64)
+                {
                     if self.selected != Some(id) {
                         self.selected_unit = 1;
                     }
@@ -5416,6 +5422,14 @@ impl App {
                         .clicked()
                     {
                         self.highlight_net = if lit { None } else { Some(net.id) };
+                    }
+                    if net.private {
+                        ui.label(
+                            egui::RichText::new(t!("schematic.nets_tab.private_badge"))
+                                .small()
+                                .color(self.muted()),
+                        )
+                        .on_hover_text(t!("schematic.nets_tab.private_badge.tip"));
                     }
                     if ui
                         .tap_button(t!("schematic.nets_tab.rename"))
@@ -8401,6 +8415,7 @@ impl App {
         brand::about_window(ui, &mut self.about_open, about_muted);
         self.array_window(ui.ctx());
         self.file_dialog_window(ui.ctx());
+        self.net_privacy_prompts(ui.ctx());
         let chooser_was_open = self.chooser_open();
         if let Some(pick) = self.chooser_window(ui.ctx()) {
             self.chooser_done(ui.ctx(), pick);

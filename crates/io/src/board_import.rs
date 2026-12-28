@@ -1027,6 +1027,7 @@ impl ImportCtx {
         self.nets.push(Net {
             id,
             name: stored.clone(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             current: Default::default(),
@@ -1061,6 +1062,7 @@ impl ImportCtx {
         self.nets.push(Net {
             id,
             name: "unassigned".into(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             current: Default::default(),

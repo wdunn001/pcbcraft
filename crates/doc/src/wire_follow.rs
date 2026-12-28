@@ -436,9 +436,6 @@ impl Project {
         };
         let mut shifts: Vec<(Id, Option<Id>, Id, Point, Point)> = vec![];
         for w in &self.drawn_wires {
-            if drag_settled.contains(&w.id) {
-                continue;
-            }
             let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
                 continue;
             };
@@ -472,11 +469,14 @@ impl Project {
         }
         let mut updates: BTreeMap<(Id, usize), Point> = BTreeMap::new();
         for (skip, skip_net, page, from, to) in shifts {
+            let Some(skip_net) = skip_net else {
+                continue;
+            };
             for (wire_id, wire_page, wire_net) in &wire_pages {
                 if *wire_id == skip || drag_settled.contains(wire_id) {
                     continue;
                 }
-                if *wire_page != page || *wire_net != skip_net {
+                if *wire_page != page || wire_net != Some(skip_net) {
                     continue;
                 }
                 let Some(was_wire) = before.drawn_wires.iter().find(|x| x.id == *wire_id) else {

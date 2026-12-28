@@ -19,6 +19,14 @@
 use super::*;
 use pcbcraft_doc::WiringRepair;
 
+/// True when wiring settle is deferred until a later command in the batch.
+pub(super) fn defers_wiring_settle(command: &str, following: Option<&str>) -> bool {
+    following.is_some_and(|after| {
+        moves_parts(command) && moves_parts(after)
+            || command == "object.delete" && after == "object.delete"
+    })
+}
+
 /// True for a command that only changes where parts or their pins are.
 fn moves_parts(command: &str) -> bool {
     matches!(
@@ -113,9 +121,7 @@ impl Follow {
         }
         record_new(p, command, known)?;
         let name = command.command.as_str();
-        if following.is_some_and(|after| {
-            moves_parts(name) && moves_parts(after) || name == "object.delete" && after == name
-        }) {
+        if defers_wiring_settle(name, following) {
             return Ok(());
         }
         p.follow_moved_pins(&self.base, || allocate(next).map_err(|e| e.to_string()))
@@ -506,6 +512,118 @@ mod tests {
             None,
         )?;
         assert!(s.project.drawn_wires.is_empty());
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_teed_wires_with_a_junction_dot_in_one_batch_works() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let c = part(&mut s, 40.0, 20.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let corner = Point::new(40.0, 0.0);
+        let bend = Point::new(40.0, 20.0);
+        let p3 = pin_at(&s, c, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, corner, bend, p3],
+                   "pins":[pin_of(a, "1"), pin_of(c, "1")], "net":net}),
+        )?;
+        let trunk = s.project.drawn_wires[0].id;
+        let b = part(&mut s, corner.x, corner.y + 15.0, 0)?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[corner, pin_at(&s, b, "1")?],
+                   "pins":[pin_of(b, "1")], "net":net}),
+        )?;
+        let branch = s.project.drawn_wires[1].id;
+        let tee = Point::new(10.0, 0.0);
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[tee, Point::new(5.0, 0.0)],
+                "tee": {"wire": trunk, "at": {"x": tee.x, "y": tee.y}}
+            }),
+        )?;
+        let teed = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != trunk && w.id != branch)
+            .ok_or_else(missing)?
+            .id;
+        run(
+            &mut s,
+            "label.place",
+            json!({"kind":"junction","net":net,"position":tee}),
+        )?;
+        s.batch(
+            &[teed, branch, b].map(|id| Command {
+                command: "object.delete".into(),
+                params: json!({"id":id}),
+            }),
+            None,
+        )?;
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_group_move_slides_a_z_shaped_wire_between_two_parts() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let (from, to) = (pin_at(&s, a, "2")?, pin_at(&s, b, "1")?);
+        let mid = Point::new(from.x, to.y);
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[from, mid, Point::new(mid.x, to.y), to],
+                   "pins":[pin_of(a, "2"), pin_of(b, "1")]}),
+        )?)?;
+        s.batch(
+            &[a, b].map(|id| Command {
+                command: "object.nudge".into(),
+                params: json!({"id":id,"dx":5.0,"dy":0.0}),
+            }),
+            None,
+        )?;
+        let shifted: Vec<Point> = [from, mid, Point::new(mid.x, to.y), to]
+            .iter()
+            .map(|q| Point::new(q.x + 5.0, q.y))
+            .collect();
+        assert_eq!(points(&s, wire)?, shifted);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_plain_line_does_not_drag_a_netless_bus_on_a_shared_vertex() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[{"x":0.0,"y":0.0},{"x":0.0,"y":10.0}]}),
+        )?;
+        let line = s.project.drawn_wires[1].id;
+        let before = points(&s, bus_id)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": line, "delta": {"x": 3.0, "y": 0.0}}),
+        )?;
+        assert_eq!(points(&s, bus_id)?, before);
         assert_eq!(breaks(&s), 0);
         Ok(())
     }

@@ -429,6 +429,7 @@ mod tests {
         project.nets = vec![Net {
             id: 1,
             name: "N".into(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             current: Default::default(),

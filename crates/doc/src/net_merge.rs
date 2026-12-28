@@ -59,6 +59,11 @@ impl Project {
                 pin.net = Some(target);
             }
         }
+        for fp in self.board.footprints.iter_mut() {
+            for pad in fp.pads.iter_mut().filter(|pad| pad.net == Some(source)) {
+                pad.net = Some(target);
+            }
+        }
         for w in self
             .drawn_wires
             .iter_mut()
@@ -113,12 +118,13 @@ impl Project {
         self.nets.retain(|n| n.id != source);
     }
 
-    /// Fold every set of nets that share a name into the first net of that name.
+    /// Fold every set of public nets that share a name into the first public net of that name.
     ///
     /// # Rules
+    /// - Private nets are left alone and never join a same-named net.
     /// - Names are compared after trimming; an empty name is left alone.
-    /// - A design with no repeated name is left untouched and gives an empty list.
-    /// - The kept net is the first of its name in design order.
+    /// - A design with no repeated public name is left untouched and gives an empty list.
+    /// - The kept net is the first public net of its name in design order.
     ///
     /// # Dependencies
     /// - crates/doc/src/net_merge.rs (`Project::merge_net` moves what a net owns)
@@ -130,6 +136,9 @@ impl Project {
         let mut seen: Vec<(String, Id)> = Vec::new();
         let mut folds: Vec<(Id, Id)> = Vec::new();
         for net in &self.nets {
+            if net.private {
+                continue;
+            }
             let name = net.name.trim().to_string();
             if name.is_empty() {
                 continue;
@@ -209,5 +218,93 @@ mod tests {
         let before = p.clone();
         assert!(p.merge_same_name_nets().is_empty());
         assert_eq!(p, before);
+    }
+
+    #[test]
+    fn private_nets_never_merge_on_open_and_older_nets_read_as_public() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([
+            net(1, "SIG"),
+            Net {
+                id: 2,
+                name: "SIG".into(),
+                private: true,
+                ..Default::default()
+            },
+            net(3, "SIG"),
+        ]);
+        let report = p.merge_same_name_nets();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].kept, 1);
+        assert_eq!(report[0].merged, vec![3]);
+        assert_eq!(
+            p.nets.iter().map(|n| (n.id, n.private)).collect::<Vec<_>>(),
+            vec![(1, false), (2, true)],
+            "the private net stays separate while the two public nets fold"
+        );
+        p.validate()?;
+
+        let old_json = serde_json::json!({"id": 10, "name": "OLD"});
+        let old_net: Net = serde_json::from_value(old_json).map_err(|e| e.to_string())?;
+        assert!(
+            !old_net.private,
+            "a saved net without private reads as public"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn private_net_cannot_carry_power_global_or_port() {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "VCC".into(),
+            private: true,
+            ..Default::default()
+        });
+        p.labels.push(crate::Label {
+            id: 2,
+            kind: "power".into(),
+            net: 1,
+            position: Point::default(),
+            rotation: 0.0,
+            text: String::new(),
+            style: "bar".into(),
+        });
+        assert!(p.validate().is_err(), "power symbol on a private net fails");
+
+        p.labels[0].kind = "global".into();
+        p.labels[0].style.clear();
+        assert!(p.validate().is_err(), "global label on a private net fails");
+
+        p.labels.clear();
+        p.ports.push(crate::Port {
+            id: 3,
+            name: "P1".into(),
+            net: 1,
+            sheet: 0,
+            position: Point::default(),
+            direction: "bidirectional".into(),
+            interchange_uuid: None,
+        });
+        assert!(p.validate().is_err(), "port on a private net fails");
+    }
+
+    #[test]
+    fn power_net_name_blocks_supply_rails_including_negative_voltages() {
+        for rail in [
+            "VCC", "GND", "AGND", "+3V3", "+12V", "-12V", "-5V", "VDD", "VBUS",
+        ] {
+            assert!(
+                Project::is_power_net_name(rail),
+                "{rail} should be treated as a power rail name"
+            );
+        }
+        for sig in ["SIG", "LED", "CLK", "SDA", "N$1"] {
+            assert!(
+                !Project::is_power_net_name(sig),
+                "{sig} should not be treated as a power rail name"
+            );
+        }
     }
 }
