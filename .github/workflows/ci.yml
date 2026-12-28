@@ -230,7 +230,19 @@ jobs:
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo xtask test
+      # The ui-egui stories run in the E2E job only. CI result checks that the two
+      # jobs together ran every test once.
+      - run: cargo xtask test --without-stories
+      - name: Upload the list of tests that ran
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-unit
+          path: |
+            target/partition/all.txt
+            target/partition/unit.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       - name: Upload test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -432,6 +444,8 @@ jobs:
     runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-heavy"]') }}
     permissions:
       contents: read
+    env:
+      NEXTEST_PROFILE: ci
     steps:
       - name: Note the start time
         run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -458,12 +472,23 @@ jobs:
             echo "build output on $big"
           fi
       - uses: ./.github/actions/rust-setup
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        with:
+          tool: cargo-nextest
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: e2e
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask e2e
+      - name: Upload the list of tests that ran
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-e2e
+          path: target/partition/e2e.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       - name: Upload the e2e report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -549,6 +574,29 @@ jobs:
     runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main"]') || fromJSON('["self-hosted","pcbcraft"]') }}
     permissions: {}
     steps:
+      # The unit and E2E jobs split the tests. What the two ran, taken together, must be
+      # the whole list: a test in neither was skipped, a test in both ran twice.
+      - name: Download the lists of tests that ran
+        if: ${{ needs.unit.result == 'success' && needs.e2e.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tests-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/tests
+      - name: Every test ran exactly once
+        if: ${{ needs.unit.result == 'success' && needs.e2e.result == 'success' }}
+        run: |
+          cd "$RUNNER_TEMP/tests"
+          test -s all.txt && test -s unit.txt && test -s e2e.txt
+          export LC_ALL=C
+          sort all.txt > expected
+          sort unit.txt e2e.txt > ran
+          if ! diff expected ran > difference; then
+            echo "Lines starting < ran in no job. Lines starting > ran twice or are not in the list."
+            head -50 difference
+            exit 1
+          fi
+          echo "$(wc -l < ran) tests, each ran once ($(wc -l < unit.txt) unit, $(wc -l < e2e.txt) end to end)."
       - name: Fail when a job failed or was cancelled
         env:
           NEEDS: ${{ toJSON(needs) }}
