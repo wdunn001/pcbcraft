@@ -2268,6 +2268,47 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_vertex_where_a_branch_ends_is_refused() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let c = part(&mut s, 20.0, 20.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let corner = Point::new(20.0, 0.0);
+        let bend = Point::new(20.0, 20.0);
+        let p3 = pin_at(&s, c, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, corner, bend, p3],
+                   "pins":[pin_of(a, "1"), pin_of(c, "1")], "net":net}),
+        )?;
+        let trunk = s.project.drawn_wires[0].id;
+        let b = part(&mut s, corner.x, corner.y + 15.0, 0)?;
+        let p2 = pin_at(&s, b, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[corner, p2], "pins":[pin_of(b, "1")], "net":net}),
+        )?;
+        let branch = s.project.drawn_wires[1].id;
+        let branch_before = points(&s, branch)?;
+        assert!(
+            matches!(
+                s.execute("wire.remove_point", json!({"id": trunk, "index": 1}), None),
+                Err(Error::Invalid(ref m)) if m.contains("another wire ends on this vertex")
+            ),
+            "removing a tee vertex should refuse while a branch ends there"
+        );
+        assert_eq!(
+            points(&s, branch)?,
+            branch_before,
+            "the branch should be unchanged"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn moving_one_wire_off_a_shared_pin_leaves_the_other_wire_on_the_pin() -> Result<(), Error> {
         let mut s = Session::default();
         let r = part(&mut s, 0.0, 0.0, 0)?;
@@ -2620,10 +2661,7 @@ mod tests {
             "a 130-id translate should be one undo step"
         );
         for (i, id) in ids.iter().enumerate() {
-            let c = s
-                .project
-                .component(*id)
-                .ok_or_else(missing)?;
+            let c = s.project.component(*id).ok_or_else(missing)?;
             let expect = f64::from(i as u32) + 1.0;
             assert!(
                 (c.position.x - expect).abs() < 1e-6,
@@ -2793,11 +2831,7 @@ mod tests {
             footprint_ids
         );
         assert!(
-            s.project
-                .board
-                .footprints
-                .iter()
-                .all(|f| f.component != r2),
+            s.project.board.footprints.iter().all(|f| f.component != r2),
             "the part without a footprint should stay off the board"
         );
         Ok(())
@@ -2914,10 +2948,7 @@ mod tests {
             "a large selection move should be one undo step"
         );
         for (i, id) in ids.iter().enumerate() {
-            let c = s
-                .project
-                .component(*id)
-                .ok_or_else(missing)?;
+            let c = s.project.component(*id).ok_or_else(missing)?;
             let expect = f64::from(i as u32) + 1.0;
             assert!(
                 (c.position.x - expect).abs() < 1e-6,

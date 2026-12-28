@@ -12061,6 +12061,27 @@ fn pin_on_wire_endpoint(p: &Project, pin: &PinRef, point: Point) -> Result<(), E
     Ok(())
 }
 
+fn label_on_wire_endpoint(
+    p: &Project,
+    label_id: Id,
+    first: Point,
+    last: Point,
+) -> Result<(), Error> {
+    let label = p
+        .labels
+        .iter()
+        .find(|l| l.id == label_id)
+        .ok_or_else(missing)?;
+    let on_first = label.position.distance(first) <= WIRE_ENDPOINT_SNAP;
+    let on_last = label.position.distance(last) <= WIRE_ENDPOINT_SNAP;
+    if !on_first && !on_last {
+        return Err(Error::Invalid(
+            "label must lie on the first or last wire vertex".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn allocate_auto_net(p: &mut Project, next: &mut Id) -> Result<Id, Error> {
     let id = allocate(next)?;
     let mut index = p.nets.len() + 1;
@@ -16860,6 +16881,11 @@ fn run_command_part_7(
                 pin_on_wire_endpoint(p, &a.pins[0], a.points[0])?;
                 pin_on_wire_endpoint(p, &a.pins[1], *a.points.last().ok_or_else(missing)?)?;
             }
+            let first = *a.points.first().ok_or_else(missing)?;
+            let last = *a.points.last().ok_or_else(missing)?;
+            for label_id in &a.labels {
+                label_on_wire_endpoint(p, *label_id, first, last)?;
+            }
             let tee_net = a.tee.as_ref().and_then(|tee| {
                 p.drawn_wires
                     .iter()
@@ -17073,6 +17099,19 @@ fn run_command_part_8(
                 return Err(Error::Invalid(
                     "a junction sits on this vertex; move the junction first".into(),
                 ));
+            }
+            if let Some(net) = wire_before.net {
+                let spot = |a: Point, b: Point| a.distance(b) <= WIRE_ENDPOINT_SNAP;
+                if p.drawn_wires.iter().any(|w| {
+                    w.id != a.id
+                        && w.net == Some(net)
+                        && (w.points.first().is_some_and(|q| spot(*q, removed))
+                            || w.points.last().is_some_and(|q| spot(*q, removed)))
+                }) {
+                    return Err(Error::Invalid(
+                        "another wire ends on this vertex; delete or move the branch first".into(),
+                    ));
+                }
             }
             let is_bus = wire_before.net.is_none() && p.is_schematic_bus_wire(wire_before);
             let wire = p
@@ -26224,6 +26263,45 @@ mod tests {
         assert_eq!(s.project.nets.len(), 0);
         Ok(())
     }
+    #[test]
+    fn wire_place_refuses_a_label_not_on_an_endpoint() -> Result<(), Error> {
+        let mut s = Session::default();
+        disable_auto_sync(&mut s);
+        let net = s.execute("net.create", json!({"name":"GND"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let sym = s.execute(
+            "label.place",
+            json!({
+                "kind": "power",
+                "style": "ground",
+                "position": {"x": 15.0, "y": 0.0},
+                "text": "GND",
+                "net": net
+            }),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let err = s.execute(
+            "wire.place",
+            json!({
+                "points": [{"x": 0.0, "y": 0.0}, {"x": 30.0, "y": 0.0}],
+                "labels": [sym],
+                "net": net
+            }),
+            None,
+        );
+        assert!(
+            matches!(
+                err,
+                Err(Error::Invalid(ref m)) if m.contains("label must lie on the first or last wire vertex")
+            ),
+            "expected refusal for a label mid-wire, got {err:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn wire_place_refuses_conflicting_nets_without_explicit_net() -> Result<(), Error> {
         let mut s = Session::default();

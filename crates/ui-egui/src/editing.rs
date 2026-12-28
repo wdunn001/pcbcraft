@@ -405,13 +405,7 @@ impl App {
     /// # Rules
     /// - One command goes through `run` so Main's read-only guard and a single edit share one path.
     /// - Several commands use `selection.translate` so any selection size stays one undo step without the batch cap.
-    fn commit_move_commands(
-        &mut self,
-        ids: &[Id],
-        dx: f64,
-        dy: f64,
-        commands: &[Value],
-    ) -> bool {
+    fn commit_move_commands(&mut self, ids: &[Id], dx: f64, dy: f64, commands: &[Value]) -> bool {
         if commands.is_empty() {
             return false;
         }

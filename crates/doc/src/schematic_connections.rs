@@ -324,17 +324,15 @@ impl<'a> Drawing<'a> {
         let Some(stem) = bus_member_stem_for_net(self.project, net_name) else {
             return false;
         };
-        if let Some(head) = bus.points.first() {
-            if let Some(label) = self
+        if let Some(head) = bus.points.first()
+            && let Some(label) = self
                 .project
                 .labels
                 .iter()
                 .find(|l| l.kind == "bus" && same_spot(l.position, *head))
-            {
-                if let Some((bus_stem, _)) = parse_bus_notation(&label.text) {
-                    return bus_stem == stem.as_str();
-                }
-            }
+            && let Some((bus_stem, _)) = parse_bus_notation(&label.text)
+        {
+            return bus_stem == stem.as_str();
         }
         self.project.drawn_wires.iter().any(|stub| {
             stub.net == Some(net)
@@ -477,15 +475,13 @@ impl Project {
         let net = wire.net;
         let mut out = BTreeSet::new();
         let is_bus = net.is_none() && self.is_schematic_bus_wire(wire);
-        if is_bus {
-            if let Some(head) = wire.points.first() {
-                for label in &self.labels {
-                    if label.kind == "bus"
-                        && self.schematic_label_page(label) == wire_page
-                        && same_spot(label.position, *head)
-                    {
-                        out.insert(label.id);
-                    }
+        if is_bus && let Some(head) = wire.points.first() {
+            for label in &self.labels {
+                if label.kind == "bus"
+                    && self.schematic_label_page(label) == wire_page
+                    && same_spot(label.position, *head)
+                {
+                    out.insert(label.id);
                 }
             }
         }

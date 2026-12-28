@@ -172,7 +172,17 @@ impl Project {
     ) -> Result<BTreeSet<Id>, String> {
         let old = anchors(before, true);
         let now = anchors(self, false);
-        let at_now = |owner: Owner<'_>| now.iter().find(|a| a.owner == owner);
+        let owner_key = |owner: Owner<'_>| match owner {
+            Owner::Pin(c, pin, unit) => (0u8, c, unit, pin.to_string()),
+            Owner::Label(id) => (1, id, 0u32, String::new()),
+            Owner::Port(id) => (2, id, 0, String::new()),
+        };
+        let now_by_owner: BTreeMap<_, usize> = now
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (owner_key(a.owner), i))
+            .collect();
+        let at_now = |owner: Owner<'_>| now_by_owner.get(&owner_key(owner)).map(|&i| &now[i]);
         let moves: Vec<(usize, Move)> = old
             .iter()
             .enumerate()
@@ -225,10 +235,13 @@ impl Project {
             };
             let mut reached = vec![m.to];
             for other in &old {
+                if other.page != m.page || !same(other.at, m.from) {
+                    continue;
+                }
                 let Some(is) = at_now(other.owner) else {
                     continue;
                 };
-                if other.page != m.page || is.net != Some(net) || !same(other.at, m.from) {
+                if is.net != Some(net) {
                     continue;
                 }
                 if linked(other.owner) || reached.iter().any(|q| same(*q, is.at)) {
