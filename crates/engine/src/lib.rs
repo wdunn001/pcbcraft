@@ -3337,8 +3337,6 @@ impl Session {
     }
     pub fn batch(&mut self, commands: &[Command], expected: Option<u64>) -> Result<Value, Error> {
         self.check_revision(expected)?;
-        let commands =
-            follow::drop_redundant_label_nudges_in_batch(commands.to_vec(), &self.project);
         if commands.is_empty() || commands.len() > 128 {
             return Err(Error::Invalid("batch must contain 1–128 commands".into()));
         }
@@ -4716,7 +4714,7 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     let wire_page = p.schematic_drawn_wire_page(wire);
     let is_bus = net.is_none() && p.is_schematic_bus_wire(wire);
     if delta.x == 0.0 && delta.y == 0.0 || moved == old {
-        return Err(Error::Invalid("wire move is a no-op".into()));
+        return Ok(());
     }
     let wire = p
         .drawn_wires

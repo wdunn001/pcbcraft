@@ -137,8 +137,8 @@ impl Project {
     ///
     /// # Rules
     /// - See the module rules.
-    /// - Only wires `before` already had, and that the edit itself did not
-    ///   reshape, are moved.
+    /// - Only wires `before` already had are moved; a `wire.move` earlier in
+    ///   the same batch is kept while held ends catch up to their pins.
     /// - `new_id` supplies ids for the wires added to keep a connection.
     ///
     /// # Do not
@@ -268,7 +268,8 @@ impl Project {
             let Some(was) = before.drawn_wires.iter().find(|w| w.id == wire.id) else {
                 continue;
             };
-            if was.points != wire.points {
+            let batch_edited = was.points != wire.points;
+            if batch_edited {
                 let (Some(first), Some(last)) = (was.points.first(), was.points.last()) else {
                     continue;
                 };
@@ -281,9 +282,7 @@ impl Project {
                             && net.zip(m.net).is_some_and(|(n, mn)| n == mn)
                     })
                 };
-                if anchor_moves(*first) || anchor_moves(*last) {
-                    wire.points = was.points.clone();
-                } else {
+                if !(anchor_moves(*first) || anchor_moves(*last)) {
                     continue;
                 }
             }
@@ -340,7 +339,11 @@ impl Project {
                     }
                 }
             }
-            let mut points = was.points.clone();
+            let mut points = if batch_edited {
+                wire.points.clone()
+            } else {
+                was.points.clone()
+            };
             let together = start.zip(end).and_then(|(a, b)| {
                 let d = Point::new(a.to.x - a.from.x, a.to.y - a.from.y);
                 let e = Point::new(b.to.x - b.from.x, b.to.y - b.from.y);

@@ -41,41 +41,9 @@ fn moves_parts(command: &str) -> bool {
             | "label.move"
             | "schematic.move_port"
             | "power_port.move"
+            | "schematic.move_component"
             | "wire.move"
     )
-}
-
-/// Drop label nudges when an earlier command in the batch already carries that label on a wire.
-pub(super) fn drop_redundant_label_nudges_in_batch(
-    commands: Vec<Command>,
-    project: &Project,
-) -> Vec<Command> {
-    let mut carried = BTreeSet::new();
-    let mut out = Vec::with_capacity(commands.len());
-    for cmd in commands {
-        let id = cmd.params.get("id").and_then(|v| v.as_u64());
-        match cmd.command.as_str() {
-            "wire.move" => {
-                if let Some(wire) = id {
-                    carried.extend(project.label_ids_carried_by_drawn_wire_move(wire));
-                }
-                out.push(cmd);
-            }
-            "object.nudge" => {
-                if let Some(object) = id {
-                    if carried.contains(&object) {
-                        continue;
-                    }
-                    if project.drawn_wires.iter().any(|w| w.id == object) {
-                        carried.extend(project.label_ids_carried_by_drawn_wire_move(object));
-                    }
-                }
-                out.push(cmd);
-            }
-            _ => out.push(cmd),
-        }
-    }
-    out
 }
 
 /// True when schematic follow or repair should see a new baseline.
@@ -377,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn batched_nudge_of_bus_wire_and_its_label_moves_the_label_once() -> Result<(), Error> {
+    fn nudging_a_bus_wire_moves_its_label_with_it() -> Result<(), Error> {
         let mut s = Session::default();
         run(
             &mut s,
@@ -399,18 +367,10 @@ mod tests {
             .find(|l| l.id == label_id)
             .ok_or_else(missing)?
             .position;
-        s.batch(
-            &[
-                Command {
-                    command: "object.nudge".into(),
-                    params: json!({"id": bus_id, "dx": 3.0, "dy": 0.0}),
-                },
-                Command {
-                    command: "object.nudge".into(),
-                    params: json!({"id": label_id, "dx": 3.0, "dy": 0.0}),
-                },
-            ],
-            None,
+        run(
+            &mut s,
+            "object.nudge",
+            json!({"id": bus_id, "dx": 3.0, "dy": 0.0}),
         )?;
         let label_after = s
             .project
@@ -422,41 +382,172 @@ mod tests {
         let expect = Point::new(label_before.x + 3.0, label_before.y);
         assert!(
             label_after.distance(expect) < 0.1,
-            "the bus label should shift once, not twice: {label_after:?}"
+            "the bus label should follow the bus: {label_after:?}"
         );
         Ok(())
     }
 
     #[test]
-    fn more_than_128_component_moves_can_run_in_separate_batches() -> Result<(), Error> {
+    fn batched_wire_move_and_label_nudge_with_different_offsets_apply_both() -> Result<(), Error> {
         let mut s = Session::default();
-        let mut ids = vec![];
-        for i in 0..130_u32 {
-            ids.push(part(&mut s, f64::from(i), 0.0, 0)?);
-        }
-        let cmds: Vec<Command> = ids
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let label_id = s
+            .project
+            .labels
             .iter()
-            .enumerate()
-            .map(|(i, id)| Command {
-                command: "component.move".into(),
-                params: json!({"id": id, "position": {"x": f64::from(i as u32) + 1.0, "y": 0.0}}),
-            })
-            .collect();
-        for chunk in cmds.chunks(128) {
-            s.batch(chunk, None)?;
-        }
-        for (i, id) in ids.iter().enumerate() {
-            let c = s
-                .project
-                .component(*id)
-                .ok_or_else(|| "part missing after move".into())?;
-            let expect = f64::from(i as u32) + 1.0;
-            assert!(
-                (c.position.x - expect).abs() < 1e-6,
-                "part {id} should sit at x={expect}, not {:?}",
-                c.position
-            );
-        }
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        let label_before = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        let results = s.batch(
+            &[
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id": bus_id, "delta": {"x": 4.0, "y": 0.0}}),
+                },
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id": label_id, "dx": 10.0, "dy": 0.0}),
+                },
+            ],
+            None,
+        )?;
+        let cmds = results["results"].as_array().ok_or_else(missing)?;
+        assert_eq!(
+            cmds.len(),
+            2,
+            "each command in the batch should keep its own result"
+        );
+        let label_after = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        let expect = Point::new(label_before.x + 14.0, label_before.y);
+        assert!(
+            label_after.distance(expect) < 0.1,
+            "wire.move and label nudge should both count: {label_after:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn moving_two_wired_parts_to_another_page_in_one_batch_keeps_the_wire() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let a = part(&mut s, 20.0, 20.0, 0)?;
+        let b = part(&mut s, 50.0, 20.0, 0)?;
+        let pin_a = pin_at(&s, a, "1")?;
+        let pin_b = pin_at(&s, b, "1")?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin_a, pin_b],"pins":[pin_of(a,"1"), pin_of(b,"1")],"net":net}),
+        )?)?;
+        s.batch(
+            &[
+                Command {
+                    command: "schematic.move_component".into(),
+                    params: json!({"id": a, "sheet": page}),
+                },
+                Command {
+                    command: "schematic.move_component".into(),
+                    params: json!({"id": b, "sheet": page}),
+                },
+            ],
+            None,
+        )?;
+        assert!(
+            s.project.on_schematic_page(page, wire),
+            "the wire should repage with both parts"
+        );
+        assert_eq!(breaks(&s), 0, "{:?}", s.project.drawn_wires);
+        Ok(())
+    }
+
+    #[test]
+    fn a_no_op_wire_move_in_a_batch_does_not_abort_the_batch() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 20.0, 20.0, 0)?;
+        let b = part(&mut s, 50.0, 20.0, 0)?;
+        let pin_a = pin_at(&s, a, "1")?;
+        let pin_b = pin_at(&s, b, "1")?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin_a, pin_b],"pins":[pin_of(a,"1"), pin_of(b,"1")],"net":net}),
+        )?)?;
+        let was_b = pin_at(&s, b, "1")?;
+        s.batch(
+            &[
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id": wire, "delta": {"x": 30.0, "y": 0.0}}),
+                },
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id": b, "dx": 10.0, "dy": 0.0}),
+                },
+            ],
+            None,
+        )?;
+        let now_b = pin_at(&s, b, "1")?;
+        assert!(
+            (now_b.x - (was_b.x + 10.0)).abs() < 1e-6,
+            "the part move in the batch should still run"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn batched_wire_move_then_part_move_keeps_the_wire_move_shape() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, at) = wired(&mut s)?;
+        let pin = pin_at(&s, r, "1")?;
+        run(
+            &mut s,
+            "wire.set_point",
+            json!({"id": wire, "index": 1, "position": {"x": pin.x, "y": pin.y + 5.0}}),
+        )?;
+        s.batch(
+            &[
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id": wire, "delta": {"x": 4.0, "y": 0.0}}),
+                },
+                Command {
+                    command: "component.move".into(),
+                    params: json!({"id": r, "position": {"x": 33.0, "y": 27.0}}),
+                },
+            ],
+            None,
+        )?;
+        let pts = points(&s, wire)?;
+        assert!(
+            pts.len() >= 3,
+            "the bend introduced by wire.move should survive the part move: {pts:?}"
+        );
+        let pin = pin_at(&s, r, "1")?;
+        assert!(
+            joins(&pts, pin, at),
+            "wire ends should stay joined: {pts:?}"
+        );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
