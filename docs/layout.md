@@ -97,7 +97,11 @@ The kind is read back from the stored layers and polygon, `pad.table` lists it, 
 
 Half pads (clipped by the board edge) and castellated hole rows are not part of this slice. The `footprint.set_castellated` flag stays as it was.
 
-A free pad is an ordinary part, so clearance checks, net connectivity, Gerber, drill and placement output, undo and saving treat it like any other pad.
+Clearance checks, net connectivity, Gerber, drill, undo and saving treat a free pad like any other pad.
+
+### Bare pads
+
+A bare pad, test point, mounting pad or fiducial is copper or a hole with nothing to buy or mount. It is the test point kind, or a footprint whose name starts with `Fiducial`, `MountingHole`, `MountingPad`, `TestPoint_Pad`, `TestPoint_THTPad` or `TestPoint_Plated`. The 3D view shows its copper, mask opening and hole with no body. It is left out of the bill of materials, placement files, board model bodies, the Parts list and the Parts table, and its Properties has no sourcing or assembly fields. A layer lists it under Pads. A maker, a maker's part number, a declared body or a 3D model makes it a part again.
 
 ## Hiding and picking a layer
 

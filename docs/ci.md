@@ -77,6 +77,12 @@ or a tag that may not contain the action. Two jobs on one runner
 cannot rewrite each other's registry, because each has its own cargo home. The unit and E2E jobs move the build output
 to a larger disk when the runner's work folder is small.
 
+### Caches on the runners
+
+The Rust cache key hashes the installed toolchains and every `CARGO_*`, `RUST*` and compiler variable, so two runners that differ in any of them cannot share a cache, and only runs on `main` save one. Every runner container must therefore carry the same set. Set the job and test thread counts nowhere: cargo and the test harness read the container's processor limit. The containers set `PCBCRAFT_ONE_TOOLCHAIN=1`, and the Rust setup action then removes every toolchain but the pinned one.
+
+The containers also compile through sccache, with a size cap, in a directory on the host. Runners reserved for `main` and runners that build pull requests mount different directories, so nothing a pull request compiles reaches a build of `main`. The deploy and coverage jobs set `RUSTC_WRAPPER` to empty and compile from source.
+
 ### Duration and cache tracking
 
 Each job in `ci.yml` (except CI result), and each self-hosted job in `nightly.yml`,

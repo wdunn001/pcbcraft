@@ -129,6 +129,9 @@ pub fn part_boxes(project: &Project) -> Vec<PartBox> {
             continue;
         };
         let component = project.component(fp.component);
+        if component.is_some_and(pcbcraft_doc::Component::is_bare_pad) {
+            continue;
+        }
         let height = component_body_height(component);
         let bottom = is_bottom_side(fp);
         let corners = [

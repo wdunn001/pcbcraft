@@ -552,10 +552,38 @@ pub struct ComponentField {
 /// Legacy component property that keeps a part out of the bill of materials.
 /// Prefer `component.set_in_bom`; this field is still honoured on load.
 pub const BOM_EXCLUDE_FIELD: &str = "Exclude from BOM";
+/// Footprint name prefixes of items that are only copper or a hole.
+const BARE_PAD_FOOTPRINTS: [&str; 6] = [
+    "Fiducial",
+    "MountingHole",
+    "MountingPad",
+    "TestPoint_Pad",
+    "TestPoint_THTPad",
+    "TestPoint_Plated",
+];
 impl Component {
+    /// True for a bare pad, test point, mounting pad or fiducial: copper or a hole on the
+    /// board with nothing to buy or mount.
+    ///
+    /// # Rules
+    /// - It is the test point kind, or its footprint has one of the bare pad names.
+    /// - A maker, a maker's part number, a declared body or a 3D model makes it a part.
+    pub fn is_bare_pad(&self) -> bool {
+        let definition = self.library_footprint.as_ref().map(|l| &l.definition);
+        let bare = self.kind == "test_point"
+            || definition.is_some_and(|d| {
+                BARE_PAD_FOOTPRINTS
+                    .iter()
+                    .any(|prefix| d.name.starts_with(prefix))
+            });
+        bare && self.mpn().is_empty()
+            && self.manufacturer().is_empty()
+            && self.field("body").is_none()
+            && definition.is_none_or(|d| d.model.is_none() && d.box_body.is_none())
+    }
     /// True when the part is included in BOM exports (variants may still omit it).
     pub fn in_bom(&self) -> bool {
-        if !self.include_in_bom {
+        if !self.include_in_bom || self.is_bare_pad() {
             return false;
         }
         !self
@@ -564,7 +592,7 @@ impl Component {
     }
     /// True when the part is included in placement exports (variants may still omit it).
     pub fn in_placement(&self) -> bool {
-        self.include_in_placement
+        self.include_in_placement && !self.is_bare_pad()
     }
     /// Value of a named component property, if the component carries it.
     pub fn field(&self, key: &str) -> Option<&str> {

@@ -134,6 +134,9 @@ jobs:
     runs-on: [self-hosted, pcbcraft-laptop]
     permissions:
       contents: read
+    env:
+      # cargo-llvm-cov compiles with its own flags; keep the shared compile cache out.
+      RUSTC_WRAPPER: ""
     steps:
       - name: Note the start time
         run: echo "PCB_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"

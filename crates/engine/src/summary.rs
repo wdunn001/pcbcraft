@@ -30,8 +30,19 @@ pub(crate) fn build(project: &Project) -> Value {
     let empty = Vec::new();
     let components = components.unwrap_or(&empty);
 
+    let bare: std::collections::BTreeSet<u64> = project
+        .components
+        .iter()
+        .filter(|c| c.is_bare_pad())
+        .map(|c| c.id)
+        .collect();
+    let listed = |c: &&Value| {
+        !c.get("id")
+            .and_then(Value::as_u64)
+            .is_some_and(|id| bare.contains(&id))
+    };
     let mut parts = Vec::new();
-    for c in components {
+    for c in components.iter().filter(listed) {
         let footprint = c
             .pointer("/library_footprint/name")
             .and_then(Value::as_str)
@@ -99,7 +110,7 @@ pub(crate) fn build(project: &Project) -> Value {
             "outline_kind": if board.get("outline").is_some_and(|o| !o.is_null()) { "polygon" } else { "rectangle" },
         },
         "counts": {
-            "components": components.len(),
+            "components": components.len() - bare.len(),
             "footprints": count(&board, "footprints"),
             "tracks": count(&board, "tracks"),
             "vias": count(&board, "vias"),

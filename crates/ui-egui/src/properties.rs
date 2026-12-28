@@ -110,6 +110,8 @@ impl App {
         self.properties_header(ui, &c.reference, &c.kind);
         let footprint = self.project.footprint(id).cloned();
         let on_board = footprint.is_some();
+        // A bare pad is copper or a hole: it has no value, footprint name or part data.
+        let bare = c.is_bare_pad();
         section(
             ui,
             "general",
@@ -144,6 +146,9 @@ impl App {
                     if before != self.selected_unit {
                         self.load_properties();
                     }
+                }
+                if bare {
+                    return;
                 }
                 let mut commit = false;
                 form_row(
@@ -412,92 +417,99 @@ impl App {
         if on_board {
             self.pads_section(ui, id);
         }
-        section(
-            ui,
-            "manufacturing",
-            &t!("props.manufacturing"),
-            &t!("props.manufacturing.tip"),
-            |ui| {
-                if let Some(f) = &footprint {
-                    let mut locked = f.locked == Some(true);
-                    let was = locked;
-                    toggle_row(
-                        ui,
-                        ROW,
-                        &t!("board.inspector.lock_in_place"),
-                        &t!("board.inspector.freeze_this_part_so_no"),
-                        &mut locked,
-                    );
-                    if locked != was {
-                        self.run("footprint.set_locked", json!({"id": id, "locked": locked}));
-                    }
-                }
-                {
-                    let mut in_bom = c.include_in_bom;
-                    let was_in_bom = in_bom;
-                    toggle_row(
-                        ui,
-                        ROW,
-                        &t!("props.manufacturing.include_in_bom"),
-                        &t!("props.manufacturing.include_in_bom.tip"),
-                        &mut in_bom,
-                    );
-                    if in_bom != was_in_bom {
-                        self.run(
-                            "component.set_in_bom",
-                            json!({"id": c.id, "in_bom": in_bom}),
+        if !bare || on_board {
+            section(
+                ui,
+                "manufacturing",
+                &t!("props.manufacturing"),
+                &t!("props.manufacturing.tip"),
+                |ui| {
+                    if let Some(f) = &footprint {
+                        let mut locked = f.locked == Some(true);
+                        let was = locked;
+                        toggle_row(
+                            ui,
+                            ROW,
+                            &t!("board.inspector.lock_in_place"),
+                            &t!("board.inspector.freeze_this_part_so_no"),
+                            &mut locked,
                         );
+                        if locked != was {
+                            self.run("footprint.set_locked", json!({"id": id, "locked": locked}));
+                        }
                     }
-                }
-                {
-                    let mut in_placement = c.include_in_placement;
-                    let was_in_placement = in_placement;
-                    toggle_row(
-                        ui,
-                        ROW,
-                        &t!("props.manufacturing.include_in_placement"),
-                        &t!("props.manufacturing.include_in_placement.tip"),
-                        &mut in_placement,
-                    );
-                    if in_placement != was_in_placement {
-                        self.run(
-                            "component.set_in_placement",
-                            json!({"id": c.id, "in_placement": in_placement}),
-                        );
+                    if bare {
+                        return;
                     }
-                }
-                let sheet = Self::datasheet_url(c.field(&t!("board.inspector.datasheet")));
-                form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
-                    if ghost_button(
-                        ui,
-                        None,
-                        &t!("board.inspector.view_datasheet"),
-                        &if sheet.is_some() {
-                            t!("board.inspector.open_this_part_s_datasheet")
-                        } else {
-                            t!("board.inspector.this_part_has_no_web")
-                        },
-                        Size::Small,
-                        sheet.is_some(),
-                    )
-                    .clicked()
-                        && let Some(url) = sheet.clone()
                     {
-                        self.open_datasheet(ui.ctx(), url);
+                        let mut in_bom = c.include_in_bom;
+                        let was_in_bom = in_bom;
+                        toggle_row(
+                            ui,
+                            ROW,
+                            &t!("props.manufacturing.include_in_bom"),
+                            &t!("props.manufacturing.include_in_bom.tip"),
+                            &mut in_bom,
+                        );
+                        if in_bom != was_in_bom {
+                            self.run(
+                                "component.set_in_bom",
+                                json!({"id": c.id, "in_bom": in_bom}),
+                            );
+                        }
                     }
-                });
-            },
-        );
-        if self
-            .project
-            .board
-            .footprints
-            .iter()
-            .any(|f| f.component == c.id)
-        {
-            self.placement_machine_section(ui, c.id);
+                    {
+                        let mut in_placement = c.include_in_placement;
+                        let was_in_placement = in_placement;
+                        toggle_row(
+                            ui,
+                            ROW,
+                            &t!("props.manufacturing.include_in_placement"),
+                            &t!("props.manufacturing.include_in_placement.tip"),
+                            &mut in_placement,
+                        );
+                        if in_placement != was_in_placement {
+                            self.run(
+                                "component.set_in_placement",
+                                json!({"id": c.id, "in_placement": in_placement}),
+                            );
+                        }
+                    }
+                    let sheet = Self::datasheet_url(c.field(&t!("board.inspector.datasheet")));
+                    form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
+                        if ghost_button(
+                            ui,
+                            None,
+                            &t!("board.inspector.view_datasheet"),
+                            &if sheet.is_some() {
+                                t!("board.inspector.open_this_part_s_datasheet")
+                            } else {
+                                t!("board.inspector.this_part_has_no_web")
+                            },
+                            Size::Small,
+                            sheet.is_some(),
+                        )
+                        .clicked()
+                            && let Some(url) = sheet.clone()
+                        {
+                            self.open_datasheet(ui.ctx(), url);
+                        }
+                    });
+                },
+            );
         }
-        self.sourcing_section(ui, c);
+        if !bare {
+            if self
+                .project
+                .board
+                .footprints
+                .iter()
+                .any(|f| f.component == c.id)
+            {
+                self.placement_machine_section(ui, c.id);
+            }
+            self.sourcing_section(ui, c);
+        }
         egui::Frame::NONE
             .inner_margin(egui::Margin::ZERO)
             .show(ui, |ui| {
@@ -526,15 +538,16 @@ impl App {
                     {
                         self.duplicate_selection();
                     }
-                    if secondary_button(
-                        ui,
-                        None,
-                        &t!("board.inspector.assign_footprint_in_libraries"),
-                        &t!("board.inspector.assign_footprint_in_libraries.tip"),
-                        Size::Normal,
-                        true,
-                    )
-                    .clicked()
+                    if !bare
+                        && secondary_button(
+                            ui,
+                            None,
+                            &t!("board.inspector.assign_footprint_in_libraries"),
+                            &t!("board.inspector.assign_footprint_in_libraries.tip"),
+                            Size::Normal,
+                            true,
+                        )
+                        .clicked()
                     {
                         self.open_library_collections();
                         self.library.kind = true;

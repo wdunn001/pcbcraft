@@ -56,6 +56,9 @@ impl ParametricBody {
 /// [`crate::board_mesh`]. Otherwise: stored `body` field, footprint name
 /// grammar, then pad-pattern inference.
 pub(crate) fn resolve(fp: &Footprint, component: Option<&Component>) -> Option<ParametricBody> {
+    if component.is_some_and(Component::is_bare_pad) {
+        return None;
+    }
     let name = component
         .and_then(|c| c.library_footprint.as_ref())
         .map(|l| l.definition.name.as_str());
