@@ -363,7 +363,7 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
                 .into_iter()
                 .flatten()
             {
-                if drawing.held(page, net, *end, wire.id, true) {
+                if drawing.held(page, net, *end, wire.id, true, &[]) {
                     continue;
                 }
                 let near = nearest_pin(project, page, net, *end)

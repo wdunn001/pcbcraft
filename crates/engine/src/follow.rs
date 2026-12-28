@@ -18,6 +18,36 @@
 
 use super::*;
 use pcbcraft_doc::WiringRepair;
+use std::cell::RefCell;
+
+thread_local! {
+    static CO_MOVING_WIRES: RefCell<Vec<Id>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Remember every `wire.move` in the current batch so each move can ignore the
+/// others while working out which ends stay put.
+pub(super) fn begin_co_moving_wires(commands: &[Command]) {
+    let ids: Vec<Id> = commands
+        .iter()
+        .filter_map(|c| {
+            if c.command != "wire.move" {
+                return None;
+            }
+            c.params.get("id").and_then(|v| v.as_u64())
+        })
+        .collect();
+    CO_MOVING_WIRES.with(|cell| *cell.borrow_mut() = ids);
+}
+
+/// Drop the remembered `wire.move` list after a batch finishes.
+pub(super) fn end_co_moving_wires() {
+    CO_MOVING_WIRES.with(|cell| cell.borrow_mut().clear());
+}
+
+/// Other drawn wires moving in the same batch as the current `wire.move`.
+pub(super) fn co_moving_wires() -> Vec<Id> {
+    CO_MOVING_WIRES.with(|cell| cell.borrow().clone())
+}
 
 /// True when wiring settle is deferred until a later command in the batch.
 pub(super) fn defers_wiring_settle(command: &str, following: Option<&str>) -> bool {
@@ -2500,6 +2530,110 @@ mod tests {
             "{:?}",
             pcbcraft_doc::schematic_wiring_breaks(&s.project)
         );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    fn spot(a: Point, b: Point) -> bool {
+        a.distance(b) < 0.05
+    }
+
+    #[test]
+    fn moving_two_selected_wires_together_carries_their_joint() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 10.0, 10.0, 0)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let p2 = pin_at(&s, b, "1")?;
+        let joint = Point::new(10.0, 0.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"J"}))?)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(a,"1"),pin_of(b,"1")]}),
+        )?;
+        let wire_a = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1,joint],"pins":[pin_of(a,"1")],"net":net}),
+        )?)?;
+        let wire_b = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[joint,p2],"pins":[pin_of(b,"1")],"net":net}),
+        )?)?;
+        s.batch(
+            &[wire_a, wire_b].map(|id| Command {
+                command: "wire.move".into(),
+                params: json!({"id":id,"delta":{"x":0.0,"y":5.0}}),
+            }),
+            None,
+        )?;
+        let after_a = points(&s, wire_a)?;
+        let after_b = points(&s, wire_b)?;
+        let shifted_joint = Point::new(joint.x, joint.y + 5.0);
+        assert!(
+            after_a.iter().any(|q| spot(*q, shifted_joint)),
+            "wire A should meet wire B at the moved joint: {after_a:?}"
+        );
+        assert!(
+            after_b.iter().any(|q| spot(*q, shifted_joint)),
+            "wire B should meet wire A at the moved joint: {after_b:?}"
+        );
+        assert!(
+            !after_a.iter().any(|q| spot(*q, joint)),
+            "wire A should not keep a leg at the old joint: {before_a:?} -> {after_a:?}"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_a_tee_with_all_three_parts_carries_the_junction() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let c = part(&mut s, 20.0, -20.0, 0)?;
+        let tee = Point::new(20.0, 0.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"T"}))?)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(a,"2"),pin_of(b,"1"),pin_of(c,"1")]}),
+        )?;
+        let pa = pin_at(&s, a, "2")?;
+        let pb = pin_at(&s, b, "1")?;
+        let pc = pin_at(&s, c, "1")?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pa,tee],"pins":[pin_of(a,"2")],"net":net}),
+        )?)?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[tee,pb],"pins":[pin_of(b,"1")],"net":net}),
+        )?)?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[tee,pc],"pins":[pin_of(c,"1")],"net":net}),
+        )?)?;
+        s.batch(
+            &[a, b, c].map(|id| Command {
+                command: "object.nudge".into(),
+                params: json!({"id":id,"dx":5.0,"dy":3.0}),
+            }),
+            None,
+        )?;
+        let moved_tee = Point::new(tee.x + 5.0, tee.y + 3.0);
+        let shared = s
+            .project
+            .drawn_wires
+            .iter()
+            .filter(|w| w.net == Some(net))
+            .all(|w| w.points.iter().any(|q| spot(*q, moved_tee)));
+        assert!(shared, "every leg should meet at the moved tee");
         assert_eq!(breaks(&s), 0);
         Ok(())
     }

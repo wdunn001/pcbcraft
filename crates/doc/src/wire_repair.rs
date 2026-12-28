@@ -180,7 +180,7 @@ impl Project {
                 .filter_map(|(i, w)| {
                     let (net, page) = (w.net?, drawing.wire_page(i));
                     let held = |q: Option<&Point>| {
-                        q.is_some_and(|q| drawing.held(page, net, *q, w.id, false))
+                        q.is_some_and(|q| drawing.held(page, net, *q, w.id, false, &[]))
                     };
                     Some((w.id, held(w.points.first()), held(w.points.last())))
                 })
@@ -193,7 +193,9 @@ impl Project {
                     let net = w.net?;
                     let (_, first, last) = joined.iter().find(|(id, ..)| *id == w.id)?;
                     let loose = |q: Option<&Point>| {
-                        q.is_some_and(|q| !drawing.held(drawing.wire_page(i), net, *q, w.id, false))
+                        q.is_some_and(|q| {
+                            !drawing.held(drawing.wire_page(i), net, *q, w.id, false, &[])
+                        })
                     };
                     if *first && loose(w.points.first()) {
                         Some((i, true))
@@ -236,7 +238,7 @@ impl Project {
                         [w.points.first(), w.points.last()]
                             .into_iter()
                             .flatten()
-                            .any(|q| !drawing.held(drawing.wire_page(i), net, *q, w.id, true))
+                            .any(|q| !drawing.held(drawing.wire_page(i), net, *q, w.id, true, &[]))
                             .then_some(w.id)
                     })
                     .collect()

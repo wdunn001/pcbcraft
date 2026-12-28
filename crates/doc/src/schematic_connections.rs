@@ -361,7 +361,18 @@ impl<'a> Drawing<'a> {
 
     /// True when `at` on `page` is held by a pin, symbol, label, port or a
     /// vertex of another wire of `net`. `dots` also counts a junction dot.
-    pub(crate) fn held(&self, page: Id, net: Id, at: Point, skip_wire: Id, dots: bool) -> bool {
+    ///
+    /// `co_moving` lists other drawn wires that move in the same batch; their
+    /// vertices do not hold this end while the batch is applied.
+    pub(crate) fn held(
+        &self,
+        page: Id,
+        net: Id,
+        at: Point,
+        skip_wire: Id,
+        dots: bool,
+        co_moving: &[Id],
+    ) -> bool {
         self.points
             .iter()
             .any(|a| a.page == page && same_spot(a.at, at) && a.net.is_some_and(|n| n == net))
@@ -372,6 +383,7 @@ impl<'a> Drawing<'a> {
                 .zip(&self.wire_pages)
                 .any(|(w, on)| {
                     w.id != skip_wire
+                        && !co_moving.contains(&w.id)
                         && *on == page
                         && w.net == Some(net)
                         && w.points.iter().any(|q| same_spot(*q, at))
@@ -522,15 +534,71 @@ impl Project {
                     }
             })
         };
-        let held = |at: Point| drawing.held(page, net, at, wire.id, false);
+        let held = |at: Point| drawing.held(page, net, at, wire.id, false, &[]);
         if !held(first) || !held(last) {
             return true;
         }
         let (first_moves, last_moves) = (moved_by_batch(first), moved_by_batch(last));
-        match (first_moves, last_moves) {
-            (false, false) => true,
-            (true, true) => false,
-            _ => false,
+        let joint_slides = |at: Point, pin_moves: bool| -> bool {
+            if pin_moves {
+                return false;
+            }
+            self.wire_joint_moves_with_selection(wire, page, net, at, &selected)
+        };
+        if joint_slides(first, first_moves) || joint_slides(last, last_moves) {
+            return true;
         }
+        if !first_moves && !last_moves {
+            return true;
+        }
+        false
+    }
+
+    /// True when `at` is a wire to wire joint and every wire there has its other
+    /// end on a pin, symbol or port in `selected`.
+    fn wire_joint_moves_with_selection(
+        &self,
+        wire: &DrawnWire,
+        page: Id,
+        net: Id,
+        at: Point,
+        selected: &BTreeSet<Id>,
+    ) -> bool {
+        let anchors = connection_points(self, true);
+        let pin_at = |point: Point| -> bool {
+            anchors.iter().any(|a| {
+                a.page == page
+                    && a.net == Some(net)
+                    && same_spot(a.at, point)
+                    && match a.owner {
+                        ConnectionOwner::Pin(component, _, _) => selected.contains(&component),
+                        ConnectionOwner::Label(id) | ConnectionOwner::Port(id) => {
+                            selected.contains(&id)
+                        }
+                    }
+            })
+        };
+        let mut saw = false;
+        for other in &self.drawn_wires {
+            if other.id == wire.id || other.net != Some(net) {
+                continue;
+            }
+            if self.schematic_drawn_wire_page(other) != page {
+                continue;
+            }
+            let (Some(&first), Some(&last)) = (other.points.first(), other.points.last()) else {
+                continue;
+            };
+            let on_joint = same_spot(first, at) || same_spot(last, at);
+            if !on_joint {
+                continue;
+            }
+            saw = true;
+            let far = if same_spot(first, at) { last } else { first };
+            if !pin_at(far) {
+                return false;
+            }
+        }
+        saw
     }
 }

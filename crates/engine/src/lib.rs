@@ -3697,6 +3697,19 @@ fn apply_edits(
     commands: &[Command],
     revision: u64,
 ) -> Result<Vec<Value>, Error> {
+    follow::begin_co_moving_wires(commands);
+    let outcome = apply_edits_inner(config, candidate, next, commands, revision);
+    follow::end_co_moving_wires();
+    outcome
+}
+
+fn apply_edits_inner(
+    config: &user_config::UserConfig,
+    candidate: &mut Project,
+    next: &mut Id,
+    commands: &[Command],
+    revision: u64,
+) -> Result<Vec<Value>, Error> {
     let mut results = vec![];
     let mut wiring = follow::Follow::start(candidate);
     for (at, command) in commands.iter().enumerate() {
@@ -4700,7 +4713,9 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     if !delta.valid() {
         return Err(Error::Invalid("wire move is out of range".into()));
     }
-    let moved = p.dragged_wire_points(id, delta).ok_or_else(missing)?;
+    let moved = p
+        .dragged_wire_points(id, delta, &follow::co_moving_wires())
+        .ok_or_else(missing)?;
     if !moved.iter().all(|point| point.valid()) {
         return Err(Error::Invalid("wire vertex is out of range".into()));
     }
@@ -16874,9 +16889,7 @@ fn run_command_part_8(
             }
             let removed = wire_before.points[at];
             if p.labels.iter().any(|l| {
-                l.kind == "junction"
-                    && wire_before.net == Some(l.net)
-                    && l.position == removed
+                l.kind == "junction" && wire_before.net == Some(l.net) && l.position == removed
             }) {
                 return Err(Error::Invalid(
                     "a junction sits on this vertex; move the junction first".into(),

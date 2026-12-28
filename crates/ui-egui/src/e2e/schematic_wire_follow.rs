@@ -468,6 +468,72 @@ fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(
 }
 
 #[test]
+fn a_newcomer_group_moves_two_connected_wires_together() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, pin_a) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 10.0, 10.0)?;
+    let pin_b = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let joint = Point::new(10.0, 0.0);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [pin_a, joint],
+            "pins": [{"component": a, "pin": "1"}],
+            "net": net
+        }),
+    );
+    let wire_a = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the first wire should be placed")?
+        .id;
+    app.run(
+        "wire.place",
+        json!({
+            "points": [joint, pin_b],
+            "pins": [{"component": b, "pin": "1"}],
+            "net": net
+        }),
+    );
+    let wire_b = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the second wire should be placed")?
+        .id;
+    app.set_selection(vec![wire_a, wire_b]);
+    app.move_selection(0.0, 5.0);
+    let moved_joint = Point::new(joint.x, joint.y + 5.0);
+    for (id, label) in [(wire_a, "first"), (wire_b, "second")] {
+        let pts = app
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.points.clone())
+            .ok_or("the wire should remain")?;
+        assert!(
+            pts.iter().any(|q| q.distance(moved_joint) < 0.05),
+            "the {label} wire should meet at the moved joint: {pts:?}"
+        );
+        assert!(
+            !pts.iter().any(|q| q.distance(joint) < 0.05),
+            "the {label} wire should not keep the old joint: {pts:?}"
+        );
+    }
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_moves_a_power_symbol_and_its_wire_together() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     let (r, pin) = resistor(&mut app, 0.0, 18.0)?;

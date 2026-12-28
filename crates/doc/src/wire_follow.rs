@@ -93,7 +93,12 @@ impl Project {
     ///
     /// # Do not
     /// - Apply it to a pin to pin connection record; it has no vertices.
-    pub fn dragged_wire_points(&self, id: Id, delta: Point) -> Option<Vec<Point>> {
+    pub fn dragged_wire_points(
+        &self,
+        id: Id,
+        delta: Point,
+        co_moving: &[Id],
+    ) -> Option<Vec<Point>> {
         let wire = self.drawn_wires.iter().find(|w| w.id == id)?;
         let page = self.schematic_drawn_wire_page(wire);
         let (first, last) = (*wire.points.first()?, *wire.points.last()?);
@@ -103,7 +108,7 @@ impl Project {
             let Some(n) = net else {
                 return false;
             };
-            drawing.held(page, n, q, id, false)
+            drawing.held(page, n, q, id, false, co_moving)
         };
         let (hold_first, hold_last) = (held(first), held(last));
         let mut points: Vec<Point> = wire
