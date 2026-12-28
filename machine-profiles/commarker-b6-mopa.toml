@@ -1,11 +1,11 @@
-# Source: ComMarker store sheet and community speed reports.
-# Retrieved: 2026-10-29
+# Source: marking and cleaning passes from https://blog.commarker.com/archives/49730. Other operations are unproven starting points.
+# Retrieved: 2026-12-27
 id = "commarker-b6-mopa"
-name = "ComMarker B6 MOPA"
+name = "ComMarker B6 MOPA 60 W, 150 mm lens"
 kind = "laser_galvo"
 vendor = "ComMarker"
 model = "B6 MOPA"
-notes = "Galvo fiber laser. Starting values from forum reports and the store sheet; none are verified on the owner unit, so run a test grid first. Wattage is a placeholder."
+notes = "Galvo fiber laser with a 60 W MOPA source and the 150 mm lens. The marking and cleaning passes are confirmed in use on a 60 W unit with the 150 mm lens; they started from https://blog.commarker.com/archives/49730. Every other operation needs a test grid first. Mask sensitive areas with polyimide tape. High frequency cleaning lifts oxidation without etching again. Inspect after each pass and adjust if traces become faint."
 
 [work_area]
 x = 150.0
@@ -25,13 +25,29 @@ invert = false
 [laser]
 field_x_mm = 150.0
 field_y_mm = 150.0
-source_watts = 30.0
+source_watts = 60.0
 wavelength_nm = 1064.0
-lens_options_mm = [150.0, 300.0]
+lens_options_mm = [150.0]
+# The smallest rivet on hand. Vias on a design with this laser take its size.
+via_rivet = "M0.9x2.5"
 frequency_khz_min = 1.0
 frequency_khz_max = 4000.0
 pulse_width_ns_min = 2.0
 pulse_width_ns_max = 350.0
+
+# Hollow rivet sizes for vias, outer barrel diameter by length. Add the sizes
+# you have and measure the head diameter; none is assumed.
+[[laser.rivet]]
+name = "M0.9x2.5"
+barrel_mm = 0.9
+length_mm = 2.5
+# Provisional via pad for soldering this rivet, not a measurement.
+pad_mm = 1.8
+
+[[laser.rivet]]
+name = "M1.7x5"
+barrel_mm = 1.7
+length_mm = 5.0
 
 [[laser.operation]]
 name = "fiducials"
@@ -84,15 +100,16 @@ verified = false
 [[laser.operation]]
 name = "legend"
 mode = "fill"
-speed_mm_s = 1500.0
-power_percent = 35.0
-passes = 1
-frequency_khz = 60.0
-pulse_width_ns = 50.0
-line_interval_mm = 0.03
+speed_mm_s = 1000.0
+power_percent = 100.0
+passes = 4
+frequency_khz = 40.0
+pulse_width_ns = 200.0
+line_interval_mm = 0.05
 hatch_angle_deg = 0.0
 angle_increment_deg = 90.0
-verified = false
+verified = true
+source = "https://blog.commarker.com/archives/49730"
 
 [[laser.operation]]
 name = "stencil-cut"
@@ -104,3 +121,39 @@ frequency_khz = 30.0
 pulse_width_ns = 350.0
 kerf_offset_mm = 0.02
 verified = false
+
+[[laser.operation]]
+name = "drill-cut"
+mode = "line"
+speed_mm_s = 750.0
+power_percent = 100.0
+passes = 2
+frequency_khz = 25.0
+pulse_width_ns = 200.0
+kerf_offset_mm = 0.0
+verified = false
+
+[[laser.operation]]
+name = "outline-cut"
+mode = "line"
+speed_mm_s = 750.0
+power_percent = 100.0
+passes = 2
+frequency_khz = 25.0
+pulse_width_ns = 200.0
+kerf_offset_mm = 0.0
+verified = false
+
+[[laser.operation]]
+name = "cleaning"
+mode = "fill"
+speed_mm_s = 1500.0
+power_percent = 20.0
+passes = 2
+frequency_khz = 100.0
+pulse_width_ns = 200.0
+line_interval_mm = 0.01
+hatch_angle_deg = 0.0
+angle_increment_deg = 90.0
+verified = true
+source = "https://blog.commarker.com/archives/49730"

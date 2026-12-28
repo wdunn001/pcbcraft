@@ -330,18 +330,19 @@ fn a_newcomer_moves_between_the_parts_and_machines_tabs_of_the_library_page() ->
         machine_controls, 1,
         "Machines appears once, as the tab in the left strip, and not again as a tool bar switch"
     );
-    authoring::tests::tap(&ctx, &mut app, "Machines")?;
+    tap_left(&ctx, &mut app, "Machines")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         paints_text(&ctx, &mut app, "NeoDen YY1")?,
         "the Machines tab shows the machine cards: {}",
         painted(&ctx, &mut app)
     );
-    authoring::tests::tap(&ctx, &mut app, "Parts")?;
+    tap_left(&ctx, &mut app, "Parts")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         !painted(&ctx, &mut app).contains("NeoDen YY1"),
-        "the Parts tab no longer shows the machine cards"
+        "the Parts tab no longer shows the machine cards: {}",
+        painted(&ctx, &mut app)
     );
     let _ = std::fs::remove_dir_all(folder);
     Ok(())

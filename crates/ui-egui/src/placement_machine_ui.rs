@@ -514,6 +514,9 @@ impl App {
         ui.add_space(8.0);
         if machine.kind != "pick_place" {
             ui.label(&machine.notes);
+            if machine.kind == "laser_galvo" {
+                self.fiber_laser_settings_ui(ui, &machine);
+            }
             return true;
         }
         self.pick_place_view(ui, &machine);

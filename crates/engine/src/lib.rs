@@ -2674,6 +2674,22 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "laser_job.package",
+            "Build the fiber laser package of a laser_galvo machine: copper removal, drills, outline and stencil setups in run order, test grids and notes. Writes the files into a directory, or returns them",
+            schema(
+                json!({
+                    "profile_id":{"type":"string","minLength":1,"maxLength":64},
+                    "isolation_width_mm":{"type":"number","minimum":0.01,"maximum":2.0},
+                    "clearing":{"type":"string","enum":["full","isolation"]},
+                    "copper_oz":{"type":"number","minimum":0.25,"maximum":6.0},
+                    "stencil_reduction_pct":{"type":"number","minimum":0,"maximum":50},
+                    "order":{"type":"array","items":{"type":"string","enum":pcbcraft_io::FIBER_LASER_STEPS.to_vec()},"maxItems":9},
+                    "directory":{"type":"string","minLength":1,"maxLength":4096}
+                }),
+                &["profile_id"],
+            ),
+        ),
+        (
             "laser_job.export",
             "Export a galvo laser job as millimetre SVG or LaserCraft JSON using a laser_galvo profile",
             schema(
@@ -4109,24 +4125,22 @@ fn render_kind(
             .into_bytes(),
         )),
         "laser_job" => {
-            let profile = pcbcraft_io::laser_galvo_profile_for_export(p, "commarker-b6-mopa")
+            let id = p
+                .machine_profiles
+                .iter()
+                .find(|m| m.kind == "laser_galvo")
+                .map_or("commarker-b6-mopa", |m| m.id.as_str());
+            let machine = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
                 .map_err(Error::Invalid)?;
-            let mut operations = std::collections::BTreeSet::new();
-            for id in pcbcraft_doc::LaserJobSettings::OPERATION_IDS {
-                operations.insert(id.to_string());
+            let package = pcbcraft_io::fiber_laser_package(
+                p,
+                &machine,
+                &pcbcraft_io::FiberLaserOptions::default(),
+            )
+            .map_err(Error::Invalid)?;
+            for (name, text) in package.files {
+                out.push((name, text.into_bytes()));
             }
-            let options = pcbcraft_io::LaserJobExportOptions {
-                side: pcbcraft_doc::Layer::Front,
-                operations,
-                mirror_axis: pcbcraft_io::MirrorAxis::Y,
-                margin_mm: 1.0,
-                isolation_width_mm: 0.05,
-                rubout: true,
-                stencil_reduction_pct: 10.0,
-            };
-            let text =
-                pcbcraft_io::laser_job_svg(p, pcbcraft_doc::Layer::Front, &profile, &options)?;
-            out.push(("laser-job.svg".into(), text.into_bytes()));
         }
         "panel" => {
             for (name, text) in pcbcraft_io::panel_fabrication_files(p)? {
@@ -5444,6 +5458,30 @@ struct ProjectImportParams {
     #[serde(default)]
     text: Option<String>,
     format: String,
+}
+/// Parameters of `laser_job.package`: the fiber laser package of one machine.
+///
+/// # Rules
+/// - Omitted options take `FiberLaserOptions::default`.
+///
+/// # Dependencies
+/// - crates/io/src/fiber_laser.rs
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaserPackageParams {
+    profile_id: String,
+    #[serde(default)]
+    isolation_width_mm: Option<f64>,
+    #[serde(default)]
+    clearing: Option<String>,
+    #[serde(default)]
+    copper_oz: Option<f64>,
+    #[serde(default)]
+    stencil_reduction_pct: Option<f64>,
+    #[serde(default)]
+    order: Vec<String>,
+    #[serde(default)]
+    directory: Option<String>,
 }
 /// Parameters of `export.laser_job`: export the board as a laser cutting job.
 ///
@@ -10016,14 +10054,15 @@ pub(crate) fn class_width(p: &Project, net: Id) -> f64 {
 }
 fn class_via_size(p: &Project, net: Id) -> Result<(f64, f64), Error> {
     let class = p.net_class(net);
+    let (default_diameter, default_drill) = p.rivet_via_size().unwrap_or((0.8, 0.4));
     let diameter = class
         .and_then(|c| c.via_diameter)
         .filter(|d| d.is_finite() && *d > 0.0 && *d <= 100.0)
-        .unwrap_or(0.8);
+        .unwrap_or(default_diameter);
     let drill = class
         .and_then(|c| c.via_drill)
         .filter(|d| d.is_finite() && *d >= 0.0)
-        .unwrap_or(0.4);
+        .unwrap_or(default_drill);
     if drill >= diameter {
         return Err(Error::Invalid(
             "via drill must be smaller than its pad".into(),
@@ -10120,6 +10159,7 @@ fn command_never_edits(command: &str) -> bool {
             | "netlist.export"
             | "components.table.export"
             | "laser_job.export"
+            | "laser_job.package"
     ) || machines::writes_folder_only(command)
         || collab::reads_the_design(command)
 }
@@ -12556,7 +12596,8 @@ fn run_command(
         | "datasheet.review"
         | "file.attach"
         | "file.remove"
-        | "laser_job.export" => {
+        | "laser_job.export"
+        | "laser_job.package" => {
             run_command_part_18(config, p, next, command, params, record_revision, mutating)
         }
         "output_job.add"
@@ -19855,6 +19896,7 @@ fn run_command_part_13(
             let diameter = a
                 .diameter
                 .or_else(|| class.and_then(|c| c.via_diameter))
+                .or_else(|| p.rivet_via_size().map(|(diameter, _)| diameter))
                 .ok_or_else(|| {
                     Error::Invalid(
                         "give a via diameter or classify the net with a default via size".into(),
@@ -19863,6 +19905,7 @@ fn run_command_part_13(
             let drill = a
                 .drill
                 .or_else(|| class.and_then(|c| c.via_drill))
+                .or_else(|| p.rivet_via_size().map(|(_, drill)| drill))
                 .unwrap_or(0.0);
             if !diameter.is_finite() || diameter <= 0.0 || diameter > 100.0 {
                 return Err(Error::Invalid("via diameter must be within 0–100mm".into()));
@@ -23008,6 +23051,57 @@ fn run_command_part_18(
             };
             files.remove(index);
             Ok(json!({"name": name, "count": files.len()}))
+        }
+        "laser_job.package" => {
+            let a: LaserPackageParams = parse(params)?;
+            let defaults = pcbcraft_io::FiberLaserOptions::default();
+            let options = pcbcraft_io::FiberLaserOptions {
+                isolation_width_mm: a.isolation_width_mm.unwrap_or(defaults.isolation_width_mm),
+                full_clearing: match a.clearing.as_deref() {
+                    None | Some("full") => true,
+                    Some("isolation") => false,
+                    Some(_) => {
+                        return Err(Error::Invalid("clearing must be full or isolation".into()));
+                    }
+                },
+                copper_oz: a.copper_oz.unwrap_or(defaults.copper_oz),
+                stencil_reduction_pct: a
+                    .stencil_reduction_pct
+                    .unwrap_or(defaults.stencil_reduction_pct),
+                order: a.order,
+            };
+            let machine =
+                pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], &a.profile_id)
+                    .map_err(Error::Invalid)?;
+            let package =
+                pcbcraft_io::fiber_laser_package(p, &machine, &options).map_err(Error::Invalid)?;
+            let names: Vec<&str> = package.files.iter().map(|(n, _)| n.as_str()).collect();
+            let mut result = json!({
+                "names": names,
+                "steps": package.steps,
+                "checks": package.checks,
+                "not_done": package.not_done,
+            });
+            if let Some(directory) = a.directory {
+                if directory.is_empty() || directory.len() > 4096 {
+                    return Err(Error::Invalid("laser job directory is out of range".into()));
+                }
+                let directory = std::path::Path::new(&directory);
+                std::fs::create_dir_all(directory).map_err(|e| Error::Invalid(e.to_string()))?;
+                for (name, text) in &package.files {
+                    pcbcraft_io::atomic_write(&directory.join(name), text.as_bytes())
+                        .map_err(Error::Invalid)?;
+                }
+                result["directory"] = json!(directory.to_string_lossy());
+            } else {
+                let files: Vec<Value> = package
+                    .files
+                    .iter()
+                    .map(|(name, text)| json!({"name": name, "text": text}))
+                    .collect();
+                result["files"] = json!(files);
+            }
+            Ok(result)
         }
         "laser_job.export" => {
             let a: LaserJobExportParams = parse(params)?;
@@ -48110,18 +48204,40 @@ mod tests {
             pcbcraft_io::laser_job_validate_work_area(&profile, width, height).is_err(),
             "160 mm board must not fit a 150 mm field"
         );
-        let err = s.execute(
-            "laser_job.export",
-            json!({
-                "side":"front",
-                "profile_id":"commarker-b6-mopa-150",
-                "format":"svg",
-                "operations":["isolation-cut"],
-                "margin_mm":1.0
-            }),
-            None,
+        let err = s
+            .execute(
+                "laser_job.export",
+                json!({
+                    "side":"front",
+                    "profile_id":"commarker-b6-mopa-150",
+                    "format":"svg",
+                    "operations":["isolation-cut"],
+                    "margin_mm":1.0
+                }),
+                None,
+            )
+            .err()
+            .ok_or_else(|| Error::Invalid("export must refuse an oversize board".into()))?;
+        let message = err.to_string();
+        assert!(
+            message.contains("work area") || message.contains("lens field"),
+            "oversize refusal must mention the field limit, not: {message}"
         );
-        assert!(err.is_err(), "export must refuse an oversize board");
+        Ok(())
+    }
+
+    #[test]
+    fn a_rivet_laser_on_the_design_sizes_new_vias() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let net = s.project.nets.first().map(|n| n.id).ok_or_else(missing)?;
+        s.execute(
+            "via.place",
+            json!({"net": net, "position": {"x": 5.0, "y": 5.0}}),
+            None,
+        )?;
+        let via = s.project.board.vias.last().ok_or_else(missing)?;
+        assert_eq!((via.diameter, via.drill), (1.8, 0.95));
         Ok(())
     }
 
@@ -48130,7 +48246,13 @@ mod tests {
         let mut s = Session::sample()?;
         s.project.board.width = 160.0;
         s.project.board.height = 160.0;
-        let profile = pcbcraft_io::commarker_b6_mopa_profile().map_err(Error::Invalid)?;
+        // Another lens is a setting the owner of the machine adds to their own copy.
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        for m in &mut s.project.machine_profiles {
+            m.laser.lens_options_mm = vec![150.0, 300.0];
+        }
+        let profile = pcbcraft_io::laser_galvo_profile_for_export(&s.project, "commarker-b6-mopa")
+            .map_err(Error::Invalid)?;
         let (width, height) =
             pcbcraft_io::laser_job_work_area_mm(&s.project, 1.0).map_err(Error::Invalid)?;
         pcbcraft_io::laser_job_validate_work_area(&profile, width, height)

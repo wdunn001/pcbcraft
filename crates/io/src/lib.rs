@@ -63,6 +63,7 @@ mod drawn;
 mod export_validate;
 mod fab_drawing;
 mod fab_export;
+mod fiber_laser;
 mod generate;
 mod gerber;
 mod gerber_arc;
@@ -200,6 +201,12 @@ pub use export_validate::{
 };
 pub use fab_drawing::{fab_drawing_pdf, fab_drawing_svg};
 pub use fab_export::{DrillFunction, via_mask_opening, via_mask_opening_on_face};
+/// Laser marking job types, profiles, and export functions.
+/// # Dependencies
+/// - crates/io/src/laser.rs
+pub use fiber_laser::{
+    FIBER_CUT_NOTE, FIBER_LASER_STEPS, FiberLaserOptions, FiberLaserPackage, fiber_laser_package,
+};
 pub use firmware_target::{firmware_config_compare, firmware_target_files};
 pub use gcode_stats::{GcodeStats, ToolpathSegment, gcode_stats, gcode_toolpath};
 pub use generate::{
@@ -224,9 +231,6 @@ pub use import_cache::{ImportCache, default_import_cache_dir};
 pub use interface_profile::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
 };
-/// Laser marking job types, profiles, and export functions.
-/// # Dependencies
-/// - crates/io/src/laser.rs
 pub use laser::{
     LaserGalvoProfile, LaserJobExportOptions, MirrorAxis, commarker_b6_mopa_profile,
     laser_galvo_builtin_profile, laser_galvo_profile_for_export, laser_job_lcproj, laser_job_svg,
@@ -6435,7 +6439,7 @@ pub(crate) struct DxfWriter {
 }
 impl DxfWriter {
     /// An empty drawing whose extents grow with the first entity.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             entities: String::new(),
             count: 0,

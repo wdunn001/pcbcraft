@@ -494,7 +494,7 @@ fn microns(millimetres: f64) -> i64 {
 }
 
 /// Whether a footprint's library rules state a usable mask or paste margin.
-fn footprint_margin(p: &Project, f: &Footprint, mask: bool) -> Option<f64> {
+pub(crate) fn footprint_margin(p: &Project, f: &Footprint, mask: bool) -> Option<f64> {
     let rules = p
         .component(f.component)?
         .library_footprint
@@ -746,10 +746,10 @@ fn boxes_overlap(a: &(Point, Point), b: &(Point, Point)) -> bool {
 }
 
 /// A silk stroke in board coordinates: two ends and a width in millimetres.
-struct Stroke {
-    start: Point,
-    end: Point,
-    width: f64,
+pub(crate) struct Stroke {
+    pub(crate) start: Point,
+    pub(crate) end: Point,
+    pub(crate) width: f64,
 }
 
 /// Close a ring so it strokes back to its first vertex.
@@ -772,6 +772,31 @@ fn closed(mut points: Vec<Point>) -> Vec<Point> {
 /// so they print on the top file only.
 pub fn gerber_silk(p: &Project, layer: Layer) -> Result<String, String> {
     p.validate()?;
+    let (strokes, dropped_text) = silk_strokes(p, layer);
+    let mut sheet = Sheet::new(file_scale(p));
+    for stroke in &strokes {
+        let code = sheet.define(Opening::Circle(microns(stroke.width.max(0.05))), "Legend")?;
+        sheet.stroke(code, &[stroke.start, stroke.end], false)?;
+    }
+    let notes = if dropped_text > 0 {
+        vec![format!(
+            "{dropped_text} text items were left out because this writer has no stroke font"
+        )]
+    } else {
+        Vec::new()
+    };
+    let (function, comment) = match layer {
+        Layer::Back => ("Legend,Bot", "bottom silkscreen"),
+        // Only the outer sides carry mask, paste and silk; an inner layer
+        // never reaches here, and the top side is the harmless default.
+        _ => ("Legend,Top", "top silkscreen"),
+    };
+    Ok(sheet.finish(function, "Positive", comment, &notes))
+}
+
+/// The silkscreen lines that print on one side, those over a mask opening left
+/// out, and the number of texts that could not be turned into lines.
+pub(crate) fn silk_strokes(p: &Project, layer: Layer) -> (Vec<Stroke>, usize) {
     let mut strokes: Vec<Stroke> = Vec::new();
     let mut dropped_text = 0_usize;
     for f in &p.board.footprints {
@@ -886,14 +911,13 @@ pub fn gerber_silk(p: &Project, layer: Layer) -> Result<String, String> {
         }
     }
     let openings = silk_openings(p, layer);
-    let mut sheet = Sheet::new(file_scale(p));
-    for stroke in &strokes {
+    strokes.retain(|stroke| {
         if !stroke.start.x.is_finite()
             || !stroke.start.y.is_finite()
             || !stroke.end.x.is_finite()
             || !stroke.end.y.is_finite()
         {
-            continue;
+            return false;
         }
         let half = stroke.width / 2.0;
         let frame = (
@@ -906,29 +930,11 @@ pub fn gerber_silk(p: &Project, layer: Layer) -> Result<String, String> {
                 stroke.start.y.max(stroke.end.y) + half,
             ),
         );
-        if openings
+        !openings
             .iter()
             .any(|opening| boxes_overlap(&frame, opening))
-        {
-            continue;
-        }
-        let code = sheet.define(Opening::Circle(microns(stroke.width.max(0.05))), "Legend")?;
-        sheet.stroke(code, &[stroke.start, stroke.end], false)?;
-    }
-    let notes = if dropped_text > 0 {
-        vec![format!(
-            "{dropped_text} text items were left out because this writer has no stroke font"
-        )]
-    } else {
-        Vec::new()
-    };
-    let (function, comment) = match layer {
-        Layer::Back => ("Legend,Bot", "bottom silkscreen"),
-        // Only the outer sides carry mask, paste and silk; an inner layer
-        // never reaches here, and the top side is the harmless default.
-        _ => ("Legend,Top", "top silkscreen"),
-    };
-    Ok(sheet.finish(function, "Positive", comment, &notes))
+    });
+    (strokes, dropped_text)
 }
 
 /// Solder mask for one stack row, with an explicit `%TF.FileFunction` string.

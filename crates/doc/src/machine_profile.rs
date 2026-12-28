@@ -113,7 +113,37 @@ pub struct LaserOperation {
     #[serde(default)]
     /// Verified.
     pub verified: bool,
+    /// Where the values came from: a link, or words for who set them. Empty
+    /// means nobody has, and the operation needs a test grid first.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+/// One hollow rivet size that can join the two sides at a via.
+pub struct ViaRivet {
+    /// Name the size is picked by, for example `M0.9x2.5`.
+    pub name: String,
+    /// Outer diameter of the barrel, in millimetres.
+    pub barrel_mm: f64,
+    /// Length of the rivet, in millimetres.
+    pub length_mm: f64,
+    /// Diameter of the flange that sits on the pad; absent until measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_mm: Option<f64>,
+    /// Via pad diameter new vias take for this rivet; twice the barrel when
+    /// absent. Provisional until the head is measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad_mm: Option<f64>,
+}
+
+/// Hole clearance over the rivet barrel when the machine states none. A default
+/// to adjust, not a measurement.
+pub const DEFAULT_RIVET_CLEARANCE_MM: f64 = 0.05;
+/// Barrel length needed beyond the board to flare a rivet when the machine
+/// states none. A default to adjust, not a measurement.
+pub const DEFAULT_RIVET_FLARE_MM: f64 = 0.3;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -122,6 +152,18 @@ pub struct LaserSection {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     /// Operation.
     pub operation: Vec<LaserOperation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// Rivet sizes on hand for vias.
+    pub rivet: Vec<ViaRivet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Name of the rivet used for vias; absent until one is picked.
+    pub via_rivet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Hole clearance over the barrel, in millimetres.
+    pub rivet_clearance_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Barrel length needed beyond the board to flare, in millimetres.
+    pub rivet_flare_mm: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Field x in millimetres.
     pub field_x_mm: Option<f64>,
@@ -679,9 +721,41 @@ pub struct MachineBasedOn {
     pub version: u32,
 }
 
+impl crate::Project {
+    /// Pad diameter and drill new vias take when the design carries a laser
+    /// that joins its sides with a picked rivet. A net class overrides each.
+    ///
+    /// # Rules
+    /// - Without such a machine this is `None` and other processes keep their
+    ///   own defaults.
+    pub fn rivet_via_size(&self) -> Option<(f64, f64)> {
+        let laser = self
+            .machine_profiles
+            .iter()
+            .find(|m| m.kind == "laser_galvo" && m.laser.via_rivet.is_some())
+            .map(|m| &m.laser)?;
+        let rivet = laser
+            .rivet
+            .iter()
+            .find(|r| Some(&r.name) == laser.via_rivet.as_ref())?;
+        let drill = rivet.barrel_mm
+            + laser
+                .rivet_clearance_mm
+                .unwrap_or(DEFAULT_RIVET_CLEARANCE_MM);
+        // 0.9 + 0.05 is not 0.95 in binary; a drill size is a round number.
+        let drill = (drill * 10_000.0).round() / 10_000.0;
+        let diameter = rivet.pad_mm.unwrap_or(rivet.barrel_mm * 2.0);
+        Some((diameter.max(drill + 0.1), drill))
+    }
+}
+
 impl LaserSection {
     fn is_empty(&self) -> bool {
         self.operation.is_empty()
+            && self.rivet.is_empty()
+            && self.via_rivet.is_none()
+            && self.rivet_clearance_mm.is_none()
+            && self.rivet_flare_mm.is_none()
             && self.field_x_mm.is_none()
             && self.field_y_mm.is_none()
             && self.source_watts.is_none()
@@ -897,6 +971,35 @@ impl MachineProfile {
         Ok(())
     }
 
+    fn validate_rivets(&self) -> Result<(), String> {
+        let laser = &self.laser;
+        if laser.rivet.len() > MAX_PROFILE_ROWS {
+            return Err("laser profiles carry at most 64 rivet sizes".into());
+        }
+        for r in &laser.rivet {
+            let size = |v: f64| v.is_finite() && v > 0.0 && v <= 20.0;
+            if !bounded(&r.name, MAX_SHORT)
+                || !size(r.barrel_mm)
+                || !size(r.length_mm)
+                || r.head_mm
+                    .is_some_and(|head| !size(head) || head <= r.barrel_mm)
+                || r.pad_mm.is_some_and(|pad| !size(pad) || pad <= r.barrel_mm)
+            {
+                return Err("rivet sizes need a name, a barrel and length up to 20 mm, and a head wider than the barrel".into());
+            }
+        }
+        if let Some(name) = &laser.via_rivet
+            && !laser.rivet.iter().any(|r| &r.name == name)
+        {
+            return Err(format!("no rivet size is named \"{name}\""));
+        }
+        let small = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && (0.0..=5.0).contains(&v));
+        if !small(laser.rivet_clearance_mm) || !small(laser.rivet_flare_mm) {
+            return Err("rivet clearance and flare length must be 0 to 5 mm".into());
+        }
+        Ok(())
+    }
+
     fn validate_laser(&self) -> Result<(), String> {
         if self.laser.operation.len() > MAX_PROFILE_ROWS {
             return Err("laser profiles carry at most 64 operations".into());
@@ -927,8 +1030,12 @@ impl MachineProfile {
                 return Err("laser frequency or pulse width range is out of bounds".into());
             }
         }
+        self.validate_rivets()?;
         for op in &self.laser.operation {
-            if !bounded(&op.name, MAX_SHORT) || !optional_bounded(&op.mode, MAX_SHORT) {
+            if !bounded(&op.name, MAX_SHORT)
+                || !optional_bounded(&op.mode, MAX_SHORT)
+                || !optional_bounded(&op.source, MAX_NOTES_LEN)
+            {
                 return Err("laser operation name or mode is invalid".into());
             }
             if !op.speed_mm_s.is_finite()
@@ -1213,6 +1320,7 @@ mod tests {
                     angle_increment_deg: None,
                     kerf_offset_mm: None,
                     verified: false,
+                    source: String::new(),
                 }],
                 field_x_mm: Some(150.0),
                 field_y_mm: Some(150.0),
