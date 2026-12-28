@@ -8290,96 +8290,102 @@ impl App {
                                 || fuzzy_match(&query, spec.description)
                         })
                         .collect();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(t!("board.footer.search"))
-                                .small()
-                                .color(self.accent()),
-                        );
-                        let search = ui
-                            .add(
-                                crate::targets::text_field(&mut self.command_query)
-                                    .hint_text(t!(
-                                        "board.footer.filter_command_names_and_descriptions"
-                                    ))
-                                    .desired_width(300.0),
-                            )
-                            .named("filter command names and descriptions");
-                        if self.command_focus {
-                            search.request_focus();
-                            self.command_focus = false;
-                        }
-                        ui.label(
-                            egui::RichText::new(t!("board.footer.parameters"))
-                                .small()
-                                .color(self.accent()),
-                        );
-                        let fields = ui
-                            .add(
-                                egui::TextEdit::multiline(&mut self.params)
-                                    .hint_text(t!("board.footer.parameters_as_json_one_line"))
-                                    .desired_width(380.0)
-                                    .desired_rows(3)
-                                    .interactive(true),
-                            )
-                            .named(&t!("board.footer.parameters_as_json_one_line"))
-                            .on_hover_text(t!("board.footer.parameters_as_json_one_line.tip"));
-                        if ui
-                            .button(t!("board.footer.execute"))
-                            .on_hover_text(t!("board.footer.execute.tip"))
-                            .clicked()
-                        {
-                            self.execute_palette_params();
-                        }
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if query != self.command_query {
-                            self.command_index = 0;
-                        }
-                        let stepped = ui.input(|i| {
-                            i.key_pressed(egui::Key::ArrowDown) as isize
-                                - i.key_pressed(egui::Key::ArrowUp) as isize
-                        });
-                        if stepped != 0 {
-                            self.command_index =
-                                step_index(self.command_index, matches.len(), stepped);
-                            self.command_scroll = true;
-                            if !search.has_focus() {
-                                search.request_focus();
-                            }
-                        }
-                        if enter
-                            && search.lost_focus()
-                            && let Some(spec) =
-                                matches.get(step_index(self.command_index, matches.len(), 0))
-                        {
-                            self.command = spec.id.into();
-                            self.params = params_template(spec);
-                            fields.request_focus();
-                        } else if enter
-                            && ((tool_modifiers::held_now(ui.ctx()).primary && fields.has_focus())
-                                || fields.lost_focus())
-                        {
-                            self.execute_palette_params();
-                        }
-                    });
+                    ui.set_width(ui.available_width());
+                    let row_w = ui.available_width();
                     ui.label(
-                        egui::RichText::new(t!(
-                            "board.footer.len_of_len2_commands_match",
-                            len = matches.len(),
-                            len2 = pcbcraft_engine::commands().len()
-                        ))
-                        .small()
-                        .color(self.muted()),
+                        egui::RichText::new(t!("board.footer.search"))
+                            .small()
+                            .color(self.accent()),
+                    );
+                    let search = ui
+                        .add(
+                            crate::targets::text_field(&mut self.command_query)
+                                .hint_text(t!("board.footer.filter_command_names_and_descriptions"))
+                                .desired_width(row_w),
+                        )
+                        .named("filter command names and descriptions");
+                    if self.command_focus {
+                        search.request_focus();
+                        self.command_focus = false;
+                    }
+                    ui.label(
+                        egui::RichText::new(t!("board.footer.parameters"))
+                            .small()
+                            .color(self.accent()),
+                    );
+                    let fields = ui
+                        .add(
+                            egui::TextEdit::multiline(&mut self.params)
+                                .hint_text(t!("board.footer.parameters_as_json_one_line"))
+                                .desired_width(row_w)
+                                .desired_rows(3)
+                                .interactive(true),
+                        )
+                        .named(&t!("board.footer.parameters_as_json_one_line"))
+                        .on_hover_text(t!("board.footer.parameters_as_json_one_line.tip"));
+                    if ui
+                        .button(t!("board.footer.execute"))
+                        .on_hover_text(t!("board.footer.execute.tip"))
+                        .clicked()
+                    {
+                        self.execute_palette_params();
+                    }
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if query != self.command_query {
+                        self.command_index = 0;
+                    }
+                    let stepped = ui.input(|i| {
+                        i.key_pressed(egui::Key::ArrowDown) as isize
+                            - i.key_pressed(egui::Key::ArrowUp) as isize
+                    });
+                    if stepped != 0 {
+                        self.command_index = step_index(self.command_index, matches.len(), stepped);
+                        self.command_scroll = true;
+                        if !search.has_focus() {
+                            search.request_focus();
+                        }
+                    }
+                    if enter
+                        && search.lost_focus()
+                        && let Some(spec) =
+                            matches.get(step_index(self.command_index, matches.len(), 0))
+                    {
+                        self.command = spec.id.into();
+                        self.params = params_template(spec);
+                        fields.request_focus();
+                    } else if enter
+                        && ((tool_modifiers::held_now(ui.ctx()).primary && fields.has_focus())
+                            || fields.lost_focus())
+                    {
+                        self.execute_palette_params();
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(t!(
+                                "board.footer.len_of_len2_commands_match",
+                                len = matches.len(),
+                                len2 = pcbcraft_engine::commands().len()
+                            ))
+                            .small()
+                            .color(self.muted()),
+                        )
+                        .wrap(),
                     );
                     egui::ScrollArea::vertical()
                         .max_height(180.0)
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             if let Some(spec) = pcbcraft_engine::commands()
                                 .into_iter()
                                 .find(|spec| spec.id == self.command)
                             {
                                 for line in param_help(&spec) {
-                                    ui.label(egui::RichText::new(line).small().color(self.muted()));
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(line).small().color(self.muted()),
+                                        )
+                                        .wrap(),
+                                    );
                                 }
                             }
                             if self.tab == Tab::Pcb {
@@ -8407,7 +8413,7 @@ impl App {
                                 }
                                 let row_text = t!("tour.command.row", label = label);
                                 if ui
-                                    .selectable_label(false, row_text)
+                                    .add(egui::Button::selectable(false, row_text).wrap())
                                     .on_hover_text(t!("tour.command.row.tip"))
                                     .clicked()
                                 {
@@ -8428,7 +8434,7 @@ impl App {
                                 let on_row = self.command == spec.id
                                     || row == step_index(self.command_index, matches.len(), 0);
                                 let response = ui
-                                    .selectable_label(on_row, row_text)
+                                    .add(egui::Button::selectable(on_row, row_text).wrap())
                                     .on_hover_text(t!("board.footer.id_description.tip"));
                                 if row == self.command_index && self.command_scroll {
                                     response.scroll_to_me(Some(egui::Align::Center));
