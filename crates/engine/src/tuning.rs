@@ -1,31 +1,14 @@
 //! Impedance estimates, length-match groups and the meander length tuner.
-//!
-//! This module provides commands for estimating trace impedance from the
-//! board stackup, declaring length-match groups for differential pairs and
-//! buses, and inserting serpentine meanders to equalize net lengths or close
-//! skew. It also sets the width that meets a net's impedance target. It reads
-//! the board geometry and stackup but does not route or repurpose other copper.
-//!
 //! # Rules
-//!
-//! - Impedance uses the Hammerstad and Jensen 1980 microstrip model with
-//!   thickness correction; coupled pairs use the edge-coupled zero-thickness
-//!   model.
-//! - Length-match groups hold two to 256 distinct nets; DRC flags any group
-//!   whose routed lengths differ by more than its tolerance.
-//! - Meander tuning replaces one straight track at a time; it refuses curved
-//!   tracks, differential pair nets, and runs with no clear room.
-//! - Higher impedance needs a narrower track and lower impedance a wider one.
-//!   Differential pair nets need a gap change, so no width is applied to them.
-//! - All estimates count copper track length only; via barrels and pad
-//!   interiors are not included.
-//!
+//! - Microstrip: Hammerstad and Jensen 1980 with thickness correction. Pairs: edge-coupled zero-thickness.
+//! - Groups hold 2 to 256 distinct nets. Lengths omit vias and pads.
+//! - DRC flags a group whose routed lengths differ by more than its tolerance.
+//! - Meanders replace one straight track. Curves, pair nets and blocked runs are refused.
+//! - Pair nets need a gap change for impedance. apply_width skips them.
 //! # Dependencies
-//!
-//! - crates/geom/src/impedance.rs (closed-form impedance and width-solver functions)
-//! - crates/geom/src/meander.rs (serpentine shape generation and length accounting)
-//! - crates/rules/src/impedance_fix.rs (the width that meets a net's target)
-//!
+//! - crates/geom/src/impedance.rs (closed-form impedance and width-solver)
+//! - crates/geom/src/meander.rs (serpentine shape and length accounting)
+//! - crates/rules/src/impedance_fix.rs (width that meets a net's target)
 //! # Do not
 //! - Do not route or rewire nets; only insert copper to add length.
 //! - Do not tune a differential pair side alone; use track.tune_skew instead.
@@ -40,16 +23,8 @@ const DEFAULT_COPPER_MM: f64 = 0.035;
 const VIA_NOTE: &str =
     "Lengths count copper tracks only; via barrels and pad interiors are not included.";
 
-/// Register the tuning commands with the engine command table.
-///
-/// Returns specs for eight commands: net.impedance (estimate single-ended
-/// and differential impedance), impedance.calc (pure calculator),
-/// board.set_length_group and board.remove_length_group (declare and remove
-/// length-match groups), net.length_groups (report group skew),
-/// track.tune_length (insert a serpentine to reach a target length),
-/// track.tune_skew (close differential pair skew with serpentines) and
-/// impedance.apply_width (set the width that meets a net's impedance target).
-///
+/// Register the eight tuning commands with the engine command table.
+/// Specs cover impedance, length-match groups, meanders and apply_width.
 /// # Rules
 /// - Each spec carries an input schema that validates parameter ranges.
 /// - Descriptions are written for users.
@@ -275,20 +250,15 @@ struct MeanderOpts {
 const MAX_SKEW_MEANDERS: usize = 32;
 
 /// Dispatch a tuning command to its handler.
-///
-/// Matches the command id against the eight tuning commands and calls the
-/// corresponding handler function. Returns None for ids this module does not
-/// own, so the engine can try other command modules.
-///
+/// Returns None for ids this module does not own.
 /// # Rules
-/// - The dispatcher never panics. Handlers return Result<Value, Error>.
-/// - Handlers validate all inputs before mutating the project.
+/// - Handlers return Result<Value, Error> and validate inputs before mutating.
 /// # Dependencies
 /// - crates/engine/src/lib.rs (Project, Id, Value, Error)
-/// - crates/doc/src/lib.rs (length group state carried in Project.board)
+/// - crates/doc/src/lib.rs (length group state in Project.board)
 /// # Do not
 /// - Do not add or remove match arms without updating commands().
-/// - Do not mutate the project on error; roll back or return before writing.
+/// - Do not mutate the project on error.
 pub(super) fn run(
     p: &mut Project,
     next: &mut Id,
@@ -413,18 +383,12 @@ struct ApplyWidthParams {
 const MAX_TRACK_WIDTH_MM: f64 = 100.0;
 
 /// Set each track of one net to the width that meets the net's impedance target.
-///
 /// # Rules
-///
 /// - Every width is solved before any track is written, so a refusal changes nothing.
 /// - Widths are rounded to 0.001 mm.
-///
 /// # Dependencies
-///
 /// - crates/rules/src/impedance_fix.rs (`suggested_width`)
-///
 /// # Do not
-///
 /// - Do not change the gap of a differential pair.
 fn apply_width(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: ApplyWidthParams = parse(params)?;
