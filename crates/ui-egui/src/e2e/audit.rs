@@ -362,12 +362,22 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
         settle(ctx, app);
     }
     if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
-        let _ = crate::authoring::tests::tap_icon(ctx, app, "minimap-pin");
-        settle(ctx, app);
+        let tab_key = if app.tab == Tab::Pcb {
+            "layout"
+        } else {
+            "schematic"
+        };
+        let mut prefs = app.map_prefs();
+        prefs.pinned = true;
+        app.preferences
+            .minimap
+            .insert(tab_key.to_owned(), prefs.clamped());
+        app.minimap.click_open = false;
+        app.minimap.hover_open = false;
         if name == "schematic" {
-            let _ = crate::authoring::tests::tap_icon(ctx, app, "minimap-eject");
-            settle(ctx, app);
+            app.minimap.ejected = true;
         }
+        settle(ctx, app);
     }
     let mut listed = controls(ctx, app);
     TALL_SCREEN.with(|tall| tall.set(false));
@@ -694,6 +704,29 @@ fn icon_only_controls_with_tooltips(
     }
 }
 
+/// An icon-only control located by its spoken name must show a hover tooltip.
+fn icon_with_spoken_name_shows_tooltip(
+    ctx: &egui::Context,
+    app: &mut App,
+    spoken: &str,
+    where_: &str,
+) -> Result<(), String> {
+    let listed = controls(ctx, app);
+    let control = listed
+        .into_iter()
+        .find(|c| control_spoken_label(c).as_deref() == Some(spoken))
+        .ok_or_else(|| {
+            format!("no icon-only control with spoken name `{spoken}` {where_}")
+        })?;
+    if shows_tooltip(ctx, app, &control) {
+        Ok(())
+    } else {
+        Err(format!(
+            "icon-only control with spoken name `{spoken}` had no hover tooltip {where_}"
+        ))
+    }
+}
+
 fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
     ids.iter()
         .filter(|id| id.starts_with(prefix))
@@ -773,9 +806,12 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
             egui::Modifiers::NONE,
         );
     }
-    let mut on_card = BTreeSet::new();
-    on_card.insert("library-card-star".to_owned());
-    icon_only_controls_with_tooltips(&ctx, &mut app, on_card, "on a hovered library card")?;
+    icon_with_spoken_name_shows_tooltip(
+        &ctx,
+        &mut app,
+        &t!("library.dock.star.tip"),
+        "on a hovered library card star button",
+    )?;
 
     app.change_tab(Tab::Schematic);
     app.region().left_tab = "library".to_owned();
@@ -798,9 +834,12 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
             egui::Modifiers::NONE,
         );
     }
-    let mut open_card = BTreeSet::new();
-    open_card.insert("library-card-open".to_owned());
-    icon_only_controls_with_tooltips(&ctx, &mut app, open_card, "on a hovered library card")?;
+    icon_with_spoken_name_shows_tooltip(
+        &ctx,
+        &mut app,
+        &t!("library.dock.open_in_library.tip"),
+        "on a hovered library card open button",
+    )?;
     recorded.extend(snapshot_recorded_icons(&app));
 
     app.change_tab(Tab::Board3d);

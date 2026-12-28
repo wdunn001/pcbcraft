@@ -39,10 +39,6 @@ button:Resistor, Built in · MIT OR Apache-#.# | library row; shorten in a later
 icon:layout-rotate-ccw | layout overlay rotate counter-clockwise; shorten in a later wording pass
 icon:layout-rotate | layout overlay rotate clockwise; shorten in a later wording pass
 icon:layout-fit | layout overlay reset view; shorten in a later wording pass
-icon:layout-unpin | layout overlay unpin layer; shorten in a later wording pass
-icon:minimap-surface | minimap draggable surface; shorten in a later wording pass
-icon:minimap-eject | minimap keep open control; shorten in a later wording pass
-icon:minimap-dock | minimap dock back control; shorten in a later wording pass
 icon:library-chip-box | library dock built-in filter chip; shorten in a later wording pass
 icon:library-chip-folder | library dock project filter chip; shorten in a later wording pass
 icon:library-chip-library | library dock installed filter chip; shorten in a later wording pass
