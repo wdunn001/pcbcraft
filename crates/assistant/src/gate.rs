@@ -143,7 +143,7 @@ pub const FILE_EXTENSIONS: &[&str] = &[
 ];
 
 /// The most commands one batch may carry.
-const BATCH_LIMIT: usize = 128;
+const BATCH_LIMIT: usize = 512;
 
 fn is_file_tool(tool: &str) -> bool {
     SESSION_ACTIONS.contains(&tool)

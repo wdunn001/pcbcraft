@@ -132,14 +132,43 @@ fn a_newcomer_wires_a_resistor_to_3v3_and_drags_the_resistor() -> Result<(), Str
         "the wire should stay on pin 1 and the 3V3 symbol: {points:?}"
     );
     assert!(square(&points), "the wire should stay square: {points:?}");
-    let mid = points
+    let part_pos = app.project.component(r).ok_or("part")?.position;
+    tap_world(&ctx, &mut app, part_pos);
+    assert_eq!(app.selected, Some(r), "a click should select the part");
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert!(app.project.component(r).is_none(), "{}", app.message);
+    assert!(
+        app.project.drawn_wires.is_empty(),
+        "deleting the part should trim or remove its wire, not leave it hanging"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+
+    let (r2, pin2) = resistor(&mut app, 40.0, 18.0)?;
+    let port2 = power_symbol(&ctx, &mut app, Point::new(pin2.x - 12.0, pin2.y - 14.0))?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, pin2);
+    tap_world(&ctx, &mut app, Point::new(port2.position.x, pin2.y));
+    tap_world(&ctx, &mut app, port2.position);
+    let wire2 = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or_else(|| format!("a wire should exist: {}", app.message))?
+        .id;
+    let mid = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire2)
+        .ok_or("wire")?
+        .points
         .windows(2)
         .next()
         .map(|s| Point::new((s[0].x + s[1].x) / 2.0, (s[0].y + s[1].y) / 2.0))
         .ok_or("the wire has a segment")?;
     tap_world(&ctx, &mut app, mid);
-    assert_eq!(app.selected, Some(wire), "a click should select the wire");
-    assert_eq!(app.highlight_net, Some(port.net), "and light its net");
+    assert_eq!(app.selected, Some(wire2), "a click should select the wire");
+    assert_eq!(app.highlight_net, Some(port2.net), "and light its net");
     key(&ctx, &mut app, egui::Key::Delete);
     assert!(
         app.project.drawn_wires.is_empty(),
@@ -149,16 +178,13 @@ fn a_newcomer_wires_a_resistor_to_3v3_and_drags_the_resistor() -> Result<(), Str
         app.highlight_net, None,
         "deleting the selected wire should put out its net"
     );
-    let part = app.project.component(r).ok_or("part")?.position;
-    tap_world(&ctx, &mut app, part);
-    assert_eq!(app.selected, Some(r), "a click should select the part");
-    assert_eq!(app.highlight_net, None, "leaving the wire puts out its net");
-    key(&ctx, &mut app, egui::Key::Delete);
-    assert!(app.project.component(r).is_none(), "{}", app.message);
-    assert!(
-        app.project.drawn_wires.is_empty(),
-        "no wire is left hanging from a deleted part"
+    tap_world(
+        &ctx,
+        &mut app,
+        app.project.component(r2).ok_or("part")?.position,
     );
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert!(app.project.component(r2).is_none(), "{}", app.message);
     assert_eq!(wiring_findings(&app), Vec::<String>::new());
     Ok(())
 }
@@ -214,8 +240,18 @@ fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different
         v3.net, gnd.net,
         "the sample symbols should sit on different nets"
     );
-    tap_id(&ctx, &mut app, "button:Cancel")?;
-    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    tap_id(&ctx, &mut app, "button:Use selected net")?;
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires_before + 1,
+        "confirming a net should place one wire that joins both symbols: {}",
+        app.message
+    );
+    assert_eq!(
+        wiring_findings(&app),
+        Vec::<String>::new(),
+        "the joined wire should not raise wiring errors"
+    );
     Ok(())
 }
 
@@ -256,7 +292,13 @@ fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another
         wires_before,
         "the GND wire should not gain a false junction"
     );
-    tap_id(&ctx, &mut app, "button:Cancel")?;
+    tap_id(&ctx, &mut app, "button:Use selected net")?;
+    let placed = app.project.drawn_wires.len();
+    assert!(
+        placed > wires_before,
+        "confirming a net should tee onto the trunk without leaving loose ends: {}",
+        app.message
+    );
     assert_eq!(wiring_findings(&app), Vec::<String>::new());
     Ok(())
 }

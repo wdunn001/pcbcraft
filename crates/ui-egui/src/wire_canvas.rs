@@ -253,6 +253,7 @@ impl App {
         let params = json!({
             "sheet": page,
             "points": points,
+            "labels": [start.id, end.id],
             "net": start.net
         });
         if start.net != end.net
@@ -287,6 +288,7 @@ impl App {
             "sheet": page,
             "points": points,
             "pins": [{"component": start.component, "pin": start.pin}],
+            "labels": [port.id],
             "net": port.net
         });
         if let Some(pin) = self.project.pin(&start) {
@@ -326,6 +328,7 @@ impl App {
         if let Tool::Wire(Some(start)) = &self.tool {
             params["pins"] = json!([{"component": start.component, "pin": start.pin}]);
         } else if let Some(port) = &self.wire_from_port {
+            params["labels"] = json!([port.id]);
             if let Some(tee_net) = self
                 .project
                 .drawn_wires

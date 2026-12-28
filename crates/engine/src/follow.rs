@@ -2539,6 +2539,68 @@ mod tests {
     }
 
     #[test]
+    fn wire_between_two_power_symbols_merges_their_nets() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (a, net_a) = port(&mut s, "3V3", Point::new(0.0, 0.0))?;
+        let (b, net_b) = port(&mut s, "GND", Point::new(30.0, 0.0))?;
+        assert_ne!(
+            net_a, net_b,
+            "the two symbols should start on different nets"
+        );
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points": [{"x": 0.0, "y": 0.0}, {"x": 30.0, "y": 0.0}],
+                "labels": [a, b],
+                "net": net_a
+            }),
+        )?;
+        assert_eq!(
+            net_of(&s, b)?,
+            net_a,
+            "the far symbol should join the chosen net"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn more_than_128_moves_carry_wiring_in_one_follow_pass() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        let before = points(&s, wire)?;
+        let mut cmds = vec![];
+        for i in 0..128_u32 {
+            let id = part(&mut s, f64::from(i), -80.0, 0)?;
+            cmds.push(Command {
+                command: "component.move".into(),
+                params: json!({"id": id, "position": {"x": f64::from(i) + 1.0, "y": -80.0}}),
+            });
+        }
+        let c = s
+            .project
+            .component(r)
+            .ok_or_else(|| "part missing before move".into())?;
+        cmds.push(Command {
+            command: "component.move".into(),
+            params: json!({"id": r, "position": {"x": c.position.x + 2.54, "y": c.position.y}}),
+        });
+        s.batch(&cmds, None)?;
+        let after = points(&s, wire)?;
+        let moved_pin = pin_at(&s, r, "1")?;
+        assert!(
+            after.first().is_some_and(|p| p.distance(moved_pin) < 0.05),
+            "the wire should follow its part across a 129-command batch: pin {:?}, wire {:?} -> {:?}",
+            moved_pin,
+            before,
+            after
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn more_than_128_moves_in_one_batch_is_one_undo_step() -> Result<(), Error> {
         let mut s = Session::default();
         let mut ids = vec![];

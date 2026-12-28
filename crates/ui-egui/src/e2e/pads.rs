@@ -288,7 +288,7 @@ fn a_newcomer_places_a_pad_and_sees_bare_copper_with_no_part_fields() -> Result<
         "Assign footprint in Library",
     ] {
         assert!(
-            !scrolled_to(&ctx, &mut app, text)?,
+            !paints_text_tall(&ctx, &mut app, text)?,
             "a bare pad's Properties has no {text}"
         );
     }

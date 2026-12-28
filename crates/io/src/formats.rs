@@ -680,8 +680,8 @@ pub static FORMATS: &[FormatSpec] = &[
     part(
         "sheet",
         "Schematic sheet",
-        "A sheet file that arrives as a new schematic page.",
-        &["kicad_sch"],
+        "A sheet file (JSON) that arrives as a new schematic page.",
+        &["json"],
         "schematic.import_sheet",
         &[],
     ),

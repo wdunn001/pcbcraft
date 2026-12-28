@@ -24,6 +24,14 @@ pub fn read_schematic_interchange(text: &str) -> Result<Project, String> {
     read_schematic_interchange_path(Path::new("."), text)
 }
 
+/// Read one schematic file given as text, with no folder to read sub-sheets from.
+///
+/// # Rules
+/// - A schematic that names a sub-sheet is refused; nothing is read from disk.
+pub fn read_schematic_interchange_text(text: &str) -> Result<Project, String> {
+    read_schematic(None, text)
+}
+
 /// Read a schematic file and the sub-sheets it names, next to `path`.
 ///
 /// # Rules
@@ -32,6 +40,10 @@ pub fn read_schematic_interchange(text: &str) -> Result<Project, String> {
 /// # Dependencies
 /// - `crates/library/src/reader.rs` reads the embedded symbols.
 pub fn read_schematic_interchange_path(path: &Path, text: &str) -> Result<Project, String> {
+    read_schematic(Some(path), text)
+}
+
+fn read_schematic(path: Option<&Path>, text: &str) -> Result<Project, String> {
     let root = parse_sexpr(text).map_err(format_sexpr_error(text))?;
     if root.name() != "kicad_sch" {
         return Err("expected a schematic interchange root".into());
@@ -193,9 +205,9 @@ struct ImportCtx {
 }
 
 impl ImportCtx {
-    fn new(base: &Path, symbols: BTreeMap<String, SymbolDefinition>) -> Self {
+    fn new(base: Option<&Path>, symbols: BTreeMap<String, SymbolDefinition>) -> Self {
         Self {
-            base: Some(base.to_path_buf()),
+            base: base.map(Path::to_path_buf),
             symbols,
             next_id: 1,
             pages: Vec::new(),
@@ -341,10 +353,9 @@ impl ImportCtx {
         if sheetfile.is_empty() || sheetfile.len() > 256 {
             return Err("sheet file reference is out of range".into());
         }
-        let base = self
-            .base
-            .as_deref()
-            .ok_or_else(|| "hierarchical sheets require a file path".to_string())?;
+        let base = self.base.as_deref().ok_or_else(|| {
+            "this schematic has sub-sheets, which a single chosen file does not carry".to_string()
+        })?;
         let path = base
             .parent()
             .unwrap_or_else(|| Path::new("."))

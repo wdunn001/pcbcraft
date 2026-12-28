@@ -120,6 +120,14 @@ library. `.pcbcraft-lib` collections are reusable. Placed definitions do not
 change until you reassign. Formats, pad limits and fixture licenses:
 [kicad-libraries.md](kicad-libraries.md).
 
+## Import a file
+
+File, Import brings in a board or schematic interchange file, a DXF or SVG drawing, a
+schematic sheet, a symbol library file, a footprint file or a machine profile. Pick the
+kind, press Choose file… (or drop the file on the window), then press Import. The window
+says why when a file cannot be read. In the web build a schematic with sub-sheets cannot
+be imported from one chosen file.
+
 ## Keyboard
 
 | Shortcut | Action |

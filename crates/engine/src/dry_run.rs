@@ -64,7 +64,7 @@ impl Session {
     /// Run `commands` on a copy and report what would change. Same checks as `batch()`.
     ///
     /// # Rules
-    /// A stale `expected` revision or 0 or more than 128 commands is refused as in `batch()`;
+    /// A stale `expected` revision or 0 or more than 512 commands is refused as in `batch()`;
     /// the session is untouched either way.
     ///
     /// # Dependencies
@@ -74,8 +74,8 @@ impl Session {
     /// Commit the candidate: that is `batch()`.
     pub fn dry_run(&self, commands: &[Command], expected: Option<u64>) -> Result<DryRun, Error> {
         self.check_revision(expected)?;
-        if commands.is_empty() || commands.len() > 128 {
-            return Err(Error::Invalid("batch must contain 1–128 commands".into()));
+        if commands.is_empty() || commands.len() > 512 {
+            return Err(Error::Invalid("batch must contain 1–512 commands".into()));
         }
         let mut candidate = self.project.clone();
         let mut next = self.next_id;

@@ -1,10 +1,23 @@
 # Spanish catalog. Translated from en.json; keep every key and every
 # {placeholder} exactly as English has them and change only the values.
+chooser.empty.import = No hay ningún archivo de este tipo en esta carpeta.
+chooser.title.import = Elegir un archivo para importar
+import.choose = Elegir archivo…
+import.choose.tip = Elige el archivo que quieres traer. Admite {types}.
+import.choose_first = Elige primero un archivo.
+import.pick_after_close = La ventana de importación se cerró antes de que llegara el archivo y no se leyó.
+import.done = Se importó {name}.
+import.drop_hint = También puedes soltar un archivo sobre esta ventana.
+import.file = Archivo
+import.not_text = {name} no es un archivo de texto y no se leyó.
+import.path.tip = El archivo que quieres traer. Admite {types}.
 language.name = Español
 language.direction = ltr
 
 app.name = PCBCraft
 app.brand.tip = Volver a la pantalla de inicio, donde abres o empiezas un diseño.
+settings.settings_tab.choose_drawing = Importar un dibujo…
+settings.settings_tab.choose_drawing.tip = Elige un dibujo para traerlo como gráficos de placa o como borde de la placa.
 shell.presence.with_one = Editando con {name}
 shell.presence.with_many = Editando con {count} más
 shell.presence.and_more = {count} más

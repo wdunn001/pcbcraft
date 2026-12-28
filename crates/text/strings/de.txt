@@ -1,9 +1,22 @@
 # Deutscher Katalog, uebersetzt aus strings/en.json.
 # Schluessel bleiben unveraendert; nur die Werte sind uebersetzt.
+chooser.empty.import = In diesem Ordner liegt keine Datei dieser Art.
+chooser.title.import = Datei zum Importieren wählen
+import.choose = Datei wählen…
+import.choose.tip = Wähle die Datei zum Importieren. Erlaubt: {types}.
+import.choose_first = Wähle zuerst eine Datei.
+import.pick_after_close = Das Importfenster wurde geschlossen, bevor die Datei ankam, und sie wurde nicht gelesen.
+import.done = {name} importiert.
+import.drop_hint = Du kannst auch eine Datei auf dieses Fenster ziehen.
+import.file = Datei
+import.not_text = {name} ist keine Textdatei und wurde nicht gelesen.
+import.path.tip = Die Datei zum Importieren. Erlaubt: {types}.
 language.name = Deutsch
 language.direction = ltr
 app.name = PCBCraft
 app.brand.tip = Zurück zum Startbildschirm, wo du ein Design öffnest oder beginnst.
+settings.settings_tab.choose_drawing = Zeichnung importieren…
+settings.settings_tab.choose_drawing.tip = Wähle eine Zeichnung, die als Platinengrafik oder als Platinenrand übernommen wird.
 shell.presence.with_one = Gemeinsam mit {name} bearbeiten
 shell.presence.with_many = Gemeinsam mit {count} anderen bearbeiten
 shell.presence.and_more = {count} weitere

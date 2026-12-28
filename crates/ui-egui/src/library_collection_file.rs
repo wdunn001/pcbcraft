@@ -70,6 +70,11 @@ impl App {
                 };
                 self.library_say(line);
             }
+            Purpose::ImportFile(_) => {
+                self.edit.dialog.path = pick.path;
+                self.edit.dialog.picked = None;
+                self.edit.dialog.error.clear();
+            }
             Purpose::AddSource => {
                 self.library
                     .request(ctx, "library.add_folder", json!({"path": pick.path}));

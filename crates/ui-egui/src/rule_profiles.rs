@@ -170,19 +170,21 @@ impl App {
             {
                 self.profile_picker = Picker::Closed;
             }
-            // The browser build has no disk to pick from.
-            if !self.browser
-                && button::ghost_button(
-                    ui,
-                    None,
-                    &t!("rules.profile.from_file"),
-                    &t!("rules.profile.from_file.tip"),
-                    Size::Small,
-                    true,
-                )
-                .clicked()
+            if button::ghost_button(
+                ui,
+                None,
+                &t!("rules.profile.from_file"),
+                &t!("rules.profile.from_file.tip"),
+                Size::Small,
+                true,
+            )
+            .clicked()
             {
-                self.open_chooser(Purpose::RuleProfile);
+                if self.host.takes_bytes() {
+                    self.webfs_pick_profile();
+                } else {
+                    self.open_chooser(Purpose::RuleProfile);
+                }
             }
         });
         if let Some(note) = note {
