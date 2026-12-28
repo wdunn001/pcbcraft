@@ -78,12 +78,12 @@ fn spot_grow(spots: &mut SpotIndex, uf: &mut UnionFind, page: Id, at: Point) -> 
 
 struct WireUnion<'a> {
     project: &'a Project,
-    drawing: &'a Drawing,
+    drawing: &'a Drawing<'a>,
     spots: &'a mut SpotIndex,
     uf: &'a mut UnionFind,
 }
 
-impl WireUnion<'_> {
+impl<'a> WireUnion<'a> {
     fn union_at_vertex(&mut self, net: Id, page: Id, at: Point, i: usize) {
         for (wj, other) in self.project.drawn_wires.iter().enumerate() {
             if other.net != Some(net) || self.drawing.wire_page(wj) != page {
@@ -193,7 +193,7 @@ fn union_bus_member_taps(
     }
 }
 
-fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<SchematicWiringBreak> {
+fn net_drawn_split_breaks(project: &Project, drawing: &Drawing<'_>) -> Vec<SchematicWiringBreak> {
     let mut out = vec![];
     for net in &project.nets {
         let mut spots = SpotIndex::new();
@@ -788,7 +788,7 @@ mod tests {
         p.drawn_wires.push(DrawnWire {
             id: 20,
             net: Some(10),
-            points: vec![r1, mid, r2],
+            points: vec![r1, r2],
         });
         p.drawn_wires.push(DrawnWire {
             id: 21,
@@ -806,6 +806,7 @@ mod tests {
         Ok(())
     }
 
+    #[test]
     fn separate_net_labels_on_one_net_are_not_split() -> Result<(), String> {
         let mut p = Project::default();
         p.nets.push(Net {
@@ -899,8 +900,15 @@ mod tests {
 
     #[test]
     fn ports_on_two_pages_for_one_net_are_not_split() -> Result<(), String> {
-        use crate::Port;
+        use crate::{Port, Sheet};
         let mut p = Project::default();
+        p.sheets.push(Sheet {
+            id: 1,
+            name: "Page Two".into(),
+            parent: Some(0),
+            entry: None,
+            interchange_uuid: None,
+        });
         p.nets.push(Net {
             id: 10,
             name: "SIG".into(),
@@ -908,12 +916,12 @@ mod tests {
         });
         let mut c1 = resistor(1, "R1", 0.0, 0.0, [Some(10), None]);
         c1.sheet = 0;
-        let mut c2 = resistor(2, "R2", 0.0, 0.0, [Some(10), None]);
+        let mut c2 = resistor(2, "R2", 80.0, 0.0, [Some(10), None]);
         c2.sheet = 1;
         p.components.push(c1);
         p.components.push(c2);
         let p0 = Point::new(20.0, 0.0);
-        let p1 = Point::new(20.0, 0.0);
+        let p1 = Point::new(100.0, 0.0);
         p.ports.push(Port {
             id: 5,
             name: "SIG_IN".into(),
@@ -933,7 +941,7 @@ mod tests {
             interchange_uuid: None,
         });
         let r1 = Point::new(-5.08, 0.0);
-        let r2 = Point::new(-5.08, 0.0);
+        let r2 = Point::new(74.92, 0.0);
         p.drawn_wires.push(DrawnWire {
             id: 20,
             net: Some(10),
