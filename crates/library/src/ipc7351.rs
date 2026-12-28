@@ -38,6 +38,7 @@ pub fn generate_footprint_from_key(
         body_width: key.body_width_mm,
         row_spacing: key.lead_span_mm,
         lead_width: 0.0,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,

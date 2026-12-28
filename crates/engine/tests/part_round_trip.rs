@@ -40,6 +40,7 @@ fn build_soic8_part() -> Result<
         body_width: 3.9,
         row_spacing: 0.0,
         lead_width: 0.0,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,

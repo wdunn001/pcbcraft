@@ -17,6 +17,7 @@ fn nominal_0603_pad_geometry_within_one_hundredth_mm() -> Result<(), String> {
         body_width: 0.8,
         row_spacing: 0.0,
         lead_width: 0.0,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,

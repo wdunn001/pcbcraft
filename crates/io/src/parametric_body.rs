@@ -1375,6 +1375,7 @@ mod tests {
             body_width: 1.25,
             row_spacing: 0.0,
             lead_width: 0.0,
+            pad_length: 0.0,
             lead_diameter: 0.0,
             grid_rows: 0,
             grid_cols: 0,

@@ -116,6 +116,9 @@ pub struct LandPatternParams {
     /// Terminal or pad width in millimetres; optional with family-specific defaults when zero.
     #[serde(default)]
     pub lead_width: f64,
+    /// Pad extent along the lead in millimetres for SOIC gull-wing rows; optional when zero.
+    #[serde(default)]
+    pub pad_length: f64,
     /// Lead or ball diameter in millimetres for through-hole drills and BGA balls; optional when zero.
     #[serde(default)]
     pub lead_diameter: f64,
@@ -168,6 +171,7 @@ pub fn generate_footprint(
         "dfn" => leaded::dfn(density, params)?,
         "lga" => lga(density, params)?,
         "sod" => sod(density, params)?,
+        "sod_tvs" => sod_tvs(density, params)?,
         "to_single" => to_single(density, params)?,
         _ => return Err(format!("unknown land pattern family {family}")),
     };
@@ -595,6 +599,41 @@ fn sod(
     ))
 }
 
+/// Two-terminal SOD land with explicit pad pitch from the package drawing.
+fn sod_tvs(
+    density: LandPatternDensity,
+    params: &LandPatternParams,
+) -> Result<FootprintDefinition, String> {
+    let body_l = require_finite_positive(params.body_length, "body length")?;
+    let body_w = require_finite_positive(params.body_width, "body width")?;
+    let pitch = require_finite_positive(params.pitch, "terminal pitch")?;
+    let pad_l = optional_lead_width(params, body_l * 0.45)?;
+    let pad_w = if params.row_spacing > 0.0 {
+        require_finite_positive(params.row_spacing, "terminal breadth")?
+    } else {
+        body_w * 0.85
+    };
+    let half_sep = pitch / 2.0;
+    let pads = vec![
+        smd_roundrect("1", -half_sep, 0.0, pad_l, pad_w, 0.25),
+        smd_roundrect("2", half_sep, 0.0, pad_l, pad_w, 0.25),
+    ];
+    let (half_x, half_y) = bounds_from_pads(&pads, density.courtyard_excess());
+    Ok(base_footprint(
+        density,
+        pads,
+        body_l,
+        body_w,
+        half_x,
+        half_y,
+        format!(
+            "SOD{metric}{density}",
+            metric = metric_code(body_l, body_w),
+            density = density.suffix()
+        ),
+    ))
+}
+
 fn to_single(
     density: LandPatternDensity,
     params: &LandPatternParams,
@@ -639,6 +678,14 @@ fn to_single(
 fn optional_lead_width(params: &LandPatternParams, default: f64) -> Result<f64, String> {
     if params.lead_width > 0.0 {
         require_finite_positive(params.lead_width, "terminal width")
+    } else {
+        Ok(default)
+    }
+}
+
+fn optional_pad_length(params: &LandPatternParams, default: f64) -> Result<f64, String> {
+    if params.pad_length > 0.0 {
+        require_finite_positive(params.pad_length, "pad length")
     } else {
         Ok(default)
     }

@@ -13,7 +13,8 @@
 //! - crates/library/src/footprint_generate.rs
 use super::{
     LandPatternDensity, LandPatternParams, base_footprint, bounds_from_pads, optional_lead_width,
-    pitch_mils, require_finite_positive, require_pin_count, smd_rect, smd_roundrect, th_pad,
+    optional_pad_length, pitch_mils, require_finite_positive, require_pin_count, smd_rect,
+    smd_roundrect, th_pad,
 };
 use crate::{FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
@@ -224,7 +225,8 @@ fn small_outline(
     let body_w = require_finite_positive(params.body_width, "body width")?;
     let span = lead_span(params, body_w, typical_span)?;
     let width = optional_lead_width(params, gull_width(pitch))?;
-    let pads = two_rows(per_side, pitch, span + toe.shift, width, toe.length);
+    let length = optional_pad_length(params, toe.length)?;
+    let pads = two_rows(per_side, pitch, span + toe.shift, width, length);
     let name = format!(
         "{prefix}{}P{}-{count}{}",
         pitch_mils(pitch),

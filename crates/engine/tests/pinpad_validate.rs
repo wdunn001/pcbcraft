@@ -34,6 +34,7 @@ fn symbol_and_footprint(pin_count: u32) -> Result<(SymbolDefinition, FootprintDe
         body_width: 3.0,
         row_spacing: 0.0,
         lead_width: 0.0,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,

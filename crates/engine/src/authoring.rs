@@ -372,6 +372,7 @@ fn land_pattern_params_from_command(a: &GenerateFootprintCommandParams) -> LandP
         body_width: a.body_y,
         row_spacing: a.row_spacing,
         lead_width: a.terminal_width,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: a.rows,
         grid_cols: a.cols,

@@ -17,6 +17,7 @@ fn nominal_params() -> LandPatternParams {
         body_width: 1.25,
         row_spacing: 0.0,
         lead_width: 0.0,
+        pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,
@@ -120,6 +121,36 @@ fn soic8_pitch_and_row_span() -> Result<(), String> {
     assert!(near(row_x, 2.7));
     let ys: Vec<f64> = def.pads.iter().take(4).map(|pad| pad.position.y).collect();
     assert!(near(ys[1] - ys[0], 1.27));
+    Ok(())
+}
+
+#[test]
+fn soic8_wide_body_keeps_separate_row_pads() -> Result<(), String> {
+    let mut p = nominal_params();
+    p.pitch = 1.27;
+    p.pin_count = 8;
+    p.body_width = 5.29;
+    let def = generate_footprint("soic", LandPatternDensity::Nominal, &p)?;
+    let pad = &def.pads[0];
+    let opposite_row = &def.pads[def.pads.len() / 2];
+    let row_gap = (opposite_row.position.x - pad.position.x).abs();
+    assert!(row_gap > pad.size.x);
+    Ok(())
+}
+
+#[test]
+fn soic_honours_optional_pad_length_along_the_lead() -> Result<(), String> {
+    let mut p = nominal_params();
+    p.pitch = 2.5;
+    p.pin_count = 4;
+    p.body_width = 4.5;
+    p.lead_width = 1.0;
+    p.pad_length = 1.5;
+    let def = generate_footprint("soic", LandPatternDensity::Nominal, &p)?;
+    for pad in &def.pads {
+        assert!(near(pad.size.x, 1.5));
+        assert!(near(pad.size.y, 1.0));
+    }
     Ok(())
 }
 
@@ -283,6 +314,38 @@ fn sod123_two_end_pads() -> Result<(), String> {
     let def = generate_footprint("sod", LandPatternDensity::Nominal, &p)?;
     assert_eq!(def.pads.len(), 2);
     assert!(def.pads[0].position.x < 0.0 && def.pads[1].position.x > 0.0);
+    Ok(())
+}
+
+#[test]
+fn sod_tvs_places_pads_at_half_the_terminal_pitch() -> Result<(), String> {
+    let mut p = nominal_params();
+    p.body_length = 1.7;
+    p.body_width = 1.25;
+    p.pitch = 2.1;
+    p.lead_width = 0.8;
+    p.row_spacing = 0.7;
+    let def = generate_footprint("sod_tvs", LandPatternDensity::Nominal, &p)?;
+    assert!((def.pads[0].position.x + 1.05).abs() < 1e-6);
+    assert!((def.pads[1].position.x - 1.05).abs() < 1e-6);
+    assert!((def.pads[0].size.x - 0.8).abs() < 1e-6);
+    assert!((def.pads[0].size.y - 0.7).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
+fn sod_keeps_pads_inside_the_body_when_pitch_is_left_at_default() -> Result<(), String> {
+    let mut p = nominal_params();
+    p.body_length = 3.2;
+    p.body_width = 1.6;
+    p.pitch = 0.5;
+    let def = generate_footprint("sod", LandPatternDensity::Nominal, &p)?;
+    let gap = (def.pads[1].position.x - def.pads[0].position.x).abs()
+        - def.pads[0].size.x / 2.0
+        - def.pads[1].size.x / 2.0;
+    if gap < 0.0 {
+        return Err("SOD pads overlap when pitch is ignored".into());
+    }
     Ok(())
 }
 
