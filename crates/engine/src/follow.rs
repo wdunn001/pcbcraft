@@ -1092,10 +1092,11 @@ mod tests {
         )?;
         let trunk = s.project.drawn_wires[0].id;
         let b = part(&mut s, corner.x, corner.y + 15.0, 0)?;
+        let pin_b = pin_at(&s, b, "1")?;
         run(
             &mut s,
             "wire.place",
-            json!({"points":[corner, pin_at(&s, b, "1")?],
+            json!({"points":[corner, pin_b],
                    "pins":[pin_of(b, "1")], "net":net}),
         )?;
         let branch = s.project.drawn_wires[1].id;
@@ -2208,27 +2209,27 @@ mod tests {
             .ok_or_else(missing)?
             .id;
         let stub_before = points(&s, stub_main)?;
-        let label_at = |page: Id| {
+        let label_at = |s: &Session, page: Id| {
             s.project
                 .labels
                 .iter()
                 .find(|l| l.kind == "bus" && s.project.schematic_label_page(l) == page)
                 .map(|l| l.position)
         };
-        let label_main_before = label_at(0).ok_or_else(missing)?;
+        let label_main_before = label_at(&s, 0).ok_or_else(missing)?;
         run(
             &mut s,
             "wire.move",
             json!({"id": bus_id, "delta": {"x": 0.0, "y": 4.0}}),
         )?;
         assert_eq!(points(&s, stub_main)?, stub_before);
-        let label_other_before = label_at(other).ok_or_else(missing)?;
+        let label_other_before = label_at(&s, other).ok_or_else(missing)?;
         run(
             &mut s,
             "wire.move",
             json!({"id": bus_main, "delta": {"x": 0.0, "y": 4.0}}),
         )?;
-        let label_main_after = label_at(0).ok_or_else(missing)?;
+        let label_main_after = label_at(&s, 0).ok_or_else(missing)?;
         assert_eq!(
             label_main_before.y + 4.0,
             label_main_after.y,
@@ -2240,7 +2241,7 @@ mod tests {
             stub_before[0].y + 4.0,
             "the Main stub tap should follow its bus"
         );
-        let label_other_after = label_at(other).ok_or_else(missing)?;
+        let label_other_after = label_at(&s, other).ok_or_else(missing)?;
         assert_eq!(
             label_other_before, label_other_after,
             "the bus label on the other page should stay with its bus"

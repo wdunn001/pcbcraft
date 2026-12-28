@@ -327,7 +327,7 @@ impl App {
         });
         if let Tool::Wire(Some(start)) = &self.tool {
             params["pins"] = json!([{"component": start.component, "pin": start.pin}]);
-        } else if let Some(port) = &self.wire_from_port {
+        } else if let Some(port) = self.wire_from_port.clone() {
             params["labels"] = json!([port.id]);
             if let Some(tee_net) = self
                 .project
@@ -379,11 +379,11 @@ impl App {
             self.wire_from_port = Some(port);
             return;
         }
-        if let Some(start_port) = from_port
+        if let Some(start_port) = from_port.as_ref()
             && let Some(end_port) = self.label_under(pos, zoom).filter(|l| l.kind == "power")
             && end_port.id != start_port.id
         {
-            self.finish_wire_port_to_port(&start_port, &end_port);
+            self.finish_wire_port_to_port(start_port, &end_port);
             return;
         }
         if let Some(pin) = self.pick_pin(pos, zoom) {

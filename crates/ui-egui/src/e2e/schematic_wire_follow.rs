@@ -178,11 +178,8 @@ fn a_newcomer_wires_a_resistor_to_3v3_and_drags_the_resistor() -> Result<(), Str
         app.highlight_net, None,
         "deleting the selected wire should put out its net"
     );
-    tap_world(
-        &ctx,
-        &mut app,
-        app.project.component(r2).ok_or("part")?.position,
-    );
+    let r2_at = app.project.component(r2).ok_or("part")?.position;
+    tap_world(&ctx, &mut app, r2_at);
     key(&ctx, &mut app, egui::Key::Delete);
     assert!(app.project.component(r2).is_none(), "{}", app.message);
     assert_eq!(wiring_findings(&app), Vec::<String>::new());
@@ -223,8 +220,8 @@ fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different
     tap_strip(&ctx, &mut app, "icon:tool-wire")?;
     tap_world(&ctx, &mut app, v3.position);
     tap_world(&ctx, &mut app, gnd.position);
-    let prompted = waits_until(&ctx, &mut app, |_| {
-        on_screen(&ctx, &mut app, "button:Cancel")
+    let prompted = waits_until(&ctx, &mut app, |app| {
+        on_screen(&ctx, app, "button:Cancel")
     });
     assert!(
         prompted,
@@ -279,8 +276,8 @@ fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another
     tap_strip(&ctx, &mut app, "icon:tool-wire")?;
     tap_world(&ctx, &mut app, v3.position);
     tap_world(&ctx, &mut app, Point::new(25.0, 20.0));
-    let prompted = waits_until(&ctx, &mut app, |_| {
-        on_screen(&ctx, &mut app, "button:Cancel")
+    let prompted = waits_until(&ctx, &mut app, |app| {
+        on_screen(&ctx, app, "button:Cancel")
     });
     assert!(
         prompted,

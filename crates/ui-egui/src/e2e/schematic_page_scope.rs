@@ -428,7 +428,7 @@ fn a_newcomer_cannot_drag_two_other_page_parts_together_on_main() -> Result<(), 
                 .ok_or("part missing")
         })
         .collect::<Result<_, _>>()?;
-    app.set_selection(on_page);
+    app.set_selection(on_page.clone());
     app.move_selection(4.0, 0.0);
     for (id, was) in on_page.iter().zip(before) {
         let now = app.project.component(*id).ok_or("part missing")?.position;
