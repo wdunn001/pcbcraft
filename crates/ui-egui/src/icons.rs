@@ -511,25 +511,6 @@ mod tests {
                         out.push(name);
                     }
                 }
-                let layout_needles = [
-                    "layout-rotate-ccw",
-                    "layout-rotate",
-                    "layout-fit",
-                    "layout-unpin",
-                ];
-                for needle in layout_needles {
-                    let marker = format!("record_icon(\"{needle}\"");
-                    if text.contains(&marker) {
-                        let icon = match needle {
-                            "layout-rotate-ccw" => "rotate-ccw",
-                            "layout-rotate" => "rotate",
-                            "layout-fit" => "fit",
-                            "layout-unpin" => "close",
-                            _ => continue,
-                        };
-                        out.push(icon.to_owned());
-                    }
-                }
             }
             _ => {}
         }

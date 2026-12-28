@@ -113,10 +113,7 @@ fn a_newcomer_opens_a_part_from_the_browser_into_the_library_tab() -> Result<(),
     let seen = super::audit::controls(&ctx, &app);
     let open = seen
         .iter()
-        .find(|c| {
-            c.id.as_deref()
-                .is_some_and(|id| id.contains("Open in library"))
-        })
+        .find(|c| c.id.as_deref() == Some("icon:library-card-open"))
         .map(|c| c.rect.center())
         .ok_or_else(|| {
             let near: Vec<_> = seen
