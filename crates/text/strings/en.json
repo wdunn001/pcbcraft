@@ -1,6 +1,7 @@
 {
   "language.name": "English",
   "language.direction": "ltr",
+  "mixed_line.net_sentence": "Net {name} ties here",
   "app.name": "PCBCraft",
   "app.brand.tip": "Back to the start screen, where you open or begin a design.",
   "shell.presence.with_one": "Editing with {name}",

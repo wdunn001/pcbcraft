@@ -2,6 +2,8 @@
 # wrapped in marks, so a screenshot shows the language changed.
 language.name = Pseudo RTL
 language.direction = rtl
+mixed_line.net_sentence = << ereh seit >> {name} << teN >>
+schematic.nets_tab.spotlighting_name_on_the_board = << .draob eht no >> {name} << gnithgilthpotS >>
 menu.file = << eliF >>
 menu.settings = << sgnitteS >>
 menu.edit = << tidE >>
