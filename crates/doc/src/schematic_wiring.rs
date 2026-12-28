@@ -14,8 +14,8 @@
 //! # Do not
 //! - Repair breaks here; `wire_follow.rs` and `wire_repair.rs` keep wiring sound.
 
-use crate::schematic_connections::{Drawing, connection_points, pin_spots, same_spot};
-use crate::{Id, PinRef, Project};
+use crate::schematic_connections::{pin_spots, same_spot, ConnectionOwner, Drawing};
+use crate::{Id, Project};
 use pcbcraft_geom::Point;
 use std::collections::BTreeMap;
 
@@ -65,10 +65,44 @@ impl UnionFind {
     }
 }
 
-fn pin_ref_spot(project: &Project, pin: &PinRef) -> Option<(Id, Point)> {
-    let c = project.components.iter().find(|c| c.id == pin.component)?;
-    let world = project.pin_position(pin)?;
-    Some((c.sheet, world))
+fn spot_grow(spots: &mut SpotIndex, uf: &mut UnionFind, page: Id, at: Point) -> usize {
+    let n = spots.spots.len();
+    let i = spots.index(page, at);
+    if i == n {
+        uf.parent.push(i);
+    }
+    i
+}
+
+fn union_wires_at(
+    project: &Project,
+    drawing: &Drawing,
+    spots: &mut SpotIndex,
+    uf: &mut UnionFind,
+    net: Id,
+    page: Id,
+    at: Point,
+    i: usize,
+) {
+    for (wj, other) in project.drawn_wires.iter().enumerate() {
+        if other.net != Some(net) || drawing.wire_page(wj) != page {
+            continue;
+        }
+        for r in &other.points {
+            if same_spot(at, *r) {
+                uf.union(i, spot_grow(spots, uf, page, *r));
+            }
+        }
+    }
+    for label in &project.labels {
+        if label.kind != "junction" || label.net != net {
+            continue;
+        }
+        let jpage = project.schematic_label_page(label);
+        if jpage == page && same_spot(label.position, at) {
+            uf.union(i, spot_grow(spots, uf, page, label.position));
+        }
+    }
 }
 
 fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<SchematicWiringBreak> {
@@ -76,89 +110,50 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
     for net in &project.nets {
         let mut spots = SpotIndex::new();
         let mut uf = UnionFind::new(0);
-        let mut grow = |page: Id, at: Point| -> usize {
-            let n = spots.spots.len();
-            let i = spots.index(page, at);
-            if i == n {
-                uf.parent.push(i);
-            }
-            i
-        };
         for (wi, wire) in project.drawn_wires.iter().enumerate() {
-            let Some(wire_net) = wire.net else {
-                continue;
-            };
-            if wire_net != net.id {
+            if wire.net != Some(net.id) {
                 continue;
             }
             let page = drawing.wire_page(wi);
             let indices: Vec<usize> = wire
                 .points
                 .iter()
-                .map(|q| grow(page, *q))
+                .map(|q| spot_grow(&mut spots, &mut uf, page, *q))
                 .collect();
             for pair in indices.windows(2) {
                 uf.union(pair[0], pair[1]);
             }
         }
         for (wi, wire) in project.drawn_wires.iter().enumerate() {
-            let Some(wire_net) = wire.net else {
-                continue;
-            };
-            if wire_net != net.id {
+            if wire.net != Some(net.id) {
                 continue;
             }
             let page = drawing.wire_page(wi);
             for q in &wire.points {
-                let i = grow(page, *q);
-                for (wj, other) in project.drawn_wires.iter().enumerate() {
-                    if other.net != Some(net.id) {
-                        continue;
-                    }
-                    let other_page = drawing.wire_page(wj);
-                    if other_page != page {
-                        continue;
-                    }
-                    for r in &other.points {
-                        if same_spot(*q, *r) {
-                            uf.union(i, grow(other_page, *r));
-                        }
-                    }
-                }
+                let i = spot_grow(&mut spots, &mut uf, page, *q);
+                union_wires_at(project, drawing, &mut spots, &mut uf, net.id, page, *q, i);
             }
         }
-        let anchors = connection_points(project, true);
-        for cp in &anchors {
+        let mut logical: Vec<usize> = vec![];
+        for cp in &drawing.points {
             if cp.net != Some(net.id) {
                 continue;
             }
-            let pin_at = grow(cp.page, cp.at);
-            for (wi, wire) in project.drawn_wires.iter().enumerate() {
-                if wire.net != Some(net.id) {
-                    continue;
-                }
-                let page = drawing.wire_page(wi);
-                if page != cp.page {
-                    continue;
-                }
-                for q in &wire.points {
-                    if same_spot(cp.at, *q) {
-                        uf.union(pin_at, grow(page, *q));
-                    }
+            let ci = spot_grow(&mut spots, &mut uf, cp.page, cp.at);
+            match cp.owner {
+                ConnectionOwner::Label(_) | ConnectionOwner::Port(_) => logical.push(ci),
+                ConnectionOwner::Pin(_, _, _) => {
+                    union_wires_at(
+                        project, drawing, &mut spots, &mut uf, net.id, cp.page, cp.at, ci,
+                    );
                 }
             }
         }
-        for w in &project.wires {
-            if w.net != net.id {
-                continue;
+        if logical.len() > 1 {
+            let head = logical[0];
+            for rest in &logical[1..] {
+                uf.union(head, *rest);
             }
-            let Some((from_page, from_at)) = pin_ref_spot(project, &w.from) else {
-                continue;
-            };
-            let Some((to_page, to_at)) = pin_ref_spot(project, &w.to) else {
-                continue;
-            };
-            uf.union(grow(from_page, from_at), grow(to_page, to_at));
         }
         if spots.spots.is_empty() {
             continue;
@@ -172,7 +167,7 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
                 }
                 let mut on_drawing = false;
                 for (_, at) in pin_spots(c, pin) {
-                    let i = grow(c.sheet, at);
+                    let i = spot_grow(&mut spots, &mut uf, c.sheet, at);
                     if drawing.pin_joined(c.sheet, net.id, at, c.id, &pin.number) {
                         on_drawing = true;
                         let root = uf.find(i);
@@ -213,8 +208,7 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
             ),
             objects: vec![net.id],
             hint: Some(
-                "Draw one continuous wire or label between the groups, or split the net."
-                    .into(),
+                "Draw one continuous wire or label between the groups, or split the net.".into(),
             ),
         });
     }
@@ -316,9 +310,9 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
                 }
                 let spots = pin_spots(c, pin);
                 if spots.is_empty()
-                    || spots.iter().any(|(_, at)| {
-                        drawing.pin_joined(c.sheet, net, *at, c.id, &pin.number)
-                    })
+                    || spots
+                        .iter()
+                        .any(|(_, at)| drawing.pin_joined(c.sheet, net, *at, c.id, &pin.number))
                 {
                     continue;
                 }
@@ -526,10 +520,14 @@ mod tests {
             name: "SIG".into(),
             ..Default::default()
         });
-        p.components.push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
-        p.components.push(resistor(2, "R2", 30.0, 0.0, [Some(10), None]));
-        p.components.push(resistor(3, "R3", 0.0, 30.0, [Some(10), None]));
-        p.components.push(resistor(4, "R4", 30.0, 30.0, [Some(10), None]));
+        p.components
+            .push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
+        p.components
+            .push(resistor(2, "R2", 30.0, 0.0, [Some(10), None]));
+        p.components
+            .push(resistor(3, "R3", 0.0, 30.0, [Some(10), None]));
+        p.components
+            .push(resistor(4, "R4", 30.0, 30.0, [Some(10), None]));
         let r1 = Point::new(-5.08, 0.0);
         let r2 = Point::new(24.92, 0.0);
         let r3 = Point::new(-5.08, 30.0);
@@ -549,6 +547,175 @@ mod tests {
         assert!(
             breaks.iter().any(|b| b.code == "net_drawn_split"),
             "two separate wires on one net should split the drawing: {breaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn separate_power_symbol_stubs_on_one_net_are_not_split() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        let sym1 = Point::new(-4.5, 4.5);
+        let sym2 = Point::new(35.5, 4.5);
+        p.components
+            .push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
+        p.components
+            .push(resistor(2, "R2", 40.0, 0.0, [Some(10), None]));
+        let r1 = Point::new(-5.08, 0.0);
+        let r2 = Point::new(34.92, 0.0);
+        p.labels.push(Label {
+            id: 3,
+            kind: "power".into(),
+            net: 10,
+            position: sym1,
+            rotation: 0.0,
+            text: String::new(),
+            style: "ground".into(),
+        });
+        p.labels.push(Label {
+            id: 4,
+            kind: "power".into(),
+            net: 10,
+            position: sym2,
+            rotation: 0.0,
+            text: String::new(),
+            style: "ground".into(),
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![r1, Point::new(sym1.x, r1.y), sym1],
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 21,
+            net: Some(10),
+            points: vec![r2, Point::new(sym2.x, r2.y), sym2],
+        });
+        p.validate()?;
+        assert!(
+            schematic_wiring_breaks(&p)
+                .iter()
+                .all(|b| b.code != "net_drawn_split"),
+            "power symbols join the net: {:?}",
+            schematic_wiring_breaks(&p)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn separate_net_labels_on_one_net_are_not_split() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "I2C_SCL".into(),
+            ..Default::default()
+        });
+        let lbl1 = Point::new(12.0, 6.0);
+        let lbl2 = Point::new(52.0, 6.0);
+        p.components
+            .push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
+        p.components
+            .push(resistor(2, "R2", 40.0, 0.0, [Some(10), None]));
+        let r1 = Point::new(-5.08, 0.0);
+        let r2 = Point::new(34.92, 0.0);
+        p.labels.push(Label {
+            id: 3,
+            kind: "global".into(),
+            net: 10,
+            position: lbl1,
+            rotation: 0.0,
+            text: "I2C_SCL".into(),
+            style: String::new(),
+        });
+        p.labels.push(Label {
+            id: 4,
+            kind: "global".into(),
+            net: 10,
+            position: lbl2,
+            rotation: 0.0,
+            text: "I2C_SCL".into(),
+            style: String::new(),
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![r1, Point::new(lbl1.x, r1.y), lbl1],
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 21,
+            net: Some(10),
+            points: vec![r2, Point::new(lbl2.x, r2.y), lbl2],
+        });
+        p.validate()?;
+        assert!(
+            schematic_wiring_breaks(&p)
+                .iter()
+                .all(|b| b.code != "net_drawn_split"),
+            "net labels join the net: {:?}",
+            schematic_wiring_breaks(&p)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ports_on_two_pages_for_one_net_are_not_split() -> Result<(), String> {
+        use crate::Port;
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        let mut c1 = resistor(1, "R1", 0.0, 0.0, [Some(10), None]);
+        c1.sheet = 0;
+        let mut c2 = resistor(2, "R2", 0.0, 0.0, [Some(10), None]);
+        c2.sheet = 1;
+        p.components.push(c1);
+        p.components.push(c2);
+        let p0 = Point::new(20.0, 0.0);
+        let p1 = Point::new(20.0, 0.0);
+        p.ports.push(Port {
+            id: 5,
+            name: "SIG_IN".into(),
+            net: 10,
+            sheet: 0,
+            position: p0,
+            direction: "bidirectional".into(),
+            interchange_uuid: None,
+        });
+        p.ports.push(Port {
+            id: 6,
+            name: "SIG_OUT".into(),
+            net: 10,
+            sheet: 1,
+            position: p1,
+            direction: "bidirectional".into(),
+            interchange_uuid: None,
+        });
+        let r1 = Point::new(-5.08, 0.0);
+        let r2 = Point::new(-5.08, 0.0);
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![r1, Point::new(p0.x, r1.y), p0],
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 21,
+            net: Some(10),
+            points: vec![r2, Point::new(p1.x, r2.y), p1],
+        });
+        p.schematic_pages.insert(21, 1);
+        p.validate()?;
+        assert!(
+            schematic_wiring_breaks(&p)
+                .iter()
+                .all(|b| b.code != "net_drawn_split"),
+            "hierarchy ports join the net: {:?}",
+            schematic_wiring_breaks(&p)
         );
         Ok(())
     }
