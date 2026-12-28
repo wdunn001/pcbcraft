@@ -12,6 +12,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Layout view toggles on the canvas overlay: icon with tooltip, a short accessible name, and a longer tooltip string.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
+- Library card Open, Place and Add ids are published when the card is hovered on schematic and layout asides; the Library main tab lists only the star icon among card icon controls.
 
 ## Shared set controls
 

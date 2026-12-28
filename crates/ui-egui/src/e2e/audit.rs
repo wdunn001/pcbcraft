@@ -783,7 +783,7 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    app.pin_view(crate::draw_target::Target::Silk(
+    app.pinned_view = Some(crate::draw_target::Target::Silk(
         crate::draw_target::Side::Top,
     ));
     for _ in 0..3 {
