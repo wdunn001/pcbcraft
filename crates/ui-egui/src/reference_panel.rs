@@ -317,7 +317,7 @@ impl App {
                 ui.add(egui::DragValue::new(&mut form.threshold).range(0..=255))
                     .named("Threshold")
                     .on_hover_text(
-                        "Pixels darker than this count as ink. Raise it to catch lighter greys.",
+                        "Pixels darker than this count as ink, from 0 to 255. Raise it to catch lighter greys.",
                     );
                 ui.label("Smoothing");
                 ui.add(
@@ -350,7 +350,14 @@ impl App {
                 let result = self.run_and_keep("image.trace", params);
                 self.refresh();
                 if let Some(added) = result.get("added").and_then(Value::as_u64) {
-                    self.message = format!("Traced {added} outline(s) to {}", target.0);
+                    let count = added.to_string();
+                    let suffix =
+                        pcbcraft_text::plural_category(self.catalog.number_tag(), added)
+                            .suffix();
+                    let key = format!("settings.reference_image.traced.{suffix}");
+                    self.message =
+                        self.catalog
+                            .format(&key, &[("count", &count), ("target", target.0)]);
                 }
             }
         }

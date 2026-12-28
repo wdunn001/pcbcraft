@@ -526,7 +526,7 @@ pub fn crosstalk(a: Crosstalk) -> Result<CrosstalkOut, Error> {
 }
 
 /// Input for [`rlgc`].
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rlgc {
     /// Trace width in millimetres, 0.01 to 100.
     pub width: f64,

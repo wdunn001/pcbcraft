@@ -26,6 +26,7 @@ mod decoupling;
 mod diffpair_impedance;
 mod drill;
 mod extremes;
+mod eye_diagram;
 mod finding_set;
 mod hole_copper;
 mod impedance_fix;
@@ -49,7 +50,9 @@ mod width_advice;
 
 pub use si_codes::{SIGNAL_INTEGRITY_CODES, is_signal_integrity};
 
-pub use companion::{companion_findings, companion_findings_for_rules};
+pub use companion::{
+    CompanionRoleStatus, companion_findings, companion_findings_for_rules, companion_role_status,
+};
 pub use via_current::{ViaCurrentAdvice, via_capacity};
 pub use width_advice::{WidthAdvice, width_advice, width_advice_on_layer};
 
@@ -61,6 +64,10 @@ pub use compliance::{
 
 pub use courtyard::{CourtyardPair, courtyard_pairs};
 pub use extremes::{smallest_copper_gap, smallest_mask_web};
+pub use eye_diagram::{
+    EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask, eye_estimate,
+    eye_input_from_controls, usb_high_speed_teaching_mask,
+};
 pub use finding_set::{Counts, FindingSet, Loudness, Row, SeverityFilter};
 pub use impedance_fix::suggested_width;
 

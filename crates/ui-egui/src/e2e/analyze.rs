@@ -153,7 +153,7 @@ fn a_newcomer_opens_every_analyze_page_from_the_aside() -> Result<(), String> {
             analyze::Entry::Reflections,
             "Noise margin",
         ),
-        ("Eye diagram", analyze::Entry::EyeDiagram, "No page yet"),
+        ("Eye diagram", analyze::Entry::EyeDiagram, "Eye plot"),
         ("Rails", analyze::Entry::Rails, "No page yet"),
         (
             "PDN impedance",
@@ -604,4 +604,41 @@ fn a_newcomer_adds_and_removes_a_net_class() -> Result<(), String> {
         "the next class reuses the first free number Class 1"
     );
     Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Eye diagram")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Eye plot")?,
+        "the eye page paints the plot card: {}",
+        painted(&ctx, &mut app)
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Teaching mask")?,
+        "the plot names the mask outline: {}",
+        painted(&ctx, &mut app)
+    );
+    let shown = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let gold = crate::theme::tokens(&ctx).gold;
+    assert!(
+        shown.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == gold)),
+        "the plot draws the mask outline"
+    );
+    for word in ["Pass", "Fail"] {
+        if paints_text(&ctx, &mut app, word)? {
+            assert!(
+                paints_text(&ctx, &mut app, "Status")?,
+                "status is spelled out beside the word {word}"
+            );
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "neither Pass nor Fail is painted: {}",
+        painted(&ctx, &mut app)
+    ))
 }

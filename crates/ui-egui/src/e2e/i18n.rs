@@ -193,7 +193,7 @@ fn i18n_every_character_of_every_locale_has_a_glyph() -> Result<(), String> {
     let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let skip = ["converted-fns.txt", "plural-known.txt", "i18n-ratchet.txt"];
+        let skip = ["converted-fns.txt", "i18n-ratchet.txt"];
         let is_english_json = name == "en.json";
         if (!is_english_json && !name.ends_with(".txt"))
             || skip.contains(&name.as_str())

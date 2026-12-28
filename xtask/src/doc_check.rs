@@ -11,6 +11,7 @@
 //! # Dependencies
 //! - docs/doc-standard.md
 //! - xtask/doc-ratchet.toml
+//! - xtask/src/doc_hitl_serial_usb.rs
 //! - xtask/src/doc_issue_refs.rs
 //! - xtask/src/main.rs
 //!
@@ -755,6 +756,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     errors.extend(check_traits(&defs, &impls, &ratchet.pending));
     if let Err(message) = crate::doc_issue_refs::check(&root) {
+        errors.push(message);
+    }
+    if let Err(message) = crate::doc_hitl_serial_usb::check(&root) {
         errors.push(message);
     }
     let readme =

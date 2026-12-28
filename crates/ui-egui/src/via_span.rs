@@ -85,7 +85,7 @@ impl App {
                 })
                 .response.named("Start layer")
                 .on_hover_text(
-                    "The upper copper layer this via touches. The kind follows: Through reaches both outer layers, Blind has one end on an outer layer, Buried stays inside, Micro is a shallow laser-drilled blind via. Only starts the board allows are listed.",
+                    "The upper layer this via starts on. Through reaches both outer layers; blind ends on one outer layer; buried stays inside; micro is a shallow laser blind. Only layers the board allows are listed.",
                 );
         });
         ui.horizontal(|ui| {

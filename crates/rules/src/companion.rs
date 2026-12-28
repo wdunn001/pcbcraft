@@ -172,9 +172,16 @@ fn is_power_net(project: &Project, net: Id) -> bool {
 
 fn net_matches_usb_data(name: &str) -> bool {
     let u = name.to_ascii_uppercase();
-    u.contains("USB")
+    if u.contains("VBUS") {
+        return false;
+    }
+    if u.contains("USB")
         && (u.contains("DP") || u.contains("DM") || u.contains("D+") || u.contains("D-"))
-        || net_pattern_matches(name, "USB_*")
+    {
+        return true;
+    }
+    net_pattern_matches(name, "USB_*")
+        && (u.contains("D+") || u.contains("D-") || u.contains("DM") || u.contains("DP"))
 }
 
 fn finding(project: &Project, code: &'static str, message: String, objects: Vec<Id>) -> Finding {
@@ -507,12 +514,32 @@ fn builtin_relay_flyback(project: &Project, graph: &SchematicGraph) -> Vec<Findi
     out
 }
 
+fn protection_device_on_net_to_ground(project: &Project, graph: &SchematicGraph, net: Id) -> bool {
+    graph.bridges.iter().any(|br| {
+        if br.net_a != net && br.net_b != net {
+            return false;
+        }
+        let other = if br.net_a == net { br.net_b } else { br.net_a };
+        if !is_ground_net(project, other) {
+            return false;
+        }
+        project.component(br.component).is_some_and(|c| {
+            kind_matches(&c.kind, "tvs")
+                || kind_matches(&c.kind, "esd")
+                || kind_matches(&c.kind, "diode")
+        })
+    })
+}
+
 fn protection_on_path_to_sink(
     project: &Project,
     graph: &SchematicGraph,
     start: Id,
     sink_kinds: &[&str],
 ) -> bool {
+    if protection_device_on_net_to_ground(project, graph, start) {
+        return true;
+    }
     let reached = bfs_from_anchor(graph, start);
     let sink = project.components.iter().any(|c| {
         sink_kinds.iter().any(|k| kind_matches(&c.kind, k))
@@ -821,11 +848,501 @@ pub fn companion_findings(project: &Project) -> Vec<Finding> {
     out
 }
 
+/// Whether a companion role is satisfied on the given nets, for protocol template UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompanionRoleStatus {
+    /// The check ran and the part is present or not required on these nets.
+    Satisfied,
+    /// The profile expects this part on these nets and it is absent or unverified.
+    Missing,
+}
+
+fn finding_touches_scope(project: &Project, finding: &Finding, scope: &BTreeSet<Id>) -> bool {
+    if scope.is_empty() {
+        return false;
+    }
+    finding.objects.iter().any(|&id| {
+        if scope.contains(&id) {
+            return true;
+        }
+        project.component(id).is_some_and(|c| {
+            c.pins
+                .iter()
+                .any(|p| p.net.is_some_and(|n| scope.contains(&n)))
+        })
+    })
+}
+
+fn scoped_net_ids(project: &Project, net_names: &[String]) -> BTreeSet<Id> {
+    net_names
+        .iter()
+        .filter_map(|name| project.nets.iter().find(|n| &n.name == name).map(|n| n.id))
+        .collect()
+}
+
+fn series_resistor_on_scope(
+    project: &Project,
+    graph: &SchematicGraph,
+    scope: &BTreeSet<Id>,
+) -> CompanionRoleStatus {
+    let mut saw_data = false;
+    let mut saw_connector_net = false;
+    for net in &project.nets {
+        if !scope.is_empty() && !scope.contains(&net.id) {
+            continue;
+        }
+        if !net_matches_usb_data(&net.name) {
+            continue;
+        }
+        saw_data = true;
+        let on_net: Vec<_> = project
+            .components
+            .iter()
+            .filter(|c| c.pins.iter().any(|p| p.net == Some(net.id)))
+            .collect();
+        let Some(_connector) = on_net.iter().find(|c| kind_matches(&c.kind, "connector")) else {
+            continue;
+        };
+        saw_connector_net = true;
+        let mcu_nets: BTreeSet<Id> = project
+            .components
+            .iter()
+            .filter(|c| kind_matches(&c.kind, "mcu") || kind_matches(&c.kind, "ic"))
+            .flat_map(|c| c.pins.iter().filter_map(|p| p.net))
+            .collect();
+        let reached = bfs_from_anchor(graph, net.id);
+        let by_id: BTreeMap<Id, &str> = project
+            .nets
+            .iter()
+            .map(|n| (n.id, n.name.as_str()))
+            .collect();
+        let targets: Vec<Id> = mcu_nets
+            .into_iter()
+            .filter(|n| {
+                reached.contains_key(n)
+                    || by_id.get(n).is_some_and(|name| net_matches_usb_data(name))
+            })
+            .collect();
+        if targets.is_empty() {
+            return CompanionRoleStatus::Missing;
+        }
+        let ok = targets
+            .iter()
+            .any(|target| path_has_resistor_in_range(project, graph, net.id, *target, 22.0, 33.0));
+        if !ok {
+            return CompanionRoleStatus::Missing;
+        }
+    }
+    if !saw_data || !saw_connector_net {
+        return CompanionRoleStatus::Missing;
+    }
+    CompanionRoleStatus::Satisfied
+}
+
+fn can_bus_low_name(high: &str) -> Option<String> {
+    let u = high.to_ascii_uppercase();
+    if u.ends_with("_H") {
+        Some(high.replace("_H", "_L"))
+    } else if u == "CANH" {
+        Some("CANL".to_owned())
+    } else {
+        None
+    }
+}
+
+fn esd_on_scope(
+    project: &Project,
+    graph: &SchematicGraph,
+    scope: &BTreeSet<Id>,
+) -> CompanionRoleStatus {
+    let mut checked = false;
+    for c in &project.components {
+        if !kind_matches(&c.kind, "connector") {
+            continue;
+        }
+        for pin in &c.pins {
+            let Some(net) = pin.net else {
+                continue;
+            };
+            if !scope.is_empty() && !scope.contains(&net) {
+                continue;
+            }
+            let net_name = project.net_name(net);
+            if !net_matches_usb_data(net_name) {
+                continue;
+            }
+            if is_power_net(project, net) || is_ground_net(project, net) {
+                continue;
+            }
+            checked = true;
+            if protection_device_on_net_to_ground(project, graph, net) {
+                continue;
+            }
+            let reached = bfs_from_anchor(graph, net);
+            let sink = project.components.iter().any(|c| {
+                (kind_matches(&c.kind, "ic") || kind_matches(&c.kind, "mcu"))
+                    && c.pins
+                        .iter()
+                        .any(|p| p.net.is_some_and(|n| reached.contains_key(&n) && n != net))
+            });
+            if !sink {
+                return CompanionRoleStatus::Missing;
+            }
+            if !protection_on_path_to_sink(project, graph, net, &["ic", "mcu"]) {
+                return CompanionRoleStatus::Missing;
+            }
+        }
+    }
+    if checked {
+        CompanionRoleStatus::Satisfied
+    } else {
+        CompanionRoleStatus::Missing
+    }
+}
+
+fn pull_up_on_scope(
+    project: &Project,
+    graph: &SchematicGraph,
+    scope: &BTreeSet<Id>,
+) -> CompanionRoleStatus {
+    let mut any = false;
+    for net in &project.nets {
+        if !scope.is_empty() && !scope.contains(&net.id) {
+            continue;
+        }
+        let u = net.name.to_ascii_uppercase();
+        if u != "SDA" && u != "SCL" {
+            continue;
+        }
+        any = true;
+        let pullups = count_pullups_to_power(project, graph, net.id);
+        if pullups == 1 {
+            continue;
+        }
+        if !open_drain_on_net(project, net.id) {
+            return CompanionRoleStatus::Missing;
+        }
+        if pullups != 1 {
+            return CompanionRoleStatus::Missing;
+        }
+    }
+    if any {
+        CompanionRoleStatus::Satisfied
+    } else {
+        CompanionRoleStatus::Missing
+    }
+}
+
+fn termination_on_scope(
+    project: &Project,
+    graph: &SchematicGraph,
+    scope: &BTreeSet<Id>,
+) -> CompanionRoleStatus {
+    let mut any = false;
+    for h in &project.nets {
+        if !scope.is_empty() && !scope.contains(&h.id) {
+            continue;
+        }
+        let Some(l_name) = can_bus_low_name(&h.name) else {
+            continue;
+        };
+        let Some(l) = project.nets.iter().find(|n| n.name == l_name) else {
+            return CompanionRoleStatus::Missing;
+        };
+        if l.id == h.id {
+            continue;
+        }
+        if !scope.is_empty() && !scope.contains(&l.id) {
+            continue;
+        }
+        any = true;
+        if termination_on_can_pair(project, graph, h.id, l.id) {
+            continue;
+        }
+        let ends = bus_end_nets(project, graph, "CAN*");
+        if ends.is_empty() {
+            return CompanionRoleStatus::Missing;
+        }
+        return CompanionRoleStatus::Missing;
+    }
+    if any {
+        CompanionRoleStatus::Satisfied
+    } else {
+        CompanionRoleStatus::Missing
+    }
+}
+
+/// Report companion presence for one profile role, limited to these net names.
+pub fn companion_role_status(
+    project: &Project,
+    role: &str,
+    net_names: &[String],
+) -> CompanionRoleStatus {
+    let code = match role {
+        "series_resistor" => "missing_series_resistor",
+        "esd" => "missing_tvs",
+        "pull_up" => "missing_pullup",
+        "termination" => "missing_bus_termination",
+        _ => return CompanionRoleStatus::Satisfied,
+    };
+    let scope = scoped_net_ids(project, net_names);
+    let graph = schematic_net_graph(project);
+    for finding in companion_findings(project) {
+        if finding.code != code {
+            continue;
+        }
+        if finding_touches_scope(project, &finding, &scope) {
+            return CompanionRoleStatus::Missing;
+        }
+    }
+    match role {
+        "series_resistor" => series_resistor_on_scope(project, &graph, &scope),
+        "esd" => esd_on_scope(project, &graph, &scope),
+        "pull_up" => pull_up_on_scope(project, &graph, &scope),
+        "termination" => termination_on_scope(project, &graph, &scope),
+        _ => CompanionRoleStatus::Satisfied,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pcbcraft_doc::{Net, Pin};
     use pcbcraft_geom::Point;
+
+    #[test]
+    fn companion_role_status_pairs_canh_with_canl() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "CANH"), net(2, "CANL")]);
+        p.components.push(part(
+            10,
+            "U1",
+            "ic",
+            "CAN",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "R1",
+            "resistor",
+            "120",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.validate()?;
+        let scope = vec!["CANH".to_owned(), "CANL".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "termination", &scope),
+            CompanionRoleStatus::Satisfied
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn companion_role_status_unresolved_net_names_ignore_global_findings() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([
+            net(1, "CANH"),
+            net(2, "CANL"),
+            net(3, "USB_D+"),
+            net(4, "USB_D-"),
+            net(5, "USB_MCU"),
+        ]);
+        p.components.push(part(
+            10,
+            "U1",
+            "ic",
+            "CAN",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "R1",
+            "resistor",
+            "120",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.components.push(part(
+            12,
+            "J1",
+            "connector",
+            "",
+            vec![pin("1", Some(3), "passive"), pin("2", Some(4), "passive")],
+        ));
+        p.components.push(part(
+            13,
+            "R2",
+            "resistor",
+            "0",
+            vec![pin("1", Some(3), "passive"), pin("2", Some(5), "passive")],
+        ));
+        p.components.push(part(
+            14,
+            "U2",
+            "ic",
+            "USB",
+            vec![pin("1", Some(5), "passive")],
+        ));
+        p.validate()?;
+        assert!(
+            companion_findings(&p)
+                .iter()
+                .any(|f| f.code == "missing_tvs"),
+            "USB connector without TVS still raises a TVS finding the dialog must not treat as in scope for unrelated nets"
+        );
+        let miss = vec!["NO_NET".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "termination", &miss),
+            CompanionRoleStatus::Satisfied,
+            "unresolved dialog net names must not treat every board finding as in scope"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn companion_role_status_marks_usb_esd_found_with_tvs_at_connector() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets
+            .extend([net(1, "USB_D+"), net(2, "USB_D-"), net(3, "GND")]);
+        p.components.push(part(
+            10,
+            "J1",
+            "connector",
+            "USB",
+            vec![pin("1", Some(1), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "D1",
+            "tvs",
+            "TVS",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(3), "passive")],
+        ));
+        p.validate()?;
+        let nets = vec!["USB_D+".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "esd", &nets),
+            CompanionRoleStatus::Satisfied
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn companion_role_status_marks_wired_usb_series_found() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "USB_DP"), net(2, "USB_DP_MCU")]);
+        p.components.push(part(
+            10,
+            "J1",
+            "connector",
+            "USB",
+            vec![pin("1", Some(1), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "U1",
+            "mcu",
+            "MCU",
+            vec![pin("1", Some(2), "passive")],
+        ));
+        p.components.push(part(
+            12,
+            "R1",
+            "resistor",
+            "27",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.validate()?;
+        let nets = vec!["USB_DP".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "series_resistor", &nets),
+            CompanionRoleStatus::Satisfied
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn connector_with_tvs_to_ground_on_header_net_is_not_missing_tvs() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets
+            .extend([net(1, "SIG"), net(2, "GND"), net(3, "LOAD")]);
+        p.components.push(part(
+            10,
+            "J1",
+            "connector",
+            "HDR",
+            vec![pin("1", Some(1), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "J2",
+            "connector",
+            "HDR",
+            vec![pin("1", Some(3), "passive")],
+        ));
+        p.components.push(part(
+            12,
+            "D1",
+            "tvs",
+            "TVS",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.components.push(part(
+            13,
+            "R1",
+            "resistor",
+            "1k",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(3), "passive")],
+        ));
+        p.validate()?;
+        assert!(
+            !companion_findings(&p)
+                .iter()
+                .any(|f| f.code == "missing_tvs"),
+            "a connector net with TVS to ground stays clear when the load is another connector"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn protection_on_connector_net_counts_tvs_to_ground() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "SIG"), net(2, "GND")]);
+        p.components.push(part(
+            10,
+            "J1",
+            "connector",
+            "HDR",
+            vec![pin("1", Some(1), "passive")],
+        ));
+        p.components.push(part(
+            11,
+            "D1",
+            "tvs",
+            "TVS",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.validate()?;
+        let graph = schematic_net_graph(&p);
+        assert!(protection_device_on_net_to_ground(&p, &graph, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn companion_role_status_marks_bare_usb_nets_missing() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "USB_D+"), net(2, "USB_D-")]);
+        p.validate()?;
+        let nets = vec!["USB_D+".to_owned(), "USB_D-".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "series_resistor", &nets),
+            CompanionRoleStatus::Missing
+        );
+        assert_eq!(
+            companion_role_status(&p, "esd", &nets),
+            CompanionRoleStatus::Missing
+        );
+        Ok(())
+    }
 
     fn pin(num: &str, net: Option<Id>, electrical_type: &str) -> Pin {
         Pin {

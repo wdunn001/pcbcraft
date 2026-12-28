@@ -43,13 +43,14 @@ runs:
         targets: ${{ inputs.targets }}
     # The Rust cache key hashes every installed toolchain. A runner that keeps a toolchain
     # from an earlier job would compute a key no other runner has and start every build
-    # cold. The runner containers set PCBCRAFT_ONE_TOOLCHAIN; other machines keep theirs.
+    # cold. The runner containers set PCBCRAFT_ONE_TOOLCHAIN, and a hosted runner comes with a
+    # toolchain that changes with its image; other machines keep theirs.
     - name: Keep only the pinned toolchain on a CI container
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
       run: |
-        [ "${PCBCRAFT_ONE_TOOLCHAIN:-}" = 1 ] || exit 0
+        [ "${PCBCRAFT_ONE_TOOLCHAIN:-}" = 1 ] || [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 0
         rustup toolchain list | awk '{print $1}' | while read -r name; do
           case "$name" in
             "$TOOLCHAIN"-*) ;;

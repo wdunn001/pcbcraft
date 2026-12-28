@@ -25,6 +25,7 @@ mod ci_select;
 mod commands;
 mod coverage;
 mod doc_check;
+mod doc_hitl_serial_usb;
 mod doc_issue_refs;
 mod e2e;
 mod i18n;
@@ -1194,6 +1195,7 @@ fn lint_stage(args: &[String]) -> Result<(), String> {
         lint::timed("layers", layers),
         lint::timed("docs-check", || doc_check::run(&[])),
         lint::timed("strings-check", || strings(Some("check"))),
+        lint::timed("tooltips", || tooltips::run(&[String::from("--strict")])),
     ];
     if args.iter().any(|a| a == "--json") {
         println!("{}", lint::to_json(&results));
@@ -1384,11 +1386,7 @@ fn check_strings_with(
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.ends_with(".txt")
-            || name == "converted-fns.txt"
-            || name == "plural-known.txt"
-            || name == "i18n-ratchet.txt"
-        {
+        if !name.ends_with(".txt") || name == "converted-fns.txt" || name == "i18n-ratchet.txt" {
             continue;
         }
         let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;

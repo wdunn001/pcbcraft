@@ -21,7 +21,7 @@ Token-sized summaries for parallel headless workers.
 
 **Parallelism:** prefer many workers on `conflict:parallel-safe` issues; one agent per clone; never share checkouts.
 
-**CI:** The CI run on the pull request is the source of truth; local `cargo xtask ci` is optional. Doc-only lanes still push and wait for the green **CI result** check. Every pull request adds exactly one change file under `.changes/`. CI runs on the project's self-hosted runners, so a worker needs no build machine of its own.
+**CI:** The CI run on the pull request is the source of truth; local `cargo xtask ci` is optional. Doc-only lanes still push and wait for the green **CI result** check. Every pull request adds exactly one change file under `.changes/`. CI runs on GitHub-hosted runners and the project's own, so a worker needs no build machine of its own.
 
 Role files (optional detail): [researcher.md](researcher.md), [enricher.md](enricher.md), [worker.md](worker.md), [reviewer.md](reviewer.md).
 

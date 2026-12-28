@@ -1510,20 +1510,11 @@ mod area_tests {
         Ok(())
     }
 
-    /// Hand-built plurals that already exist, as `file count` lines in
-    /// `strings/plural-known.txt`. The list may only shrink.
+    /// Inline `s` plurals and `(s)` markers are forbidden in ui-egui sources.
     #[test]
     fn the_ui_source_has_no_inline_plural_s() -> Result<(), String> {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
-        let known: BTreeMap<String, usize> = include_str!("../strings/plural-known.txt")
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-            .filter_map(|l| {
-                let (file, n) = l.rsplit_once(' ')?;
-                Some((file.to_string(), n.parse().ok()?))
-            })
-            .collect();
-        let mut seen = BTreeMap::new();
+        let mut violations = Vec::new();
         let mut stack = vec![src.clone()];
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -1535,23 +1526,73 @@ mod area_tests {
                     let hits = scan::plural_s_violations(&text).len();
                     if hits > 0 {
                         let name = path.strip_prefix(&src).map_err(|e| e.to_string())?;
-                        seen.insert(name.to_string_lossy().replace('\\', "/"), hits);
+                        violations.push(format!(
+                            "{} {hits}",
+                            name.to_string_lossy().replace('\\', "/")
+                        ));
                     }
                 }
             }
         }
-        let over: Vec<String> = seen
-            .iter()
-            .filter(|(file, hits)| **hits > known.get(*file).copied().unwrap_or(0))
-            .map(|(file, hits)| format!("{file} {hits}"))
-            .collect();
-        if over.is_empty() {
+        if violations.is_empty() {
             Ok(())
         } else {
             Err(format!(
-                "hand-built plurals beyond plural-known.txt (use Catalog::plural): {over:?}"
+                "hand-built plurals in ui-egui (use Catalog::plural): {violations:?}"
             ))
         }
+    }
+
+    #[test]
+    fn converted_ui_plurals_show_one_and_two_items_in_english() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("library.browser.set_len.parts", 1), "1 part");
+        assert_eq!(
+            english.plural("library.browser.set_len.parts", 2),
+            "2 parts"
+        );
+        assert_eq!(
+            english.format(
+                "manufacture.plot_viewer.loaded.one",
+                &[("count", "1"), ("folder", "tmp")]
+            ),
+            "Loaded 1 layer file from tmp"
+        );
+        assert_eq!(
+            english.format(
+                "manufacture.plot_viewer.loaded.other",
+                &[("count", "2"), ("folder", "tmp")]
+            ),
+            "Loaded 2 layer files from tmp"
+        );
+        assert_eq!(
+            english.format(
+                "manufacture.plot_viewer.drill_tool.one",
+                &[("tool", "1"), ("diameter", "0.500"), ("count", "1")]
+            ),
+            "T1 · 0.500 mm · 1 hit"
+        );
+        assert_eq!(
+            english.format(
+                "manufacture.plot_viewer.drill_tool.other",
+                &[("tool", "1"), ("diameter", "0.500"), ("count", "2")]
+            ),
+            "T1 · 0.500 mm · 2 hits"
+        );
+        assert_eq!(
+            english.format(
+                "settings.reference_image.traced.one",
+                &[("count", "1"), ("target", "Front silk")]
+            ),
+            "Traced 1 outline to Front silk"
+        );
+        assert_eq!(
+            english.format(
+                "settings.reference_image.traced.other",
+                &[("count", "2"), ("target", "Front silk")]
+            ),
+            "Traced 2 outlines to Front silk"
+        );
     }
 
     #[test]

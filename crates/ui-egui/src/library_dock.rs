@@ -1108,18 +1108,16 @@ impl App {
     fn dock_sets(&mut self, ui: &mut egui::Ui, sets: &BTreeMap<String, usize>) {
         for (set, count) in sets {
             let mut shown = !self.hidden_sets.contains(set);
+            let parts = self
+                .catalog
+                .plural("library.browser.set_len.parts", *count as u64);
             let row = ui
                 .checkbox(
                     &mut shown,
-                    egui::RichText::new(t!(
-                        "library.browser.set_len_part_v1",
-                        set = set,
-                        len = count,
-                        v1 = if *count == 1 { "" } else { "s" }
-                    ))
-                    .strong(),
+                    egui::RichText::new(t!("library.browser.set_len", set = set, parts = parts))
+                        .strong(),
                 )
-                .on_hover_text(t!("library.browser.set_len_part_v1.tip"));
+                .on_hover_text(t!("library.browser.set_len.tip"));
             if row.changed() {
                 if shown {
                     self.hidden_sets.retain(|h| h != set);

@@ -18,7 +18,9 @@ use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, Ru
 use pcbcraft_doc::{
     InterfaceProfileDocument, NetClassSpec, Project, collect_unsupported, companion_plan,
 };
-use pcbcraft_io::{interface_profile_content_hash, interface_profile_from_toml};
+use pcbcraft_io::{
+    interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -98,6 +100,16 @@ fn user_profiles_dir(config: &UserConfig) -> Result<PathBuf, String> {
     config.subfolder("interface-profiles")
 }
 
+/// Resolved TOML for a profile id (project library, user folder, then built-in).
+pub fn profile_toml_for_project(
+    p: &Project,
+    config: &UserConfig,
+    id: &str,
+) -> Result<String, String> {
+    validate_profile_id(id)?;
+    resolve_profile_by_id(p, config, id).map(|(text, _)| text)
+}
+
 fn resolve_profile_by_id(
     p: &Project,
     config: &UserConfig,
@@ -153,11 +165,15 @@ fn preview_json(doc: &InterfaceProfileDocument, text: &str) -> Value {
 }
 
 /// Each net class of the profile with the nets of this design its patterns catch.
-fn class_matches(p: &Project, doc: &InterfaceProfileDocument) -> Vec<Value> {
+fn class_matches(
+    p: &Project,
+    doc: &InterfaceProfileDocument,
+    nets_override: Option<&[String]>,
+) -> Vec<Value> {
     doc.net_class
         .iter()
         .map(|class| {
-            let (ids, mut unmatched) = resolve_nets_for_class(p, class, None);
+            let (ids, mut unmatched) = resolve_nets_for_class(p, class, nets_override);
             unmatched.extend(
                 class
                     .patterns
@@ -180,17 +196,144 @@ fn class_matches(p: &Project, doc: &InterfaceProfileDocument) -> Vec<Value> {
         .collect()
 }
 
+fn pair_leg_matches_net(leg: &str, net_name: &str) -> bool {
+    if leg == net_name {
+        return true;
+    }
+    let leg_u = leg.to_ascii_uppercase();
+    let net_u = net_name.to_ascii_uppercase();
+    if leg_u.contains("D+") {
+        return net_u == leg_u.replace("D+", "DP");
+    }
+    if leg_u.contains("D-") {
+        return net_u == leg_u.replace("D-", "DM");
+    }
+    false
+}
+
+enum PairOverrideApply {
+    Skip,
+    Run,
+}
+
+/// With `nets_override`, skip a pair row when it is out of scope or only one leg is
+/// selected. Run when both legs are in scope, or several nets are selected but the
+/// pair cannot be resolved (so apply returns a leg error instead of a silent partial).
+fn pair_override_apply(leg_a: &str, leg_b: &str, names: &[String]) -> PairOverrideApply {
+    let touches_a = names
+        .iter()
+        .any(|n| n == leg_a || pair_leg_matches_net(leg_a, n));
+    let touches_b = names
+        .iter()
+        .any(|n| n == leg_b || pair_leg_matches_net(leg_b, n));
+    if !touches_a && !touches_b {
+        return PairOverrideApply::Skip;
+    }
+    if (touches_a ^ touches_b) && names.len() == 1 {
+        return PairOverrideApply::Skip;
+    }
+    PairOverrideApply::Run
+}
+
+fn bus_skew_budget_ps(doc: &InterfaceProfileDocument) -> Option<f64> {
+    doc.bus
+        .as_ref()
+        .and_then(|bus| bus.limits.as_ref())
+        .and_then(|lim| lim.skew_budget_ps)
+        .filter(|skew| skew.is_finite() && (0.0..=1_000_000.0).contains(skew))
+}
+
+fn apply_bus_skew_to_pair(pair: &mut DiffPair, doc: &InterfaceProfileDocument) {
+    if pair.skew_limit_ps.is_some() {
+        return;
+    }
+    if let Some(skew) = bus_skew_budget_ps(doc) {
+        pair.skew_limit_ps = Some(skew);
+    }
+}
+
+fn pair_leg_candidates_in_pool(
+    p: &Project,
+    leg: &str,
+    pool: &[&str],
+) -> Result<Vec<String>, String> {
+    let mut exact = Vec::new();
+    let mut aliases = Vec::new();
+    for name in pool {
+        if net_id_by_name(p, name).is_none() {
+            continue;
+        }
+        if *name == leg {
+            exact.push((*name).to_owned());
+        } else if pair_leg_matches_net(leg, name) {
+            aliases.push((*name).to_owned());
+        }
+    }
+    if let Some(name) = exact.into_iter().next() {
+        return Ok(vec![name]);
+    }
+    Ok(aliases)
+}
+
+fn resolve_pair_leg_name(
+    p: &Project,
+    leg: &str,
+    override_slice: Option<&[String]>,
+) -> Result<String, String> {
+    if net_id_by_name(p, leg).is_some()
+        && override_slice.is_none_or(|names| names.is_empty() || names.iter().any(|n| n == leg))
+    {
+        return Ok(leg.to_owned());
+    }
+    let pool: Vec<&str> = match override_slice {
+        Some(names) if !names.is_empty() => names.iter().map(String::as_str).collect(),
+        _ => p.nets.iter().map(|n| n.name.as_str()).collect(),
+    };
+    let candidates = pair_leg_candidates_in_pool(p, leg, &pool)?;
+    match candidates.len() {
+        0 => Err(format!("pair needs net {leg}")),
+        1 => Ok(candidates[0].clone()),
+        _ => Err(format!(
+            "pair leg {leg} matches more than one net in scope: {}",
+            candidates.join(", ")
+        )),
+    }
+}
+
 /// Each differential pair of the profile, and the nets it needs that the design lacks.
-fn pair_matches(p: &Project, doc: &InterfaceProfileDocument) -> Vec<Value> {
+fn pair_matches(
+    p: &Project,
+    doc: &InterfaceProfileDocument,
+    nets_override: Option<&[String]>,
+) -> Vec<Value> {
     doc.pair
         .iter()
-        .map(|pair| {
-            let missing: Vec<&str> = [&pair.net_p, &pair.net_n]
+        .filter_map(|pair| {
+            if let Some(names) = nets_override
+                && !names
+                    .iter()
+                    .any(|n| n == &pair.net_p || pair_leg_matches_net(&pair.net_p, n))
+                && !names
+                    .iter()
+                    .any(|n| n == &pair.net_n || pair_leg_matches_net(&pair.net_n, n))
+            {
+                return None;
+            }
+            let missing: Vec<String> = [&pair.net_p, &pair.net_n]
                 .into_iter()
-                .filter(|name| net_id_by_name(p, name).is_none())
-                .map(String::as_str)
+                .filter(|name| {
+                    if let Some(names) = nets_override {
+                        names.iter().any(|n| n == *name || pair_leg_matches_net(name, n))
+                    } else {
+                        true
+                    }
+                })
+                .filter(|name| resolve_pair_leg_name(p, name, nets_override).is_err())
+                .map(|s| s.to_string())
                 .collect();
-            json!({"name": pair.name, "net_p": pair.net_p, "net_n": pair.net_n, "missing": missing})
+            Some(
+                json!({"name": pair.name, "net_p": pair.net_p, "net_n": pair.net_n, "missing": missing}),
+            )
         })
         .collect()
 }
@@ -329,6 +472,9 @@ pub struct ProfileIdOrPathParams {
     /// Profile TOML as text, for a caller with no file path.
     #[serde(default)]
     pub text: Option<String>,
+    /// When non-empty, only these net names appear in `classes` and `pairs`.
+    #[serde(default)]
+    pub nets_override: Vec<String>,
 }
 
 /// Loads one interface profile by built-in id, project library, user folder, or
@@ -362,16 +508,56 @@ pub fn profile_read(p: &Project, config: &UserConfig, params: &Value) -> Result<
             std::fs::read_to_string(Path::new(path)).map_err(|e| format!("read profile: {e}"))?;
         (text, "path".into())
     };
+    if a.nets_override.len() > 128 {
+        return Err("nets_override lists at most 128 names".into());
+    }
+    for name in &a.nets_override {
+        if name.is_empty() || name.len() > 128 {
+            return Err("nets_override names must be 1 to 128 bytes".into());
+        }
+    }
+    let override_slice = if a.nets_override.is_empty() {
+        None
+    } else {
+        Some(a.nets_override.as_slice())
+    };
     let doc = interface_profile_from_toml(&text)?;
     let mut preview = preview_json(&doc, &text);
     if let Some(obj) = preview.as_object_mut() {
         obj.insert("origin".into(), json!(origin));
-        obj.insert("classes".into(), json!(class_matches(p, &doc)));
-        obj.insert("pairs".into(), json!(pair_matches(p, &doc)));
+        obj.insert(
+            "classes".into(),
+            json!(class_matches(p, &doc, override_slice)),
+        );
+        obj.insert("pairs".into(), json!(pair_matches(p, &doc, override_slice)));
         obj.insert("values".into(), json!(preview_values(&doc)));
         obj.insert("areas".into(), json!(preview_areas(&doc)));
     }
     Ok(preview)
+}
+
+/// Optional limit edits applied with the profile in the same undo step.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileApplyLimits {
+    /// Target differential or single-ended impedance in ohms for the profile bus.
+    #[serde(default)]
+    pub impedance_ohm: Option<f64>,
+    /// Allowed pair skew budget in picoseconds when the profile defines a diff pair.
+    #[serde(default)]
+    pub skew_budget_ps: Option<f64>,
+    /// Maximum via stub length in millimetres written on matched net classes.
+    #[serde(default)]
+    pub max_stub_mm: Option<f64>,
+    /// Maximum via count per net when the profile sets a class limit.
+    #[serde(default)]
+    pub max_vias: Option<u32>,
+    /// Reference plane requirement: `required`, `recommended`, or `optional`.
+    #[serde(default)]
+    pub reference_plane: Option<String>,
+    /// Bus edge-rate band written into an embedded project profile copy.
+    #[serde(default)]
+    pub edge_rate_band: Option<String>,
 }
 
 /// JSON parameters for `profile_apply`.
@@ -393,6 +579,9 @@ pub struct ProfileApplyParams {
     /// When true, return the plan JSON without mutating the project.
     #[serde(default)]
     pub dry_run: bool,
+    /// Edited bus and class limits applied before the project is validated.
+    #[serde(default)]
+    pub limits: Option<ProfileApplyLimits>,
 }
 
 /// Applies a built-in or file-based interface rule profile to the project.
@@ -500,6 +689,16 @@ pub fn profile_apply(
     if a.dry_run {
         return Ok(json!({"dry_run": true, "plan": plan}));
     }
+    if override_slice.is_some() {
+        let matched: usize = doc
+            .net_class
+            .iter()
+            .map(|class| resolve_nets_for_class(p, class, override_slice).0.len())
+            .sum();
+        if matched == 0 {
+            return Err("no selected nets match this profile".into());
+        }
+    }
     let snapshot = p.clone();
     let apply_result = (|| -> Result<Value, String> {
         for class in &doc.net_class {
@@ -513,10 +712,20 @@ pub fn profile_apply(
             }
         }
         for pair in &doc.pair {
-            let net_p = net_id_by_name(p, &pair.net_p)
-                .ok_or_else(|| format!("pair {} needs net {}", pair.name, pair.net_p))?;
-            let net_n = net_id_by_name(p, &pair.net_n)
-                .ok_or_else(|| format!("pair {} needs net {}", pair.name, pair.net_n))?;
+            if let Some(names) = override_slice
+                && matches!(
+                    pair_override_apply(&pair.net_p, &pair.net_n, names),
+                    PairOverrideApply::Skip
+                )
+            {
+                continue;
+            }
+            let leg_p = resolve_pair_leg_name(p, &pair.net_p, override_slice)?;
+            let leg_n = resolve_pair_leg_name(p, &pair.net_n, override_slice)?;
+            let net_p = net_id_by_name(p, &leg_p)
+                .ok_or_else(|| format!("pair {} needs net {}", pair.name, leg_p))?;
+            let net_n = net_id_by_name(p, &leg_n)
+                .ok_or_else(|| format!("pair {} needs net {}", pair.name, leg_n))?;
             if !pair.gap.is_finite() || !(0.02..=10.0).contains(&pair.gap) {
                 return Err("invalid pair gap".into());
             }
@@ -539,6 +748,7 @@ pub fn profile_apply(
                     existing.equal_vias = equal_vias;
                 }
                 existing.profile = Some(profile_id.clone());
+                apply_bus_skew_to_pair(existing, &doc);
             } else if let Some(existing) = pairs.iter_mut().find(|d| d.name == pair.name) {
                 existing.net_p = net_p;
                 existing.net_n = net_n;
@@ -550,12 +760,13 @@ pub fn profile_apply(
                     existing.equal_vias = equal_vias;
                 }
                 existing.profile = Some(profile_id.clone());
+                apply_bus_skew_to_pair(existing, &doc);
             } else {
                 if pairs.len() >= 64 {
                     return Err("a board carries at most 64 differential pairs".into());
                 }
                 let id = allocate(next)?;
-                pairs.push(DiffPair {
+                let mut row = DiffPair {
                     id,
                     name: pair.name.clone(),
                     net_p,
@@ -569,14 +780,26 @@ pub fn profile_apply(
                     skew_limit_mm: None,
                     skew_limit_ps: None,
                     target_impedance: target_z,
-                });
+                };
+                apply_bus_skew_to_pair(&mut row, &doc);
+                pairs.push(row);
             }
         }
         for rule in &doc.pair_rule {
-            let a_id = net_id_by_name(p, &rule.net_a)
-                .ok_or_else(|| format!("pair rule needs net {}", rule.net_a))?;
-            let b_id = net_id_by_name(p, &rule.net_b)
-                .ok_or_else(|| format!("pair rule needs net {}", rule.net_b))?;
+            if let Some(names) = override_slice
+                && matches!(
+                    pair_override_apply(&rule.net_a, &rule.net_b, names),
+                    PairOverrideApply::Skip
+                )
+            {
+                continue;
+            }
+            let leg_a = resolve_pair_leg_name(p, &rule.net_a, override_slice)?;
+            let leg_b = resolve_pair_leg_name(p, &rule.net_b, override_slice)?;
+            let a_id = net_id_by_name(p, &leg_a)
+                .ok_or_else(|| format!("pair rule needs net {}", leg_a))?;
+            let b_id = net_id_by_name(p, &leg_b)
+                .ok_or_else(|| format!("pair rule needs net {}", leg_b))?;
             if a_id == b_id {
                 return Err("pair rule needs two different nets".into());
             }
@@ -601,11 +824,29 @@ pub fn profile_apply(
                 rules.sort_by_key(|r| (r.a, r.b));
             }
         }
+        if doc.pair.is_empty()
+            && let Some(z) = doc
+                .bus
+                .as_ref()
+                .and_then(|bus| bus.limits.as_ref())
+                .and_then(|lim| lim.impedance_ohm)
+            && z.is_finite()
+            && (1.0..=2000.0).contains(&z)
+        {
+            for class in p.net_classes.iter_mut() {
+                if class.profile.as_deref() == Some(profile_id.as_str()) {
+                    class.target_impedance = Some(z);
+                }
+            }
+        }
         for area in &doc.rule_area {
             apply_rule_area_row(p, next, &profile_id, area, area.forbid.as_deref())?;
         }
         for row in doc.keepout.iter().chain(doc.placement.iter()) {
             apply_rule_area_row(p, next, &profile_id, row, row.forbid.as_deref())?;
+        }
+        if let Some(limits) = a.limits.as_ref() {
+            apply_limits_override(p, &profile_id, limits, &text)?;
         }
         p.validate()?;
         Ok(json!({"applied": true, "plan": plan}))
@@ -617,6 +858,116 @@ pub fn profile_apply(
             Err(e)
         }
     }
+}
+
+fn apply_limits_override(
+    p: &mut Project,
+    profile_id: &str,
+    lim: &ProfileApplyLimits,
+    base_toml: &str,
+) -> Result<(), String> {
+    for class in p.net_classes.iter_mut() {
+        if class.profile.as_deref() != Some(profile_id) {
+            continue;
+        }
+        if let Some(stub) = lim.max_stub_mm {
+            if !stub.is_finite() || !(0.0..=100.0).contains(&stub) {
+                return Err("max stub must be 0 to 100 millimetres".into());
+            }
+            if stub > 0.0 {
+                class.max_stub = Some(stub);
+            } else {
+                class.max_stub = None;
+            }
+        }
+        if let Some(vias) = lim.max_vias {
+            if vias > 0 {
+                class.max_vias = Some(vias);
+            } else {
+                class.max_vias = None;
+            }
+        }
+    }
+    let has_profile_pairs = p
+        .board
+        .diff_pairs
+        .iter()
+        .any(|pair| pair.profile.as_deref() == Some(profile_id));
+    if let Some(z) = lim.impedance_ohm {
+        if !z.is_finite() || !(1.0..=2000.0).contains(&z) {
+            return Err("impedance must be 1 to 2000 ohms".into());
+        }
+        if has_profile_pairs {
+            for pair in p.board.diff_pairs.iter_mut() {
+                if pair.profile.as_deref() != Some(profile_id) {
+                    continue;
+                }
+                pair.target_impedance = Some(z);
+            }
+        } else {
+            for class in p.net_classes.iter_mut() {
+                if class.profile.as_deref() == Some(profile_id) {
+                    class.target_impedance = Some(z);
+                }
+            }
+        }
+    }
+    if has_profile_pairs {
+        for pair in p.board.diff_pairs.iter_mut() {
+            if pair.profile.as_deref() != Some(profile_id) {
+                continue;
+            }
+            if let Some(skew) = lim.skew_budget_ps {
+                if !skew.is_finite() || !(0.0..=1_000_000.0).contains(&skew) {
+                    return Err("skew budget must be 0 to 1000000 picoseconds".into());
+                }
+                pair.skew_limit_ps = Some(skew);
+            }
+        }
+    }
+    let embed_toml = lim.reference_plane.is_some() || lim.edge_rate_band.is_some();
+    if embed_toml {
+        if let Some(plane) = lim.reference_plane.as_deref()
+            && !matches!(plane, "required" | "recommended" | "optional")
+        {
+            return Err("reference_plane must be required, recommended or optional".into());
+        }
+        if let Some(band) = lim.edge_rate_band.as_deref()
+            && !(1..=64).contains(&band.len())
+        {
+            return Err("edge_rate_band must be 1 to 64 bytes".into());
+        }
+        let mut doc = interface_profile_from_toml(base_toml)?;
+        let bus = doc.bus.get_or_insert_with(|| pcbcraft_doc::BusTemplate {
+            name: doc.profile.name.clone(),
+            schematic_type: String::new(),
+            limits: None,
+        });
+        let limits = bus.limits.get_or_insert_with(Default::default);
+        if let Some(plane) = lim.reference_plane.as_deref() {
+            limits.reference_plane = Some(plane.to_owned());
+        }
+        if let Some(band) = lim.edge_rate_band.as_deref() {
+            limits.edge_rate_band = Some(band.to_owned());
+        }
+        let text = interface_profile_to_toml(&doc)?;
+        if let Some(entry) = p
+            .library
+            .interface_profiles
+            .iter_mut()
+            .find(|entry| entry.id == profile_id)
+        {
+            entry.toml = text;
+        } else {
+            p.library
+                .interface_profiles
+                .push(pcbcraft_doc::InterfaceProfileEntry {
+                    id: profile_id.to_owned(),
+                    toml: text,
+                });
+        }
+    }
+    Ok(())
 }
 
 /// Write one rule-area, keepout or placement row onto the board, replacing the

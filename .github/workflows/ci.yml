@@ -13,6 +13,10 @@ on:
 
 permissions: {}
 
+# Where the jobs run: a pull request, from this repository or a fork, runs on GitHub-hosted
+# runners only. On main the light jobs do too, and they write the caches pull requests read.
+# The heavy jobs of main run on the project's own runners, which are reserved for main.
+
 concurrency:
   # One run per pull request: a new push, or marking the pull request ready,
   # cancels the older run of that pull request. Runs on main, in the merge queue
@@ -29,9 +33,8 @@ env:
 jobs:
   changes:
     name: Changes
-    # On main this runs on the runner reserved for main, so a main run never
-    # waits behind pull requests to start.
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main"]') || fromJSON('["self-hosted","pcbcraft"]') }}
+    # On main, the small runner reserved for main, so main never waits to start or finish.
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     outputs:
@@ -138,7 +141,7 @@ jobs:
   # Stage 1: cheap checks, fail fast. Drafts run this stage only.
   lint:
     name: Lint
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -180,7 +183,7 @@ jobs:
     name: Clippy
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -208,7 +211,7 @@ jobs:
     name: Licenses and advisories
     needs: changes
     if: needs.changes.outputs.deny == 'true'
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -240,7 +243,7 @@ jobs:
     name: Unit tests
     needs: changes
     if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-heavy"]') }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     env:
@@ -311,13 +314,13 @@ jobs:
         with:
           cache-hit: ${{ steps.cache.outputs.cache-hit }}
 
-  # Stage 3: builds. They need only the cheap checks (lint, clippy), so they
-  # run while the unit tests run. The wasm build comes first in priority.
+  # Stage 3: builds. The wasm jobs wait only for Changes: the bundle takes as long as the
+  # tests, so starting it after Lint made every pull request that much longer.
   check-wasm:
     name: Check (wasm)
-    needs: [changes, lint, clippy]
+    needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.wasm != 'false' && github.event.pull_request.draft != true
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -348,9 +351,9 @@ jobs:
 
   build-wasm:
     name: Build (wasm)
-    needs: [changes, lint, clippy]
+    needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.wasm != 'false' && github.event.pull_request.draft != true
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     steps:
@@ -418,7 +421,7 @@ jobs:
     name: Build (Linux x86_64)
     needs: [changes, lint, clippy]
     if: ${{ needs.changes.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     steps:
@@ -454,7 +457,7 @@ jobs:
     name: Build (Windows x86_64)
     needs: [changes, unit]
     if: ${{ needs.changes.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     env:
@@ -502,7 +505,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.shards || '[1]') }}
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-heavy"]') }}
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
     env:
@@ -575,7 +578,7 @@ jobs:
     name: E2E
     needs: [changes, e2e-shard]
     if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true }}
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft-laptop"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     env:
@@ -625,6 +628,8 @@ jobs:
       - name: Keep the controls touched on main
         if: github.ref == 'refs/heads/main'
         run: mkdir -p target/e2e-baseline && cp target/e2e/touched.log target/e2e-baseline/
+      # The cache key also depends on the compression the runner has. Save this on the same kind
+      # of runner that looks it up in Changes, or every pull request runs every story.
       - name: Save the controls touched on main
         if: github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -641,7 +646,7 @@ jobs:
     name: Site
     needs: changes
     if: needs.changes.outputs.site == 'true'
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main-heavy"]') || fromJSON('["self-hosted","pcbcraft"]') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     defaults:
@@ -698,8 +703,8 @@ jobs:
     name: CI result
     if: ${{ always() }}
     needs: [changes, lint, clippy, deny, unit, check-wasm, build-wasm, build-linux-x64, build-windows, e2e-shard, e2e, site]
-    # The runner reserved for main, as for Changes.
-    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main"]') || fromJSON('["self-hosted","pcbcraft"]') }}
+    # On main, the small runner reserved for main, so main never waits to start or finish.
+    runs-on: ${{ github.ref == 'refs/heads/main' && fromJSON('["self-hosted","pcbcraft-main"]') || 'ubuntu-24.04' }}
     permissions: {}
     steps:
       # The unit and E2E jobs split the tests. What they ran, taken together, must be

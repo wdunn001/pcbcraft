@@ -77,7 +77,7 @@ fn a_newcomer_opens_a_design_in_the_browser() -> Result<(), String> {
     assert_ne!(app.project, sample, "starts on a different design");
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, "Open…")?;
-    for _ in 0..3 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert_eq!(app.project, sample, "the parts appear: {}", app.message);
@@ -85,6 +85,49 @@ fn a_newcomer_opens_a_design_in_the_browser() -> Result<(), String> {
         app.message.contains("Opened board.pcbcraft"),
         "{}",
         app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_the_opening_loading_view_while_a_design_opens_in_the_browser()
+-> Result<(), String> {
+    let host = Shared::default();
+    host.staged
+        .borrow_mut()
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    let (ctx, mut app) = browser_app(&host);
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Open…")?;
+    let mut saw_loading = false;
+    for _ in 0..12 {
+        if paints_text(&ctx, &mut app, "Reading the file")?
+            || paints_text(&ctx, &mut app, "Building the design")?
+            || paints_text(&ctx, &mut app, "Preparing the board")?
+            || paints_text(&ctx, &mut app, "Drawing")?
+        {
+            saw_loading = true;
+        }
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        if app.project == sample {
+            break;
+        }
+    }
+    assert!(
+        saw_loading,
+        "the Files loading view should show while a design opens"
+    );
+    assert_eq!(
+        app.project, sample,
+        "the design still opens: {}",
+        app.message
+    );
+    assert!(
+        app.files_home.loading_step.is_none(),
+        "the loading view hides once opening finishes"
     );
     Ok(())
 }
@@ -99,13 +142,19 @@ fn a_newcomer_is_told_when_a_file_is_not_a_design() -> Result<(), String> {
     let before = app.revision;
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, "Open…")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for _ in 0..8 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
     assert!(
         app.message.contains("Could not open junk.pcbcraft"),
         "{}",
         app.message
     );
     assert_eq!(app.revision, before, "the design is untouched");
+    assert!(
+        app.files_home.loading_step.is_none(),
+        "the loading view hides after a failed open"
+    );
     Ok(())
 }
 
@@ -198,7 +247,7 @@ fn a_newcomer_opens_a_dropped_design_after_cancelled_baseline_pick() -> Result<(
         .borrow_mut()
         .open_queue
         .push(("board.pcbcraft".into(), sample_bytes()?));
-    for _ in 0..3 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert_eq!(
@@ -236,7 +285,7 @@ fn a_newcomer_opens_a_dropped_design_after_closing_compare_while_waiting() -> Re
         .borrow_mut()
         .open_queue
         .push(("board.pcbcraft".into(), sample_bytes()?));
-    for _ in 0..3 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert_eq!(
@@ -271,7 +320,7 @@ fn a_newcomer_opens_a_dropped_design_after_cancelled_library_pick() -> Result<()
         .borrow_mut()
         .open_queue
         .push(("board.pcbcraft".into(), sample_bytes()?));
-    for _ in 0..3 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert_eq!(
@@ -366,7 +415,7 @@ fn a_newcomer_gets_a_host_queued_design_opened_in_the_browser() -> Result<(), St
     let sample = pcbcraft_engine::Session::sample()
         .map_err(|e| e.to_string())?
         .project;
-    for _ in 0..5 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     assert_eq!(
@@ -406,7 +455,7 @@ fn a_newcomer_opens_a_design_from_the_browser_start_screen() -> Result<(), Strin
         "asking for the picker should keep the start screen up until a file opens"
     );
     authoring::tests::tap(&ctx, &mut app, "Open")?;
-    for _ in 0..5 {
+    for _ in 0..8 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     let sample = pcbcraft_engine::Session::sample()
@@ -457,7 +506,9 @@ fn drop_on_window(ctx: &egui::Context, app: &mut App, name: &str, bytes: Vec<u8>
         |ui| app.show(ui),
     );
     output.textures_delta.clear();
-    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    for _ in 0..8 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
 }
 
 #[test]

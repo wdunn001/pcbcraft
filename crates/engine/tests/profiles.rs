@@ -295,13 +295,251 @@ fn a_newcomer_applies_a_usb_profile_to_their_design() -> Result<(), Error> {
     let pair = &s.project.board.diff_pairs[0];
     assert_eq!(pair.name, "USB");
     assert_eq!(pair.target_impedance, Some(90.0));
+    assert_eq!(
+        pair.skew_limit_ps,
+        Some(50.0),
+        "usb2 bus skew lands without a limits override"
+    );
     assert_eq!(s.project.net_classes.len(), 1);
     assert_eq!(s.project.net_classes[0].name, "USB");
     Ok(())
 }
 
 #[test]
-fn a_newcomer_picks_usb_2_0_and_gets_the_net_class_and_required_parts() -> Result<(), Error> {
+fn profile_apply_limits_override_is_one_undo_step() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"USB_D+"}), None)?;
+    s.execute("net.create", json!({"name":"USB_D-"}), None)?;
+    s.batch(
+        &[Command {
+            command: "rules.profile_apply".into(),
+            params: json!({
+                "id":"usb2",
+                "limits":{"impedance_ohm":88.0,"skew_budget_ps":12.0,"max_stub_mm":2.0,"max_vias":4,"reference_plane":"recommended"}
+            }),
+        }],
+        None,
+    )?;
+    let pair = &s.project.board.diff_pairs[0];
+    assert_eq!(pair.target_impedance, Some(88.0));
+    assert_eq!(pair.skew_limit_ps, Some(12.0));
+    assert_eq!(s.project.net_classes[0].max_stub, Some(2.0));
+    assert_eq!(s.project.net_classes[0].max_vias, Some(4));
+    let embedded = s
+        .project
+        .library
+        .interface_profiles
+        .iter()
+        .find(|e| e.id == "usb2")
+        .ok_or_else(missing)?;
+    assert!(embedded.toml.contains("reference_plane = \"recommended\""));
+    s.undo()?;
+    assert!(s.project.net_classes.is_empty());
+    assert!(s.project.board.diff_pairs.is_empty());
+    assert!(
+        s.project
+            .library
+            .interface_profiles
+            .iter()
+            .all(|e| e.id != "usb2"),
+        "undo drops the embedded profile copy"
+    );
+    Ok(())
+}
+
+#[test]
+fn profile_preview_lists_usb_dp_pair_when_only_aliases_exist() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"USB_DP"}), None)?;
+    s.execute("net.create", json!({"name":"USB_DM"}), None)?;
+    let plan = s.profile_preview(&json!({
+        "id": "usb2",
+        "nets_override": ["USB_DP", "USB_DM"],
+    }))?;
+    let pairs = plan["pairs"].as_array().ok_or_else(missing)?;
+    assert_eq!(pairs.len(), 1, "alias names still preview the USB pair");
+    assert!(
+        pairs[0]["missing"].as_array().is_some_and(|m| m.is_empty()),
+        "both alias legs exist on the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn profile_apply_resolves_usb_dp_alias_names() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"USB_DP"}), None)?;
+    s.execute("net.create", json!({"name":"USB_DM"}), None)?;
+    s.execute(
+        "rules.profile_apply",
+        json!({"id":"usb2","nets_override":["USB_DP","USB_DM"]}),
+        None,
+    )?;
+    assert_eq!(s.project.board.diff_pairs.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn profile_apply_uses_canonical_usb_legs_when_pcie_d_plus_is_also_in_scope() -> Result<(), Error> {
+    let mut s = Session::default();
+    for name in ["PCIE_D+", "USB_D+", "USB_D-"] {
+        s.execute("net.create", json!({"name": name}), None)?;
+    }
+    s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "usb2",
+            "nets_override": ["PCIE_D+", "USB_D+", "USB_D-"],
+        }),
+        None,
+    )?;
+    assert_eq!(s.project.board.diff_pairs.len(), 1);
+    let dp = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "USB_D+")
+        .ok_or_else(missing)?
+        .id;
+    let dn = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "USB_D-")
+        .ok_or_else(missing)?
+        .id;
+    let pair = &s.project.board.diff_pairs[0];
+    assert_eq!(pair.net_p, dp);
+    assert_eq!(pair.net_n, dn);
+    Ok(())
+}
+
+#[test]
+fn profile_apply_rejects_pcie_tx_dp_with_usb_dm_without_canonical_usb_legs() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"PCIE_TX_DP"}), None)?;
+    s.execute("net.create", json!({"name":"USB_DM"}), None)?;
+    let err = match s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "usb2",
+            "nets_override": ["PCIE_TX_DP", "USB_DM"],
+        }),
+        None,
+    ) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "PCIE_TX_DP must not stand in for the USB_D+ profile leg".into(),
+            ));
+        }
+        Err(e) => e,
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains("pair needs net USB_D+"),
+        "missing canonical leg error was: {msg}"
+    );
+    assert_eq!(s.project.board.diff_pairs.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn profile_apply_rejects_pcie_d_plus_with_usb_d_minus_without_usb_d_plus() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"PCIE_D+"}), None)?;
+    s.execute("net.create", json!({"name":"USB_D-"}), None)?;
+    let err = match s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "usb2",
+            "nets_override": ["PCIE_D+", "USB_D-"],
+        }),
+        None,
+    ) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "PCIE_D+ must not stand in for the USB_D+ profile leg".into(),
+            ));
+        }
+        Err(e) => e,
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains("pair needs net USB_D+"),
+        "missing canonical leg error was: {msg}"
+    );
+    assert_eq!(s.project.board.diff_pairs.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn profile_apply_with_override_skips_pair_when_one_leg_missing() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"USB_D+"}), None)?;
+    s.execute(
+        "rules.profile_apply",
+        json!({"id":"usb2","nets_override":["USB_D+"]}),
+        None,
+    )?;
+    assert_eq!(s.project.net_classes.len(), 1);
+    assert!(s.project.board.diff_pairs.is_empty());
+    assert!(
+        s.project.board.pair_rules.is_empty(),
+        "pair clearance rules stay off when one leg is out of scope"
+    );
+    Ok(())
+}
+
+#[test]
+fn profile_apply_limits_can_clear_stub_and_embed_edge_rate_band() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"USB_D+"}), None)?;
+    s.execute("net.create", json!({"name":"USB_D-"}), None)?;
+    s.batch(
+        &[Command {
+            command: "rules.profile_apply".into(),
+            params: json!({
+                "id":"usb2",
+                "limits":{"max_stub_mm":3.0,"edge_rate_band":"full_speed"}
+            }),
+        }],
+        None,
+    )?;
+    assert_eq!(s.project.net_classes[0].max_stub, Some(3.0));
+    s.batch(
+        &[Command {
+            command: "rules.profile_apply".into(),
+            params: json!({
+                "id":"usb2",
+                "limits":{"max_stub_mm":0.0}
+            }),
+        }],
+        None,
+    )?;
+    assert_eq!(s.project.net_classes[0].max_stub, None);
+    let embedded = s
+        .project
+        .library
+        .interface_profiles
+        .iter()
+        .find(|e| e.id == "usb2")
+        .ok_or_else(missing)?;
+    assert!(embedded.toml.contains("edge_rate_band = \"full_speed\""));
+    Ok(())
+}
+
+#[test]
+fn can_profile_applies_bus_impedance_to_the_class() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("net.create", json!({"name":"CAN_H"}), None)?;
+    s.execute("net.create", json!({"name":"CAN_L"}), None)?;
+    s.execute("rules.profile_apply", json!({"id":"can"}), None)?;
+    assert_eq!(s.project.net_classes[0].target_impedance, Some(120.0));
+    Ok(())
+}
+
+#[test]
+fn profile_apply_usb2_adds_usb_class_companions_and_pair() -> Result<(), Error> {
     let mut s = Session::default();
     s.execute("net.create", json!({"name":"USB_D+"}), None)?;
     s.execute("net.create", json!({"name":"USB_D-"}), None)?;

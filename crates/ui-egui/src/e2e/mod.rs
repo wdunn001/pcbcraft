@@ -87,6 +87,7 @@ mod pours;
 mod preferences;
 mod probes;
 mod project_settings;
+mod protocol_template;
 mod rename_part;
 mod route_drag;
 mod rules;

@@ -15,6 +15,7 @@ pub mod basic;
 pub mod components;
 pub mod consts;
 pub mod copper;
+pub mod eye;
 pub mod glossary;
 pub mod impedance;
 pub mod meta;

@@ -217,6 +217,8 @@ pub(crate) enum Action {
     SelectAllInRow { page: Id, row: &'static str },
     /// Place a power symbol on a page, tied to the first power net.
     AddPowerPort(Id),
+    /// Open Apply protocol template for these net names.
+    OpenProtocolTemplate(Vec<String>),
 }
 
 /// The read-only inputs of one frame.
@@ -3181,6 +3183,7 @@ enum RowAct {
     AddPowerPort,
     /// Remove on a fixed row of a page; the menu always shows it disabled.
     Remove,
+    ProtocolTemplate,
 }
 
 /// The kind name capture mode uses to open the first menu of this kind.
@@ -3565,6 +3568,15 @@ fn row_menu_entries(
             )
             .into(),
         );
+        object.push(
+            row_item(
+                RowAct::ProtocolTemplate,
+                t!("tree.menu.protocol_template"),
+                t!("tree.menu.protocol_template.tip"),
+                glyph::LAYERS,
+            )
+            .into(),
+        );
     }
     object.push(
         row_item(
@@ -3778,6 +3790,12 @@ fn run_row_act(
         RowAct::Highlight => {
             if let Some(net) = r.net {
                 actions.push(Action::HighlightNet(Some(net)));
+            }
+        }
+        RowAct::ProtocolTemplate => {
+            if let Some(net) = r.net {
+                let name = env.project.net_name(net).to_owned();
+                actions.push(Action::OpenProtocolTemplate(vec![name]));
             }
         }
         RowAct::ExportBom => actions.push(Action::ExportBom { selection: false }),
@@ -4054,6 +4072,24 @@ fn layer_of(all: &[Row], index: usize) -> Option<LayerControls> {
         .and_then(|r| r.controls.clone())
 }
 
+/// Collect net names for Apply protocol template: context-menu row nets, the canvas net subject, and canvas selection nets.
+fn merge_protocol_net_names(app: &crate::App, row_names: &[String]) -> Vec<String> {
+    use std::collections::BTreeSet;
+    let mut names: BTreeSet<String> = row_names.iter().cloned().collect();
+    if let crate::selection::Selection::Net(net) = app.subject {
+        names.insert(app.project.net_name(net).to_owned());
+    }
+    for id in app.selection() {
+        if app.project.footprint(id).is_some() {
+            continue;
+        }
+        if let Some(net) = app.net_for_selection(id) {
+            names.insert(app.project.net_name(net).to_owned());
+        }
+    }
+    names.into_iter().collect()
+}
+
 impl crate::App {
     /// True when a tree row should appear for the Nets list: no search is
     /// active, or the text contains the search.
@@ -4301,6 +4337,10 @@ impl crate::App {
                 Action::SelectSheetRow { page, row } => self.select_sheet_row(page, row),
                 Action::SelectAllInRow { page, row } => self.select_all_in_row(page, row),
                 Action::AddPowerPort(page) => self.add_power_port(page),
+                Action::OpenProtocolTemplate(nets) => {
+                    let names = merge_protocol_net_names(self, &nets);
+                    self.open_protocol_template_dialog(names);
+                }
                 Action::NewArtLayer => {
                     let name = t!(
                         "tree.new_layer_name",

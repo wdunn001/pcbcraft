@@ -163,6 +163,45 @@ pub(crate) fn painted_text_at(
     Ok(None)
 }
 
+/// Center of the leftmost on-screen text shape whose label is exactly `word`.
+///
+/// Contract: crates/ui-egui/src/e2e/support.rs
+pub(crate) fn leftmost_painted_text_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    word: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    leftmost_painted_text_center_filtered(ctx, app, word, |_| true)
+}
+
+/// Like [`leftmost_painted_text_center`], but only shapes whose centre passes `keep`.
+pub(crate) fn leftmost_painted_text_center_filtered(
+    ctx: &egui::Context,
+    app: &mut App,
+    word: &str,
+    keep: impl Fn(egui::Pos2) -> bool,
+) -> Result<Option<egui::Pos2>, String> {
+    let mut best: Option<(f32, egui::Pos2)> = None;
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == word
+            {
+                let center = text.pos + text.galley.size() / 2.0;
+                if !shape.clip_rect.contains(center) || !keep(center) {
+                    continue;
+                }
+                match best {
+                    Some((x, _)) if text.pos.x >= x => {}
+                    _ => best = Some((text.pos.x, center)),
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, center)| center))
+}
+
 /// Screen position of the library footprint quality badge when its label is
 /// a whole-number error count plus `{errors} to fix` in the catalog.
 pub(crate) fn painted_quality_errors_badge_at(
@@ -277,13 +316,37 @@ pub(crate) fn scrolled_to_left(
 ) -> Result<bool, String> {
     scrolled_to_at(ctx, app, needle, left_aside() / 2.0)
 }
-/// Same, but over a panel whose horizontal centre is at `x`: 150 is the
-/// left dock, 700 the middle page (Rules, Settings, Checks).
+
+/// Scroll one panel until `needle` matches a visible label exactly.
+///
+/// Contract: crates/ui-egui/src/e2e/support.rs
+pub(crate) fn scrolled_to_exact_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+    x: f32,
+) -> Result<bool, String> {
+    scroll_panel_until_text(ctx, app, x, |label| label == needle)
+}
+
+/// Scroll one panel until `needle` appears as a substring in visible text.
+///
+/// `x` is the panel horizontal centre: 150 is the left dock, 700 the Rules page.
+/// For an exact label match, use `scrolled_to_exact_at`.
 pub(crate) fn scrolled_to_at(
     ctx: &egui::Context,
     app: &mut App,
     needle: &str,
     x: f32,
+) -> Result<bool, String> {
+    scroll_panel_until_text(ctx, app, x, |label| label.contains(needle))
+}
+
+fn scroll_panel_until_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    x: f32,
+    matches: impl Fn(&str) -> bool,
 ) -> Result<bool, String> {
     // One fixed pointer can land on a text field, which swallows the
     // wheel; step down the same column so the scroll always finds a gap.
@@ -304,7 +367,7 @@ pub(crate) fn scrolled_to_at(
         let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
         let clickable = output.shapes.iter().any(|shape| {
             if let egui::Shape::Text(text) = &shape.shape
-                && text.galley.text().contains(needle)
+                && matches(text.galley.text())
             {
                 let center = text.pos + text.galley.size() / 2.0;
                 return shape.clip_rect.contains(center);

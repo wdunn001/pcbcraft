@@ -16,11 +16,15 @@
 //! - crates/io/src/lib.rs (`open_document`, `save_bytes`)
 //! - crates/mcp/src/tool_files.rs (`write_tool_files`, reached through `pcbcraft_mcp`)
 //! - crates/ui-egui/src/file_dialogs.rs (calls `webfs_export` from `export_output`)
+//! - crates/ui-egui/src/files_home.rs (`State::loading_step`, `loading_view::show`)
 //!
 //! # Do not
 //! - Branch on `App::browser` here; ask the host.
 //! - Add a second open path: the picker, drag and drop all end in `webfs_open_bytes`.
-use crate::{App, Tab, file_dialogs::DialogState, fonts, library_drop, t, theme, ui_kit};
+use crate::{
+    App, Tab, file_dialogs::DialogState, files_home::Page, fonts, library_drop, t, theme, ui_kit,
+};
+use pcbcraft_io::OpenKind;
 use pcbcraft_io::formats::{FormatSpec, Run};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -32,6 +36,18 @@ const DROP_DISC_SIZE: f32 = 40.0;
 
 /// How long a requested file picker is waited on before polling stops, in seconds.
 const PICK_WAIT_SECONDS: f64 = 120.0;
+/// Step indices passed to `files_home::loading_view` while a design opens from bytes.
+const DESIGN_OPEN_STEPS: usize = 4;
+
+/// A design picked in the browser that opens one loading step per frame.
+struct PendingDesignOpen {
+    name: String,
+    bytes: Vec<u8>,
+    step: usize,
+    kind: Option<OpenKind>,
+    /// Design revision when the open was queued; a change abandons the open before replace.
+    revision_at_queue: u64,
+}
 
 /// What the app remembers about a picker it asked the host to show.
 #[derive(Default)]
@@ -40,6 +56,8 @@ pub(crate) struct State {
     requested: bool,
     /// Frame time after which the app stops polling for the picked file.
     until: Option<f64>,
+    /// A design open split across frames so the loading view can paint between steps.
+    pending_design: Option<PendingDesignOpen>,
     /// What the file being waited on is for.
     purpose: Purpose,
     /// Files dropped onto the window while waiting for async browser reads.
@@ -162,7 +180,8 @@ impl App {
         if std::mem::take(&mut self.webfs.requested) {
             self.webfs.until = Some(now + PICK_WAIT_SECONDS);
         }
-        if let Some((name, bytes)) = self.host.pick_open() {
+        let picked = self.host.pick_open();
+        if let Some((name, bytes)) = picked {
             self.webfs.until = None;
             let import_open = self.import_window_open();
             match std::mem::take(&mut self.webfs.purpose) {
@@ -177,8 +196,11 @@ impl App {
                     Err(_) => self.message = t!("import.not_text", name = name),
                 },
             }
-        } else if self.webfs.until.is_some() && self.host.take_open_cancelled() {
-            self.webfs_clear_pick_wait();
+        } else {
+            self.webfs_tick_design_open(ctx);
+            if self.webfs.until.is_some() && self.host.take_open_cancelled() {
+                self.webfs_clear_pick_wait();
+            }
         }
         if self.host.takes_bytes() {
             self.webfs_drop_frame(ctx);
@@ -318,32 +340,109 @@ impl App {
             self.message = t!("webfs.pdf_opened", name = name);
             return;
         }
-        let kind = match pcbcraft_io::open_document(bytes, name) {
-            Ok(kind) => kind,
-            Err(e) => {
-                self.message = t!("webfs.open_failed", name = name, reason = e);
-                return;
-            }
-        };
-        if !matches!(kind, pcbcraft_io::OpenKind::Project(_)) {
-            self.message = t!("webfs.not_a_design", name = name);
-            return;
-        }
-        if let Err(e) = pcbcraft_mcp::replace_session_from_open(&self.session, kind) {
-            self.message = t!("webfs.open_failed", name = name, reason = e);
-            return;
-        }
-        self.refresh();
-        self.select(None);
-        self.path = name.to_owned();
-        self.saved_revision = Some(self.revision);
-        self.cloud_document_replaced();
-        self.assistant_design_opened("open");
-        self.needs_fit = true;
+        self.webfs_queue_design_open(name, bytes.to_vec(), ctx);
+    }
+
+    /// Cancel any in-flight open and queue a design to open across `DESIGN_OPEN_STEPS` frames.
+    fn webfs_queue_design_open(&mut self, name: &str, bytes: Vec<u8>, ctx: &egui::Context) {
+        self.webfs.pending_design = Some(PendingDesignOpen {
+            name: name.to_owned(),
+            bytes,
+            step: 0,
+            kind: None,
+            revision_at_queue: self.revision,
+        });
+        self.files_home.loading_step = Some((0, DESIGN_OPEN_STEPS));
         self.files_home.error.clear();
-        self.change_tab(Tab::Schematic);
         self.home_open = false;
-        self.message = t!("webfs.opened", name = name);
+        self.show_files(Page::Home);
+        ctx.request_repaint();
+    }
+
+    /// Run one design-open step when no new file arrived this frame.
+    fn webfs_tick_design_open(&mut self, ctx: &egui::Context) {
+        let Some(mut pending) = self.webfs.pending_design.take() else {
+            return;
+        };
+        let name = pending.name.clone();
+        let mut finished = false;
+        let mut failed = false;
+
+        match pending.step {
+            0 => pending.step = 1,
+            1 => match pcbcraft_io::open_document(&pending.bytes, &name) {
+                Ok(kind) => {
+                    if matches!(kind, OpenKind::Project(_)) {
+                        pending.kind = Some(kind);
+                        pending.step = 2;
+                    } else {
+                        self.message = t!("webfs.not_a_design", name = name);
+                        failed = true;
+                    }
+                }
+                Err(e) => {
+                    self.message = t!("webfs.open_failed", name = name, reason = e);
+                    failed = true;
+                }
+            },
+            2 => {
+                if pending.kind.is_none() {
+                    let reason = t!("webfs.missing_parsed_design");
+                    self.message = t!("webfs.open_failed", name = name, reason = reason);
+                    failed = true;
+                } else {
+                    pending.step = 3;
+                }
+            }
+            3 => {
+                if self.revision != pending.revision_at_queue {
+                    failed = true;
+                } else {
+                    match pending.kind.take() {
+                        Some(kind) => {
+                            if let Err(e) =
+                                pcbcraft_mcp::replace_session_from_open(&self.session, kind)
+                            {
+                                self.message = t!("webfs.open_failed", name = name, reason = e);
+                                failed = true;
+                            } else {
+                                self.refresh();
+                                self.select(None);
+                                self.path = name.clone();
+                                self.saved_revision = Some(self.revision);
+                                self.cloud_document_replaced();
+                                self.assistant_design_opened("open");
+                                self.needs_fit = true;
+                                self.files_home.error.clear();
+                                self.change_tab(Tab::Schematic);
+                                self.home_open = false;
+                                self.message = t!("webfs.opened", name = name);
+                                finished = true;
+                            }
+                        }
+                        None => {
+                            let reason = t!("webfs.missing_parsed_design");
+                            self.message = t!("webfs.open_failed", name = name, reason = reason);
+                            failed = true;
+                        }
+                    }
+                }
+            }
+            _ => {
+                let reason = t!("webfs.unexpected_open_step");
+                self.message = t!("webfs.open_failed", name = name, reason = reason);
+                failed = true;
+            }
+        }
+
+        if finished || failed {
+            self.webfs.pending_design = None;
+            self.files_home.loading_step = None;
+        } else {
+            self.files_home.loading_step = Some((pending.step, DESIGN_OPEN_STEPS));
+            self.webfs.pending_design = Some(pending);
+            ctx.request_repaint();
+        }
     }
 
     /// Hand the design to the host as a download; false when the host saves through paths.
