@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame, key};
+use super::support::{TALL_SCREEN, frame};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -240,12 +240,12 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 /// still has an area to hover (#520).
 fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     TALL_SCREEN.with(|tall| tall.set(true));
-    let shown = shows_tooltip_on_tall_screen(ctx, app, control);
+    let shown = hovers_to_a_tooltip(ctx, app, control);
     TALL_SCREEN.with(|tall| tall.set(false));
     shown
 }
 
-fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
         frame(
@@ -262,7 +262,9 @@ fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Co
     if rect.width() < 1.0 || rect.height() < 1.0 {
         return false;
     }
-    for _ in 0..2 {
+    // Three frames: a button drawn only under the pointer exists after the
+    // first, is hovered in the second and shows its hint in the third.
+    for _ in 0..3 {
         frame(
             ctx,
             app,
@@ -817,7 +819,9 @@ fn icon_only_controls_with_tooltips(
             ));
         };
         checked += 1;
-        if !shows_tooltip(ctx, app, &control) {
+        // Hover on the screen the control was found on. A button a card shows
+        // only under the pointer would be somewhere else on the tall screen.
+        if !hovers_to_a_tooltip(ctx, app, &control) {
             missing.push(id);
         }
     }

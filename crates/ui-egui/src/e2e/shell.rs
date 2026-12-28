@@ -2518,6 +2518,8 @@ fn the_six_canvas_icon_buttons_render_crisp_at_125_and_200_percent() -> Result<(
     app.select(Some(app.project.components[0].id));
     for ppp in [1.25_f32, 2.0] {
         ctx.set_pixels_per_point(ppp);
+        // The selection handles are a new area, and its first frame only sizes it.
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         for id in [
             "canvas-fit",

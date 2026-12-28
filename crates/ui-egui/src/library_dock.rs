@@ -1396,7 +1396,6 @@ impl App {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, open, label.clone())
         });
-        let response = response.on_hover_text(tip);
         let hovered = ui.rect_contains_pointer(rect);
         let thumb = self.paint_card_frame(ui, rect, open, hovered);
         icons::icon_at(
@@ -1426,11 +1425,17 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
+        let mut over_star = false;
         let star_clicked = (hovered || starred) && {
             let star = star_button(ui, rect, starred);
             self.record_icon("library-card-star", star.rect);
+            over_star = ui.rect_contains_pointer(star.rect);
             star.clicked()
         };
+        // The row's own hint would hide the hint of the star drawn on it.
+        if !over_star {
+            response.clone().on_hover_text(tip);
+        }
         if star_clicked {
             self.dock_toggle_favourite(key);
         } else if response.clicked() {
@@ -1887,15 +1892,6 @@ impl App {
                 label.clone(),
             )
         });
-        let response = match card {
-            Card::Online(_, credit) if !credit.is_empty() => response
-                .on_hover_text(t!("library.dock.pick.tip"))
-                .on_hover_text(t!("library.dock.licence.online", credit = credit)),
-            Card::Project(_) if update_badge.is_some() => response
-                .on_hover_text(t!("library.dock.pick.tip"))
-                .on_hover_text(t!("library.dock.online_update.badge.tip")),
-            _ => response.on_hover_text(t!("library.dock.pick.tip")),
-        };
         let hovered = ui.rect_contains_pointer(rect);
         let accent = self.accent();
         let thumb = self.paint_card_frame(ui, rect, facts.armed, hovered);
@@ -2057,9 +2053,11 @@ impl App {
                 .chain(facts.licence.clone()),
         );
         let mut action: Option<CardAction> = None;
+        let mut over_button = false;
         if hovered || starred {
             let star = star_button(ui, rect, starred);
             self.record_icon("library-card-star", star.rect);
+            over_button |= ui.rect_contains_pointer(star.rect);
             if star.clicked() {
                 action = Some(CardAction::Favourite);
             }
@@ -2074,6 +2072,7 @@ impl App {
             let open_tip = t!("library.dock.open_in_library.tip");
             let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
             self.record_icon("library-card-open", open.rect);
+            over_button |= ui.rect_contains_pointer(open.rect);
             if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }
@@ -2092,6 +2091,7 @@ impl App {
                 false,
             );
             self.record_icon("library-card-add", add.rect);
+            over_button |= ui.rect_contains_pointer(add.rect);
             if add.clicked() {
                 action = Some(CardAction::Import);
             }
@@ -2113,9 +2113,23 @@ impl App {
                 facts.armed,
             );
             self.record_icon("library-card-place", place.rect);
+            over_button |= ui.rect_contains_pointer(place.rect);
             if place.clicked() {
                 action = Some(CardAction::Arm);
             }
+        }
+        // The card's own hint would hide the hint of a button drawn on it.
+        if !over_button {
+            let row = response.clone();
+            let _ = match card {
+                Card::Online(_, credit) if !credit.is_empty() => row
+                    .on_hover_text(t!("library.dock.pick.tip"))
+                    .on_hover_text(t!("library.dock.licence.online", credit = credit)),
+                Card::Project(_) if update_badge.is_some() => row
+                    .on_hover_text(t!("library.dock.pick.tip"))
+                    .on_hover_text(t!("library.dock.online_update.badge.tip")),
+                _ => row.on_hover_text(t!("library.dock.pick.tip")),
+            };
         }
         if let Some(picked) = crate::ui_kit::menu::context(&response, "library-card", || {
             use crate::ui_kit::menu::{Item, Menu};
