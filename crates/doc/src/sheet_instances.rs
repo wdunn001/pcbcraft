@@ -411,21 +411,42 @@ pub fn collapse_instance(project: &mut Project, instance: Id) -> Result<(), Stri
 /// Remove wires and labels on the parent page that match the instance template
 /// by page and vertex positions, and labels at template spots. A wire changed
 /// since, or that the parent drew to a copied part, is left for wiring repair.
+fn parent_net_for_template_net(
+    project: &Project,
+    inst: &SheetInstance,
+    template_net: Id,
+) -> Option<Id> {
+    let template = project.nets.iter().find(|n| n.id == template_net)?;
+    let suffix = format!("__{}", inst.name);
+    let inst_name = format!("{}{suffix}", template.name);
+    project
+        .nets
+        .iter()
+        .find(|n| n.instance == Some(inst.id) && n.name == inst_name)
+        .map(|n| n.id)
+}
+
 fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTreeSet<Id>) {
     let moved = |p: Point| Point::new(p.x + inst.entry.x, p.y + inst.entry.y);
-    let template_wires: Vec<Vec<Point>> = project
+    let template_wires: Vec<(Option<Id>, Vec<Point>)> = project
         .drawn_wires
         .iter()
         .filter(|w| project.schematic_drawn_wire_page(w) == inst.sheet)
-        .map(|w| w.points.iter().map(|p| moved(*p)).collect())
+        .map(|w| {
+            let parent_net = w
+                .net
+                .and_then(|n| parent_net_for_template_net(project, inst, n));
+            (parent_net, w.points.iter().map(|p| moved(*p)).collect())
+        })
         .collect();
     let wires: BTreeSet<Id> = project
         .drawn_wires
         .iter()
         .filter(|w| {
             project.schematic_drawn_wire_page(w) == inst.parent
-                && template_wires.iter().any(|t| {
-                    t.len() == w.points.len()
+                && template_wires.iter().any(|(tnet, t)| {
+                    w.net == *tnet
+                        && t.len() == w.points.len()
                         && t.iter().zip(&w.points).all(|(a, b)| same_spot(*a, *b))
                 })
         })

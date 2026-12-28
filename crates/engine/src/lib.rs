@@ -4877,6 +4877,8 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     wire.points = moved;
     if is_bus {
         p.follow_bus_wire_drag(id, &old, &moved_points);
+    } else {
+        p.carry_labels_on_drawn_wire(id, &old, &moved_points);
     }
     let junction_indices: Vec<usize> = p
         .labels

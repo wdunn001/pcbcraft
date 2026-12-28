@@ -2349,6 +2349,62 @@ mod tests {
             stay_start.distance(pin_after) < 0.1,
             "the other wire should still end on the pin: {stay_start:?}"
         );
+        let loose = pcbcraft_doc::schematic_wiring_breaks(&s.project)
+            .iter()
+            .filter(|b| b.code == "wire_loose_end")
+            .count();
+        assert_eq!(
+            loose, 2,
+            "wire.set_point can leave loose ends; the other wire should stay on the pin"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_one_end_of_a_mid_wire_label_keeps_the_other_pin_on_its_net() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = part(&mut s, 0.0, 0.0, 0)?;
+        let r2 = part(&mut s, 30.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, r1, "1")?;
+        let p2 = pin_at(&s, r2, "1")?;
+        let mid = Point::new(12.5, 0.0);
+        let label = id_of(&run(
+            &mut s,
+            "label.place",
+            json!({"kind":"label","net":net,"position":mid}),
+        )?)?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, p2], "pins":[pin_of(r1, "1"), pin_of(r2, "1")], "net": net}),
+        )?;
+        run(&mut s, "object.delete", json!({"id": r2}))?;
+        let pin1 = pin_at(&s, r1, "1")?;
+        assert!(
+            s.project
+                .components
+                .iter()
+                .find(|c| c.id == r1)
+                .and_then(|c| c.pins.iter().find(|p| p.number == "1"))
+                .and_then(|p| p.net)
+                == Some(net),
+            "pin should stay on SIG after delete trims to the mid-wire label"
+        );
+        assert!(
+            s.project
+                .drawn_wires
+                .iter()
+                .any(|w| w.net == Some(net) && w.points.first() == Some(&pin1)),
+            "wire should run from R1 toward the label"
+        );
+        assert!(
+            s.project
+                .labels
+                .iter()
+                .any(|l| l.id == label && l.net == net),
+            "label should remain"
+        );
         assert_eq!(breaks(&s), 0);
         Ok(())
     }

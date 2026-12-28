@@ -153,6 +153,9 @@ impl Project {
         before: &Project,
         mut new_id: impl FnMut() -> Result<Id, String>,
     ) -> Result<(), String> {
+        if before.drawn_wires == self.drawn_wires {
+            return Ok(());
+        }
         let pin_geometry_changed = self.components != before.components
             || self.labels != before.labels
             || self.ports != before.ports;
@@ -282,6 +285,7 @@ impl Project {
         let mut doomed: Vec<Id> = vec![];
         let mut junctions: Vec<(Id, Point)> = vec![];
         let mut repaged: Vec<(Id, Id)> = vec![];
+        let mut carry_labels: Vec<(Id, Vec<Point>, Vec<Point>)> = vec![];
         for wire in &mut self.drawn_wires {
             let Some(was) = before.drawn_wires.iter().find(|w| w.id == wire.id) else {
                 continue;
@@ -408,9 +412,15 @@ impl Project {
             } else if closed {
                 wire.points = was.points.clone();
             } else {
-                wire.points = points;
+                let before_pts = was.points.clone();
+                let after_pts = points.clone();
+                wire.points = after_pts.clone();
+                carry_labels.push((id, before_pts, after_pts));
                 settled.insert(id);
             }
+        }
+        for (id, before_pts, after_pts) in carry_labels {
+            self.carry_labels_on_drawn_wire(id, &before_pts, &after_pts);
         }
         self.schematic_pages.extend(repaged);
         for (id, to) in junctions {
@@ -581,6 +591,15 @@ impl Project {
                 tidy(&mut self.drawn_wires[wi].points, &shared);
             } else {
                 self.drawn_wires[wi].points[idx] = to;
+            }
+        }
+        for w in &self.drawn_wires {
+            let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
+                continue;
+            };
+            if was.points != w.points {
+                let after = w.points.clone();
+                self.carry_labels_on_drawn_wire(w.id, &was.points, &after);
             }
         }
     }

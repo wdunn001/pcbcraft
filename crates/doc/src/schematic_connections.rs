@@ -486,7 +486,20 @@ impl Project {
             }
         }
         for label in &self.labels {
+            if label.kind == "bus" {
+                continue;
+            }
             if label.kind != "junction" {
+                if net.is_none_or(|n| label.net != n)
+                    || self.schematic_label_page(label) != wire_page
+                {
+                    continue;
+                }
+                if wire.points.iter().any(|p| same_spot(*p, label.position))
+                    || on_polyline(label.position, &wire.points, SAME_SPOT)
+                {
+                    out.insert(label.id);
+                }
                 continue;
             }
             if net.is_none_or(|n| label.net != n) || self.schematic_label_page(label) != wire_page {
@@ -497,6 +510,38 @@ impl Project {
             }
         }
         out
+    }
+
+    /// Move net labels and ports that sat on a wire segment to the same logical
+    /// spot after the polyline changes shape.
+    pub fn carry_labels_on_drawn_wire(&mut self, wire_id: Id, before: &[Point], after: &[Point]) {
+        let Some(wire) = self.drawn_wires.iter().find(|w| w.id == wire_id) else {
+            return;
+        };
+        let wire_page = self.schematic_drawn_wire_page(wire);
+        let net = wire.net;
+        for label in &mut self.labels {
+            if label.kind == "junction" || label.kind == "bus" {
+                continue;
+            }
+            let Some(n) = net else {
+                continue;
+            };
+            if label.net != n || self.schematic_label_page(label) != wire_page {
+                continue;
+            }
+            if on_polyline(label.position, before, SAME_SPOT) {
+                label.position = project_onto_polyline(label.position, after);
+            }
+        }
+        for port in &mut self.ports {
+            if port.sheet != wire_page {
+                continue;
+            }
+            if net.is_some_and(|n| port.net == n) && on_polyline(port.position, before, SAME_SPOT) {
+                port.position = project_onto_polyline(port.position, after);
+            }
+        }
     }
 
     /// True when a mixed group move needs `wire.move` in addition to follow and
