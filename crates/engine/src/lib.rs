@@ -30392,8 +30392,8 @@ mod tests {
             .ok_or(Error::Invalid("page id".into()))?;
         for (field, value) in [
             ("revision", "B"),
-            ("company", "Quasarke"),
-            ("drawn_by", "William"),
+            ("company", "Example Works"),
+            ("drawn_by", "Alex"),
             ("size", "a3"),
             ("title_shown", "false"),
             ("line_width", "0.5"),
