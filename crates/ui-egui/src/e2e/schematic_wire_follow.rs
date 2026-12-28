@@ -245,7 +245,7 @@ fn a_newcomer_opens_a_broken_drawing_and_reads_why() -> Result<(), String> {
 fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (a, _) = resistor(&mut app, 0.0, 0.0)?;
-    let (b, _) = resistor(&mut app, 50.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
     let from = app
         .project
         .component(a)
@@ -260,10 +260,11 @@ fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String
         .map(|n| n.id)
         .ok_or("the net should be created")?;
     let mid = Point::new(from.x, to.y);
+    let elbow = Point::new(to.x, to.y);
     app.run(
         "wire.place",
         json!({
-            "points": [from, mid, Point::new(mid.x, to.y), to],
+            "points": [from, mid, elbow, to],
             "pins": [
                 {"component": a, "pin": "2"},
                 {"component": b, "pin": "1"}
@@ -306,7 +307,7 @@ fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String
 fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (a, _) = resistor(&mut app, 0.0, 0.0)?;
-    let (b, _) = resistor(&mut app, 50.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
     let from = app
         .project
         .component(a)
@@ -321,10 +322,11 @@ fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(
         .map(|n| n.id)
         .ok_or("the net should be created")?;
     let mid = Point::new(from.x, to.y);
+    let elbow = Point::new(to.x, to.y);
     app.run(
         "wire.place",
         json!({
-            "points": [from, mid, Point::new(mid.x, to.y), to],
+            "points": [from, mid, elbow, to],
             "pins": [
                 {"component": a, "pin": "2"},
                 {"component": b, "pin": "1"}
@@ -475,10 +477,7 @@ fn a_newcomer_group_moves_a_part_and_a_selected_plain_line_together() -> Result<
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (r, pin) = resistor(&mut app, 0.0, 0.0)?;
     let line_end = Point::new(pin.x + 20.0, pin.y - 8.0);
-    app.run(
-        "wire.draw",
-        json!({"points": [pin, line_end]}),
-    );
+    app.run("wire.draw", json!({"points": [pin, line_end]}));
     let line = app
         .project
         .drawn_wires

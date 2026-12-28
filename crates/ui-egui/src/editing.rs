@@ -349,7 +349,11 @@ impl App {
             let Some(wire) = self.project.drawn_wires.iter().find(|w| w.id == *id) else {
                 continue;
             };
-            if only_wires || self.project.drawn_wire_needs_translate_in_group_move(wire) {
+            if only_wires
+                || self
+                    .project
+                    .drawn_wire_needs_translate_in_group_move(wire, &ids)
+            {
                 commands.push(json!({
                     "command": "wire.move",
                     "params": {"id": id, "delta": {"x": dx, "y": dy}},

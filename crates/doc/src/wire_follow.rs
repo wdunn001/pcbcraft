@@ -388,7 +388,6 @@ impl Project {
             .drawn_wires
             .iter()
             .find(|w| w.id == bus_id)
-            .filter(|w| self.is_schematic_bus_wire(w))
             .map(|w| self.schematic_drawn_wire_page(w))
         else {
             return;

@@ -4711,6 +4711,7 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
         .ok_or_else(missing)?;
     let old = wire.points.clone();
     let net = wire.net;
+    let wire_page = p.schematic_drawn_wire_page(wire);
     let is_bus = net.is_none() && p.is_schematic_bus_wire(wire);
     if delta.x == 0.0 && delta.y == 0.0 || moved == old {
         return Err(Error::Invalid("wire move is a no-op".into()));
@@ -4728,6 +4729,7 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     for label in &mut p.labels {
         if label.kind != "junction"
             || net.is_none_or(|n| label.net != n)
+            || p.schematic_label_page(label) != wire_page
             || !old.contains(&label.position)
             || moved_points.contains(&label.position)
         {

@@ -14,6 +14,7 @@
 
 use crate::{Component, DrawnWire, Id, Pin, Project};
 use pcbcraft_geom::{Point, point_segment};
+use std::collections::BTreeSet;
 
 /// Two points this close are the same spot, in millimetres.
 pub(crate) const SAME_SPOT: f64 = 0.05;
@@ -23,7 +24,13 @@ pub(crate) fn same_spot(a: Point, b: Point) -> bool {
     a.distance(b) < SAME_SPOT
 }
 
-/// True when `name` is a bus member net such as DB0 from a DB*8 bus.
+fn bus_stem_allowed(stem: &str) -> bool {
+    !stem.is_empty()
+        && stem.len() <= 63
+        && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// True when `name` ends with digits and the prefix matches bus notation stems.
 pub(crate) fn bus_member_net_name(name: &str) -> bool {
     let digit_len = name
         .chars()
@@ -33,11 +40,10 @@ pub(crate) fn bus_member_net_name(name: &str) -> bool {
     if digit_len == 0 || digit_len == name.len() {
         return false;
     }
-    let stem = &name[..name.len() - digit_len];
-    !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+    bus_stem_allowed(&name[..name.len() - digit_len])
 }
 
-/// The stem of a bus member net name such as DB from DB0.
+/// The stem of a bus member net name such as DB from DB0 when no bus labels help.
 pub(crate) fn bus_member_stem(name: &str) -> Option<&str> {
     if !bus_member_net_name(name) {
         return None;
@@ -48,6 +54,50 @@ pub(crate) fn bus_member_stem(name: &str) -> Option<&str> {
         .take_while(|c| c.is_ascii_digit())
         .count();
     Some(&name[..name.len() - digit_len])
+}
+
+/// Bus stem when `name` matches a placed bus label such as I2C_D0 from I2C_D*4.
+pub(crate) fn bus_stem_from_declared_labels(p: &Project, name: &str) -> Option<String> {
+    for label in &p.labels {
+        if label.kind != "bus" {
+            continue;
+        }
+        let Some((stem, count)) = parse_bus_notation(&label.text) else {
+            continue;
+        };
+        if name.len() <= stem.len() || !name.starts_with(stem.as_str()) {
+            continue;
+        }
+        let suffix = &name[stem.len()..];
+        if !suffix.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(index) = suffix.parse::<usize>() else {
+            continue;
+        };
+        if index < count {
+            return Some(stem);
+        }
+    }
+    None
+}
+
+/// Best stem for a member net, preferring declared bus labels on the design.
+pub(crate) fn bus_member_stem_for_net(p: &Project, name: &str) -> Option<String> {
+    if let Some(stem) = bus_stem_from_declared_labels(p, name) {
+        return Some(stem);
+    }
+    for split in (1..name.len()).rev() {
+        let (stem, suffix) = name.split_at(split);
+        if !suffix.chars().all(|c| c.is_ascii_digit()) || !bus_stem_allowed(stem) {
+            continue;
+        }
+        let zero = format!("{stem}0");
+        if p.nets.iter().any(|n| n.name == zero) {
+            return Some(stem.to_string());
+        }
+    }
+    bus_member_stem(name).map(|s| s.to_string())
 }
 
 /// Split bus notation such as DB*8 into stem and member count.
@@ -68,6 +118,9 @@ pub(crate) fn parse_bus_notation(name: &str) -> Option<(String, usize)> {
 
 /// True when `name` names a fan-out member such as DB0 from a bus on the design.
 pub(crate) fn net_is_bus_fanout_member(p: &Project, name: &str) -> bool {
+    if bus_stem_from_declared_labels(p, name).is_some() {
+        return true;
+    }
     let Some(stem) = bus_member_stem(name) else {
         return false;
     };
@@ -226,7 +279,7 @@ impl<'a> Drawing<'a> {
         if !net_is_bus_fanout_member(self.project, net_name) {
             return false;
         }
-        let Some(stem) = bus_member_stem(net_name) else {
+        let Some(stem) = bus_member_stem_for_net(self.project, net_name) else {
             return false;
         };
         if let Some(head) = bus.points.first() {
@@ -237,7 +290,7 @@ impl<'a> Drawing<'a> {
                 .find(|l| l.kind == "bus" && same_spot(l.position, *head))
             {
                 if let Some((bus_stem, _)) = parse_bus_notation(&label.text) {
-                    return bus_stem == stem;
+                    return bus_stem == stem.as_str();
                 }
             }
         }
@@ -363,16 +416,35 @@ impl Project {
 
     /// True when a mixed selection group move should also run `wire.move` on this
     /// wire instead of leaving it to the part-follow pass alone.
-    pub fn drawn_wire_needs_translate_in_group_move(&self, wire: &DrawnWire) -> bool {
+    pub fn drawn_wire_needs_translate_in_group_move(
+        &self,
+        wire: &DrawnWire,
+        selected: &[Id],
+    ) -> bool {
         let Some(net) = wire.net else {
             return true;
         };
+        let selected: BTreeSet<Id> = selected.iter().copied().collect();
         let drawing = Drawing::new(self);
         let page = self.schematic_drawn_wire_page(wire);
+        let anchors = connection_points(self, true);
         let (Some(&first), Some(&last)) = (wire.points.first(), wire.points.last()) else {
             return true;
         };
-        let held = |at: Point| drawing.held(page, net, at, wire.id, false);
-        !held(first) || !held(last)
+        let carried_by_selected = |at: Point| -> bool {
+            if !drawing.held(page, net, at, wire.id, false) {
+                return false;
+            }
+            anchors.iter().any(|a| {
+                a.page == page
+                    && a.net == Some(net)
+                    && same_spot(a.at, at)
+                    && matches!(
+                        a.owner,
+                        ConnectionOwner::Pin(component, _, _) if selected.contains(&component)
+                    )
+            })
+        };
+        !carried_by_selected(first) || !carried_by_selected(last)
     }
 }

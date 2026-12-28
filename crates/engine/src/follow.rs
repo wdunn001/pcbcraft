@@ -577,13 +577,14 @@ mod tests {
     fn a_group_move_slides_a_z_shaped_wire_between_two_parts() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
-        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 18.0, 0)?;
         let (from, to) = (pin_at(&s, a, "2")?, pin_at(&s, b, "1")?);
         let mid = Point::new(from.x, to.y);
+        let elbow = Point::new(to.x, to.y);
         let wire = id_of(&run(
             &mut s,
             "wire.place",
-            json!({"points":[from, mid, Point::new(mid.x, to.y), to],
+            json!({"points":[from, mid, elbow, to],
                    "pins":[pin_of(a, "2"), pin_of(b, "1")]}),
         )?)?;
         s.batch(
@@ -593,7 +594,7 @@ mod tests {
             }),
             None,
         )?;
-        let shifted: Vec<Point> = [from, mid, Point::new(mid.x, to.y), to]
+        let shifted: Vec<Point> = [from, mid, elbow, to]
             .iter()
             .map(|q| Point::new(q.x + 5.0, q.y))
             .collect();
@@ -1195,6 +1196,30 @@ mod tests {
     }
 
     #[test]
+    fn a_bus_whose_stem_contains_a_digit_accepts_bus_entry() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"I2C_D*4","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn dragging_a_bus_member_stub_keeps_its_tap_on_the_bus() -> Result<(), Error> {
         let mut s = Session::default();
         run(
@@ -1515,12 +1540,6 @@ mod tests {
             .ok_or_else(missing)?
             .id;
         let stub_before = points(&s, stub_main)?;
-        run(
-            &mut s,
-            "wire.move",
-            json!({"id": bus_id, "delta": {"x": 0.0, "y": 4.0}}),
-        )?;
-        assert_eq!(points(&s, stub_main)?, stub_before);
         let label_at = |page: Id| {
             s.project
                 .labels
@@ -1528,12 +1547,31 @@ mod tests {
                 .find(|l| l.kind == "bus" && s.project.schematic_label_page(l) == page)
                 .map(|l| l.position)
         };
+        let label_main_before = label_at(0).ok_or_else(missing)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_id, "delta": {"x": 0.0, "y": 4.0}}),
+        )?;
+        assert_eq!(points(&s, stub_main)?, stub_before);
         let label_other_before = label_at(other).ok_or_else(missing)?;
         run(
             &mut s,
             "wire.move",
             json!({"id": bus_main, "delta": {"x": 0.0, "y": 4.0}}),
         )?;
+        let label_main_after = label_at(0).ok_or_else(missing)?;
+        assert_eq!(
+            label_main_before.y + 4.0,
+            label_main_after.y,
+            "the moved bus label on Main should follow its bus"
+        );
+        let stub_after = points(&s, stub_main)?;
+        assert_eq!(
+            stub_after[0].y,
+            stub_before[0].y + 4.0,
+            "the Main stub tap should follow its bus"
+        );
         let label_other_after = label_at(other).ok_or_else(missing)?;
         assert_eq!(
             label_other_before, label_other_after,
