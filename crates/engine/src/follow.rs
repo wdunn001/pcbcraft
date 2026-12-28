@@ -998,7 +998,7 @@ mod tests {
             json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
         )?;
         let bus_id = s.project.drawn_wires[0].id;
-        let r = part(&mut s, 15.0, 0.0, 0)?;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
         run(
             &mut s,
             "wire.bus_entry",
@@ -1009,6 +1009,14 @@ mod tests {
                 "pin": {"component": r, "pin": "1"}
             }),
         )?;
+        let bus_before = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == bus_id)
+            .ok_or_else(missing)?
+            .points
+            .clone();
         let label_before = s
             .project
             .labels
@@ -1051,6 +1059,19 @@ mod tests {
             .ok_or_else(missing)?
             .points[0];
         assert!(stub_before.distance(stub_after) > 1.0);
+        let bus_after = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == bus_id)
+            .ok_or_else(missing)?
+            .points
+            .clone();
+        assert_eq!(
+            bus_after.len(),
+            bus_before.len(),
+            "the bus should not grow legs"
+        );
         assert_eq!(breaks(&s), 0);
         Ok(())
     }
@@ -1297,7 +1318,7 @@ mod tests {
         run(
             &mut s,
             "component.move",
-            json!({"id": r, "delta": {"x": dx, "y": 0.0}}),
+            json!({"id": r, "position": {"x": dx, "y": 0.0}}),
         )?;
         let p1_after = pin_at(&s, r, "1")?;
         let p2_after = pin_at(&s, r, "2")?;
@@ -1313,6 +1334,48 @@ mod tests {
                 "wire ends should stay distinct from the pins they do not use"
             );
         }
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn editing_a_bus_vertex_carries_its_member_stubs() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let stub_id = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id && w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let stub_before = points(&s, stub_id)?;
+        run(
+            &mut s,
+            "wire.set_point",
+            json!({"id": bus_id, "index": 1, "position": {"x": 12.0, "y": 0.0}}),
+        )?;
+        let stub_after = points(&s, stub_id)?;
+        assert_ne!(
+            stub_before, stub_after,
+            "the stub tap should follow the bus"
+        );
         assert_eq!(breaks(&s), 0);
         Ok(())
     }

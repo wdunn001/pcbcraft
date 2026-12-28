@@ -16303,6 +16303,8 @@ fn run_command_part_8(
                 .iter()
                 .find(|w| w.id == a.id)
                 .ok_or_else(missing)?;
+            let is_bus = wire.net.is_none() && p.is_schematic_bus_wire(wire);
+            let before = wire.points.clone();
             let at = usize::try_from(a.index).map_err(|_| missing())?;
             if at >= wire.points.len() {
                 return Err(Error::Invalid("vertex index is out of range".into()));
@@ -16338,7 +16340,10 @@ fn run_command_part_8(
                 .iter_mut()
                 .find(|w| w.id == a.id)
                 .ok_or_else(missing)?;
-            wire.points = moved;
+            wire.points = moved.clone();
+            if is_bus {
+                p.follow_bus_wire_drag(a.id, &before, &moved);
+            }
             Ok(json!({"id":a.id,"index":a.index,"position":a.position}))
         }
         "graphic.add" => {

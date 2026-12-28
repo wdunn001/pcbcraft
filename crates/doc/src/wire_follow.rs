@@ -100,17 +100,18 @@ impl Project {
         let net = wire.net;
         let points_of_net = anchors(self, true);
         let held = |q: Point| {
-            points_of_net.iter().any(|a| {
-                a.page == page
-                    && (net.is_none() || a.net.is_none() || net == a.net)
-                    && same(a.at, q)
-            }) || self.drawn_wires.iter().any(|w| {
-                w.id != id
-                    && net.is_some()
-                    && w.net == net
-                    && self.schematic_drawn_wire_page(w) == page
-                    && w.points.iter().any(|x| same(*x, q))
-            })
+            let Some(n) = net else {
+                return false;
+            };
+            points_of_net
+                .iter()
+                .any(|a| a.page == page && a.net == Some(n) && same(a.at, q))
+                || self.drawn_wires.iter().any(|w| {
+                    w.id != id
+                        && w.net == Some(n)
+                        && self.schematic_drawn_wire_page(w) == page
+                        && w.points.iter().any(|x| same(*x, q))
+                })
         };
         let (hold_first, hold_last) = (held(first), held(last));
         let mut points: Vec<Point> = wire
@@ -284,7 +285,7 @@ impl Project {
                 moves.iter().map(|(_, m)| m).find(|m| {
                     m.page == page
                         && same(m.from, q)
-                        && (net.is_none() || m.net.is_none() || net == m.net)
+                        && net.zip(m.net).is_some_and(|(n, mn)| n == mn)
                 })
             };
             let (Some(first), Some(last)) = (was.points.first(), was.points.last()) else {

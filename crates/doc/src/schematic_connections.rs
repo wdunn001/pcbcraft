@@ -238,16 +238,30 @@ impl<'a> Drawing<'a> {
 }
 
 impl Project {
-    /// True when `wire` is a netless bus polyline with its bus label at the head.
+    /// True when `wire` is a netless bus polyline with its bus label at the head
+    /// or member stubs whose tap lies on it.
     pub fn is_schematic_bus_wire(&self, wire: &DrawnWire) -> bool {
         if wire.net.is_some() {
             return false;
         }
+        let page = self.schematic_drawn_wire_page(wire);
         let Some(head) = wire.points.first() else {
             return false;
         };
-        self.labels
+        if self
+            .labels
             .iter()
             .any(|l| l.kind == "bus" && same_spot(l.position, *head))
+        {
+            return true;
+        }
+        self.drawn_wires.iter().any(|w| {
+            w.id != wire.id
+                && w.net.is_some()
+                && self.schematic_drawn_wire_page(w) == page
+                && w.points
+                    .first()
+                    .is_some_and(|tap| on_polyline(*tap, &wire.points, SAME_SPOT))
+        })
     }
 }
