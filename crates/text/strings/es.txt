@@ -496,7 +496,9 @@ board.canvas.via_click_to_place = VÍA · CLIC PARA COLOCAR
 board.canvas.measure_click_two_points = MEDIR · CLIC EN DOS PUNTOS
 board.canvas.focused_on_label_tap_the = ENFOCADO EN {label} · pulse la fila otra vez para mostrar todo
 board.canvas.release_to_place_name_where = SUELTE PARA COLOCAR {name} DONDE ESTÉ EL PUNTERO
+board.canvas.fit = Ajustar
 board.canvas.fit_zoom_the_view_so = Ajustar: ampliar la vista para que quepa todo el diseño.
+board.canvas.map = Mapa
 board.canvas.select = SELECCIONAR
 board.canvas.text = +
 board.canvas.text.tip = Acercar el dibujo.
@@ -506,7 +508,11 @@ board.canvas.from_below = Desde abajo
 board.canvas.from_below.tip = Ver la placa por su cara inferior. El dibujo se invierte lateralmente y el cobre inferior se dibuja encima. Pulse otra vez para volver a la vista superior.
 board.canvas.from_below.on = Viendo la placa desde abajo.
 board.canvas.from_below.off = Viendo la placa desde arriba.
+board.canvas.move = Mover
 board.canvas.move_drop_the_selected_object = Mover: suelte el objeto seleccionado donde haga clic a continuación.
+board.canvas.rotate = Girar
+board.canvas.zoom_in = Acercar
+board.canvas.zoom_out = Alejar
 
 board.paint_board.width_height_mm_top_bottom = {width} × {height} mm    Superior / Inferior    separación {clearance} mm
 

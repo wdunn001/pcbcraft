@@ -584,6 +584,11 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
                 control_spoken_label(&control).map(|spoken| button_label_words(&spoken))
             };
             let Some(words) = words else {
+                if control.kind == "icon" {
+                    problems.push(format!(
+                        "{id} on {name} has no spoken accessible name in the walk"
+                    ));
+                }
                 continue;
             };
             if button_label_exempt(&exempt, id) {

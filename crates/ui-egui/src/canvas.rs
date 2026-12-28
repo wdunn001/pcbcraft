@@ -1310,7 +1310,7 @@ impl App {
                                     "canvas-zoom-out",
                                     "zoom-out",
                                     &t!("board.canvas.text2.tip"),
-                                    "Zoom out",
+                                    &t!("board.canvas.zoom_out"),
                                 )
                                 .clicked()
                             {
@@ -1335,7 +1335,7 @@ impl App {
                                     "canvas-zoom-in",
                                     "zoom-in",
                                     &t!("board.canvas.text.tip"),
-                                    "Zoom in",
+                                    &t!("board.canvas.zoom_in"),
                                 )
                                 .clicked()
                             {
@@ -1347,7 +1347,7 @@ impl App {
                                     "canvas-fit",
                                     "fit",
                                     &t!("board.canvas.fit_zoom_the_view_so"),
-                                    "Fit",
+                                    &t!("board.canvas.fit"),
                                 )
                                 .clicked()
                             {
@@ -1358,7 +1358,7 @@ impl App {
                                 "canvas-map",
                                 "map",
                                 &t!("board.canvas.map.tip"),
-                                "Map",
+                                &t!("board.canvas.map"),
                             );
                             // A dot on the Map button while the map is out of its window.
                             if self.minimap.ejected {
@@ -1406,7 +1406,7 @@ impl App {
                                         "handle-move",
                                         "move",
                                         &t!("board.canvas.move_drop_the_selected_object"),
-                                        "Move",
+                                        &t!("board.canvas.move"),
                                     )
                                     .clicked()
                                 {
@@ -1418,7 +1418,7 @@ impl App {
                                         "handle-rotate",
                                         "rotate",
                                         &command_tip("component.rotate"),
-                                        "Rotate",
+                                        &t!("board.canvas.rotate"),
                                     )
                                     .clicked()
                                 {
