@@ -23,6 +23,20 @@ pub(crate) fn same_spot(a: Point, b: Point) -> bool {
     a.distance(b) < SAME_SPOT
 }
 
+/// True when `name` is a bus member net such as DB0 from a DB*8 bus.
+pub(crate) fn bus_member_net_name(name: &str) -> bool {
+    let digit_len = name
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    if digit_len == 0 || digit_len == name.len() {
+        return false;
+    }
+    let stem = &name[..name.len() - digit_len];
+    !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+}
+
 /// True when `at` lies within `max_dist` of some segment of `points`.
 pub(crate) fn on_polyline(at: Point, points: &[Point], max_dist: f64) -> bool {
     points
@@ -239,7 +253,7 @@ impl<'a> Drawing<'a> {
 
 impl Project {
     /// True when `wire` is a netless bus polyline with its bus label at the head
-    /// or member stubs whose tap lies on it.
+    /// or a two-point member stub from `wire.bus_entry` whose tap lies on it.
     pub fn is_schematic_bus_wire(&self, wire: &DrawnWire) -> bool {
         if wire.net.is_some() {
             return false;
@@ -255,13 +269,18 @@ impl Project {
         {
             return true;
         }
+        let bus_points = &wire.points;
         self.drawn_wires.iter().any(|w| {
             w.id != wire.id
                 && w.net.is_some()
                 && self.schematic_drawn_wire_page(w) == page
+                && w.points.len() == 2
                 && w.points
                     .first()
-                    .is_some_and(|tap| on_polyline(*tap, &wire.points, SAME_SPOT))
+                    .is_some_and(|tap| on_polyline(*tap, bus_points, SAME_SPOT))
+                && w.net
+                    .and_then(|id| self.nets.iter().find(|n| n.id == id))
+                    .is_some_and(|n| bus_member_net_name(&n.name))
         })
     }
 }

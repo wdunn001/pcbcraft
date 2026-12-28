@@ -461,6 +461,16 @@ impl Project {
                 if on_end && before_anchor_at(page, from) {
                     continue;
                 }
+                if w.net.is_some_and(|net| {
+                    self.drawn_wires.iter().any(|other| {
+                        other.id != w.id
+                            && other.net == Some(net)
+                            && self.schematic_drawn_wire_page(other) == page
+                            && other.points.iter().any(|p| same(*p, from))
+                    })
+                }) {
+                    continue;
+                }
                 shifts.push((w.id, w.net, page, from, to));
             }
         }

@@ -1456,6 +1456,135 @@ mod tests {
     }
 
     #[test]
+    fn teeing_into_a_trunk_leaves_a_branch_at_a_later_vertex() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let c = part(&mut s, 20.0, 20.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let corner = Point::new(20.0, 0.0);
+        let bend = Point::new(20.0, 20.0);
+        let p3 = pin_at(&s, c, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, corner, bend, p3],
+                   "pins":[pin_of(a, "1"), pin_of(c, "1")], "net":net}),
+        )?;
+        let trunk = s.project.drawn_wires[0].id;
+        let b = part(&mut s, corner.x, corner.y + 15.0, 0)?;
+        let p2 = pin_at(&s, b, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[corner, p2], "pins":[pin_of(b, "1")], "net":net}),
+        )?;
+        let branch = s.project.drawn_wires[1].id;
+        let tee = Point::new(10.0, 0.0);
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[tee, Point::new(5.0, 0.0)],
+                "tee": {"wire": trunk, "at": {"x": tee.x, "y": tee.y}}
+            }),
+        )?;
+        let branch_start = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == branch)
+            .ok_or_else(missing)?
+            .points[0];
+        assert!(
+            branch_start.distance(corner) < 0.1,
+            "the branch should stay at the corner: {:?} vs {:?}",
+            branch_start,
+            corner
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn splitting_a_trunk_leaves_a_branch_at_a_later_vertex() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let c = part(&mut s, 20.0, 20.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let corner = Point::new(20.0, 0.0);
+        let bend = Point::new(20.0, 20.0);
+        let p3 = pin_at(&s, c, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, corner, bend, p3],
+                   "pins":[pin_of(a, "1"), pin_of(c, "1")], "net":net}),
+        )?;
+        let trunk = s.project.drawn_wires[0].id;
+        let b = part(&mut s, corner.x, corner.y + 15.0, 0)?;
+        let p2 = pin_at(&s, b, "1")?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[corner, p2], "pins":[pin_of(b, "1")], "net":net}),
+        )?;
+        let branch = s.project.drawn_wires[1].id;
+        run(
+            &mut s,
+            "wire.split",
+            json!({"id": trunk, "at": {"x": 10.0, "y": 0.0}}),
+        )?;
+        let branch_start = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == branch)
+            .ok_or_else(missing)?
+            .points[0];
+        assert!(
+            branch_start.distance(corner) < 0.1,
+            "the branch should stay at the corner: {:?} vs {:?}",
+            branch_start,
+            corner
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_signal_starting_on_a_plain_line_is_not_held_by_it() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let on_line = Point::new(p1.x + 10.0, p1.y - 5.0);
+        run(
+            &mut s,
+            "wire.draw",
+            json!({"points":[
+                {"x":p1.x,"y":p1.y - 5.0},
+                {"x":on_line.x + 10.0,"y":on_line.y}
+            ]}),
+        )?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[on_line, p1],
+                "pins":[pin_of(a, "1")],
+                "net": net
+            }),
+        )?;
+        assert!(
+            breaks(&s) > 0,
+            "the end on the plain line should count as loose"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_chained_paste_does_not_leave_a_loose_netted_end() -> Result<(), Error> {
         let mut s = Session::default();
         let b = part(&mut s, 30.0, 0.0, 0)?;
