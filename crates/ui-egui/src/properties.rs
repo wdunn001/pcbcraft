@@ -49,6 +49,39 @@ fn value_text(ui: &mut egui::Ui, text: &str) {
     ui.label(fonts::text(Role::Mono, text).color(t.text));
 }
 
+/// The readable, translated name of a part kind; an unlisted kind loses its underscores.
+pub(crate) fn kind_name(kind: &str) -> String {
+    match kind {
+        "mcu" => t!("kind.mcu"),
+        "ic" => t!("kind.ic"),
+        "ldo" => t!("kind.ldo"),
+        "buck" => t!("kind.buck"),
+        "crystal" => t!("kind.crystal"),
+        "oscillator" => t!("kind.oscillator"),
+        "mosfet" => t!("kind.mosfet"),
+        "diode" => t!("kind.diode"),
+        "tvs" => t!("kind.tvs"),
+        "inductor" => t!("kind.inductor"),
+        "fuse" => t!("kind.fuse"),
+        "relay" => t!("kind.relay"),
+        "motor_driver" => t!("kind.motor_driver"),
+        "opamp" => t!("kind.opamp"),
+        "sensor" => t!("kind.sensor"),
+        "antenna" => t!("kind.antenna"),
+        "test_point" => t!("kind.test_point"),
+        "connector_power" => t!("kind.connector_power"),
+        "common_mode_choke" => t!("kind.common_mode_choke"),
+        "resistor" => t!("kind.resistor"),
+        "capacitor" => t!("kind.capacitor"),
+        "led" => t!("kind.led"),
+        "connector" => t!("kind.connector"),
+        "power" => t!("kind.power"),
+        "ic_mcu" => t!("kind.mcu"),
+        "esd" => t!("kind.tvs"),
+        other => other.replace('_', " "),
+    }
+}
+
 impl App {
     /// The header of the Properties aside: reference or name, then a caption line.
     pub(crate) fn properties_header(&self, ui: &mut egui::Ui, title: &str, caption: &str) {
@@ -120,7 +153,7 @@ impl App {
         c: &pcbcraft_doc::Component,
     ) {
         let t = theme::tokens(ui.ctx());
-        self.properties_header(ui, &c.reference, &c.kind);
+        self.properties_header(ui, &c.reference, &kind_name(&c.kind));
         let footprint = self.project.footprint(id).cloned();
         let on_board = footprint.is_some();
         // A bare pad is copper or a hole: it has no value, footprint name or part data.
@@ -895,5 +928,31 @@ impl App {
                 self.net_join_prompt = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod kind_name_tests {
+    use super::kind_name;
+    use pcbcraft_text::Catalog;
+
+    #[test]
+    fn every_part_kind_has_a_readable_name() {
+        let en = Catalog::english();
+        for kind in pcbcraft_doc::COMPONENT_KIND_SLUGS {
+            let name = kind_name(kind);
+            assert!(
+                !name.contains('_') && !name.contains("kind."),
+                "{kind}: {name}"
+            );
+            assert!(
+                name.chars().next().is_some_and(char::is_uppercase),
+                "{kind}: {name}"
+            );
+            let key = format!("kind.{kind}");
+            assert_eq!(name, en.get(&key), "{kind}");
+        }
+        assert_eq!(kind_name("ic_mcu"), kind_name("mcu"), "ic_mcu");
+        assert_eq!(kind_name("esd"), kind_name("tvs"), "esd");
     }
 }

@@ -22,6 +22,46 @@ fn two_parts(app: &App) -> Result<(Id, Id), String> {
 }
 
 #[test]
+fn a_newcomer_reads_the_part_kind_and_copies_one_object() -> Result<(), String> {
+    let mut app = sample();
+    app.tab = Tab::Schematic;
+    app.tool_call(
+        "pad.add",
+        json!({"shape":"circle","width":1.6,"position":{"x":10.0,"y":10.0}}),
+    );
+    let part = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.kind == "test_point")
+        .map(|c| c.id)
+        .ok_or_else(|| app.message.clone())?;
+    app.select(Some(part));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Test point")?,
+        "Properties names the kind"
+    );
+    let shown = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        shown.shapes.iter().all(|shape| !matches!(
+            &shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == "test_point"
+        )),
+        "the internal identifier is not shown"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Copy],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(app.message, "Copied 1 object");
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_copies_a_corner_of_the_board() -> Result<(), String> {
     let mut app = sample();
     app.tab = Tab::Schematic;
@@ -47,6 +87,7 @@ fn a_newcomer_copies_a_corner_of_the_board() -> Result<(), String> {
         vec![egui::Event::Copy],
         egui::Modifiers::NONE,
     );
+    assert_eq!(app.message, "Copied 2 objects");
     let text = app.edit.clip.clone().ok_or("Ctrl+C should copy text")?;
     frame(
         &ctx,

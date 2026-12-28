@@ -163,3 +163,5 @@ Every pull request also adds one change file under `.changes/`
 | Adapted code and library licenses | [ATTRIBUTION.md](../ATTRIBUTION.md) |
 | WCAG 2.2 map | [accessibility-wcag.md](accessibility-wcag.md) |
 | Doc map | [README.md](README.md) |
+
+Properties names each part kind in your language, for example Test point or Resistor, under the part reference.
