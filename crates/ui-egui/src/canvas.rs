@@ -1796,10 +1796,11 @@ impl App {
                 .map(|c| c.id)
                 .or_else(|| {
                     use gestures::Hit;
-                    match self.wiring_hit(pos, zoom)? {
-                        Hit::WireSegment(id, _) | Hit::Node(id, _) => Some(id),
-                        Hit::NetLabel(id) | Hit::Junction(id) | Hit::Port(id) => Some(id),
-                        _ => None,
+                    match self.wiring_hit(pos, zoom) {
+                        None => None,
+                        Some(Hit::WireSegment(id, _) | Hit::Node(id, _)) => Some(id),
+                        Some(Hit::NetLabel(id) | Hit::Junction(id) | Hit::Port(id)) => Some(id),
+                        Some(_) => None,
                     }
                 })
         } else {

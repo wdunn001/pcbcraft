@@ -2539,6 +2539,43 @@ mod tests {
     }
 
     #[test]
+    fn more_than_128_moves_in_one_batch_is_one_undo_step() -> Result<(), Error> {
+        let mut s = Session::default();
+        let mut ids = vec![];
+        for i in 0..130_u32 {
+            ids.push(part(&mut s, f64::from(i), 0.0, 0)?);
+        }
+        let cmds: Vec<Command> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| Command {
+                command: "component.move".into(),
+                params: json!({"id": id, "position": {"x": f64::from(i as u32) + 1.0, "y": 0.0}}),
+            })
+            .collect();
+        let undo_before = s.history_len();
+        s.batch(&cmds, None)?;
+        assert_eq!(
+            s.history_len(),
+            undo_before + 1,
+            "every command in the batch should share one undo step"
+        );
+        for (i, id) in ids.iter().enumerate() {
+            let c = s
+                .project
+                .component(*id)
+                .ok_or_else(|| "part missing after move".into())?;
+            let expect = f64::from(i as u32) + 1.0;
+            assert!(
+                (c.position.x - expect).abs() < 1e-6,
+                "part {id} should sit at x={expect}, not {:?}",
+                c.position
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn moving_two_selected_wires_together_carries_their_joint() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
@@ -2562,6 +2599,7 @@ mod tests {
             "wire.place",
             json!({"points":[joint,p2],"pins":[pin_of(b,"1")],"net":net}),
         )?)?;
+        let before_a = points(&s, wire_a)?;
         s.batch(
             &[wire_a, wire_b].map(|id| Command {
                 command: "wire.move".into(),

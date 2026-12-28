@@ -3337,8 +3337,12 @@ impl Session {
     }
     pub fn batch(&mut self, commands: &[Command], expected: Option<u64>) -> Result<Value, Error> {
         self.check_revision(expected)?;
-        if commands.is_empty() || commands.len() > 128 {
-            return Err(Error::Invalid("batch must contain 1–128 commands".into()));
+        const BATCH_MAX: usize = 512;
+        const BATCH_CHUNK: usize = 128;
+        if commands.is_empty() || commands.len() > BATCH_MAX {
+            return Err(Error::Invalid(format!(
+                "batch must contain 1–{BATCH_MAX} commands"
+            )));
         }
         if commands.iter().all(|c| {
             cam_isolation_command(&c.command)
@@ -3405,13 +3409,18 @@ impl Session {
                 .iter()
                 .any(|c| command_triggers_board_sync(&c.command));
         let manual_sync = commands.iter().any(|c| c.command == "board.sync");
-        let mut results = apply_edits(
-            &self.config,
-            &mut candidate,
-            &mut next,
-            commands,
-            post_revision,
-        )?;
+        let mut results = vec![];
+        follow::begin_co_moving_wires(commands);
+        for chunk in commands.chunks(BATCH_CHUNK) {
+            results.extend(apply_edits_inner(
+                &self.config,
+                &mut candidate,
+                &mut next,
+                chunk,
+                post_revision,
+            )?);
+        }
+        follow::end_co_moving_wires();
         if auto_sync && needs_sync && !manual_sync {
             results.push(sync_board_from_schematic(&mut candidate, &mut next)?);
             candidate.validate()?;
