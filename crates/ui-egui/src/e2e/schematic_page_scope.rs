@@ -404,6 +404,46 @@ fn a_newcomer_cannot_drag_another_pages_part_on_main() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_cannot_drag_two_other_page_parts_together_on_main() -> Result<(), String> {
+    let (ctx, mut app) = showcase()?;
+    assert_eq!(app.schematic_page(), 0, "the view is Main");
+    let page = page_id(&app, "Sensors and indicators")?;
+    let on_page: Vec<Id> = app
+        .project
+        .components
+        .iter()
+        .filter(|c| c.sheet == page)
+        .map(|c| c.id)
+        .take(2)
+        .collect();
+    if on_page.len() < 2 {
+        return Err("the showcase needs two parts on Sensors and indicators".into());
+    }
+    let before: Vec<Point> = on_page
+        .iter()
+        .map(|id| {
+            app.project
+                .component(*id)
+                .map(|c| c.position)
+                .ok_or("part missing")
+        })
+        .collect::<Result<_, _>>()?;
+    app.set_selection(on_page);
+    app.move_selection(4.0, 0.0);
+    for (id, was) in on_page.iter().zip(before) {
+        let now = app.project.component(*id).ok_or("part missing")?.position;
+        assert_eq!(now, was, "Main does not move another page's part {id}");
+    }
+    assert_eq!(
+        app.message,
+        t!("schematic.main.read_only"),
+        "Main refuses a multi-selection drag of other-page parts"
+    );
+    let _ = ctx;
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_adds_a_part_to_main_and_it_stays_on_main() -> Result<(), String> {
     let (ctx, mut app) = showcase()?;
     assert_eq!(app.schematic_page(), 0, "the view is Main");

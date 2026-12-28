@@ -13,6 +13,8 @@ pub(super) const MAX_SELECTED: usize = 64;
 const MEASURE_SNAP: f64 = 10.0;
 /// How far each repeated paste steps away from the copied objects, in mm.
 const PASTE_STEP: f64 = 5.0;
+/// Most commands one engine `batch` accepts; larger moves are sent as several batches.
+const MOVE_BATCH_LIMIT: usize = 128;
 
 /// Everything the editing gestures remember between frames.
 #[derive(Default)]
@@ -330,6 +332,16 @@ impl App {
             return;
         }
         let ids = self.selection();
+        if self.main_is_grouping() {
+            for id in &ids {
+                if crate::page_scope::page_of_object(&self.project, *id)
+                    .is_some_and(|page| page != 0)
+                {
+                    self.message = t!("schematic.main.read_only");
+                    return;
+                }
+            }
+        }
         let mut commands: Vec<Value> = vec![];
         let only_wires = !ids.is_empty()
             && ids
@@ -381,18 +393,40 @@ impl App {
         if moved == 0 {
             return;
         }
-        if moved == 1 {
-            if let Some(command) = commands[0]["command"].as_str() {
-                self.run(command, commands[0]["params"].clone());
-            }
-        } else if self.tool_call("batch", json!({"commands": commands})) {
-        } else {
+        if !self.commit_move_commands(&commands) {
             return;
         }
         self.message = t!(
             "status.move_selection.moved_moved_objects_together",
             moved = moved
         );
+    }
+
+    /// Run every move command, using `batch` when wiring settle needs it.
+    ///
+    /// # Rules
+    /// - One command goes through `run` so Main's read-only guard and a single edit share one path.
+    /// - More than `MOVE_BATCH_LIMIT` commands are split into several batches so the engine limit is honoured.
+    fn commit_move_commands(&mut self, commands: &[Value]) -> bool {
+        if commands.is_empty() {
+            return false;
+        }
+        if commands.len() == 1 {
+            if let Some(command) = commands[0]["command"].as_str() {
+                self.run(command, commands[0]["params"].clone());
+            }
+            return true;
+        }
+        for chunk in commands.chunks(MOVE_BATCH_LIMIT) {
+            if chunk.len() == 1 {
+                if let Some(command) = chunk[0]["command"].as_str() {
+                    self.run(command, chunk[0]["params"].clone());
+                }
+            } else if !self.tool_call("batch", json!({"commands": chunk})) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Net lit by a drawn wire before it is removed from the project.

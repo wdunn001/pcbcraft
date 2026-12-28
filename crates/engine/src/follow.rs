@@ -44,6 +44,39 @@ fn moves_parts(command: &str) -> bool {
     )
 }
 
+/// Drop label nudges when an earlier command in the batch already carries that label on a wire.
+pub(super) fn drop_redundant_label_nudges_in_batch(
+    commands: Vec<Command>,
+    project: &Project,
+) -> Vec<Command> {
+    let mut carried = BTreeSet::new();
+    let mut out = Vec::with_capacity(commands.len());
+    for cmd in commands {
+        let id = cmd.params.get("id").and_then(|v| v.as_u64());
+        match cmd.command.as_str() {
+            "wire.move" => {
+                if let Some(wire) = id {
+                    carried.extend(project.label_ids_carried_by_drawn_wire_move(wire));
+                }
+                out.push(cmd);
+            }
+            "object.nudge" => {
+                if let Some(object) = id {
+                    if carried.contains(&object) {
+                        continue;
+                    }
+                    if project.drawn_wires.iter().any(|w| w.id == object) {
+                        carried.extend(project.label_ids_carried_by_drawn_wire_move(object));
+                    }
+                }
+                out.push(cmd);
+            }
+            _ => out.push(cmd),
+        }
+    }
+    out
+}
+
 /// True when schematic follow or repair should see a new baseline.
 fn wiring_inputs_changed(before: &Project, after: &Project) -> bool {
     before.components != after.components
@@ -343,8 +376,92 @@ mod tests {
     }
 
     #[test]
-    fn wire_move_lists_labels_it_carries_so_group_move_does_not_nudge_them_again(
-    ) -> Result<(), Error> {
+    fn batched_nudge_of_bus_wire_and_its_label_moves_the_label_once() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let label_id = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        let label_before = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        s.batch(
+            &[
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id": bus_id, "dx": 3.0, "dy": 0.0}),
+                },
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id": label_id, "dx": 3.0, "dy": 0.0}),
+                },
+            ],
+            None,
+        )?;
+        let label_after = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        let expect = Point::new(label_before.x + 3.0, label_before.y);
+        assert!(
+            label_after.distance(expect) < 0.1,
+            "the bus label should shift once, not twice: {label_after:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn more_than_128_component_moves_can_run_in_separate_batches() -> Result<(), Error> {
+        let mut s = Session::default();
+        let mut ids = vec![];
+        for i in 0..130_u32 {
+            ids.push(part(&mut s, f64::from(i), 0.0, 0)?);
+        }
+        let cmds: Vec<Command> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| Command {
+                command: "component.move".into(),
+                params: json!({"id": id, "position": {"x": f64::from(i as u32) + 1.0, "y": 0.0}}),
+            })
+            .collect();
+        for chunk in cmds.chunks(128) {
+            s.batch(chunk, None)?;
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let c = s
+                .project
+                .component(*id)
+                .ok_or_else(|| "part missing after move".into())?;
+            let expect = f64::from(i as u32) + 1.0;
+            assert!(
+                (c.position.x - expect).abs() < 1e-6,
+                "part {id} should sit at x={expect}, not {:?}",
+                c.position
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wire_move_lists_labels_it_carries_so_group_move_does_not_nudge_them_again()
+    -> Result<(), Error> {
         let mut s = Session::default();
         run(
             &mut s,
