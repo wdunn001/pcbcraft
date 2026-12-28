@@ -4495,9 +4495,7 @@ impl App {
             )
             .clicked()
             {
-                if !self.webfs_open() {
-                    self.show_files(files_home::Page::Open);
-                }
+                self.files_run(files_home::Command::Open);
                 ui.close();
             }
             let recent_ready = !self.recent_designs.is_empty();

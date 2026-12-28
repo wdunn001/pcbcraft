@@ -1,19 +1,14 @@
-//! `missing_decoupling`: an IC power pin needs a close capacitor on its net.
-//! `erc` calls it once. The path checks below run from `drc`.
+//! `missing_decoupling`: IC power pins need a close capacitor. `erc` once; path checks from `drc`.
 //!
 //! # Rules
-//! - A power pin is `power_in` on an IC-like kind or a `U` reference. No-connect
-//!   pins and ground-named nets are skipped.
-//! - A capacitor is kind `capacitor` or a reference of `C` and a digit.
-//! - No capacitor on the net gives `missing_decoupling`.
+//! - Power pin: `power_in` on IC kind or `U` reference. Skip no-connect and ground-named nets.
+//! - Capacitor: kind `capacitor` or `C` reference with a digit.
+//! - No capacitor on the net yields `missing_decoupling`.
 //! - Path cost: track length, board thickness per via, zero for pads and pours.
-//! - One finding per pin per code, in component then pin order.
-//!
-//! - `decoupling_distance`: the path is longer than the limit.
-//! - `decoupling_ground_via`: no via or ground pour within `GROUND_RETURN_MM` of
-//!   the capacitor ground pad.
-//! - The limit is `DecouplingRule::limit_for`: the power net class, else a project
-//!   limit other than 2.0 mm, else the tier of the capacitor value.
+//! - One finding per pin per code, component then pin order.
+//! - `decoupling_distance` when path exceeds limit.
+//! - `decoupling_ground_via` without via or ground pour within `GROUND_RETURN_MM` of cap ground pad.
+//! - Limit via `DecouplingRule::limit_for`: net class, non-2.0 mm project limit, else value tier.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`DecouplingRule`, `Footprint`, `Project`)
