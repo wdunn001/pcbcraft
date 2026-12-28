@@ -32,8 +32,8 @@ pub(crate) struct ShapeView {
     pub(crate) path: Vec<Point>,
     /// Real vertices of the cut path; arcs add none.
     pub(crate) corners: usize,
-    /// Round cut-outs inside the shape: centre and radius.
-    pub(crate) cutouts: Vec<(Point, f64)>,
+    /// Cut-outs inside the shape, each a closed ring of points.
+    pub(crate) cutouts: Vec<Vec<Point>>,
     /// Round mounting holes: centre and radius.
     pub(crate) holes: Vec<(Point, f64)>,
 }
@@ -90,7 +90,7 @@ pub(crate) fn view_of(board: &Board) -> ShapeView {
     ShapeView {
         path,
         corners: count,
-        cutouts: board.cutouts.iter().map(|c| (c.center, c.radius)).collect(),
+        cutouts: board.cutouts.iter().map(|c| c.ring(ARC_ERROR_MM)).collect(),
         holes: board
             .holes
             .iter()
@@ -169,10 +169,36 @@ pub(crate) fn paint_shape(painter: &Painter, rect: Rect, view: &ShapeView, look:
         closed.push(start);
     }
     painter.add(Shape::line(closed, Stroke::new(1.5, look.line)));
-    for (centre, radius) in view.cutouts.iter().chain(view.holes.iter()) {
+    for ring in &view.cutouts {
+        let screen: Vec<Pos2> = ring.iter().map(|p| to_screen(*p)).collect();
+        painter.add(Shape::closed_line(screen, Stroke::new(1.0, look.detail)));
+    }
+    for (centre, radius) in &view.holes {
         let r = ((*radius as f32) * scale).max(1.5);
         painter.circle_stroke(to_screen(*centre), r, Stroke::new(1.0, look.detail));
     }
+}
+
+/// Fill a simple polygon that may be concave: `ring` in board units gives the
+/// triangles, `screen` the same corners on screen.
+pub(crate) fn fill_concave(
+    painter: &egui::Painter,
+    ring: &[Point],
+    screen: &[Pos2],
+    color: Color32,
+) {
+    let mut mesh = egui::Mesh::default();
+    for point in screen {
+        mesh.colored_vertex(*point, color);
+    }
+    for triangle in pcbcraft_geom::triangulate(ring) {
+        for index in triangle {
+            if let Ok(index) = u32::try_from(index) {
+                mesh.indices.push(index);
+            }
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 #[cfg(test)]

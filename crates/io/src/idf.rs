@@ -78,6 +78,26 @@ fn outline_lines(ring: &[Point]) -> String {
     out
 }
 
+/// One cut-out as its own numbered loop. A circle is its centre and a point
+/// turning 360 degrees; other shapes follow their corners, arcs flattened.
+fn cutout_lines(label: usize, cut: &pcbcraft_doc::Cutout) -> String {
+    let line = |point: Point, angle: f64| {
+        format!(
+            "{label} {} {} {angle:.1}\n",
+            idf_float(point.x),
+            idf_float(point.y)
+        )
+    };
+    if let Some((center, radius)) = cut.as_circle() {
+        return line(center, 0.0) + &line(Point::new(center.x + radius, center.y), 360.0);
+    }
+    let ring = cut.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR);
+    ring.iter()
+        .chain(ring.first())
+        .map(|point| line(*point, 0.0))
+        .collect()
+}
+
 fn catalog(p: &Project) -> Result<BTreeMap<FootprintKey, FootprintOutline>, String> {
     let mut entries: BTreeMap<FootprintKey, FootprintOutline> = BTreeMap::new();
     for fp in &p.board.footprints {
@@ -167,6 +187,9 @@ pub fn idf_board(p: &Project) -> Result<String, String> {
     out.push_str(".BOARD_OUTLINE ECAD\n");
     out.push_str(&format!("{}\n", idf_float(p.board.thickness)));
     out.push_str(&outline_lines(&board_outline_ring(p)));
+    for (index, cut) in p.board.cutouts.iter().enumerate() {
+        out.push_str(&cutout_lines(index + 1, cut));
+    }
     out.push_str(".END_BOARD_OUTLINE\n");
     out.push_str(".PLACEMENT\n");
     for fp in &p.board.footprints {

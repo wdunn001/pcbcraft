@@ -1541,7 +1541,10 @@ pub fn board_mesh_with_dir(
         .board
         .cutouts
         .iter()
-        .filter_map(|cut| clean_ring(&circle_ring(cut.center, cut.radius)))
+        .filter_map(|cut| match cut.as_circle() {
+            Some((center, radius)) => clean_ring(&circle_ring(center, radius)),
+            None => clean_ring(&cut.ring(0.01)),
+        })
         .collect();
     let slab_holes: Vec<(Vec<Point>, bool)> = drills
         .into_iter()
@@ -2077,11 +2080,9 @@ mod tests {
     #[test]
     fn cutouts_holes_and_via_drills_are_cut_from_the_slab() -> Check {
         let mut p = base();
-        p.board.cutouts.push(Cutout {
-            id: 2,
-            center: Point::new(10.0, 10.0),
-            radius: 2.0,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(2, Point::new(10.0, 10.0), 2.0));
         p.board.holes.push(Hole {
             id: 3,
             position: Point::new(30.0, 20.0),
@@ -2134,15 +2135,36 @@ mod tests {
     #[test]
     fn a_cutout_inside_the_outline_leaves_no_top_face_over_its_centre() -> Check {
         let mut p = base();
-        p.board.cutouts.push(Cutout {
-            id: 201,
-            center: Point::new(11.0, 13.0),
-            radius: 4.0,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(201, Point::new(11.0, 13.0), 4.0));
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
         assert!(!covered(slab, Point::new(11.1, 13.2)));
         assert!(covered(slab, Point::new(25.1, 13.2)));
+        Ok(())
+    }
+
+    #[test]
+    fn an_l_shaped_cutout_leaves_no_top_face_inside_its_opening() -> Check {
+        let mut p = base();
+        let pt = Point::new;
+        p.board.cutouts.push(Cutout::path(
+            202,
+            vec![
+                pt(10.0, 10.0),
+                pt(20.0, 10.0),
+                pt(20.0, 14.0),
+                pt(14.0, 14.0),
+                pt(14.0, 20.0),
+                pt(10.0, 20.0),
+            ],
+            vec![],
+        ));
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(12.0, 12.0)));
+        assert!(covered(slab, Point::new(25.0, 12.0)));
         Ok(())
     }
 
@@ -2162,11 +2184,9 @@ mod tests {
             .map(|(x, y)| Point::new(x, y))
             .to_vec(),
         );
-        p.board.cutouts.push(Cutout {
-            id: 201,
-            center: Point::new(20.0, 25.0),
-            radius: 3.0,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(201, Point::new(20.0, 25.0), 3.0));
         let mesh = board_mesh(
             &p,
             MeshLayers {
@@ -2195,11 +2215,9 @@ mod tests {
     #[test]
     fn a_cutout_that_overlaps_a_mounting_hole_cuts_both() -> Check {
         let mut p = base();
-        p.board.cutouts.push(Cutout {
-            id: 201,
-            center: Point::new(10.0, 10.0),
-            radius: 3.0,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(201, Point::new(10.0, 10.0), 3.0));
         p.board.holes.push(Hole {
             id: 202,
             position: Point::new(14.0, 10.0),
@@ -2224,11 +2242,9 @@ mod tests {
             diameter: 1.0,
             end: None,
         });
-        p.board.cutouts.push(Cutout {
-            id: 203,
-            center: Point::new(10.0, 10.0),
-            radius: 2.0,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(203, Point::new(10.0, 10.0), 2.0));
         let mesh = board_mesh(&p, slab_only())?;
         assert!(!covered(
             part(&mesh, PartKind::Board)?,

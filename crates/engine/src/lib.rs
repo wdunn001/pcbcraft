@@ -17,6 +17,7 @@ mod bus_entry;
 mod calc;
 pub mod collab;
 pub mod compliance_lists;
+mod cutout;
 mod datasheet_annotations;
 mod datasheet_extract;
 pub mod design_document;
@@ -634,10 +635,23 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "net.rename",
-            "Rename an existing net; the new name must be unique",
+            "Rename an existing net; the new name must be unique among public nets",
             schema(
                 json!({"id":id_schema(),"name":{"type":"string"}}),
                 &["id", "name"],
+            ),
+        ),
+        (
+            "net.set_private",
+            "Set a net private to one schematic page or public again",
+            schema(
+                json!({
+                    "id": id_schema(),
+                    "private": {"type": "boolean"},
+                    "keep_page": id_schema(),
+                    "join": {"type": "boolean"}
+                }),
+                &["id", "private"],
             ),
         ),
         (
@@ -1255,9 +1269,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "label.place",
-            "Place a local, global, hierarchical or power symbol, or a junction. Name an existing net by id, or type a net name: the net of that name is used and created when missing, a net given beside a name is renamed to it or merged into the net already called that, so labels of one name always share one net. A power symbol takes a symbol style: ground, bar, arrow or negative",
+            "Place a local, global, hierarchical or power symbol, or a junction. Name an existing net by id, or type a net name: the net of that name is used and created when missing, a net given beside a name is renamed to it or merged into the net already called that, so labels of one name share one net. A private net is the exception: a typed name joins it only on its own page (sheet, 0 for Main), and a private net given beside a name is renamed, never merged. A power symbol takes a symbol style: ground, bar, arrow or negative",
             schema(
-                json!({"kind":{"type":"string","enum":["label","global","hierarchical","power","junction"]},"net":id_schema(),"name":{"type":"string","minLength":1,"maxLength":128},"position":point_schema(),"rotation":{"type":"number","minimum":-360000.0,"maximum":360000.0},"style":{"type":"string","enum":["ground","bar","arrow","negative"]}}),
+                json!({"kind":{"type":"string","enum":["label","global","hierarchical","power","junction"]},"net":id_schema(),"name":{"type":"string","minLength":1,"maxLength":128},"position":point_schema(),"rotation":{"type":"number","minimum":-360000.0,"maximum":360000.0},"style":{"type":"string","enum":["ground","bar","arrow","negative"]},"sheet":{"type":"integer","minimum":0}}),
                 &["kind", "position"],
             ),
         ),
@@ -1707,30 +1721,6 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
-            "board.cutout.add",
-            "Add a dimensioned circular Edge.Cuts cutout strictly within the board",
-            schema(
-                json!({"center":point_schema(),"radius":{"type":"number","exclusiveMinimum":0}}),
-                &["center", "radius"],
-            ),
-        ),
-        (
-            "board.cutout.move",
-            "Move an existing board cutout to a new centre, keeping it inside the board",
-            schema(
-                json!({"id":id_schema(),"center":point_schema()}),
-                &["id", "center"],
-            ),
-        ),
-        (
-            "board.cutout.resize",
-            "Change the radius of an existing board cutout, keeping it inside the board",
-            schema(
-                json!({"id":id_schema(),"radius":{"type":"number","exclusiveMinimum":0,"maximum":1000}}),
-                &["id", "radius"],
-            ),
-        ),
-        (
             "footprint.move",
             "Move a board footprint; existing routed tracks stay fixed",
             schema(
@@ -2061,9 +2051,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "board.set_outline",
-            "Trace a free-form closed board outline of 3 to 64 distinct vertices, optionally bending segments into arcs; the rectangular width and height follow the outline's bounding box, and fabrication layers cut the board to the traced shape",
+            "Trace a free-form closed board outline of 3 to 64 distinct vertices, optionally bending segments into arcs; the rectangular width and height follow the outline's bounding box, and fabrication layers cut the board to the traced shape. A new trace is slid to the origin; pass keep_position when editing corners so nothing moves",
             schema(
-                json!({"points":{"type":"array","items":point_schema(),"maxItems":64},"arcs":{"type":"array","maxItems":64,"description":"optional, one entry per segment (vertex i to i+1, the last closing to vertex 0): a point the arc passes through, or null for a straight segment","items":{"oneOf":[point_schema(),{"type":"null"}]}}}),
+                json!({"points":{"type":"array","items":point_schema(),"maxItems":64},"arcs":{"type":"array","maxItems":64,"description":"optional, one entry per segment (vertex i to i+1, the last closing to vertex 0): a point the arc passes through, or null for a straight segment","items":{"oneOf":[point_schema(),{"type":"null"}]}},"keep_position":{"type":"boolean","description":"keep the given coordinates"}}),
                 &["points"],
             ),
         ),
@@ -3132,6 +3122,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(images::commands())
         .chain(packages::commands())
         .chain(outline::commands())
+        .chain(cutout::commands())
         .chain(layer_shape::commands())
         .chain(bus_entry::commands())
         .chain(wire_reconnect::commands())
@@ -4482,7 +4473,12 @@ fn import_nets(p: &mut Project, next: &mut Id, a: &NetlistImportParams) -> Resul
     let mut created = 0usize;
     let mut assigned = 0usize;
     for (name, pins) in &plan {
-        let id = match p.nets.iter().find(|n| &n.name == name).map(|n| n.id) {
+        let id = match p
+            .nets
+            .iter()
+            .find(|n| !n.private && &n.name == name)
+            .map(|n| n.id)
+        {
             Some(id) => id,
             None => {
                 let id = allocate(next)?;
@@ -4743,11 +4739,10 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
         return Ok(());
     }
     if let Some(c) = p.board.cutouts.iter_mut().find(|c| c.id == id) {
-        let center = shift(c.center);
-        if !center.valid() {
+        if !shift(c.center()).valid() {
             return Err(Error::Invalid("nudged position is out of range".into()));
         }
-        c.center = center;
+        c.translate(dx, dy);
         return Ok(());
     }
     if let Some(d) = p.board.datums.iter_mut().find(|d| d.id == id) {
@@ -5087,6 +5082,7 @@ fn command_triggers_board_sync(command: &str) -> bool {
             | "variant.clear_footprint"
             | "net.create"
             | "net.rename"
+            | "net.set_private"
             | "net.swap"
             | "net.connect"
             | "net.disconnect"
@@ -5804,6 +5800,8 @@ struct LabelParams {
     rotation: f64,
     #[serde(default)]
     style: Option<String>,
+    #[serde(default)]
+    sheet: Option<Id>,
 }
 /// Parameters of `wire.draw_bus`: draw a polyline bus wire and place its bus label.
 ///
@@ -6522,7 +6520,7 @@ struct RepeatParams {
     dy: f64,
 }
 /// One object a step-and-repeat pattern copies: a hole, slotted or round, or
-/// a round cutout.
+/// a cutout.
 enum PatternSource {
     Hole(Hole),
     Cutout(Cutout),
@@ -7523,6 +7521,9 @@ struct OutlineParams {
     points: Vec<Point>,
     #[serde(default)]
     arcs: Vec<Option<Point>>,
+    /// Keep the coordinates as given instead of sliding the shape to the origin.
+    #[serde(default)]
+    keep_position: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -8434,6 +8435,14 @@ struct RenameParams {
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPrivateParams {
+    id: Id,
+    private: bool,
+    keep_page: Option<Id>,
+    join: Option<bool>,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveToSheet {
@@ -9817,45 +9826,6 @@ struct ClassPairRemoveParams {
 struct PresetApplyParams {
     name: String,
 }
-/// Parameters of `board.cutout.add`: add a circular cutout to the board.
-///
-/// # Rules
-/// - After the command, project validation requires a valid centre, a positive radius, and a circle strictly inside the board.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Cut {
-    center: Point,
-    radius: f64,
-}
-/// Parameters of `board.cutout.move`: reposition a circular board cutout.
-///
-/// # Rules
-/// - Centre must be in range and keep the full circle strictly inside the board outline.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CutoutMoveParams {
-    id: Id,
-    center: Point,
-}
-/// Parameters of `board.cutout.resize`: change the radius of a circular board cutout.
-///
-/// # Rules
-/// - Radius is positive and at most 1000 mm; the resized circle must stay strictly inside the board.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CutoutSizeParams {
-    id: Id,
-    radius: f64,
-}
 /// Parameters of `track.add`: add one straight copper segment between two points.
 ///
 /// # Rules
@@ -10066,7 +10036,12 @@ fn bus_members(
     let mut created = 0;
     for i in 0..count {
         let name = format!("{stem}{i}");
-        let id = match p.nets.iter().find(|n| n.name == name).map(|n| n.id) {
+        let id = match p
+            .nets
+            .iter()
+            .find(|n| !n.private && n.name == name)
+            .map(|n| n.id)
+        {
             Some(id) => id,
             None => {
                 let id = allocate(next)?;
@@ -10444,6 +10419,7 @@ fn merge_design_block_template(
         p.nets.push(Net {
             id: *id_map.get(&net.id).ok_or_else(missing)?,
             name: net.name.clone(),
+            private: net.private,
             target_length: net.target_length,
             length_tolerance: net.length_tolerance,
             instance: None,
@@ -11396,6 +11372,341 @@ fn merge_net_into(p: &mut Project, source: Id, target: Id) -> Result<(), Error> 
     Ok(())
 }
 
+struct PadTarget {
+    pos: Point,
+    radius: f64,
+    through_hole: bool,
+    side: pcbcraft_doc::Layer,
+    net: Id,
+}
+
+fn pad_matches_layer(pad: &PadTarget, layer: pcbcraft_doc::Layer) -> bool {
+    pad.through_hole || pad.side == layer
+}
+
+fn track_touches_pad(tr: &pcbcraft_doc::Track, pad: &PadTarget, snap: f64) -> bool {
+    pad_matches_layer(pad, tr.layer)
+        && pcbcraft_geom::point_segment(pad.pos, tr.start, tr.end) <= pad.radius + snap
+}
+
+fn via_touches_pad(v: &pcbcraft_doc::Via, pad: &PadTarget, snap: f64) -> bool {
+    v.position.distance(pad.pos) <= pad.radius + v.diameter / 2.0 + snap
+}
+
+fn tracks_connect(a: &pcbcraft_doc::Track, b: &pcbcraft_doc::Track, snap: f64) -> bool {
+    a.layer == b.layer && pcbcraft_geom::segment_distance(a.start, a.end, b.start, b.end) <= snap
+}
+
+fn via_connects_track(v: &pcbcraft_doc::Via, tr: &pcbcraft_doc::Track, snap: f64) -> bool {
+    pcbcraft_geom::point_segment(v.position, tr.start, tr.end) <= v.diameter / 2.0 + snap
+}
+
+/// Move routed copper components that touch only moved pads to their new private net,
+/// and remove only bridging segments/vias/zones that connect any two of the split nets.
+fn split_routed_copper(
+    p: &mut Project,
+    orig_net: Id,
+    pad_targets: &[PadTarget],
+) -> (usize, usize, usize) {
+    const SNAP: f64 = 0.05;
+    let track_indices: Vec<usize> = p
+        .board
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.net == orig_net)
+        .map(|(i, _)| i)
+        .collect();
+    let via_indices: Vec<usize> = p
+        .board
+        .vias
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.net == orig_net)
+        .map(|(i, _)| i)
+        .collect();
+    let nt = track_indices.len();
+    let nv = via_indices.len();
+    let n_nodes = nt + nv;
+
+    // Build adjacency list over tracks (0..nt) and vias (nt..nt+nv).
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+    for i in 0..nt {
+        let ti = &p.board.tracks[track_indices[i]];
+        for j in (i + 1)..nt {
+            let tj = &p.board.tracks[track_indices[j]];
+            if tracks_connect(ti, tj, SNAP) {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+        }
+        for (vi, &v_idx) in via_indices.iter().enumerate() {
+            let v = &p.board.vias[v_idx];
+            if via_connects_track(v, ti, SNAP) {
+                let vn = nt + vi;
+                adj[i].push(vn);
+                adj[vn].push(i);
+            }
+        }
+    }
+
+    // Direct pad touches per node.
+    let mut direct_nets: Vec<BTreeSet<Id>> = vec![BTreeSet::new(); n_nodes];
+    let mut pad_nodes: Vec<(Id, Vec<usize>)> = Vec::with_capacity(pad_targets.len());
+    for pad in pad_targets {
+        let mut touching = Vec::new();
+        for (i, &t_idx) in track_indices.iter().enumerate() {
+            if track_touches_pad(&p.board.tracks[t_idx], pad, SNAP) {
+                direct_nets[i].insert(pad.net);
+                touching.push(i);
+            }
+        }
+        for (vi, &v_idx) in via_indices.iter().enumerate() {
+            if via_touches_pad(&p.board.vias[v_idx], pad, SNAP) {
+                let node = nt + vi;
+                direct_nets[node].insert(pad.net);
+                touching.push(node);
+            }
+        }
+        pad_nodes.push((pad.net, touching));
+    }
+
+    // Each net's own route is the shortest path between its pads. The kept net claims
+    // first, and no route passes through copper another net touches or has claimed.
+    let mut core: Vec<Option<Id>> = vec![None; n_nodes];
+    let mut nets: Vec<Id> = pad_nodes
+        .iter()
+        .map(|(net, _)| *net)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    nets.sort_by_key(|&n| n != orig_net);
+    for &net in &nets {
+        let pads: Vec<&Vec<usize>> = pad_nodes
+            .iter()
+            .filter(|(n, nodes)| *n == net && !nodes.is_empty())
+            .map(|(_, nodes)| nodes)
+            .collect();
+        for (idx_a, nodes_a) in pads.iter().enumerate() {
+            for nodes_b in pads.iter().skip(idx_a + 1) {
+                let open = |u: usize, core: &[Option<Id>]| {
+                    core[u].is_none_or(|c| c == net) && direct_nets[u].iter().all(|&n| n == net)
+                };
+                let target_set: BTreeSet<usize> = nodes_b.iter().copied().collect();
+                let mut parent = vec![usize::MAX; n_nodes];
+                let mut visited = vec![false; n_nodes];
+                let mut q = std::collections::VecDeque::new();
+                for &s in *nodes_a {
+                    if open(s, &core) {
+                        visited[s] = true;
+                        q.push_back(s);
+                    }
+                }
+                let mut hit = None;
+                while let Some(u) = q.pop_front() {
+                    if target_set.contains(&u) {
+                        hit = Some(u);
+                        break;
+                    }
+                    for &v in &adj[u] {
+                        if !visited[v] && open(v, &core) {
+                            visited[v] = true;
+                            parent[v] = u;
+                            q.push_back(v);
+                        }
+                    }
+                }
+                if let Some(mut cur) = hit {
+                    while cur != usize::MAX {
+                        core[cur] = Some(net);
+                        cur = parent[cur];
+                    }
+                }
+            }
+        }
+    }
+
+    // Copper touching pads of two nets is itself a bridge. Then grow every net out
+    // from its pads and route, and cut one node wherever two nets meet.
+    let mut removed: Vec<bool> = direct_nets.iter().map(|n| n.len() > 1).collect();
+    loop {
+        let mut owner: Vec<Option<Id>> = (0..n_nodes)
+            .map(|i| {
+                if removed[i] {
+                    None
+                } else {
+                    core[i].or_else(|| direct_nets[i].iter().next().copied())
+                }
+            })
+            .collect();
+        let mut parent = vec![usize::MAX; n_nodes];
+        let mut q: std::collections::VecDeque<usize> =
+            (0..n_nodes).filter(|&i| owner[i].is_some()).collect();
+        let mut meeting = None;
+        'grow: while let Some(u) = q.pop_front() {
+            for &v in &adj[u] {
+                if removed[v] {
+                    continue;
+                }
+                match owner[v] {
+                    None => {
+                        owner[v] = owner[u];
+                        parent[v] = u;
+                        q.push_back(v);
+                    }
+                    Some(other) if owner[u] != Some(other) => {
+                        meeting = Some((u, v));
+                        break 'grow;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let Some((mut u, mut v)) = meeting else {
+            break;
+        };
+        // Cut as close to the kept net as its own route allows.
+        if owner[v] == Some(orig_net) {
+            std::mem::swap(&mut u, &mut v);
+        }
+        let chain = |mut at: usize| {
+            let mut out = vec![at];
+            while parent[at] != usize::MAX {
+                at = parent[at];
+                out.push(at);
+            }
+            out
+        };
+        let mut path = chain(u);
+        path.reverse();
+        path.extend(chain(v));
+        let cut = path
+            .iter()
+            .copied()
+            .find(|&i| i < nt && core[i].is_none())
+            .or_else(|| path.iter().copied().find(|&i| core[i].is_none()))
+            .unwrap_or(v);
+        removed[cut] = true;
+    }
+
+    // Reassign remaining components based on which pad nets they reach.
+    let mut visited = vec![false; n_nodes];
+    for start in 0..n_nodes {
+        if removed[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut comp = vec![start];
+        let mut q = std::collections::VecDeque::from([start]);
+        let mut nets = BTreeSet::new();
+        while let Some(u) = q.pop_front() {
+            nets.extend(direct_nets[u].iter().copied());
+            for &v in &adj[u] {
+                if !removed[v] && !visited[v] {
+                    visited[v] = true;
+                    comp.push(v);
+                    q.push_back(v);
+                }
+            }
+        }
+        if nets.len() == 1
+            && let Some(&target) = nets.iter().next()
+            && target != orig_net
+        {
+            for u in comp {
+                if u < nt {
+                    p.board.tracks[track_indices[u]].net = target;
+                } else {
+                    p.board.vias[via_indices[u - nt]].net = target;
+                }
+            }
+        }
+    }
+
+    let mut remove_t: Vec<usize> = (0..nt)
+        .filter(|&i| removed[i])
+        .map(|i| track_indices[i])
+        .collect();
+    let mut remove_v: Vec<usize> = (0..nv)
+        .filter(|&vi| removed[nt + vi])
+        .map(|vi| via_indices[vi])
+        .collect();
+    remove_t.sort_unstable();
+    remove_v.sort_unstable();
+    let removed_tracks = remove_t.len();
+    let removed_vias = remove_v.len();
+    for idx in remove_t.into_iter().rev() {
+        p.board.tracks.remove(idx);
+    }
+    for idx in remove_v.into_iter().rev() {
+        p.board.vias.remove(idx);
+    }
+
+    let mut remove_z = Vec::new();
+    for (zi, zone) in p.board.zones.iter_mut().enumerate() {
+        if zone.net != orig_net {
+            continue;
+        }
+        let mut touched = BTreeSet::new();
+        for pad in pad_targets {
+            if pad_matches_layer(pad, zone.layer)
+                && pcbcraft_geom::point_in_polygon(pad.pos, &zone.outline)
+            {
+                touched.insert(pad.net);
+            }
+        }
+        if touched.len() == 1 {
+            if let Some(&target) = touched.iter().next()
+                && target != orig_net
+            {
+                zone.net = target;
+            }
+        } else if touched.len() > 1 {
+            remove_z.push(zi);
+        }
+    }
+    let removed_zones = remove_z.len();
+    for idx in remove_z.into_iter().rev() {
+        p.board.zones.remove(idx);
+    }
+    (removed_tracks, removed_vias, removed_zones)
+}
+
+/// Schematic page nearest `position` based on nearby pins, ports or drawn wires.
+fn label_placement_page(p: &Project, position: Point) -> Id {
+    let mut best = (f64::INFINITY, 0);
+    for comp in &p.components {
+        for pin in &comp.pins {
+            if let Some(pt) = comp.pin_position(&pin.number) {
+                let d = pt.distance(position);
+                if d <= 1.0 && d < best.0 {
+                    best = (d, comp.sheet);
+                }
+            }
+        }
+    }
+    for port in &p.ports {
+        let d = port.position.distance(position);
+        if d <= 1.0 && d < best.0 {
+            best = (d, port.sheet);
+        }
+    }
+    for w in &p.drawn_wires {
+        if w.net.is_some()
+            && let Some(d) = w
+                .points
+                .windows(2)
+                .map(|s| pcbcraft_geom::point_segment(position, s[0], s[1]))
+                .min_by(f64::total_cmp)
+            && d <= 1.0
+            && d < best.0
+        {
+            best = (d, p.schematic_drawn_wire_page(w));
+        }
+    }
+    best.1
+}
+
 fn net_label_for_conflict(p: &Project, id: Id) -> Value {
     p.nets
         .iter()
@@ -11876,6 +12187,9 @@ fn run_command(
     if layout::handles_mutating(command) {
         return layout::run_mutating(p, command, params, Some(record_revision));
     }
+    if let Some(result) = cutout::run(p, next, command, params) {
+        return result;
+    }
     if let Some(result) = outline::run(p, next, command, params) {
         return result;
     }
@@ -11953,6 +12267,7 @@ fn run_command(
         | "footprint.find"
         | "net.create"
         | "net.rename"
+        | "net.set_private"
         | "board.unroute"
         | "net.unroute"
         | "track.cleanup"
@@ -12246,9 +12561,6 @@ fn run_command(
         | "board.clearance.set"
         | "board.rules.set"
         | "board.fab_limits.set"
-        | "board.cutout.add"
-        | "board.cutout.move"
-        | "board.cutout.resize"
         | "footprint.move"
         | "footprint.rotate"
         | "footprint.set_pad"
@@ -13825,7 +14137,22 @@ fn run_command_part_3(
             if a.name.is_empty() || a.name.len() > 128 {
                 return Err(Error::Invalid("net name must be 1 to 128 bytes".into()));
             }
-            if p.nets.iter().any(|n| n.id != a.id && n.name == a.name) {
+            let is_private = p
+                .nets
+                .iter()
+                .find(|n| n.id == a.id)
+                .ok_or_else(missing)?
+                .private;
+            if is_private && Project::is_power_net_name(&a.name) {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power net name".into(),
+                ));
+            }
+            if !is_private
+                && p.nets
+                    .iter()
+                    .any(|n| n.id != a.id && !n.private && n.name == a.name)
+            {
                 return Err(Error::Invalid("net name already in use".into()));
             }
             let net = p
@@ -13835,6 +14162,190 @@ fn run_command_part_3(
                 .ok_or_else(missing)?;
             net.name = a.name;
             Ok(json!({"id": a.id}))
+        }
+        "net.set_private" => {
+            let a: SetPrivateParams = parse(params)?;
+            let orig_net = p
+                .nets
+                .iter()
+                .find(|n| n.id == a.id)
+                .cloned()
+                .ok_or_else(missing)?;
+            if a.private {
+                match p.net_private_block_reason(a.id) {
+                    Some(pcbcraft_doc::NetPrivateBlock::SymbolOrPort) => {
+                        return Err(Error::Invalid(
+                            "a net carrying a power or global symbol or port cannot be set private"
+                                .into(),
+                        ));
+                    }
+                    Some(pcbcraft_doc::NetPrivateBlock::PowerName) => {
+                        return Err(Error::Invalid(
+                            "a net with a power rail name cannot be set private".into(),
+                        ));
+                    }
+                    None => {}
+                }
+                if orig_net.private {
+                    return Ok(json!({"id": a.id, "private": true, "split": []}));
+                }
+                let pages = p.net_all_pages(a.id);
+                if pages.len() <= 1 {
+                    if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                        net.private = true;
+                    }
+                    return Ok(json!({"id": a.id, "private": true, "split": []}));
+                }
+                let keep_page = a
+                    .keep_page
+                    .ok_or_else(|| Error::Invalid("choose which page keeps this net".into()))?;
+                if !pages.contains(&keep_page) {
+                    return Err(Error::Invalid(
+                        "keep_page must be one of the pages carrying this net".into(),
+                    ));
+                }
+                let wire_pages: Vec<(usize, Id)> = p
+                    .drawn_wires
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.net == Some(a.id))
+                    .map(|(i, w)| (i, p.schematic_drawn_wire_page(w)))
+                    .collect();
+                let label_pages: Vec<(usize, Id)> = p
+                    .labels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.net == a.id)
+                    .map(|(i, l)| (i, p.schematic_label_page(l)))
+                    .collect();
+                let mut page_to_net = std::collections::BTreeMap::new();
+                let mut split_ids = Vec::new();
+                for &page in &pages {
+                    if page != keep_page {
+                        let new_id = allocate(next)?;
+                        let mut new_net = orig_net.clone();
+                        new_net.id = new_id;
+                        new_net.private = true;
+                        p.nets.push(new_net);
+                        page_to_net.insert(page, new_id);
+                        split_ids.push(new_id);
+                    }
+                }
+                if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                    net.private = true;
+                }
+                let mut moved_pins: Vec<(Id, String, Id)> = Vec::new();
+                for comp in &mut p.components {
+                    if let Some(&new_id) = page_to_net.get(&comp.sheet) {
+                        for pin in &mut comp.pins {
+                            if pin.net == Some(a.id) {
+                                pin.net = Some(new_id);
+                                moved_pins.push((comp.id, pin.number.clone(), new_id));
+                            }
+                        }
+                    }
+                }
+                let mut pad_targets: Vec<PadTarget> = Vec::new();
+                for fp in &mut p.board.footprints {
+                    for pad in &mut fp.pads {
+                        if pad.net == Some(a.id) {
+                            let target = moved_pins
+                                .iter()
+                                .find(|(cid, pnum, _)| *cid == fp.component && *pnum == pad.number)
+                                .map(|(_, _, new_id)| *new_id)
+                                .unwrap_or(a.id);
+                            pad.net = Some(target);
+                        }
+                    }
+                    let side = fp.board_side();
+                    for pad in &fp.pads {
+                        if let Some(target) = pad.net.filter(|&n| {
+                            n == a.id || page_to_net.values().any(|&new_id| new_id == n)
+                        }) {
+                            let radius = pad
+                                .geometry
+                                .as_ref()
+                                .map_or(pad.diameter / 2.0, |g| g.size.x.max(g.size.y) / 2.0)
+                                .max(pad.diameter / 2.0);
+                            pad_targets.push(PadTarget {
+                                pos: fp.pad_world_position(pad),
+                                radius,
+                                through_hole: pad
+                                    .geometry
+                                    .as_ref()
+                                    .is_some_and(|g| g.drill.is_some()),
+                                side,
+                                net: target,
+                            });
+                        }
+                    }
+                }
+                for (i, page) in wire_pages {
+                    if let Some(&new_id) = page_to_net.get(&page) {
+                        p.drawn_wires[i].net = Some(new_id);
+                    }
+                }
+                for (i, page) in label_pages {
+                    if let Some(&new_id) = page_to_net.get(&page) {
+                        p.labels[i].net = new_id;
+                    }
+                }
+                // A pin wire follows its pins; one that now spans two nets goes.
+                let wires_before = p.wires.len();
+                let components = &p.components;
+                let pin_net = |r: &PinRef| {
+                    components
+                        .iter()
+                        .find(|c| c.id == r.component)
+                        .and_then(|c| c.pins.iter().find(|pin| pin.number == r.pin))
+                        .and_then(|pin| pin.net)
+                };
+                p.wires.retain_mut(|w| {
+                    if w.net != a.id {
+                        return true;
+                    }
+                    match (pin_net(&w.from), pin_net(&w.to)) {
+                        (Some(from), Some(to)) if from == to => {
+                            w.net = from;
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+                let removed_wires = wires_before - p.wires.len();
+                let (removed_tracks, removed_vias, removed_zones) =
+                    split_routed_copper(p, a.id, &pad_targets);
+                Ok(json!({
+                    "id": a.id,
+                    "private": true,
+                    "keep_page": keep_page,
+                    "split": split_ids,
+                    "removed_wires": removed_wires,
+                    "removed_tracks": removed_tracks,
+                    "removed_vias": removed_vias,
+                    "removed_zones": removed_zones
+                }))
+            } else {
+                let target = p
+                    .nets
+                    .iter()
+                    .find(|n| n.id != a.id && !n.private && n.name == orig_net.name)
+                    .map(|n| n.id);
+                if let Some(target) = target {
+                    if a.join == Some(false) {
+                        return Err(Error::Invalid(
+                            "a public net with this name already exists".into(),
+                        ));
+                    }
+                    p.merge_net(a.id, target);
+                    Ok(json!({"id": target, "private": false, "merged_into": target}))
+                } else {
+                    if let Some(net) = p.nets.iter_mut().find(|n| n.id == a.id) {
+                        net.private = false;
+                    }
+                    Ok(json!({"id": a.id, "private": false, "merged_into": null}))
+                }
+            }
         }
         // board.unroute: removes every track and via from the board; revision and undo apply as for any command.
         "board.unroute" => {
@@ -17117,6 +17628,11 @@ fn run_command_part_9(
                     "port name must be 1 to 63 letters, digits or underscores".into(),
                 ));
             }
+            if p.nets.iter().any(|n| n.id == a.net && n.private) {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a hierarchy port".into(),
+                ));
+            }
             if !p.nets.iter().any(|n| n.id == a.net) {
                 return Err(missing());
             }
@@ -17380,7 +17896,7 @@ fn run_command_part_10(
                     Some(wanted) => p
                         .nets
                         .iter()
-                        .find(|n| n.name == wanted)
+                        .find(|n| !n.private && n.name == wanted)
                         .map(|n| n.id)
                         .ok_or_else(|| Error::Invalid(format!("net {wanted} does not exist")))?,
                     None => p
@@ -18118,40 +18634,86 @@ fn run_command_part_11(
             if a.kind == "junction" && a.name.is_some() {
                 return Err(Error::Invalid("a junction carries no net name".into()));
             }
+            if let Some(page) = a.sheet
+                && page != 0
+                && !p.sheets.iter().any(|s| s.id == page)
+            {
+                return Err(Error::Invalid("the page does not exist".into()));
+            }
             let mut merged = None;
             let mut created = false;
             let net = match a.name.as_deref() {
                 None => a.net.ok_or_else(missing)?,
                 Some(raw) => {
                     let name = checked_net_name(raw)?;
-                    let named = p.nets.iter().find(|n| n.name == name).map(|n| n.id);
-                    match (a.net, named) {
-                        (Some(net), Some(target)) if net != target => {
-                            merge_net_into(p, net, target)?;
-                            merged = Some(net);
-                            target
+                    let net_is_private = a
+                        .net
+                        .is_some_and(|id| p.nets.iter().any(|n| n.id == id && n.private));
+                    if net_is_private {
+                        let id = a.net.ok_or_else(missing)?;
+                        if let Some(n) = p.nets.iter_mut().find(|n| n.id == id) {
+                            n.name = name;
                         }
-                        (Some(net), Some(_)) => net,
-                        (Some(net), None) => {
-                            if let Some(n) = p.nets.iter_mut().find(|n| n.id == net) {
-                                n.name = name;
+                        id
+                    } else {
+                        let label_page = a
+                            .sheet
+                            .unwrap_or_else(|| label_placement_page(p, a.position));
+                        let local_private = if a.net.is_none() {
+                            p.nets
+                                .iter()
+                                .find(|n| {
+                                    n.private
+                                        && n.name == name
+                                        && (p.net_all_pages(n.id).contains(&label_page)
+                                            || (p.net_all_pages(n.id).is_empty()
+                                                && label_page == 0))
+                                })
+                                .map(|n| n.id)
+                        } else {
+                            None
+                        };
+                        let named = local_private.or_else(|| {
+                            p.nets
+                                .iter()
+                                .find(|n| !n.private && n.name == name)
+                                .map(|n| n.id)
+                        });
+                        match (a.net, named) {
+                            (Some(net), Some(target)) if net != target => {
+                                merge_net_into(p, net, target)?;
+                                merged = Some(net);
+                                target
                             }
-                            net
-                        }
-                        (None, Some(target)) => target,
-                        (None, None) => {
-                            let id = allocate(next)?;
-                            p.nets.push(Net {
-                                id,
-                                name,
-                                ..Default::default()
-                            });
-                            created = true;
-                            id
+                            (Some(net), Some(_)) => net,
+                            (Some(net), None) => {
+                                if let Some(n) = p.nets.iter_mut().find(|n| n.id == net) {
+                                    n.name = name;
+                                }
+                                net
+                            }
+                            (None, Some(target)) => target,
+                            (None, None) => {
+                                let id = allocate(next)?;
+                                p.nets.push(Net {
+                                    id,
+                                    name,
+                                    ..Default::default()
+                                });
+                                created = true;
+                                id
+                            }
                         }
                     }
                 }
             };
+            if (a.kind == "power" || a.kind == "global")
+                && p.nets.iter().any(|n| n.id == net && n.private)
+            {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power or global symbol".into(),
+                ));
+            }
             if a.kind == "junction"
                 && !p
                     .drawn_wires
@@ -18321,7 +18883,11 @@ fn run_command_part_11(
             let mut a = a;
             if let Some(raw) = a.name.take() {
                 let name = checked_net_name(&raw)?;
-                let found = p.nets.iter().find(|n| n.name == name).map(|n| n.id);
+                let found = p
+                    .nets
+                    .iter()
+                    .find(|n| !n.private && n.name == name)
+                    .map(|n| n.id);
                 a.net = Some(match found {
                     Some(id) => id,
                     None => {
@@ -18361,6 +18927,13 @@ fn run_command_part_11(
             }
             let kind = a.kind.unwrap_or_else(|| p.labels[index].kind.clone());
             let net = a.net.unwrap_or_else(|| p.labels[index].net);
+            if (kind == "power" || kind == "global")
+                && p.nets.iter().any(|n| n.id == net && n.private)
+            {
+                return Err(Error::Invalid(
+                    "a private net cannot carry a power or global symbol".into(),
+                ));
+            }
             let style = match a.style.as_deref() {
                 Some(chosen) => label_style(&kind, Some(chosen))?,
                 None if kind == "power" => p.labels[index].style.clone(),
@@ -18826,12 +19399,8 @@ fn run_command_part_12(
                             }
                             PatternSource::Cutout(cutout) => {
                                 let mut copy = cutout.clone();
-                                copy.center = copy.center.offset(delta);
-                                if copy.center.x - copy.radius <= 0.0
-                                    || copy.center.y - copy.radius <= 0.0
-                                    || copy.center.x + copy.radius >= p.board.width
-                                    || copy.center.y + copy.radius >= p.board.height
-                                {
+                                copy.translate(delta.x, delta.y);
+                                if copy.check(p.board.width, p.board.height).is_err() {
                                     return Err(Error::Invalid(
                                         "a pattern copy would leave the board".into(),
                                     ));
@@ -20507,7 +21076,11 @@ fn run_command_part_15(
         "board.set_outline" => {
             let a: OutlineParams = parse(params)?;
             let (lo, _) = layer_shape::checked_shape(&a.points, &a.arcs)?;
-            let (min_x, min_y) = (lo.x, lo.y);
+            let (min_x, min_y) = if a.keep_position {
+                (0.0, 0.0)
+            } else {
+                (lo.x, lo.y)
+            };
             let shift = |q: &Point| Point::new(q.x - min_x, q.y - min_y);
             let shifted: Vec<Point> = a.points.iter().map(shift).collect();
             let arcs: Vec<Option<Point>> = a.arcs.iter().map(|m| m.as_ref().map(shift)).collect();
@@ -23266,66 +23839,6 @@ fn run_command_part_20(
             let rules = p.board.rules.get_or_insert_with(FabRules::default);
             apply_fab_limits(rules, &a)?;
             Ok(json!({"rules": p.board.rules}))
-        }
-        "board.cutout.add" => {
-            let a: Cut = parse(params)?;
-            let id = allocate(next)?;
-            p.board.cutouts.push(Cutout {
-                id,
-                center: a.center,
-                radius: a.radius,
-            });
-            Ok(json!({"id":id}))
-        }
-        // Move a circular board cutout to a new position.
-        "board.cutout.move" => {
-            let a: CutoutMoveParams = parse(params)?;
-            if !a.center.valid() {
-                return Err(Error::Invalid("cutout centre is out of range".into()));
-            }
-            let cutout = p
-                .board
-                .cutouts
-                .iter_mut()
-                .find(|c| c.id == a.id)
-                .ok_or_else(missing)?;
-            if a.center.x - cutout.radius <= 0.0
-                || a.center.y - cutout.radius <= 0.0
-                || a.center.x + cutout.radius >= p.board.width
-                || a.center.y + cutout.radius >= p.board.height
-            {
-                return Err(Error::Invalid(
-                    "cutout must be strictly inside the board".into(),
-                ));
-            }
-            cutout.center = a.center;
-            Ok(json!({"id":a.id,"center":a.center}))
-        }
-        // Resize a circular board cutout.
-        "board.cutout.resize" => {
-            let a: CutoutSizeParams = parse(params)?;
-            if !a.radius.is_finite() || a.radius <= 0.0 || a.radius > 1000.0 {
-                return Err(Error::Invalid(
-                    "radius must be between 0 and 1000 millimetres".into(),
-                ));
-            }
-            let cutout = p
-                .board
-                .cutouts
-                .iter_mut()
-                .find(|c| c.id == a.id)
-                .ok_or_else(missing)?;
-            if cutout.center.x - a.radius <= 0.0
-                || cutout.center.y - a.radius <= 0.0
-                || cutout.center.x + a.radius >= p.board.width
-                || cutout.center.y + a.radius >= p.board.height
-            {
-                return Err(Error::Invalid(
-                    "cutout must be strictly inside the board".into(),
-                ));
-            }
-            cutout.radius = a.radius;
-            Ok(json!({"id":a.id,"radius":a.radius}))
         }
         // Move a footprint to a new position.
         "footprint.move" => {
@@ -38811,7 +39324,7 @@ mod tests {
             json!({"id":hole,"center":{"x":26.0,"y":20.0}}),
             None,
         )?;
-        assert_eq!(s.project.board.cutouts[0].center.x, 26.0);
+        assert_eq!(s.project.board.cutouts[0].center().x, 26.0);
         assert_eq!(
             tight(&s)?,
             1,
@@ -38828,7 +39341,10 @@ mod tests {
             json!({"id":hole,"radius":12.0}),
             None,
         )?;
-        assert_eq!(s.project.board.cutouts[0].radius, 12.0);
+        assert_eq!(
+            s.project.board.cutouts[0].as_circle().map(|c| c.1),
+            Some(12.0)
+        );
         assert_eq!(tight(&s)?, 1, "a bigger hole reaches the copper again");
         assert!(s.project.validate().is_ok());
         let before = s.inspect();
@@ -38856,12 +39372,16 @@ mod tests {
             assert!(s.execute("board.cutout.resize", params, None).is_err());
         }
         assert_eq!(
-            s.project.board.cutouts[0].radius, 12.0,
+            s.project.board.cutouts[0].as_circle().map(|c| c.1),
+            Some(12.0),
             "the corner cutout stays where it was"
         );
         assert_eq!(s.inspect(), before, "rejections change nothing");
         s.undo()?;
-        assert_eq!(s.project.board.cutouts[0].radius, 1.6);
+        assert_eq!(
+            s.project.board.cutouts[0].as_circle().map(|c| c.1),
+            Some(1.6)
+        );
         Ok(())
     }
     #[test]

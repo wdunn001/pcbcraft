@@ -1,8 +1,9 @@
+use super::cutout_hulls;
 use super::walk::{
     Failure, Hull, Space, Turn, acute, find_path, length, optimize, path_ok, skeletons, walkaround,
 };
 use crate::{Error, Session, missing};
-use pcbcraft_doc::{Id, Layer, Track};
+use pcbcraft_doc::{Cutout, Id, Layer, Track};
 use pcbcraft_geom::hull::octagon;
 use pcbcraft_geom::{Point, segment_distance};
 use serde_json::{Value, json};
@@ -740,5 +741,62 @@ fn find_path_picks_a_legal_route_or_reports_a_specific_failure() -> Result<(), S
         .map_err(|e| format!("{}: {e:?}", "detour above the pad row"))?;
     assert!(path_ok(&detour, &choke));
     assert!(length(&detour) > 5.0 + 0.2);
+    Ok(())
+}
+
+fn l_shaped_cutout() -> Cutout {
+    let p = Point::new;
+    Cutout::path(
+        9,
+        vec![
+            p(10.0, 10.0),
+            p(20.0, 10.0),
+            p(20.0, 14.0),
+            p(14.0, 14.0),
+            p(14.0, 20.0),
+            p(10.0, 20.0),
+        ],
+        vec![],
+    )
+}
+
+#[test]
+fn a_concave_cutout_uses_one_hull_over_the_whole_opening() -> Result<(), String> {
+    let hulls = cutout_hulls(&l_shaped_cutout(), 0.125);
+    assert_eq!(
+        hulls.len(),
+        1,
+        "per-edge hulls leave shortcuts through the void of an L-shaped opening"
+    );
+    let hull = hulls.first().ok_or("missing hull")?;
+    let interior = Point::new(11.5, 11.5);
+    assert!(
+        pcbcraft_geom::hull::strictly_inside(hull, interior, 0.0),
+        "the hull must cover the inside of the opening"
+    );
+    Ok(())
+}
+
+#[test]
+fn octilinear_routing_keeps_clear_of_an_l_shaped_cutout() -> Result<(), Error> {
+    let mut f = fixture(40.0, 30.0, &[(0, 5.0, 12.0, 1.0), (0, 35.0, 12.0, 1.0)])?;
+    f.s.project.board.cutouts.push(l_shaped_cutout());
+    f.s.project.validate().map_err(Error::Invalid)?;
+    let cut = l_shaped_cutout();
+    let r = f.route(0, 1, "octilinear")?;
+    let tracks = f.tracks(&ids(&r));
+    only_legal_angles(&tracks);
+    for t in &tracks {
+        assert!(
+            !cut.contains(t.start),
+            "track must not start inside the cutout"
+        );
+        assert!(!cut.contains(t.end), "track must not end inside the cutout");
+        assert!(
+            cut.segment_gap(t.start, t.end) > 1e-6,
+            "track must not pass through the L-shaped opening"
+        );
+    }
+    assert!(f.errors().is_empty(), "{:?}", f.errors());
     Ok(())
 }

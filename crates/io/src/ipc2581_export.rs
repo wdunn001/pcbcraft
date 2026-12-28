@@ -306,7 +306,25 @@ impl Writer {
                 ))?;
             }
         }
-        self.push("</Polygon>\n</Profile>\n")?;
+        self.push("</Polygon>\n")?;
+        for cut in &p.board.cutouts {
+            let ring = cut.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR);
+            let Some(first) = ring.first() else {
+                continue;
+            };
+            self.push(&format!(
+                "<Cutout>\n<PolyBegin x=\"{:.6}\" y=\"{:.6}\"/>\n",
+                first.x, first.y
+            ))?;
+            for pt in ring.iter().skip(1).chain(std::iter::once(first)) {
+                self.push(&format!(
+                    "<PolyStepSegment x=\"{:.6}\" y=\"{:.6}\"/>\n",
+                    pt.x, pt.y
+                ))?;
+            }
+            self.push("</Cutout>\n")?;
+        }
+        self.push("</Profile>\n")?;
         Ok(())
     }
 

@@ -11,7 +11,7 @@
 //! - crates/engine/src/outline/shapes.rs
 //! - crates/doc/src/outline.rs
 //! - crates/geom/src/lib.rs#arc_through
-mod shapes;
+pub(crate) mod shapes;
 use super::*;
 use pcbcraft_doc::{
     flatten_outline, outline_area, outline_extent, outline_signed_area, segment_arc,
@@ -22,7 +22,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             id: "board.set_shape",
-            description: "Replace the board outline with a preset shape: rectangle, rounded_rectangle, circle, ellipse, polygon, l_shape or chamfered_rectangle, sized in millimetres; the lower-left of the shape sits at the origin and cut-outs and holes stay where they are",
+            description: "Replace the board outline with a preset shape: rectangle, rounded_rectangle, circle, ellipse, polygon, l_shape or chamfered_rectangle, sized in millimetres; with no outline yet the lower-left sits at the origin, and when one exists the preset replaces it at the prior outline lower-left; cut-outs and holes stay where they are",
             input_schema: schema(
                 json!({"kind":{"type":"string","enum":["rectangle","rounded_rectangle","circle","ellipse","polygon","l_shape","chamfered_rectangle"]},"width":{"type":"number","exclusiveMinimum":0,"maximum":2000},"height":{"type":"number","exclusiveMinimum":0,"maximum":2000},"diameter":{"type":"number","exclusiveMinimum":0,"maximum":2000,"description":"circle diameter, or the corner-to-corner width of a polygon"},"radius":{"type":"number","exclusiveMinimum":0,"maximum":2000,"description":"corner radius of a rounded rectangle"},"sides":{"type":"integer","minimum":3,"maximum":60},"notch_width":{"type":"number","exclusiveMinimum":0,"maximum":2000},"notch_height":{"type":"number","exclusiveMinimum":0,"maximum":2000},"chamfer":{"type":"number","exclusiveMinimum":0,"maximum":2000,"description":"corner cut length of a chamfered rectangle"}}),
                 &["kind"],
@@ -233,6 +233,8 @@ fn segment_index(points: &[Point], segment: usize) -> Result<usize, Error> {
 /// - The ring is checked and written by `commit`, so a refused shape leaves the
 ///   design untouched.
 /// - A plain rectangle is stored as a four vertex outline like any other shape.
+/// - With no outline yet the shape sits at the origin; otherwise vertices are
+///   offset by the existing outline extent lower-left.
 fn set_shape(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: SetShape = parse(params)?;
     let sizes = shapes::Sizes {
@@ -245,7 +247,14 @@ fn set_shape(p: &mut Project, params: &Value) -> Result<Value, Error> {
         notch_height: a.notch_height,
         chamfer: a.chamfer,
     };
-    let (points, arcs) = shapes::build(&a.kind, &sizes).map_err(Error::Invalid)?;
+    let (mut points, mut arcs) = shapes::build(&a.kind, &sizes).map_err(Error::Invalid)?;
+    // The new shape takes the place of the old one, not the origin.
+    if p.board.outline.is_some() {
+        let (lo, _) = p.board.extent();
+        for q in points.iter_mut().chain(arcs.iter_mut().flatten()) {
+            *q = q.offset(lo);
+        }
+    }
     let mut result = commit(p, points, arcs)?;
     if let Some(map) = result.as_object_mut() {
         map.insert("kind".into(), json!(a.kind));
@@ -316,6 +325,21 @@ fn straighten(p: &mut Project, params: &Value) -> Result<Value, Error> {
     commit(p, points, arcs)
 }
 
+/// The arc midpoint of `segment` once its corners moved from `before` to
+/// `after`: same radius and side, or none when the new chord is too long.
+pub(super) fn arc_after_move(
+    before: &[Point],
+    after: &[Point],
+    arcs: &[Option<Point>],
+    segment: usize,
+) -> Option<Point> {
+    let old_mid = (*arcs.get(segment)?)?;
+    let old = segment_arc(before, arcs, segment)?;
+    let next = (segment + 1) % before.len();
+    let left = is_left(before[segment], before[next], old_mid);
+    mid_for_radius(after[segment], after[next], old.radius, left).ok()
+}
+
 /// `board.outline_set_vertex`: move a vertex, keeping neighbouring arc radii.
 ///
 /// # Rules
@@ -336,23 +360,14 @@ fn set_vertex(p: &mut Project, params: &Value) -> Result<Value, Error> {
     points[a.index] = a.at;
     let mut straightened = Vec::new();
     for segment in [(a.index + n - 1) % n, a.index] {
-        let Some(old_mid) = arcs[segment] else {
+        if arcs[segment].is_none() {
             continue;
-        };
-        let Some(old) = segment_arc(&before, &arcs, segment) else {
-            arcs[segment] = None;
-            continue;
-        };
-        let (from, to) = (before[segment], before[(segment + 1) % n]);
-        let left = is_left(from, to, old_mid);
-        let (nf, nt) = (points[segment], points[(segment + 1) % n]);
-        match mid_for_radius(nf, nt, old.radius, left) {
-            Ok(m) => arcs[segment] = Some(m),
-            Err(_) => {
-                arcs[segment] = None;
-                straightened.push(segment);
-            }
         }
+        let kept = arc_after_move(&before, &points, &arcs, segment);
+        if kept.is_none() && segment_arc(&before, &arcs, segment).is_some() {
+            straightened.push(segment);
+        }
+        arcs[segment] = kept;
     }
     let mut result = commit(p, points, arcs)?;
     if let Some(map) = result.as_object_mut() {
@@ -500,6 +515,36 @@ mod tests {
         assert!(s.project.board.outline_arcs[2].is_some());
         s.undo()?;
         assert!(s.project.board.outline_arcs.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn editing_corners_and_presets_leave_the_shape_where_it_is() -> Result<(), Error> {
+        let mut s = Session::default();
+        let corners = json!([{"x":10.0,"y":5.0},{"x":50.0,"y":5.0},{"x":50.0,"y":35.0},{"x":10.0,"y":35.0},{"x":4.0,"y":20.0}]);
+        s.execute(
+            "board.set_outline",
+            json!({"points":corners,"keep_position":true}),
+            None,
+        )?;
+        // The leftmost corner leaves; no other corner moves.
+        let rest =
+            json!([{"x":10.0,"y":5.0},{"x":50.0,"y":5.0},{"x":50.0,"y":35.0},{"x":10.0,"y":35.0}]);
+        s.execute(
+            "board.set_outline",
+            json!({"points":rest,"keep_position":true}),
+            None,
+        )?;
+        let kept = s.project.board.outline.clone().unwrap_or_default();
+        assert_eq!(kept.first(), Some(&Point::new(10.0, 5.0)));
+        assert_eq!(kept.len(), 4);
+        s.execute(
+            "board.set_shape",
+            json!({"kind":"rectangle","width":20.0,"height":10.0}),
+            None,
+        )?;
+        let (lo, hi) = s.project.board.extent();
+        assert_eq!((lo, hi), (Point::new(10.0, 5.0), Point::new(30.0, 15.0)));
         Ok(())
     }
 

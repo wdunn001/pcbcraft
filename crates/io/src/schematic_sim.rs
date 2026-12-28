@@ -374,6 +374,7 @@ mod tests {
                 Net {
                     id: 1,
                     name: "GND".into(),
+                    private: false,
                     current: Default::default(),
                     impedance_target: Default::default(),
                     impedance_tolerance_pct: Default::default(),
@@ -391,6 +392,7 @@ mod tests {
                 Net {
                     id: 2,
                     name: "MID".into(),
+                    private: false,
                     current: Default::default(),
                     impedance_target: Default::default(),
                     impedance_tolerance_pct: Default::default(),
@@ -408,6 +410,7 @@ mod tests {
                 Net {
                     id: 3,
                     name: "VIN".into(),
+                    private: false,
                     current: Default::default(),
                     impedance_target: Default::default(),
                     impedance_tolerance_pct: Default::default(),

@@ -266,9 +266,10 @@ fn a_newcomer_resizes_the_board_and_cuts_a_round_hole() -> Result<(), String> {
         .get(holes)
         .ok_or_else(|| format!("one click adds one round hole: {}", app.message))?;
     assert!(
-        (hole.center.x - 20.0).abs() < 1e-9
-            && (hole.center.y - 25.0).abs() < 1e-9
-            && (hole.radius - 3.0).abs() < 1e-9,
+        hole.center()
+            .distance(pcbcraft_geom::Point::new(20.0, 25.0))
+            < 1e-9
+            && hole.as_circle().is_some_and(|c| (c.1 - 3.0).abs() < 1e-9),
         "the hole sits where it was typed: {:?} {} {}",
         hole,
         app.cut_x,

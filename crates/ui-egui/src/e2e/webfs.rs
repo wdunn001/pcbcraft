@@ -18,6 +18,8 @@ struct Shared {
     host: Rc<RefCell<MemHost>>,
     /// Files the "user" will choose; they reach the app only once it asks for a picker.
     staged: Rc<RefCell<Vec<Picked>>>,
+    /// When true, the next `take_open_cancelled` reports a dismissed picker.
+    pick_cancelled: Rc<RefCell<bool>>,
 }
 
 /// Contract: crates/mcp/src/project_host.rs
@@ -31,6 +33,9 @@ impl ProjectHost for Shared {
     }
     fn pick_open(&mut self) -> Option<(String, Vec<u8>)> {
         self.host.borrow_mut().pick_open()
+    }
+    fn take_open_cancelled(&mut self) -> bool {
+        std::mem::take(&mut *self.pick_cancelled.borrow_mut())
     }
     fn save_download(&mut self, filename: &str, bytes: &[u8]) -> Result<(), String> {
         self.host.borrow_mut().save_download(filename, bytes)
@@ -136,6 +141,144 @@ fn a_newcomer_downloads_a_bill_of_materials_in_the_browser() -> Result<(), Strin
     let (name, bytes) = downloads.last().ok_or("nothing was downloaded")?;
     assert!(name.ends_with(".csv"), "a table file: {name}");
     assert!(!bytes.is_empty(), "the file has rows: {}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_compares_with_a_picked_file_in_the_browser() -> Result<(), String> {
+    let host = Shared::default();
+    let (ctx, mut app) = browser_app(&host);
+    app.tool_call("sample_design", json!({}));
+    let baseline = pcbcraft_io::save_bytes(&app.project)?;
+    let r1_id = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .ok_or("the worked example should include R1")?
+        .id;
+    app.run("component.value", json!({"id": r1_id, "value": "470"}));
+    host.staged
+        .borrow_mut()
+        .push(("yesterday.pcbcraft".into(), baseline));
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Compare with another design\u{2026}")?;
+    let edited = app.project.clone();
+    authoring::tests::tap(&ctx, &mut app, "Choose baseline file\u{2026}")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.compare_tint.contains_key(&r1_id),
+        "the edited part is highlighted: {}",
+        app.message
+    );
+    assert_eq!(app.project, edited, "the open design is not replaced");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_a_dropped_design_after_cancelled_baseline_pick() -> Result<(), String> {
+    let host = Shared::default();
+    let (ctx, mut app) = browser_app(&host);
+    app.tool_call("sample_design", json!({}));
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    app.run(
+        "component.value",
+        json!({"id": app.project.components.iter().find(|c| c.reference == "R1").ok_or("R1")?.id, "value": "470"}),
+    );
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Compare with another design\u{2026}")?;
+    authoring::tests::tap(&ctx, &mut app, "Choose baseline file\u{2026}")?;
+    *host.pick_cancelled.borrow_mut() = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    host.host
+        .borrow_mut()
+        .open_queue
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project, sample,
+        "a dropped design should open normally after cancel: {}",
+        app.message
+    );
+    assert!(
+        app.compare_tint.is_empty(),
+        "cancelled baseline pick must not compare the drop: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_a_dropped_design_after_closing_compare_while_waiting() -> Result<(), String> {
+    let host = Shared::default();
+    let (ctx, mut app) = browser_app(&host);
+    app.tool_call("sample_design", json!({}));
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    app.run(
+        "component.value",
+        json!({"id": app.project.components.iter().find(|c| c.reference == "R1").ok_or("R1")?.id, "value": "470"}),
+    );
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Compare with another design\u{2026}")?;
+    authoring::tests::tap(&ctx, &mut app, "Choose baseline file\u{2026}")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Stop comparing")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    host.host
+        .borrow_mut()
+        .open_queue
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project, sample,
+        "a dropped design should open after compare closes: {}",
+        app.message
+    );
+    assert!(
+        app.compare_tint.is_empty(),
+        "closing compare must not leave baseline routing on the drop: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_a_dropped_design_after_cancelled_library_pick() -> Result<(), String> {
+    let host = Shared::default();
+    let (ctx, mut app) = browser_app(&host);
+    app.tool_call("sample_design", json!({}));
+    let sample = pcbcraft_engine::Session::sample()
+        .map_err(|e| e.to_string())?
+        .project;
+    app.open_library_collections();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    tap_id(&ctx, &mut app, "button:Load library")?;
+    *host.pick_cancelled.borrow_mut() = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    host.host
+        .borrow_mut()
+        .open_queue
+        .push(("board.pcbcraft".into(), sample_bytes()?));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.project, sample,
+        "a dropped design should open after a cancelled library pick: {}",
+        app.message
+    );
     Ok(())
 }
 

@@ -176,6 +176,77 @@ pub fn validate_outline_arcs(points: &[Point], arcs: &[Option<Point>]) -> Result
     Ok(())
 }
 
+/// Cut an arc in two at its through point; returns the two new midpoints and the
+/// new corner on the arc. None when the three points are collinear.
+fn split_arc_at_bulge(a: Point, m: Point, b: Point) -> Option<(Point, Point, Point)> {
+    let d = 2.0 * (a.x * (m.y - b.y) + m.x * (b.y - a.y) + b.x * (a.y - m.y));
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let norm2 = |p: Point| p.x * p.x + p.y * p.y;
+    let cx = (norm2(a) * (m.y - b.y) + norm2(m) * (b.y - a.y) + norm2(b) * (a.y - m.y)) / d;
+    let cy = (norm2(a) * (b.x - m.x) + norm2(m) * (a.x - b.x) + norm2(b) * (m.x - a.x)) / d;
+    let r = (a.x - cx).hypot(a.y - cy);
+    let ang = |p: Point| (p.y - cy).atan2(p.x - cx);
+    let tau = 2.0 * PI;
+    let ccw = (m.x - a.x) * (b.y - m.y) - (m.y - a.y) * (b.x - m.x) > 0.0;
+    let s = if ccw { 1.0 } else { -1.0 };
+    let d1 = ((ang(m) - ang(a)) * s).rem_euclid(tau) * s;
+    let d2 = ((ang(b) - ang(m)) * s).rem_euclid(tau) * s;
+    if d1.abs() + d2.abs() < 3.0 {
+        return None;
+    }
+    let at = |t: f64| Point::new(cx + r * t.cos(), cy + r * t.sin());
+    Some((at(ang(a) + d1 / 2.0), m, at(ang(m) + d2 / 2.0)))
+}
+
+/// Split wide arcs and add corners so the loop has at least three vertices.
+///
+/// # Rules
+/// - Straight-only loops are unchanged.
+/// - Every arc sweep stays under 180 degrees.
+pub fn refine_outline_arcs(
+    mut points: Vec<Point>,
+    mut arcs: Vec<Option<Point>>,
+) -> (Vec<Point>, Vec<Option<Point>>) {
+    if arcs.is_empty() {
+        return (points, arcs);
+    }
+    let wide = |pts: &[Point], arcs: &[Option<Point>]| {
+        (0..pts.len())
+            .any(|i| segment_arc(pts, arcs, i).is_some_and(|a| a.sweep.abs() >= PI - 1e-6))
+    };
+    while points.len() < 3 || wide(&points, &arcs) {
+        let n = points.len();
+        let Some(i) = (0..n).find(|&i| {
+            arcs.get(i).copied().flatten().is_some()
+                && (n < 3
+                    || segment_arc(&points, &arcs, i).is_some_and(|a| a.sweep.abs() >= PI - 1e-6))
+        }) else {
+            break;
+        };
+        let j = (i + 1) % n;
+        let a = points[i];
+        let b = points[j];
+        let m = match arcs.get(i).copied().flatten() {
+            Some(m) => m,
+            None => break,
+        };
+        let Some((m1, mid, m2)) = split_arc_at_bulge(a, m, b) else {
+            break;
+        };
+        arcs[i] = Some(m1);
+        if j == 0 {
+            points.push(mid);
+            arcs.push(Some(m2));
+        } else {
+            points.insert(j, mid);
+            arcs.insert(j, Some(m2));
+        }
+    }
+    (points, arcs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +297,18 @@ mod tests {
         arcs[0] = Some(Point::new(10.0, 25.0));
         assert!(validate_outline_arcs(&square(), &arcs).is_err());
         assert!(validate_outline_arcs(&square(), &bulged()).is_ok());
+    }
+
+    #[test]
+    fn a_line_and_arc_loop_gains_a_third_corner() -> Result<(), String> {
+        let p = Point::new;
+        let (points, arcs) = refine_outline_arcs(
+            vec![p(20.0, 10.0), p(30.0, 10.0)],
+            vec![None, Some(p(25.0, 18.0))],
+        );
+        assert_eq!(points.len(), 3);
+        validate_outline_arcs(&points, &arcs)?;
+        Ok(())
     }
 
     #[test]

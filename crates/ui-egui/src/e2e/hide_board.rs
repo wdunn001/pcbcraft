@@ -280,7 +280,7 @@ fn a_newcomer_box_selects_no_hidden_part_hole_or_cutout() -> Result<(), String> 
     let hole = app.project.board.holes.first().ok_or("a hole")?;
     let (hole_id, c) = (hole.id, hole.position);
     let cutout = app.project.board.cutouts.first().ok_or("a cutout")?;
-    let (cutout_id, d) = (cutout.id, cutout.center);
+    let (cutout_id, d) = (cutout.id, cutout.center());
     let part = app
         .project
         .board

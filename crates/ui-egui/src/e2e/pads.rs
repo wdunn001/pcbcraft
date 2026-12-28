@@ -249,6 +249,27 @@ fn a_newcomer_places_a_test_pad_in_the_schematic() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_turns_a_chamfered_pad_in_properties() -> Result<(), String> {
+    let (ctx, mut app) = sample_app(Tab::Pcb);
+    tap_strip(&ctx, &mut app, "button:Pad")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.canvas_click(Point::new(-25.0, -17.0), 1.0);
+    tap_strip(&ctx, &mut app, "button:Select")?;
+    let id = pad_part(&app).map(|f| f.id).ok_or("no pad part")?;
+    app.select(Some(id));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    choose(&ctx, &mut app, "combobox:Shape", "Chamfered")?;
+    type_into(&ctx, &mut app, "spinbutton:Rotation", "45")?;
+    let g = pad_part(&app)
+        .and_then(|f| f.pads.first())
+        .and_then(|p| p.geometry.as_ref())
+        .ok_or("no geometry")?;
+    assert_eq!(g.shape, "chamfered", "{}", app.message);
+    assert!((g.rotation - 45.0).abs() < 1e-9, "{}", app.message);
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_pad_and_sees_bare_copper_with_no_part_fields() -> Result<(), String> {
     let (ctx, mut app) = sample_app(Tab::Pcb);
     tap_strip(&ctx, &mut app, "button:Pad")?;

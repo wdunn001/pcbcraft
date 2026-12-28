@@ -732,6 +732,7 @@ fn a_newcomer_reads_the_final_file_menu_in_order() -> Result<(), String> {
         "Open recent",
         "Save",
         "Save as…",
+        "Compare with another design…",
         "Import",
         "Export",
         "Copy picture",

@@ -59,6 +59,42 @@ fn a_newcomer_compares_their_board_with_yesterdays() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_compares_from_the_file_menu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let baseline = std::env::temp_dir().join(format!(
+        "pcbcraft-compare-menu-{}.pcbcraft",
+        std::process::id()
+    ));
+    pcbcraft_io::save(&app.project, &baseline)?;
+    let r1_id = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .ok_or("the worked example should include R1")?
+        .id;
+    app.run("component.value", json!({"id": r1_id, "value": "470"}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, "Compare with another design\u{2026}")?;
+    authoring::tests::tap(&ctx, &mut app, "path to the older design file")?;
+    let typed = egui::Event::Text(baseline.to_string_lossy().into_owned());
+    frame(&ctx, &mut app, vec![typed], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Run compare")?;
+    let _ = std::fs::remove_file(&baseline);
+    assert!(
+        app.compare_tint.contains_key(&r1_id),
+        "the edited part is highlighted: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_compares_two_parts_and_sees_the_differences() -> Result<(), String> {
     let session = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let listing = |name: &str, package: &str| {

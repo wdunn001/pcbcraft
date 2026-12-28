@@ -200,10 +200,24 @@ fn board_cut_rings(p: &Project, kerf_offset_mm: f64) -> Result<Vec<Vec<Point>>, 
     }
     let mut rings = vec![offset];
     for cutout in &p.board.cutouts {
-        let hole = circle_ring(cutout.center, cutout.radius + kerf_offset_mm);
-        if ring_is_simple(&hole) {
-            rings.push(hole);
-        }
+        let holes = match cutout.as_circle() {
+            Some((center, radius)) => vec![circle_ring(center, radius + kerf_offset_mm)],
+            None => {
+                let ring = cutout.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR);
+                pcbcraft_geom::poly::offset(&[vec![ring]], kerf_offset_mm)
+                    .ok_or("cutout with kerf offset left the coordinate range")?
+                    .iter()
+                    .filter_map(|piece| piece.first().cloned())
+                    .map(|mut hole| {
+                        if hole.first() != hole.last() {
+                            hole.extend(hole.first().copied());
+                        }
+                        hole
+                    })
+                    .collect()
+            }
+        };
+        rings.extend(holes.into_iter().filter(|hole| ring_is_simple(hole)));
     }
     Ok(rings)
 }
@@ -429,6 +443,7 @@ mod tests {
         project.nets = vec![Net {
             id: 1,
             name: "N".into(),
+            private: false,
             target_length: None,
             length_tolerance: None,
             current: Default::default(),
