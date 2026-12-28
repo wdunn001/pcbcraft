@@ -36,27 +36,6 @@ button:Push other tracks aside | routing setting; shorten in a later wording pas
 button:R#, # Ω top | layers tree row; shorten in a later wording pass
 button:Replace from SVG or DXF | files shape card; shorten in a later wording pass
 button:Resistor, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
-icon:layout-rotate-ccw | layout overlay rotate counter-clockwise; shorten in a later wording pass
-icon:layout-rotate | layout overlay rotate clockwise; shorten in a later wording pass
-icon:layout-fit | layout overlay reset view; shorten in a later wording pass
-icon:library-chip-box | library dock built-in filter chip; shorten in a later wording pass
-icon:library-chip-folder | library dock project filter chip; shorten in a later wording pass
-icon:library-chip-library | library dock installed filter chip; shorten in a later wording pass
-icon:library-chip-globe | library dock online filter chip; shorten in a later wording pass
-icon:library-chip-omega | library dock passive parts filter chip; shorten in a later wording pass
-icon:library-chip-cpu | library dock IC filter chip; shorten in a later wording pass
-icon:library-chip-plug | library dock connector filter chip; shorten in a later wording pass
-icon:library-chip-star | library dock favourites filter chip; shorten in a later wording pass
-icon:library-card-star | library dock card star toggle; shorten in a later wording pass
-icon:library-card-open | library dock card open in library; shorten in a later wording pass
-icon:library-card-add | library dock card add to project; shorten in a later wording pass
-icon:library-card-place | library dock card place control; shorten in a later wording pass
-icon:view3d-rotate | 3D toolbar turn control; shorten in a later wording pass
-icon:view3d-top | 3D toolbar top view; shorten in a later wording pass
-icon:view3d-front | 3D toolbar front view; shorten in a later wording pass
-icon:view3d-side | 3D toolbar side view; shorten in a later wording pass
-icon:view3d-fit | 3D toolbar reset view; shorten in a later wording pass
-icon:view3d-marking | 3D toolbar part marking; shorten in a later wording pass
 button:Solder mask, shown, unlocked | layers tree row; shorten in a later wording pass
 button:Start from a rectangle | files shape card; shorten in a later wording pass
 button:Turn on Open library | library sources card; shorten in a later wording pass

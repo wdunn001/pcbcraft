@@ -9,7 +9,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Menus: text first; a menu row may show a kit glyph when it names a tool.
 - Status chips: icon plus text.
 - Floating canvas buttons: icon with tooltip and a short accessible name (see `canvas_icon` in `crates/ui-egui/src/canvas.rs`).
-- Layout view toggles on the canvas overlay: icon with tooltip; tooltip and accessible name are the same string.
+- Layout view toggles on the canvas overlay: icon with tooltip. Most use the same string for tooltip and accessible name; `layout-unpin` uses a short name and a longer tooltip.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
 
@@ -60,10 +60,10 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | library-chip-cpu | Library dock filters | icon | cpu |
 | library-chip-plug | Library dock filters | icon | plug |
 | library-chip-star | Library dock filters | icon | star |
-| library-card-star | Library dock card | icon | star / star-filled |
-| library-card-open | Library dock card | icon | open |
-| library-card-add | Library dock card | both | add |
-| library-card-place | Library dock card | both | move |
+| (hover) library card star | Library dock card | icon | star / star-filled |
+| (hover) library card open | Library dock card | icon | open |
+| (hover) library card add | Library dock card | both | add |
+| (hover) library card place | Library dock card | both | move |
 | layout-rotate-ccw | Layout canvas overlay | icon | rotate-ccw |
 | layout-rotate | Layout canvas overlay | icon | rotate |
 | layout-fit | Layout canvas overlay | icon | fit |

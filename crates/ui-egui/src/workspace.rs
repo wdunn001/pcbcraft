@@ -502,11 +502,11 @@ impl App {
             t!("workspace.side_top.tip"),
             t!("workspace.side_bottom.tip"),
         );
-        let (rotate_left_tip, rotate_right_tip, reset_tip) = (
-            t!("view.rotate_left.tip"),
-            t!("view.rotate_right.tip"),
-            t!("view.reset.tip"),
-        );
+        let (rotate_left_name, rotate_left_tip) =
+            (t!("view.rotate_left"), t!("view.rotate_left.tip"));
+        let (rotate_right_name, rotate_right_tip) =
+            (t!("view.rotate_right"), t!("view.rotate_right.tip"));
+        let (reset_name, reset_tip) = (t!("view.reset"), t!("view.reset.tip"));
         let (mut turn, mut reset, mut unpin) = (0i8, false, false);
         let pinned_name = self.pinned_view.map(|target| {
             let saved = std::mem::replace(&mut self.target, target);
@@ -559,7 +559,7 @@ impl App {
                                 let ccw = crate::icons::icon_button(
                                     ui,
                                     "rotate-ccw",
-                                    &rotate_left_tip,
+                                    &rotate_left_name,
                                     &rotate_left_tip,
                                     false,
                                 );
@@ -570,7 +570,7 @@ impl App {
                                 let cw = crate::icons::icon_button(
                                     ui,
                                     "rotate",
-                                    &rotate_right_tip,
+                                    &rotate_right_name,
                                     &rotate_right_tip,
                                     false,
                                 );
@@ -579,7 +579,11 @@ impl App {
                                     turn = 1;
                                 }
                                 let fit = crate::icons::icon_button(
-                                    ui, "fit", &reset_tip, &reset_tip, false,
+                                    ui,
+                                    "fit",
+                                    &reset_name,
+                                    &reset_tip,
+                                    false,
                                 );
                                 self.record_icon("layout-fit", fit.rect);
                                 if fit.clicked() {
@@ -688,16 +692,19 @@ impl App {
                     ui.add_space(Self::PAGE_GUTTER);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let v = &mut self.view3d;
+                    let turn_name = t!("workspace.turn");
                     let turn_tip = t!("workspace.turn.tip");
-                    let turn = crate::icons::icon_button(ui, "rotate", &turn_tip, &turn_tip, false);
+                    let turn =
+                        crate::icons::icon_button(ui, "rotate", &turn_name, &turn_tip, false);
                     self.record_icon("view3d-rotate", turn.rect);
                     if turn.clicked() {
                         v.yaw += FRAC_PI_2;
                     }
-                    for (id, name, tip, yaw, pitch) in [
+                    for (id, name, short, tip, yaw, pitch) in [
                         (
                             "view3d-top",
                             "view-top",
+                            t!("board.board3d.top_view"),
                             t!("board.board3d.top_view.tip"),
                             -FRAC_PI_2,
                             1.5,
@@ -705,6 +712,7 @@ impl App {
                         (
                             "view3d-front",
                             "view-front",
+                            t!("workspace.front"),
                             t!("workspace.front.tip"),
                             -FRAC_PI_2,
                             0.0,
@@ -712,31 +720,34 @@ impl App {
                         (
                             "view3d-side",
                             "view-side",
+                            t!("workspace.side"),
                             t!("workspace.side.tip"),
                             0.0,
                             0.0,
                         ),
                     ] {
-                        let r = crate::icons::icon_button(ui, name, &tip, &tip, false);
+                        let r = crate::icons::icon_button(ui, name, &short, &tip, false);
                         self.record_icon(id, r.rect);
                         if r.clicked() {
                             v.yaw = yaw;
                             v.pitch = pitch;
                         }
                     }
+                    let reset_name = t!("board.board3d.reset_view");
                     let reset_tip = t!("board.board3d.reset_view.tip");
-                    let fit = crate::icons::icon_button(ui, "fit", &reset_tip, &reset_tip, false);
+                    let fit = crate::icons::icon_button(ui, "fit", &reset_name, &reset_tip, false);
                     self.record_icon("view3d-fit", fit.rect);
                     if fit.clicked() {
                         v.fit();
                     }
                     // Part marking is a view option: flipping it makes the next refresh
                     // rebuild the mesh with or without the text on chip bodies.
+                    let marking_name = t!("board.board3d.part_marking");
                     let marking_tip = t!("board.board3d.part_marking.tip");
                     let marking = crate::icons::icon_button(
                         ui,
                         "text",
-                        &marking_tip,
+                        &marking_name,
                         &marking_tip,
                         v.show_marking,
                     );

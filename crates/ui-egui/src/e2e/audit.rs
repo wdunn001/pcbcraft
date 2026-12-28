@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{frame, key, TALL_SCREEN};
+use super::support::{TALL_SCREEN, frame, key};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -329,6 +329,21 @@ fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
     ]
 }
 
+/// Keeps the first rectangle for each control id when combining two paint passes.
+fn merge_listed_controls(mut base: Vec<Control>, extra: Vec<Control>) -> Vec<Control> {
+    let mut seen: BTreeSet<String> = base.iter().filter_map(|c| c.id.clone()).collect();
+    for control in extra {
+        let Some(id) = control.id.as_ref() else {
+            base.push(control);
+            continue;
+        };
+        if seen.insert(id.clone()) {
+            base.push(control);
+        }
+    }
+    base
+}
+
 fn walk_ctx() -> egui::Context {
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| {
@@ -361,28 +376,44 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
         let _ = super::support::waits_for_library_read(ctx, app);
         settle(ctx, app);
     }
-    // Pinned minimap keeps overlay icons on screen for label limits on PCB; schematic
-    // still walks the ejected popover chrome. The click-open popover pin-off tooltip is
-    // not listed here because every walk page pins or ejects instead of leaving both.
-    if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
+    let mut listed = if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
         let tab_key = if app.tab == Tab::Pcb {
             "layout"
         } else {
             "schematic"
         };
-        let mut prefs = app.map_prefs();
-        prefs.pinned = true;
-        app.preferences
-            .minimap
-            .insert(tab_key.to_owned(), prefs.clamped());
-        app.minimap.click_open = false;
-        app.minimap.hover_open = false;
-        if name == "schematic" {
-            app.minimap.ejected = true;
+        // List the click-open popover first so pin-off controls stay in the walk.
+        {
+            let mut prefs = app.map_prefs();
+            prefs.pinned = false;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = true;
+            app.minimap.hover_open = true;
+            app.minimap.ejected = false;
+            settle(ctx, app);
         }
-        settle(ctx, app);
-    }
-    let mut listed = controls(ctx, app);
+        let mut listed = controls(ctx, app);
+        // Pinned (and ejected-on-schematic) chrome stays listed for label limits on PCB.
+        {
+            let mut prefs = app.map_prefs();
+            prefs.pinned = true;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = false;
+            app.minimap.hover_open = false;
+            if name == "schematic" {
+                app.minimap.ejected = true;
+            }
+            settle(ctx, app);
+            listed = merge_listed_controls(listed, controls(ctx, app));
+        }
+        listed
+    } else {
+        controls(ctx, app)
+    };
     TALL_SCREEN.with(|tall| tall.set(false));
     if dialog {
         let layer = listed
@@ -810,11 +841,9 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     icon_with_spoken_name_shows_tooltip(
         &ctx,
         &mut app,
-        &t!("library.dock.star.tip"),
+        &t!("library.dock.star"),
         "on a hovered library card star button",
     )?;
-    let card_star = BTreeSet::from(["library-card-star".to_owned()]);
-    icon_only_controls_with_tooltips(&ctx, &mut app, card_star, "on a hovered library card")?;
     recorded.extend(snapshot_recorded_icons(&app));
 
     app.change_tab(Tab::Schematic);

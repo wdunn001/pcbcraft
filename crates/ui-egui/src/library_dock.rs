@@ -512,12 +512,16 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
         egui::Vec2::splat(26.0),
     );
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-    let (icon, tip) = if starred {
-        ("star-filled", t!("library.dock.unstar.tip"))
+    let (icon, name, tip) = if starred {
+        (
+            "star-filled",
+            t!("library.dock.unstar"),
+            t!("library.dock.unstar.tip"),
+        )
     } else {
-        ("star", t!("library.dock.star.tip"))
+        ("star", t!("library.dock.star"), t!("library.dock.star.tip"))
     };
-    icons::icon_button(&mut child, icon, &tip, &tip, starred)
+    icons::icon_button(&mut child, icon, &name, &tip, starred)
 }
 
 /// A generator's name, tooltip, description and picture.
@@ -969,19 +973,36 @@ impl App {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.spacing_mut().button_padding = egui::vec2(2.0, 2.0);
             let sources = [
-                ("box", self.dock.hide_built_in, "library.dock.built_in.tip"),
-                ("folder", self.dock.hide_project, "library.dock.project.tip"),
+                (
+                    "box",
+                    self.dock.hide_built_in,
+                    "library.dock.built_in",
+                    "library.dock.built_in.tip",
+                ),
+                (
+                    "folder",
+                    self.dock.hide_project,
+                    "library.dock.project",
+                    "library.dock.project.tip",
+                ),
                 (
                     "library",
                     self.dock.hide_installed,
+                    "library.dock.installed",
                     "library.dock.installed.tip",
                 ),
-                ("globe", self.dock.hide_online, "library.dock.online.tip"),
+                (
+                    "globe",
+                    self.dock.hide_online,
+                    "library.dock.online",
+                    "library.dock.online.tip",
+                ),
             ];
-            for (i, (icon, hidden, tip)) in sources.into_iter().enumerate() {
+            for (i, (icon, hidden, name_key, tip_key)) in sources.into_iter().enumerate() {
                 let id = format!("library-chip-{icon}");
-                let chip_tip = pcbcraft_text::lookup(tip, &[]);
-                let chip = icons::icon_button_sized(ui, icon, &chip_tip, &chip_tip, !hidden, SIDE);
+                let chip_name = pcbcraft_text::lookup(name_key, &[]);
+                let chip_tip = pcbcraft_text::lookup(tip_key, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_name, &chip_tip, !hidden, SIDE);
                 self.record_icon(&id, chip.rect);
                 if chip.clicked() {
                     match i {
@@ -993,11 +1014,12 @@ impl App {
                 }
             }
             let icon_names = ["omega", "cpu", "plug"];
-            for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names) {
+            for ((name, label_key, tip_key, _), icon) in KINDS.iter().zip(icon_names) {
                 let on = self.dock.kinds.contains(*name);
                 let id = format!("library-chip-{icon}");
-                let chip_tip = pcbcraft_text::lookup(tip, &[]);
-                let chip = icons::icon_button_sized(ui, icon, &chip_tip, &chip_tip, on, SIDE);
+                let chip_name = pcbcraft_text::lookup(label_key, &[]);
+                let chip_tip = pcbcraft_text::lookup(tip_key, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_name, &chip_tip, on, SIDE);
                 self.record_icon(&id, chip.rect);
                 if chip.clicked() {
                     if on {
@@ -1007,11 +1029,12 @@ impl App {
                     }
                 }
             }
+            let star_name = pcbcraft_text::lookup("library.dock.favourites", &[]);
             let star_tip = pcbcraft_text::lookup("library.dock.favourites.tip", &[]);
             let star = icons::icon_button_sized(
                 ui,
                 "star",
-                &star_tip,
+                &star_name,
                 &star_tip,
                 self.dock.favourites_only,
                 SIDE,
@@ -1957,7 +1980,6 @@ impl App {
         let mut action: Option<CardAction> = None;
         if hovered || starred {
             let star = star_button(ui, rect, starred);
-            self.record_icon("library-card-star", star.rect);
             if star.clicked() {
                 action = Some(CardAction::Favourite);
             }
@@ -1968,9 +1990,9 @@ impl App {
                 egui::Vec2::splat(26.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let open_name = t!("library.dock.open_in_library");
             let open_tip = t!("library.dock.open_in_library.tip");
-            let open = icons::icon_button(&mut child, "open", &open_tip, &open_tip, false);
-            self.record_icon("library-card-open", open.rect);
+            let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
             if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }
@@ -1988,7 +2010,6 @@ impl App {
                 &t!("library.dock.add_to_project.tip"),
                 false,
             );
-            self.record_icon("library-card-add", add.rect);
             if add.clicked() {
                 action = Some(CardAction::Import);
             }
@@ -2009,7 +2030,6 @@ impl App {
                 &t!("library.dock.place_two_click.tip"),
                 facts.armed,
             );
-            self.record_icon("library-card-place", place.rect);
             if place.clicked() {
                 action = Some(CardAction::Arm);
             }
