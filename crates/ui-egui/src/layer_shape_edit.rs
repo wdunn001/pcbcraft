@@ -206,7 +206,7 @@ impl App {
             None => {
                 self.run(
                     "board.set_outline",
-                    json!({"points": list, "arcs": arcs_json(&arcs)}),
+                    json!({"points": list, "arcs": arcs_json(&arcs), "keep_position": true}),
                 );
             }
         }

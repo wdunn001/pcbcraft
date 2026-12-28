@@ -2053,9 +2053,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "board.set_outline",
-            "Trace a free-form closed board outline of 3 to 64 distinct vertices, optionally bending segments into arcs; the rectangular width and height follow the outline's bounding box, and fabrication layers cut the board to the traced shape",
+            "Trace a free-form closed board outline of 3 to 64 distinct vertices, optionally bending segments into arcs; the rectangular width and height follow the outline's bounding box, and fabrication layers cut the board to the traced shape. A new trace is slid to the origin; pass keep_position when editing corners so nothing moves",
             schema(
-                json!({"points":{"type":"array","items":point_schema(),"maxItems":64},"arcs":{"type":"array","maxItems":64,"description":"optional, one entry per segment (vertex i to i+1, the last closing to vertex 0): a point the arc passes through, or null for a straight segment","items":{"oneOf":[point_schema(),{"type":"null"}]}}}),
+                json!({"points":{"type":"array","items":point_schema(),"maxItems":64},"arcs":{"type":"array","maxItems":64,"description":"optional, one entry per segment (vertex i to i+1, the last closing to vertex 0): a point the arc passes through, or null for a straight segment","items":{"oneOf":[point_schema(),{"type":"null"}]}},"keep_position":{"type":"boolean","description":"keep the given coordinates"}}),
                 &["points"],
             ),
         ),
@@ -7630,6 +7630,9 @@ struct OutlineParams {
     points: Vec<Point>,
     #[serde(default)]
     arcs: Vec<Option<Point>>,
+    /// Keep the coordinates as given instead of sliding the shape to the origin.
+    #[serde(default)]
+    keep_position: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21178,7 +21181,11 @@ fn run_command_part_15(
         "board.set_outline" => {
             let a: OutlineParams = parse(params)?;
             let (lo, _) = layer_shape::checked_shape(&a.points, &a.arcs)?;
-            let (min_x, min_y) = (lo.x, lo.y);
+            let (min_x, min_y) = if a.keep_position {
+                (0.0, 0.0)
+            } else {
+                (lo.x, lo.y)
+            };
             let shift = |q: &Point| Point::new(q.x - min_x, q.y - min_y);
             let shifted: Vec<Point> = a.points.iter().map(shift).collect();
             let arcs: Vec<Option<Point>> = a.arcs.iter().map(|m| m.as_ref().map(shift)).collect();

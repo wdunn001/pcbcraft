@@ -534,6 +534,9 @@ impl App {
                 return;
             }
         };
-        self.run("board.set_outline", json!({"points": xy(&points)}));
+        self.run(
+            "board.set_outline",
+            json!({"points": xy(&points), "keep_position": true}),
+        );
     }
 }

@@ -378,3 +378,35 @@ fn a_newcomer_starts_from_a_rectangle_in_a_small_window() -> Result<(), String> 
     assert!(app.edit.dialog.open, "the import window opens");
     Ok(())
 }
+
+#[test]
+fn a_newcomer_adds_and_removes_a_corner_without_the_shape_moving() -> Result<(), String> {
+    let (ctx, mut app) = empty_board()?;
+    let start = [
+        Point::new(10.0, 5.0),
+        Point::new(50.0, 5.0),
+        Point::new(50.0, 35.0),
+        Point::new(10.0, 35.0),
+        Point::new(4.0, 20.0),
+    ];
+    let list: Vec<_> = start
+        .iter()
+        .map(|p| serde_json::json!({"x":p.x,"y":p.y}))
+        .collect();
+    app.run(
+        "board.set_outline",
+        serde_json::json!({"points":list,"keep_position":true}),
+    );
+    open_tree_row(&ctx, &mut app, "edge");
+    let outline = |app: &App| app.project.board.outline.clone().unwrap_or_default();
+    // The leftmost corner goes; the other four stay where they were.
+    assert!(app.try_pick_outline(Point::new(4.0, 20.0), 20.0));
+    authoring::tests::tap(&ctx, &mut app, "Remove this corner")?;
+    assert_eq!(outline(&app), start[..4].to_vec(), "{}", app.message);
+    assert!(app.try_pick_outline(Point::new(30.0, 5.0), 20.0));
+    authoring::tests::tap(&ctx, &mut app, "Add a corner")?;
+    let mut expected = start[..4].to_vec();
+    expected.insert(1, Point::new(30.0, 5.0));
+    assert_eq!(outline(&app), expected, "{}", app.message);
+    Ok(())
+}
