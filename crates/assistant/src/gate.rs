@@ -355,7 +355,7 @@ mod tests {
             request("no_such_tool", &json!({}), Mode::All, 0, &[]),
             Verdict::Refuse(_)
         ));
-        let many = json!({"commands": vec![add("R1"); 129]});
+        let many = json!({"commands": vec![add("R1"); 513]});
         assert!(matches!(
             request("batch", &many, Mode::All, 0, &[]),
             Verdict::Refuse(_)

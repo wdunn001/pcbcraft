@@ -147,6 +147,9 @@ impl Follow {
         known: &BTreeSet<Id>,
         following: Option<&str>,
     ) -> Result<(), Error> {
+        if command.command == "selection.translate" {
+            return Ok(());
+        }
         if command.command.starts_with("project.") {
             self.base = p.clone();
             return Ok(());
@@ -2735,6 +2738,54 @@ mod tests {
             .all(|w| w.points.iter().any(|q| spot(*q, moved_tee)));
         assert!(shared, "every leg should meet at the moved tee");
         assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_with_513_commands_is_rejected() -> Result<(), Error> {
+        let mut s = Session::default();
+        let id = part(&mut s, 0.0, 0.0, 0)?;
+        let cmds: Vec<Command> = (0..513).map(|_| Command {
+            command: "object.nudge".into(),
+            params: json!({"id": id, "dx": 0.0, "dy": 0.0}),
+        }).collect();
+        assert!(
+            s.batch(&cmds, None).is_err(),
+            "engine batch must stay capped at 512 commands"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn selection_translate_moves_more_than_512_parts() -> Result<(), Error> {
+        let mut s = Session::default();
+        let mut ids = vec![];
+        for i in 0..513_u32 {
+            ids.push(part(&mut s, f64::from(i), 0.0, 0)?);
+        }
+        let undo_before = s.undo.len();
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids": ids, "dx": 1.0, "dy": 0.0}),
+        )?;
+        assert_eq!(
+            s.undo.len(),
+            undo_before + 1,
+            "a large selection move should be one undo step"
+        );
+        for (i, id) in ids.iter().enumerate() {
+            let c = s
+                .project
+                .component(*id)
+                .ok_or_else(|| "part missing after translate".into())?;
+            let expect = f64::from(i as u32) + 1.0;
+            assert!(
+                (c.position.x - expect).abs() < 1e-6,
+                "part {id} should sit at x={expect}, not {:?}",
+                c.position
+            );
+        }
         Ok(())
     }
 }

@@ -391,12 +391,12 @@ impl App {
         if moved == 0 {
             return;
         }
-        if !self.commit_move_commands(&commands) {
+        if !self.commit_move_commands(&ids, dx, dy, &commands) {
             return;
         }
         self.message = t!(
             "status.move_selection.moved_moved_objects_together",
-            moved = moved
+            moved = ids.len()
         );
     }
 
@@ -404,7 +404,14 @@ impl App {
     ///
     /// # Rules
     /// - One command goes through `run` so Main's read-only guard and a single edit share one path.
-    fn commit_move_commands(&mut self, commands: &[Value]) -> bool {
+    /// - Several commands use `selection.translate` so any selection size stays one undo step without the batch cap.
+    fn commit_move_commands(
+        &mut self,
+        ids: &[Id],
+        dx: f64,
+        dy: f64,
+        commands: &[Value],
+    ) -> bool {
         if commands.is_empty() {
             return false;
         }
@@ -414,7 +421,10 @@ impl App {
             }
             return true;
         }
-        self.tool_call("batch", json!({"commands": commands}))
+        self.tool_call(
+            "selection.translate",
+            json!({"ids": ids, "dx": dx, "dy": dy}),
+        )
     }
 
     /// Net lit by a drawn wire before it is removed from the project.

@@ -3035,6 +3035,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "selection.translate",
+            "Move every listed schematic or board object by the same delta in one undo step, with the same wire-follow rules as a mixed group move",
+            schema(
+                json!({"ids":{"type":"array","minItems":1,"maxItems":8192,"items":id_schema()},"dx":{"type":"number"},"dy":{"type":"number"}}),
+                &["ids", "dx", "dy"],
+            ),
+        ),
+        (
             "object.delete",
             "Delete a component, wire, track, via, zone, footprint, cutout or unused net by stable ID",
             schema(json!({"id":id_schema()}), &["id"]),
@@ -3689,6 +3697,106 @@ impl Session {
         s.project.auto_sync = true;
         Ok(s)
     }
+}
+
+/// Build the same move commands the schematic UI sends for a multi-selection drag.
+fn build_selection_move_commands(
+    p: &Project,
+    ids: &[Id],
+    dx: f64,
+    dy: f64,
+) -> Result<Vec<Command>, Error> {
+    use std::collections::BTreeSet;
+    let only_wires = !ids.is_empty()
+        && ids
+            .iter()
+            .all(|id| p.drawn_wires.iter().any(|w| w.id == *id));
+    let mut labels_carried_by_wire_move = BTreeSet::new();
+    let mut commands = vec![];
+    for id in ids {
+        let Some(c) = p.component(*id) else {
+            continue;
+        };
+        let to = Point::new(c.position.x + dx, c.position.y + dy);
+        commands.push(Command {
+            command: "component.move".into(),
+            params: json!({"id": id, "position": to}),
+        });
+    }
+    for id in ids {
+        let Some(wire) = p.drawn_wires.iter().find(|w| w.id == *id) else {
+            continue;
+        };
+        if only_wires || p.drawn_wire_needs_translate_in_group_move(wire, ids) {
+            labels_carried_by_wire_move.extend(p.label_ids_carried_by_drawn_wire_move(*id));
+            commands.push(Command {
+                command: "wire.move".into(),
+                params: json!({"id": id, "delta": {"x": dx, "y": dy}}),
+            });
+        }
+    }
+    for id in ids {
+        if labels_carried_by_wire_move.contains(id) {
+            continue;
+        }
+        if p.component(*id).is_some() || p.drawn_wires.iter().any(|w| w.id == *id) {
+            continue;
+        }
+        commands.push(Command {
+            command: "object.nudge".into(),
+            params: json!({"id": id, "dx": dx, "dy": dy}),
+        });
+    }
+    if commands.is_empty() {
+        return Err(Error::Invalid("nothing in the selection moved".into()));
+    }
+    Ok(commands)
+}
+
+/// Run a multi-selection move with one wiring-follow pass across every sub-command.
+fn run_selection_translate(
+    config: &user_config::UserConfig,
+    p: &mut Project,
+    next: &mut Id,
+    ids: &[Id],
+    dx: f64,
+    dy: f64,
+    revision: u64,
+) -> Result<Value, Error> {
+    if ids.is_empty() || ids.len() > 8192 {
+        return Err(Error::Invalid("selection size is out of range".into()));
+    }
+    if !dx.is_finite()
+        || !dy.is_finite()
+        || dx.abs() > 1000.0
+        || dy.abs() > 1000.0
+        || (dx == 0.0 && dy == 0.0)
+    {
+        return Err(Error::Invalid("move distance is out of range".into()));
+    }
+    let subs = build_selection_move_commands(p, ids, dx, dy)?;
+    follow::begin_co_moving_wires(&subs);
+    let mut wiring = follow::Follow::start(p);
+    for (at, command) in subs.iter().enumerate() {
+        let drawn = follow::Follow::drawn(p);
+        run(
+            config,
+            p,
+            next,
+            &command.command,
+            &command.params,
+            revision,
+            true,
+        )?;
+        let following = subs.get(at + 1).map(|c| c.command.as_str());
+        wiring.after(p, next, command, &drawn, following)?;
+        p.prune_object_refs();
+        if !follow::defers_wiring_settle(&command.command, following) {
+            p.validate()?;
+        }
+    }
+    follow::end_co_moving_wires();
+    Ok(json!({"moved": subs.len()}))
 }
 
 /// Run editing commands on `candidate` in order, settling the schematic wiring
@@ -5263,6 +5371,7 @@ fn command_triggers_board_sync(command: &str) -> bool {
             | "object.delete"
             | "object.duplicate"
             | "selection.paste"
+            | "selection.translate"
     )
 }
 
@@ -9627,6 +9736,17 @@ struct SelectionPasteParams {
     #[serde(default, rename = "sheet")]
     sheet: Option<Id>,
 }
+/// Parameters of `selection.translate`: slide a bounded multi-selection together.
+///
+/// # Rules
+/// - Delta must be finite, non-zero, and within 1000 mm per axis; locked members are refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectionTranslateParams {
+    ids: Vec<Id>,
+    dx: f64,
+    dy: f64,
+}
 fn selection_paste_renumber_default() -> bool {
     true
 }
@@ -12805,6 +12925,7 @@ fn run_command(
         | "object.duplicate"
         | "selection.copy_text"
         | "selection.paste"
+        | "selection.translate"
         | "object.delete"
         | "track.set_width"
         | "track.set_layer"
@@ -25479,6 +25600,10 @@ fn run_command_part_23(
             let a: SelectionCopyParams = parse(params)?;
             let text = selection_clip::copy_text(p, &a.ids, a.context.as_deref())?;
             Ok(json!({"text": text}))
+        }
+        "selection.translate" => {
+            let a: SelectionTranslateParams = parse(params)?;
+            run_selection_translate(config, p, next, &a.ids, a.dx, a.dy, record_revision)
         }
         // Paste copied objects.
         "selection.paste" => {
