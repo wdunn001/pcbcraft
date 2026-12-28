@@ -85,10 +85,7 @@ fn track_ring(t: &pcbcraft_doc::Track) -> Option<Ring> {
 }
 
 fn map_ring(fp: &Footprint, local: &Ring) -> Ring {
-    local
-        .iter()
-        .map(|p| fp.position.offset(p.rotate(-fp.rotation)))
-        .collect()
+    local.iter().map(|p| fp.place(*p)).collect()
 }
 
 fn pad_sides(pad: &pcbcraft_doc::Pad) -> (bool, bool, bool) {

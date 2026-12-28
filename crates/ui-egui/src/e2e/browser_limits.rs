@@ -35,6 +35,26 @@ impl eframe::Storage for MemoryStorage {
     fn flush(&mut self) {}
 }
 
+/// Page storage that accepts preferences but refuses the `recovery` write.
+#[derive(Default)]
+struct RefusingRecoveryStorage(BTreeMap<String, String>);
+
+impl eframe::Storage for RefusingRecoveryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        if key == "recovery" {
+            return;
+        }
+        self.0.insert(key.to_owned(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
 fn app_in(browser: bool) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -173,6 +193,29 @@ fn a_newcomer_in_the_browser_is_not_offered_a_plot_folder_that_cannot_open() -> 
             "the plot folder box on the Manufacture page, browser build {browser}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_told_when_a_large_design_has_no_recovery_copy() -> Result<(), String> {
+    let mut app = app_in(true);
+    app.tool_call("sample_design", json!({}));
+    let mut storage = RefusingRecoveryStorage::default();
+    eframe::App::save(&mut app, &mut storage);
+    assert!(
+        storage.get_string("recovery").is_none(),
+        "recovery storage stays empty when the browser refuses the write"
+    );
+    let failed = pcbcraft_text::Catalog::english().get("web.recovery.off.failed");
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, &failed)?,
+        "the status line tells them recovery did not save: {}",
+        app.message
+    );
     Ok(())
 }
 

@@ -149,7 +149,7 @@ fn footprint_outline_path(
         for g in &lib.definition.graphics {
             if lib_graphic_layer(g).contains("CrtYd") {
                 for pt in g.path_points() {
-                    pts.push(map(f.position.offset(pt.rotate(-f.rotation))));
+                    pts.push(map(f.place(pt)));
                 }
             }
         }
@@ -165,14 +165,14 @@ fn footprint_outline_path(
             .as_ref()
             .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
             .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
-        let pad_origin = f.position.offset(pad.offset.rotate(-f.rotation));
+        let pad_origin = f.place(pad.offset);
         for corner in [
             Point::new(-hx, -hy),
             Point::new(hx, -hy),
             Point::new(hx, hy),
             Point::new(-hx, hy),
         ] {
-            let w = pad_origin.offset(corner.rotate(-f.rotation));
+            let w = pad_origin.offset(f.turn(corner));
             min.x = min.x.min(w.x);
             min.y = min.y.min(w.y);
             max.x = max.x.max(w.x);
@@ -197,7 +197,7 @@ fn pad_one_triangle(
         .as_ref()
         .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
         .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
-    let centre = f.position.offset(pad.offset.rotate(-f.rotation));
+    let centre = f.place(pad.offset);
     let s = hx.min(hy).max(0.2);
     Some(vec![
         map(centre.offset(Point::new(0.0, s))),
@@ -305,9 +305,7 @@ fn draw_footprint_silk(
                 .replace("%R", &c.reference)
                 .replace("%V", &c.value);
         }
-        let at = f.position;
-        let rot = f.rotation;
-        let spin = |pt: Point| map(at.offset(pt.rotate(-rot)));
+        let spin = |pt: Point| map(f.place(pt));
         if let Graphic::Text {
             position,
             size,
@@ -686,9 +684,7 @@ mod tests {
             .as_ref()
             .map(|g| (g.size.x / 2.0, g.size.y / 2.0))
             .unwrap_or((pad.diameter / 2.0, pad.diameter / 2.0));
-        let centre = bottom_fp
-            .position
-            .offset(pad.offset.rotate(-bottom_fp.rotation));
+        let centre = bottom_fp.place(pad.offset);
         let s = hx.min(hy).max(0.2);
         let mirror = |pt: Point| map_point(pt, true, cx);
         let expected = [

@@ -1,7 +1,7 @@
 //! What the browser build cannot do, and how it says so.
 //!
 //! The wasm build has no disk to open from or save to. The design lives in memory and a
-//! copy of it is written to page storage (`store_recovery` in `lib.rs`), which the web
+//! copy of it is written to page storage (`store_recovery` in `browser_recovery.rs`), which the web
 //! entry point reads back after a reload. Instead of failing inside the engine, the
 //! some export commands are stopped here and the status strip says they cannot be used yet.
 //! Open and Save are not refused: they go through the project host (`webfs.rs`).

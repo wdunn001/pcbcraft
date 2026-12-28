@@ -26,9 +26,9 @@ manual dispatch. A new push to a pull request cancels its older run. Runs on
 `main`, in the merge queue and by hand are never cancelled. Every commit on
 `main` keeps its own result. The deploy (see below) waits for it.
 
-A draft pull request runs stage 1 (Lint, Clippy, Licenses), the site checks when
-they apply and the result job. The test, wasm build and E2E jobs wait until the
-pull request is marked ready. The first job, **Changes**, lists the files the change
+A draft pull request runs Changes, Lint and the result job, nothing else. Every other
+job waits until the pull request is marked ready, so a change nobody has approved yet
+leaves the runners to the ones about to merge. A green draft run is not a full pass. The first job, **Changes**, lists the files the change
 touches. When only Markdown, `docs/`, licence files or issue templates changed,
 the Rust jobs are skipped on a pull request. Lint still runs.
 

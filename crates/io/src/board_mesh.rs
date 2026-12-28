@@ -965,7 +965,7 @@ fn new_builder<'a>(
 // --------------------------------------------------------------- transforms
 
 pub(crate) fn to_board(fp: &Footprint, local: Point) -> Point {
-    fp.position.offset(local.rotate(-fp.rotation))
+    fp.place(local)
 }
 pub(crate) fn map_ring(fp: &Footprint, local: &[Point]) -> Vec<Point> {
     local.iter().map(|p| to_board(fp, *p)).collect()
@@ -1069,13 +1069,13 @@ pub fn model_matrix(
         &mul(&turn, &scale),
     );
     let flip = if bottom {
-        rot_x(180.0)
+        rot_y(180.0)
     } else {
         diag(1.0, 1.0, 1.0)
     };
     let footprint = mul(
         &translate(position.x, position.y, if bottom { 0.0 } else { thickness }),
-        &mul(&rot_z(-rotation), &flip),
+        &mul(&rot_z(rotation), &flip),
     );
     mul(&footprint, &local)
 }
@@ -1124,14 +1124,16 @@ fn marking_text(body: &ParametricBody, marking: bool) -> Option<&str> {
     body.decal.as_deref().filter(|t| !t.is_empty())
 }
 
-/// A ring in the footprint frame, flipped for a part on the bottom side.
+/// A footprint-space ring mirrored into the y up frame of the part, and flipped
+/// across its vertical axis for a part on the bottom side.
 fn local_ring(ring: &[Point], bottom: bool) -> Vec<Point> {
-    let mut out = ring.to_vec();
-    if bottom {
+    let mut out: Vec<Point> = ring
+        .iter()
+        .map(|p| Point::new(if bottom { -p.x } else { p.x }, -p.y))
+        .collect();
+    // One mirror reverses the winding; two keep it.
+    if !bottom {
         out.reverse();
-        for p in &mut out {
-            p.x = -p.x;
-        }
     }
     out
 }
@@ -1141,7 +1143,7 @@ pub fn footprint_body_matrix(fp: &Footprint, bottom: bool, thickness: f64) -> [f
     let z = if bottom { 0.0 } else { thickness };
     mul(
         &translate(fp.position.x, fp.position.y, z),
-        &rot_z(-fp.rotation),
+        &rot_z(fp.rotation),
     )
 }
 
@@ -2615,12 +2617,11 @@ mod tests {
     }
 
     #[test]
-    fn footprint_rotation_turns_the_model_with_the_canvas_sign() -> Check {
+    fn footprint_rotation_turns_the_model_counter_clockwise() -> Check {
         let model = unit_model([0.0; 3], [0.0; 3], 1.0);
         let m = model_matrix(&model, Point::new(0.0, 0.0), 90.0, false, 0.0);
         let v = apply_matrix(&m, [1.0, 0.0, 0.0]);
-        let canvas = Point::new(1.0, 0.0).rotate(-90.0);
-        assert!(close(v[0], canvas.x) && close(v[1], canvas.y), "{v:?}");
+        assert!(close(v[0], 0.0) && close(v[1], 1.0), "{v:?}");
         Ok(())
     }
 

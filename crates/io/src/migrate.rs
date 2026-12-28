@@ -24,7 +24,9 @@ type Step = (u32, fn(Value) -> Result<Value, String>);
 /// Every released step, oldest first. Version 1 is the first format this
 /// project wrote. Version 2 makes the board outline always present: a board
 /// that was a plain width and height gets the rectangle outline of that size.
-const STEPS: &[Step] = &[(1, rectangle_outline_step)];
+/// Version 3 changes how footprints are placed; its geometry is rewritten by
+/// `orientation::upgrade` on the typed document.
+const STEPS: &[Step] = &[(1, rectangle_outline_step), (2, Ok)];
 
 /// Version 1 to 2: a board with no outline gets a rectangle outline built from
 /// its width and height, so the shape is the definition of the board.
@@ -106,14 +108,25 @@ fn migrate_to(value: Value, steps: &[Step], target: u32) -> Result<Value, String
     Ok(value)
 }
 
+/// Migrate and deserialise a design without validating it. Every reader of a
+/// design file goes through here, so none can skip a format change.
+pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let written = value.get("version").and_then(Value::as_u64);
+    let mut project: Project =
+        serde_json::from_value(migrate(value)?).map_err(|e| e.to_string())?;
+    if written.is_some_and(|v| v < 3) {
+        crate::orientation::upgrade(&mut project);
+    }
+    Ok(project)
+}
+
 /// Read a design from its file text: migrate, deserialise, then validate.
 ///
 /// This is the one place that turns text into a `Project`, so a new entry point
 /// gets the migration chain by calling it.
 pub fn read_project(text: &str) -> Result<Project, String> {
-    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let mut project: Project =
-        serde_json::from_value(migrate(value)?).map_err(|e| e.to_string())?;
+    let mut project = parse_project(text)?;
     project.adopt_legacy_page_titles();
     project.validate()?;
     Ok(project)
@@ -245,8 +258,7 @@ mod tests {
         Ok(())
     }
 
-    /// A two-step chain from format 1 to format 3: version 3 is not released,
-    /// so this runs the walker alone.
+    /// A made up two-step chain from format 1 to format 3, to run the walker alone.
     #[test]
     fn the_chain_walks_one_version_at_a_time() -> Result<(), String> {
         let steps: &[Step] = &[(1, second), (2, third)];

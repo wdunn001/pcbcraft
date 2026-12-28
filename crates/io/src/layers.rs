@@ -159,7 +159,7 @@ fn shrink_outline(points: &[Point], margin: f64) -> Vec<Point> {
 fn footprint_pad_outline(f: &Footprint, pad: &pcbcraft_doc::Pad) -> Vec<Point> {
     pad.outline_points()
         .into_iter()
-        .map(|local| f.position.offset(local.rotate(-f.rotation)))
+        .map(|local| f.place(local))
         .collect()
 }
 
@@ -226,7 +226,7 @@ fn silk_layer(top: bool) -> &'static str {
 }
 
 fn push_graphic(shapes: &mut Vec<Shape>, g: &Graphic, origin: Point, rotation: f64, p: &Project) {
-    let map = |pt: Point| fabrication_point(p, origin.offset(pt.rotate(-rotation)));
+    let map = |pt: Point| fabrication_point(p, pcbcraft_doc::place_local(origin, rotation, pt));
     match g {
         Graphic::Line {
             start, end, width, ..
@@ -568,7 +568,7 @@ pub fn layer_shapes(p: &Project, layer: FabLayer) -> Result<LayerShapes, String>
                         continue;
                     }
                     let local = pad.offset.offset(drill.offset.rotate(-g.rotation));
-                    let world = f.position.offset(local.rotate(-f.rotation));
+                    let world = f.place(local);
                     push_drill_hole(&mut out.shapes, world, d, mark, p);
                 }
             }
@@ -728,7 +728,7 @@ pub fn drill_centers(p: &Project) -> Vec<Point> {
                 continue;
             }
             let local = pad.offset.offset(drill.offset.rotate(-g.rotation));
-            let world = f.position.offset(local.rotate(-f.rotation));
+            let world = f.place(local);
             out.push(fabrication_point(p, world));
         }
     }

@@ -659,8 +659,8 @@ mod tests {
                 library: "proj".into(),
                 definition: test_fp(vec![Graphic::Rectangle {
                     layer: "F.SilkS".into(),
-                    start: Point::new(10.0, 10.0),
-                    end: Point::new(20.0, 20.0),
+                    start: Point::new(10.0, -20.0),
+                    end: Point::new(20.0, -10.0),
                     width: 0.12,
                     fill: "solid".into(),
                 }]),

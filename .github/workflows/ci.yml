@@ -1,6 +1,6 @@
 # Pull request and main gate. Four stages, each job runs one `cargo xtask`
 # command (or one build), so any failure reproduces locally with the same
-# command. Stage 1 is the only stage a draft pull request runs. See docs/ci.md.
+# command. A draft pull request runs Changes and Lint only. See docs/ci.md.
 name: CI
 
 on:
@@ -138,7 +138,7 @@ jobs:
         if: ${{ always() }}
         uses: ./.github/actions/job-summary
 
-  # Stage 1: cheap checks, fail fast. Drafts run this stage only.
+  # Stage 1: cheap checks, fail fast. A draft runs only Lint of these.
   lint:
     name: Lint
     runs-on: ubuntu-24.04
@@ -182,7 +182,7 @@ jobs:
   clippy:
     name: Clippy
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -210,7 +210,7 @@ jobs:
   deny:
     name: Licenses and advisories
     needs: changes
-    if: needs.changes.outputs.deny == 'true'
+    if: needs.changes.outputs.deny == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -640,12 +640,13 @@ jobs:
         if: ${{ always() && needs.changes.outputs.stories != 'false' }}
         uses: ./.github/actions/job-summary
 
-  # The marketing site and user guide (Astro). Runs when site/, docs/ or this workflow changes.
+  # The marketing site and user guide (Astro). Runs when site/, docs/ or this workflow changes,
+  # once the pull request is no longer a draft.
   # Every command is one npm script in site/package.json, so a failure reproduces locally.
   site:
     name: Site
     needs: changes
-    if: needs.changes.outputs.site == 'true'
+    if: needs.changes.outputs.site == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -692,7 +693,7 @@ jobs:
         run: |
           mkdir -p "$PW_DIR"
           (cd "$PW_DIR" && npm init -y >/dev/null && npm install --no-audit --no-fund playwright-core@1.50.1 axe-core@4.13.0)
-          (cd "$PW_DIR" && npx --yes playwright@1.50.1 install chromium)
+          (cd "$PW_DIR" && node node_modules/playwright-core/cli.js install chromium)
           node scripts/check-a11y.mjs
       - name: Job summary
         if: ${{ always() }}

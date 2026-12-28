@@ -81,6 +81,7 @@ fn a_rejected_mouser_key_gives_a_plain_message()
 #[derive(Default)]
 struct Capture(Mutex<Vec<HttpRequest>>);
 
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for Capture {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         self.0

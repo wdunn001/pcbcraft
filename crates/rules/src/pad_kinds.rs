@@ -74,7 +74,7 @@ pub(super) fn openings(project: &Project, side: Layer) -> Vec<Opening> {
             let mut ring: Vec<Point> = pad
                 .outline_points()
                 .into_iter()
-                .map(|v| f.position.offset(v.rotate(-f.rotation)))
+                .map(|v| f.place(v))
                 .collect();
             if ring.len() > 1 && ring.first() == ring.last() {
                 ring.pop();

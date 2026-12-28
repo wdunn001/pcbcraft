@@ -65,7 +65,7 @@ fn drills(project: &Project) -> Vec<Drill> {
             let Some(d) = pad.drill_capsule() else {
                 continue;
             };
-            let world = |p: Point| f.position.offset(p.rotate(-f.rotation));
+            let world = |p: Point| f.place(p);
             all.push(Drill {
                 kind: DrillKind::Pad,
                 owner: f.id,

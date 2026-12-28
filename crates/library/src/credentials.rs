@@ -1,5 +1,6 @@
 //! Storage for per-user distributor keys. Keys never belong in project files.
 
+use pcbcraft_platform::{SecretError, SecretStore};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,25 @@ impl KeyStore for MemoryKeyStore {
             .map_err(|_| CredentialError::Failed("the key store lock failed".into()))?
             .remove(name);
         Ok(())
+    }
+}
+
+fn secret_error(err: CredentialError) -> SecretError {
+    SecretError::Failed(err.to_string())
+}
+
+/// Contract: crates/platform/src/secret.rs
+impl SecretStore for MemoryKeyStore {
+    fn get(&self, name: &str) -> Result<Option<String>, SecretError> {
+        KeyStore::get(self, name).map_err(secret_error)
+    }
+
+    fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        KeyStore::set(self, name, value).map_err(secret_error)
+    }
+
+    fn delete(&self, name: &str) -> Result<(), SecretError> {
+        KeyStore::delete(self, name).map_err(secret_error)
     }
 }
 

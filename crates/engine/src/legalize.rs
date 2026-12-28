@@ -184,7 +184,7 @@ fn footprint_extent(p: &Project, f: &Footprint) -> (Point, Point) {
     let mut lo = Point::new(f64::MAX, f64::MAX);
     let mut hi = Point::new(f64::MIN, f64::MIN);
     for pt in &points {
-        let rel = pt.rotate(-f.rotation);
+        let rel = f.turn(*pt);
         lo = Point::new(lo.x.min(rel.x), lo.y.min(rel.y));
         hi = Point::new(hi.x.max(rel.x), hi.y.max(rel.y));
     }

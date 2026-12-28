@@ -139,7 +139,7 @@ fn part_of(p: &Project, f: &Footprint, scope: &Scope) -> Part {
     let world: Vec<Point> = f
         .drawing_points(p)
         .into_iter()
-        .map(|q| f.position.offset(q.rotate(-f.rotation)))
+        .map(|q| f.place(q))
         .collect();
     let (mut lo, mut hi) = (f.position, f.position);
     for q in &world {

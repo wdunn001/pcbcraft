@@ -13,7 +13,8 @@ persistent accent and grid. Zoom about the cursor, middle-button pan. A drag
 held against an edge of the canvas scrolls the view that way. The speed rises
 with how far the pointer goes into the margin. A selection box, a part or a
 track end can therefore be taken past what is already on screen. Periodic
-project recovery, including on a normal close.
+project recovery, including on a normal close. The browser build says when
+recovery storage is off for the open design.
 
 ## Schematic
 

@@ -1828,6 +1828,42 @@ fn a_newcomer_cancels_the_chooser_and_nothing_changes() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_closes_the_load_chooser_with_escape_from_the_path_field() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
+    app.refresh();
+    let ctx = egui::Context::default();
+    tap_id(&ctx, &mut app, "tab:Collections")?;
+    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Load library")?;
+    assert!(
+        app.chooser_open(),
+        "Load library opens the chooser outside settings"
+    );
+    tap_id(&ctx, &mut app, "textinput:Folder path")?;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Text("still-typing".to_owned())],
+        egui::Modifiers::NONE,
+    );
+    key(&ctx, &mut app, egui::Key::Escape);
+    assert!(
+        !app.chooser_open(),
+        "Escape closes the Load chooser while the path field has focus"
+    );
+    assert!(
+        app.library.editor.notice.is_none(),
+        "Escape drops the pick and loads nothing"
+    );
+    assert!(
+        !app.prefs_ui.open && !app.project_settings.open,
+        "Escape on a standalone chooser does not open a settings dialog"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_switches_the_collection_between_symbols_and_footprints_and_names_an_export_folder()
 -> Result<(), String> {
     let (_own, _shared, mut app, ctx) = libraries_page("kinds")?;

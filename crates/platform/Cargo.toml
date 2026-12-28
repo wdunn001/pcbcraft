@@ -1,0 +1,13 @@
+[package]
+name = "pcbcraft-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pcbcraft-clock.workspace = true
+thiserror.workspace = true

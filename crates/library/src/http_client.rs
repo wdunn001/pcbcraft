@@ -3,63 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One outbound call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: BTreeMap<String, String>,
-    pub body: Vec<u8>,
-}
-
-/// Answer from the transport.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub headers: BTreeMap<String, String>,
-    pub body: Vec<u8>,
-}
-
-/// Why a call did not return a response body.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum HttpError {
-    #[error("{0}")]
-    Failed(String),
-}
-
-/// The route a distributor API call takes. The desktop app and the web page each
-/// have one; a further route (a helper or a relay) is one more implementation.
-///
-/// # Implementations
-/// - `apps/pcbcraft/src/distributor_http.rs`
-/// - `apps/pcbcraft/src/providers.rs`
-/// - `crates/library/src/web_http.rs`
-/// - `crates/library/src/http_client.rs` (`RecordedHttp`, tests)
-pub trait HttpClient: Send + Sync {
-    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError>;
-
-    /// Whether this route can reach `host` at all. A source whose host it cannot reach is not offered.
-    fn reaches(&self, _host: &str) -> bool {
-        true
-    }
-
-    /// True when [`HttpClient::call`] returns only once the reply is in. A route that
-    /// cannot wait, such as a web page, answers with an error until a later call.
-    fn blocks(&self) -> bool {
-        true
-    }
-
-    /// Requests sent that have no answer yet.
-    fn waiting(&self) -> usize {
-        0
-    }
-
-    /// How many calls have been answered "not yet". A caller that sees this change
-    /// across one piece of work knows that work was partial and asks again.
-    fn pending_served(&self) -> u64 {
-        0
-    }
-}
+pub use pcbcraft_platform::{HttpClient, HttpError, HttpRequest, HttpResponse};
 
 /// Replays recorded answers in order.
 pub struct RecordedHttp {
@@ -80,6 +24,7 @@ impl RecordedHttp {
     }
 }
 
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for RecordedHttp {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         let i = self.step.fetch_add(1, Ordering::SeqCst);

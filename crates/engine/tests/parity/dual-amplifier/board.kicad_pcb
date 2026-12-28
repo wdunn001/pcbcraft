@@ -81,5 +81,5 @@
  (segment (start 47.5 7) (end 55 7) (width 0.3) (layer "F.Cu") (net 6) (uuid 00000001-0000-4000-8000-000000000056))
  (segment (start 55 7) (end 55 30) (width 0.3) (layer "F.Cu") (net 6) (uuid 00000001-0000-4000-8000-000000000057))
  (segment (start 55 30) (end 50.5 30) (width 0.3) (layer "F.Cu") (net 6) (uuid 00000001-0000-4000-8000-000000000058))
- (gr_rect (start 0 0) (end 60 40) (stroke (width 0.05) (type solid)) (fill none) (layer "Edge.Cuts"))
+ (gr_poly (pts (start 0 40) (start 60 40) (start 60 0) (start 0 0)) (stroke (width 0.05) (type solid)) (fill none) (layer "Edge.Cuts"))
 )

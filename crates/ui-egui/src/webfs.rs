@@ -417,6 +417,7 @@ impl App {
                                 self.change_tab(Tab::Schematic);
                                 self.home_open = false;
                                 self.message = t!("webfs.opened", name = name);
+                                self.note_reroute();
                                 finished = true;
                             }
                         }

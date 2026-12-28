@@ -183,7 +183,7 @@ pub(crate) fn silk_findings(project: &Project) -> Vec<Finding> {
                 let outline: Vec<Point> = pad
                     .outline_points()
                     .into_iter()
-                    .map(|v| f.position.offset(v.rotate(-f.rotation)))
+                    .map(|v| f.place(v))
                     .collect();
                 nearest = nearest.min(ink_to_pad(&ink, &outline) - margin);
             }

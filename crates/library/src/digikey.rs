@@ -290,6 +290,7 @@ impl PartSource for DigiKeySource {
 
 struct ClockProxy(Arc<dyn Clock>);
 
+/// Contract: crates/platform/src/clock.rs
 impl Clock for ClockProxy {
     fn now_secs(&self) -> u64 {
         self.0.now_secs()

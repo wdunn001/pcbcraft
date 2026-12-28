@@ -136,7 +136,7 @@ pub(crate) fn pad_aperture(
                 outline
                     .into_iter()
                     .map(|v| {
-                        let board = footprint.position.offset(v.rotate(-footprint.rotation));
+                        let board = footprint.place(v);
                         let file = to_file(board);
                         Point::new(file.x - origin.x, file.y - origin.y)
                     })
@@ -259,7 +259,7 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
                         outline
                             .into_iter()
                             .map(|v| {
-                                let board = to_gerber(f.position.offset(v.rotate(-f.rotation)));
+                                let board = to_gerber(f.place(v));
                                 Point::new(board.x - origin.x, board.y - origin.y)
                             })
                             .collect(),
@@ -591,9 +591,7 @@ fn pad_opening(f: &Footprint, pad: &Pad, margin: f64) -> Result<Opening, String>
             let points = grown
                 .into_iter()
                 .map(|v| {
-                    let v = v
-                        .offset(Point::new(-pad.offset.x, -pad.offset.y))
-                        .rotate(-f.rotation);
+                    let v = f.turn(v.offset(Point::new(-pad.offset.x, -pad.offset.y)));
                     (microns(v.x), microns(v.y))
                 })
                 .collect();
@@ -706,7 +704,7 @@ fn silk_openings(p: &Project, layer: Layer) -> Vec<(Point, Point)> {
             let outline: Vec<Point> = pad
                 .outline_points()
                 .into_iter()
-                .map(|v| f.position.offset(v.rotate(-f.rotation)))
+                .map(|v| f.place(v))
                 .collect();
             let mut frame = bounds(&outline);
             frame.0 = Point::new(frame.0.x - margin, frame.0.y - margin);
@@ -1412,7 +1410,7 @@ mod tests {
         let project = fixture()?;
         let front = gerber_parser(&gerber_silk(&project, Layer::Front)?)?;
         assert!(
-            front.draws.contains(&Point::new(8.0, 11.0)),
+            front.draws.contains(&Point::new(8.0, 9.0)),
             "the front silk line starts here: {:?}",
             front.draws
         );
@@ -1422,22 +1420,22 @@ mod tests {
             front.draws
         );
         assert!(
-            !front.draws.iter().any(|p| p.x == 8.8 && p.y == 9.9),
+            !front.draws.iter().any(|p| p.x == 8.8 && p.y == 10.1),
             "silk inside a mask opening is dropped: {:?}",
             front.draws
         );
         assert!(
-            !front.draws.contains(&Point::new(-8.0, 9.0)),
+            !front.draws.contains(&Point::new(8.0, 11.0)),
             "the back line stays off the front file"
         );
         let back = gerber_parser(&gerber_silk(&project, Layer::Back)?)?;
         assert!(
-            back.draws.contains(&Point::new(8.0, 9.0)),
+            back.draws.contains(&Point::new(8.0, 11.0)),
             "the back silk line keeps design x: {:?}",
             back.draws
         );
         assert!(
-            !back.draws.contains(&Point::new(8.0, 11.0)),
+            !back.draws.contains(&Point::new(8.0, 9.0)),
             "the front line stays off the back file"
         );
         let text = gerber_silk(&project, Layer::Front)?;

@@ -1,7 +1,8 @@
 //! Keeping the library list's source switches and the saved names of sources that are off in step.
 //!
 //! Context: issue #1799. The switches are drawn on the Sources page of the Library tab
-//! (`library_workspace/sources.rs`). The four app wide sources are the ones the library list
+//! (`library_workspace/sources.rs`) and on the Libraries tab of Preferences
+//! (`preferences/libraries_tab.rs`). The four app wide sources are the ones the library list
 //! already filters by: Built in, This project, Installed and the Open library. A linked folder
 //! that is off keeps a `folder:<path>` name, which this module leaves alone.
 //! Local rules: the names of sources that are off are kept, so they stay off after a restart.
@@ -12,6 +13,7 @@
 //!
 //! # Do not
 //! - Draw anything here; the Sources page owns the controls.
+
 use crate::App;
 
 /// Stored names of the four sources, in the order of the list.

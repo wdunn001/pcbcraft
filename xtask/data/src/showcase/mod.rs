@@ -551,7 +551,7 @@ pub fn findings_variant(base: &pcbcraft_doc::Project) -> Res<pcbcraft_doc::Proje
     }
     g.cmd(
         "text.place",
-        json!({"text": "HOT", "position": {"x": 3.0, "y": 44.4}, "size": 1.4, "layer": "F.Cu"}),
+        json!({"text": "HOT", "position": {"x": 3.0, "y": board::up(44.4)}, "size": 1.4, "layer": "F.Cu"}),
     )?;
     g.cmd(
         "project.rename",
@@ -756,7 +756,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xe2e6_705d_4e79_e29f, 108_984),
+            (0x031a_ed98_5892_e2bc, 108_901),
             "the schematic drawing changed the board"
         );
         Ok(())

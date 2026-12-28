@@ -336,7 +336,7 @@ fn collect_drill_hits(p: &Project) -> Result<Vec<DrillHit>, String> {
             }
             let span = wide - narrow;
             let local = pad.offset.offset(drill.offset.rotate(-g.rotation));
-            let world = f.position.offset(local.rotate(-f.rotation));
+            let world = f.place(local);
             let (ux, uy) = if span < 1e-9 {
                 (0.0, 0.0)
             } else {
@@ -345,7 +345,7 @@ fn collect_drill_hits(p: &Project) -> Result<Vec<DrillHit>, String> {
                 } else {
                     Point::new(0.0, span / 2.0)
                 };
-                let dir = axis.rotate(-(g.rotation + f.rotation));
+                let dir = f.turn(axis.rotate(-g.rotation));
                 (dir.x, dir.y)
             };
             hits.push(DrillHit {

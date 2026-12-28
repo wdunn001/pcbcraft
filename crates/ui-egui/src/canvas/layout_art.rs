@@ -471,7 +471,7 @@ impl App {
                 Point::new(lo.x - m, hi.y + m),
             ]
             .into_iter()
-            .map(|q| camera.screen(f.position.offset(q.rotate(-f.rotation)), rect))
+            .map(|q| camera.screen(f.place(q), rect))
             .collect()
         };
         Some((boxed(0.3), boxed(0.9)))

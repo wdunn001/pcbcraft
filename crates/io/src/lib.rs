@@ -40,6 +40,7 @@ mod mesh_material;
 mod migrate;
 mod model_preview;
 mod model_vendor_zip;
+mod orientation;
 mod parametric_body;
 mod placement_flavour;
 #[cfg(feature = "plugin-firmware-target")]
@@ -398,10 +399,9 @@ pub fn load_for_open(path: &Path) -> Result<Project, String> {
 /// # Do not
 /// - Touch the file system here; this runs in the browser build.
 pub fn load_text_for_open(text: &str) -> Result<Project, String> {
-    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     // The document model reads copper layer names against the stackup itself
     // (legacy files without the naming marker keep their index-derived names).
-    let mut project: Project = serde_json::from_value(root).map_err(|e| e.to_string())?;
+    let mut project = migrate::parse_project(text)?;
     migrate_loaded_project(&mut project)?;
     Ok(project)
 }
@@ -550,7 +550,7 @@ pub fn open_document(bytes: &[u8], filename_hint: &str) -> Result<OpenKind, Stri
             file.library.validate()?;
             return Ok(OpenKind::Library(Box::new(file.library)));
         }
-        if let Ok(mut project) = serde_json::from_str::<Project>(text)
+        if let Ok(mut project) = migrate::parse_project(text)
             && migrate_loaded_project(&mut project).is_ok()
             && project.validate().is_ok()
         {
@@ -806,8 +806,8 @@ pub fn archive_project(bytes: &[u8]) -> Result<Project, String> {
     }
     let design = design.ok_or_else(|| "archive holds no design.json".to_string())?;
     let text = std::str::from_utf8(design).map_err(|_| "design.json is not UTF-8".to_string())?;
-    let project: Project =
-        serde_json::from_str(text).map_err(|e| format!("design.json is invalid: {e}"))?;
+    let project =
+        migrate::parse_project(text).map_err(|e| format!("design.json is invalid: {e}"))?;
     project
         .validate()
         .map_err(|e| format!("archived design is invalid: {e}"))?;
@@ -1203,10 +1203,8 @@ impl PdfPage {
 fn pdf_graphic(
     page: &mut impl DrawPage,
     g: &pcbcraft_library::Graphic,
-    at: Point,
-    rotation: f64,
+    spin: impl Fn(Point) -> Point,
 ) -> Result<(), String> {
-    let spin = |p: Point| at.offset(p.rotate(-rotation));
     if let pcbcraft_library::Graphic::Text {
         position,
         size,
@@ -1369,20 +1367,20 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
                             .replace("%R", &c.reference)
                             .replace("%V", &c.value);
                     }
-                    pdf_graphic(page, &g, f.position, f.rotation)?;
+                    pdf_graphic(page, &g, |local| f.place(local))?;
                 }
             }
             for pad in &f.pads {
                 let points: Vec<Point> = pad
                     .outline_points()
                     .into_iter()
-                    .map(|pos| f.position.offset(pos.rotate(-f.rotation)))
+                    .map(|pos| f.place(pos))
                     .collect();
                 page.path(&points, pad_gold, 0.0, true)?;
                 let drill: Vec<Point> = pad
                     .drill_outline_points()
                     .into_iter()
-                    .map(|pos| f.position.offset(pos.rotate(-f.rotation)))
+                    .map(|pos| f.place(pos))
                     .collect();
                 if !drill.is_empty() {
                     page.path(&drill, [1.0, 1.0, 1.0], 0.0, true)?;
@@ -1392,9 +1390,7 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
                 let (min, max) = footprint_bounds(p, f);
                 let label_x = (min.x + max.x) / 2.0;
                 for (label, y) in [(&c.reference, min.y - 1.2), (&c.value, max.y + 1.2)] {
-                    let point = f
-                        .position
-                        .offset(Point::new(label_x, y).rotate(-f.rotation));
+                    let point = f.place(Point::new(label_x, y));
                     page.text(point, 1.0, ink, label)?;
                 }
             }
@@ -1448,7 +1444,9 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
                     .iter()
                     .filter(|g| (g.unit == 0 || g.unit == library.unit) && g.body_style <= 1)
                 {
-                    pdf_graphic(page, &g.primitive, c.position, c.rotation)?;
+                    pdf_graphic(page, &g.primitive, |local| {
+                        c.position.offset(local.rotate(-c.rotation))
+                    })?;
                 }
                 for pin in library.definition.pins.iter().filter(|pin| {
                     (pin.unit == 0 && library.unit == 1 || pin.unit == library.unit)
@@ -2064,12 +2062,12 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
                 pad.number,
                 i + 1,
                 if back { -pad.offset.x } else { pad.offset.x },
-                pad.offset.y
+                -pad.offset.y
             ));
         }
         side.push_str("\tEndComponent\n");
         for pad in &f.pads {
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             let through = pad
                 .geometry
                 .as_ref()
@@ -2738,7 +2736,7 @@ pub fn step_board_with_models(
             let ring: Vec<Point> = pad
                 .outline_points()
                 .into_iter()
-                .map(|pos| footprint.position.offset(pos.rotate(-footprint.rotation)))
+                .map(|pos| footprint.place(pos))
                 .collect();
             let faces = doc.prism(&ring, depth, true)?;
             if faces.is_empty() {
@@ -2890,7 +2888,7 @@ pub fn vrml_board(p: &Project) -> Result<String, String> {
             rings.push((
                 pad.outline_points()
                     .into_iter()
-                    .map(|pos| footprint.position.offset(pos.rotate(-footprint.rotation)))
+                    .map(|pos| footprint.place(pos))
                     .collect(),
                 0.0,
                 depth,
@@ -2983,6 +2981,8 @@ fn f64s(v: f64) -> String {
 pub fn kicad_board(p: &Project) -> Result<String, String> {
     p.validate()?;
     let b = &p.board;
+    // Board files are y down; footprint-local geometry is already in that space.
+    let down = |point: Point| Point::new(point.x, b.height - point.y);
     let mut s = format!(
         "(kicad_pcb (version 20240108) (generator \"pcbcraft\")\n (general (thickness {})){}\n (layers{} (34 \"B.Paste\" user) (35 \"F.Paste\" user) (36 \"B.SilkS\" user \"b.silkscreen\") (37 \"F.SilkS\" user \"f.silkscreen\") (38 \"B.Mask\" user) (39 \"F.Mask\" user) (44 \"Edge.Cuts\" user) (46 \"B.CrtYd\" user) (47 \"F.CrtYd\" user) (48 \"B.Fab\" user) (49 \"F.Fab\" user))\n (setup{} (pad_to_mask_clearance 0))\n (net 0 \"\")\n",
         f64s(b.thickness),
@@ -3035,7 +3035,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
         let label_x = (min.x + max.x) / 2.0;
         let reference_y = min.y - 1.2;
         let value_y = max.y + 1.2;
-        s.push_str(&format!(" (footprint {} (layer \"{}\") {} (at {} {} {})\n (property \"Reference\" {} (at {label_x} {reference_y} {}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n (property \"Value\" {} (at {label_x} {value_y} {}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n (attr {attr})\n",quote(&name),if f.board_side() == pcbcraft_doc::Layer::Back { "B.Cu" } else { "F.Cu" },uuid_node(&f.preserved, f.id, 1),f64s(f.position.x),f64s(f.position.y),f64s(f.rotation),quote(&c.reference),f64s(f.rotation),quote(&c.value),f64s(f.rotation)));
+        s.push_str(&format!(" (footprint {} (layer \"{}\") {} (at {} {} {})\n (property \"Reference\" {} (at {label_x} {reference_y} {}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n (property \"Value\" {} (at {label_x} {value_y} {}) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n (attr {attr})\n",quote(&name),if f.board_side() == pcbcraft_doc::Layer::Back { "B.Cu" } else { "F.Cu" },uuid_node(&f.preserved, f.id, 1),f64s(f.position.x),f64s(down(f.position).y),f64s(f.rotation),quote(&c.reference),f64s(f.rotation),quote(&c.value),f64s(f.rotation)));
         if let Some(library) = &c.library_footprint {
             if let Some(m) = &library.definition.model {
                 s.push_str(&format!(
@@ -3147,11 +3147,11 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 s.push_str(&format!(
                     " (arc (start {} {}) (mid {} {}) (end {} {}) (width {}) (layer {}) (net {}) {}",
                     t.start.x,
-                    t.start.y,
+                    down(t.start).y,
                     mid.x,
-                    mid.y,
+                    down(mid).y,
                     t.end.x,
-                    t.end.y,
+                    down(t.end).y,
                     t.width,
                     quote(&p.layer_name(t.layer)),
                     ordinal(Some(t.net)),
@@ -3164,9 +3164,9 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 s.push_str(&format!(
                     " (segment (start {} {}) (end {} {}) (width {}) (layer {}) (net {}) {}",
                     t.start.x,
-                    t.start.y,
+                    down(t.start).y,
                     t.end.x,
-                    t.end.y,
+                    down(t.end).y,
                     t.width,
                     quote(&p.layer_name(t.layer)),
                     ordinal(Some(t.net)),
@@ -3182,7 +3182,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
         s.push_str(&format!(
             " (via (at {} {}) (size {}) (drill {}) (layers {} {}) (net {}) {}",
             v.position.x,
-            v.position.y,
+            down(v.position).y,
             v.diameter,
             v.drill,
             quote(&p.layer_name(top)),
@@ -3214,7 +3214,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
             if z.filled { "yes" } else { "no" }
         ));
         for pt in z.outline.iter().take(z.outline.len().saturating_sub(1)) {
-            s.push_str(&format!(" (xy {} {})", pt.x, pt.y));
+            s.push_str(&format!(" (xy {} {})", pt.x, down(*pt).y));
         }
         s.push_str("))\n");
         write_preserved_inline(&mut s, &z.preserved);
@@ -3235,14 +3235,14 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
             allowed(k.vias),
             allowed(k.pads),
             allowed(k.zones),
-            r.x, r.y, r.x + r.width, r.y, r.x + r.width, r.y + r.height, r.x, r.y + r.height
+            r.x, b.height - r.y - r.height, r.x + r.width, b.height - r.y - r.height, r.x + r.width, b.height - r.y, r.x, b.height - r.y
         ));
     }
     match &b.outline {
         Some(o) => {
             s.push_str(" (gr_poly (pts");
             for pt in o {
-                s.push_str(&format!(" (start {} {})", f64s(pt.x), f64s(pt.y)));
+                s.push_str(&format!(" (start {} {})", f64s(pt.x), f64s(down(*pt).y)));
             }
             s.push_str(
                 ") (stroke (width 0.05) (type solid)) (fill none) (layer \"Edge.Cuts\"))\n",
@@ -3256,6 +3256,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
     }
     for c in &b.cutouts {
         if let Some((center, radius)) = c.as_circle() {
+            let center = down(center);
             s.push_str(&format!(
                 " (gr_circle (center {} {}) (end {} {}) (stroke (width 0.05) (type solid)) (fill none) (layer \"Edge.Cuts\") (uuid {}))\n",
                 f64s(center.x),
@@ -3266,7 +3267,10 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
             ));
             continue;
         }
-        let at = |name: &str, p: Point| format!("({name} {} {})", f64s(p.x), f64s(p.y));
+        let at = |name: &str, p: Point| {
+            let p = down(p);
+            format!("({name} {} {})", f64s(p.x), f64s(p.y))
+        };
         for (i, segment) in board_edge::cutout_segments(c).iter().enumerate() {
             let (shape, ends) = match segment {
                 board_edge::EdgeSegment::Line { from, to } => (
@@ -3592,7 +3596,7 @@ fn project_drill_hits(p: &Project) -> Result<Vec<ProjectDrillHit>, String> {
             }
             let span = ((wide - narrow) * 1_000.0).round() as u64;
             let local = pad.offset.offset(drill.offset.rotate(-g.rotation));
-            let world = f.position.offset(local.rotate(-f.rotation));
+            let world = f.place(local);
             let (ux, uy) = if span == 0 {
                 (0.0, 0.0)
             } else {
@@ -3601,7 +3605,7 @@ fn project_drill_hits(p: &Project) -> Result<Vec<ProjectDrillHit>, String> {
                 } else {
                     Point::new(0.0, (wide - narrow) / 2.0)
                 };
-                let dir = axis.rotate(-(g.rotation + f.rotation));
+                let dir = f.turn(axis.rotate(-g.rotation));
                 (dir.x, dir.y)
             };
             push(
@@ -5945,7 +5949,7 @@ pub fn ipc356_netlist(p: &Project) -> Result<String, String> {
                 Some(n) => *numbers.get(&n).ok_or("pad references an unknown net")?,
                 None => 0,
             };
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             if !world.x.is_finite() || !world.y.is_finite() {
                 return Err("pad position is not a number".into());
             }
@@ -6033,7 +6037,7 @@ pub fn testpoints_csv(p: &Project) -> Result<String, String> {
         let back = f.board_side() == pcbcraft_doc::Layer::Back;
         let side = if back { "bottom" } else { "top" };
         for pad in &f.pads {
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             if !world.x.is_finite() || !world.y.is_finite() {
                 return Err("pad position is not a number".into());
             }
@@ -6130,7 +6134,7 @@ pub fn plot_csv(p: &Project) -> Result<String, String> {
             let Some(geometry) = &pad.geometry else {
                 continue;
             };
-            let centre = f.position.offset(geometry.position.rotate(-f.rotation));
+            let centre = f.place(geometry.position);
             let points = [(centre.x, centre.y)];
             for layer in f.pad_geometry_layers(pad) {
                 let name = match layer.as_str() {
@@ -6254,7 +6258,7 @@ pub fn cmp_text(p: &Project) -> Result<String, String> {
             .ok_or("footprint references an unknown component")?;
         for pad in &f.pads {
             let back = f.board_side() == pcbcraft_doc::Layer::Back;
-            let at = f.position.offset(pad.offset.rotate(-f.rotation));
+            let at = f.place(pad.offset);
             components.push(format!(
                 "$CD {}\t{}\t{}\t{}\t{}\t{}\t0",
                 c.reference,
@@ -6348,7 +6352,7 @@ pub fn gencad_text(p: &Project) -> Result<String, String> {
             if records > MAX_RECORDS {
                 return Err("interchange file exceeds the record limit".into());
             }
-            let at = f.position.offset(pad.offset.rotate(-f.rotation));
+            let at = f.place(pad.offset);
             let back = f.board_side() == pcbcraft_doc::Layer::Back;
             let shape = match pad
                 .geometry
@@ -6547,7 +6551,7 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
         ));
         for pad in &f.pads {
             bump(&mut count)?;
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             out.push_str(&format!(
                 "    (pin (name {}.{}) (length 0) (at {}) (shape (circle (path (0 0)) (width {}))) (number {}))\n",
                 quote(&c.reference),
@@ -6850,7 +6854,7 @@ pub fn dxf_board(p: &Project) -> Result<String, String> {
     }
     for f in &p.board.footprints {
         for pad in &f.pads {
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             let back = f.board_side() == pcbcraft_doc::Layer::Back;
             let layer = if back { "B_Pads" } else { "F_Pads" };
             let geometry = match &pad.geometry {
@@ -7411,8 +7415,8 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
                 .and_then(|c| c.library_footprint.as_ref())
             {
                 s.push_str(&format!(
-                    "<g transform=\"translate({} {}) rotate({})\">",
-                    f.position.x, f.position.y, -f.rotation
+                    "<g transform=\"translate({} {}) rotate({}) scale(1 -1)\">",
+                    f.position.x, f.position.y, f.rotation
                 ));
                 for g in &library.definition.graphics {
                     let mut g = g.clone();
@@ -7433,13 +7437,13 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
                 let points = pad
                     .outline_points()
                     .into_iter()
-                    .map(|pos| f.position.offset(pos.rotate(-f.rotation)))
+                    .map(|pos| f.place(pos))
                     .collect::<Vec<_>>();
                 s.push_str(&svg_path(&points, "#e6c27d", 0.0, "#e6c27d"));
                 let drill = pad
                     .drill_outline_points()
                     .into_iter()
-                    .map(|pos| f.position.offset(pos.rotate(-f.rotation)))
+                    .map(|pos| f.place(pos))
                     .collect::<Vec<_>>();
                 if !drill.is_empty() {
                     s.push_str(&format!(
@@ -7453,9 +7457,7 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
                 let (min, max) = footprint_bounds(p, f);
                 let label_x = (min.x + max.x) / 2.0;
                 for (label, y) in [(&c.reference, min.y - 1.2), (&c.value, max.y + 1.2)] {
-                    let point = f
-                        .position
-                        .offset(Point::new(label_x, y).rotate(-f.rotation));
+                    let point = f.place(Point::new(label_x, y));
                     s.push_str(&format!("<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-size=\"1\" transform=\"rotate({} {} {})\">{}</text>",point.x,point.y,-f.rotation,point.x,point.y,escape(label)));
                 }
             }
@@ -8402,25 +8404,20 @@ pub fn preview_png(p: &Project, view: &str) -> Result<Vec<u8>, String> {
                 .and_then(|c| c.library_footprint.as_ref())
             {
                 for g in &library.definition.graphics {
-                    png_graphic(
-                        &mut image,
-                        g,
-                        |point| to_pixel(f.position.offset(point.rotate(-f.rotation))),
-                        scale,
-                    );
+                    png_graphic(&mut image, g, |point| to_pixel(f.place(point)), scale);
                 }
             }
             for pad in &f.pads {
                 let points = pad
                     .outline_points()
                     .into_iter()
-                    .map(|pos| to_pixel(f.position.offset(pos.rotate(-f.rotation))))
+                    .map(|pos| to_pixel(f.place(pos)))
                     .collect::<Vec<_>>();
                 polygon(&mut image, &points, [230, 194, 125]);
                 let drill = pad
                     .drill_outline_points()
                     .into_iter()
-                    .map(|pos| to_pixel(f.position.offset(pos.rotate(-f.rotation))))
+                    .map(|pos| to_pixel(f.place(pos)))
                     .collect::<Vec<_>>();
                 polygon(&mut image, &drill, [19, 28, 41]);
             }
@@ -11688,14 +11685,14 @@ mod tests {
             "top of the box is the bottom face"
         );
         assert!(bottom.z0 < -1.0, "the box hangs below the board");
-        // Mirrored in x the courtyard spans x -3..1; the part turns by
-        // minus its rotation, so local x maps to board y as -x: 14..18
-        // around the origin (30, 15). Without the mirror it would be 12..16.
+        // Mirrored in x the courtyard spans x -3..1; the part turns counter
+        // clockwise, so local x maps to board y as x: 12..16 around the origin
+        // (30, 15). Without the mirror it would be 14..18.
         let (lo, hi) = bounds(&bottom.ring);
         assert!(((hi.x - lo.x) - 2.0).abs() < 0.01, "{lo:?} {hi:?}");
         assert!(((hi.y - lo.y) - 4.0).abs() < 0.01, "{lo:?} {hi:?}");
         assert!(((lo.x + hi.x) / 2.0 - 30.0).abs() < 0.01);
-        assert!(((lo.y + hi.y) / 2.0 - 16.0).abs() < 0.01, "{lo:?} {hi:?}");
+        assert!(((lo.y + hi.y) / 2.0 - 14.0).abs() < 0.01, "{lo:?} {hi:?}");
         let mut area = 0.0;
         for i in 0..bottom.ring.len() {
             let a = bottom.ring[i];
@@ -12802,7 +12799,7 @@ mod tests {
             "an unrotated oval spans along x"
         );
         assert!(
-            drill.contains("G00X30.000Y10.150\nM15\nG01X30.000Y9.850\nM16\n"),
+            drill.contains("G00X30.000Y9.850\nM15\nG01X30.000Y10.150\nM16\n"),
             "a rotated footprint rotates its slot"
         );
         assert!(drill.ends_with("M30\n"));
@@ -14466,7 +14463,7 @@ mod tests {
             assert_eq!(line.chars().count(), 49, "fixed 49-column records");
         }
         assert!(
-            lines[0].ends_with("0002000000011000"),
+            lines[0].ends_with("0002000000009000"),
             "pad coordinates follow the rotated footprint"
         );
         assert!(lines[1].ends_with("0001000000010000"));
@@ -14928,7 +14925,7 @@ mod tests {
         project.validate()?;
         let board = kicad_board(&project)?;
         assert!(
-            board.contains("(arc (start 10 10) (mid 15 12) (end 20 10)"),
+            board.contains("(arc (start 10 30) (mid 15 28) (end 20 30)"),
             "the board export keeps the curve as an arc, not a segment"
         );
         let files = gerber_files(&project)?;
@@ -17454,7 +17451,7 @@ mod tests {
             let expected: Vec<Point> = pad
                 .outline_points()
                 .into_iter()
-                .map(|v| f.position.offset(v.rotate(-f.rotation)))
+                .map(|v| f.place(v))
                 .collect();
             assert_eq!(expected.len(), outline.len());
             for (a, b) in expected.iter().zip(outline) {
@@ -17612,7 +17609,7 @@ mod tests {
             "numbered through-hole pads stay on the plated drill file"
         );
         assert!(
-            !plated.contains("X5.000Y15.000\n") && !plated.contains("X15.000Y15.000\n"),
+            !plated.contains("X5.000Y5.000\n") && !plated.contains("X15.000Y5.000\n"),
             "peg coordinates must not appear in the plated drill file: {plated}"
         );
         assert!(
@@ -17620,12 +17617,12 @@ mod tests {
             "both pegs share one unplated tool"
         );
         assert!(
-            npth.contains("X5.000Y15.000\n") && npth.contains("X15.000Y15.000\n"),
+            npth.contains("X5.000Y5.000\n") && npth.contains("X15.000Y5.000\n"),
             "peg hits land in the NPTH drill file: {npth}"
         );
         let front = &files["pcb-F.Cu.gbr"];
         assert!(
-            !front.contains("X5000000Y15000000D03"),
+            !front.contains("X5000000Y5000000D03"),
             "unplated pegs must not flash copper"
         );
         Ok(())

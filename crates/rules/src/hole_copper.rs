@@ -56,7 +56,7 @@ fn unplated_holes(project: &Project) -> Vec<Unplated> {
             let Some(d) = pad.drill_capsule().filter(|d| !d.plated) else {
                 continue;
             };
-            let world = |p: Point| f.position.offset(p.rotate(-f.rotation));
+            let world = |p: Point| f.place(p);
             all.push(Unplated {
                 owner: f.id,
                 label: format!("Unplated hole of pad {} on {reference}", pad.number),

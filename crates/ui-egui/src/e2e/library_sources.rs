@@ -1,7 +1,7 @@
 //! Stories for the Sources page of the Library tab (issue #1799).
 //!
-//! Context: library sources are listed, switched, added and removed in Library > Sources. The
-//! old Libraries page and the Libraries tab of Preferences are gone. A switch writes the same
+//! Context: library sources are listed, switched, added and removed in Library > Sources and on
+//! Edit > Preferences > Libraries. A switch writes the same
 //! saved names the part list reads, so a source that is off hides its parts from the list.
 use super::super::*;
 use super::support::*;
@@ -262,8 +262,9 @@ fn a_newcomer_opens_library_sources_from_the_view_menu() -> Result<(), String> {
 }
 
 #[test]
-fn a_newcomer_finds_no_libraries_page_and_no_library_sources_in_settings() -> Result<(), String> {
-    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+fn a_newcomer_finds_library_sources_in_preferences_not_on_project_pages() -> Result<(), String> {
+    let (config, folder) = private_config("prefs-tab-not-on-pages")?;
+    let shared = session_with(&config);
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
@@ -305,9 +306,19 @@ fn a_newcomer_finds_no_libraries_page_and_no_library_sources_in_settings() -> Re
         "the Preferences dialog is open"
     );
     assert!(
-        !ids.iter().any(|i| i == "tab:Libraries"),
-        "Preferences has no Libraries tab"
+        ids.iter().any(|i| i == "tab:Libraries"),
+        "Preferences has a Libraries tab"
     );
+    tap_id(&ctx, &mut app, "tab:Libraries")?;
+    let ready = waits_until(&ctx, &mut app, |app| app.library.sources.is_some());
+    if !ready {
+        return Err("the folder list never arrived in Preferences".into());
+    }
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Built in parts")?,
+        "the Libraries tab lists built in parts"
+    );
+    let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
 

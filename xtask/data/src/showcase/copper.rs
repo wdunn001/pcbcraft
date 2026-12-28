@@ -2,7 +2,8 @@
 //! Vias switch layer at marked waypoints. One batch commits when it adds no finding.
 //!
 //! # Rules
-//! - Waypoints are millimetres from the top-left corner of the board.
+//! - Waypoints are millimetres from the top-left corner of the board; the board
+//!   itself counts y up.
 //! - A route that fails leaves the session exactly as it was.
 //!
 //! # Dependencies
@@ -55,14 +56,14 @@ pub fn lay(g: &mut Gen, net: &str, width: f64, w: &[W]) -> Res<bool> {
         match *item {
             W::B => layer = "B.Cu",
             W::P(r, p) => pts.push((board::pad_at(g, r, p)?, false)),
-            W::A(x, y) => pts.push((Point::new(x, y), false)),
+            W::A(x, y) => pts.push((Point::new(x, board::up(y)), false)),
             W::X(x) => {
                 let y = pts.last().ok_or("X first")?.0.y;
                 pts.push((Point::new(x, y), false));
             }
             W::Y(y) => {
                 let x = pts.last().ok_or("Y first")?.0.x;
-                pts.push((Point::new(x, y), false));
+                pts.push((Point::new(x, board::up(y)), false));
             }
             W::V => {
                 if let Some(last) = pts.last_mut() {

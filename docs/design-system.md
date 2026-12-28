@@ -17,7 +17,7 @@ Each tab owns its regions. The contract is the `Workspace` trait in `crates/ui-e
 
 There is no left navigation rail and no other bar. Navigation is always tabs at the top of a region.
 
-Where the old tabs went: Checks is the bottom sheet Findings tab (Run checks button, severity filter; the status bar counts open it). Rules, stackup, net classes, machines and title block are File > Project settings (a modal dialog with tabs at its top). Theme, language, units, keys and assistant backend are Edit > Preferences (modal dialog with tabs). Fabrication and CAM outputs are the Manufacture tab. Never add a tab for an action or a settings page.
+Where the old tabs went: Checks is the bottom sheet Findings tab (Run checks button, severity filter; the status bar counts open it). Rules, stackup, net classes, machines and title block are File > Project settings (a modal dialog with tabs at its top). Theme, language, units, library sources, keys and assistant backend are Edit > Preferences (modal dialog with tabs). Fabrication and CAM outputs are the Manufacture tab. Never add a tab for an action or a settings page.
 
 ## 1. Rules
 

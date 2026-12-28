@@ -10,14 +10,53 @@
 //! - Discard runs `new_design`, hides the banner, and removes `recovery` on the next save.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/lib.rs (`store_recovery`, `App::save`)
+//! - crates/ui-egui/src/lib.rs (`App::save`)
 //! - apps/pcbcraft-web/src/main.rs (`opening_session`)
 //!
 //! # Do not
 //! - Reuse the desktop recovery window; that needs a folder on disk.
+//! - Skip a failed or oversized recovery write without telling the person on screen.
 use super::*;
 use crate::theme;
 use crate::ui_kit::button::{self, Size};
+
+/// What happened when the browser build tried to refresh the `recovery` copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RecoveryStoreOutcome {
+    Stored,
+    TooLarge,
+    NotStored,
+}
+
+/// Write the open project into page storage when it fits and the store accepts it.
+pub(crate) fn store_recovery(
+    storage: &mut dyn eframe::Storage,
+    project: &pcbcraft_doc::Project,
+) -> RecoveryStoreOutcome {
+    let Ok(text) = serde_json::to_string(project) else {
+        return RecoveryStoreOutcome::NotStored;
+    };
+    if text.len() > crate::pcbcraft_io_limit() {
+        return RecoveryStoreOutcome::TooLarge;
+    }
+    storage.set_string("recovery", text.clone());
+    match storage.get_string("recovery") {
+        Some(read) if read == text => RecoveryStoreOutcome::Stored,
+        _ => RecoveryStoreOutcome::NotStored,
+    }
+}
+
+/// Put a plain status-line message when recovery storage is off for this design.
+pub(crate) fn note_recovery_store_outcome(app: &mut App, outcome: RecoveryStoreOutcome) {
+    if !app.browser {
+        return;
+    }
+    app.message = match outcome {
+        RecoveryStoreOutcome::Stored => return,
+        RecoveryStoreOutcome::TooLarge => t!("web.recovery.off.too_large"),
+        RecoveryStoreOutcome::NotStored => t!("web.recovery.off.failed"),
+    };
+}
 
 /// Read and validate the `recovery` blob when it is present and within the size limit.
 pub fn recovery_project_from_storage(
@@ -94,5 +133,49 @@ impl App {
         self.browser_recovery_banner = false;
         self.browser_recovery_forget = true;
         self.message = t!("web.recovery.discarded");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::Storage as _;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct MemoryStorage(BTreeMap<String, String>);
+
+    impl eframe::Storage for MemoryStorage {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn store_recovery_reports_when_project_json_exceeds_the_limit() -> Result<(), String> {
+        let mut project = pcbcraft_doc::Project::default();
+        project.files.push(pcbcraft_doc::EmbeddedFile {
+            name: "pad".into(),
+            data: "x".repeat(crate::pcbcraft_io_limit() + 1),
+            encoding: String::new(),
+        });
+        let mut storage = MemoryStorage::default();
+        assert_eq!(
+            store_recovery(&mut storage, &project),
+            RecoveryStoreOutcome::TooLarge,
+            "a design over the IO limit must not be written to recovery storage"
+        );
+        assert!(
+            storage.get_string("recovery").is_none(),
+            "recovery storage stays empty for an oversized design"
+        );
+        Ok(())
     }
 }

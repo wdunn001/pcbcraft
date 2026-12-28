@@ -22,6 +22,25 @@ fn board() -> (egui::Context, App) {
     (ctx, app)
 }
 
+/// Edit > Preferences > Libraries with the sources list loaded.
+fn libraries_open(name: &str) -> Result<(std::path::PathBuf, App, egui::Context), String> {
+    let (config, folder) = private_config(name)?;
+    let shared = session_with(&config);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    open_tab(&ctx, &mut app, "Libraries")?;
+    let ready = waits_until(&ctx, &mut app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    if !ready {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err("the sources list never arrived".into());
+    }
+    Ok((folder, app, ctx))
+}
+
 /// Edit > Preferences, then the page named `tab` unless it is the first one.
 fn open_tab(ctx: &egui::Context, app: &mut App, tab: &str) -> Result<(), String> {
     authoring::tests::tap(ctx, app, "Edit")?;
@@ -77,6 +96,31 @@ fn touch_all(ctx: &egui::Context, app: &mut App, prefix: &str) -> Result<usize, 
     Ok(ids.len())
 }
 
+/// Click a field and replace its text without leaving the field.
+fn replace_field_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+    text: &str,
+) -> Result<(), String> {
+    tap_id(ctx, app, id)?;
+    let select_all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: Some(egui::Key::A),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    frame(ctx, app, vec![select_all], egui::Modifiers::COMMAND);
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::Text(text.to_owned())],
+        egui::Modifiers::NONE,
+    );
+    Ok(())
+}
+
 /// A key going down and up, as a hand does.
 fn press_key(ctx: &egui::Context, app: &mut App, key: egui::Key) {
     for pressed in [true, false] {
@@ -104,6 +148,7 @@ fn a_newcomer_finds_preferences_in_the_edit_menu_and_sees_every_page() -> Result
         "Preferences",
         "Appearance",
         "Language and units",
+        "Libraries",
         "Keys",
         "Assistant",
         "Look",
@@ -114,7 +159,13 @@ fn a_newcomer_finds_preferences_in_the_edit_menu_and_sees_every_page() -> Result
             "{words} is on screen"
         );
     }
-    for tab in ["Language and units", "Keys", "Assistant", "Appearance"] {
+    for tab in [
+        "Language and units",
+        "Libraries",
+        "Keys",
+        "Assistant",
+        "Appearance",
+    ] {
         tap_id(&ctx, &mut app, &format!("tab:{tab}"))?;
         assert!(paints_text_tall(&ctx, &mut app, tab)?, "{tab} page opens");
     }
@@ -497,6 +548,388 @@ fn a_newcomer_resets_a_page_to_its_defaults() -> Result<(), String> {
     assert!(app.preferences.dark, "Dark is back");
     assert!(app.preferences.grid, "Show grid is back");
     Ok(())
+}
+
+#[test]
+fn a_newcomer_resets_library_sources_in_preferences() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (folder, mut app, ctx) = libraries_open("prefs-reset")?;
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    type_into(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    tap_id(&ctx, &mut app, "button:Go")?;
+    tap_id(&ctx, &mut app, "button:Add this folder")?;
+    let linked = waits_until(&ctx, &mut app, |app| {
+        app.library.pending.is_none()
+            && app
+                .library_source_rows()
+                .iter()
+                .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(&shelf)))
+    });
+    if !linked {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err("the folder never joined the table".into());
+    }
+    let folder_row = app
+        .library_source_rows()
+        .into_iter()
+        .find(|r| r.folder.is_some())
+        .ok_or_else(|| "no linked folder row".to_string())?;
+    let folder_switch = format!("checkbox:{} on", folder_row.name);
+    tap_id(&ctx, &mut app, &folder_switch)?;
+    assert!(
+        app.library_source_is_off(&folder_row.key),
+        "the linked folder is off"
+    );
+    tap_id(&ctx, &mut app, "checkbox:Installed libraries on")?;
+    assert!(app.dock.hide_installed, "Installed libraries is off");
+    tap_id(&ctx, &mut app, "checkbox:Fetch #D models")?;
+    assert!(
+        app.preferences.fetch_open_library_3d,
+        "Fetch 3D models is on"
+    );
+    tap_id(&ctx, &mut app, "button:Reset to defaults")?;
+    assert!(
+        !app.dock.hide_installed,
+        "Installed libraries is on again after reset"
+    );
+    assert!(
+        !app.preferences.fetch_open_library_3d,
+        "Fetch 3D models is off again after reset"
+    );
+    assert!(
+        !app.library_source_is_off(&folder_row.key),
+        "the linked folder is on again after reset"
+    );
+    assert!(
+        app.library_source_rows()
+            .iter()
+            .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(&shelf))),
+        "reset leaves the linked folder in the table"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_turns_a_library_source_off_in_preferences() -> Result<(), String> {
+    let (folder, mut app, ctx) = libraries_open("prefs-switch")?;
+    tap_id(&ctx, &mut app, "checkbox:Built in parts on")?;
+    assert!(app.dock.hide_built_in, "Built in parts is off");
+    assert!(
+        app.library_source_is_off("built_in"),
+        "the switch is saved in preferences"
+    );
+    tap_id(&ctx, &mut app, "checkbox:Fetch #D models")?;
+    assert!(
+        app.preferences.fetch_open_library_3d,
+        "Fetch 3D models can be switched in Preferences"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_removes_a_linked_folder_from_preferences() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (folder, mut app, ctx) = libraries_open("prefs-remove")?;
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    type_into(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    tap_id(&ctx, &mut app, "button:Go")?;
+    tap_id(&ctx, &mut app, "button:Add this folder")?;
+    let listed = waits_until(&ctx, &mut app, |app| {
+        app.library.pending.is_none()
+            && app
+                .library_source_rows()
+                .iter()
+                .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(&shelf)))
+    });
+    if !listed {
+        let _ = std::fs::remove_dir_all(folder);
+        return Err("the folder never joined the table".into());
+    }
+    tap_id(&ctx, &mut app, "button:Remove")?;
+    let gone = waits_until(&ctx, &mut app, |app| {
+        app.library_source_rows()
+            .iter()
+            .all(|r| r.folder.as_deref().is_none_or(|f| !f.starts_with(&shelf)))
+    });
+    let _ = std::fs::remove_dir_all(folder);
+    if gone {
+        Ok(())
+    } else {
+        Err("Remove did not take the folder out of Preferences".into())
+    }
+}
+
+#[test]
+fn a_newcomer_adds_a_library_source_in_preferences() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (config, folder) = private_config("prefs-add-source")?;
+    let shared = session_with(&config);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    open_tab(&ctx, &mut app, "Libraries")?;
+    let ready = waits_until(&ctx, &mut app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    if !ready {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err("the sources list never arrived".into());
+    }
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    assert!(app.chooser_open(), "Choose folder opens the chooser");
+    type_into(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    tap_id(&ctx, &mut app, "button:Go")?;
+    tap_id(&ctx, &mut app, "checkbox:Fetch #D models")?;
+    assert!(
+        app.preferences.fetch_open_library_3d,
+        "Fetch 3D models is on before the chooser layering check"
+    );
+    assert!(
+        app.chooser_open(),
+        "the folder chooser stays open during the reset check"
+    );
+    assert!(
+        !on_screen(&ctx, &mut app, "button:Reset to defaults"),
+        "Reset to defaults is not pressable while the folder chooser is open"
+    );
+    tap_id(&ctx, &mut app, "button:Add this folder")?;
+    let listed = waits_until(&ctx, &mut app, |app| {
+        app.library.pending.is_none()
+            && app
+                .library_source_rows()
+                .iter()
+                .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(&shelf)))
+    });
+    let _ = std::fs::remove_dir_all(folder);
+    if listed {
+        Ok(())
+    } else {
+        Err(format!(
+            "the folder never joined the table: notice={:?} error={}",
+            app.library.notice, app.library.error
+        ))
+    }
+}
+
+#[test]
+fn a_newcomer_finishes_linking_a_folder_after_closing_preferences() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (folder, mut app, ctx) = libraries_open("prefs-link-after-close")?;
+    let (release_send, release_wait) = std::sync::mpsc::channel();
+    app.library.worker_send_hold = Some(release_wait);
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    type_into(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    tap_id(&ctx, &mut app, "button:Go")?;
+    tap_id(&ctx, &mut app, "button:Add this folder")?;
+    let folder_visible = |app: &App| {
+        app.library_source_rows()
+            .iter()
+            .any(|r| r.folder.as_deref().is_some_and(|f| f.starts_with(&shelf)))
+    };
+    if app.library.pending.is_none() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err("Add this folder did not start a library request".into());
+    }
+    if folder_visible(&app) {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(
+            "the folder appeared before Preferences closed, so the reply was not held for the poll story"
+                .into(),
+        );
+    }
+    tap_id(&ctx, &mut app, "button:Done")?;
+    assert!(!app.prefs_ui.open, "Done closes Preferences");
+    release_send
+        .send(())
+        .map_err(|_| "the test gate to release the worker reply was dropped".to_owned())?;
+    let linked = waits_until(&ctx, &mut app, |app| {
+        app.library.pending.is_none() && folder_visible(app)
+    });
+    let _ = std::fs::remove_dir_all(folder);
+    if linked {
+        Ok(())
+    } else {
+        Err(
+            "after Preferences closed, the linked folder never appeared once library work finished"
+                .into(),
+        )
+    }
+}
+
+#[test]
+fn a_newcomer_sees_source_kind_beside_location_in_narrow_preferences() -> Result<(), String> {
+    let (folder, mut app, ctx) = libraries_open("prefs-narrow-kind")?;
+    let size = egui::vec2(720.0, 800.0);
+    let needle = "Ships with the app · Part of the app";
+    let mut found = false;
+    for _ in 0..3 {
+        let output = frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+        found = output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                return text.galley.text().contains(needle);
+            }
+            false
+        });
+        if found {
+            break;
+        }
+    }
+    let _ = std::fs::remove_dir_all(folder);
+    if found {
+        Ok(())
+    } else {
+        Err(
+            "at a narrow width Preferences prints each kind before its location under the source name"
+                .into(),
+        )
+    }
+}
+
+#[test]
+fn a_newcomer_keeps_preferences_open_while_the_folder_chooser_handles_keys() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (folder, mut app, ctx) = libraries_open("prefs-chooser-keys")?;
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    type_into(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    tap_id(&ctx, &mut app, "button:Go")?;
+    press_key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        app.prefs_ui.open,
+        "Enter with focus off the path field keeps Preferences open"
+    );
+    assert!(
+        app.chooser_open(),
+        "Enter does not dismiss the folder chooser while focus is on Go"
+    );
+    press_key(&ctx, &mut app, egui::Key::Escape);
+    assert!(
+        app.prefs_ui.open,
+        "Escape with the chooser open keeps Preferences open"
+    );
+    assert!(!app.chooser_open(), "Escape closes the folder chooser");
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_closes_the_folder_chooser_with_escape_while_typing_the_path() -> Result<(), String> {
+    let shelf = std::fs::canonicalize(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/fixtures"),
+    )
+    .map(|p| p.to_string_lossy().into_owned())
+    .map_err(|e| format!("fixture shelf missing: {e}"))?;
+    let (folder, mut app, ctx) = libraries_open("prefs-chooser-escape-path")?;
+    tap_id(&ctx, &mut app, "button:Choose folder")?;
+    replace_field_text(&ctx, &mut app, "textinput:Folder path", &shelf)?;
+    press_key(&ctx, &mut app, egui::Key::Escape);
+    assert!(
+        app.prefs_ui.open,
+        "Escape with the path field focused keeps Preferences open"
+    );
+    assert!(
+        !app.chooser_open(),
+        "Escape closes the folder chooser while the path field has focus"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+/// Shared checks for Preferences > Libraries when add-folder and load must stay off.
+fn assert_preferences_libraries_readonly(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    assert!(
+        paints_text_tall(ctx, app, "Built in parts")?,
+        "the library sources table is drawn"
+    );
+    assert!(
+        paints_text_tall(ctx, app, "Sources page")?,
+        "Preferences tells where to load a collection file"
+    );
+    assert!(
+        !paints_text_tall(ctx, app, "Load collection file")?,
+        "Preferences does not load a collection into the project"
+    );
+    assert!(
+        !paints_text_tall(ctx, app, "Add source")?,
+        "Preferences does not open the folder chooser from its toolbar"
+    );
+    assert!(
+        !paints_text_tall(ctx, app, "Choose folder")?,
+        "Preferences does not offer add folder on this host"
+    );
+    Ok(())
+}
+
+/// Opens Preferences > Libraries and waits for the sources list.
+fn preferences_libraries_ready(app: &mut App, ctx: &egui::Context) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    open_tab(ctx, app, "Libraries")?;
+    let ready = waits_until(ctx, app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    if !ready {
+        return Err("the sources list never arrived".into());
+    }
+    for _ in 0..2 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_the_web_sees_read_only_library_controls_in_preferences() -> Result<(), String> {
+    let (config, folder) = private_config("prefs-web-readonly")?;
+    let shared = session_with(&config);
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_project_host(Box::new(pcbcraft_mcp::NativeHost));
+    app.browser = true;
+    app.refresh();
+    let ctx = egui::Context::default();
+    let result = (|| {
+        preferences_libraries_ready(&mut app, &ctx)?;
+        assert_preferences_libraries_readonly(&ctx, &mut app)
+    })();
+    let _ = std::fs::remove_dir_all(folder);
+    result
+}
+
+#[test]
+fn a_newcomer_with_a_byte_host_sees_read_only_library_controls_in_preferences() -> Result<(), String>
+{
+    let (config, folder) = private_config("prefs-byte-readonly")?;
+    let shared = session_with(&config);
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_project_host(Box::new(pcbcraft_mcp::MemHost::default()));
+    app.refresh();
+    let ctx = egui::Context::default();
+    let result = (|| {
+        preferences_libraries_ready(&mut app, &ctx)?;
+        assert_preferences_libraries_readonly(&ctx, &mut app)
+    })();
+    let _ = std::fs::remove_dir_all(folder);
+    result
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! - `project.import` format `board` accepts ordinal-net and named-net files.
 //! - The reader never panics. An odd construct is a notice in [`ImportReport`]. Only a non-board file is an error.
 //! - Fresh sequential ids. Source uuids stay as preserved text. The outline starts at the origin.
+//! - The file is y down and the board y up: `shift` converts every board-space point.
 //! # Dependencies
 //! - crates/library/src/reader.rs (reads each footprint definition)
 //! - crates/doc/src/lib.rs (target model and `Project::validate`)
@@ -284,7 +285,7 @@ impl ImportCtx {
     }
 
     fn shift(&self, p: Point) -> Point {
-        Point::new(p.x - self.origin.x, p.y - self.origin.y)
+        Point::new(p.x - self.origin.x, self.origin.y - p.y)
     }
 
     /// Keep an unknown subtree as preserved text, or count it as dropped when
@@ -376,28 +377,30 @@ impl ImportCtx {
         self.src.nets = names.len();
         self.src.layers = self.copper.len();
         self.build_outline();
-        // Origin: top-left of the outline, else of all footprints.
+        // Origin: the left edge and the lowest point (largest file y) of the
+        // outline, else of all footprints.
         let mut min: Option<Point> = None;
         if !self.outline_src.is_empty() {
             let points: Vec<Point> = self.outline_src.iter().map(|p| p.a).collect();
             let arcs: Vec<Option<Point>> = self.outline_src.iter().map(|p| p.mid).collect();
-            if let Some((lo, _)) = pcbcraft_doc::outline_extent(&points, &arcs) {
-                grow_min(&mut min, lo);
+            if let Some((lo, hi)) = pcbcraft_doc::outline_extent(&points, &arcs) {
+                grow_origin(&mut min, lo);
+                grow_origin(&mut min, hi);
             }
         }
         if self.outline_src.is_empty() {
             for piece in &self.edge {
-                grow_min(&mut min, piece.a);
-                grow_min(&mut min, piece.b);
+                grow_origin(&mut min, piece.a);
+                grow_origin(&mut min, piece.b);
                 if let Some(m) = piece.mid {
                     for q in arc_samples(piece.a, m, piece.b) {
-                        grow_min(&mut min, q);
+                        grow_origin(&mut min, q);
                     }
                 }
             }
             for (c, e) in &self.edge_circles {
                 let r = c.distance(*e);
-                grow_min(&mut min, Point::new(c.x - r, c.y - r));
+                grow_origin(&mut min, Point::new(c.x - r, c.y + r));
             }
         }
         if min.is_none() {
@@ -405,17 +408,17 @@ impl ImportCtx {
                 match child.name() {
                     "footprint" | "module" => {
                         if let Some(p) = child.child("at").and_then(|a| self.point_of(a)) {
-                            grow_min(&mut min, p);
+                            grow_origin(&mut min, p);
                         }
                     }
                     "segment" => {
                         if let Some(p) = self.xy(child, "start") {
-                            grow_min(&mut min, p);
+                            grow_origin(&mut min, p);
                         }
                     }
                     "via" => {
                         if let Some(p) = child.child("at").and_then(|a| self.point_of(a)) {
-                            grow_min(&mut min, p);
+                            grow_origin(&mut min, p);
                         }
                     }
                     _ => {}
@@ -749,22 +752,16 @@ impl ImportCtx {
         if !self.outline_src.is_empty() {
             let points: Vec<Point> = self.outline_src.iter().map(|p| p.a).collect();
             let arcs: Vec<Option<Point>> = self.outline_src.iter().map(|p| p.mid).collect();
-            if let Some((_, hi)) = pcbcraft_doc::outline_extent(&points, &arcs) {
-                grow(Point::new(hi.x - self.origin.x, hi.y - self.origin.y));
+            if let Some((lo, hi)) = pcbcraft_doc::outline_extent(&points, &arcs) {
+                grow(Point::new(hi.x - self.origin.x, self.origin.y - lo.y));
             }
         }
         for piece in self.edge.iter().filter(|_| self.outline_src.is_empty()) {
-            grow(Point::new(
-                piece.a.x - self.origin.x,
-                piece.a.y - self.origin.y,
-            ));
-            grow(Point::new(
-                piece.b.x - self.origin.x,
-                piece.b.y - self.origin.y,
-            ));
+            grow(self.shift(piece.a));
+            grow(self.shift(piece.b));
             if let Some(m) = piece.mid {
                 for q in arc_samples(piece.a, m, piece.b) {
-                    grow(Point::new(q.x - self.origin.x, q.y - self.origin.y));
+                    grow(self.shift(q));
                 }
             }
         }
@@ -774,7 +771,8 @@ impl ImportCtx {
             .filter(|_| self.outline_src.is_empty())
         {
             let r = c.distance(*e);
-            grow(Point::new(c.x + r - self.origin.x, c.y + r - self.origin.y));
+            let center = self.shift(*c);
+            grow(Point::new(center.x + r, center.y + r));
         }
         board.width = max.x.max(1.0);
         board.height = max.y.max(1.0);
@@ -2008,10 +2006,12 @@ impl ImportCtx {
                 &format!("{} parts name a model", imported.models),
             );
         }
-        if self.origin != Point::default() {
+        // The origin is the lowest left corner in the file, where y runs down.
+        let moved = Point::new(-self.origin.x, project.board.height - self.origin.y);
+        if moved.x.abs() > JOIN_TOLERANCE || moved.y.abs() > JOIN_TOLERANCE {
             self.notice(
                 "the board was moved so its outline starts at the origin",
-                &format!("by {:.2} mm, {:.2} mm", -self.origin.x, -self.origin.y),
+                &format!("by {:.2} mm, {:.2} mm", moved.x, moved.y),
             );
         }
         let notices = self
@@ -2134,9 +2134,10 @@ fn clip_to_rect(poly: &[Point], w: f64, h: f64) -> Vec<Point> {
     out
 }
 
-fn grow_min(min: &mut Option<Point>, p: Point) {
-    *min = Some(match *min {
-        Some(m) => Point::new(m.x.min(p.x), m.y.min(p.y)),
+/// Widen the import origin: the smallest file x and the largest file y seen.
+fn grow_origin(origin: &mut Option<Point>, p: Point) {
+    *origin = Some(match *origin {
+        Some(m) => Point::new(m.x.min(p.x), m.y.max(p.y)),
         None => p,
     });
 }

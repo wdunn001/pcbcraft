@@ -184,7 +184,7 @@ pub(crate) fn plane_pour_aperture_flashes(
                     let outline = pad.outline_points();
                     let mut max_r = 0.0f64;
                     for pt in &outline {
-                        let d = at.distance(f.position.offset(pt.rotate(-f.rotation)));
+                        let d = at.distance(f.place(*pt));
                         max_r = max_r.max(d);
                     }
                     let d = (max_r * 2.0 + 2.0 * settings.relief_gap).max(0.001);
@@ -196,7 +196,7 @@ pub(crate) fn plane_pour_aperture_flashes(
             let outline = pad.outline_points();
             let mut max_r = 0.0f64;
             for pt in &outline {
-                let d = at.distance(f.position.offset(pt.rotate(-f.rotation)));
+                let d = at.distance(f.place(*pt));
                 max_r = max_r.max(d);
             }
             let d = (max_r * 2.0 + 2.0 * clearance).max(0.001);

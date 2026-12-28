@@ -289,7 +289,7 @@ pub fn build_model(
         let f = &footprints[i];
         let (mut half_x, mut half_y) = (0.0_f64, 0.0_f64);
         for q in f.drawing_points(project) {
-            let w = q.rotate(-f.rotation);
+            let w = f.turn(q);
             half_x = half_x.max(w.x.abs());
             half_y = half_y.max(w.y.abs());
         }
@@ -320,7 +320,7 @@ pub fn build_model(
         let component = project.component(f.component);
         for pad in &f.pads {
             let Some(net) = pad.net else { continue };
-            let o = pad.offset.rotate(-f.rotation);
+            let o = f.turn(pad.offset);
             by_net.entry(net).or_default().push(Pin {
                 cell,
                 dx: o.x,

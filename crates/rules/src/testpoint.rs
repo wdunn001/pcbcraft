@@ -135,7 +135,7 @@ pub fn probe_sites(project: &Project) -> Result<Vec<ProbeSite>, String> {
             if !tht && !test_part {
                 continue;
             }
-            let world = f.position.offset(pad.offset.rotate(-f.rotation));
+            let world = f.place(pad.offset);
             if !world.x.is_finite() || !world.y.is_finite() {
                 return Err("pad position is not a number".into());
             }

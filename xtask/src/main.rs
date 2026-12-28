@@ -99,7 +99,7 @@ const CAPTURE_SIZE: &str = "1920x1240";
 
 /// Desktop views captured for review and for the site: (file stem, extra app arguments).
 /// The stems are what `site/scripts/make-screens.mjs` and `site/scripts/make-guide.mjs` read.
-const VIEWS: [(&str, &[&str]); 20] = [
+const VIEWS: [(&str, &[&str]); 22] = [
     ("schematic", &["--sample", "--tab", "schematic"]),
     (
         "schematic-tree",
@@ -144,6 +144,20 @@ const VIEWS: [(&str, &[&str]); 20] = [
     ),
     ("files", &["--sample", "--tab", "files"]),
     ("library", &["--sample", "--tab", "library"]),
+    (
+        "library-sources",
+        &["--sample", "--tab", "library", "--show", "library-sources"],
+    ),
+    (
+        "preferences-libraries",
+        &[
+            "--sample",
+            "--tab",
+            "pcb",
+            "--show",
+            "preferences-libraries",
+        ],
+    ),
     (
         "manufacture",
         &[
@@ -854,7 +868,8 @@ fn layers() -> Result<(), String> {
     let metadata = workspace_metadata()?;
     let layer = |name: &str| -> Option<u8> {
         match name {
-            "pcbcraft-geom" | "pcbcraft-text" | "pcbcraft-calc" | "pcbcraft-clock" => Some(0),
+            "pcbcraft-geom" | "pcbcraft-text" | "pcbcraft-calc" | "pcbcraft-clock"
+            | "pcbcraft-platform" => Some(0),
             "pcbcraft-doc" | "pcbcraft-library" | "pcbcraft-sim" => Some(1),
             "pcbcraft-rules" | "pcbcraft-io" | "pcbcraft-plugin" => Some(2),
             "pcbcraft-engine" => Some(3),

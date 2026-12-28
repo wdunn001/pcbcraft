@@ -7,7 +7,7 @@
 //! - xtask/data/src/showcase/design.rs
 //! # Do not
 //! - Place a part here.
-use super::board::{self, pad_at};
+use super::board::{self, pad_at, up};
 use super::{Gen, Res};
 use pcbcraft_engine::Command;
 use pcbcraft_geom::Point;
@@ -26,17 +26,17 @@ pub fn fittings(g: &mut Gen) -> Res<()> {
     for (x, y) in [(2.8, 2.8), (69.2, 2.8), (2.8, 57.2), (69.2, 57.2)] {
         g.cmd(
             "board.hole_place",
-            json!({"position": pt(x, y), "diameter": 2.2}),
+            json!({"position": pt(x, up(y)), "diameter": 2.2}),
         )?;
     }
     g.cmd(
         "board.cutout.add",
-        json!({"center": pt(42.0, 57.3), "radius": 1.5}),
+        json!({"center": pt(42.0, up(57.3)), "radius": 1.5}),
     )?;
     for (x, y) in [(14.0, 57.0), (57.0, 57.2), (69.4, 22.0)] {
         g.cmd(
             "board.fiducial_place",
-            json!({"position": pt(x, y), "diameter": 1.0}),
+            json!({"position": pt(x, up(y)), "diameter": 1.0}),
         )?;
     }
     Ok(())
@@ -87,7 +87,7 @@ pub fn rules(g: &mut Gen) -> Res<()> {
         "netclass.length_rules",
         json!({"class": usb_class, "target_length": target, "length_tolerance": 3.0}),
     )?;
-    g.cmd("rules.area_add", json!({"name": "Under the cover", "clearance": 0.15, "x": 61.9, "y": 3.4, "width": 8.7, "height": 45.2, "max_height": 3.5}))?;
+    g.cmd("rules.area_add", json!({"name": "Under the cover", "clearance": 0.15, "x": 61.9, "y": up(48.6), "width": 8.7, "height": 45.2, "max_height": 3.5}))?;
     Ok(())
 }
 
@@ -136,7 +136,7 @@ pub fn planes(g: &mut Gen) -> Res<()> {
                 let a = f64::from(i % 16) * std::f64::consts::TAU / 16.0;
                 pt(
                     ((42.0 + r * a.cos()) * 1000.0).round() / 1000.0,
-                    ((57.3 + r * a.sin()) * 1000.0).round() / 1000.0,
+                    up(57.3 + r * a.sin()),
                 )
             })
             .collect()
@@ -146,7 +146,7 @@ pub fn planes(g: &mut Gen) -> Res<()> {
     // The sensor rail is an island of the inner power layer; the main 3V3 pour
     // leaves a gap round it.
     let rail = |grow: f64| -> Vec<Value> {
-        closed_rect(61.9 - grow, 3.4 - grow, 70.6 + grow, 48.6 + grow)
+        closed_rect(61.9 - grow, up(48.6 + grow), 70.6 + grow, up(3.4 - grow))
     };
     let z = zone(g, "In2.Cu", "3V3", outline.clone())?;
     g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
@@ -297,7 +297,7 @@ fn stitch(g: &mut Gen) -> Res<()> {
     while y < 56.0 {
         let mut x = 4.5;
         while x < 68.0 {
-            let p = Point::new(x, y);
+            let p = Point::new(x, up(y));
             let in_rail = (60.0..71.5).contains(&x) && (2.5..49.5).contains(&y);
             let in_plate = (2.0..16.5).contains(&x) && (19.5..42.5).contains(&y);
             let near = placed.iter().any(|q| q.distance(p) < 3.0);
@@ -306,7 +306,7 @@ fn stitch(g: &mut Gen) -> Res<()> {
                 && !near
                 && board::stub_why_margin(g, gnd, p, p, 0.45).is_none()
             {
-                steps.push(Command { command: "via.place".into(), params: json!({"net": gnd, "position": pt(x, y), "diameter": board::VIA, "drill": board::DRILL}) });
+                steps.push(Command { command: "via.place".into(), params: json!({"net": gnd, "position": pt(p.x, p.y), "diameter": board::VIA, "drill": board::DRILL}) });
                 placed.push(p);
             }
             x += 4.5;
@@ -329,7 +329,7 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
     ] {
         g.cmd(
             "text.place",
-            json!({"text": text, "position": pt(x, y), "size": size, "layer": "F.Cu"}),
+            json!({"text": text, "position": pt(x, up(y)), "size": size, "layer": "F.Cu"}),
         )?;
     }
     let logo = g.cmd("board.layer_add", json!({"name": "Logo", "kind": "silk"}))?["id"]
@@ -339,7 +339,7 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
     let (cx, cy) = (9.0, 32.0);
     g.cmd(
         "board.layer_circle_add",
-        json!({"layer": logo, "x": cx, "y": cy, "radius": 1.0}),
+        json!({"layer": logo, "x": cx, "y": up(cy), "radius": 1.0}),
     )?;
     for (i, r) in [3.0, 5.0, 7.0].iter().enumerate() {
         let mut pts: Vec<Value> = Vec::new();
@@ -347,7 +347,7 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
             let a = (-50.0 + 100.0 * f64::from(k) / 12.0_f64).to_radians();
             pts.push(json!([
                 ((cx + r * a.cos()) * 1000.0).round() / 1000.0,
-                ((cy - r * a.sin() * 0.0 - r * a.sin()) * 1000.0).round() / 1000.0
+                up(cy - r * a.sin())
             ]));
         }
         let _ = i;
@@ -370,7 +370,7 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
     ] {
         g.cmd(
             "board.layer_line_add",
-            json!({"layer": cut, "x1": x1, "y1": y1, "x2": x2, "y2": y2}),
+            json!({"layer": cut, "x1": x1, "y1": up(y1), "x2": x2, "y2": up(y2)}),
         )?;
     }
     Ok(())

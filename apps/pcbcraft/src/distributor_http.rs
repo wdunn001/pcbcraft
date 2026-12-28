@@ -68,7 +68,7 @@ fn https_host(url: &str) -> Option<&str> {
     (!host.contains('@') && !host.contains(':')).then_some(host)
 }
 
-/// Contract: crates/library/src/http_client.rs
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for DistributorHttp {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if self.offline.load(Ordering::SeqCst) {

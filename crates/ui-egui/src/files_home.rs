@@ -1110,4 +1110,12 @@ impl App {
             self.message = t!("schematic.merge.notice", list = items.join(", "));
         }
     }
+
+    /// Name the parts whose pads moved when an older design was opened.
+    pub(crate) fn note_reroute(&mut self) {
+        if !self.project.reroute_parts.is_empty() {
+            let list = self.project.reroute_parts.join(", ");
+            self.message = t!("status.open.reroute", list = list);
+        }
+    }
 }

@@ -338,6 +338,7 @@ fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
         ("library-editor", Some("symbol-editor"), None),
         ("preferences-appearance", None, Some(Tab::Pcb)),
         ("preferences-language", None, Some(Tab::Pcb)),
+        ("preferences-libraries", None, Some(Tab::Pcb)),
         ("preferences-keys", None, Some(Tab::Pcb)),
         ("preferences-assistant", None, Some(Tab::Pcb)),
     ]
@@ -442,7 +443,7 @@ fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
         ));
         settle(ctx, app);
     }
-    if name == "library-sources" {
+    if name == "library-sources" || name == "preferences-libraries" {
         let _ = super::support::waits_until(ctx, app, |app| {
             app.library.sources.is_some() && app.library.pending.is_none()
         });

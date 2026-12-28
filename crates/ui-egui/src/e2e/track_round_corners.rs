@@ -34,9 +34,9 @@ fn board() -> Result<App, String> {
             f.position = pcbcraft_geom::Point::new(0.0, 0.0);
             for (k, pad) in f.pads.iter_mut().enumerate() {
                 pad.offset = if k == 0 {
-                    pcbcraft_geom::Point::new(5.0, 10.0)
+                    pcbcraft_geom::Point::new(5.0, -10.0)
                 } else {
-                    pcbcraft_geom::Point::new(30.0, 22.0)
+                    pcbcraft_geom::Point::new(30.0, -22.0)
                 };
                 pad.diameter = 1.0;
             }

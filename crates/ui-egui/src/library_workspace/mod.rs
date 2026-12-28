@@ -451,7 +451,10 @@ impl App {
                 return;
             }
             if self.libws.page == Page::Sources {
-                self.library_sources_toolbar(ui);
+                self.library_sources_toolbar(
+                    ui,
+                    crate::library_workspace::sources::LibrarySourcesSurface::Page,
+                );
                 return;
             }
             if secondary_button(

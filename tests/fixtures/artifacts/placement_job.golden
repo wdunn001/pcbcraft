@@ -14,6 +14,6 @@ NozzleChange,OFF,BeforeComponent,1,Head1,Drop,Station1,PickUp,Station1,
 NozzleChange,OFF,BeforeComponent,1,Head1,Drop,Station1,PickUp,Station1,
 ,,,,,,,,,,,,,
 Designator,Comment,Footprint,Mid X(mm),Mid Y(mm) ,Rotation,Head ,FeederNo,Mount Speed(%),Pick Height(mm),Place Height(mm),Mode,Skip
-J1,Power,connector,12.00,19.08,0.00,0,53,75,0.0,0.0,1,0
-J2,Power,connector,48.00,21.62,0.00,0,53,75,0.0,0.0,1,0
-J3,Power,connector,45.00,7.00,0.00,0,53,75,0.0,0.0,1,0
+J1,Power,connector,12.00,20.92,0.00,0,53,75,0.0,0.0,1,0
+J2,Power,connector,48.00,18.38,0.00,0,53,75,0.0,0.0,1,0
+J3,Power,connector,45.00,33.00,0.00,0,53,75,0.0,0.0,1,0

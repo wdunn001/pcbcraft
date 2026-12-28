@@ -349,9 +349,11 @@ impl App {
         self.settings_rectangle_keys(ctx);
         let mut tab = self.project_settings.tab;
         let shown = tab;
-        let outcome = dialog::show(ctx, &spec, &mut tab, |ui| {
+        let block_shortcuts = self.chooser_open();
+        let outcome = dialog::show_with_extra(ctx, &spec, &mut tab, None, block_shortcuts, |ui| {
             self.settings_body(ui, shown);
-        });
+        })
+        .0;
         self.project_settings.tab = tab;
         self.settings_rectangle_window(ctx);
         match outcome {

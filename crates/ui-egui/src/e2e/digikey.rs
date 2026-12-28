@@ -46,6 +46,7 @@ impl Recorded {
     }
 }
 
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for Recorded {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
@@ -433,6 +434,7 @@ struct RecordedMouser {
     good: bool,
 }
 
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for RecordedMouser {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if !request.url.starts_with("https://api.mouser.com/") {

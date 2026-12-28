@@ -8,6 +8,8 @@
 //! Local rules: the chooser never reads or writes a file; it only lists folders and hands one
 //! path back. The caller runs the engine command and shows its answer. In the browser build
 //! there is no disk, so callers use the project host (`webfs.rs`) and never open this window.
+//! While a modal preferences or project-settings dialog is open, the chooser paints above it
+//! so a click on the dialog does not hide the chooser behind the modal.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit (buttons, list rows)
@@ -269,14 +271,22 @@ impl App {
         let mut open = true;
         let mut confirm: Option<String> = None;
         let mut cancel = false;
+        let order = if self.prefs_ui.open || self.project_settings.open {
+            egui::Order::Tooltip
+        } else {
+            egui::Order::Foreground
+        };
         egui::Window::new(purpose.title())
             .id(egui::Id::new("path-chooser"))
             .collapsible(false)
             .resizable(true)
-            .order(egui::Order::Foreground)
+            .order(order)
             .default_width(520.0)
             .open(&mut open)
             .show(ctx, |ui| {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    cancel = true;
+                }
                 let s = &mut self.chooser;
                 let mut go = false;
                 ui.horizontal(|ui| {

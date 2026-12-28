@@ -3,15 +3,13 @@
 use crate::sources::SourceError;
 use std::sync::Mutex;
 
-/// Seconds-based clock for tests.
-pub trait Clock: Send + Sync {
-    fn now_secs(&self) -> u64;
-}
+pub use pcbcraft_platform::Clock;
 
 /// Wall clock in whole seconds since the Unix epoch.
 #[derive(Default)]
 pub struct SystemClock;
 
+/// Contract: crates/platform/src/clock.rs
 impl Clock for SystemClock {
     fn now_secs(&self) -> u64 {
         pcbcraft_clock::unix_secs()
@@ -114,6 +112,7 @@ impl FixedClock {
     }
 }
 
+/// Contract: crates/platform/src/clock.rs
 impl Clock for FixedClock {
     fn now_secs(&self) -> u64 {
         self.0.lock().map(|t| *t).unwrap_or(0)

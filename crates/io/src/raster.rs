@@ -690,7 +690,7 @@ mod tests {
         p.board.height = 40.0;
         let pad = Pad {
             number: "1".into(),
-            offset: Point::new(15.0, 15.0),
+            offset: Point::new(15.0, -15.0),
             diameter: diameter_mm,
             net: None,
             castellated: None,

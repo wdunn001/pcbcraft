@@ -22,6 +22,11 @@ const WIDTH: f64 = layout::WIDTH;
 const HEIGHT: f64 = layout::HEIGHT;
 const CORNER: f64 = 3.0;
 
+/// The generator counts y from the top edge of the board; the board counts it up.
+pub fn up(y: f64) -> f64 {
+    round3(HEIGHT - y)
+}
+
 fn pt(x: f64, y: f64) -> Value {
     json!({"x": x, "y": y})
 }
@@ -248,7 +253,7 @@ fn seg_to_pad(from: Point, to: Point, f: &pcbcraft_doc::Footprint, pad: &pcbcraf
     let ring: Vec<Point> = pad
         .outline_points()
         .into_iter()
-        .map(|q| f.position.offset(q.rotate(-f.rotation)))
+        .map(|q| f.place(q))
         .collect();
     if ring.len() < 3 {
         return seg_dist(f.pad_world_position(pad), from, to) - pad.bounding_radius();
@@ -270,7 +275,11 @@ pub fn stub_why(g: &Gen, net: u64, from: Point, via: Point) -> Option<String> {
 /// Same check with a chosen clearance margin in millimetres.
 pub fn stub_why_margin(g: &Gen, net: u64, from: Point, via: Point, margin: f64) -> Option<String> {
     let p = &g.s.project;
-    if net == g.nets.get("3V3").copied().unwrap_or(0) && via.x > 61.6 && via.y > 3.0 && via.y < 49.0
+    let from_top = up(via.y);
+    if net == g.nets.get("3V3").copied().unwrap_or(0)
+        && via.x > 61.6
+        && from_top > 3.0
+        && from_top < 49.0
     {
         return Some("inside the sensor rail".to_string());
     }
@@ -355,7 +364,8 @@ pub fn fanout_with(
     let at = pad_at(g, reference, pad)?;
     let n = net_id(g, net)?;
     for dist in [0.85, 1.05, 1.3, 1.7, 2.2] {
-        for (dx, dy) in directions(prefer) {
+        // Directions are tried as seen from the top edge, like every plan here.
+        for (dx, dy) in directions(Point::new(prefer.x, -prefer.y)) {
             // Axis stubs keep their length; diagonal stubs move the same
             // distance along both axes so the stub stays at 45 degrees.
             let (ox, oy) = if dx != 0.0 && dy != 0.0 {
@@ -364,7 +374,7 @@ pub fn fanout_with(
             } else {
                 (snap(dx * dist), snap(dy * dist))
             };
-            let v = Point::new(at.x + ox, at.y + oy);
+            let v = Point::new(at.x + ox, at.y - oy);
             if let Some(why) = stub_why(g, n, at, v) {
                 if std::env::var_os("SHOWCASE_DEBUG_STUB").is_some() {
                     println!("stub {reference}.{pad} {v:?}: {why}");
@@ -482,7 +492,10 @@ pub fn build(g: &mut Gen) -> Res<()> {
     for (reference, x, y, rot) in layout::PLACEMENT {
         let cid = g.id_of(reference)?;
         let fid = footprint_id(g, cid)?;
-        g.cmd("footprint.move", json!({"id": fid, "position": pt(*x, *y)}))?;
+        g.cmd(
+            "footprint.move",
+            json!({"id": fid, "position": pt(*x, up(*y))}),
+        )?;
         g.cmd("footprint.rotate", json!({"id": fid, "degrees": rot}))?;
     }
     for line in layout::audit(&g.s.project) {

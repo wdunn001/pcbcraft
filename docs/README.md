@@ -5,6 +5,7 @@
 | [getting-started.md](getting-started.md) | Clone, run, first circuit, MCP, fork workflow |
 | [capabilities.md](capabilities.md) | What the app does today |
 | [architecture.md](architecture.md) | Crate layers and mutation rules |
+| [platform-providers.md](platform-providers.md) | File, HTTP, secret, dialog and clock provider traits |
 | [plugins.md](plugins.md) | Data-only plugin manifests, registry, and export templates |
 | [mcp.md](mcp.md) | MCP client config |
 | [assistant-backends.md](assistant-backends.md) | Assistant wire formats checked against each API, with gaps |

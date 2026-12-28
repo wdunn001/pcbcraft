@@ -41,6 +41,24 @@ fn press(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> 
     tap_id(ctx, app, &format!("button:{label}"))
 }
 
+/// A key going down and up, as a hand does.
+fn press_key(ctx: &egui::Context, app: &mut App, key: egui::Key) {
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            egui::Modifiers::NONE,
+        );
+    }
+}
+
 /// Open a dropdown of the dialog and pick one entry by its words.
 fn pick(ctx: &egui::Context, app: &mut App, dropdown: &str, entry: &str) -> Result<(), String> {
     tap_id(ctx, app, &format!("combobox:{dropdown}"))?;
@@ -711,6 +729,45 @@ fn a_newcomer_sets_revision_and_sees_it_on_the_schematic_title_block() -> Result
             egui::Shape::Text(text) if text.galley.text() == "C"
         )),
         "the revision shows on the title block"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_project_settings_open_while_the_folder_chooser_handles_keys()
+-> Result<(), String> {
+    let (ctx, mut app) = board();
+    open_tab(&ctx, &mut app, "Title block")?;
+    type_into(&ctx, &mut app, "textinput:Title", "Chooser test")?;
+    assert_eq!(
+        app.project.meta.get("title").map(String::as_str),
+        Some("Chooser test"),
+        "the title is stored before the chooser opens"
+    );
+    app.open_chooser(crate::path_chooser::Purpose::AddSource);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(app.chooser_open(), "the folder chooser is open");
+    press_key(&ctx, &mut app, egui::Key::Escape);
+    assert!(
+        app.project_settings.open,
+        "Escape with the chooser open keeps Project settings open"
+    );
+    assert!(!app.chooser_open(), "Escape closes the folder chooser");
+    assert_eq!(
+        app.project.meta.get("title").map(String::as_str),
+        Some("Chooser test"),
+        "Escape did not cancel Project settings and revert the title"
+    );
+    app.open_chooser(crate::path_chooser::Purpose::AddSource);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    press_key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        app.project_settings.open,
+        "Enter with the chooser open keeps Project settings open"
     );
     Ok(())
 }

@@ -164,6 +164,8 @@ struct ApiReply {
     body: String,
     etag: Option<String>,
     rate_remaining: Option<u64>,
+    /// The raw `Link` header, which names the next page of a list.
+    link: Option<String>,
 }
 
 /// Counted request total and the last `x-ratelimit-remaining` seen.
@@ -236,6 +238,7 @@ impl ApiClient for CurlApi {
             etag: header_value(&headers, "etag"),
             rate_remaining: header_value(&headers, "x-ratelimit-remaining")
                 .and_then(|v| v.parse().ok()),
+            link: header_value(&headers, "link"),
         })
     }
 }
@@ -1161,13 +1164,20 @@ pub fn trim_run(item: &Value) -> Value {
            "conclusion": s(item, "conclusion"), "created_at": s(item, "created_at")})
 }
 
+/// The parsed body of a reply with the headers later requests need.
+struct Fetched {
+    body: Value,
+    etag: Option<String>,
+    link: Option<String>,
+}
+
 /// One GET. A 304 returns `Ok(None)` and does not increment `stats.counted`.
 fn api_get(
     client: &mut dyn ApiClient,
     stats: &mut RequestStats,
     path: &str,
     etag: Option<&str>,
-) -> Result<Option<(Value, Option<String>)>, String> {
+) -> Result<Option<Fetched>, String> {
     let reply = client.get(path, etag)?;
     if let Some(remaining) = reply.rate_remaining {
         stats.rate_remaining = Some(remaining);
@@ -1182,12 +1192,17 @@ fn api_get(
             reply.status
         ));
     }
-    if reply.body.is_empty() {
-        return Ok(Some((json!(null), reply.etag)));
-    }
-    serde_json::from_str(&reply.body)
-        .map(|v| Some((v, reply.etag)))
-        .map_err(|e| format!("GitHub API reply for {path}: {e}"))
+    let body = if reply.body.is_empty() {
+        json!(null)
+    } else {
+        serde_json::from_str(&reply.body)
+            .map_err(|e| format!("GitHub API reply for {path}: {e}"))?
+    };
+    Ok(Some(Fetched {
+        body,
+        etag: reply.etag,
+        link: reply.link,
+    }))
 }
 
 fn json_array(value: &Value) -> Vec<Value> {
@@ -1221,47 +1236,64 @@ fn record_issue_times(cache: &mut EtagCache, items: &[Value]) {
     }
 }
 
-/// Pages through a list endpoint, 100 items a page. Page 1 may send `etag`.
+/// Most pages one list may take before the refresh fails.
+const MAX_PAGES: usize = 100;
+
+/// The path of the `rel="next"` entry of a `Link` header, without the API host.
+/// A next link to any other host is an error.
+fn next_path(link: &str) -> Result<Option<String>, String> {
+    for entry in link.split(", ") {
+        let Some((target, params)) = entry.split_once(';') else {
+            continue;
+        };
+        if !params.split(';').any(|p| p.trim() == "rel=\"next\"") {
+            continue;
+        }
+        let url = target.trim().trim_start_matches('<').trim_end_matches('>');
+        return url
+            .strip_prefix("https://api.github.com/")
+            .map(|path| Some(path.to_string()))
+            .ok_or_else(|| format!("refused a next page link to another host: {url}"));
+    }
+    Ok(None)
+}
+
+/// Reads a list endpoint, 100 items a page, following `rel="next"`. Page 1 may send `etag`.
+/// A list with more than [`MAX_PAGES`] pages is an error, never a short list.
 fn api_pages(
     client: &mut dyn ApiClient,
     stats: &mut RequestStats,
     path: &str,
     etag: Option<&str>,
 ) -> Result<(Option<Vec<Value>>, Option<String>), String> {
+    let separator = if path.contains('?') { "&" } else { "?" };
+    let mut request = format!("{path}{separator}per_page=100");
     let mut all = Vec::new();
     let mut new_etag = None;
-    for page in 1..=30 {
-        let page_etag = if page == 1 { etag } else { None };
-        let got = api_get(
-            client,
-            stats,
-            &format!(
-                "{path}{}per_page=100&page={page}",
-                if path.contains('?') { "&" } else { "?" }
-            ),
-            page_etag,
-        )?;
-        if page == 1 && got.is_none() {
-            return Ok((None, etag.map(str::to_string)));
+    for page in 0..MAX_PAGES {
+        let page_etag = if page == 0 { etag } else { None };
+        let Some(got) = api_get(client, stats, &request, page_etag)? else {
+            if page == 0 {
+                return Ok((None, etag.map(str::to_string)));
+            }
+            return Err(format!("GitHub API request for {request} returned 304"));
+        };
+        if page == 0 {
+            new_etag = got.etag;
         }
-        let (body, page_new_etag) = got.unwrap_or((json!([]), None));
-        if page == 1 {
-            new_etag = page_new_etag;
-        }
-        let items = json_array(&body);
-        let done = items.len() < 100;
-        all.extend(items);
-        if done {
-            break;
+        all.extend(json_array(&got.body));
+        match got.link.as_deref().map(next_path).transpose()?.flatten() {
+            Some(next) => request = next,
+            None => return Ok((Some(all), new_etag)),
         }
     }
-    Ok((Some(all), new_etag))
+    Err(format!("{path} has more than {MAX_PAGES} pages"))
 }
 
 /// Fetches a fresh snapshot of the tracker. Needs the network; tests pass a fixture client.
 ///
 /// # Rules
-/// - Reads only `repo`. About 10 requests on a cold cache.
+/// - Reads only `repo`. One request per 100 list items on a cold cache.
 /// - Sends `If-None-Match` when the cache has an ETag. A 304 is not counted.
 /// - After the first full pass, sends `since=<last generated_at>`.
 /// - The cache never decides state: a missing cache still rebuilds from the API.
@@ -1297,10 +1329,8 @@ fn fetch_snapshot(
             .map(|snap| json_array(&snap["issues"]))
             .unwrap_or_default();
         if let Some(since_ts) = cache.since().map(str::to_string) {
-            let since_path =
-                format!("repos/{repo}/issues?state=all&per_page=100&page=1&since={since_ts}");
-            if let Some((body, _)) = api_get(client, &mut stats, &since_path, None)? {
-                let items = json_array(&body);
+            let since_path = format!("repos/{repo}/issues?state=all&since={since_ts}");
+            if let (Some(items), _) = api_pages(client, &mut stats, &since_path, None)? {
                 record_issue_times(&mut cache, &items);
                 let trimmed: Vec<Value> = items.iter().filter_map(trim_issue).collect();
                 merged = merge_issues(&merged, &trimmed)?;
@@ -1333,7 +1363,7 @@ fn fetch_snapshot(
         "repos/{repo}/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100"
     );
     let runs = match api_get(client, &mut stats, &runs_path, cache.runs_etag.as_deref())? {
-        Some((body, etag)) => {
+        Some(Fetched { body, etag, .. }) => {
             cache.runs_etag = etag.or(cache.runs_etag.clone());
             json_array(&body["workflow_runs"])
                 .iter()
@@ -1352,7 +1382,7 @@ fn fetch_snapshot(
         &format!("repos/{repo}/releases?per_page=30"),
         cache.releases_etag.as_deref(),
     )? {
-        Some((body, etag)) => {
+        Some(Fetched { body, etag, .. }) => {
             cache.releases_etag = etag.or(cache.releases_etag.clone());
             json_array(&body)
                 .iter()
@@ -1372,7 +1402,7 @@ fn fetch_snapshot(
         &format!("repos/{repo}/branches/main"),
         cache.main_etag.as_deref(),
     )? {
-        Some((body, etag)) => {
+        Some(Fetched { body, etag, .. }) => {
             cache.main_etag = etag.or(cache.main_etag.clone());
             body["commit"]["sha"].as_str().unwrap_or("").to_string()
         }

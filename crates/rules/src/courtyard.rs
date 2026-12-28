@@ -65,7 +65,7 @@ fn to_world(f: &Footprint, p: Point) -> Point {
     } else {
         p
     };
-    f.position.offset(local.rotate(-f.rotation))
+    f.place(local)
 }
 
 /// Convex hull by monotone chain; fewer than three points come back as given.
@@ -509,7 +509,7 @@ mod tests {
     }
     #[test]
     fn rotated_courtyards_overlap_by_their_true_rectangles() {
-        // Part 2: x -2..2, y -0.5..0.5. Part 3 is a 3 by 0.4 strip turned 45
+        // Part 2: x -2..2, y -0.5..0.5. Part 3 is a 3 by 0.4 strip turned 315
         // degrees, running down to the right. Their bounding boxes overlap in both placements; only the
         // second placement lays the strip across part 2's corner.
         let mut p = Project::default();
@@ -526,7 +526,7 @@ mod tests {
             &mut p,
             3,
             Point::new(2.8, 1.2),
-            45.0,
+            315.0,
             Some((1.5, 0.2)),
             "F.CrtYd",
             None,

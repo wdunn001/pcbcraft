@@ -147,7 +147,7 @@ User-interface work that cuts across milestones. These lines carry
 - [x] Right-click context menu on the canvas (#103)
 - [x] Library browser with search, source and kind filters and chips in the left dock (#104; stories in `e2e/library_dock.rs`)
 - [x] Files page: a project files tree, a Board shape card that draws the real outline, read-only shape properties and no board width or height (story set in `e2e/files_shape.rs`)
-- [x] Library sources live in the Library tab: a Sources page and a Collections page, with the old Libraries page and its Preferences tab removed (`e2e/library_sources.rs`)
+- [x] Library sources live in the Library tab (Sources and Collections pages) and on Edit > Preferences > Libraries (#319, `e2e/library_sources.rs`, `e2e/preferences.rs`)
 - [x] Library tab: part data, prices at a chosen order quantity, compare, alternates and a part editor with pin to pad map (#699)
 - [x] Publish and install library parts with `library.publish`, `library.install` and `library.list_publications`, with a publication scan that removes private lines before bundling (#989)
 - [ ] In-app Publish, Browse and Install screens, update badges and Report (#989) and the portal service (#988); no screen calls the publish commands yet

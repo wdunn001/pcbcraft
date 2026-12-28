@@ -174,7 +174,7 @@ pub fn all(g: &mut Gen) -> Res<usize> {
             &[
                 W::P("U3", pin),
                 W::X(jog),
-                W::A(jog + dy.abs(), b.y),
+                W::A(jog + dy.abs(), crate::showcase::board::up(b.y)),
                 W::P("U4", pad),
             ],
         )?;

@@ -36,7 +36,8 @@ impl Session {
         if !merged.is_empty() {
             self.commit(merged_project);
         }
-        Ok(json!({"revision": self.revision, "merged": merged}))
+        let reroute = self.project.reroute_parts.clone();
+        Ok(json!({"revision": self.revision, "merged": merged, "reroute": reroute}))
     }
 }
 

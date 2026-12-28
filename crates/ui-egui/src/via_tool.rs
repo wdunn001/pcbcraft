@@ -258,7 +258,7 @@ impl App {
                 let ring: Vec<Point> = pad
                     .outline_points()
                     .into_iter()
-                    .map(|q| f.position.offset(q.rotate(-f.rotation)))
+                    .map(|q| f.place(q))
                     .collect();
                 if ring.len() < 3 {
                     continue;

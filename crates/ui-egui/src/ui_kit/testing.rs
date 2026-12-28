@@ -64,3 +64,25 @@ pub fn click(pos: Pos2) -> Vec<Event> {
     }
     events
 }
+
+/// Move to `pos` and click across several frames, like a hand.
+///
+/// Why: modal layers only see a hit after hover and separate press or release frames.
+pub fn tap(ctx: &Context, pos: Pos2, mut f: impl FnMut(&mut Ui)) {
+    frame(ctx, vec![Event::PointerMoved(pos)], &mut f);
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            &mut f,
+        );
+    }
+}

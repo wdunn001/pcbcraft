@@ -57,6 +57,9 @@
     "architecture.md": {
       "section": "reference"
     },
+    "platform-providers.md": {
+      "section": "reference"
+    },
     "validation.md": {
       "section": "reference"
     },

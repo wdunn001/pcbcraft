@@ -35,7 +35,8 @@ fn board(specs: &[(usize, f64, f64, f64)]) -> Result<App, String> {
             f.position = pcbcraft_geom::Point::new(0.0, 0.0);
             for (k, pad) in f.pads.iter_mut().enumerate() {
                 let spec = specs.get(i * 2 + k).ok_or("spec exists")?;
-                pad.offset = pcbcraft_geom::Point::new(spec.1, spec.2);
+                // Pads are in footprint space, which counts y down.
+                pad.offset = pcbcraft_geom::Point::new(spec.1, -spec.2);
                 pad.diameter = spec.3;
             }
         }

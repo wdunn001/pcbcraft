@@ -635,6 +635,15 @@ impl App {
         color: Color32,
     ) {
         let (origin, rotation) = transform;
+        // Only the board view is y up; symbols and footprint previews stay as authored.
+        let (put, turn): (&dyn Fn(Point) -> Point, f64) = if camera.up {
+            (
+                &|local| pcbcraft_doc::place_local(origin, rotation, local),
+                rotation,
+            )
+        } else {
+            (&|local| origin.offset(local.rotate(-rotation)), -rotation)
+        };
         if let pcbcraft_library::Graphic::Text {
             position,
             text,
@@ -643,7 +652,7 @@ impl App {
             ..
         } = graphic
         {
-            let center = camera.screen(origin.offset(position.rotate(-rotation)), rect);
+            let center = camera.screen(put(*position), rect);
             let galley = painter.layout_no_wrap(
                 text.clone(),
                 font_mm(size.y as f32, camera.zoom, false),
@@ -652,7 +661,14 @@ impl App {
             let top_left = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
             painter.add(
                 egui::epaint::TextShape::new(top_left, galley, color).with_angle_and_anchor(
-                    camera.text_angle((-angle - rotation).to_radians()),
+                    camera.text_angle(
+                        (if camera.up {
+                            angle + turn
+                        } else {
+                            turn - angle
+                        })
+                        .to_radians(),
+                    ),
                     Align2::CENTER_CENTER,
                 ),
             );
@@ -671,7 +687,7 @@ impl App {
                 };
                 let points = points
                     .into_iter()
-                    .map(|p| camera.screen(origin.offset(p.rotate(-rotation)), rect))
+                    .map(|p| camera.screen(put(p), rect))
                     .collect::<Vec<_>>();
                 if fill != "none" && fill != "no" && points.len() >= 3 {
                     fill_polygon(
@@ -1773,8 +1789,7 @@ impl App {
                 .iter()
                 .filter(|f| self.part_shown(f))
                 .find(|f| {
-                    let local =
-                        Point::new(pos.x - f.position.x, pos.y - f.position.y).rotate(f.rotation);
+                    let local = f.unplace(pos);
                     let points = f.drawing_points(&self.project);
                     let margin = 8.0 / zoom as f64;
                     let min = points
@@ -3042,7 +3057,7 @@ impl App {
             let points = f
                 .drawing_points(p)
                 .into_iter()
-                .map(|point| point.rotate(-f.rotation))
+                .map(|point| f.turn(point))
                 .collect::<Vec<_>>();
             let min = points
                 .iter()
@@ -3119,7 +3134,7 @@ impl App {
                         let outline: Vec<Pos2> = pad
                             .outline_points()
                             .into_iter()
-                            .map(|p| camera.screen(f.position.offset(p.rotate(-f.rotation)), rect))
+                            .map(|p| camera.screen(f.place(p), rect))
                             .collect();
                         painter.add(pad_shape(
                             outline,
@@ -3139,9 +3154,7 @@ impl App {
                     if !hole.is_empty() {
                         painter.add(egui::Shape::convex_polygon(
                             hole.into_iter()
-                                .map(|p| {
-                                    camera.screen(f.position.offset(p.rotate(-f.rotation)), rect)
-                                })
+                                .map(|p| camera.screen(f.place(p), rect))
                                 .collect(),
                             art.bg,
                             if mechanical {
@@ -3170,8 +3183,7 @@ impl App {
                                 // half width along the screen x axis.
                                 let reach = pad.outline_points().iter().fold(0.0f64, |m, q| {
                                     m.max(
-                                        Point::new(q.x - pad.offset.x, q.y - pad.offset.y)
-                                            .rotate(-f.rotation)
+                                        f.turn(Point::new(q.x - pad.offset.x, q.y - pad.offset.y))
                                             .x
                                             .abs(),
                                     )

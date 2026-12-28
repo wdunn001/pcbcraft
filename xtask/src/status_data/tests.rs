@@ -605,6 +605,7 @@ impl ApiClient for ScriptClient {
                 body: String::new(),
                 etag: etag.map(str::to_string),
                 rate_remaining: Some(4990),
+                link: None,
             });
         }
         let body = if path.contains("/issues?") && path.contains("since=") {
@@ -627,6 +628,7 @@ impl ApiClient for ScriptClient {
             body,
             etag: Some(format!("W/\"{}\"", path.len())),
             rate_remaining: Some(4999),
+            link: None,
         })
     }
 }
@@ -884,4 +886,67 @@ fn a_rolling_v_name_in_git_is_not_a_release() -> Result<(), String> {
     assert_eq!(numbered["pulls"][0]["in_release"], true);
     assert_eq!(numbered["releases"][0]["tag"], "v0.1.0");
     Ok(())
+}
+
+/// Serves numbered one item pages that are only reachable through the `Link` header.
+struct CursorClient {
+    pages: usize,
+    host: &'static str,
+    calls: Vec<String>,
+}
+
+impl ApiClient for CursorClient {
+    fn get(&mut self, path: &str, _etag: Option<&str>) -> Result<ApiReply, String> {
+        self.calls.push(path.to_string());
+        let page = self.calls.len();
+        let expected = format!("list?after=c{}", page - 1);
+        if page > 1 && path != expected {
+            return Err(format!("unexpected path {path}"));
+        }
+        let link = (page < self.pages).then(|| {
+            format!(
+                "<{}list?after=c0>; rel=\"prev\", <{}list?after=c{page}>; rel=\"next\"",
+                self.host, self.host
+            )
+        });
+        Ok(ApiReply {
+            status: 200,
+            body: format!("[{page}]"),
+            etag: None,
+            rate_remaining: None,
+            link,
+        })
+    }
+}
+
+fn read_cursor_list(pages: usize, host: &'static str) -> (Result<usize, String>, usize) {
+    let mut client = CursorClient {
+        pages,
+        host,
+        calls: Vec::new(),
+    };
+    let got = api_pages(&mut client, &mut RequestStats::default(), "list", None)
+        .map(|(items, _)| items.map_or(0, |list| list.len()));
+    (got, client.calls.len())
+}
+
+#[test]
+fn pages_reachable_only_by_cursor_are_all_read() {
+    let (got, calls) = read_cursor_list(12, "https://api.github.com/");
+    assert_eq!(got, Ok(12));
+    assert_eq!(calls, 12);
+}
+
+#[test]
+fn hitting_the_page_limit_fails_the_refresh() {
+    let (got, calls) = read_cursor_list(MAX_PAGES + 1, "https://api.github.com/");
+    assert_eq!(got, Err(format!("list has more than {MAX_PAGES} pages")));
+    assert_eq!(calls, MAX_PAGES);
+}
+
+#[test]
+fn a_next_link_to_another_host_is_refused() {
+    let (got, calls) = read_cursor_list(2, "https://example.com/");
+    assert!(got.is_err_and(|e| e.contains("another host")));
+    assert_eq!(calls, 1);
 }

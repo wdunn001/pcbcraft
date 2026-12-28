@@ -169,7 +169,7 @@ impl UreqClient {
     }
 }
 
-/// Contract: crates/library/src/http_client.rs
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for UreqClient {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         self.inner.call(request)

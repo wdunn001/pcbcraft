@@ -619,7 +619,7 @@ pub fn run_polish(
         }
         footprint.position.x = m.x;
         footprint.position.y = m.y;
-        footprint.rotation = (footprint.rotation - f64::from(m.turns) * 90.0).rem_euclid(360.0);
+        footprint.rotation = (footprint.rotation + f64::from(m.turns) * 90.0).rem_euclid(360.0);
     }
     let after = blocking(&trial);
     let added: Vec<&str> = after

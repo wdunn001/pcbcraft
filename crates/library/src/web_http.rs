@@ -106,7 +106,7 @@ impl WebHttp {
     }
 }
 
-/// Contract: crates/library/src/http_client.rs
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for WebHttp {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if self.offline.load(Ordering::SeqCst) {
