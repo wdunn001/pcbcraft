@@ -14,8 +14,10 @@
 //! # Do not
 //! - Repair breaks here; `wire_follow.rs` and `wire_repair.rs` keep wiring sound.
 
-use crate::schematic_connections::{pin_spots, same_spot, ConnectionOwner, Drawing};
-use crate::{Id, Project};
+use crate::schematic_connections::{
+    ConnectionOwner, Drawing, SAME_SPOT, on_polyline, pin_spots, same_spot,
+};
+use crate::{Id, PinRef, Project};
 use pcbcraft_geom::Point;
 use std::collections::BTreeMap;
 
@@ -105,6 +107,76 @@ fn union_wires_at(
     }
 }
 
+fn union_pin_pair_spots(
+    project: &Project,
+    spots: &mut SpotIndex,
+    uf: &mut UnionFind,
+    from: &PinRef,
+    to: &PinRef,
+) {
+    let Some(fc) = project.components.iter().find(|c| c.id == from.component) else {
+        return;
+    };
+    let Some(tc) = project.components.iter().find(|c| c.id == to.component) else {
+        return;
+    };
+    let Some(fp) = fc.pins.iter().find(|p| p.number == from.pin) else {
+        return;
+    };
+    let Some(tp) = tc.pins.iter().find(|p| p.number == to.pin) else {
+        return;
+    };
+    let mut indices = vec![];
+    for (_, at) in pin_spots(fc, fp) {
+        indices.push(spot_grow(spots, uf, fc.sheet, at));
+    }
+    for (_, at) in pin_spots(tc, tp) {
+        indices.push(spot_grow(spots, uf, tc.sheet, at));
+    }
+    let Some(&head) = indices.first() else {
+        return;
+    };
+    for &i in &indices[1..] {
+        uf.union(head, i);
+    }
+}
+
+fn union_bus_member_taps(
+    project: &Project,
+    drawing: &Drawing,
+    spots: &mut SpotIndex,
+    uf: &mut UnionFind,
+    net: Id,
+) {
+    for (bus_idx, bus_wire) in project.drawn_wires.iter().enumerate() {
+        if !project.is_schematic_bus_wire(bus_wire) {
+            continue;
+        }
+        if !drawing.net_on_bus_wire(bus_wire, net) {
+            continue;
+        }
+        let page = drawing.wire_page(bus_idx);
+        let mut taps = vec![];
+        for (wi, stub) in project.drawn_wires.iter().enumerate() {
+            if stub.net != Some(net) || drawing.wire_page(wi) != page {
+                continue;
+            }
+            let Some(tap) = stub.points.first() else {
+                continue;
+            };
+            if on_polyline(*tap, &bus_wire.points, SAME_SPOT) {
+                taps.push(spot_grow(spots, uf, page, *tap));
+            }
+        }
+        let Some(&head) = taps.first() else {
+            continue;
+        };
+        for &t in &taps[1..] {
+            uf.union(head, t);
+        }
+    }
+}
+
 fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<SchematicWiringBreak> {
     let mut out = vec![];
     for net in &project.nets {
@@ -155,6 +227,12 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
                 uf.union(head, *rest);
             }
         }
+        for w in &project.wires {
+            if w.net == net.id {
+                union_pin_pair_spots(project, &mut spots, &mut uf, &w.from, &w.to);
+            }
+        }
+        union_bus_member_taps(project, drawing, &mut spots, &mut uf, net.id);
         if spots.spots.is_empty() {
             continue;
         }
@@ -165,17 +243,24 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
                 if pin.net != Some(net.id) || pin_flagged_no_connect(project, c.id, &pin.number) {
                     continue;
                 }
-                let mut on_drawing = false;
-                for (_, at) in pin_spots(c, pin) {
-                    let i = spot_grow(&mut spots, &mut uf, c.sheet, at);
-                    if drawing.pin_joined(c.sheet, net.id, at, c.id, &pin.number) {
-                        on_drawing = true;
-                        let root = uf.find(i);
-                        pin_roots.entry(root).or_default().insert(c.id, ());
-                    }
+                let pin_spots = pin_spots(c, pin);
+                let spot_indices: Vec<usize> = pin_spots
+                    .iter()
+                    .map(|(_, at)| spot_grow(&mut spots, &mut uf, c.sheet, *at))
+                    .collect();
+                let Some(&head) = spot_indices.first() else {
+                    continue;
+                };
+                for &i in &spot_indices[1..] {
+                    uf.union(head, i);
                 }
+                let on_drawing = pin_spots
+                    .iter()
+                    .any(|(_, at)| drawing.pin_joined(c.sheet, net.id, *at, c.id, &pin.number));
                 if on_drawing {
                     joined += 1;
+                    let root = uf.find(head);
+                    pin_roots.entry(root).or_default().insert(c.id, ());
                 }
             }
         }
@@ -341,7 +426,7 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Component, DrawnWire, Label, Net, Pin};
+    use crate::{Component, DrawnWire, Label, Net, Pin, PinRef, Wire};
     use pcbcraft_geom::Point;
 
     fn wire_endpoints(project: &Project, id: Id) -> Option<(Point, Point)> {
@@ -656,6 +741,43 @@ mod tests {
                 .iter()
                 .all(|b| b.code != "net_drawn_split"),
             "net labels join the net: {:?}",
+            schematic_wiring_breaks(&p)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_to_pin_wire_record_is_not_reported_as_split() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        p.components
+            .push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
+        p.components
+            .push(resistor(2, "R2", 25.0, 0.0, [Some(10), None]));
+        p.wires.push(Wire {
+            id: 30,
+            net: 10,
+            from: PinRef {
+                component: 1,
+                pin: "1".into(),
+                unit: None,
+            },
+            to: PinRef {
+                component: 2,
+                pin: "1".into(),
+                unit: None,
+            },
+        });
+        p.validate()?;
+        assert!(
+            schematic_wiring_breaks(&p)
+                .iter()
+                .all(|b| b.code != "net_drawn_split"),
+            "pin-to-pin records join the net for split checks: {:?}",
             schematic_wiring_breaks(&p)
         );
         Ok(())

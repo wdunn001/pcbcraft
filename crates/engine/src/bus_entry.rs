@@ -266,6 +266,46 @@ mod tests {
     }
 
     #[test]
+    fn two_bus_taps_on_one_member_net_are_not_split() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (bus_id, comp_id, pin_num) = create_bus_and_part(&mut s)?;
+        s.execute(
+            "component.add",
+            json!({"kind": "resistor", "position": {"x": 5.0, "y": 8.0}}),
+            None,
+        )?;
+        let comp2 = s.project.components[1].id;
+        s.execute(
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": comp_id, "pin": pin_num}
+            }),
+            None,
+        )?;
+        s.execute(
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 8.0, "y": 0.0},
+                "pin": {"component": comp2, "pin": "1"}
+            }),
+            None,
+        )?;
+        assert!(
+            pcbcraft_doc::schematic_wiring_breaks(&s.project)
+                .iter()
+                .all(|b| b.code != "net_drawn_split"),
+            "bus member taps join through the bus: {:?}",
+            pcbcraft_doc::schematic_wiring_breaks(&s.project)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn bus_entry_is_one_undo_step() -> Result<(), Error> {
         let mut s = Session::default();
         let (bus_id, comp_id, pin_num) = create_bus_and_part(&mut s)?;

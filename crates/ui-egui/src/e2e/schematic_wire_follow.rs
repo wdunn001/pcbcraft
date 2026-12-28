@@ -188,8 +188,8 @@ fn a_newcomer_starts_a_wire_on_a_power_symbol() -> Result<(), String> {
 }
 
 #[test]
-fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different_net(
-) -> Result<(), String> {
+fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different_net()
+-> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     let v3 = power_symbol(&ctx, &mut app, Point::new(0.0, 0.0))?;
     let gnd = gnd_power_symbol(&mut app, Point::new(30.0, 0.0))?;
@@ -197,7 +197,9 @@ fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different
     tap_strip(&ctx, &mut app, "icon:tool-wire")?;
     tap_world(&ctx, &mut app, v3.position);
     tap_world(&ctx, &mut app, gnd.position);
-    let prompted = waits_until(&ctx, &mut app, |_| on_screen(&ctx, &mut app, "button:Cancel"));
+    let prompted = waits_until(&ctx, &mut app, |_| {
+        on_screen(&ctx, &mut app, "button:Cancel")
+    });
     assert!(
         prompted,
         "clashing nets should open the choose-net prompt instead of placing: {}",
@@ -218,8 +220,8 @@ fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different
 }
 
 #[test]
-fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another_net(
-) -> Result<(), String> {
+fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another_net()
+-> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Schematic);
     app.run("net.create", json!({"name": "GND"}));
     let gnd = app
@@ -241,7 +243,9 @@ fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another
     tap_strip(&ctx, &mut app, "icon:tool-wire")?;
     tap_world(&ctx, &mut app, v3.position);
     tap_world(&ctx, &mut app, Point::new(25.0, 20.0));
-    let prompted = waits_until(&ctx, &mut app, |_| on_screen(&ctx, &mut app, "button:Cancel"));
+    let prompted = waits_until(&ctx, &mut app, |_| {
+        on_screen(&ctx, &mut app, "button:Cancel")
+    });
     assert!(
         prompted,
         "teeing 3V3 onto a GND wire should ask for a net: {}",
