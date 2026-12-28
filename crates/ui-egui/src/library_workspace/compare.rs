@@ -11,14 +11,131 @@
 //!
 //! # Do not
 //! - Convert a price between currencies.
+use std::collections::HashMap;
+
 use super::facts::{PartFacts, date_text, price_text};
+use super::model::part_project;
 use super::overview::{flag_words, key_parameters, lifecycle_words};
 use super::*;
 use crate::ui_kit::checkbox::checkbox;
 use crate::ui_kit::segmented::{Segment, segmented};
+use library_dock::Card;
+use pcbcraft_library::FootprintDefinition;
 
 /// The order quantities the page offers.
 pub(crate) const QUANTITIES: [u32; 3] = [1, 100, 1000];
+
+/// Per-part 3D views on the Compare page so camera and mesh survive frames.
+#[derive(Default)]
+pub(crate) struct Compare3dSlots {
+    views: HashMap<String, board3d::View3d>,
+    footprint_keys: HashMap<String, String>,
+    revisions: HashMap<String, u64>,
+    fit_dist: HashMap<String, f64>,
+    span_ratio: HashMap<String, f64>,
+}
+
+impl Compare3dSlots {
+    /// Drop preview state for a closed part tab.
+    pub(crate) fn forget(&mut self, part_key: &str) {
+        self.views.remove(part_key);
+        self.footprint_keys.remove(part_key);
+        self.revisions.remove(part_key);
+        self.fit_dist.remove(part_key);
+        self.span_ratio.remove(part_key);
+    }
+
+    /// Refresh the matched-scale preview slot for one part and return its revision.
+    fn prepare(
+        &mut self,
+        part_key: &str,
+        footprint_key: &str,
+        span_ratio: f64,
+        config: &pcbcraft_engine::user_config::UserConfig,
+    ) -> u64 {
+        let part_key = part_key.to_owned();
+        let footprint_changed = self
+            .footprint_keys
+            .get(&part_key)
+            .is_none_or(|k| k != footprint_key);
+        if footprint_changed || !self.views.contains_key(&part_key) {
+            let mut view = board3d::View3d::for_config(config);
+            view.fit();
+            let base = view.dist;
+            view.dist = base * span_ratio;
+            self.fit_dist.insert(part_key.clone(), base);
+            self.span_ratio.insert(part_key.clone(), span_ratio);
+            self.footprint_keys
+                .insert(part_key.clone(), footprint_key.to_owned());
+            self.revisions
+                .entry(part_key.clone())
+                .and_modify(|r| *r += 1)
+                .or_insert(1);
+            self.views.insert(part_key.clone(), view);
+        } else if self
+            .span_ratio
+            .get(&part_key)
+            .is_none_or(|r| (*r - span_ratio).abs() > f64::EPSILON)
+            && let Some(base) = self.fit_dist.get(&part_key).copied()
+        {
+            let dist = base * span_ratio;
+            if let Some(view) = self.views.get_mut(&part_key) {
+                view.dist = dist;
+            }
+            self.span_ratio.insert(part_key.clone(), span_ratio);
+        }
+        self.revisions.get(&part_key).copied().unwrap_or(1)
+    }
+
+    /// The preview view for one part after [`Self::prepare`].
+    #[expect(
+        clippy::expect_used,
+        reason = "prepare inserts a view before every call"
+    )]
+    fn view_mut(&mut self, part_key: &str) -> &mut board3d::View3d {
+        self.views
+            .get_mut(part_key)
+            .expect("compare preview view exists after prepare")
+    }
+
+    /// Draw one matched-scale 3D preview after refreshing the slot for `part_key`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preview paint needs project, theme colours and layout size at the call site"
+    )]
+    pub(crate) fn paint_matched_viewport(
+        &mut self,
+        part_key: &str,
+        footprint_key: &str,
+        span_ratio: f64,
+        config: &pcbcraft_engine::user_config::UserConfig,
+        ui: &mut egui::Ui,
+        project: &pcbcraft_doc::Project,
+        bg: egui::Color32,
+        muted: egui::Color32,
+        size: egui::Vec2,
+    ) {
+        let part_key = part_key.to_owned();
+        let rev = self.prepare(&part_key, footprint_key, span_ratio, config);
+        let view = self.view_mut(&part_key);
+        let mut env = board3d::Env {
+            project,
+            revision: rev,
+            selected: None,
+            bg,
+            muted,
+            design_dir: None,
+            message: None,
+        };
+        board3d::viewport(view, ui, &mut env, size);
+    }
+
+    /// Matched-scale ratio stored for one part, for end-to-end tests.
+    #[cfg(test)]
+    pub(crate) fn span_ratio_for(&self, part_key: &str) -> Option<f64> {
+        self.span_ratio.get(part_key).copied()
+    }
+}
 
 /// One row of the compare table.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +196,103 @@ pub(crate) fn rows(parts: &[PartFacts], quantity: u32) -> Vec<CompareRow> {
         .collect()
 }
 
+/// Pad span in millimetres for matching footprint preview scale.
+fn footprint_span_mm(def: &FootprintDefinition) -> f32 {
+    if def.pads.is_empty() {
+        return 1.0;
+    }
+    let mut lo = def.pads[0].position;
+    let mut hi = lo;
+    for pad in &def.pads[1..] {
+        lo.x = lo.x.min(pad.position.x);
+        lo.y = lo.y.min(pad.position.y);
+        hi.x = hi.x.max(pad.position.x);
+        hi.y = hi.y.max(pad.position.y);
+    }
+    let wx = (hi.x - lo.x).abs() as f32;
+    let wy = (hi.y - lo.y).abs() as f32;
+    wx.max(wy).max(0.1)
+}
+
 impl App {
+    /// Footprint and 3D previews of compared parts at one scale.
+    fn library_compare_previews(&mut self, ui: &mut egui::Ui, cards: &[Card], t: &theme::Tokens) {
+        if cards.is_empty() {
+            return;
+        }
+        let spans: Vec<f32> = cards
+            .iter()
+            .filter_map(|c| self.dock_card_footprint(c).map(|d| footprint_span_mm(&d)))
+            .collect();
+        let scale = spans.iter().copied().fold(0.0_f32, f32::max).max(1.0);
+        crate::ui_kit::card::card(
+            ui,
+            &t!("libws.compare.previews"),
+            Some(&t!("libws.compare.previews.tip")),
+            |_| {},
+            |ui| {
+                ui.columns(cards.len(), |cols| {
+                    for (col, card) in cols.iter_mut().zip(cards) {
+                        let span = self
+                            .dock_card_footprint(card)
+                            .map(|d| footprint_span_mm(&d))
+                            .unwrap_or(scale);
+                        let side = 140.0 * (span / scale);
+                        col.label(fonts::strong(card.name()).color(t.text));
+                        col.add_space(theme::SPACE[1]);
+                        let (rect, _) = col.allocate_exact_size(
+                            egui::vec2(col.available_width(), side + theme::SPACE[3]),
+                            egui::Sense::hover(),
+                        );
+                        let fp_rect = egui::Rect::from_center_size(
+                            egui::pos2(rect.center().x, rect.top() + side * 0.5 + 4.0),
+                            egui::vec2(side.min(rect.width()), side),
+                        );
+                        col.painter().rect_filled(rect, 4.0, self.surface());
+                        let painted = self.dock_paint_footprint_sized(col, fp_rect, card);
+                        if !painted {
+                            col.painter().text(
+                                fp_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                t!("libws.preview.none"),
+                                fonts::Role::Body.font(),
+                                t.muted,
+                            );
+                        }
+                        col.add_space(theme::SPACE[2]);
+                        let model_h = side;
+                        if let Some(def) = self.dock_card_footprint(card) {
+                            let (project, _centre) = part_project(&def);
+                            let model_path =
+                                def.model.as_ref().map(|m| m.path.as_str()).unwrap_or("");
+                            let fp_key = format!("{}|{}|{}", def.name, def.pads.len(), model_path);
+                            let span_ratio = f64::from(scale / span.max(0.1));
+                            let config = self.user_config();
+                            let bg = self.surface();
+                            let part_key = card.key();
+                            self.libws.compare_3d.paint_matched_viewport(
+                                &part_key,
+                                &fp_key,
+                                span_ratio,
+                                &config,
+                                col,
+                                &project,
+                                bg,
+                                t.muted,
+                                egui::vec2(col.available_width(), model_h),
+                            );
+                        } else {
+                            col.label(
+                                fonts::caption(t!("libws.compare.preview_3d_missing"))
+                                    .color(t.muted),
+                            );
+                        }
+                    }
+                });
+            },
+        );
+    }
+
     /// The compare table of every open part.
     pub(super) fn library_compare_page(&mut self, ui: &mut egui::Ui) {
         let t = theme::tokens(ui.ctx());
@@ -151,6 +364,7 @@ impl App {
                 );
             });
         });
+        self.library_compare_previews(ui, &cards, &t);
         let only = self.libws.compare_only_diff;
         let highlight = self.libws.compare_highlight;
         crate::ui_kit::card::card(

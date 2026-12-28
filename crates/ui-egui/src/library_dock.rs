@@ -1759,10 +1759,25 @@ impl App {
         rect: Rect,
         card: &Card,
     ) -> bool {
+        self.dock_paint_footprint_sized(ui, rect, card)
+    }
+
+    /// Draw the footprint picture inside `rect` without expanding past its size.
+    pub(crate) fn dock_paint_footprint_sized(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        card: &Card,
+    ) -> bool {
         match self.footprint_art(ui.ctx(), card) {
             Some(texture) => {
-                let side = rect.width().min(rect.height());
-                let at = Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+                let at = Rect::from_center_size(
+                    rect.center(),
+                    egui::Vec2::new(
+                        rect.width().min(rect.height()),
+                        rect.height().min(rect.width()),
+                    ),
+                );
                 ui.painter_at(rect).image(
                     texture,
                     at,
