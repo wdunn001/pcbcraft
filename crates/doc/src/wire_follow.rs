@@ -392,13 +392,21 @@ impl Project {
         else {
             return;
         };
-        if let (Some(old_head), Some(new_head)) = (before.first(), after.first()) {
-            for label in &mut self.labels {
-                if label.kind == "bus"
-                    && self.schematic_label_page(label) == bus_page
-                    && same(old_head, label.position)
-                {
-                    label.position = *new_head;
+        if let (Some(old_head), Some(new_head)) = (before.first().copied(), after.first().copied())
+        {
+            let bus_labels: Vec<Id> = self
+                .labels
+                .iter()
+                .filter(|label| {
+                    label.kind == "bus"
+                        && self.schematic_label_page(label) == bus_page
+                        && same(old_head, label.position)
+                })
+                .map(|label| label.id)
+                .collect();
+            for id in bus_labels {
+                if let Some(label) = self.labels.iter_mut().find(|l| l.id == id) {
+                    label.position = new_head;
                 }
             }
         }

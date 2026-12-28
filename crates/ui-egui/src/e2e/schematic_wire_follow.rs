@@ -473,6 +473,118 @@ fn a_newcomer_places_a_lit_net_label_on_main_while_parts_sit_on_another_page() -
 }
 
 #[test]
+fn a_newcomer_group_moves_a_part_and_its_straight_wire_to_a_power_symbol() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (r, pin) = resistor(&mut app, 0.0, 0.0)?;
+    let port = power_symbol(&ctx, &mut app, Point::new(pin.x - 12.0, pin.y - 8.0))?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, pin);
+    tap_world(&ctx, &mut app, port.position);
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    let part_before = app.project.component(r).ok_or("part")?.position;
+    let wire_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    app.set_selection(vec![r, wire]);
+    app.move_selection(5.0, 0.0);
+    let part_after = app.project.component(r).ok_or("part")?.position;
+    assert!(
+        (part_after.x - part_before.x - 5.0).abs() < 0.1,
+        "the part should move with the selection: {part_after:?}"
+    );
+    let wire_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    let symbol_at = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == port.id)
+        .map(|l| l.position)
+        .ok_or("the symbol should remain")?;
+    assert!(
+        joins(&wire_after, pin_of(&app, r)?, symbol_at),
+        "the wire should stay on the pin and the symbol: {wire_after:?}"
+    );
+    assert!(
+        square(&wire_after),
+        "the straight wire should stay square: was {wire_before:?}, now {wire_after:?}"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_group_moves_two_power_symbols_and_the_wire_between_them() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let left = power_symbol(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let right = power_symbol(&ctx, &mut app, Point::new(30.0, 0.0))?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, left.position);
+    tap_world(&ctx, &mut app, right.position);
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    let before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    app.set_selection(vec![left.id, right.id, wire]);
+    app.move_selection(0.0, 4.0);
+    let after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    let left_at = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == left.id)
+        .map(|l| l.position)
+        .ok_or("the left symbol should remain")?;
+    let right_at = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == right.id)
+        .map(|l| l.position)
+        .ok_or("the right symbol should remain")?;
+    assert!(
+        joins(&after, left_at, right_at),
+        "the wire should stay on both symbols: {after:?}"
+    );
+    let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x, q.y + 4.0)).collect();
+    assert_eq!(
+        after, shifted,
+        "the wire should slide with both symbols: {after:?}"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_moves_a_part_and_a_selected_plain_line_together() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (r, pin) = resistor(&mut app, 0.0, 0.0)?;

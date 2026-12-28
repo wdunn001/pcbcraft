@@ -414,8 +414,9 @@ impl Project {
         })
     }
 
-    /// True when a mixed selection group move should also run `wire.move` on this
-    /// wire instead of leaving it to the part-follow pass alone.
+    /// True when a mixed group move needs `wire.move` in addition to follow and
+    /// `object.nudge`, for example a selected wire whose ends stay on parts that
+    /// are not in the selection, or a plain line pulled along with a part.
     pub fn drawn_wire_needs_translate_in_group_move(
         &self,
         wire: &DrawnWire,
@@ -431,20 +432,28 @@ impl Project {
         let (Some(&first), Some(&last)) = (wire.points.first(), wire.points.last()) else {
             return true;
         };
-        let carried_by_selected = |at: Point| -> bool {
-            if !drawing.held(page, net, at, wire.id, false) {
-                return false;
-            }
+        let moved_by_batch = |at: Point| -> bool {
             anchors.iter().any(|a| {
                 a.page == page
                     && a.net == Some(net)
                     && same_spot(a.at, at)
-                    && matches!(
-                        a.owner,
-                        ConnectionOwner::Pin(component, _, _) if selected.contains(&component)
-                    )
+                    && match a.owner {
+                        ConnectionOwner::Pin(component, _, _) => selected.contains(&component),
+                        ConnectionOwner::Label(id) | ConnectionOwner::Port(id) => {
+                            selected.contains(&id)
+                        }
+                    }
             })
         };
-        !carried_by_selected(first) || !carried_by_selected(last)
+        let held = |at: Point| drawing.held(page, net, at, wire.id, false);
+        if !held(first) || !held(last) {
+            return true;
+        }
+        let (first_moves, last_moves) = (moved_by_batch(first), moved_by_batch(last));
+        match (first_moves, last_moves) {
+            (false, false) => true,
+            (true, true) => false,
+            _ => false,
+        }
     }
 }
