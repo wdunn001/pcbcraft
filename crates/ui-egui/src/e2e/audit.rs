@@ -420,8 +420,12 @@ fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
     }
     TALL_SCREEN.with(|tall| tall.set(true));
     settle(ctx, app);
+    // A pinned layer view paints the unpin button. Set it directly: stepping
+    // with PageDown would change the status bar names the word limit reads.
     if name == "pcb" {
-        key(ctx, app, egui::Key::PageDown);
+        app.pinned_view = Some(crate::draw_target::Target::Silk(
+            crate::draw_target::Side::Top,
+        ));
         settle(ctx, app);
     }
     if name == "library-sources" {
@@ -857,17 +861,13 @@ fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
 fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(), String> {
     let inventory = icon_only_ids_from_docs()?;
     let mut app = sample_app(None);
-    let ctx = egui::Context::default();
+    let ctx = walk_ctx();
     ctx.enable_accesskit();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.select(Some(app.project.components[0].id));
     app.change_tab(Tab::Pcb);
     app.minimap.click_open = true;
     for _ in 0..5 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
-    key(&ctx, &mut app, egui::Key::PageDown);
-    for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     app.pinned_view = Some(crate::draw_target::Target::Silk(
