@@ -3044,12 +3044,10 @@ mod tests {
             "wire.place",
             json!({"points":[tee,pc],"pins":[pin_of(c,"1")],"net":net}),
         )?)?;
-        s.batch(
-            &[a, b, c].map(|id| Command {
-                command: "object.nudge".into(),
-                params: json!({"id":id,"dx":5.0,"dy":3.0}),
-            }),
-            None,
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids":[a,b,c],"dx":5.0,"dy":3.0}),
         )?;
         let moved_tee = Point::new(tee.x + 5.0, tee.y + 3.0);
         let shared = s

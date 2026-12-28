@@ -64,10 +64,10 @@ fn logical_anchors_on_wire(
         if l.net != net || project.schematic_label_page(l) != page {
             continue;
         }
-        if on_polyline(l.position, points, SAME_SPOT) {
-            if !out.iter().any(|a| same_spot(*a, l.position)) {
-                out.push(l.position);
-            }
+        if on_polyline(l.position, points, SAME_SPOT)
+            && !out.iter().any(|a| same_spot(*a, l.position))
+        {
+            out.push(l.position);
         }
     }
     for p in &project.ports {
@@ -102,12 +102,8 @@ fn logical_anchor_to_retain(
     points: &[Point],
     loose_first: bool,
 ) -> Option<Point> {
-    let Some(first) = points.first() else {
-        return None;
-    };
-    let Some(last) = points.last() else {
-        return None;
-    };
+    let first = points.first()?;
+    let last = points.last()?;
     let mut anchors = logical_anchors_on_wire(project, page, net, wire_id, points);
     if loose_first {
         anchors.retain(|a| !same_spot(*a, *first));
