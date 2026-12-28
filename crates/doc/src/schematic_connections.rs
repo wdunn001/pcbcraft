@@ -414,6 +414,41 @@ impl Project {
         })
     }
 
+    /// Labels `wire.move` already carries with this drawn wire.
+    pub fn label_ids_carried_by_drawn_wire_move(&self, wire_id: Id) -> BTreeSet<Id> {
+        let Some(wire) = self.drawn_wires.iter().find(|w| w.id == wire_id) else {
+            return BTreeSet::new();
+        };
+        let wire_page = self.schematic_drawn_wire_page(wire);
+        let net = wire.net;
+        let mut out = BTreeSet::new();
+        let is_bus = net.is_none() && self.is_schematic_bus_wire(wire);
+        if is_bus {
+            if let Some(head) = wire.points.first() {
+                for label in &self.labels {
+                    if label.kind == "bus"
+                        && self.schematic_label_page(label) == wire_page
+                        && same_spot(label.position, *head)
+                    {
+                        out.insert(label.id);
+                    }
+                }
+            }
+        }
+        for label in &self.labels {
+            if label.kind != "junction" {
+                continue;
+            }
+            if net.is_none_or(|n| label.net != n) || self.schematic_label_page(label) != wire_page {
+                continue;
+            }
+            if wire.points.iter().any(|p| same_spot(*p, label.position)) {
+                out.insert(label.id);
+            }
+        }
+        out
+    }
+
     /// True when a mixed group move needs `wire.move` in addition to follow and
     /// `object.nudge`, for example a selected wire whose ends stay on parts that
     /// are not in the selection, or a plain line pulled along with a part.

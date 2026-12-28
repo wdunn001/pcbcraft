@@ -335,6 +335,7 @@ impl App {
             && ids
                 .iter()
                 .all(|id| self.project.drawn_wires.iter().any(|w| w.id == *id));
+        let mut labels_carried_by_wire_move = std::collections::BTreeSet::new();
         for id in &ids {
             let Some(c) = self.project.component(*id) else {
                 continue;
@@ -354,6 +355,8 @@ impl App {
                     .project
                     .drawn_wire_needs_translate_in_group_move(wire, &ids)
             {
+                labels_carried_by_wire_move
+                    .extend(self.project.label_ids_carried_by_drawn_wire_move(*id));
                 commands.push(json!({
                     "command": "wire.move",
                     "params": {"id": id, "delta": {"x": dx, "y": dy}},
@@ -361,6 +364,9 @@ impl App {
             }
         }
         for id in &ids {
+            if labels_carried_by_wire_move.contains(id) {
+                continue;
+            }
             if self.project.component(*id).is_some()
                 || self.project.drawn_wires.iter().any(|w| w.id == *id)
             {

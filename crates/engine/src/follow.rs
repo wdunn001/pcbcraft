@@ -309,6 +309,89 @@ mod tests {
     }
 
     #[test]
+    fn batched_nudge_of_wire_and_part_keeps_the_wire_on_both_ends() -> Result<(), Error> {
+        for wire_first in [true, false] {
+            let mut s = Session::default();
+            let (r, wire, at) = wired(&mut s)?;
+            let nudge_wire = Command {
+                command: "object.nudge".into(),
+                params: json!({"id":wire,"dx":0.0,"dy":7.0}),
+            };
+            let nudge_part = Command {
+                command: "object.nudge".into(),
+                params: json!({"id":r,"dx":0.0,"dy":7.0}),
+            };
+            let cmds = if wire_first {
+                vec![nudge_wire, nudge_part]
+            } else {
+                vec![nudge_part, nudge_wire]
+            };
+            s.batch(&cmds, None)?;
+            let pin = pin_at(&s, r, "1")?;
+            let pts = points(&s, wire)?;
+            assert!(
+                joins(&pts, pin, at),
+                "wire_first={wire_first}: the wire should join the pin and the symbol: {pts:?} pin {pin:?} sym {at:?}"
+            );
+            assert_eq!(
+                breaks(&s),
+                0,
+                "wire_first={wire_first}: the schematic should have no wiring breaks"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wire_move_lists_labels_it_carries_so_group_move_does_not_nudge_them_again(
+    ) -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let label_id = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        let carried = s.project.label_ids_carried_by_drawn_wire_move(bus_id);
+        assert!(
+            carried.contains(&label_id),
+            "the bus head label should move with wire.move"
+        );
+        let label_before = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_id, "delta": {"x": 4.0, "y": 0.0}}),
+        )?;
+        let label_after = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label_id)
+            .ok_or_else(missing)?
+            .position;
+        let expect = Point::new(label_before.x + 4.0, label_before.y);
+        assert!(
+            label_after.distance(expect) < 0.1,
+            "wire.move should offset the bus label once: {label_after:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_symbol_or_pin_sitting_on_a_moved_pin_gets_a_wire() -> Result<(), Error> {
         for kind in ["power", "label", "pin"] {
             let mut s = Session::default();

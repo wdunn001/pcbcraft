@@ -269,7 +269,23 @@ impl Project {
                 continue;
             };
             if was.points != wire.points {
-                continue;
+                let (Some(first), Some(last)) = (was.points.first(), was.points.last()) else {
+                    continue;
+                };
+                let page = before.schematic_drawn_wire_page(was);
+                let net = wire.net;
+                let anchor_moves = |q: Point| {
+                    moves.iter().any(|(_, m)| {
+                        m.page == page
+                            && same(m.from, q)
+                            && net.zip(m.net).is_some_and(|(n, mn)| n == mn)
+                    })
+                };
+                if anchor_moves(*first) || anchor_moves(*last) {
+                    wire.points = was.points.clone();
+                } else {
+                    continue;
+                }
             }
             let (id, net) = (wire.id, wire.net);
             let page = before.schematic_drawn_wire_page(was);
