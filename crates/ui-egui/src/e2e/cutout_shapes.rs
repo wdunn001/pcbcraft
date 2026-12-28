@@ -2,6 +2,7 @@
 //! picker, clicks and drags on the canvas, and the Properties buttons.
 
 use super::super::*;
+use super::board::right_click;
 use super::modifiers::{click, drag, screen_of};
 use super::support::*;
 use egui::Modifiers;
@@ -141,9 +142,9 @@ fn a_newcomer_reshapes_a_cutout_by_its_handles_and_undoes_it() -> Result<(), Str
     let to = screen_of(&app, Point::new(5.0, 5.0));
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
     spans(&app, (5.0, 5.0), (30.0, 22.0))?;
-    // Drag the middle of the right side to bend it into an arc.
-    let from = screen_of(&app, Point::new(30.0, 16.0));
-    let to = screen_of(&app, Point::new(34.0, 16.0));
+    // Bend a side by dragging the round curve marker on the right edge (not the stroke).
+    let from = screen_of(&app, Point::new(30.7, 16.0));
+    let to = screen_of(&app, Point::new(34.7, 16.0));
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
     let (_, arcs) = app.project.board.cutouts.first().ok_or("a cut")?.edges();
     assert!(arcs.iter().any(Option::is_some), "{}", app.message);
@@ -174,6 +175,19 @@ fn a_newcomer_turns_a_drawn_box_into_a_cutout() -> Result<(), String> {
         "the drawing became the cut"
     );
     Ok(())
+}
+
+/// A rectangle cut-out from (10, 10) to (30, 22), selected with the Select tool.
+fn selected_box() -> Result<(egui::Context, App), String> {
+    let (ctx, mut app) = bare_board()?;
+    authoring::tests::tap(&ctx, &mut app, "Rectangle")?;
+    click_board(&ctx, &mut app, 10.0, 10.0);
+    click_board(&ctx, &mut app, 30.0, 22.0);
+    let id = app.project.board.cutouts.first().ok_or("a cut")?.id;
+    app.tool = Tool::Select;
+    app.select(Some(id));
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    Ok((ctx, app))
 }
 
 #[test]
@@ -235,8 +249,8 @@ fn a_newcomer_straightens_a_bent_cutout_side_from_properties() -> Result<(), Str
     app.tool = Tool::Select;
     app.select(Some(id));
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
-    let from = screen_of(&app, Point::new(30.0, 16.0));
-    let to = screen_of(&app, Point::new(34.0, 16.0));
+    let from = screen_of(&app, Point::new(30.7, 16.0));
+    let to = screen_of(&app, Point::new(34.7, 16.0));
     drag(&ctx, &mut app, from, to, Modifiers::NONE);
     let right_side_index = 1;
     let mid = {
@@ -246,7 +260,7 @@ fn a_newcomer_straightens_a_bent_cutout_side_from_properties() -> Result<(), Str
             .flatten()
             .ok_or_else(|| {
                 format!(
-                    "dragging the right side should bend that segment: {}",
+                    "dragging the curve marker should bend that segment: {}",
                     app.message
                 )
             })?
@@ -260,6 +274,143 @@ fn a_newcomer_straightens_a_bent_cutout_side_from_properties() -> Result<(), Str
     assert!(
         arcs.get(right_side_index).copied().flatten().is_none(),
         "straighten should make the bent right side straight: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_moves_a_side_by_dragging_and_with_the_arrows() -> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    // Grab the right side away from its curve marker.
+    let from = screen_of(&app, Point::new(30.0, 13.0));
+    let to = screen_of(&app, Point::new(36.0, 13.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE);
+    spans(&app, (10.0, 10.0), (36.0, 22.0))?;
+    key(&ctx, &mut app, egui::Key::ArrowRight);
+    let (_, hi) = only_extent(&app)?;
+    assert!((hi.x - 36.5).abs() < 1e-6, "one grid step: {hi:?}");
+    app.tool_call("undo", json!({}));
+    app.tool_call("undo", json!({}));
+    app.refresh();
+    spans(&app, (10.0, 10.0), (30.0, 22.0))
+}
+
+#[test]
+fn a_newcomer_moves_a_side_with_the_typed_offset_in_properties() -> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    click_board(&ctx, &mut app, 30.0, 13.0);
+    type_into(&ctx, &mut app, "spinbutton:Side offset", "3")?;
+    authoring::tests::tap(&ctx, &mut app, "Move side")?;
+    spans(&app, (10.0, 10.0), (33.0, 22.0))
+}
+
+#[test]
+fn a_newcomer_removes_a_corner_from_the_right_click_menu_without_picking_first()
+-> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    let corner = screen_of(&app, Point::new(30.0, 22.0));
+    right_click(&ctx, &mut app, corner);
+    authoring::tests::tap(&ctx, &mut app, "Remove corner")
+        .map_err(|e| format!("right click on a corner opens remove, then picking it: {e}"))?;
+    let cut = app.project.board.cutouts.first().ok_or("the cut stays")?;
+    assert_eq!(cut.edges().0.len(), 3, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_removes_a_corner_with_delete_and_keeps_the_cutout() -> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    click_board(&ctx, &mut app, 30.0, 22.0);
+    key(&ctx, &mut app, egui::Key::Delete);
+    let cut = app.project.board.cutouts.first().ok_or("the cut stays")?;
+    assert_eq!(cut.edges().0.len(), 3, "{}", app.message);
+    click_board(&ctx, &mut app, 10.0, 10.0);
+    key(&ctx, &mut app, egui::Key::Delete);
+    let cut = app.project.board.cutouts.first().ok_or("the cut stays")?;
+    assert_eq!(cut.edges().0.len(), 3, "never below three: {}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_moves_a_side_and_removes_a_corner_on_a_drawn_board_polygon() -> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.run(
+        "graphic.add",
+        json!({
+            "layer": "board",
+            "shape": "polygon",
+            "points": [
+                {"x": 10.0, "y": 10.0},
+                {"x": 25.0, "y": 10.0},
+                {"x": 25.0, "y": 20.0},
+                {"x": 10.0, "y": 20.0}
+            ],
+            "width": 0.15,
+            "sublayer": "F.SilkS"
+        }),
+    );
+    app.refresh();
+    let id = app
+        .project
+        .graphics
+        .iter()
+        .find(|g| g.layer == "board" && g.shape == "polygon")
+        .ok_or("a board polygon")?
+        .id;
+    app.tool = Tool::Select;
+    app.select(Some(id));
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let from = screen_of(&app, Point::new(25.0, 14.0));
+    let to = screen_of(&app, Point::new(30.0, 14.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE);
+    let graphic = app
+        .project
+        .graphics
+        .iter()
+        .find(|g| g.id == id)
+        .ok_or("the polygon stays")?;
+    let hi_x = graphic
+        .points
+        .iter()
+        .map(|p| p.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if (hi_x - 30.0).abs() > 0.6 {
+        return Err(format!(
+            "the right side moved outward to about 30 mm, not {hi_x}: {}",
+            app.message
+        ));
+    }
+    let corner = screen_of(&app, Point::new(30.0, 20.0));
+    right_click(&ctx, &mut app, corner);
+    authoring::tests::tap(&ctx, &mut app, "Remove corner")
+        .map_err(|e| format!("right click on a corner opens remove, then picking it: {e}"))?;
+    let graphic = app
+        .project
+        .graphics
+        .iter()
+        .find(|g| g.id == id)
+        .ok_or("the polygon stays")?;
+    assert_eq!(
+        graphic.points.len(),
+        3,
+        "corner delete leaves three corners: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_deletes_a_board_corner() -> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.tool = Tool::Select;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    click_board(&ctx, &mut app, 60.0, 40.0);
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        Some(3),
+        "{}",
         app.message
     );
     Ok(())

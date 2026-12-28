@@ -12,6 +12,7 @@ use egui::{Context, Rect, Response, Ui};
 struct Record {
     rect: Rect,
     clip: Rect,
+    focus: egui::Id,
 }
 
 fn key(id: &str) -> egui::Id {
@@ -28,8 +29,16 @@ pub(crate) fn anchor(ui: &Ui, id: &str, response: &Response) {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
         return;
     }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(key(id), Record { rect, clip }));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            key(id),
+            Record {
+                rect,
+                clip,
+                focus: response.id,
+            },
+        )
+    });
 }
 
 /// Remember a rectangle when the caller has no [`Response`].
@@ -41,8 +50,16 @@ pub(crate) fn anchor_rect(ui: &Ui, id: &str, rect: Rect) {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
         return;
     }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(key(id), Record { rect, clip }));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            key(id),
+            Record {
+                rect,
+                clip,
+                focus: egui::Id::new(("tour-anchor-focus", id)),
+            },
+        )
+    });
 }
 
 /// The visible rectangle published for this anchor, if any.
@@ -55,6 +72,14 @@ pub(crate) fn lookup(ctx: &Context, id: &str) -> Option<Rect> {
             .map(|r| r.clip)
             .filter(|r| r.width() > 0.0 && r.height() > 0.0)
     })
+}
+
+/// The widget id to focus when returning keyboard focus to this anchor.
+pub(crate) fn lookup_focus(ctx: &Context, id: &str) -> Option<egui::Id> {
+    if id.is_empty() || id == "none" {
+        return None;
+    }
+    ctx.data(|d| d.get_temp::<Record>(key(id)).map(|r| r.focus))
 }
 
 /// Tool bar anchor id: `{workspace}.tool.{name}`.

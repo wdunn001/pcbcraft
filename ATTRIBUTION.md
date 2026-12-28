@@ -8,6 +8,8 @@
 | dune-netlist, dune-raw | https://github.com/milkway/dune | 0.12.1; BSD-3-Clause | Cargo dependencies of the engine |
 | craft-ui | https://github.com/storytold/craft-libs | 1aa81a773aa9198a0e4c0daeda954d622475af38; MIT OR Apache-2.0 | Shared egui tab and widget components, Cargo dependency |
 | craft-ui | https://github.com/wdunn001/craft-libs | 1a3cbfd724bf28ccbe51a1f45f19022f131f15bb; MIT OR Apache-2.0 | Shared egui tab and widget components, Cargo dependency |
+| craft-cloud-client | https://github.com/wdunn001/collab-craft | d8cd69cbf9e4ee1950ba1b2dc5d0002eee639e32; MIT OR Apache-2.0 | Desktop CollabCraft HTTP client, Cargo dependency |
+| collabcraft-share | https://github.com/wdunn001/collab-craft | d8cd69cbf9e4ee1950ba1b2dc5d0002eee639e32; MIT OR Apache-2.0 | CollabCraft share backend for the desktop shell, Cargo dependency |
 | SolidCraft architecture | https://github.com/bherbruck/solidcraft | README / AGENTS consulted; MIT OR Apache-2.0 | Architectural reference; no implementation copied |
 | SolidCraft recovery design | https://github.com/bherbruck/solidcraft | crates/engine/src/recovery.rs and the recovery screen in crates/ui-egui/src/lib.rs read; MIT OR Apache-2.0 | Design of the per-design autosave entry, lock and offer prompt, adapted to PCBCraft's session, project and atomic write; no source copied |
 | SolidCraft agent chat backend | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/backend.rs` |

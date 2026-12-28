@@ -20,6 +20,7 @@ pub const DISPATCHED: &[&str] = &[
     "changelog",
     "changeset",
     "ci",
+    "ci-select",
     "clippy",
     "coverage",
     "datasheet-spike",

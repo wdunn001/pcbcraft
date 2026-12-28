@@ -250,6 +250,22 @@ impl App {
         }
     }
 
+    /// True when this open design is a read-only cloud share and the UI should
+    /// offer Save as a copy instead of writing in place.
+    pub(crate) fn read_only_share_needs_copy(&mut self) -> bool {
+        if crate::cloud::available(self)
+            && crate::cloud::origin(self).is_some_and(|o| !o.entry.writable)
+        {
+            if let Err(why) = crate::cloud::save(self) {
+                self.message = why;
+            }
+            self.cloud_save_window = true;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Save to the current path, or ask where when the project has no file yet.
     ///
     /// Why: Ctrl+S, the File menu and the Files page all mean the same thing.
@@ -257,6 +273,9 @@ impl App {
     /// # Do not
     /// - Write a file named `design.pcbcraft` in the working folder without asking.
     pub(crate) fn save_or_ask(&mut self) {
+        if self.read_only_share_needs_copy() {
+            return;
+        }
         if self.webfs_save() {
             return;
         }
@@ -266,6 +285,32 @@ impl App {
             let path = self.path.clone();
             self.tool_call("save", json!({"path": path}));
         }
+    }
+
+    /// Save As, or the cloud copy window when the open design is read-only in the cloud.
+    pub(crate) fn save_as_or_ask(&mut self) {
+        if self.read_only_share_needs_copy() {
+            return;
+        }
+        if !self.webfs_save() {
+            self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
+        }
+    }
+
+    /// Save using the same rules as `save_or_ask`, then report whether the project may close.
+    fn save_before_close(&mut self) -> bool {
+        if self.read_only_share_needs_copy() {
+            return false;
+        }
+        if self.project_never_saved() {
+            self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
+            return false;
+        }
+        if self.webfs_save() {
+            return self.saved_revision == Some(self.revision);
+        }
+        let path = self.path.clone();
+        self.tool_call("save", json!({"path": path}))
     }
 
     /// Keys that work on every tab: Open, Save, Save as.
@@ -283,9 +328,7 @@ impl App {
         let save = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
         let open = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
         if ctx.input_mut(|i| i.consume_shortcut(&save_as)) {
-            if !self.webfs_save() {
-                self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
-            }
+            self.save_as_or_ask();
         } else if ctx.input_mut(|i| i.consume_shortcut(&save)) {
             self.save_or_ask();
         } else if ctx.input_mut(|i| i.consume_shortcut(&open)) && !self.webfs_open() {
@@ -983,15 +1026,9 @@ impl App {
                 true,
             )
             .clicked()
+                && self.save_before_close()
             {
-                if self.project_never_saved() {
-                    self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
-                } else {
-                    let path = self.path.clone();
-                    if self.tool_call("save", json!({"path": path})) {
-                        self.files_close_now();
-                    }
-                }
+                self.files_close_now();
             }
             if button::secondary_button(
                 ui,

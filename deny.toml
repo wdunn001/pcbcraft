@@ -40,7 +40,7 @@ allow = [
 exceptions = [
     { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
     # Mozilla root lists shipped as data (assistant HTTP client and ureq via cloud client).
-    # CDLA-Permissive-2.0 is a permissive data license; limited to the crate that carries it.
+    # CDLA-Permissive-2.0 is a permissive data license; limited to the crates that carry it.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
     # The BSIM4 transistor model files of the simulation engine (#1121).

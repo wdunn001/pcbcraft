@@ -319,8 +319,8 @@ impl Workspace for ManufactureWorkspace {
                 ui.label(egui::RichText::new(t!("workspace.outputs_hint")).color(app.muted()));
                 app.bom_outputs_ui(ui);
                 app.placement_outputs_ui(ui);
-                app.fiber_laser_outputs_ui(ui);
                 app.plugins_outputs_ui(ui);
+                app.fiber_laser_outputs_ui(ui);
             }
             "machines" => app.machines_left(ui),
             _ => {}

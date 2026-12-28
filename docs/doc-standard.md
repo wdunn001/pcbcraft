@@ -67,7 +67,8 @@ Contract layer, on the `PartSource` trait:
 ///
 /// # Implementations
 /// - crates/library/src/sources.rs (`FixtureSource`)
-/// - crates/library/tests/sources.rs (`Counting`, test only)
+/// - crates/library/src/digikey.rs (`DigiKeySource`)
+/// - crates/library/src/mouser.rs (`MouserSource`)
 ///
 /// # Do not
 /// - Add a method without a default unless every listed
@@ -120,22 +121,23 @@ Registry, on `commands()` in crates/engine/src/lib.rs:
 
 ## What the checker enforces and what review reads
 
-`cargo xtask docs check` (a step of the Lint job, see docs/ci.md) enforces five things:
+`cargo xtask docs check` (a step of the Lint job, see docs/ci.md) enforces six things:
 
 1. Every `Contract:` path and every item under `# Dependencies` or `# Implementations` exists.
 2. Each public trait lists exactly the files that implement it, and each implementation carries a `Contract:` line.
 3. AGENTS.md is 60 lines or fewer, has no business-rules heading, and keeps its three `Pre-edit:` lines.
 4. Every relative link in CONTRIBUTING.md, README.md and AGENTS.md resolves to a repo-root path that exists.
 5. Missing-docs warnings per crate do not rise above xtask/doc-ratchet.toml.
+6. README.md and docs/README.md link this file, and every path under `# Implementations` on `PartSource` and `ChatBackend` in the trait doc blocks appears in the Contracts section below.
 
 Review still reads whether the prose is true, whether the rule belongs at that layer, and whether a `# Do not` section was shortened.
 
 ## Contracts in PCBCraft
 
-- `ChatBackend`, crates/assistant/src/backend.rs. Implementations: `ApiBackend` in crates/assistant/src/api.rs, `ScriptBackend` in crates/assistant/src/script.rs.
+- `ChatBackend`, crates/assistant/src/backend.rs. Implementations: `ApiBackend` in crates/assistant/src/api.rs, `ScriptBackend` in crates/assistant/src/script.rs, `ProviderBackend` in crates/assistant/src/provider_backend.rs, `AcpBackend` in crates/assistant/src/acp/client.rs (ui-egui test and capture fakes are omitted).
 - `ModelKeyStore`, crates/assistant/src/provider.rs. Implementations: `MemKeys` (same file), `Keychain` in apps/pcbcraft/src/host.rs, `BrowserKeys` in apps/pcbcraft-web/src/browser_keys.rs.
 - `ModelProvider` and `Transport`, crates/assistant/src/provider.rs. Implementations: `CloudProvider`, `MemProvider`, `ThreadTransport` (same file), `BrowserTransport` in apps/pcbcraft-web/src/browser_keys.rs.
-- `PartSource`, crates/library/src/sources.rs. Implementations: `FixtureSource` (same file), `Counting` (crates/library/tests/sources.rs, test only).
+- `PartSource`, crates/library/src/sources.rs. Implementations: `FixtureSource` (same file), `DigiKeySource` in crates/library/src/digikey.rs, `MouserSource` in crates/library/src/mouser.rs.
 - Engine command registry, crates/engine/src/lib.rs: `Command`, `CommandSpec` and `commands()`, which chains the specs from crates/engine/src/authoring.rs and crates/engine/src/tuning.rs. Handlers run through `run_command` in crates/engine/src/lib.rs and the `run` function in each of those two modules. Consumers: crates/mcp/src/lib.rs, crates/ui-egui/src/lib.rs, apps/pcbcraft-cli/src/main.rs.
 
 A `CloudApp` trait does not exist yet. If one lands it follows the same shape.

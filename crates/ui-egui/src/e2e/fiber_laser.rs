@@ -22,11 +22,6 @@ fn a_newcomer_writes_the_fiber_laser_files() -> Result<(), String> {
         scrolled_to(&ctx, &mut app, "Fiber laser")?,
         "the outputs list has a fiber laser group"
     );
-    authoring::tests::tap(&ctx, &mut app, "Fiber laser")?;
-    // The group slides open over a few frames.
-    for _ in 0..20 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
     assert!(
         scrolled_to(&ctx, &mut app, "Write laser files")?,
         "the outputs list offers the laser files"

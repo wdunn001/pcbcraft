@@ -26,6 +26,15 @@ pub struct VendorLinks {
     pub shape_representation: u32,
 }
 
+/// Board assembly anchors used when placing a vendor body on the export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoardAssemblyContext {
+    pub product_definition: u32,
+    pub shape_representation: u32,
+    pub axis: u32,
+    pub reference: u32,
+}
+
 /// Parse the DATA section of an AP214 exchange file.
 pub fn parse_exchange(text: &str) -> Result<Exchange, String> {
     if text.len() > MAX_EXCHANGE_BYTES {
@@ -223,6 +232,58 @@ fn scale_point_tuple(inside: &str, scale: f64) -> String {
     format!("{name},({},{},{})", scaled[0], scaled[1], scaled[2])
 }
 
+/// Returns the representation entity id linked to a product definition shape.
+fn shape_representation_for_definition(exchange: &Exchange, pds_id: u32) -> Option<u32> {
+    let marker = "SHAPE_DEFINITION_REPRESENTATION(";
+    for (_, body) in &exchange.entities {
+        let Some(start) = body.find(marker) else {
+            continue;
+        };
+        let Ok(refs) = top_level_entity_refs(&body[start + marker.len()..]) else {
+            continue;
+        };
+        if refs.first() == Some(&pds_id) && refs.len() >= 2 {
+            return Some(refs[1]);
+        }
+    }
+    None
+}
+
+fn top_level_entity_refs(text: &str) -> Result<Vec<u32>, String> {
+    let bytes = text.as_bytes();
+    let mut refs = Vec::new();
+    let mut index = 0usize;
+    let mut depth = 0i32;
+    while index < bytes.len() {
+        if depth == 0 && bytes[index] == b'#' {
+            let mut end = index + 1;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end > index + 1 {
+                let id: u32 = text[index + 1..end]
+                    .parse()
+                    .map_err(|_| "shape definition references are damaged".to_string())?;
+                refs.push(id);
+            }
+            index = end;
+            continue;
+        }
+        match bytes[index] {
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    Ok(refs)
+}
+
 fn entity_named<'a>(exchange: &'a Exchange, prefix: &str) -> Option<(u32, &'a str)> {
     exchange
         .entities
@@ -251,8 +312,20 @@ pub fn append_body(
     let existing_product = entity_named(&renumbered, "PRODUCT(").map(|(id, _)| id);
     let existing_pd = entity_named(&renumbered, "PRODUCT_DEFINITION(").map(|(id, _)| id);
     let existing_pds = entity_named(&renumbered, "PRODUCT_DEFINITION_SHAPE(").map(|(id, _)| id);
-    let existing_shape = entity_named(&renumbered, "SHAPE_REPRESENTATION(").map(|(id, _)| id);
+    let existing_shape = existing_pds
+        .and_then(|pds| shape_representation_for_definition(&renumbered, pds))
+        .or_else(|| entity_named(&renumbered, "SHAPE_REPRESENTATION(").map(|(id, _)| id));
     let solid = solid_id(&renumbered);
+
+    if let Some(id) = existing_shape {
+        let body = renumbered
+            .entities
+            .iter()
+            .find(|(entity, _)| *entity == id)
+            .map(|(_, body)| body.as_str())
+            .ok_or("vendor shape representation is missing")?;
+        shape_representation_items_span(body)?;
+    }
 
     for (id, body) in &renumbered.entities {
         doc.push_entity(*id, body)?;
@@ -305,37 +378,196 @@ pub fn append_body(
 }
 
 /// Write one placed-part occurrence under the board assembly.
+///
+/// Returns the board-side placement entity id so the caller can list it in the
+/// board shape representation items.
 pub fn write_occurrence(
     doc: &mut impl StepWriter,
-    board_product_definition: u32,
+    board: &BoardAssemblyContext,
     links: &VendorLinks,
     matrix: &[f64; 16],
     part_name: &str,
-    board_axis: u32,
-    board_reference: u32,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let safe = part_name.replace('\'', "''");
-    let local = placement_from_matrix(doc, matrix)?;
+    let vendor_shape_body = doc
+        .entity_body(links.shape_representation)
+        .ok_or("vendor shape representation is missing")?;
+    shape_representation_items_span(&vendor_shape_body)?;
+    let board_placement = placement_from_matrix(doc, matrix)?;
     let global_origin = doc.point((0.0, 0.0, 0.0))?;
-    let global = doc.add(&format!(
-        "AXIS2_PLACEMENT_3D('',#{global_origin},#{board_axis},#{board_reference})"
+    let vendor_origin = doc.add(&format!(
+        "AXIS2_PLACEMENT_3D('',#{global_origin},#{axis},#{reference})",
+        axis = board.axis,
+        reference = board.reference
     ))?;
+    doc.set_entity(
+        links.shape_representation,
+        &append_shape_representation_item(&vendor_shape_body, vendor_origin)?,
+    )?;
     let transform = doc.add(&format!(
-        "ITEM_DEFINED_TRANSFORMATION('{safe}',#{local},#{global})"
+        "ITEM_DEFINED_TRANSFORMATION('','',#{board_placement},#{vendor_origin})"
     ))?;
+    let vendor_shape = links.shape_representation;
     let relation = doc.add(&format!(
-        "(REPRESENTATION_RELATIONSHIP('{safe}','',#{}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{transform}) SHAPE_REPRESENTATION_RELATIONSHIP())",
-        links.shape_representation
+        "(REPRESENTATION_RELATIONSHIP('','',#{board_rep},#{vendor_shape}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{transform}) SHAPE_REPRESENTATION_RELATIONSHIP())",
+        board_rep = board.shape_representation
     ))?;
-    let context = doc.add(&format!(
-        "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{relation},#{},#{transform})",
-        links.product_definition_shape
+    let occurrence = doc.add(&format!(
+        "NEXT_ASSEMBLY_USAGE_OCCURRENCE('{safe}','','',#{board_def},#{vendor_def},'{safe}')",
+        board_def = board.product_definition,
+        vendor_def = links.product_definition
     ))?;
+    let occurrence_shape = doc.add(&format!("PRODUCT_DEFINITION_SHAPE('','',#{occurrence})"))?;
     doc.add(&format!(
-        "NEXT_ASSEMBLY_USAGE_OCCURRENCE('{safe}',#{board_product_definition},#{},'',#{context})",
-        links.product_definition
+        "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{relation},#{occurrence_shape})"
     ))?;
-    Ok(())
+    Ok(board_placement)
+}
+
+fn append_shape_representation_item(body: &str, item: u32) -> Result<String, String> {
+    let (open_paren, close_paren) = shape_representation_items_span(body)?;
+    let before = &body[..=open_paren];
+    let inside = body[open_paren + 1..close_paren].trim();
+    let after = &body[close_paren..];
+    let inside = if inside.is_empty() {
+        format!("#{item}")
+    } else {
+        format!("{inside},#{item}")
+    };
+    Ok(format!("{before}{inside}{after}"))
+}
+
+/// Each `#id` in the first items list of a shape representation record body.
+#[cfg(test)]
+pub(crate) fn shape_representation_item_ids(body: &str) -> Result<Vec<u32>, String> {
+    let (open_paren, close_paren) = shape_representation_items_span(body)?;
+    top_level_entity_refs(&body[open_paren + 1..close_paren])
+}
+
+/// The two shape representation entity ids in a `REPRESENTATION_RELATIONSHIP` record.
+#[cfg(test)]
+pub(crate) fn representation_relationship_shape_ids(body: &str) -> Result<(u32, u32), String> {
+    let marker = "REPRESENTATION_RELATIONSHIP(";
+    let start = body
+        .find(marker)
+        .ok_or("representation relationship missing")?
+        + marker.len();
+    let tail = body
+        .get(start..)
+        .ok_or("representation relationship missing")?;
+    let close = tail
+        .find(')')
+        .ok_or("representation relationship missing")?;
+    let refs = top_level_entity_refs(&tail[..close])?;
+    if refs.len() != 2 {
+        return Err("representation relationship must name two shape representations".into());
+    }
+    Ok((refs[0], refs[1]))
+}
+
+fn shape_representation_items_span(body: &str) -> Result<(usize, usize), String> {
+    const HEADS: &[&str] = &[
+        "ADVANCED_BREP_SHAPE_REPRESENTATION(",
+        "FACETED_BREP_SHAPE_REPRESENTATION(",
+        "MANIFOLD_SURFACE_SHAPE_REPRESENTATION(",
+        "SHAPE_REPRESENTATION(",
+    ];
+    let head = HEADS
+        .iter()
+        .find(|prefix| body.starts_with(**prefix))
+        .ok_or("shape representation items are missing")?;
+    let start = body
+        .find(head)
+        .ok_or("shape representation items are missing")?;
+    let mut index = start + head.len();
+    index = skip_step_argument(body, index)?;
+    let bytes = body.as_bytes();
+    index = skip_step_whitespace(bytes, index);
+    if index >= bytes.len() || bytes[index] != b',' {
+        return Err("shape representation items are missing".into());
+    }
+    index += 1;
+    index = skip_step_whitespace(bytes, index);
+    if index >= bytes.len() || bytes[index] != b'(' {
+        return Err("shape representation items are missing".into());
+    }
+    let open_paren = index;
+    index = skip_step_argument(body, index)?;
+    let close_paren = index.saturating_sub(1);
+    Ok((open_paren, close_paren))
+}
+
+fn skip_step_whitespace(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+        index += 1;
+    }
+    index
+}
+
+fn skip_step_quoted_string(body: &str, mut index: usize) -> Result<usize, String> {
+    let bytes = body.as_bytes();
+    index = skip_step_whitespace(bytes, index);
+    if index >= bytes.len() || bytes[index] != b'\'' {
+        return Err("shape representation items are missing".into());
+    }
+    index += 1;
+    while index < bytes.len() {
+        if bytes[index] == b'\'' {
+            index += 1;
+            if index < bytes.len() && bytes[index] == b'\'' {
+                index += 1;
+                continue;
+            }
+            return Ok(index);
+        }
+        index += 1;
+    }
+    Err("shape representation items are missing".into())
+}
+
+fn skip_step_argument(body: &str, mut index: usize) -> Result<usize, String> {
+    let bytes = body.as_bytes();
+    index = skip_step_whitespace(bytes, index);
+    if index >= bytes.len() {
+        return Err("shape representation items are missing".into());
+    }
+    match bytes[index] {
+        b'\'' => skip_step_quoted_string(body, index),
+        b'(' => {
+            let mut depth = 0usize;
+            while index < bytes.len() {
+                match bytes[index] {
+                    b'\'' => index = skip_step_quoted_string(body, index)?,
+                    b'(' => {
+                        depth += 1;
+                        index += 1;
+                    }
+                    b')' => {
+                        depth = depth.saturating_sub(1);
+                        index += 1;
+                        if depth == 0 {
+                            return Ok(index);
+                        }
+                    }
+                    _ => index += 1,
+                }
+            }
+            Err("shape representation items are missing".into())
+        }
+        b'#' => {
+            index += 1;
+            while index < bytes.len() && bytes[index].is_ascii_digit() {
+                index += 1;
+            }
+            Ok(index)
+        }
+        _ => {
+            while index < bytes.len() && bytes[index] != b',' && bytes[index] != b')' {
+                index += 1;
+            }
+            Ok(index)
+        }
+    }
 }
 
 fn placement_from_matrix(doc: &mut impl StepWriter, matrix: &[f64; 16]) -> Result<u32, String> {
@@ -366,11 +598,14 @@ fn normalize(v: [f64; 3]) -> (f64, f64, f64) {
 /// Minimal STEP writer surface used by [`append_body`] and [`write_occurrence`].
 ///
 /// # Implementations
-/// - crates/io/src/lib.rs `impl StepWriter for StepDoc`.
+/// - crates/io/src/lib.rs (`StepDoc`)
+/// - crates/io/src/step_merge.rs (`RecordingWriter`, tests only)
 pub trait StepWriter {
     fn next_id(&self) -> u32;
     fn add(&mut self, body: &str) -> Result<u32, String>;
     fn push_entity(&mut self, id: u32, body: &str) -> Result<(), String>;
+    fn entity_body(&self, id: u32) -> Option<String>;
+    fn set_entity(&mut self, id: u32, body: &str) -> Result<(), String>;
     fn point(&mut self, c: (f64, f64, f64)) -> Result<u32, String>;
     fn direction(&mut self, d: (f64, f64, f64)) -> Result<u32, String>;
 }
@@ -423,5 +658,320 @@ mod tests {
         let huge = "ISO-10303-21;\nDATA;\n".to_string()
             + &"#1=CARTESIAN_POINT('',(0,0,0));\n".repeat(500_000);
         assert!(parse_exchange(&huge).is_err());
+    }
+
+    #[test]
+    fn append_shape_representation_item_handles_spaced_item_list() -> Result<(), String> {
+        let body = "SHAPE_REPRESENTATION('part', (#42), #7)";
+        let out = append_shape_representation_item(body, 99)?;
+        assert!(
+            out.contains("(#42,#99)"),
+            "the placement entity is listed after the solid: {out}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_shape_representation_item_handles_advanced_brep_representation() -> Result<(), String>
+    {
+        let body = "ADVANCED_BREP_SHAPE_REPRESENTATION('', (#42,#55), #8)";
+        let out = append_shape_representation_item(body, 99)?;
+        assert!(
+            out.contains("(#42,#55,#99)"),
+            "the placement entity is listed after the existing solids: {out}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_body_reuses_advanced_brep_shape_representation() -> Result<(), String> {
+        let exchange = parse_exchange(&read_fixture("absr_vendor.step")?)?;
+        let mut doc = RecordingWriter {
+            lines: Vec::new(),
+            next: 500,
+        };
+        let links = append_body(&mut doc, exchange, "R3")?;
+        let joined = doc
+            .lines
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .chain(std::iter::once(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            joined.matches("SHAPE_DEFINITION_REPRESENTATION(").count(),
+            1,
+            "vendor shape definition must not be duplicated"
+        );
+        assert_eq!(
+            doc.lines
+                .iter()
+                .filter(|(_, body)| body.starts_with("SHAPE_REPRESENTATION("))
+                .count(),
+            0,
+            "placement must keep the advanced brep representation"
+        );
+        let rep_body = doc
+            .entity_body(links.shape_representation)
+            .ok_or("vendor representation missing")?;
+        assert!(
+            rep_body.starts_with("ADVANCED_BREP_SHAPE_REPRESENTATION("),
+            "occurrence must target the vendor representation: {rep_body}"
+        );
+        let matrix = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let board = BoardAssemblyContext {
+            product_definition: 1,
+            shape_representation: 2,
+            axis: 3,
+            reference: 4,
+        };
+        let board_placement = write_occurrence(&mut doc, &board, &links, &matrix, "R3")?;
+        let rep_after = doc
+            .entity_body(links.shape_representation)
+            .ok_or("vendor representation missing")?;
+        let full = doc
+            .lines
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let transform_line = full
+            .lines()
+            .find(|line| line.contains("ITEM_DEFINED_TRANSFORMATION("))
+            .ok_or("item defined transformation missing")?;
+        let mut transform_refs = Vec::new();
+        for fragment in transform_line.split('#').skip(1) {
+            let digits: String = fragment
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            if let Ok(id) = digits.parse::<u32>() {
+                transform_refs.push(id);
+            }
+        }
+        if transform_refs.len() != 2 {
+            return Err("transform must name two placements".into());
+        }
+        assert_eq!(
+            transform_refs[0], board_placement,
+            "the board footprint placement is the first transform item"
+        );
+        assert!(
+            rep_after.contains(&format!("#{}", transform_refs[1])),
+            "the vendor representation must list its identity placement: {rep_after}"
+        );
+        let relation = full
+            .lines()
+            .find(|line| line.contains("REPRESENTATION_RELATIONSHIP("))
+            .unwrap_or("");
+        assert!(
+            relation.contains(&format!("#{}", links.shape_representation)),
+            "assembly transform must name the vendor representation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_body_lists_identity_placement_on_bare_manifold_vendor() -> Result<(), String> {
+        let exchange = parse_exchange(&read_fixture("offset_box.step")?)?;
+        let mut doc = RecordingWriter {
+            lines: Vec::new(),
+            next: 500,
+        };
+        let links = append_body(&mut doc, exchange, "R2")?;
+        let matrix = [
+            1.0, 0.0, 0.0, 30.0, 0.0, 1.0, 0.0, 15.0, 0.0, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let board = BoardAssemblyContext {
+            product_definition: 1,
+            shape_representation: 2,
+            axis: 3,
+            reference: 4,
+        };
+        let board_placement = write_occurrence(&mut doc, &board, &links, &matrix, "R2")?;
+        let rep_after = doc
+            .entity_body(links.shape_representation)
+            .ok_or("vendor representation missing")?;
+        let items = shape_representation_item_ids(&rep_after)?;
+        let full = doc
+            .lines
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let transform_line = full
+            .lines()
+            .find(|line| line.contains("ITEM_DEFINED_TRANSFORMATION("))
+            .ok_or("item defined transformation missing")?;
+        let mut transform_refs = Vec::new();
+        for fragment in transform_line.split('#').skip(1) {
+            let digits: String = fragment
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            if let Ok(id) = digits.parse::<u32>() {
+                transform_refs.push(id);
+            }
+        }
+        if transform_refs.len() != 2 {
+            return Err("transform must name two placements".into());
+        }
+        assert_eq!(
+            transform_refs[0], board_placement,
+            "the board footprint placement is the first transform item"
+        );
+        assert!(
+            items.contains(&transform_refs[1]),
+            "the bare vendor representation must list its identity placement: {rep_after}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_body_reuses_faceted_brep_shape_representation() -> Result<(), String> {
+        let exchange = parse_exchange(&read_fixture("faceted_vendor.step")?)?;
+        let mut doc = RecordingWriter {
+            lines: Vec::new(),
+            next: 500,
+        };
+        let links = append_body(&mut doc, exchange, "R3")?;
+        let rep_body = doc
+            .entity_body(links.shape_representation)
+            .ok_or("vendor representation missing")?;
+        assert!(
+            rep_body.starts_with("FACETED_BREP_SHAPE_REPRESENTATION("),
+            "occurrence must target the vendor representation: {rep_body}"
+        );
+        let matrix = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let board = BoardAssemblyContext {
+            product_definition: 1,
+            shape_representation: 2,
+            axis: 3,
+            reference: 4,
+        };
+        write_occurrence(&mut doc, &board, &links, &matrix, "R3")?;
+        Ok(())
+    }
+
+    #[test]
+    fn append_body_rejects_unplaceable_vendor_representation_before_writing() -> Result<(), String>
+    {
+        let exchange = Exchange {
+            entities: vec![
+                (1, "PRODUCT('part','part','',(#2))".into()),
+                (2, "PRODUCT_CONTEXT('',#1,'mechanical')".into()),
+                (
+                    3,
+                    "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE('','',#1,.NOT_KNOWN.)"
+                        .into(),
+                ),
+                (4, "PRODUCT_DEFINITION('design','',#3,#2)".into()),
+                (5, "PRODUCT_DEFINITION_SHAPE('','',#4)".into()),
+                (6, "SHAPE_REPRESENTATION('part',#7)".into()),
+                (7, "SHAPE_DEFINITION_REPRESENTATION(#5,#6)".into()),
+            ],
+        };
+        let mut doc = RecordingWriter {
+            lines: Vec::new(),
+            next: 500,
+        };
+        let before = doc.lines.len();
+        let result = append_body(&mut doc, exchange, "R1");
+        assert!(
+            result.is_err(),
+            "representations without item lists must be rejected"
+        );
+        assert_eq!(
+            before,
+            doc.lines.len(),
+            "vendor entities must not be written when placement cannot succeed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn write_occurrence_skips_assembly_when_items_cannot_be_updated() -> Result<(), String> {
+        let mut doc = RecordingWriter {
+            lines: vec![(10, "SHAPE_REPRESENTATION('x',#7)".to_string())],
+            next: 11,
+        };
+        let links = VendorLinks {
+            product: 1,
+            product_definition: 2,
+            product_definition_shape: 3,
+            shape_representation: 10,
+        };
+        let matrix = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let board = BoardAssemblyContext {
+            product_definition: 4,
+            shape_representation: 5,
+            axis: 6,
+            reference: 7,
+        };
+        let result = write_occurrence(&mut doc, &board, &links, &matrix, "R2");
+        assert!(result.is_err(), "missing item list must fail");
+        let joined = doc
+            .lines
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !joined.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE"),
+            "occurrence records must not be written when placement items fail"
+        );
+        Ok(())
+    }
+
+    struct RecordingWriter {
+        lines: Vec<(u32, String)>,
+        next: u32,
+    }
+
+    /// Contract: crates/io/src/step_merge.rs
+    impl StepWriter for RecordingWriter {
+        fn next_id(&self) -> u32 {
+            self.next
+        }
+        fn add(&mut self, body: &str) -> Result<u32, String> {
+            let id = self.next;
+            self.next += 1;
+            self.lines.push((id, body.to_string()));
+            Ok(id)
+        }
+        fn push_entity(&mut self, id: u32, body: &str) -> Result<(), String> {
+            self.lines.push((id, body.to_string()));
+            if id >= self.next {
+                self.next = id + 1;
+            }
+            Ok(())
+        }
+        fn entity_body(&self, id: u32) -> Option<String> {
+            self.lines
+                .iter()
+                .find(|(entity, _)| *entity == id)
+                .map(|(_, body)| body.clone())
+        }
+        fn set_entity(&mut self, id: u32, body: &str) -> Result<(), String> {
+            let row = self
+                .lines
+                .iter_mut()
+                .find(|(entity, _)| *entity == id)
+                .ok_or("entity id is out of range")?;
+            row.1 = body.to_string();
+            Ok(())
+        }
+        fn point(&mut self, c: (f64, f64, f64)) -> Result<u32, String> {
+            self.add(&format!("CARTESIAN_POINT('',({},{},{})", c.0, c.1, c.2))
+        }
+        fn direction(&mut self, d: (f64, f64, f64)) -> Result<u32, String> {
+            self.add(&format!("DIRECTION('',({},{},{})", d.0, d.1, d.2))
+        }
     }
 }

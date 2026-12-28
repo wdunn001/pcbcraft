@@ -3,10 +3,13 @@
 //! # Rules
 //! - Findings are `file:line`, rule name and text.
 //! - Exemptions need a reason in tooltip-exemptions.txt.
+//! - Doc link and quoted examples are checked on every [`run`].
 //! - Scan and exit behaviour are on [`run`].
 //!
 //! # Dependencies
+//! - AGENTS.md
 //! - docs/tooltips.md
+//! - crates/text/strings/en.json
 //! - crates/ui-egui/tooltip-exemptions.txt
 //! - crates/ui-egui/src
 //!
@@ -24,6 +27,18 @@ const EXEMPTIONS: &str = "crates/ui-egui/tooltip-exemptions.txt";
 const SOURCE_DIR: &str = "crates/ui-egui/src";
 /// The text catalog, read when present.
 const CATALOG: &str = "crates/text/strings/en.json";
+const AGENTS: &str = "AGENTS.md";
+const TOOLTIP_DOC: &str = "docs/tooltips.md";
+
+/// Live English strings quoted as examples in docs/tooltips.md.
+const DOC_LIVE_EXAMPLES: &[&str] = &[
+    "Write the design to its file on disk. Ctrl+S does the same.",
+    "Search the parts you can place.",
+    "Type any part name; the list below narrows as you type.",
+    "3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it.",
+    "Step back one action; every edit here is one undoable step. Ctrl+Z does the same.",
+    "Nothing to undo yet: make an edit first.",
+];
 
 /// Words that say a tooltip names a limit.
 const LIMIT_WORDS: [&str; 16] = [
@@ -83,6 +98,7 @@ pub struct Finding {
 /// Run the `tooltips` subcommand from the repo root.
 ///
 /// # Rules
+/// - Checks that AGENTS.md links docs/tooltips.md and its quoted examples live in sources.
 /// - Scans `.on_hover_text(`, `.on_disabled_hover_text(` and `key.tip =` literals.
 /// - Runtime-built tips are not scanned.
 /// - Default run lists findings and exits zero.
@@ -90,6 +106,7 @@ pub struct Finding {
 pub fn run(args: &[String]) -> Result<(), String> {
     let strict = args.iter().any(|a| a == "--strict");
     let root = Path::new(".");
+    check_tooltip_standard_doc(root)?;
     let mut tips = Vec::new();
     let mut files = Vec::new();
     collect_rs(&root.join(SOURCE_DIR), &mut files)?;
@@ -439,9 +456,54 @@ pub fn apply_exemptions(
     (kept, stale)
 }
 
+/// Read the catalog and every scanned UI source into one haystack.
+fn doc_example_haystack(root: &Path) -> Result<String, String> {
+    let mut hay = String::new();
+    hay.push_str(
+        &std::fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?,
+    );
+    let mut files = Vec::new();
+    collect_rs(&root.join(SOURCE_DIR), &mut files)?;
+    files.sort();
+    for path in files {
+        hay.push_str(
+            &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        );
+    }
+    Ok(hay)
+}
+
+/// `docs/tooltips.md` is linked from AGENTS.md and its quoted examples exist in the catalog or UI.
+pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
+    let agents =
+        std::fs::read_to_string(root.join(AGENTS)).map_err(|e| format!("{AGENTS}: {e}"))?;
+    if !agents.contains(TOOLTIP_DOC) {
+        return Err(format!("{AGENTS} must link {TOOLTIP_DOC}"));
+    }
+    let doc = std::fs::read_to_string(root.join(TOOLTIP_DOC))
+        .map_err(|e| format!("{TOOLTIP_DOC}: {e}"))?;
+    for snippet in DOC_LIVE_EXAMPLES {
+        if !doc.contains(snippet) {
+            return Err(format!(
+                "{TOOLTIP_DOC} must quote the live example: {snippet}"
+            ));
+        }
+    }
+    let hay = doc_example_haystack(root)?;
+    for snippet in DOC_LIVE_EXAMPLES {
+        if !hay.contains(snippet) {
+            return Err(format!(
+                "quoted tooltip example missing from {CATALOG} or {SOURCE_DIR}: {snippet}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn tip(text: &str) -> Tip {
         Tip {
@@ -532,5 +594,13 @@ mod tests {
         let (kept, stale) = apply_exemptions(check(&[tip("Zoom out on the drawing.")]), &ex);
         assert!(kept.is_empty());
         assert_eq!(stale.len(), 1);
+    }
+
+    #[test]
+    fn tooltip_standard_doc_links_from_agents_and_examples_exist_in_sources() -> Result<(), String>
+    {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        check_tooltip_standard_doc(&root)?;
+        Ok(())
     }
 }

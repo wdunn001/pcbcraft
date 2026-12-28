@@ -13,6 +13,7 @@
 //! - crates/geom/src/lib.rs#arc_through
 pub(crate) mod shapes;
 use super::*;
+use pcbcraft_doc::arc_after_move;
 use pcbcraft_doc::{
     flatten_outline, outline_area, outline_extent, outline_signed_area, segment_arc,
     validate_outline_arcs,
@@ -139,10 +140,6 @@ fn mid_for_radius(a: Point, b: Point, radius: f64, left: bool) -> Result<Point, 
         (a.x + b.x) / 2.0 + nx * sagitta * sign,
         (a.y + b.y) / 2.0 + ny * sagitta * sign,
     ))
-}
-
-fn is_left(a: Point, b: Point, m: Point) -> bool {
-    (b.x - a.x) * (m.y - a.y) - (b.y - a.y) * (m.x - a.x) > 0.0
 }
 
 /// Check the edited outline and write it back, fitting width and height.
@@ -323,21 +320,6 @@ fn straighten(p: &mut Project, params: &Value) -> Result<Value, Error> {
         return Err(Error::Invalid(format!("segment {i} is already straight")));
     }
     commit(p, points, arcs)
-}
-
-/// The arc midpoint of `segment` once its corners moved from `before` to
-/// `after`: same radius and side, or none when the new chord is too long.
-pub(super) fn arc_after_move(
-    before: &[Point],
-    after: &[Point],
-    arcs: &[Option<Point>],
-    segment: usize,
-) -> Option<Point> {
-    let old_mid = (*arcs.get(segment)?)?;
-    let old = segment_arc(before, arcs, segment)?;
-    let next = (segment + 1) % before.len();
-    let left = is_left(before[segment], before[next], old_mid);
-    mid_for_radius(after[segment], after[next], old.radius, left).ok()
 }
 
 /// `board.outline_set_vertex`: move a vertex, keeping neighbouring arc radii.

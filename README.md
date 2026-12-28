@@ -74,6 +74,7 @@ Default keys: [docs/getting-started.md](docs/getting-started.md#keyboard).
 | [MCP](docs/mcp.md) | Client config and request shape |
 | [CI](docs/ci.md) | CI jobs, the deploy and the nightly checks |
 | [CONTRIBUTING](CONTRIBUTING.md) | Issue tags through merge |
+| [Code documentation standard](docs/doc-standard.md) | Layered rustdoc blocks and what CI checks |
 | [AGENTS](AGENTS.md) | Parallel agents, UI lane, honesty rules |
 
 Doc index: [docs/README.md](docs/README.md).

@@ -4,7 +4,8 @@
 //! holds one optional arc midpoint per segment, the same midpoint form tracks
 //! use. Everything here is pure geometry on those two lists; no project state.
 //! Rules: an empty arc list means every segment is straight; arcs sweep under
-//! 180 degrees; the flattened ring must be simple.
+//! 180 degrees; the flattened ring must be simple; outline edits keep every
+//! vertex in the first quadrant, matching board commit rules.
 //!
 //! # Dependencies
 //! - crates/geom/src/lib.rs#arc_through
@@ -18,6 +19,12 @@ use std::f64::consts::{FRAC_PI_2, PI};
 pub const MIN_ARC_SAGITTA: f64 = 0.001;
 /// Chord error used when the flattened ring is only checked, in millimetres.
 pub const VALIDATION_CHORD_ERROR: f64 = 0.02;
+/// Doc-layer refusal when a move would make the flattened ring cross itself.
+pub const MOVE_SIDE_CROSS: &str = "that would make the shape cross itself";
+/// Doc-layer refusal when an outline move would put a vertex outside the first quadrant.
+pub const MOVE_SIDE_BOUNDS: &str = "vertices must stay in the first quadrant";
+/// Doc-layer refusal when a vertex coordinate is not finite or in range.
+pub const MOVE_SIDE_INVALID: &str = "corner coordinates are out of range";
 /// Most chords one arc is cut into.
 const MAX_CHORDS: usize = 64;
 
@@ -176,6 +183,173 @@ pub fn validate_outline_arcs(points: &[Point], arcs: &[Option<Point>]) -> Result
     Ok(())
 }
 
+/// A closed shape as corners and arc midpoints.
+pub type ShapeEdges = (Vec<Point>, Vec<Option<Point>>);
+
+/// The midpoint of the arc of `segment` once its corners moved from `before`
+/// to `after`: same radius and side, or none when the new chord is too long.
+pub fn arc_after_move(
+    before: &[Point],
+    after: &[Point],
+    arcs: &[Option<Point>],
+    segment: usize,
+) -> Option<Point> {
+    let old_mid = (*arcs.get(segment)?)?;
+    let old = segment_arc(before, arcs, segment)?;
+    let next = (segment + 1) % before.len();
+    let (a, b) = (before[segment], before[next]);
+    let left = (b.x - a.x) * (old_mid.y - a.y) - (b.y - a.y) * (old_mid.x - a.x) > 0.0;
+    let (a, b) = (after[segment], after[next]);
+    let chord = a.distance(b);
+    if chord < 1e-6 || old.radius * 2.0 <= chord * (1.0 + 1e-9) {
+        return None;
+    }
+    let sagitta = old.radius - (old.radius * old.radius - chord * chord / 4.0).sqrt();
+    let sign = if left { 1.0 } else { -1.0 };
+    let (nx, ny) = (-(b.y - a.y) / chord, (b.x - a.x) / chord);
+    Some(Point::new(
+        (a.x + b.x) / 2.0 + nx * sagitta * sign,
+        (a.y + b.y) / 2.0 + ny * sagitta * sign,
+    ))
+}
+
+fn checked(
+    points: Vec<Point>,
+    mut arcs: Vec<Option<Point>>,
+    first_quadrant: bool,
+) -> Result<ShapeEdges, String> {
+    if arcs.iter().all(Option::is_none) {
+        arcs.clear();
+    }
+    if !points.iter().all(|p| p.valid()) {
+        return Err(MOVE_SIDE_INVALID.into());
+    }
+    if first_quadrant && !points.iter().all(|p| p.x >= 0.0 && p.y >= 0.0) {
+        return Err(MOVE_SIDE_BOUNDS.into());
+    }
+    if !polygon_is_simple(&flatten_outline(&points, &arcs, VALIDATION_CHORD_ERROR)) {
+        return Err(MOVE_SIDE_CROSS.into());
+    }
+    Ok((points, arcs))
+}
+
+/// Move side `side` (corner `side` to the next one) by `delta`. Both of its
+/// ends move, the two neighbouring sides stretch, the moved side keeps its
+/// curve and curved neighbours keep their radius where it still fits.
+pub fn move_side(
+    points: &[Point],
+    arcs: &[Option<Point>],
+    side: usize,
+    delta: Point,
+) -> Result<ShapeEdges, String> {
+    let n = points.len();
+    if n < 3 || side >= n {
+        return Err("the shape has no side with that number".into());
+    }
+    let mut arcs = arcs.to_vec();
+    arcs.resize(n, None);
+    let mut moved = points.to_vec();
+    moved[side] = moved[side].offset(delta);
+    moved[(side + 1) % n] = moved[(side + 1) % n].offset(delta);
+    for near in [(side + n - 1) % n, (side + 1) % n] {
+        if arcs[near].is_some() {
+            arcs[near] = arc_after_move(points, &moved, &arcs, near);
+        }
+    }
+    arcs[side] = arcs[side].map(|mid| mid.offset(delta));
+    checked(moved, arcs, true)
+}
+
+/// Like [`move_side`] but for board graphics that may use negative coordinates.
+pub fn move_side_art(
+    points: &[Point],
+    arcs: &[Option<Point>],
+    side: usize,
+    delta: Point,
+) -> Result<ShapeEdges, String> {
+    let n = points.len();
+    if n < 3 || side >= n {
+        return Err("the shape has no side with that number".into());
+    }
+    let mut arcs = arcs.to_vec();
+    arcs.resize(n, None);
+    let mut moved = points.to_vec();
+    moved[side] = moved[side].offset(delta);
+    moved[(side + 1) % n] = moved[(side + 1) % n].offset(delta);
+    for near in [(side + n - 1) % n, (side + 1) % n] {
+        if arcs[near].is_some() {
+            arcs[near] = arc_after_move(points, &moved, &arcs, near);
+        }
+    }
+    arcs[side] = arcs[side].map(|mid| mid.offset(delta));
+    checked(moved, arcs, false)
+}
+
+/// The move that takes side `side` straight outward by `offset` millimetres
+/// (inward when negative).
+pub fn side_offset(points: &[Point], side: usize, offset: f64) -> Option<Point> {
+    let a = *points.get(side)?;
+    let b = *points.get((side + 1) % points.len())?;
+    let chord = a.distance(b);
+    if chord < 1e-9 {
+        return None;
+    }
+    // A counter-clockwise ring has its outside on the right of each side.
+    let sign = if pcbcraft_geom::polygon_area(points) > 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    Some(Point::new(
+        (b.y - a.y) / chord * offset * sign,
+        -(b.x - a.x) / chord * offset * sign,
+    ))
+}
+
+/// Take out corner `corner`; its neighbours join with a straight side.
+pub fn remove_corner(
+    points: &[Point],
+    arcs: &[Option<Point>],
+    corner: usize,
+) -> Result<ShapeEdges, String> {
+    let n = points.len();
+    if corner >= n {
+        return Err("the shape has no corner with that number".into());
+    }
+    if n <= 3 {
+        return Err("a shape needs at least three corners".into());
+    }
+    let mut points = points.to_vec();
+    let mut arcs = arcs.to_vec();
+    arcs.resize(n, None);
+    arcs[(corner + n - 1) % n] = None;
+    points.remove(corner);
+    arcs.remove(corner);
+    checked(points, arcs, true)
+}
+
+/// Like [`remove_corner`] but for board graphics that may use negative coordinates.
+pub fn remove_corner_art(
+    points: &[Point],
+    arcs: &[Option<Point>],
+    corner: usize,
+) -> Result<ShapeEdges, String> {
+    let n = points.len();
+    if corner >= n {
+        return Err("the shape has no corner with that number".into());
+    }
+    if n <= 3 {
+        return Err("a shape needs at least three corners".into());
+    }
+    let mut points = points.to_vec();
+    let mut arcs = arcs.to_vec();
+    arcs.resize(n, None);
+    arcs[(corner + n - 1) % n] = None;
+    points.remove(corner);
+    arcs.remove(corner);
+    checked(points, arcs, false)
+}
+
 /// Cut an arc in two at its through point; returns the two new midpoints and the
 /// new corner on the arc. None when the three points are collinear.
 fn split_arc_at_bulge(a: Point, m: Point, b: Point) -> Option<(Point, Point, Point)> {
@@ -263,6 +437,77 @@ mod tests {
     /// Arc midpoint of a quarter circle round the corner at (20, 0).
     fn bulged() -> Vec<Option<Point>> {
         vec![Some(Point::new(10.0, -2.0)), None, None, None]
+    }
+
+    #[test]
+    fn a_side_moves_with_both_its_ends_and_refuses_to_cross() -> Result<(), String> {
+        let (points, arcs) = move_side(&square(), &[], 1, Point::new(5.0, 0.0))?;
+        assert_eq!(points[1], Point::new(25.0, 0.0));
+        assert_eq!(points[2], Point::new(25.0, 20.0));
+        assert!(arcs.is_empty());
+        let out = side_offset(&square(), 1, 3.0).ok_or("no offset")?;
+        assert!((out.x - 3.0).abs() < 1e-9 && out.y.abs() < 1e-9, "{out:?}");
+        // A square stays simple however one side is shifted, so cross a notch:
+        // the bottom side moves up past the point of the V in the top.
+        let mut notched = square();
+        notched.insert(3, Point::new(10.0, 10.0));
+        assert_eq!(
+            move_side(&notched, &[], 0, Point::new(0.0, 15.0)),
+            Err(MOVE_SIDE_CROSS.into())
+        );
+        assert_eq!(
+            move_side(&square(), &[], 0, Point::new(0.0, -1.0)),
+            Err(MOVE_SIDE_BOUNDS.into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn art_side_move_allows_negative_vertices() -> Result<(), String> {
+        let tri = vec![
+            Point::new(-5.0, 0.0),
+            Point::new(5.0, 0.0),
+            Point::new(0.0, 10.0),
+        ];
+        let (moved, _) = move_side_art(&tri, &[], 0, Point::new(0.0, 1.0))?;
+        assert_eq!(moved[0].y, 1.0);
+        assert_eq!(moved[2].y, 10.0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_curved_side_keeps_its_bulge_when_moved() -> Result<(), String> {
+        let points = square();
+        let arcs = bulged();
+        let before = segment_arc(&points, &arcs, 0).ok_or("no arc")?;
+        let (moved, bent) = move_side(&points, &arcs, 0, Point::new(2.0, 0.0))?;
+        let after = segment_arc(&moved, &bent, 0).ok_or("arc lost")?;
+        assert!((after.radius - before.radius).abs() < 0.01, "{after:?}");
+        assert_eq!(moved[0], Point::new(2.0, 0.0));
+        assert_eq!(moved[1], Point::new(22.0, 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_vertices_refuse_with_a_distinct_message() {
+        let points = vec![
+            Point::new(f64::NAN, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+        ];
+        assert_eq!(
+            super::checked(points, vec![], true),
+            Err(MOVE_SIDE_INVALID.into())
+        );
+    }
+
+    #[test]
+    fn a_corner_leaves_until_three_remain() -> Result<(), String> {
+        let (points, arcs) = remove_corner(&square(), &bulged(), 1)?;
+        assert_eq!(points.len(), 3);
+        assert!(arcs.is_empty(), "the arc on the joined side is gone");
+        assert!(remove_corner(&points, &arcs, 0).is_err());
+        Ok(())
     }
 
     #[test]

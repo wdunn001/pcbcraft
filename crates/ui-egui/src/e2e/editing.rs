@@ -68,13 +68,20 @@ fn a_newcomer_copies_a_corner_of_the_board() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let (first, second) = two_parts(&app)?;
-    let (a, _) = app.bounds_of(first).ok_or("first part has no box")?;
-    let (_, b) = app.bounds_of(second).ok_or("second part has no box")?;
+    let (lo1, hi1) = app.bounds_of(first).ok_or("first part has no box")?;
+    let (lo2, hi2) = app.bounds_of(second).ok_or("second part has no box")?;
+    let margin = 8.0;
+    let lo = Point::new(lo1.x.min(lo2.x) - margin, lo1.y.min(lo2.y) - margin);
+    let hi = Point::new(hi1.x.max(hi2.x) + margin, hi1.y.max(hi2.y) + margin);
     let before = app.project.components.len();
-    // Drag a box around the corner holding two parts.
-    app.begin_box(a, false);
-    app.edit.box_to = Some(b);
-    app.finish_box();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.ids_in_rect(lo, hi).contains(&first) && app.ids_in_rect(lo, hi).contains(&second),
+        "the box corners cover both parts before the drag"
+    );
+    box_select_by_drag(&ctx, &mut app, lo, hi)?;
     let picked = app.selection();
     assert!(
         picked.contains(&first) && picked.contains(&second),
@@ -260,20 +267,127 @@ fn a_newcomer_extends_selection_with_shift_click() -> Result<(), String> {
     let at = |app: &App, id: Id| app.project.component(id).map(|c| c.position);
     let p1 = at(&app, first).ok_or("first part missing")?;
     let p2 = at(&app, second).ok_or("second part missing")?;
-    app.canvas_click(p1, 10.0);
-    assert_eq!(app.selection(), vec![first]);
-    app.shift_click(p2, 10.0);
-    assert_eq!(app.selection(), vec![first, second], "{}", app.message);
-    let before = app.project.components.len();
-    app.duplicate_selection();
-    assert_eq!(app.project.components.len(), before + 2, "{}", app.message);
-    app.set_selection(vec![first, second]);
-    app.shift_click(p2, 10.0);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let on_first = super::modifiers::centre_of(&app, first)?;
+    super::modifiers::click(&ctx, &mut app, on_first, egui::Modifiers::NONE);
+    assert_eq!(app.selection(), vec![first], "{p1:?} {}", app.message);
+    let on_second = super::modifiers::centre_of(&app, second)?;
+    super::modifiers::click(&ctx, &mut app, on_second, egui::Modifiers::SHIFT);
     assert_eq!(
         app.selection(),
-        vec![first],
-        "shift-click again lets one go"
+        vec![first, second],
+        "Shift+click adds the part at {p2:?}: {}",
+        app.message
     );
+    let before = app.project.components.len();
+    assert!(
+        scrolled_to(&ctx, &mut app, "Duplicate")?,
+        "two parts selected shows Duplicate in Properties: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Duplicate")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.components.len(),
+        before + 2,
+        "Duplicate in Properties copies both parts: {}",
+        app.message
+    );
+    assert!(
+        scrolled_to(&ctx, &mut app, "Delete")?,
+        "the pair still selected offers Delete: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Delete")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "Delete in Properties removes both selected parts: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_finds_editing_shortcuts_in_the_keyboard_list() -> Result<(), String> {
+    let mut app = sample();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Help")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Shortcuts")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.shortcuts_open,
+        "the Help menu opens the keyboard shortcuts list"
+    );
+    // The new rows sit below the fold, so wheel down the list and gather what it shows.
+    let over = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE)
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Undo the last action" => Some(t.pos),
+            _ => None,
+        })
+        .ok_or("the list opens on its first row")?;
+    // Each row is a key cell and an action cell on one line.
+    let mut rows = Vec::new();
+    for _ in 0..40 {
+        let output = frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(over),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -120.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        let cells: Vec<(f32, String)> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) => Some((t.pos.y, t.galley.text().to_owned())),
+                _ => None,
+            })
+            .collect();
+        for (y, key) in &cells {
+            for (other, action) in &cells {
+                if (y - other).abs() < 4.0 {
+                    rows.push((key.clone(), action.clone()));
+                }
+            }
+        }
+    }
+    for (key, action) in [
+        ("Ctrl+C", "Copy the selected objects as text"),
+        ("Ctrl+V", "Paste the copied objects, ready to move"),
+        ("Ctrl+A", "Select every object that is not locked or hidden"),
+        ("Shift+click", "Add an object to the selection"),
+        (
+            "Ctrl+click",
+            "Add an object to the selection or take it out",
+        ),
+        (
+            "Drag on empty canvas",
+            "Draw a box and select what it touches",
+        ),
+        ("U", "Measure tool: click two points to read the distance"),
+    ] {
+        assert!(
+            rows.iter().any(|(k, a)| k == key && a == action),
+            "scrolling the keyboard shortcuts window should reach {key}: {action}"
+        );
+    }
     Ok(())
 }
 

@@ -4,6 +4,7 @@
 use crate::gerber::gerber_paste_stencil;
 use pcbcraft_doc::{Footprint, Layer, Pad, Project};
 use pcbcraft_geom::Point;
+use pcbcraft_geom::poly::{self, Ring};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -106,38 +107,46 @@ fn pad_on_layer(fp: &Footprint, pad: &Pad, layer: Layer) -> bool {
     crate::gerber::pad_is_smd(pad) && crate::gerber::pad_on_side(fp, pad, layer)
 }
 
-fn opening_ring(
+/// The paste openings of one pad in board coordinates: the pad as it lies on
+/// the turned footprint, grown by the paste margin, shrunk about the pad's own
+/// centre, then pulled in by half the kerf.
+///
+/// # Rules
+/// - The stencil cut file and the laser package both use this, so they agree.
+/// - `None` means the offset left the range of the geometry engine.
+///
+/// # Dependencies
+/// - crates/geom/src/poly.rs
+pub(crate) fn opening_rings(
     fp: &Footprint,
     pad: &Pad,
     margin: f64,
     reduction_pct: f64,
     kerf_mm: f64,
-) -> Option<Vec<Point>> {
+) -> Option<Vec<Ring>> {
     let scale = 1.0 - reduction_pct / 100.0;
-    let shrink = (-margin).max(0.0) + kerf_mm / 2.0;
-    let grow = margin.max(0.0);
-    let local: Vec<Point> = pad
+    let mut outline: Ring = pad
         .outline_points()
         .into_iter()
-        .map(|pt| {
-            let x = pt.x * scale;
-            let y = pt.y * scale;
-            if shrink > 0.0 {
-                Point::new(x - shrink, y - shrink)
-            } else {
-                Point::new(x + grow, y + grow)
-            }
-        })
+        .map(|v| fp.position.offset(v.rotate(-fp.rotation)))
         .collect();
-    if local.len() < 3 {
-        return None;
+    if outline.first() != outline.last()
+        && let Some(first) = outline.first().copied()
+    {
+        outline.push(first);
     }
-    let pos = fp.pad_position(&pad.number)?;
-    let mut ring: Vec<Point> = local.iter().map(|pt| pos.offset(*pt)).collect();
-    if let Some(first) = ring.first().copied() {
-        ring.push(first);
+    let centre = fp.pad_world_position(pad);
+    let mut pieces = poly::offset(&[vec![outline]], margin)?;
+    for point in pieces.iter_mut().flatten().flatten() {
+        *point = Point::new(
+            centre.x + (point.x - centre.x) * scale,
+            centre.y + (point.y - centre.y) * scale,
+        );
     }
-    Some(ring)
+    if kerf_mm > 0.0 {
+        pieces = poly::offset(&pieces, -kerf_mm / 2.0)?;
+    }
+    Some(pieces.into_iter().flatten().collect())
 }
 
 fn polygon_area(points: &[Point]) -> f64 {
@@ -182,7 +191,9 @@ pub fn area_ratio_warnings(
                 if !pad_on_layer(fp, pad, layer) {
                     continue;
                 }
-                let Some(ring) = opening_ring(fp, pad, margin, options.reduction_pct, 0.0) else {
+                let Some(ring) = opening_rings(fp, pad, margin, options.reduction_pct, 0.0)
+                    .and_then(|rings| rings.into_iter().next())
+                else {
                     continue;
                 };
                 let area = polygon_area(&ring);
@@ -278,15 +289,15 @@ pub fn stencil_cut_svg(p: &Project, options: &StencilOptions) -> Result<String, 
                 if !pad_on_layer(fp, pad, layer) {
                     continue;
                 }
-                let Some(mut ring) =
-                    opening_ring(fp, pad, margin, options.reduction_pct, options.kerf_mm)
-                else {
-                    continue;
-                };
-                if layer == Layer::Back {
-                    mirror_ring_x(&mut ring, center_x);
+                let openings =
+                    opening_rings(fp, pad, margin, options.reduction_pct, options.kerf_mm)
+                        .ok_or_else(|| "a paste opening is out of range".to_string())?;
+                for mut ring in openings {
+                    if layer == Layer::Back {
+                        mirror_ring_x(&mut ring, center_x);
+                    }
+                    rings.push(ring);
                 }
-                rings.push(ring);
             }
         }
     }
@@ -380,16 +391,21 @@ mod stencil_tests {
     use pcbcraft_doc::{Footprint, Project};
 
     fn back_smd_fixture() -> Result<Project, String> {
+        smd_fixture_at(Point::default())
+    }
+
+    /// One 1.2 by 0.8 pad, `offset` from the origin of its part.
+    fn smd_fixture_at(offset: Point) -> Result<Project, String> {
         let mut p = Project::default();
         let pad = pcbcraft_doc::Pad {
             number: "1".into(),
             diameter: 0.8,
-            offset: Point::default(),
+            offset,
             geometry: Some(pcbcraft_library::FootprintPad {
                 number: "1".into(),
                 pad_type: "smd".into(),
                 shape: "rect".into(),
-                position: Point::default(),
+                position: offset,
                 rotation: 0.0,
                 size: Point::new(1.2, 0.8),
                 layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
@@ -441,6 +457,25 @@ mod stencil_tests {
         crate::test_support::embed_pad_geometry(&mut p);
         p.validate()?;
         Ok(p)
+    }
+
+    /// The offset of a pad counts once and the part's rotation counts too:
+    /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
+    #[test]
+    fn a_turned_part_gets_its_opening_on_the_pad() -> Result<(), String> {
+        let mut p = smd_fixture_at(Point::new(2.0, 0.0))?;
+        let fp = p.board.footprints.first_mut().ok_or("no footprint")?;
+        fp.side = None;
+        fp.rotation = 90.0;
+        let svg = stencil_cut_svg(&p, &StencilOptions::default())?;
+        assert!(svg.contains("viewBox=\"29.6 17.4 0.8 1.2\""), "{svg}");
+        let kerfed = StencilOptions {
+            kerf_mm: 0.2,
+            ..StencilOptions::default()
+        };
+        let svg = stencil_cut_svg(&p, &kerfed)?;
+        assert!(svg.contains("viewBox=\"29.7 17.5 0.6 1\""), "{svg}");
+        Ok(())
     }
 
     #[test]

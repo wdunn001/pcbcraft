@@ -11,6 +11,7 @@
 //! - `apps/pcbcraft-web/index.html`
 //! - `apps/pcbcraft-web/webgpu-check.js`
 //! - `apps/pcbcraft-web/Trunk.toml` (the loader that waits for the check)
+//! - `crates/ui-egui/src/motion.rs` (browser reduced-motion reader hook)
 //! # Do not
 //! - Add text literals here; read them from the catalog.
 
@@ -46,6 +47,16 @@ mod cloud;
 #[cfg(target_arch = "wasm32")]
 mod wasm_host;
 
+/// Reads `prefers-reduced-motion` from the page so new profiles match the browser.
+#[cfg(target_arch = "wasm32")]
+fn browser_prefers_reduced_motion() -> bool {
+    web_sys::window()
+        .and_then(|window| window.match_media("(prefers-reduced-motion: reduce)").ok())
+        .flatten()
+        .map(|query| query.matches())
+        .unwrap_or(false)
+}
+
 /// Mounts the file provider and starts eframe on the page's canvas.
 #[cfg(target_arch = "wasm32")]
 async fn start() -> Result<(), wasm_bindgen::JsValue> {
@@ -57,6 +68,7 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
     {
         pcbcraft_text::set_system_language_hint(locale);
     }
+    pcbcraft_ui_egui::set_reduced_motion_reader(browser_prefers_reduced_motion);
 
     let document = web_sys::window()
         .and_then(|window| window.document())

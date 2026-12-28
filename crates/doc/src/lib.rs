@@ -31,6 +31,7 @@ mod material;
 mod net_members;
 mod net_merge;
 mod power_port;
+mod wire_follow;
 pub use net_merge::NetMerge;
 mod corner;
 mod cutout;
@@ -84,8 +85,10 @@ pub use net_properties::{
     validate_temperature_rise, validate_working_voltage,
 };
 pub use outline::{
-    MIN_ARC_SAGITTA, VALIDATION_CHORD_ERROR, arc_chord_worst_error, arc_polyline, arc_sagitta,
-    flatten_outline, outline_extent, refine_outline_arcs, segment_arc, validate_outline_arcs,
+    MIN_ARC_SAGITTA, MOVE_SIDE_BOUNDS, MOVE_SIDE_CROSS, MOVE_SIDE_INVALID, ShapeEdges,
+    VALIDATION_CHORD_ERROR, arc_after_move, arc_chord_worst_error, arc_polyline, arc_sagitta,
+    flatten_outline, move_side, move_side_art, outline_extent, refine_outline_arcs, remove_corner,
+    remove_corner_art, segment_arc, side_offset, validate_outline_arcs,
 };
 pub use package_def::{
     MAX_PACKAGE_CONTENTS, MAX_PROJECT_PACKAGES, PACKAGE_CONTAINERS, PACKAGE_TOKENS, PackageContent,
@@ -2602,81 +2605,6 @@ pub fn eufymake_e1_uv_printer() -> UvPrinterProfile {
         mask_colour: None,
     }
 }
-/// Settings for a galvo laser job handed to the shop laser program.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct LaserJobSettings {
-    /// Copper side to process: `front` or `back`.
-    pub side: String,
-    /// Subset of operation group ids (at most six).
-    #[serde(default)]
-    pub operations: Vec<String>,
-    /// Output container: `svg` or `lcproj`.
-    pub format: String,
-    /// Mirror axis when exporting the bottom side: `x` or `y` (default `y`).
-    #[serde(default = "laser_job_mirror_default")]
-    pub mirror_axis: String,
-    /// Frame margin around the board bounding box, in millimetres.
-    #[serde(default)]
-    pub margin_mm: f64,
-    /// Clearance offset for isolation rings, in millimetres.
-    #[serde(default = "laser_job_isolation_default")]
-    pub isolation_width_mm: f64,
-    /// When true, emit copper rubout fill groups for kept copper regions.
-    #[serde(default)]
-    pub rubout: bool,
-    /// Percent shrink applied to paste stencil apertures (0 to 50).
-    #[serde(default)]
-    pub stencil_reduction_pct: f64,
-    /// Id of a `MachineProfile` with kind `laser_galvo` (see issue #389).
-    pub profile_id: String,
-}
-
-fn laser_job_mirror_default() -> String {
-    "y".into()
-}
-
-fn laser_job_isolation_default() -> f64 {
-    0.05
-}
-
-impl LaserJobSettings {
-    pub const OPERATION_IDS: [&'static str; 6] = [
-        "fiducials",
-        "isolation-cut",
-        "copper-rubout",
-        "mask-open",
-        "legend",
-        "stencil-cut",
-    ];
-
-    pub fn valid(&self) -> bool {
-        let side_ok = matches!(self.side.as_str(), "front" | "back");
-        let format_ok = matches!(self.format.as_str(), "svg" | "lcproj");
-        let mirror_ok = matches!(self.mirror_axis.as_str(), "x" | "y");
-        let margin_ok = self.margin_mm.is_finite() && (0.0..=50.0).contains(&self.margin_mm);
-        let iso_ok =
-            self.isolation_width_mm.is_finite() && (0.01..=2.0).contains(&self.isolation_width_mm);
-        let stencil_ok = self.stencil_reduction_pct.is_finite()
-            && (0.0..=50.0).contains(&self.stencil_reduction_pct);
-        let profile_ok = !self.profile_id.trim().is_empty() && self.profile_id.len() <= 64;
-        let ops_ok = !self.operations.is_empty()
-            && self.operations.len() <= 6
-            && self
-                .operations
-                .iter()
-                .all(|id| Self::OPERATION_IDS.contains(&id.as_str()));
-        side_ok
-            && format_ok
-            && mirror_ok
-            && margin_ok
-            && iso_ok
-            && stencil_ok
-            && profile_ok
-            && ops_ok
-    }
-}
-
 /// Every export kind a saved output job may name, in the order the UI lists
 /// them. This is the one list; validation, the engine schema and the job
 /// runner all read it.
@@ -4734,6 +4662,10 @@ pub struct Project {
     /// Named hierarchy ports, ordered by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<Port>,
+    /// The page each drawn wire and label was drawn on, by object id. An
+    /// object with no entry shows on the page of the nearest pin of its net.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub schematic_pages: std::collections::BTreeMap<Id, Id>,
     /// Placed copies of template schematic pages, ordered by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheet_instances: Vec<SheetInstance>,
@@ -5224,6 +5156,7 @@ impl Default for Project {
             root_sheet_name: None,
             page_settings: vec![],
             ports: vec![],
+            schematic_pages: Default::default(),
             sheet_instances: vec![],
             bom_fields: vec![],
             manufacturers: vec![],
@@ -6221,9 +6154,12 @@ impl Project {
         let to = self.component(wire.to.component)?.sheet;
         if from == to { Some(from) } else { None }
     }
-    /// The page a label shows on: the page of the nearest part pin or port on its net,
-    /// the Main page when none is found.
+    /// The page a label shows on: the recorded page, else the page of the nearest part pin
+    /// or port on its net, the Main page when none is found.
     pub fn schematic_label_page(&self, label: &Label) -> Id {
+        if let Some(page) = self.recorded_page(label.id) {
+            return page;
+        }
         if label.kind == "junction" {
             for wire in &self.wires {
                 if wire.net != label.net {
@@ -6266,6 +6202,9 @@ impl Project {
     ///
     /// A wire with no net, or with no matching pin or port, reports page 0.
     pub fn schematic_drawn_wire_page(&self, wire: &DrawnWire) -> Id {
+        if let Some(page) = self.recorded_page(wire.id) {
+            return page;
+        }
         let Some(net) = wire.net else {
             return 0;
         };

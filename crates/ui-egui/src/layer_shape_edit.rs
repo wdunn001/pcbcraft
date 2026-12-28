@@ -212,6 +212,18 @@ impl App {
         }
     }
 
+    /// Move side `side` of the shape being edited by `delta`, as one step.
+    pub(crate) fn outline_move_side(&mut self, side: usize, delta: Point) {
+        let (points, arcs) = self.editing_shape();
+        match pcbcraft_doc::move_side(&points, &arcs, side, delta) {
+            Ok((points, arcs)) => {
+                let own = self.active_own_shape();
+                self.commit_shape(own, &points, &arcs);
+            }
+            Err(err) => self.message = crate::cutout_edit::side_move_message(&err),
+        }
+    }
+
     /// Move a corner of the shape being edited, keeping the radius of the arcs that touch it.
     pub(crate) fn shape_move_corner(&mut self, i: usize, at: Point) {
         let Some(layer) = self.active_own_shape() else {
@@ -321,24 +333,16 @@ impl App {
         self.commit_shape(own, &points, &arcs);
     }
 
-    /// Remove the corner where edge `seg` starts. The edge before it and this one join into one straight edge.
-    pub(crate) fn shape_remove_corner(&mut self, seg: usize) {
-        let (mut points, mut arcs) = self.editing_shape();
-        arcs.resize(points.len(), None);
-        let n = points.len();
-        if seg >= n || n <= 3 {
-            self.message = t!("shape.corner.too_few");
-            return;
+    /// Remove corner `corner`. Its neighbours join with a straight side.
+    pub(crate) fn shape_remove_corner(&mut self, corner: usize) {
+        let (points, arcs) = self.editing_shape();
+        match pcbcraft_doc::remove_corner(&points, &arcs, corner) {
+            Ok((points, arcs)) => {
+                let own = self.active_own_shape();
+                self.commit_shape(own, &points, &arcs);
+            }
+            Err(err) => self.message = crate::cutout_edit::corner_remove_message(&err),
         }
-        points.remove(seg);
-        arcs.remove(seg);
-        let before = (seg + n - 1) % n;
-        let before = if before > seg { before - 1 } else { before };
-        if let Some(slot) = arcs.get_mut(before) {
-            *slot = None;
-        }
-        let own = self.active_own_shape();
-        self.commit_shape(own, &points, &arcs);
     }
 
     /// Give copper layer `key` a shape of its own: a copy of the board shape,

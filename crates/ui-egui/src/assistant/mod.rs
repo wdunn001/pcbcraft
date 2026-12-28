@@ -566,6 +566,13 @@ impl App {
         };
         let started = pcbcraft_clock::instant_now();
         let result = pcbcraft_mcp::call_tool(&self.session, &request.name, &request.args);
+        if matches!(
+            request.name.as_str(),
+            "open" | "new_design" | "sample_design"
+        ) && result.get("isError").and_then(Value::as_bool) != Some(true)
+        {
+            self.cloud_document_replaced();
+        }
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.refresh();
         self.step_done(call, &request.name, &result, took, summary.as_ref());

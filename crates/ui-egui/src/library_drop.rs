@@ -35,16 +35,26 @@ fn import_command(name: &str) -> Option<&'static str> {
     }
 }
 
+/// True when the file name is a symbol or footprint library file for the aside drop area.
+pub(crate) fn is_library_file(name: &str) -> bool {
+    import_command(name).is_some()
+}
+
+/// Best-effort file name for a dropped handle.
+pub(crate) fn dropped_file_name(file: &egui::DroppedFileHandle) -> String {
+    file.path().file_name().map_or_else(
+        || file.path().display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 /// Read a dropped file into the inbox; a browser read finishes later.
 pub(crate) fn read(
     file: egui::DroppedFileHandle,
     inbox: Arc<Mutex<Vec<Read>>>,
     ctx: egui::Context,
 ) {
-    let name = file.path().file_name().map_or_else(
-        || file.path().display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
+    let name = dropped_file_name(&file);
     let done = move |bytes: Result<Vec<u8>, String>| {
         if let Ok(mut inbox) = inbox.lock() {
             inbox.push((name, bytes));
@@ -63,8 +73,12 @@ impl App {
     pub(crate) fn dock_file_drop(&mut self, ui: &mut egui::Ui) {
         let (dropped, hovering) =
             ui.input(|i| (i.raw.dropped_files.clone(), !i.raw.hovered_files.is_empty()));
+        let host_takes_bytes = self.host.takes_bytes();
         // An open Import window takes dropped files itself.
         for file in dropped.into_iter().filter(|_| !self.import_window_open()) {
+            if host_takes_bytes && !is_library_file(&dropped_file_name(&file)) {
+                continue;
+            }
             read(file, self.dock.drop.inbox.clone(), ui.ctx().clone());
         }
         let default_note = t!("library.drop.default_note");

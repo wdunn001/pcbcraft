@@ -14,11 +14,13 @@ pub(crate) enum OutlineHit {
     Segment(usize),
 }
 
-/// In-flight drag of a vertex or arc midpoint.
+/// In-flight drag of a vertex, an arc midpoint or a whole side.
 #[derive(Clone, Copy, Debug)]
 enum OutlineDrag {
     Vertex(usize),
     ArcMid(usize),
+    /// The side and where it was grabbed.
+    Side(usize, Point),
 }
 
 /// Selection, inspector drafts and drag state for outline editing.
@@ -34,6 +36,10 @@ pub(crate) struct OutlineUi {
     pub(crate) rect_w: f64,
     /// Height typed in that window, in millimetres.
     pub(crate) rect_h: f64,
+    /// The part last clicked or grabbed.
+    part: Option<OutlineHit>,
+    /// Typed distance for moving the picked side.
+    offset: f64,
     drag: Option<OutlineDrag>,
     drag_preview: Option<Point>,
 }
@@ -42,9 +48,32 @@ impl OutlineUi {
     pub(crate) fn clear_pick(&mut self) {
         self.segment = None;
         self.loaded = None;
+        self.part = None;
+    }
+
+    /// The picked corner, when a corner was picked.
+    pub(crate) fn corner(&self) -> Option<usize> {
+        match self.part {
+            Some(OutlineHit::Vertex(i)) if self.segment.is_some() => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The picked side, when a side was picked.
+    pub(crate) fn side(&self) -> Option<usize> {
+        match self.part {
+            Some(OutlineHit::Segment(i)) if self.segment.is_some() => Some(i),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn cancel_drag(&mut self) {
+        self.drag = None;
+        self.drag_preview = None;
     }
 
     pub(crate) fn pick(&mut self, hit: OutlineHit, points: &[Point], arcs: &[Option<Point>]) {
+        self.part = Some(hit);
         self.segment = Some(match hit {
             OutlineHit::Vertex(i) | OutlineHit::ArcMid(i) | OutlineHit::Segment(i) => i,
         });
@@ -129,31 +158,33 @@ pub(crate) fn pick_at(
         return None;
     }
     let n = points.len();
-    let mut best: Option<(f64, OutlineHit)> = None;
-    #[allow(clippy::needless_range_loop)]
-    for i in 0..n {
-        let d = points[i].distance(pos);
-        if near(zoom, d, 8.0) && best.as_ref().is_none_or(|(known, _)| d < *known) {
-            best = Some((d, OutlineHit::Vertex(i)));
+    for (i, p) in points.iter().enumerate() {
+        if near(zoom, p.distance(pos), 8.0) {
+            return Some(OutlineHit::Vertex(i));
         }
     }
-    if best.is_some() {
-        return best.map(|(_, h)| h);
+    // Match cut-out hit order: straight edges before curve markers, then arced edges.
+    for i in 0..n {
+        if arcs.get(i).and_then(|m| *m).is_none()
+            && near(zoom, distance_to_segment(points, arcs, i, pos), 6.0)
+        {
+            return Some(OutlineHit::Segment(i));
+        }
     }
     for i in 0..n {
         let mid = arc_mid_display(points, arcs, i);
-        let d = mid.distance(pos);
-        if near(zoom, d, 7.0) && best.as_ref().is_none_or(|(known, _)| d < *known) {
-            best = Some((d, OutlineHit::ArcMid(i)));
+        if near(zoom, mid.distance(pos), 7.0) {
+            return Some(OutlineHit::ArcMid(i));
         }
     }
     for i in 0..n {
-        let d = distance_to_segment(points, arcs, i, pos);
-        if near(zoom, d, 6.0) && best.as_ref().is_none_or(|(known, _)| d < *known) {
-            best = Some((d, OutlineHit::Segment(i)));
+        if arcs.get(i).and_then(|m| *m).is_some()
+            && near(zoom, distance_to_segment(points, arcs, i, pos), 6.0)
+        {
+            return Some(OutlineHit::Segment(i));
         }
     }
-    best.map(|(_, h)| h)
+    None
 }
 
 /// Screen polyline for one outline edge (straight or sampled arc).
@@ -182,6 +213,7 @@ impl App {
         painter: &egui::Painter,
         rect: Rect,
         camera: Camera,
+        cursor: Option<Point>,
     ) {
         // The handles are board geometry. The sheet shares this canvas, so they must not show there.
         if self.tab != Tab::Pcb || !self.board_edge_shown() {
@@ -195,43 +227,52 @@ impl App {
         let n = points.len();
         let accent = self.accent();
         let stroke = Stroke::new(1.5, accent);
-        for i in 0..n {
-            let selected = self.outline_ui.segment == Some(i);
-            if selected {
-                let edge = edge_screen_points(points, arcs, i, camera, rect);
-                painter.add(egui::Shape::line(edge, Stroke::new(2.5, accent)));
-            }
+        let hovered = cursor.and_then(|at| {
+            pick_at(points, arcs, at, camera.zoom).and_then(|hit| match hit {
+                OutlineHit::Segment(i) => Some(i),
+                _ => None,
+            })
+        });
+        let lit = [hovered, self.outline_ui.side()];
+        for side in lit.into_iter().flatten() {
+            let edge = edge_screen_points(points, arcs, side, camera, rect);
+            painter.add(egui::Shape::line(edge, Stroke::new(3.0, accent)));
         }
+        // Corners are squares; curve markers are round, filled once curved.
         #[allow(clippy::needless_range_loop)]
         for i in 0..n {
             let at = camera.screen(points[i], rect);
-            let r = if self.outline_ui.segment == Some(i) {
-                5.5
+            let size = if self.outline_ui.corner() == Some(i) {
+                11.0
             } else {
-                4.0
+                8.0
             };
-            painter.circle_filled(at, r, accent.gamma_multiply(0.35));
-            painter.circle_stroke(at, r, stroke);
+            let square = egui::Rect::from_center_size(at, egui::vec2(size, size));
+            painter.rect_filled(square, 1.0, accent);
         }
         for i in 0..n {
             let mid = arc_mid_display(points, arcs, i);
             let at = camera.screen(mid, rect);
-            let has_arc = arcs.get(i).and_then(|m| *m).is_some();
             let size = if self.outline_ui.segment == Some(i) {
                 6.0
             } else {
                 5.0
             };
-            if has_arc {
+            if arcs.get(i).and_then(|m| *m).is_some() {
                 painter.circle_filled(at, size, accent);
             } else {
-                painter.rect_filled(
-                    egui::Rect::from_center_size(at, egui::vec2(size, size)),
-                    1.0,
-                    accent.gamma_multiply(0.5),
-                );
+                painter.circle_stroke(at, size, stroke);
             }
-            painter.circle_stroke(at, size, stroke);
+        }
+        if let Some(OutlineDrag::Side(i, from)) = self.outline_ui.drag
+            && let Some(to) = self.outline_ui.drag_preview
+            && let Ok((moved, bent)) =
+                pcbcraft_doc::move_side(points, arcs, i, Point::new(to.x - from.x, to.y - from.y))
+        {
+            for side in 0..moved.len() {
+                let edge = edge_screen_points(&moved, &bent, side, camera, rect);
+                painter.add(egui::Shape::dashed_line(&edge, stroke, 4.0, 3.0));
+            }
         }
         if let Some(OutlineDrag::Vertex(i)) = self.outline_ui.drag {
             if let Some(preview) = self.outline_ui.drag_preview {
@@ -285,7 +326,8 @@ impl App {
             self.outline_ui.pick(hit, &points, &arcs);
             self.outline_ui.drag = Some(match hit {
                 OutlineHit::Vertex(i) => OutlineDrag::Vertex(i),
-                OutlineHit::ArcMid(i) | OutlineHit::Segment(i) => OutlineDrag::ArcMid(i),
+                OutlineHit::ArcMid(i) => OutlineDrag::ArcMid(i),
+                OutlineHit::Segment(i) => OutlineDrag::Side(i, crate::canvas::snap(grabbed)),
             });
             self.outline_ui.drag_preview = Some(crate::canvas::snap(pos));
         }
@@ -300,10 +342,30 @@ impl App {
             match drag {
                 OutlineDrag::Vertex(i) => self.shape_move_corner(i, at),
                 OutlineDrag::ArcMid(i) => self.shape_bend_edge(i, at),
+                OutlineDrag::Side(i, from) => {
+                    if from != at {
+                        self.outline_move_side(i, Point::new(at.x - from.x, at.y - from.y));
+                    }
+                }
             }
             let (points, arcs) = self.editing_shape();
             self.outline_ui.sync_radius_from_shape(&points, &arcs);
         }
+    }
+
+    /// The part of the outline under the pointer, for its cursor and tooltip.
+    pub(crate) fn outline_part_at(
+        &self,
+        pos: Point,
+        zoom: f32,
+    ) -> Option<crate::cutout_edit::CutoutHandle> {
+        use crate::cutout_edit::CutoutHandle;
+        let (points, arcs) = self.editing_shape();
+        pick_at(&points, &arcs, pos, zoom).map(|hit| match hit {
+            OutlineHit::Vertex(i) => CutoutHandle::Corner(i),
+            OutlineHit::ArcMid(i) => CutoutHandle::Curve(i),
+            OutlineHit::Segment(i) => CutoutHandle::Side(i),
+        })
     }
 
     pub(crate) fn try_pick_outline(&mut self, pos: Point, zoom: f32) -> bool {
@@ -332,6 +394,31 @@ impl App {
             return;
         }
         let curved = arcs.get(seg).and_then(|m| *m).is_some();
+        ui.label(crate::fonts::caption(t!("cutout.handles_hint")).color(self.muted()));
+        if self.outline_ui.side().is_some() {
+            ui.horizontal(|ui| {
+                ui.label(t!("shape.side.offset"));
+                ui.add(crate::number_entry::localized_active(
+                    egui::DragValue::new(&mut self.outline_ui.offset)
+                        .speed(0.1)
+                        .range(-1000.0..=1000.0)
+                        .suffix(format!(" {}", t!("unit.mm"))),
+                    3,
+                ))
+                .on_hover_text(t!("shape.side.offset.tip"))
+                .named("Side offset");
+                if ui
+                    .button(t!("shape.side.move"))
+                    .on_hover_text(t!("shape.side.move.tip"))
+                    .named("Move side")
+                    .clicked()
+                    && let Some(delta) =
+                        pcbcraft_doc::side_offset(&points, seg, self.outline_ui.offset)
+                {
+                    self.outline_move_side(seg, delta);
+                }
+            });
+        }
         ui_kit::section::section(
             ui,
             "board-edge",
@@ -399,12 +486,13 @@ impl App {
                 {
                     self.shape_add_corner(seg);
                 }
-                if ui
-                    .add_enabled(n > 3, egui::Button::new(t!("shape.corner.remove")))
-                    .on_hover_text(t!("shape.corner.remove.tip"))
-                    .clicked()
+                if let Some(corner) = self.outline_ui.corner()
+                    && ui
+                        .add_enabled(n > 3, egui::Button::new(t!("shape.corner.remove")))
+                        .on_hover_text(t!("shape.corner.remove.tip"))
+                        .clicked()
                 {
-                    self.shape_remove_corner(seg);
+                    self.shape_remove_corner(corner);
                     self.outline_ui.clear_pick();
                 }
             },
@@ -438,6 +526,61 @@ mod tests {
             )
         })?;
         assert_eq!(hit, OutlineHit::Vertex(1));
+        Ok(())
+    }
+
+    #[test]
+    fn pick_treats_a_straight_edge_midpoint_as_a_side() -> Result<(), String> {
+        let points = vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 30.0),
+            Point::new(0.0, 30.0),
+        ];
+        let arcs = vec![None; 4];
+        let hit = pick_at(&points, &arcs, Point::new(20.0, 0.0), 10.0).ok_or("no hit")?;
+        assert_eq!(hit, OutlineHit::Segment(0));
+        Ok(())
+    }
+
+    #[test]
+    fn pick_finds_the_arc_marker_on_a_curved_side() -> Result<(), String> {
+        let points = vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 30.0),
+            Point::new(0.0, 30.0),
+        ];
+        let arcs = vec![Some(Point::new(20.0, -3.0)), None, None, None];
+        let hit = pick_at(&points, &arcs, Point::new(20.0, -3.0), 10.0).ok_or("no hit")?;
+        assert_eq!(hit, OutlineHit::ArcMid(0));
+        Ok(())
+    }
+
+    #[test]
+    fn pick_finds_the_curve_marker_beside_a_straight_side() -> Result<(), String> {
+        let points = vec![
+            Point::new(10.0, 10.0),
+            Point::new(30.0, 10.0),
+            Point::new(30.0, 22.0),
+            Point::new(10.0, 22.0),
+        ];
+        let arcs = vec![None; 4];
+        let hit = pick_at(&points, &arcs, Point::new(30.7, 16.0), 10.0).ok_or("no hit")?;
+        assert_eq!(hit, OutlineHit::ArcMid(1));
+        Ok(())
+    }
+
+    #[test]
+    fn pick_misses_when_the_probe_is_too_far_from_edge_and_marker() -> Result<(), String> {
+        let points = vec![
+            Point::new(10.0, 10.0),
+            Point::new(30.0, 10.0),
+            Point::new(30.0, 22.0),
+            Point::new(10.0, 22.0),
+        ];
+        let arcs = vec![None; 4];
+        assert_eq!(pick_at(&points, &arcs, Point::new(31.0, 13.5), 10.0), None);
         Ok(())
     }
 }

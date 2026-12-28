@@ -510,7 +510,7 @@ fn a_newcomer_toggles_schematic_board_sync_in_settings() -> Result<(), String> {
 #[test]
 fn a_newcomer_reads_how_far_the_drawing_is_zoomed_from_the_status_bar() -> Result<(), String> {
     let (mut app, ctx) = sample_in_settings()?;
-    tap_id(&ctx, &mut app, "button:#%")?;
+    tap_id(&ctx, &mut app, "button:Zoom level")?;
     assert!(
         paints_text(&ctx, &mut app, "%")?,
         "the status bar always shows how far the drawing is zoomed"

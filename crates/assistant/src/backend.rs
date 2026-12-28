@@ -114,7 +114,23 @@ pub struct StartContext {
     pub tools: Option<std::sync::mpsc::Sender<super::turn::ToolRequest>>,
 }
 
-/// A chat backend. Methods never block the frame; replies arrive through [`ChatBackend::poll`].
+/// Non-blocking chat backend; replies arrive on [`ChatBackend::poll`].
+///
+/// # Rules
+/// - Trait methods must not block the UI thread.
+/// - The pane sends a prompt only after [`Event::Ready`] and while no turn runs.
+///
+/// # Dependencies
+/// - crates/assistant/src/backend.rs (`Event`, `PromptPart`, `StartContext`)
+///
+/// # Implementations
+/// - crates/assistant/src/api.rs (`ApiBackend`)
+/// - crates/assistant/src/script.rs (`ScriptBackend`)
+/// - crates/assistant/src/provider_backend.rs (`ProviderBackend`)
+/// - crates/assistant/src/acp/client.rs (`AcpBackend`)
+///
+/// # Do not
+/// - List ui-egui test or capture fakes in this block.
 pub trait ChatBackend {
     /// What arrived since the last call.
     fn poll(&mut self) -> Vec<Event>;

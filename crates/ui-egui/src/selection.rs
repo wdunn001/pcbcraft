@@ -187,7 +187,9 @@ pub(crate) fn relations(project: &Project, selection: &Selection) -> Relations {
     match selection {
         Selection::Net(id) => net_relations(project, *id, &mut out),
         Selection::Object(id) => {
-            if let Some(v) = project.board.vias.iter().find(|v| v.id == *id) {
+            if let Some(w) = project.drawn_wires.iter().find(|w| w.id == *id) {
+                out.net = w.net;
+            } else if let Some(v) = project.board.vias.iter().find(|v| v.id == *id) {
                 out.net = (v.net != 0).then_some(v.net);
                 out.layers = Some(
                     project

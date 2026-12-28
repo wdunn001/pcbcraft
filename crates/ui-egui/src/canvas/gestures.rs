@@ -132,6 +132,55 @@ impl App {
         )
     }
 
+    /// The pin, label, port or drawn wire under `pos` on the schematic. It
+    /// never asks for the object pick, which itself falls back to this.
+    pub(crate) fn wiring_hit(&self, pos: Point, zoom: f32) -> Option<Hit> {
+        let near = |d: f64, px: f64| d * zoom as f64 <= px;
+        let page = self.schematic_page();
+        let sheet = self.sheet_view();
+        let label = self.label_under(pos, zoom);
+        if let Some(pin) = self.pick_pin(pos, zoom)
+            && !label
+                .as_ref()
+                .is_some_and(|l| self.label_beats_pin(l, &pin, pos))
+        {
+            return Some(Hit::Pin(pin));
+        }
+        if let Some(l) = label {
+            return Some(if l.kind == "junction" {
+                Hit::Junction(l.id)
+            } else {
+                Hit::NetLabel(l.id)
+            });
+        }
+        if let Some(port) = self.port_under(pos, zoom) {
+            return Some(Hit::Port(port));
+        }
+        for w in &sheet.drawn_wires {
+            if !self.layer_shown("Wires")
+                || !crate::page_scope::in_view(&sheet, page, sheet.schematic_drawn_wire_page(w))
+            {
+                continue;
+            }
+            if let Some(i) = w.points.iter().position(|p| near(p.distance(pos), 6.0)) {
+                return Some(Hit::Node(w.id, i));
+            }
+        }
+        for w in &sheet.drawn_wires {
+            if !self.layer_shown("Wires")
+                || !crate::page_scope::in_view(&sheet, page, sheet.schematic_drawn_wire_page(w))
+            {
+                continue;
+            }
+            for (i, pair) in w.points.windows(2).enumerate() {
+                if near(segment_distance(pos, pair[0], pair[1]), 5.0) {
+                    return Some(Hit::WireSegment(w.id, i));
+                }
+            }
+        }
+        None
+    }
+
     /// What is under `pos`: pins and pads first, then vias, junctions, labels,
     /// vertices, track ends, segments and finally whole parts.
     ///
@@ -143,47 +192,8 @@ impl App {
     pub(crate) fn hit_at(&self, pos: Point, zoom: f32) -> Hit {
         let near = |d: f64, px: f64| d * zoom as f64 <= px;
         if self.tab == Tab::Schematic {
-            let page = self.schematic_page();
-            let sheet = self.sheet_view();
-            let label = self.label_under(pos, zoom);
-            if let Some(pin) = self.pick_pin(pos, zoom)
-                && !label
-                    .as_ref()
-                    .is_some_and(|l| self.label_beats_pin(l, &pin, pos))
-            {
-                return Hit::Pin(pin);
-            }
-            if let Some(l) = label {
-                return if l.kind == "junction" {
-                    Hit::Junction(l.id)
-                } else {
-                    Hit::NetLabel(l.id)
-                };
-            }
-            if let Some(port) = self.port_under(pos, zoom) {
-                return Hit::Port(port);
-            }
-            for w in &sheet.drawn_wires {
-                if !self.layer_shown("Wires")
-                    || !crate::page_scope::in_view(&sheet, page, sheet.schematic_drawn_wire_page(w))
-                {
-                    continue;
-                }
-                if let Some(i) = w.points.iter().position(|p| near(p.distance(pos), 6.0)) {
-                    return Hit::Node(w.id, i);
-                }
-            }
-            for w in &sheet.drawn_wires {
-                if !self.layer_shown("Wires")
-                    || !crate::page_scope::in_view(&sheet, page, sheet.schematic_drawn_wire_page(w))
-                {
-                    continue;
-                }
-                for (i, pair) in w.points.windows(2).enumerate() {
-                    if near(segment_distance(pos, pair[0], pair[1]), 5.0) {
-                        return Hit::WireSegment(w.id, i);
-                    }
-                }
+            if let Some(hit) = self.wiring_hit(pos, zoom) {
+                return hit;
             }
         } else {
             if let Some((id, pad)) = self.pick_pad(pos, zoom) {

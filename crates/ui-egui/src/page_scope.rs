@@ -517,6 +517,7 @@ fn light_copy(p: &Project) -> Project {
         wires: p.wires.clone(),
         labels: p.labels.clone(),
         ports: p.ports.clone(),
+        schematic_pages: p.schematic_pages.clone(),
         drawn_wires: p.drawn_wires.clone(),
         graphics: p.graphics.clone(),
         no_connects: p.no_connects.clone(),

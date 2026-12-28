@@ -468,11 +468,11 @@
   key: true
   evidence: [command:machine.import, command:machine.export]
 - area: machines
-  name: Laser job export
-  summary: Export a galvo laser job as millimetre SVG or LaserCraft JSON.
+  name: Fiber laser package
+  summary: Write copper removal, drill, outline and stencil jobs for a galvo fiber laser.
   status: desktop
   key: true
-  evidence: [command:laser_job.export]
+  evidence: [command:laser_job.package]
 - area: machines
   name: Pick and place file
   summary: Write a placement file and feeder sheet for a pick and place machine profile.

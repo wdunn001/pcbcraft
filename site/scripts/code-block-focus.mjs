@@ -1,7 +1,8 @@
-// Post-build step: expressive-code frames and wide doc tables scroll horizontally;
-// axe scrollable-region-focusable requires those regions to be keyboard focusable.
-// Context: download/index.astro sets tabindex on <pre> by hand; Starlight docs
-// do not. Status tables use div.scroll without tabindex. Run after
+// Post-build step: expressive-code frames, wide markdown tables, and status
+// table scroll wrappers scroll horizontally; axe scrollable-region-focusable
+// requires those regions to be keyboard focusable. Context:
+// download/index.astro sets tabindex on <pre> by hand; Starlight docs do not.
+// Status tables use div.scroll without tabindex. Run after
 // externalize-inline.mjs (npm run build).
 // Do not: relax check-a11y.mjs to ignore this rule.
 import { readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';

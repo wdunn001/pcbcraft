@@ -20,9 +20,15 @@
 //! # Do not
 //! - Branch on `App::browser` here; ask the host.
 //! - Add a second open path: the picker, drag and drop all end in `webfs_open_bytes`.
-use crate::{App, Tab, file_dialogs::DialogState, t};
+use crate::{App, Tab, file_dialogs::DialogState, fonts, library_drop, t, theme, ui_kit};
 use pcbcraft_io::formats::{FormatSpec, Run};
 use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+/// Opacity of the full-window dim behind the drop card.
+const DROP_DIM_ALPHA: u8 = 120;
+/// Diameter of the icon disc inside the drop card, matching `ui_kit::empty_state`.
+const DROP_DISC_SIZE: f32 = 40.0;
 
 /// How long a requested file picker is waited on before polling stops, in seconds.
 const PICK_WAIT_SECONDS: f64 = 120.0;
@@ -36,6 +42,8 @@ pub(crate) struct State {
     until: Option<f64>,
     /// What the file being waited on is for.
     purpose: Purpose,
+    /// Files dropped onto the window while waiting for async browser reads.
+    dropped_inbox: Arc<Mutex<Vec<library_drop::Read>>>,
 }
 
 /// Where a picked file goes.
@@ -104,7 +112,7 @@ impl App {
         self.webfs.purpose = purpose;
     }
 
-    /// Stop waiting for a baseline or library pick; later drops open as a design again.
+    /// Stop waiting for a baseline or library pick; a later pick opens as a design again.
     pub(crate) fn webfs_clear_pick_wait(&mut self) {
         self.webfs.requested = false;
         self.webfs.until = None;
@@ -171,7 +179,11 @@ impl App {
             }
         } else if self.webfs.until.is_some() && self.host.take_open_cancelled() {
             self.webfs_clear_pick_wait();
-        } else if self.webfs.until.is_some_and(|until| now < until) {
+        }
+        if self.host.takes_bytes() {
+            self.webfs_drop_frame(ctx);
+        }
+        if self.webfs.until.is_some_and(|until| now < until) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         } else if self.webfs.until.is_some() {
             self.webfs_clear_pick_wait();
@@ -185,6 +197,112 @@ impl App {
             Ok(_) => self.message = t!("webfs.not_a_design", name = name),
             Err(e) => self.message = t!("webfs.open_failed", name = name, reason = e),
         }
+    }
+
+    /// True when the Library aside's drop area is visible and owns `.kicad_sym`/`.kicad_mod` drops.
+    fn library_drop_active(&mut self, ctx: &egui::Context) -> bool {
+        let has_library = self
+            .workspace()
+            .left_tabs()
+            .iter()
+            .any(|t| t.id == "library");
+        !self.home_open
+            && !Self::narrow_window(ctx)
+            && has_library
+            && self.region().left_tab == "library"
+    }
+
+    /// Read files dropped on the browser window and open designs or PDFs from bytes.
+    fn webfs_drop_frame(&mut self, ctx: &egui::Context) {
+        // An open Import window takes dropped files itself.
+        let import_open = self.import_window_open();
+        let library_active = self.library_drop_active(ctx);
+        let show_overlay = ctx.input(|i| {
+            !import_open
+                && !i.raw.hovered_files.is_empty()
+                && !(library_active
+                    && i.raw.hovered_files.iter().all(|f| {
+                        f.path
+                            .as_ref()
+                            .and_then(|p| p.to_str())
+                            .is_some_and(library_drop::is_library_file)
+                    }))
+        });
+        if show_overlay {
+            Self::webfs_drop_overlay(ctx, library_active);
+        }
+        if !import_open && ctx.current_pass_index() == 0 {
+            let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+            for file in dropped {
+                let name = library_drop::dropped_file_name(&file);
+                if library_active && library_drop::is_library_file(&name) {
+                    continue;
+                }
+                library_drop::read(file, self.webfs.dropped_inbox.clone(), ctx.clone());
+            }
+        }
+        let ready = self
+            .webfs
+            .dropped_inbox
+            .lock()
+            .map(|mut inbox| std::mem::take(&mut *inbox))
+            .unwrap_or_default();
+        for (name, bytes) in ready {
+            match bytes {
+                Ok(bytes) => self.webfs_open_bytes(&name, &bytes, ctx),
+                Err(why) => {
+                    self.message = t!("webfs.open_failed", name = name, reason = why);
+                }
+            }
+        }
+    }
+
+    /// Paint a non-interactive foreground overlay while a file is dragged over the window.
+    fn webfs_drop_overlay(ctx: &egui::Context, library_active: bool) {
+        let t = theme::tokens(ctx);
+        let hint = if library_active {
+            t!("webfs.drop.hint.with_library")
+        } else {
+            t!("webfs.drop.hint")
+        };
+        let screen = ctx.content_rect();
+        let dim_painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("webfs-drop-overlay"),
+        ));
+        dim_painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(DROP_DIM_ALPHA));
+        egui::Area::new(egui::Id::new("webfs-drop-card"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(t.panel)
+                    .stroke(egui::Stroke::new(theme::FOCUS_STROKE, t.copper))
+                    .corner_radius(theme::RADIUS_CARD)
+                    .inner_margin(egui::Margin::same(theme::SPACE[4] as i8))
+                    .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                            let (disc, _) = ui.allocate_exact_size(
+                                egui::Vec2::splat(DROP_DISC_SIZE),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().circle_filled(
+                                disc.center(),
+                                DROP_DISC_SIZE / 2.0,
+                                t.copper_tint,
+                            );
+                            let icon_r = ui_kit::icons::icon_rect(egui::Rect::from_center_size(
+                                disc.center(),
+                                egui::Vec2::splat(ui_kit::icons::ICON_SIZE),
+                            ));
+                            (ui_kit::icons::UPLOAD.0)(ui.painter(), icon_r, t.copper);
+                            ui.add_space(theme::SPACE[1]);
+                            ui.label(fonts::strong(t!("webfs.drop.title")).color(t.text));
+                            ui.label(fonts::text(fonts::Role::Body, hint).color(t.muted));
+                        });
+                    });
+            });
     }
 
     /// Open a design or PDF from bytes, the one path the picker and drag and drop share.
@@ -219,6 +337,7 @@ impl App {
         self.select(None);
         self.path = name.to_owned();
         self.saved_revision = Some(self.revision);
+        self.cloud_document_replaced();
         self.assistant_design_opened("open");
         self.needs_fit = true;
         self.files_home.error.clear();
@@ -230,7 +349,11 @@ impl App {
     /// Hand the design to the host as a download; false when the host saves through paths.
     pub(crate) fn webfs_save(&mut self) -> bool {
         if crate::cloud::available(self) && crate::cloud::has_target(self) {
-            return crate::cloud::save(self).is_ok();
+            // A refused cloud save is reported; it never turns into a local write.
+            if let Err(why) = crate::cloud::save(self) {
+                self.message = why;
+            }
+            return true;
         }
         if !self.host.takes_bytes() {
             return false;

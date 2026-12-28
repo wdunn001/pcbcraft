@@ -20,12 +20,13 @@
 //! # Dependencies
 //! - crates/geom/src/poly.rs (region booleans)
 //! - crates/io/src/gerber.rs (pad sides, mask margins, silk strokes)
+//! - crates/io/src/stencil.rs (paste openings)
 //! - crates/doc/src/machine_profile.rs (`MachineProfile`, `LaserOperation`)
 //!
 //! # Do not
 //! - Make up settings or a rivet size.
 //! - Talk to a machine. This module only writes text.
-use crate::{DxfWriter, gerber};
+use crate::{DxfWriter, gerber, stencil};
 use pcbcraft_doc::{
     CUTOUT_CHORD_ERROR, DEFAULT_RIVET_CLEARANCE_MM, DEFAULT_RIVET_FLARE_MM, LaserOperation, Layer,
     MachineProfile, Project, ViaRivet,
@@ -248,7 +249,6 @@ fn legend(p: &Project, side: Layer) -> (Region, usize) {
 
 /// Paste stencil openings of one side, shrunk about each pad's own centre.
 fn paste(p: &Project, side: Layer, reduction_pct: f64) -> Result<Vec<Ring>, String> {
-    let scale = 1.0 - reduction_pct / 100.0;
     let mut rings = Vec::new();
     for fp in &p.board.footprints {
         let margin = gerber::footprint_margin(p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
@@ -256,22 +256,10 @@ fn paste(p: &Project, side: Layer, reduction_pct: f64) -> Result<Vec<Ring>, Stri
             if !gerber::pad_on_side(fp, pad, side) || !gerber::pad_is_smd(pad) {
                 continue;
             }
-            let shape = [vec![pad_ring(fp, pad)]];
-            let grown = poly::offset(&shape, margin)
-                .ok_or_else(|| "a paste opening is out of range".to_string())?;
-            let centre = fp.pad_world_position(pad);
-            for ring in grown.into_iter().flatten() {
-                rings.push(
-                    ring.into_iter()
-                        .map(|v| {
-                            Point::new(
-                                centre.x + (v.x - centre.x) * scale,
-                                centre.y + (v.y - centre.y) * scale,
-                            )
-                        })
-                        .collect(),
-                );
-            }
+            rings.extend(
+                stencil::opening_rings(fp, pad, margin, reduction_pct, 0.0)
+                    .ok_or_else(|| "a paste opening is out of range".to_string())?,
+            );
         }
     }
     Ok(rings)
@@ -911,7 +899,7 @@ pub fn fiber_laser_package(
             if let Some((center, radius)) = c.as_circle() {
                 poly::circle(center, radius)
             } else {
-                vec![c.ring(CUTOUT_CHORD_ERROR)]
+                vec![closed_ring(c.ring(CUTOUT_CHORD_ERROR))]
             }
         })
         .collect();
@@ -1140,8 +1128,111 @@ pub fn fiber_laser_package(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::laser::tests::laser_job_two_pad_one_track_project;
-    use pcbcraft_doc::{Track, Via};
+    use pcbcraft_doc::{Component, Footprint, Id, Net, Pad, Pin, Track, Via};
+
+    fn sample_component(id: Id, reference: &str) -> Component {
+        Component {
+            sourcing: Default::default(),
+            id,
+            reference: reference.into(),
+            value: reference.into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point::default(),
+                net: Some(401),
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: vec![],
+            }],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            include_in_bom: true,
+            include_in_placement: true,
+            sheet: 0,
+            compliance: Default::default(),
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+        }
+    }
+
+    fn laser_job_two_pad_one_track_project() -> Project {
+        let mut project = Project {
+            name: "laser-fixture".into(),
+            ..Project::default()
+        };
+        project.board.width = 20.0;
+        project.board.height = 15.0;
+        const FP_A: Id = 101;
+        const FP_B: Id = 102;
+        const COMP_A: Id = 201;
+        const COMP_B: Id = 202;
+        const TRACK: Id = 301;
+        const NET: Id = 401;
+        project.board.footprints = vec![
+            Footprint {
+                preserved: pcbcraft_doc::PreservedSource::default(),
+                id: FP_A,
+                component: COMP_A,
+                position: Point::new(5.0, 7.5),
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 1.6,
+                    net: Some(NET),
+                    castellated: None,
+                    geometry: None,
+                }],
+            },
+            Footprint {
+                preserved: pcbcraft_doc::PreservedSource::default(),
+                id: FP_B,
+                component: COMP_B,
+                position: Point::new(15.0, 7.5),
+                rotation: 0.0,
+                locked: None,
+                side: None,
+                pads: vec![Pad {
+                    number: "1".into(),
+                    offset: Point::default(),
+                    diameter: 1.6,
+                    net: Some(NET),
+                    castellated: None,
+                    geometry: None,
+                }],
+            },
+        ];
+        project.board.tracks = vec![Track {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: TRACK,
+            net: NET,
+            start: Point::new(5.0, 7.5),
+            end: Point::new(15.0, 7.5),
+            width: 0.2,
+            layer: Layer::Front,
+            arc: None,
+        }];
+        project.components = vec![
+            sample_component(COMP_A, "P1"),
+            sample_component(COMP_B, "P2"),
+        ];
+        project.nets = vec![Net {
+            id: NET,
+            name: "SIG".into(),
+            ..Default::default()
+        }];
+        project
+    }
 
     fn machine() -> Result<MachineProfile, String> {
         crate::builtin_machine_profile("commarker-b6-mopa")
@@ -1168,7 +1259,7 @@ mod tests {
                 ..front
             });
         }
-        for (id, at) in [(501, Point::new(3.0, 3.0)), (502, Point::new(5.0, 7.5))] {
+        for (id, at) in [(501, Point::new(8.0, 3.0)), (502, Point::new(5.0, 7.5))] {
             p.board.vias.push(Via {
                 id,
                 net: 401,
@@ -1342,6 +1433,138 @@ mod tests {
         Ok(())
     }
 
+    /// Whether a job point is burnt by one layer of a page. Filled layers are
+    /// read even-odd, so this counts the rings around the point.
+    fn burnt(page: &Value, layer_name: &str, at: Point) -> Result<bool, String> {
+        let index = layer(page, layer_name)?["index"].clone();
+        let mut inside = false;
+        for shape in page["doc"]["shapes"].as_array().into_iter().flatten() {
+            if shape["cut_index"] != index {
+                continue;
+            }
+            let ring: Vec<Point> = shape["geometry"]["Polyline"]["points"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some(Point::new(p["x"].as_f64()?, p["y"].as_f64()?)))
+                .collect();
+            inside ^= pcbcraft_geom::point_in_polygon(at, &ring);
+        }
+        Ok(inside)
+    }
+
+    /// Where a board point lands in the field: the 20 by 15 mm board centred in
+    /// 150 mm, mirrored left to right for the underside.
+    fn in_field(p: Point, mirrored: bool) -> Point {
+        let dx = if mirrored { 10.0 - p.x } else { p.x - 10.0 };
+        Point::new(75.0 + dx, 75.0 + p.y - 7.5)
+    }
+
+    /// Points well inside a straight track, along it and across its width.
+    fn along(start: Point, end: Point, width: f64) -> Vec<Point> {
+        let length = start.distance(end);
+        let (ux, uy) = ((end.x - start.x) / length, (end.y - start.y) / length);
+        let mut out = Vec::new();
+        for step in 0..=40 {
+            let t = length * f64::from(step) / 40.0;
+            for across in [-0.45, 0.0, 0.45] {
+                out.push(Point::new(
+                    start.x + ux * t - uy * across * width,
+                    start.y + uy * t + ux * across * width,
+                ));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_kept_copper_is_inside_a_removal_area() -> Result<(), String> {
+        let mut p = two_sided();
+        // A second net runs round the first pad, and a third crosses the space
+        // between: one hull per net would burn straight through it.
+        p.nets.push(Net {
+            id: 402,
+            name: "ROUND".into(),
+            ..Default::default()
+        });
+        let Some(template) = p.board.tracks.first().cloned() else {
+            return Err("fixture has no track".into());
+        };
+        let mut extra = Vec::new();
+        for (id, net, a, b) in [
+            (310, 402, (2.0, 2.0), (18.0, 2.0)),
+            (311, 402, (18.0, 2.0), (18.0, 13.0)),
+            (312, 402, (18.0, 13.0), (2.0, 13.0)),
+            (313, 401, (5.0, 4.0), (15.0, 4.0)),
+        ] {
+            extra.push(Track {
+                id,
+                net,
+                start: Point::new(a.0, a.1),
+                end: Point::new(b.0, b.1),
+                ..template.clone()
+            });
+        }
+        p.board.tracks.extend(extra);
+        // Turn one part and set its pad off centre: 2 mm below the origin
+        // before the turn, so 2 mm to the left of it after.
+        if let Some(fp) = p.board.footprints.first_mut() {
+            fp.rotation = 90.0;
+            for pad in &mut fp.pads {
+                pad.offset = Point::new(0.0, -2.0);
+            }
+        }
+        p.validate()?;
+        let package = fiber_laser_package(&p, &machine()?, &FiberLaserOptions::default())?;
+        let pages = pages(&package)?;
+        for (number, side, mirrored) in [(1, Layer::Front, false), (2, Layer::Back, true)] {
+            let page = pages.get(number).ok_or("no copper page")?;
+            let mut kept = Vec::new();
+            for t in p.board.tracks.iter().filter(|t| t.layer == side) {
+                kept.extend(along(t.start, t.end, t.width));
+            }
+            for via in &p.board.vias {
+                for step in 0..16 {
+                    let angle = std::f64::consts::TAU * f64::from(step) / 16.0;
+                    let r = via.diameter * 0.48;
+                    kept.push(Point::new(
+                        via.position.x + r * angle.cos(),
+                        via.position.y + r * angle.sin(),
+                    ));
+                }
+            }
+            for fp in &p.board.footprints {
+                for pad in &fp.pads {
+                    if gerber::pad_on_side(fp, pad, side) {
+                        let centre = fp.pad_world_position(pad);
+                        for (dx, dy) in
+                            [(0.0, 0.0), (0.7, 0.0), (-0.7, 0.0), (0.0, 0.7), (0.0, -0.7)]
+                        {
+                            kept.push(Point::new(centre.x + dx, centre.y + dy));
+                        }
+                    }
+                }
+            }
+            assert!(!kept.is_empty());
+            for point in kept {
+                let at = in_field(point, mirrored);
+                for removal in ["isolation-cut", "copper-rubout"] {
+                    assert!(
+                        !burnt(page, removal, at)?,
+                        "{removal} burns kept copper at {point:?} on {side:?}"
+                    );
+                }
+            }
+        }
+        // And the copper that is not wanted does go.
+        let top = pages.get(1).ok_or("no top copper page")?;
+        let beside = in_field(Point::new(10.0, 4.2), false);
+        assert!(burnt(top, "isolation-cut", beside)?);
+        let empty = in_field(Point::new(10.0, 11.0), false);
+        assert!(burnt(top, "copper-rubout", empty)?);
+        Ok(())
+    }
+
     #[test]
     fn isolation_only_leaves_the_rest_of_the_copper() -> Result<(), String> {
         let options = FiberLaserOptions {
@@ -1410,28 +1633,25 @@ mod tests {
         let (_, bottom_max) = layer_x_bounds(bottom_copper, "isolation-cut")?;
         let half = machine.laser.field_x_mm.ok_or("no field")? / 2.0;
         const BOARD_CENTRE_X: f64 = 10.0;
-        // Leftmost copper is the via at (3, 3) on both outer sides of the fixture board.
-        const LEFT_COPPER_X: f64 = 3.0 - 0.6 - 0.2;
+        // Top leftmost copper is the pad at board x = 5. Bottom leftmost is the back
+        // track start at x = 3 (0.2 mm wide). Mirroring maps that left edge to the
+        // right side of the field, not the via at the track end.
         const EPS: f64 = 0.05;
-        let offset = LEFT_COPPER_X - BOARD_CENTRE_X;
-        let expect_top = half + offset;
-        let expect_bottom_max = half - offset;
+        const PAD_RADIUS: f64 = 0.8;
+        const BACK_TRACK_START_X: f64 = 3.0;
+        const TRACK_HALF_WIDTH: f64 = 0.1;
+        let isolation = FiberLaserOptions::default().isolation_width_mm;
+        let expect_top = half + (5.0 - PAD_RADIUS - isolation - BOARD_CENTRE_X);
+        let expect_bottom_max =
+            half - (BACK_TRACK_START_X - TRACK_HALF_WIDTH - isolation - BOARD_CENTRE_X);
         if (top_min - expect_top).abs() > EPS {
             return Err(format!(
                 "top isolation min x {top_min}, expected {expect_top}"
             ));
         }
-        // Mirroring swaps left and right in the field; the leftmost board feature
-        // appears at the right edge on the bottom page.
         if (bottom_max - expect_bottom_max).abs() > EPS {
             return Err(format!(
-                "bottom isolation max x {bottom_max}, expected mirrored {expect_bottom_max} (unmirrored min would be {expect_top})"
-            ));
-        }
-        if (top_min + bottom_max - 2.0 * half).abs() > EPS {
-            return Err(format!(
-                "top min x {top_min} and bottom max x {bottom_max} should add to {}",
-                2.0 * half
+                "bottom isolation max x {bottom_max}, expected mirrored {expect_bottom_max} (top min is {top_min})"
             ));
         }
         Ok(())
@@ -1472,9 +1692,9 @@ mod tests {
         let package = fiber_laser_package(&mounted, &riveting()?, &FiberLaserOptions::default())?;
         let notes = file(&package, "laser-notes.txt")?;
         assert!(notes.contains("rivet M0.9x2.5, hole 0.95 mm"));
-        assert!(notes.contains("1. (3, 3), pad 1.2 mm"));
+        assert!(notes.contains("1. (8, 3), pad 1.2 mm"));
         let checks = package.checks.join("\n");
-        assert!(checks.contains("Via 1 at (3, 3): the 1.5 mm rivet head overhangs"));
+        assert!(checks.contains("Via 1 at (8, 3): the 1.5 mm rivet head overhangs"));
         assert!(checks.contains("Via 2 at (5, 7.5): the via is in a surface pad"));
         assert_ne!(
             file(&plain, "laser-job.lcproj")?,
@@ -1502,6 +1722,18 @@ mod tests {
         p.board.width = 160.0;
         let refused = fiber_laser_package(&p, &machine()?, &FiberLaserOptions::default());
         assert!(refused.is_err_and(|e| e.contains("lens field")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_board_that_needs_a_larger_lens_field_is_accepted() -> Result<(), String> {
+        let mut p = two_sided();
+        p.board.width = 160.0;
+        p.board.height = 160.0;
+        let mut profile = machine()?;
+        profile.laser.field_x_mm = Some(300.0);
+        profile.laser.field_y_mm = Some(300.0);
+        fiber_laser_package(&p, &profile, &FiberLaserOptions::default())?;
         Ok(())
     }
 

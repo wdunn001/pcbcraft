@@ -106,7 +106,11 @@ fn play_tour(tour: &Tour, profile: Profile) -> Result<(), String> {
         if let Some(wait) = &step.wait_for {
             perform_wait(&ctx, &mut app, wait, tour, step)?;
         }
+        let step_before = app.tour.active().map(|(_, s)| s);
         authoring::tests::tap(&ctx, &mut app, &lookup("tour.runner.next", &[]))?;
+        if app.tour.active().map(|(_, s)| s) == step_before {
+            super::support::key(&ctx, &mut app, egui::Key::ArrowRight);
+        }
     }
     let record = app
         .preferences

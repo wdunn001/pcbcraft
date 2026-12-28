@@ -348,7 +348,7 @@ fn outline_handle_circles(app: &App) -> usize {
             egui::CentralPanel::default().show(root_ui, |ui| {
                 let rect = ui.max_rect();
                 let painter = ui.painter().clone();
-                app.paint_outline_handles(&painter, rect, app.pcb);
+                app.paint_outline_handles(&painter, rect, app.pcb, None);
             });
         },
     );
@@ -638,6 +638,14 @@ fn a_newcomer_draws_the_board_edge_from_the_tree() -> Result<(), String> {
         "the outline stays where it was drawn: {:?} {}",
         outline[0],
         app.message
+    );
+    assert!(
+        (app.project.board.width - 59.0).abs() < 0.01,
+        "width follows the far corner when the outline keeps its place"
+    );
+    assert!(
+        (app.project.board.height - 39.0).abs() < 0.01,
+        "height follows the far corner when the outline keeps its place"
     );
     // Line on the board edge chains corners until Enter closes the outline.
     tap_strip(&ctx, &mut app, "icon:tool-line")?;

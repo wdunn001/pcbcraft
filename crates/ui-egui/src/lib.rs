@@ -341,6 +341,11 @@ fn shortcut_rows() -> Vec<(String, String, String)> {
             t!("shortcut.context.canvas"),
         ),
         (
+            t!("shortcut.keys.ctrl_click"),
+            t!("shortcut.add_or_remove_an_object"),
+            t!("shortcut.context.canvas"),
+        ),
+        (
             t!("shortcut.keys.drag_on_empty_canvas"),
             t!("shortcut.draw_a_box_and_select"),
             t!("shortcut.context.canvas"),
@@ -1414,6 +1419,10 @@ impl Camera {
     }
 }
 pub use assistant::Host;
+pub use motion::{
+    ReducedMotionReaderGuard, clear_reduced_motion_reader, reduced_motion_reader_scope,
+    set_reduced_motion_reader,
+};
 /// The application window: one shared project, tabs, tools and inspectors.
 ///
 /// # Rules
@@ -1552,6 +1561,8 @@ pub struct App {
     net_editor: Option<pcbcraft_doc::Id>,
     pin_pick: Option<String>,
     net_draft: Option<(pcbcraft_doc::Id, String)>,
+    /// The power symbol the wire being drawn started on, when not on a pin.
+    wire_from_port: Option<pcbcraft_doc::Label>,
     net_split_prompt: Option<properties::NetSplitPrompt>,
     net_join_prompt: Option<properties::NetJoinPrompt>,
     wire_route: Vec<Point>,
@@ -2084,6 +2095,7 @@ impl App {
             Ok(_) => {
                 let _ = pcbcraft_engine::recovery::remove(dir, id);
                 self.saved_revision = None;
+                self.cloud_document_replaced();
                 self.needs_fit = true;
                 self.refresh();
                 self.message = format!(
@@ -2096,6 +2108,12 @@ impl App {
         }
         self.recovery_offer = pcbcraft_engine::recovery::orphans(dir);
         self.recovery_open = !self.recovery_offer.is_empty();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recover_orphan_snapshot(&mut self, dir: &std::path::Path, id: &str) {
+        self.recovery_dir = Some(dir.to_path_buf());
+        self.recover_entry(dir, id);
     }
 
     /// Builder: set the open path, record the saved revision, reload assistant state.
@@ -2489,6 +2507,7 @@ impl App {
             net_editor: None,
             pin_pick: None,
             net_draft: None,
+            wire_from_port: None,
             net_split_prompt: None,
             net_join_prompt: None,
             wire_route: Vec::new(),
@@ -2642,7 +2661,7 @@ impl App {
             presence_bar: presence_bar::new_presence_bar(),
             cloud: cloud::CloudFiles::new(),
             cloud_sent: HashMap::new(),
-            share: craft_ui::share::ShareDialog::new(),
+            share: craft_ui::share::ShareDialog::new().with_labels(cloud::share_labels()),
             cloud_save_window: false,
             cloud_browse: false,
             design_uid: 1,
@@ -3010,6 +3029,9 @@ impl App {
             self.message = browser::refusal();
             return false;
         }
+        if name == "save" && self.read_only_share_needs_copy() {
+            return false;
+        }
         let result = pcbcraft_mcp::call_tool(&self.session, name, &args);
         let success = result.get("isError").and_then(Value::as_bool) != Some(true);
         self.message = if success {
@@ -3036,6 +3058,7 @@ impl App {
             self.saved_revision = Some(self.revision);
         }
         if success && (name == "open" || name == "new_design" || name == "sample_design") {
+            self.cloud_document_replaced();
             self.assistant_design_opened(name);
             self.needs_fit = true;
         }
@@ -3064,6 +3087,14 @@ impl App {
     fn ink(&self) -> Color32 {
         self.colours().ink
     }
+    /// The net of the drawn wire `id`, when it is one and carries a net.
+    fn wire_net(&self, id: Id) -> Option<Id> {
+        self.project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == id)
+            .and_then(|w| w.net)
+    }
     /// Sets the legacy selection id and reloads property fields for it.
     ///
     /// # Dependencies
@@ -3072,11 +3103,19 @@ impl App {
     /// # Do not
     /// - Prefer `select_subject` when the tree row must move too.
     fn select(&mut self, id: Option<Id>) {
+        // Leaving a wire puts out the light it lit; choosing one lights its net.
+        let lit = self.selected.and_then(|id| self.wire_net(id));
+        if lit.is_some() && self.highlight_net == lit {
+            self.highlight_net = None;
+        }
         self.selected = id;
         self.edit.extra.clear();
         self.selected_unit = 1;
         if id.is_some() {
             self.outline_ui.clear_pick();
+        }
+        if let Some(net) = id.and_then(|id| self.wire_net(id)) {
+            self.highlight_net = Some(net);
         }
         self.adopt_legacy_selection();
         self.load_properties();
@@ -3794,9 +3833,7 @@ impl App {
                 self.tool_call("redo", json!({}));
             }
             KeyAction::Save => {
-                if !self.webfs_save() {
-                    self.tool_call("save", json!({"path": self.path}));
-                }
+                self.save_or_ask();
             }
             KeyAction::CommandPalette => {
                 self.command_open = !self.command_open;
@@ -3833,7 +3870,11 @@ impl App {
             KeyAction::ZoomToSelection => {
                 self.needs_zoom_selection = true;
             }
-            KeyAction::DeleteSelection => self.delete_selection(),
+            KeyAction::DeleteSelection => {
+                if !self.remove_picked_corner() {
+                    self.delete_selection();
+                }
+            }
             KeyAction::ReturnToSelect => {
                 self.cancel_schematic_gestures();
                 self.tool = Tool::Select;
@@ -4126,11 +4167,9 @@ impl App {
                         self.help_menu(ui);
                     }
                     // Inside the menu row: the bar is one row high, so anything below it is clipped.
-                    if self.presence_bar.shared() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            presence_bar::show_presence(ui, &mut self.presence_bar);
-                        });
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.cloud_title_bar(ui);
+                    });
                 });
             });
     }
@@ -4554,6 +4593,22 @@ impl App {
                 self.save_or_ask();
                 ui.close();
             }
+            if self.share.available()
+                && self.cloud_share_document_id().is_some()
+                && Self::menubar_row(
+                    ui,
+                    muted,
+                    &t!("menu.file.share"),
+                    "",
+                    &t!("menu.file.share.tip"),
+                    true,
+                    "",
+                )
+                .clicked()
+            {
+                self.open_share_dialog();
+                ui.close();
+            }
             if Self::menubar_row(
                 ui,
                 muted,
@@ -4565,9 +4620,7 @@ impl App {
             )
             .clicked()
             {
-                if !self.webfs_save() {
-                    self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
-                }
+                self.save_as_or_ask();
                 ui.close();
             }
             if Self::menubar_row(
@@ -8216,7 +8269,10 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(8, 0)),
             )
             .show(ui, |ui| {
-                use ui_kit::{icons as kit_icons, status_item::status_item};
+                use ui_kit::{
+                    icons as kit_icons,
+                    status_item::{status_item, status_item_named},
+                };
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     self.footer_project(ui);
@@ -8259,7 +8315,15 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let zoom_text = t!("board.footer.zoom_pct", zoom_pct = zoom_pct);
-                        status_item(ui, None, &zoom_text, &t!("board.footer.zoom_pct.tip"), true);
+                        let zoom_level = t!("board.footer.zoom_level");
+                        status_item_named(
+                            ui,
+                            None,
+                            &zoom_text,
+                            &t!("board.footer.zoom_pct.tip"),
+                            true,
+                            &zoom_level,
+                        );
                         if let Some(p) = self.cursor {
                             let text = t!(
                                 "board.footer.x_y_mm",
@@ -8504,21 +8568,28 @@ impl App {
         self.store_library_source_prefs();
         if self.shortcuts_open {
             let muted = self.muted();
+            // The list is longer than a laptop screen, so it scrolls inside the window.
+            let tallest = ui.ctx().content_rect().height() * 0.7;
             egui::Window::new(t!("board.footer.keyboard_shortcuts"))
                 .open(&mut self.shortcuts_open)
+                .resizable(false)
                 .show(ui, |ui| {
-                    egui::Grid::new("shortcut-list")
-                        .num_columns(3)
-                        .spacing([16.0, 4.0])
+                    egui::ScrollArea::vertical()
+                        .max_height(tallest)
                         .show(ui, |ui| {
-                            for (keys, action, context) in
-                                self.preferences.active_keymap().rows_for_help()
-                            {
-                                ui.label(egui::RichText::new(keys).monospace().strong());
-                                ui.label(action);
-                                ui.label(egui::RichText::new(context).small().color(muted));
-                                ui.end_row();
-                            }
+                            egui::Grid::new("shortcut-list")
+                                .num_columns(3)
+                                .spacing([16.0, 4.0])
+                                .show(ui, |ui| {
+                                    for (keys, action, context) in
+                                        self.preferences.active_keymap().rows_for_help()
+                                    {
+                                        ui.label(egui::RichText::new(keys).monospace().strong());
+                                        ui.label(action);
+                                        ui.label(egui::RichText::new(context).small().color(muted));
+                                        ui.end_row();
+                                    }
+                                });
                         });
                 });
         }
@@ -9003,6 +9074,7 @@ impl App {
         cloud::pump(self, &ctx);
         cloud::conflict_modal(self, &ctx);
         cloud::save_window(self, &ctx);
+        self.share_frame(&ctx);
         self.file_shortcuts(&ctx);
         self.shortcuts(&ctx);
         if self.compare_open {

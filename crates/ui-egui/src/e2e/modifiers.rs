@@ -25,6 +25,7 @@ pub(crate) fn sample(tab: Tab) -> (App, egui::Context) {
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], Modifiers::NONE);
     }
+    app.finish_board_check();
     (app, ctx)
 }
 

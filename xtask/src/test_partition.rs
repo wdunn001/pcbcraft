@@ -1,10 +1,11 @@
 //! Which tests each CI job ran, as plain lists the `CI result` job compares.
 //!
-//! The unit job leaves the `ui-egui` stories to the E2E job. The two jobs select
-//! their tests apart from each other, so CI proves that every test ran in exactly
-//! one of them: the unit job lists every test of the workspace, both jobs list
-//! what their JUnit report says ran, and the two lists together must equal the
-//! first one.
+//! The unit job leaves the `ui-egui` stories to the E2E jobs. The jobs select
+//! their tests apart from each other, so CI proves that every test of the run ran
+//! in exactly one of them: the unit job lists every test the run must run, each
+//! test job lists what its JUnit report says ran, and the lists of what ran must
+//! together equal the first one. On `main` the run must run every test of the
+//! workspace; a pull request runs what [`crate::ci_select`] chose.
 //!
 //! One line per test: the nextest binary id, a tab, the test name.
 //!
@@ -12,15 +13,85 @@
 //! - .github/workflows/ci.yml
 //!
 //! # Do not
-//! - Build a list from a filter expression. A list of what ran comes from the report.
+//! - Build a list of what ran from a filter expression. It comes from the report.
+use crate::ci_select::{CONFIG_PROOF_COVERS, Plan, Stories, UI};
 use std::path::Path;
 
-/// The `ui-egui` tests that the E2E job runs and the unit job leaves out.
-pub const STORY_TESTS: &str = "test(a_newcomer_) | test(e2e_audit_walk)";
+/// The `ui-egui` tests that drive the window like a user.
+const STORY_TESTS: &str = "test(a_newcomer_) | test(e2e_audit_walk)";
 
-/// The nextest filter of the unit job: everything that is not a `ui-egui` story.
-pub fn unit_filter() -> String {
-    format!("not (package(pcbcraft-ui-egui) & ({STORY_TESTS}))")
+/// Runs the story modules again against sentinel configuration folders. It takes
+/// minutes, so it runs with the stories.
+const CONFIG_PROOF: &str =
+    "test(=tests::the_ui_suite_leaves_the_real_configuration_folder_untouched)";
+
+fn module_tests<'a>(modules: impl Iterator<Item = &'a String>) -> String {
+    let names: Vec<&str> = modules.map(String::as_str).collect();
+    format!("test(/^e2e::({})::/)", names.join("|"))
+}
+
+/// Every test the run must run.
+pub fn scope_filter(plan: &Plan) -> String {
+    if plan.full {
+        return "all()".to_owned();
+    }
+    let mut parts: Vec<String> = plan
+        .packages
+        .iter()
+        .filter(|p| *p != UI)
+        .map(|p| format!("package({p})"))
+        .collect();
+    if plan.packages.contains(UI) {
+        parts.push(match &plan.stories {
+            Stories::All => format!("package({UI})"),
+            Stories::None => format!("(package({UI}) & not test(/^e2e::/))"),
+            Stories::Some(modules) => {
+                let proof = if proves_config(plan) {
+                    String::new()
+                } else {
+                    format!(" & not {CONFIG_PROOF}")
+                };
+                format!(
+                    "(package({UI}) & (not test(/^e2e::/) | {}){proof})",
+                    module_tests(modules.iter())
+                )
+            }
+        });
+    }
+    parts.join(" | ")
+}
+
+fn proves_config(plan: &Plan) -> bool {
+    match &plan.stories {
+        Stories::All => true,
+        Stories::None => false,
+        Stories::Some(modules) => CONFIG_PROOF_COVERS.iter().any(|m| modules.contains(*m)),
+    }
+}
+
+/// The tests the E2E jobs run, or `None` when the run has no stories.
+pub fn e2e_filter(plan: &Plan) -> Option<String> {
+    let stories = match &plan.stories {
+        Stories::None => return None,
+        Stories::All => STORY_TESTS.to_owned(),
+        Stories::Some(modules) => {
+            format!("({} & ({STORY_TESTS}))", module_tests(modules.iter()))
+        }
+    };
+    let proof = if proves_config(plan) {
+        format!(" | {CONFIG_PROOF}")
+    } else {
+        String::new()
+    };
+    Some(format!("package({UI}) & ({stories}{proof})"))
+}
+
+/// The nextest filter of the unit job: the run's tests that the E2E jobs leave.
+pub fn unit_filter(plan: &Plan) -> String {
+    match e2e_filter(plan) {
+        Some(stories) => format!("({}) & not ({stories})", scope_filter(plan)),
+        None => scope_filter(plan),
+    }
 }
 
 /// The tests a JUnit report of nextest names, in report order.
@@ -41,8 +112,8 @@ fn ran(junit: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// The tests `cargo nextest list --message-format json` says a full run would run.
-/// Ignored tests run in neither job, so they are left out.
+/// The tests `cargo nextest list --message-format json` says a run would run.
+/// Ignored tests and tests the filter leaves out run in no job.
 fn listed(json: &str) -> Result<Vec<String>, String> {
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("nextest list: {e}"))?;
@@ -55,7 +126,9 @@ fn listed(json: &str) -> Result<Vec<String>, String> {
             .as_object()
             .ok_or_else(|| format!("nextest list: no testcases for {binary}"))?;
         for (name, case) in cases {
-            if case["ignored"].as_bool() != Some(true) {
+            if case["ignored"].as_bool() != Some(true)
+                && case["filter-match"]["status"].as_str() != Some("mismatch")
+            {
                 out.push(format!("{binary}\t{name}"));
             }
         }
@@ -80,7 +153,7 @@ pub fn record_ran(junit: &Path, dir: &Path, name: &str) -> Result<(), String> {
     write(dir, name, ran(&text)?)
 }
 
-/// Writes `<dir>/all.txt` from the JSON test list of the whole workspace.
+/// Writes `<dir>/all.txt` from the JSON test list of the run.
 pub fn record_all(json: &str, dir: &Path) -> Result<(), String> {
     write(dir, "all.txt", listed(json)?)
 }
@@ -88,6 +161,26 @@ pub fn record_all(json: &str, dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    fn selected(packages: &[&str], stories: Stories) -> Plan {
+        Plan {
+            full: false,
+            reason: String::new(),
+            packages: packages.iter().map(|p| (*p).to_owned()).collect(),
+            stories,
+            wasm: false,
+        }
+    }
+
+    fn modules(names: &[&str]) -> Stories {
+        Stories::Some(
+            names
+                .iter()
+                .map(|m| (*m).to_owned())
+                .collect::<BTreeSet<_>>(),
+        )
+    }
 
     #[test]
     fn a_report_names_each_test_with_its_binary() -> Result<(), String> {
@@ -102,8 +195,11 @@ mod tests {
     }
 
     #[test]
-    fn the_list_leaves_out_ignored_tests() -> Result<(), String> {
-        let json = r#"{"rust-suites":{"a":{"testcases":{"one":{"ignored":false},"two":{"ignored":true}}}}}"#;
+    fn the_list_leaves_out_ignored_and_filtered_tests() -> Result<(), String> {
+        let json = r#"{"rust-suites":{"a":{"testcases":{
+            "one":{"ignored":false,"filter-match":{"status":"matches"}},
+            "two":{"ignored":true},
+            "three":{"ignored":false,"filter-match":{"status":"mismatch"}}}}}}"#;
         assert_eq!(listed(json)?, ["a\tone"]);
         Ok(())
     }
@@ -115,10 +211,45 @@ mod tests {
     }
 
     #[test]
-    fn the_unit_filter_leaves_out_exactly_the_stories() {
+    fn a_full_run_splits_every_test_between_the_two_filters() {
+        let plan = Plan::full("main");
+        let stories = format!("package({UI}) & ({STORY_TESTS} | {CONFIG_PROOF})");
+        assert_eq!(scope_filter(&plan), "all()");
+        assert_eq!(e2e_filter(&plan), Some(stories.clone()));
+        assert_eq!(unit_filter(&plan), format!("(all()) & not ({stories})"));
+    }
+
+    #[test]
+    fn a_run_without_stories_is_the_unit_job_alone() {
+        let plan = selected(&["pcbcraft-portal", "xtask"], Stories::None);
+        assert_eq!(e2e_filter(&plan), None);
         assert_eq!(
-            unit_filter(),
-            "not (package(pcbcraft-ui-egui) & (test(a_newcomer_) | test(e2e_audit_walk)))"
+            unit_filter(&plan),
+            "package(pcbcraft-portal) | package(xtask)"
         );
+    }
+
+    #[test]
+    fn selected_modules_bound_both_jobs() {
+        let plan = selected(&[UI], modules(&["minimap", "shell"]));
+        assert_eq!(
+            scope_filter(&plan),
+            format!(
+                "(package({UI}) & (not test(/^e2e::/) | test(/^e2e::(minimap|shell)::/)) & not {CONFIG_PROOF})"
+            )
+        );
+        assert_eq!(
+            e2e_filter(&plan),
+            Some(format!(
+                "package({UI}) & ((test(/^e2e::(minimap|shell)::/) & ({STORY_TESTS})))"
+            ))
+        );
+    }
+
+    #[test]
+    fn the_configuration_check_runs_with_the_stories_it_covers() {
+        let plan = selected(&[UI], modules(&["library"]));
+        assert!(e2e_filter(&plan).is_some_and(|f| f.contains(CONFIG_PROOF)));
+        assert!(!scope_filter(&plan).contains(CONFIG_PROOF));
     }
 }

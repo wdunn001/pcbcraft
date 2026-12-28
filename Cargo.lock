@@ -875,6 +875,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "collabcraft-share"
+version = "0.1.0"
+source = "git+https://github.com/wdunn001/collab-craft?rev=d8cd69cbf9e4ee1950ba1b2dc5d0002eee639e32#d8cd69cbf9e4ee1950ba1b2dc5d0002eee639e32"
+dependencies = [
+ "craft-cloud",
+ "craft-cloud-client",
+ "craft-ui",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "color"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3799,6 +3810,8 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 name = "pcbcraft"
 version = "0.1.0"
 dependencies = [
+ "collabcraft-share",
+ "craft-cloud-client",
  "eframe",
  "embed-resource",
  "keyring",

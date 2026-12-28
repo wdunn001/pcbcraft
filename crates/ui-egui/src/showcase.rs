@@ -53,6 +53,7 @@ impl App {
         self.path = "showcase.pcbcraft".to_string();
         self.refresh();
         self.saved_revision = Some(self.revision);
+        self.cloud_document_replaced();
         self.assistant_design_opened("open");
         self.needs_fit = true;
         true

@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn arc_tighter_than_class_min_radius_reports_track_radius() -> Result<(), String> {
+    fn arc_below_min_radius_is_reported() -> Result<(), String> {
         let mut p = pcbcraft_doc::Project::default();
         p.nets.push(Net {
             id: 1,

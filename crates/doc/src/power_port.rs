@@ -33,6 +33,50 @@ fn same(a: Point, b: Point) -> bool {
     a.distance(b) < SAME_SPOT
 }
 
+/// Move the first or last point of a wire to `to`.
+///
+/// # Rules
+/// - A square run stays square by adding a bend.
+/// - An end that reaches its neighbour merges with it, which can leave fewer
+///   than two points.
+pub(crate) fn drag_wire_end(points: &mut Vec<Point>, end_first: bool, to: Point) {
+    if points.len() < 2 {
+        return;
+    }
+    let (v, n) = if end_first {
+        (0, 1)
+    } else {
+        (points.len() - 1, points.len() - 2)
+    };
+    let old = points[v];
+    let near = points[n];
+    if same(near, to) {
+        points.remove(v);
+        return;
+    }
+    let square = (old.x - near.x).abs() < 1e-9 || (old.y - near.y).abs() < 1e-9;
+    let aligned = (to.x - near.x).abs() < 1e-9 || (to.y - near.y).abs() < 1e-9;
+    let mut run = vec![];
+    if square && !aligned {
+        let bend = if (old.y - near.y).abs() < 1e-9 {
+            Point::new(to.x, near.y)
+        } else {
+            Point::new(near.x, to.y)
+        };
+        run.push(bend);
+    }
+    run.push(to);
+    if end_first {
+        points.remove(0);
+        for q in run {
+            points.insert(0, q);
+        }
+    } else {
+        points.pop();
+        points.extend(run);
+    }
+}
+
 impl Project {
     /// Move the power port `id` to `to` and carry the wire ends that touch it.
     ///
@@ -122,7 +166,7 @@ impl Project {
                 if points.len() < 2 {
                     break;
                 }
-                let (v, n) = if end_first {
+                let (v, _) = if end_first {
                     (0, 1)
                 } else {
                     (points.len() - 1, points.len() - 2)
@@ -131,33 +175,7 @@ impl Project {
                     continue;
                 }
                 hit = true;
-                let old = points[v];
-                let near = points[n];
-                if same(near, to) {
-                    points.remove(v);
-                    continue;
-                }
-                let square = (old.x - near.x).abs() < 1e-9 || (old.y - near.y).abs() < 1e-9;
-                let aligned = (to.x - near.x).abs() < 1e-9 || (to.y - near.y).abs() < 1e-9;
-                let mut run = vec![];
-                if square && !aligned {
-                    let bend = if (old.y - near.y).abs() < 1e-9 {
-                        Point::new(to.x, near.y)
-                    } else {
-                        Point::new(near.x, to.y)
-                    };
-                    run.push(bend);
-                }
-                run.push(to);
-                if end_first {
-                    points.remove(0);
-                    for q in run {
-                        points.insert(0, q);
-                    }
-                } else {
-                    points.pop();
-                    points.extend(run);
-                }
+                drag_wire_end(&mut points, end_first, to);
             }
             if !hit {
                 continue;

@@ -161,12 +161,46 @@ pub fn diff(walk: &str, touched: &str, exempt: &Exemptions) -> Report {
     report
 }
 
+/// Every file called `name` under `folder`, one after the other. Each E2E shard
+/// uploads its own.
+pub fn join_logs(folder: &std::path::Path, name: &str) -> Result<String, String> {
+    let entries = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let mut paths: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+    paths.sort();
+    let mut out = String::new();
+    for path in paths {
+        if path.is_dir() {
+            out.push_str(&join_logs(&path, name)?);
+        } else if path.file_name().is_some_and(|n| n == name) {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            out.push_str(&text);
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const WALK: &str =
         "P\tbutton:Save\nP\tbutton:Route\nT\tbutton:Route\tpcb\nN\tsmall on pcb at 4,9\n";
+
+    #[test]
+    fn shard_logs_are_joined() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        for (shard, text) in [("e2e-shard-1", "a"), ("e2e-shard-2", "b\n")] {
+            let folder = dir.path().join(shard);
+            std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
+            std::fs::write(folder.join("touched.log"), text).map_err(|e| e.to_string())?;
+        }
+        assert_eq!(join_logs(dir.path(), "touched.log")?, "a\nb\n");
+        Ok(())
+    }
 
     #[test]
     fn missing_tooltip_lists_control_id() {
@@ -203,6 +237,19 @@ mod tests {
         let exempt = Exemptions::parse("story | button:Gone | was removed")?;
         let report = diff("P\tbutton:Save\n", "button:Save\n", &exempt);
         assert_eq!(report.stale, vec!["story | button:Gone"]);
+        Ok(())
+    }
+
+    #[test]
+    fn repository_e2e_exemptions_lists_no_gaps() -> Result<(), String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../e2e-exemptions.txt");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let file = Exemptions::parse(&text)?;
+        assert!(
+            file.stale(&[]).is_empty(),
+            "e2e-exemptions.txt must hold only comments"
+        );
         Ok(())
     }
 }

@@ -588,13 +588,21 @@ fn a_newcomer_sees_a_library_finding_with_a_fix_in_the_findings_sheet() -> Resul
             scrolled_to_at(&ctx, &mut app, needle, 720.0)?,
             "the findings sheet should show \"{needle}\""
         );
+        let at = painted_text_at(&ctx, &mut app, needle)?
+            .ok_or("the finding row is not visible after scrolling")?;
+        let hover = at + egui::vec2(30.0, 8.0);
+        let fix = "Fix: Move or resize the pads so their outlines no longer overlap";
+        assert!(
+            paints_while_hovering(&ctx, &mut app, hover, fix)?,
+            "hovering the finding row should paint the fix hint"
+        );
     }
     Ok(())
 }
 
 #[test]
 fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(), String> {
-    let (mut app, _ctx) = app_with_overlapping_pads()?;
+    let (mut app, ctx) = app_with_overlapping_pads()?;
     assert!(
         app.library
             .quality
@@ -603,17 +611,12 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
             .any(|f| f.error && f.code == "lib_pad_overlap"),
         "the squashed footprint should be marked as having a mistake to fix"
     );
-    let ctx = egui::Context::default();
+    let _tall = TallScope::enter();
+    show_tooltips_immediately(&ctx);
     app.open_library_collections();
     app.library.editor.mode = 0;
-    let mut shown = false;
-    for _ in 0..4 {
-        shown = paints_text(&ctx, &mut app, "to fix")?;
-        if shown {
-            break;
-        }
-    }
-    if !shown {
+    let mut badge_at = painted_quality_errors_badge_at(&ctx, &mut app)?;
+    if badge_at.is_none() {
         for _ in 0..10 {
             frame(
                 &ctx,
@@ -629,15 +632,26 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
                 ],
                 egui::Modifiers::NONE,
             );
-            if paints_text(&ctx, &mut app, "to fix")? {
-                shown = true;
+            badge_at = painted_quality_errors_badge_at(&ctx, &mut app)?;
+            if badge_at.is_some() {
                 break;
             }
         }
     }
+    let badge_at = badge_at
+        .ok_or("the project footprint list should show a badge with how many errors to fix")?;
+    for _ in 0..12 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let badge_at = painted_quality_errors_badge_at(&ctx, &mut app)?.unwrap_or(badge_at);
     assert!(
-        shown,
-        "the project footprint list should show a badge reading \"to fix\""
+        paints_while_hovering(
+            &ctx,
+            &mut app,
+            badge_at,
+            "This footprint has mistakes that can make a bad board"
+        )?,
+        "hovering the badge should paint its explanation"
     );
     Ok(())
 }
@@ -803,16 +817,47 @@ fn a_newcomer_makes_a_qfn_from_its_datasheet_numbers() -> Result<(), String> {
         )?,
         "the form tells a newcomer what to type"
     );
-    // The datasheet says: 0.5 mm pitch, 32 pins, 5 by 5 mm body.
-    app.library.editor.wizard.family = "qfn";
-    app.library.editor.wizard.name = "QFN32_5X5".into();
-    app.library.editor.wizard.pitch = 0.5;
-    app.library.editor.wizard.pin_count = 32;
-    app.library.editor.wizard.body_length = 5.0;
-    app.library.editor.wizard.body_width = 5.0;
+    // The datasheet says: 0.4 mm pitch, 48 pins, 6 by 7 mm body (not the wizard defaults).
+    choose_combo_option(&ctx, &mut app, "combobox:Package family", "SOIC")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.library.editor.wizard.family, "soic",
+        "picking SOIC from the list should change the package family"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Lead span")?,
+        "SOIC shows the lead span field once it is selected"
+    );
+    choose_combo_option(&ctx, &mut app, "combobox:Package family", "QFN")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.library.editor.wizard.family, "qfn",
+        "picking QFN from the list should change the package family back"
+    );
+    type_into(&ctx, &mut app, "textinput:Footprint name", "QFN48_6X7")?;
+    type_into(&ctx, &mut app, "spinbutton:Pitch", "0.4")?;
+    assert!(
+        (app.library.editor.wizard.pitch - 0.4).abs() < 1e-6,
+        "pitch should read 0.4 mm after typing it"
+    );
+    type_into(&ctx, &mut app, "spinbutton:Pins", "48")?;
+    assert_eq!(
+        app.library.editor.wizard.pin_count, 48,
+        "pin count should read 48 after typing it"
+    );
+    type_into(&ctx, &mut app, "spinbutton:Body length", "6")?;
+    assert!(
+        (app.library.editor.wizard.body_length - 6.0).abs() < 1e-6,
+        "body length should read 6 mm after typing it"
+    );
+    type_into(&ctx, &mut app, "spinbutton:Body width", "7")?;
+    assert!(
+        (app.library.editor.wizard.body_width - 7.0).abs() < 1e-6,
+        "body width should read 7 mm after typing it"
+    );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, "33 pads, with a thermal pad")?,
+        paints_text(&ctx, &mut app, "49 pads, with a thermal pad")?,
         "the preview counts the pads and shows the thermal pad"
     );
     authoring::tests::tap(&ctx, &mut app, "Create footprint")?;
@@ -823,10 +868,26 @@ fn a_newcomer_makes_a_qfn_from_its_datasheet_numbers() -> Result<(), String> {
         .library
         .footprints
         .iter()
-        .find(|f| f.name == "QFN32_5X5")
+        .find(|f| f.name == "QFN48_6X7")
         .ok_or("the library does not hold the new footprint")?;
-    assert_eq!(saved.pads.len(), 33, "32 pins plus the thermal pad");
+    assert_eq!(saved.pads.len(), 49, "48 pins plus the thermal pad");
     assert!(saved.pads.iter().any(|p| p.number == "EP"));
+    let pin = |n: &str| -> Result<&pcbcraft_library::FootprintPad, String> {
+        saved
+            .pads
+            .iter()
+            .find(|p| p.number == n)
+            .ok_or_else(|| format!("pad {n} missing from the generated footprint"))
+    };
+    let pitch_y = (pin("2")?.position.y - pin("1")?.position.y).abs();
+    assert!(
+        (pitch_y - 0.4).abs() < 0.05,
+        "adjacent pins on the left side should sit one pitch apart"
+    );
+    assert!(
+        pin("13")?.position.y.abs() > pin("1")?.position.x.abs(),
+        "a 6 by 7 mm body should put the top row farther out on y than pin 1 is on x"
+    );
     Ok(())
 }
 
@@ -1348,22 +1409,7 @@ fn a_newcomer_browses_component_libraries_from_the_library_tab() -> Result<(), S
         scrolled_to_left(&ctx, &mut app, "Browse component libraries")?,
         "the browse link is at the end of the list, below the connector series"
     );
-    // The link is the last thing in the scrolled list; click where its text is painted.
-    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let at = output
-        .shapes
-        .iter()
-        .filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text)
-                if text.galley.text().contains("Browse component libraries") =>
-            {
-                Some(text.pos + text.galley.size() / 2.0)
-            }
-            _ => None,
-        })
-        .next_back()
-        .ok_or("the browse link is not painted")?;
-    tap_at(&ctx, &mut app, at)?;
+    tap_id(&ctx, &mut app, "button:Browse component libraries →")?;
     assert_eq!(
         app.tab,
         Tab::Library,
@@ -1613,6 +1659,7 @@ fn a_newcomer_adds_a_folder_picks_its_library_and_searches_it() -> Result<(), St
         app.library.path, added_path,
         "the path is the collection picked in the dropdown"
     );
+    waits_for_collections(&ctx, &mut app)?;
     type_into(
         &ctx,
         &mut app,

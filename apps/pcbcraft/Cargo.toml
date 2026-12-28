@@ -21,6 +21,8 @@ pcbcraft-library.workspace = true
 ureq.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 rfd = "0.15"
+craft-cloud-client.workspace = true
+collabcraft-share.workspace = true
 
 [build-dependencies]
 embed-resource = "3.0.12"

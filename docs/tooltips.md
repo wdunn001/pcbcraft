@@ -23,8 +23,9 @@ If all four will not fit in two lines, cut the why, not the limit.
 
 ## Where the text lives
 
-- Controls backed by an engine command take their sentence from the command registry through `command_tip(id)` in `crates/ui-egui/src/lib.rs`. The registry description is the what. The control adds the why, the shortcut and the limits in the same call.
-- Every other tooltip is a literal next to `on_hover_text`. After the text catalog lands (#349) it is the catalog entry named after the control key plus `.tip`, and the literal goes away. Write new tooltips in the same call shape so the move is mechanical.
+- Shipped English tooltip text lives in `crates/text/strings/en.json` as `key.tip`, next to the control label key. The UI passes it through `t!(...)`.
+- Controls backed by an engine command take their sentence from the command registry through `command_tip(id)` in `crates/ui-egui/src/lib.rs`. The registry description is the what. The control adds the why, the shortcut and the limits in the same call when needed.
+- A few tips are still literals next to `on_hover_text` in Rust until they move into the catalog.
 
 ## Disabled controls
 
@@ -32,34 +33,31 @@ A disabled control uses `on_disabled_hover_text` and says what to do to enable i
 
 ## Examples
 
-Each example uses a control that exists in the app. Where today's text falls short, both are shown and the corrected one is the target.
+Each example names a control in the app, the catalog key in `crates/text/strings/en.json`, and the live English string.
 
-**A button: Save** (`crates/ui-egui/src/lib.rs`, File menu)
+**A button: Save** (`menu.file.save.tip`, File menu in `crates/ui-egui/src/lib.rs`)
 
-Today: "Write the design to its file on disk. (Ctrl+S works too.)"
-Good: "Write the design to its file on disk. Ctrl+S does the same."
-The what and the shortcut are present. The shortcut comes from the table, not from a typed string.
+"Write the design to its file on disk. Ctrl+S does the same."
+The what and the shortcut are present. The shortcut matches the table, not a hand typed string.
 
-**A toggle: hide the library dock** (`crates/ui-egui/src/lib.rs`, Library dock header)
+**A toggle: Library aside tab** (`library.browser.tab_library.tip`, `crates/ui-egui/src/workspace.rs`)
 
-Today: "Close the library dock."
-Good: "Close the library dock to give the canvas more room. Open it again with the Lib toggle in the top bar."
-Today's text is the what only. The corrected text adds the why and the way back.
+"Search the parts you can place."
+The aside switches between the layer tree and the part browser. The Lib control in the top bar opens the Library tab instead of a dock header Hide button.
 
-**A text field: part search** (`crates/ui-egui/src/lib.rs`, Add a part)
+**A text field: part search** (`library.browser.search_parts_by_name.tip`, `crates/ui-egui/src/library_dock.rs`)
 
-Today: "Type any part name; the list below narrows as you type."
-This one already meets the standard: the what, and the effect the user will see. No shortcut and no bounds, so there is nothing to add.
+"Type any part name; the list below narrows as you type."
+This one meets the standard: the what, and the effect the user will see. No shortcut and no bounds, so there is nothing to add.
 
-**A canvas handle: the 3D board** (`crates/ui-egui/src/board3d.rs`)
+**A canvas handle: the 3D board** (`board.board3d.3d_board_drag_to_turn.tip`, `crates/ui-egui/src/board3d.rs`)
 
-Today: "3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it."
-Good: "Drag to turn the board. Right-drag or Shift-drag moves it; scroll zooms."
-A canvas control has several gestures, so the what lists them. Keep the gestures that matter and drop the rest to the help page. The label "3D board" is dropped because the tab already says it.
+"3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it."
+A canvas control can list several gestures in the what. Trim gestures that belong on the help page if they push past two lines.
 
-**A disabled control: Undo** (`crates/ui-egui/src/lib.rs`, toolbar)
+**A disabled control: Undo** (`menu.edit.undo.tip` and `menu.edit.undo.none`, toolbar in `crates/ui-egui/src/lib.rs`)
 
-Enabled: "Step back one action; every edit here is one undoable step."
+Enabled: "Step back one action; every edit here is one undoable step. Ctrl+Z does the same."
 Disabled: "Nothing to undo yet: make an edit first."
 The disabled text says what to do to enable the button. The same pattern applies to any action that needs a selection: "Select at least two parts to line them up."
 

@@ -14,7 +14,12 @@ pub(crate) fn paint_offers(
     muted: Color32,
     accent: Color32,
 ) {
-    if !super::overlay::paint_step_overlay(ui.ctx(), ctrl, progress, tours, muted, accent) {
+    let painted =
+        super::overlay::paint_step_overlay(ui.ctx(), ctrl, progress, tours, muted, accent);
+    if !painted {
+        if ctrl.active().is_none() {
+            super::overlay::release_modal_layer(ui.ctx());
+        }
         paint_active_runner(ui, ctrl, progress, muted, accent);
     }
     let Some(offer) = ctrl.pending_offer().cloned() else {

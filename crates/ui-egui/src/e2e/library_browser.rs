@@ -2,6 +2,8 @@
 //! card's right-click menu. Each starts at the Library tab of the left aside.
 
 use super::super::*;
+use super::audit;
+use super::modifiers::screen_of;
 use super::support::*;
 
 /// A new app on the sample design with the Library tab showing.
@@ -40,6 +42,52 @@ fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::
     }
 }
 
+/// How many painted marks use the library drag ghost colour on the canvas.
+fn dock_drag_ghost_marks(app: &App, output: &egui::FullOutput) -> usize {
+    fn solid(c: &egui::epaint::ColorMode) -> Option<egui::Color32> {
+        match c {
+            egui::epaint::ColorMode::Solid(c) => Some(*c),
+            egui::epaint::ColorMode::UV(_) => None,
+        }
+    }
+    fn walk(shape: &egui::Shape, tint: egui::Color32, canvas: Rect, n: &mut usize) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, tint, canvas, n)),
+            egui::Shape::Path(p) => {
+                if solid(&p.stroke.color) == Some(tint) || p.fill == tint {
+                    *n += usize::from(p.points.first().is_some_and(|q| canvas.contains(*q)));
+                }
+            }
+            egui::Shape::LineSegment { stroke, points }
+                if stroke.color == tint && canvas.contains(points[0]) =>
+            {
+                *n += 1;
+            }
+            _ => {}
+        }
+    }
+    let tint = app.ghost_tint();
+    let mut n = 0;
+    for clipped in &output.shapes {
+        walk(&clipped.shape, tint, app.canvas_rect, &mut n);
+    }
+    n
+}
+
+fn type_in_library_search(ctx: &egui::Context, app: &mut App, words: &str) -> Result<(), String> {
+    tap_id(ctx, app, "textinput:Keyword or part number")?;
+    for letter in words.chars() {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Text(letter.into())],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
 /// Press on a card, pull it onto the drawing and let go there.
 fn drag_card_to(
     ctx: &egui::Context,
@@ -75,6 +123,89 @@ fn drag_card_to(
         ctx,
         app,
         vec![egui::Event::PointerMoved(to), button(to, primary, false)],
+        egui::Modifiers::NONE,
+    );
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+/// Returns the frame output while a card is held over the canvas, before release.
+fn drag_card_mid_output(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    to: egui::Pos2,
+) -> Result<egui::FullOutput, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let from = painted_at(&output, label).ok_or_else(|| format!("no card called {label}"))?;
+    let primary = egui::PointerButton::Primary;
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![button(from, primary, true)],
+        egui::Modifiers::NONE,
+    );
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(to)],
+        egui::Modifiers::NONE,
+    ))
+}
+
+/// Press on a card and release over the left aside so the schematic never takes the drop.
+fn drag_card_cancel_on_dock(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    release: egui::Pos2,
+) -> Result<(), String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let from = painted_at(&output, label).ok_or_else(|| format!("no card called {label}"))?;
+    let primary = egui::PointerButton::Primary;
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![button(from, primary, true)],
+        egui::Modifiers::NONE,
+    );
+    for step in 1..=4 {
+        let at = from + (release - from) * (step as f32 / 4.0);
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::PointerMoved(release),
+            button(release, primary, false),
+        ],
         egui::Modifiers::NONE,
     );
     frame(ctx, app, vec![], egui::Modifiers::NONE);
@@ -126,9 +257,25 @@ fn a_newcomer_places_a_part_with_two_clicks_and_no_drag() -> Result<(), String> 
 fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
     assert_eq!(app.tab, Tab::Schematic, "the sample opens on the schematic");
+    type_in_library_search(&ctx, &mut app, "resistor")?;
+    assert_eq!(
+        app.part_search, "resistor",
+        "the dock search narrows the list before the drag"
+    );
     let before = app.project.components.len();
     let drop = egui::pos2(900.0, 500.0);
-    drag_card_to(&ctx, &mut app, "Resistor", drop)?;
+    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop)?;
+    assert!(
+        dock_drag_ghost_marks(&app, &mid) > 0,
+        "the symbol outline follows the pointer before the drop"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(drop, egui::PointerButton::Primary, false)],
+        egui::Modifiers::NONE,
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.project.components.len(),
         before + 1,
@@ -155,6 +302,151 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
             .all(|f| f.component != placed.id),
         "dropping on the schematic does not put anything on the board"
     );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "one undo removes the dropped part: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_does_not_see_a_library_ghost_after_a_drag_ends_off_the_schematic()
+-> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    type_in_library_search(&ctx, &mut app, "resistor")?;
+    let cancel = egui::pos2(220.0, 400.0);
+    drag_card_cancel_on_dock(&ctx, &mut app, "Resistor", cancel)?;
+    assert!(
+        app.dock.dragged_card().is_none(),
+        "a drag that ends on the dock must clear the stored card"
+    );
+    let on_canvas = egui::pos2(900.0, 500.0);
+    let primary = egui::PointerButton::Primary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(on_canvas)],
+        egui::Modifiers::NONE,
+    );
+    let held = frame(
+        &ctx,
+        &mut app,
+        vec![button(on_canvas, primary, true)],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        dock_drag_ghost_marks(&app, &held),
+        0,
+        "a later press on the schematic must not show a stale library ghost"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(on_canvas, primary, false)],
+        egui::Modifiers::NONE,
+    );
+    Ok(())
+}
+
+const PASSIVE_KIND_TIP: &str =
+    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+
+#[test]
+fn a_newcomer_keeps_their_library_search_when_switching_tabs() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    type_in_library_search(&ctx, &mut app, "r")?;
+    let passive_chip = format!("button:{}", audit::fold_label(PASSIVE_KIND_TIP));
+    tap_id(&ctx, &mut app, &passive_chip)?;
+    assert!(
+        app.dock.kinds.contains("passive"),
+        "the passive kind filter stays on"
+    );
+    assert!(
+        scrolled_to_left(&ctx, &mut app, "LED")?,
+        "scroll the filtered list before leaving the schematic"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "LED")?,
+        "a matching part far down the list is on screen"
+    );
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.part_search, "r",
+        "the search text survives a schematic and layout round trip"
+    );
+    assert!(
+        app.dock.kinds.contains("passive"),
+        "the kind filter survives the tab switch"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "LED")?,
+        "the scroll offset is unchanged after coming back"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_a_library_part_on_a_wire_as_one_undo_step() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    let c = app.schematic.center;
+    app.run(
+        "component.add",
+        json!({"kind": "resistor", "position": {"x": c.x - 15.0, "y": c.y}}),
+    );
+    let src = app
+        .project
+        .components
+        .last()
+        .ok_or("the first resistor should be on the sheet")?
+        .clone();
+    let src_pin = src.pin_position("1").ok_or("pin 1 has a spot")?;
+    app.run(
+        "component.add",
+        json!({"kind": "resistor", "position": {"x": c.x + 15.0, "y": c.y}}),
+    );
+    let dst = app
+        .project
+        .components
+        .last()
+        .ok_or("the second resistor should be on the sheet")?
+        .clone();
+    let dst_pin = dst.pin_position("1").ok_or("pin 1 has a spot")?;
+    let on_wire = canvas::snap(Point::new((src_pin.x + dst_pin.x) / 2.0, src_pin.y));
+    app.run(
+        "wire.place",
+        json!({
+            "points": [src_pin, dst_pin],
+            "pins": [
+                {"component": src.id, "pin": "1"},
+                {"component": dst.id, "pin": "1"}
+            ],
+            "net": null
+        }),
+    );
+    let before = app.project.components.len();
+    let drop = screen_of(&app, on_wire);
+    drag_card_to(&ctx, &mut app, "Resistor", drop)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "dropping on the wire adds a part the same way placement does: {}",
+        app.message
+    );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "the drop is one undo step: {}",
+        app.message
+    );
     Ok(())
 }
 
@@ -174,7 +466,19 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_board() -> Result<(), Strin
     let parts = app.project.components.len();
     let pads = app.project.board.footprints.len();
     let drop = egui::pos2(900.0, 500.0);
-    drag_card_to(&ctx, &mut app, "Resistor", drop)?;
+    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop)?;
+    assert_eq!(
+        dock_drag_ghost_marks(&app, &mid),
+        0,
+        "dragging toward the board uses a name pill, not the schematic symbol ghost"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(drop, egui::PointerButton::Primary, false)],
+        egui::Modifiers::NONE,
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.project.board.footprints.len(),
         pads + 1,

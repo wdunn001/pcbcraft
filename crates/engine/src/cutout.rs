@@ -86,6 +86,22 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             input_schema: schema(json!({"id":id_schema(),"index":index}), &["id", "index"]),
         },
         CommandSpec {
+            id: "board.cutout.set_points",
+            description: "Replace the corners and arcs of a board cutout in one step",
+            input_schema: schema(
+                json!({"id":id_schema(),"points":points_schema(),"arcs":arcs_schema()}),
+                &["id", "points"],
+            ),
+        },
+        CommandSpec {
+            id: "graphic.set_points",
+            description: "Replace the corners of a drawn polygon in one step; it may not cross itself",
+            input_schema: schema(
+                json!({"id":id_schema(),"points":points_schema()}),
+                &["id", "points"],
+            ),
+        },
+        CommandSpec {
             id: "board.cutout.set_arc",
             description: "Bend one segment of a board cutout into an arc through a point, or make it straight again when no point is given",
             input_schema: schema(
@@ -170,6 +186,8 @@ pub(super) fn run(
         "board.cutout.insert_point" => insert_point(p, params),
         "board.cutout.remove_point" => remove_point(p, params),
         "board.cutout.set_arc" => set_arc(p, params),
+        "board.cutout.set_points" => set_points(p, params),
+        "graphic.set_points" => polygon_points(p, params),
         _ => return None,
     })
 }
@@ -318,23 +336,22 @@ fn shape_of(chosen: &[pcbcraft_doc::Graphic]) -> Result<CutoutShape, Error> {
                     radius: only.width,
                 });
             }
-            ("rect", [a, b]) => {
-                let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
-                let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
-                return Ok(path(
-                    vec![
-                        Point::new(x0, y0),
-                        Point::new(x1, y0),
-                        Point::new(x1, y1),
-                        Point::new(x0, y1),
-                    ],
-                    vec![],
-                ));
+            ("rect", _) => {
+                let mut ring = only
+                    .outline()
+                    .ok_or_else(|| bad("a rectangle outline is missing"))?;
+                if ring.len() > 3 && ring.first() == ring.last() {
+                    ring.pop();
+                }
+                return Ok(path(ring, vec![]));
             }
             ("polygon", points) => {
                 let mut points = points.to_vec();
                 if points.len() > 3 && points.first() == points.last() {
                     points.pop();
+                }
+                if points.len() < 3 {
+                    return Err(bad("a drawn polygon needs at least three corners"));
                 }
                 return Ok(path(points, vec![]));
             }
@@ -493,7 +510,7 @@ fn set_point(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let before = points.clone();
     points[a.index] = a.at;
     for segment in [(a.index + n - 1) % n, a.index] {
-        arcs[segment] = outline::arc_after_move(&before, &points, &arcs, segment);
+        arcs[segment] = pcbcraft_doc::arc_after_move(&before, &points, &arcs, segment);
     }
     store(p, a.id, points, arcs)
 }
@@ -536,6 +553,44 @@ fn set_arc(p: &mut Project, params: &Value) -> Result<Value, Error> {
     store(p, a.id, points, arcs)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPoints {
+    id: Id,
+    points: Vec<Point>,
+    #[serde(default)]
+    arcs: Vec<Option<Point>>,
+}
+
+fn set_points(p: &mut Project, params: &Value) -> Result<Value, Error> {
+    let a: SetPoints = parse(params)?;
+    find(p, a.id)?;
+    store(p, a.id, a.points, a.arcs)
+}
+
+fn polygon_points(p: &mut Project, params: &Value) -> Result<Value, Error> {
+    let a: SetPoints = parse(params)?;
+    if !a.arcs.is_empty() {
+        return Err(bad("a drawn polygon has straight sides"));
+    }
+    if !(3..=256).contains(&a.points.len()) || !a.points.iter().all(|q| q.valid()) {
+        return Err(bad("a drawn polygon needs 3 to 256 corners in range"));
+    }
+    if !pcbcraft_geom::polygon_is_simple(&a.points) {
+        return Err(bad("that would make the shape cross itself"));
+    }
+    if p.is_locked(a.id) {
+        return Err(bad("the object is locked"));
+    }
+    let graphic = p
+        .graphics
+        .iter_mut()
+        .find(|g| g.id == a.id && g.shape == "polygon")
+        .ok_or_else(missing)?;
+    graphic.points = a.points;
+    Ok(json!({"id":a.id}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,7 +599,12 @@ mod tests {
         let mut s = Session::default();
         s.execute(
             "board.set_outline",
-            json!({"points":[[0.0,0.0],[60.0,0.0],[60.0,40.0],[0.0,40.0]]}),
+            json!({"points":[
+                {"x":0.0,"y":0.0},
+                {"x":60.0,"y":0.0},
+                {"x":60.0,"y":40.0},
+                {"x":0.0,"y":40.0}
+            ]}),
             None,
         )?;
         Ok(s)
@@ -755,6 +815,148 @@ mod tests {
         cut.check(s.project.board.width, s.project.board.height)
             .map_err(Error::Invalid)?;
         assert!(cut.contains(Point::new(25.0, 14.0)));
+        Ok(())
+    }
+
+    #[test]
+    fn set_points_updates_a_cutout_in_one_step() -> Result<(), Error> {
+        let mut s = board()?;
+        let id = id_of(&s.execute(
+            "board.cutout.add",
+            json!({"kind":"rectangle","width":10.0,"height":6.0,"at":{"x":20.0,"y":20.0}}),
+            None,
+        )?)?;
+        s.execute(
+            "board.cutout.set_points",
+            json!({
+                "id": id,
+                "points": [
+                    {"x":18.0,"y":17.0},
+                    {"x":28.0,"y":17.0},
+                    {"x":28.0,"y":23.0},
+                    {"x":18.0,"y":23.0}
+                ],
+                "arcs": []
+            }),
+            None,
+        )?;
+        near(extent(&s, id)?, (18.0, 17.0, 28.0, 23.0));
+        Ok(())
+    }
+
+    #[test]
+    fn set_points_leaves_the_cutout_unchanged_when_check_fails() -> Result<(), Error> {
+        let mut s = board()?;
+        let id = id_of(&s.execute(
+            "board.cutout.add",
+            json!({"kind":"rectangle","width":10.0,"height":6.0,"at":{"x":20.0,"y":20.0}}),
+            None,
+        )?)?;
+        let before = find(&s.project, id)?.clone();
+        assert!(
+            s.execute(
+                "board.cutout.set_points",
+                json!({
+                    "id": id,
+                    "points": [
+                        {"x":-2.0,"y":17.0},
+                        {"x":28.0,"y":17.0},
+                        {"x":28.0,"y":23.0},
+                        {"x":-2.0,"y":23.0}
+                    ],
+                    "arcs": []
+                }),
+                None,
+            )
+            .is_err()
+        );
+        assert_eq!(find(&s.project, id)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn graphic_set_points_updates_a_board_polygon() -> Result<(), Error> {
+        let mut s = board()?;
+        s.execute(
+            "graphic.add",
+            json!({
+                "layer":"board",
+                "shape":"polygon",
+                "points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0},{"x":20.0,"y":18.0}],
+                "width":0.15,
+                "sublayer":"F.SilkS"
+            }),
+            None,
+        )?;
+        let id = s
+            .project
+            .graphics
+            .last()
+            .map(|g| g.id)
+            .ok_or_else(|| bad("graphic missing"))?;
+        s.execute(
+            "graphic.set_points",
+            json!({
+                "id": id,
+                "points": [
+                    {"x":10.0,"y":10.0},
+                    {"x":24.0,"y":10.0},
+                    {"x":24.0,"y":18.0}
+                ]
+            }),
+            None,
+        )?;
+        let graphic = s
+            .project
+            .graphics
+            .iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| bad("graphic missing"))?;
+        assert_eq!(graphic.points.len(), 3);
+        assert!((graphic.points[1].x - 24.0).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn graphic_set_points_refuses_too_few_corners_or_a_crossing_ring() -> Result<(), Error> {
+        let mut s = board()?;
+        s.execute(
+            "graphic.add",
+            json!({
+                "layer":"board",
+                "shape":"polygon",
+                "points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0},{"x":20.0,"y":18.0}],
+                "width":0.15,
+                "sublayer":"F.SilkS"
+            }),
+            None,
+        )?;
+        let id = s
+            .project
+            .graphics
+            .last()
+            .map(|g| g.id)
+            .ok_or_else(|| bad("graphic missing"))?;
+        let before = s.project.graphics.clone();
+        for points in [
+            json!([{"x":10.0,"y":10.0},{"x":20.0,"y":10.0}]),
+            json!([
+                {"x":10.0,"y":10.0},
+                {"x":20.0,"y":18.0},
+                {"x":20.0,"y":10.0},
+                {"x":10.0,"y":18.0}
+            ]),
+        ] {
+            assert!(
+                s.execute(
+                    "graphic.set_points",
+                    json!({"id": id, "points": points}),
+                    None,
+                )
+                .is_err()
+            );
+        }
+        assert_eq!(s.project.graphics, before);
         Ok(())
     }
 }

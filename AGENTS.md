@@ -4,6 +4,8 @@ Rust EDA app, MIT OR Apache-2.0, MCP-first. Home: [wdunn001/pcbcraft](https://gi
 
 The agent rules live in `.cursor/rules/*.mdc`, one topic per file. This file only points to them.
 
+- **Tooltips.** Each control tooltip states what it does, why or when to use it, any shortcut from the keymap, and limits when needed, in at most two short lines. See [docs/tooltips.md](docs/tooltips.md).
+
 | File | Topic |
 | --- | --- |
 | `pcbcraft-pipeline.mdc` | claims, branches, pull requests, CI, changesets, integrators |
