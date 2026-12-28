@@ -3728,7 +3728,7 @@ fn build_selection_move_commands(
             continue;
         };
         if only_wires || p.drawn_wire_needs_translate_in_group_move(wire, ids) {
-            labels_carried_by_wire_move.extend(p.label_ids_carried_by_drawn_wire_move(*id));
+            labels_carried_by_wire_move.extend(p.label_ids_carried_by_drawn_wire_move(*id, ids));
             commands.push(Command {
                 command: "wire.move".into(),
                 params: json!({"id": id, "delta": {"x": dx, "y": dy}}),

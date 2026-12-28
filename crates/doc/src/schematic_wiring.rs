@@ -212,12 +212,7 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing<'_>) -> Vec<Schem
                 uf.union(pair[0], pair[1]);
             }
         }
-        let mut join = WireUnion {
-            project,
-            drawing,
-            spots: &mut spots,
-            uf: &mut uf,
-        };
+        let mut vertices: Vec<(Id, Point, usize)> = vec![];
         for (wi, wire) in project.drawn_wires.iter().enumerate() {
             if wire.net != Some(net.id) {
                 continue;
@@ -225,8 +220,17 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing<'_>) -> Vec<Schem
             let page = drawing.wire_page(wi);
             for q in &wire.points {
                 let i = spot_grow(&mut spots, &mut uf, page, *q);
-                join.union_at_vertex(net.id, page, *q, i);
+                vertices.push((page, *q, i));
             }
+        }
+        let mut join = WireUnion {
+            project,
+            drawing,
+            spots: &mut spots,
+            uf: &mut uf,
+        };
+        for (page, q, i) in vertices {
+            join.union_at_vertex(net.id, page, q, i);
         }
         let mut logical: Vec<usize> = vec![];
         for cp in drawing.connection_points() {

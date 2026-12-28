@@ -366,7 +366,7 @@ impl App {
                     .drawn_wire_needs_translate_in_group_move(wire, &ids)
             {
                 labels_carried_by_wire_move
-                    .extend(self.project.label_ids_carried_by_drawn_wire_move(*id));
+                    .extend(self.project.label_ids_carried_by_drawn_wire_move(*id, &ids));
                 commands.push(json!({
                     "command": "wire.move",
                     "params": {"id": id, "delta": {"x": dx, "y": dy}},

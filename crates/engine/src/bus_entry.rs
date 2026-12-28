@@ -100,11 +100,24 @@ fn bus_entry(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Er
         .ok_or_else(|| Error::Invalid("member net not found".into()))?
         .id;
     let pin_pos = p.pin_position(&a.pin).ok_or_else(missing)?;
+    let stub_points = if tap.distance(pin_pos) < 1e-6 {
+        let dx = pin_pos.x - a.at.x;
+        let dy = pin_pos.y - a.at.y;
+        let length = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = if length < 1e-6 {
+            (1.0, 0.0)
+        } else {
+            (dx / length, dy / length)
+        };
+        vec![tap, Point::new(tap.x + ux * 2.54, tap.y + uy * 2.54)]
+    } else {
+        vec![tap, pin_pos]
+    };
     let stub_id = allocate(next)?;
     p.drawn_wires.push(DrawnWire {
         id: stub_id,
         net: Some(member_net),
-        points: vec![tap, pin_pos],
+        points: stub_points,
     });
     assign(p, member_net, std::slice::from_ref(&a.pin))?;
     Ok(json!({"stub": stub_id, "member": a.member, "net": member_net}))
@@ -302,6 +315,65 @@ mod tests {
             "bus member taps join through the bus: {:?}",
             pcbcraft_doc::schematic_wiring_breaks(&s.project)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn bus_entry_on_pin_at_the_tap_point_uses_a_short_stub() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (bus_id, comp_id, pin_num) = create_bus_and_part(&mut s)?;
+        let pin_ref = PinRef {
+            component: comp_id,
+            pin: pin_num.clone(),
+        };
+        let pin_pos = s.project.pin_position(&pin_ref).ok_or_else(missing)?;
+        let on_bus = Point::new(5.0, 0.0);
+        let comp = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.id == comp_id)
+            .ok_or_else(missing)?;
+        s.execute(
+            "component.move",
+            json!({
+                "id": comp_id,
+                "position": {
+                    "x": comp.position.x + on_bus.x - pin_pos.x,
+                    "y": comp.position.y + on_bus.y - pin_pos.y
+                }
+            }),
+            None,
+        )?;
+        let pin_pos = s.project.pin_position(&pin_ref).ok_or_else(missing)?;
+        s.execute(
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": pin_pos.x, "y": pin_pos.y},
+                "pin": {"component": comp_id, "pin": pin_num}
+            }),
+            None,
+        )?;
+        let stub = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.net.is_some() && w.id != bus_id)
+            .ok_or_else(missing)?;
+        assert_eq!(
+            stub.points.len(),
+            2,
+            "the stub must be two distinct points: {:?}",
+            stub.points
+        );
+        assert!(
+            stub.points[0].distance(stub.points[1]) > 1e-6,
+            "degenerate stubs are rejected: {:?}",
+            stub.points
+        );
+        assert_eq!(pcbcraft_doc::schematic_wiring_breaks(&s.project).len(), 0);
         Ok(())
     }
 

@@ -416,9 +416,11 @@ impl<'a> Drawing<'a> {
                 && l.net == net
                 && self.project.schematic_label_page(l) == page
                 && same_spot(l.position, at)
-        }) || self.project.ports.iter().any(|p| {
-            p.net == net && p.sheet == page && same_spot(p.position, at)
-        })
+        }) || self
+            .project
+            .ports
+            .iter()
+            .any(|p| p.net == net && p.sheet == page && same_spot(p.position, at))
     }
 
     /// The page of the wire at `index` in `drawn_wires`.
@@ -497,13 +499,23 @@ impl Project {
         })
     }
 
-    /// Labels and ports `wire.move` already carries with this drawn wire.
-    pub fn label_ids_carried_by_drawn_wire_move(&self, wire_id: Id) -> BTreeSet<Id> {
+    /// Labels and ports `wire.move` offsets on this wire so a group move does not
+    /// also `object.nudge` them.
+    ///
+    /// Endpoints held by a label or port are omitted: `wire.move` leaves those
+    /// anchors in place, so they still need their own nudge in the batch.
+    pub fn label_ids_carried_by_drawn_wire_move(
+        &self,
+        wire_id: Id,
+        co_moving: &[Id],
+    ) -> BTreeSet<Id> {
         let Some(wire) = self.drawn_wires.iter().find(|w| w.id == wire_id) else {
             return BTreeSet::new();
         };
         let wire_page = self.schematic_drawn_wire_page(wire);
         let net = wire.net;
+        let (first, last) = (wire.points.first().copied(), wire.points.last().copied());
+        let drawing = Drawing::new(self);
         let mut out = BTreeSet::new();
         let is_bus = net.is_none() && self.is_schematic_bus_wire(wire);
         if is_bus && let Some(head) = wire.points.first() {
@@ -551,7 +563,25 @@ impl Project {
                 }
             }
         }
-        out
+        out.into_iter()
+            .filter(|id| {
+                let Some(n) = net else {
+                    return true;
+                };
+                let at = self
+                    .labels
+                    .iter()
+                    .find(|l| l.id == *id)
+                    .map(|l| l.position)
+                    .or_else(|| self.ports.iter().find(|p| p.id == *id).map(|p| p.position));
+                let Some(at) = at else {
+                    return true;
+                };
+                let on_end = first.is_some_and(|p| same_spot(p, at))
+                    || last.is_some_and(|p| same_spot(p, at));
+                !(on_end && drawing.held(wire_page, n, at, wire_id, false, co_moving))
+            })
+            .collect()
     }
 
     /// Move net labels and ports that sat on a wire segment to the same logical
@@ -561,14 +591,19 @@ impl Project {
             Some(w) => (self.schematic_drawn_wire_page(w), w.net),
             None => return,
         };
-        for label in &mut self.labels {
+        let label_pages: Vec<Id> = self
+            .labels
+            .iter()
+            .map(|l| self.schematic_label_page(l))
+            .collect();
+        for (label, lpage) in self.labels.iter_mut().zip(label_pages) {
             if label.kind == "junction" || label.kind == "bus" {
                 continue;
             }
             let Some(n) = net else {
                 continue;
             };
-            if label.net != n || self.schematic_label_page(label) != wire_page {
+            if label.net != n || lpage != wire_page {
                 continue;
             }
             if on_polyline(label.position, before, SAME_SPOT) {

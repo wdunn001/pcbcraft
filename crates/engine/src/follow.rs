@@ -690,7 +690,7 @@ mod tests {
             .find(|l| l.kind == "bus")
             .ok_or_else(missing)?
             .id;
-        let carried = s.project.label_ids_carried_by_drawn_wire_move(bus_id);
+        let carried = s.project.label_ids_carried_by_drawn_wire_move(bus_id, &[]);
         assert!(
             carried.contains(&label_id),
             "the bus head label should move with wire.move"
@@ -719,6 +719,62 @@ mod tests {
             label_after.distance(expect) < 0.1,
             "wire.move should offset the bus label once: {label_after:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn group_move_at_a_joint_moves_a_selected_power_symbol_with_the_batch() -> Result<(), Error> {
+        let mut s = Session::default();
+        let sym_at = Point::new(0.0, 0.0);
+        let gnd = id_of(&run(
+            &mut s,
+            "label.place",
+            json!({"kind":"power","name":"GND","position":sym_at}),
+        )?)?;
+        let net = net_of(&s, gnd)?;
+        let r = part(&mut s, 10.0, 0.0, 0)?;
+        let joint = Point::new(10.0, 0.0);
+        let pin = pin_at(&s, r, "1")?;
+        let wire_to_symbol = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[sym_at, joint], "net": net}),
+        )?)?;
+        let wire_to_pin = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[joint, pin],
+                   "pins":[pin_of(r, "1")], "net": net}),
+        )?)?;
+        let symbol_before = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == gnd)
+            .ok_or_else(missing)?
+            .position;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({
+                "ids": [gnd, r, wire_to_symbol, wire_to_pin],
+                "dx": 5.0,
+                "dy": 0.0
+            }),
+        )?;
+        let symbol_after = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == gnd)
+            .ok_or_else(missing)?
+            .position;
+        let expect = Point::new(symbol_before.x + 5.0, symbol_before.y);
+        assert!(
+            symbol_after.distance(expect) < 0.05,
+            "the power symbol should move with the selection, not stay behind: {symbol_after:?}"
+        );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
