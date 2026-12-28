@@ -3004,7 +3004,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "object.nudge",
-            "Slide one placed board object, track, via, footprint, zone, cutout or text label, by a distance in millimetres",
+            "Slide one placed board object, track, via, footprint, zone, cutout, text label, schematic label, port or drawn wire, by a distance in millimetres",
             schema(
                 json!({"id":id_schema(),"dx":{"type":"number","minimum":-1000,"maximum":1000},"dy":{"type":"number","minimum":-1000,"maximum":1000}}),
                 &["id", "dx", "dy"],

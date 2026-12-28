@@ -452,20 +452,30 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         })
         .map(|w| w.id)
         .collect();
-    // Where the copy put labels: template labels and ports, and its own pins.
-    let mut spots: Vec<Point> = project
+    let template_label_spots: Vec<(Option<Id>, Point)> = project
         .labels
         .iter()
         .filter(|l| project.schematic_label_page(l) == inst.sheet)
-        .map(|l| moved(l.position))
+        .map(|l| {
+            (
+                parent_net_for_template_net(project, inst, l.net),
+                moved(l.position),
+            )
+        })
         .collect();
-    spots.extend(
-        project
-            .ports
-            .iter()
-            .filter(|p| p.sheet == inst.sheet)
-            .map(|p| moved(p.position)),
-    );
+    let template_port_spots: Vec<(Id, Point)> = project
+        .ports
+        .iter()
+        .filter(|p| p.sheet == inst.sheet)
+        .map(|p| {
+            (
+                parent_net_for_template_net(project, inst, p.net).unwrap_or(p.net),
+                moved(p.position),
+            )
+        })
+        .collect();
+    let mut spots: Vec<Point> = template_label_spots.iter().map(|(_, q)| *q).collect();
+    spots.extend(template_port_spots.iter().map(|(_, q)| *q));
     for c in project.components.iter().filter(|c| parts.contains(&c.id)) {
         for pin in &c.pins {
             spots.extend(pin_spots(c, pin).into_iter().map(|(_, at)| at));
@@ -492,7 +502,9 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         .iter()
         .filter(|l| {
             project.schematic_label_page(l) == inst.parent
-                && spots.iter().any(|q| same_spot(*q, l.position))
+                && template_label_spots
+                    .iter()
+                    .any(|(tnet, q)| *tnet == Some(l.net) && same_spot(*q, l.position))
                 && !used(l.position)
         })
         .map(|l| l.id)

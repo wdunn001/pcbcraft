@@ -153,7 +153,11 @@ impl Project {
         before: &Project,
         mut new_id: impl FnMut() -> Result<Id, String>,
     ) -> Result<(), String> {
-        if before.drawn_wires == self.drawn_wires {
+        if before.drawn_wires == self.drawn_wires
+            && before.components == self.components
+            && before.labels == self.labels
+            && before.ports == self.ports
+        {
             return Ok(());
         }
         let pin_geometry_changed = self.components != before.components
@@ -593,14 +597,17 @@ impl Project {
                 self.drawn_wires[wi].points[idx] = to;
             }
         }
+        let mut label_carries: Vec<(Id, Vec<Point>, Vec<Point>)> = Vec::new();
         for w in &self.drawn_wires {
             let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
                 continue;
             };
             if was.points != w.points {
-                let after = w.points.clone();
-                self.carry_labels_on_drawn_wire(w.id, &was.points, &after);
+                label_carries.push((w.id, was.points.clone(), w.points.clone()));
             }
+        }
+        for (wire_id, was_pts, after_pts) in label_carries {
+            self.carry_labels_on_drawn_wire(wire_id, &was_pts, &after_pts);
         }
     }
 }

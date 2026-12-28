@@ -388,6 +388,37 @@ impl<'a> Drawing<'a> {
                 })
             || self.on_bus_for_net(page, net, at)
             || (dots && self.junction_meets_elsewhere(page, net, at, skip_wire))
+            || self.wire_end_held_by_label_or_port_on_segment(page, net, skip_wire, at)
+    }
+
+    /// True when `at` is an end of `skip_wire` and a label or port of `net` sits on that polyline.
+    fn wire_end_held_by_label_or_port_on_segment(
+        &self,
+        page: Id,
+        net: Id,
+        skip_wire: Id,
+        at: Point,
+    ) -> bool {
+        let Some(wire) = self.project.drawn_wires.iter().find(|w| w.id == skip_wire) else {
+            return false;
+        };
+        if wire.net != Some(net) {
+            return false;
+        }
+        let on_end = wire.points.first().is_some_and(|p| same_spot(*p, at))
+            || wire.points.last().is_some_and(|p| same_spot(*p, at));
+        if !on_end {
+            return false;
+        }
+        self.project.labels.iter().any(|l| {
+            l.kind != "junction"
+                && l.kind != "bus"
+                && l.net == net
+                && self.project.schematic_label_page(l) == page
+                && on_polyline(l.position, &wire.points, SAME_SPOT)
+        }) || self.project.ports.iter().any(|p| {
+            p.net == net && p.sheet == page && on_polyline(p.position, &wire.points, SAME_SPOT)
+        })
     }
 
     /// The page of the wire at `index` in `drawn_wires`.
@@ -515,11 +546,10 @@ impl Project {
     /// Move net labels and ports that sat on a wire segment to the same logical
     /// spot after the polyline changes shape.
     pub fn carry_labels_on_drawn_wire(&mut self, wire_id: Id, before: &[Point], after: &[Point]) {
-        let Some(wire) = self.drawn_wires.iter().find(|w| w.id == wire_id) else {
-            return;
+        let (wire_page, net) = match self.drawn_wires.iter().find(|w| w.id == wire_id) {
+            Some(w) => (self.schematic_drawn_wire_page(w), w.net),
+            None => return,
         };
-        let wire_page = self.schematic_drawn_wire_page(wire);
-        let net = wire.net;
         for label in &mut self.labels {
             if label.kind == "junction" || label.kind == "bus" {
                 continue;
