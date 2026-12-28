@@ -471,7 +471,9 @@ fn dialog_layer_controls(listed: &mut Vec<Control>) {
 
 fn listed_walk_passes(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<WalkListPass> {
     let dialog = prepare_walk_page(ctx, app, name);
-    let mut passes = if crate::minimap::EJECTABLE && minimap_walk_tab_key(app).is_some() {
+    // A dialog page lists only the dialog, so it has no map states to walk.
+    let has_map = !dialog && crate::minimap::EJECTABLE && minimap_walk_tab_key(app).is_some();
+    let mut passes = if has_map {
         apply_minimap_walk_phase(app, name, MinimapWalkPhase::Popover);
         settle(ctx, app);
         let popover = controls(ctx, app);
