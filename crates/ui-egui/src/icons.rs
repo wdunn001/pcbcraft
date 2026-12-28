@@ -357,6 +357,17 @@ mod tests {
         }
     }
 
+    fn is_icon_button_call(text: &str, at: usize) -> bool {
+        if !text[at..].starts_with("icon_button(") {
+            return false;
+        }
+        if at == 0 {
+            return true;
+        }
+        let prev = text.as_bytes()[at - 1];
+        !(prev.is_ascii_alphanumeric() || prev == b'_')
+    }
+
     fn array_body_after_marker(text: &str, marker: &str) -> Option<&str> {
         let start = text.find(marker)? + marker.len();
         let after = &text[start..];
@@ -485,7 +496,12 @@ mod tests {
         for needle in needles {
             let mut pos = 0;
             while let Some(at) = text[pos..].find(needle) {
-                let open_paren = pos + at + needle.len() - 1;
+                let abs = pos + at;
+                if needle == "icon_button(" && !is_icon_button_call(text, abs) {
+                    pos = abs + 1;
+                    continue;
+                }
+                let open_paren = abs + needle.len() - 1;
                 record_icon_button_call(text, open_paren, names);
                 pos = open_paren + 1;
             }

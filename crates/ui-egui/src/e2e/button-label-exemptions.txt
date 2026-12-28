@@ -47,6 +47,10 @@ icon:library-chip-omega | library dock passive parts filter chip; shorten in a l
 icon:library-chip-cpu | library dock IC filter chip; shorten in a later wording pass
 icon:library-chip-plug | library dock connector filter chip; shorten in a later wording pass
 icon:library-chip-star | library dock favourites filter chip; shorten in a later wording pass
+icon:library-card-star | library dock card star toggle; shorten in a later wording pass
+icon:library-card-open | library dock card open in library; shorten in a later wording pass
+icon:library-card-add | library dock card add to project; shorten in a later wording pass
+icon:library-card-place | library dock card place control; shorten in a later wording pass
 icon:view3d-rotate | 3D toolbar turn control; shorten in a later wording pass
 icon:view3d-top | 3D toolbar top view; shorten in a later wording pass
 icon:view3d-front | 3D toolbar front view; shorten in a later wording pass

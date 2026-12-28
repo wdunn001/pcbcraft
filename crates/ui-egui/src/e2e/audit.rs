@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame, key};
+use super::support::{frame, key, TALL_SCREEN};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -813,6 +813,9 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
         &t!("library.dock.star.tip"),
         "on a hovered library card star button",
     )?;
+    let card_star = BTreeSet::from(["library-card-star".to_owned()]);
+    icon_only_controls_with_tooltips(&ctx, &mut app, card_star, "on a hovered library card")?;
+    recorded.extend(snapshot_recorded_icons(&app));
 
     app.change_tab(Tab::Schematic);
     app.region().left_tab = "library".to_owned();
