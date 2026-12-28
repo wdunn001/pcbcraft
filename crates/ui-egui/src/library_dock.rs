@@ -153,6 +153,7 @@ pub(crate) struct Dock {
     /// The card being dragged toward the drawing.
     dragged: Option<Card>,
     pending: Option<Pending>,
+    pub(super) online_update: crate::library_online_update::OnlineUpdateState,
 }
 
 /// What the cards draw.
@@ -166,7 +167,7 @@ pub(crate) enum ViewKind {
 
 /// What to do with a part once its definitions are read.
 #[derive(Clone)]
-enum Intent {
+pub(crate) enum Intent {
     Place {
         target: String,
         at: Point,
@@ -181,6 +182,11 @@ enum Intent {
         /// The schematic page that was open when the card was picked.
         sheet: Option<Id>,
     },
+    /// Replace a project-library part with a freshly fetched online copy.
+    ReplaceOnline {
+        symbol_name: String,
+        footprint_name: Option<String>,
+    },
 }
 
 /// Add the schematic page a part is placed on to the parameters of a placement.
@@ -192,10 +198,15 @@ pub(crate) fn with_sheet(mut params: Value, sheet: Option<Id>) -> Value {
 }
 
 /// A read of an installed part's definitions on a worker.
-struct Pending {
-    intent: Intent,
-    name: String,
-    rx: Reply,
+pub(crate) struct Pending {
+    pub(crate) intent: Intent,
+    pub(crate) name: String,
+    pub(crate) rx: Reply,
+}
+
+/// Queue a library read for [`App::dock_poll`] from another dock module.
+pub(crate) fn dock_set_pending(app: &mut App, pending: Pending) {
+    app.dock.pending = Some(pending);
 }
 
 impl Default for Dock {
@@ -238,6 +249,7 @@ impl Default for Dock {
             thumb_theme: [Color32::TRANSPARENT; 3],
             dragged: None,
             pending: None,
+            online_update: Default::default(),
         }
     }
 }
@@ -424,6 +436,11 @@ enum CardAction {
     OpenInLibrary,
     /// Add the part to the compare list and open the Library tab.
     Compare,
+    /// Replace a project part with the current upstream file.
+    UpdateOnline {
+        symbol_name: String,
+        footprint_name: Option<String>,
+    },
     /// Arm the placement tool; the next click on the drawing places the part.
     Arm,
 }
@@ -599,6 +616,15 @@ impl App {
         self.dock_chips(ui);
         ui.add_space(4.0);
         self.dock_file_drop(ui);
+        // Above the cards: under a long list nobody would see why no badge shows.
+        self.maybe_start_online_update_check(ui.ctx());
+        if self.show_online_update_offline_note() {
+            ui.label(
+                egui::RichText::new(t!("library.dock.online_update.offline"))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(self.muted()),
+            );
+        }
         let want_installed =
             !self.dock.hide_installed && (!query.is_empty() || !self.dock.kinds.is_empty());
         let signature = if want_installed {
@@ -1107,6 +1133,7 @@ impl App {
     /// Take in finished reads: a list answer only when it is newer than what
     /// is shown, a drawing for the cache, a part ready to place.
     fn dock_poll(&mut self, ctx: &egui::Context) {
+        self.poll_online_update_check(ctx);
         let mut done: Vec<(u64, Result<Value, String>)> = Vec::new();
         self.dock.inflight.retain(|(seq, rx)| match rx.try_recv() {
             Ok(result) => {
@@ -1345,6 +1372,7 @@ impl App {
             &what,
             &source,
             false,
+            None,
             std::iter::once(meta),
         );
         // The form opens under the row, so bring the row up to where the form can be seen.
@@ -1734,6 +1762,12 @@ impl App {
     /// a star and an Add to project button on hover.
     fn dock_card(&mut self, ui: &mut egui::Ui, card: &Card) {
         let facts = self.card_facts(ui, card);
+        let update_badge = match card {
+            Card::Project(d) if self.symbol_has_online_update(&d.name) => {
+                Some(t!("library.dock.online_update.badge"))
+            }
+            _ => None,
+        };
         let key = card.key();
         let starred = self.preferences.library_favourites.contains(&key);
         let width = ui.available_width();
@@ -1753,6 +1787,9 @@ impl App {
             Card::Online(_, credit) if !credit.is_empty() => response
                 .on_hover_text(t!("library.dock.pick.tip"))
                 .on_hover_text(t!("library.dock.licence.online", credit = credit)),
+            Card::Project(_) if update_badge.is_some() => response
+                .on_hover_text(t!("library.dock.pick.tip"))
+                .on_hover_text(t!("library.dock.online_update.badge.tip")),
             _ => response.on_hover_text(t!("library.dock.pick.tip")),
         };
         let hovered = ui.rect_contains_pointer(rect);
@@ -1910,6 +1947,7 @@ impl App {
             &facts.what,
             &facts.source,
             facts.outside,
+            update_badge.as_deref(),
             [facts.meta.clone()]
                 .into_iter()
                 .chain(facts.licence.clone()),
@@ -2015,6 +2053,23 @@ impl App {
                         CardAction::Import,
                         t!("library.dock.add_to_project"),
                         t!("library.dock.add_to_project.tip"),
+                    )
+                    .icon(glyph::IMPORT)
+                    .into(),
+                );
+            }
+            if let Card::Project(d) = card
+                && self.symbol_has_online_update(&d.name)
+            {
+                let footprint_name = self.resolve_refresh_footprint_name(&d.name);
+                edit.push(
+                    Item::new(
+                        CardAction::UpdateOnline {
+                            symbol_name: d.name.clone(),
+                            footprint_name,
+                        },
+                        t!("library.dock.online_update.action"),
+                        t!("library.dock.online_update.action.tip"),
                     )
                     .icon(glyph::IMPORT)
                     .into(),
@@ -2150,6 +2205,7 @@ impl App {
         what: &str,
         source: &str,
         outside: bool,
+        update_badge: Option<&str>,
         lines: impl Iterator<Item = String>,
     ) {
         let accent = self.accent();
@@ -2189,12 +2245,23 @@ impl App {
         let h = source_galley.size().y;
         let source_width = source_galley.size().x;
         painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
-        if outside {
-            let badge = painter.layout_no_wrap(
+        let pill_text = if outside {
+            Some((
                 t!("library.dock.not_in_project"),
-                crate::fonts::Role::Caption.font(),
                 self.muted(),
-            );
+                self.muted().gamma_multiply(0.7),
+            ))
+        } else {
+            update_badge.map(|text| {
+                (
+                    text.to_owned(),
+                    Color32::from_rgb(230, 180, 60),
+                    Color32::from_rgb(230, 180, 60).gamma_multiply(0.8),
+                )
+            })
+        };
+        if let Some((label, ink, stroke)) = pill_text {
+            let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
             let left = text_left + source_width + 6.0;
             if left + badge.size().x + 8.0 < rect.right() - 6.0 {
                 let pill = Rect::from_min_size(
@@ -2204,7 +2271,7 @@ impl App {
                 painter.rect_stroke(
                     pill,
                     7.0,
-                    Stroke::new(1.0, self.muted().gamma_multiply(0.7)),
+                    Stroke::new(1.0, stroke),
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
@@ -2348,6 +2415,10 @@ impl App {
                 self.library_open_part(ctx, card);
                 self.libws.active = Active::Compare;
             }
+            CardAction::UpdateOnline {
+                symbol_name,
+                footprint_name,
+            } => self.start_online_part_update(ctx, &symbol_name, footprint_name.as_deref()),
             CardAction::Arm => {}
         }
     }
@@ -2616,6 +2687,47 @@ impl App {
         self.dock_fetch_online(ctx, part, target, at, sheet);
     }
 
+    #[cfg(test)]
+    pub(crate) fn dock_worker_busy(&self) -> bool {
+        self.dock.pending.is_some()
+    }
+
+    /// Commits a fetched upstream copy as `library.import_online` replace, then
+    /// optionally offers to refresh placed parts.
+    fn finish_replace_online_import(
+        &mut self,
+        value: Value,
+        symbol_name: &str,
+        footprint_name: Option<String>,
+    ) {
+        let from_fetch = Self::footprint_name_from_import_params(&value);
+        let mut params = value;
+        if let Some(map) = params.as_object_mut() {
+            // `import_open` shapes place params; only `library.place_online` reads `fields`.
+            map.remove("fields");
+        }
+        params["on_conflict"] = json!("replace");
+        let ok = !self.run_and_keep("library.import_online", params).is_null();
+        self.refresh();
+        let known = board_side::footprint_ids(&self.project);
+        self.adopt_active_layer(&known);
+        if ok {
+            let footprint_name = from_fetch.or(footprint_name);
+            self.online_update_replace_done(symbol_name, footprint_name);
+        }
+    }
+
+    /// Test hook: same replace path as `dock_finish` after a worker fetch.
+    #[cfg(test)]
+    pub(crate) fn replace_online_import_for_test(
+        &mut self,
+        value: Value,
+        symbol_name: &str,
+        footprint_name: Option<String>,
+    ) {
+        self.finish_replace_online_import(value, symbol_name, footprint_name);
+    }
+
     /// A worker read finished: import or place the part.
     fn dock_finish(&mut self, intent: Intent, name: &str, result: Result<Value, String>) {
         let value = match result {
@@ -2637,6 +2749,14 @@ impl App {
             self.dock_after_place(&target);
             return;
         }
+        if let Intent::ReplaceOnline {
+            symbol_name,
+            footprint_name,
+        } = intent
+        {
+            self.finish_replace_online_import(value, &symbol_name, footprint_name);
+            return;
+        }
         let mut params = json!({"symbol": value["symbol"], "notice": value["notice"]});
         if !value["footprint"].is_null() {
             params["footprint"] = value["footprint"].clone();
@@ -2649,7 +2769,7 @@ impl App {
                 self.run("part.place", params);
                 self.dock_after_place(&target);
             }
-            Intent::Online { .. } => {}
+            Intent::Online { .. } | Intent::ReplaceOnline { .. } => {}
             Intent::Import => {
                 self.run("library.import_part", params);
                 self.message = t!("library.dock.added", name = name);

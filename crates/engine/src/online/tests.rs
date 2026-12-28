@@ -189,6 +189,23 @@ fn import_online_replace_and_keep_both() -> Result<(), Error> {
 }
 
 #[test]
+fn replacing_an_import_drops_the_notice_for_the_old_revision() -> Result<(), Error> {
+    let revision =
+        |id: &str| NOTICE.replace("R.kicad_sym.", &format!("R.kicad_sym, file revision {id}."));
+    let mut s = Session::default();
+    let mut first = import_params()?;
+    first["notices"] = json!([revision("old")]);
+    s.execute("library.import_online", first, None)?;
+
+    let mut replace = import_params()?;
+    replace["notices"] = json!([revision("new")]);
+    replace["on_conflict"] = json!("replace");
+    s.execute("library.import_online", replace, None)?;
+    assert_eq!(s.project.library.notices, vec![revision("new")]);
+    Ok(())
+}
+
+#[test]
 fn import_online_with_a_bad_definition_changes_nothing() -> Result<(), Error> {
     let mut s = Session::default();
     let revision = s.revision;
@@ -203,6 +220,13 @@ fn import_online_with_a_bad_definition_changes_nothing() -> Result<(), Error> {
     let mut stray = import_params()?;
     stray["unexpected"] = json!(1);
     assert!(s.execute("library.import_online", stray, None).is_err());
+
+    let mut place_only = import_params()?;
+    place_only["fields"] = json!([{"key": "MPN", "value": "R"}]);
+    assert!(
+        s.execute("library.import_online", place_only, None)
+            .is_err()
+    );
 
     assert_eq!(s.revision, revision);
     assert!(s.project.library.symbols.is_empty());

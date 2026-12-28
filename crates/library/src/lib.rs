@@ -39,6 +39,7 @@ pub mod listing_compare;
 pub mod model_transform;
 pub mod mouser;
 pub mod online_import;
+pub mod online_update;
 pub mod open_library;
 pub mod open_pool;
 pub mod package_key;

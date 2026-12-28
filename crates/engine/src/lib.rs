@@ -1609,10 +1609,10 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "symbol.refresh",
-            "Re-read a symbol from its library file and refresh every placed component that carries it, in one undo step, so symbol artwork and pin geometry edits propagate; components whose pin numbers or units no longer match are skipped and reported",
+            "Re-read a symbol from its library file and refresh every placed component that carries it, in one undo step, so symbol artwork and pin geometry edits propagate; components whose pin numbers or units no longer match are skipped and reported; give a project library name instead of a path to apply the edited project copy",
             schema(
-                json!({"path":{"type":"string","description":"symbol library file, nickname paths allowed"},"symbol":{"type":"string","description":"symbol name inside that file"}}),
-                &["path", "symbol"],
+                json!({"path":{"type":"string","description":"symbol library file, nickname paths allowed"},"symbol":{"type":"string","description":"symbol name inside that file"},"name":{"type":"string","description":"project library symbol name; give this alone, not path and symbol"}}),
+                &[] as &[&str],
             ),
         ),
         (
@@ -4909,8 +4909,12 @@ struct AssignPatternParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RefreshSymbolParams {
-    path: String,
-    symbol: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    symbol: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 /// Parameters of `footprint.refresh`: reload a footprint onto every matching placed component.
 ///
@@ -13337,30 +13341,64 @@ fn run_command_part_2(
         }
         "symbol.refresh" => {
             let a: RefreshSymbolParams = parse(params)?;
-            if a.path.is_empty() || a.path.len() > 1024 {
-                return Err(Error::Invalid("path must be 1 to 1024 bytes".into()));
+            let by_name = a.name.as_ref().is_some_and(|n| !n.is_empty());
+            let by_path = a.path.as_ref().is_some_and(|p| !p.is_empty())
+                && a.symbol.as_ref().is_some_and(|s| !s.is_empty());
+            if by_name == by_path {
+                return Err(Error::Invalid(
+                    "give exactly one of a project library name or a library file path and symbol name".into(),
+                ));
             }
-            if a.symbol.is_empty() || a.symbol.len() > 64 {
-                return Err(Error::Invalid("symbol name must be 1 to 64 bytes".into()));
-            }
-            let resolved = resolve_library_path(p, &a.path);
-            let path = std::path::Path::new(&resolved);
-            let definition = library::symbol(path, &a.symbol)?;
-            definition
-                .validate()
-                .map_err(|e| Error::Invalid(e.to_string()))?;
-            if !definition.unsupported.is_empty() {
-                return Err(Error::Invalid(format!(
-                    "unsupported symbol features: {}",
-                    definition.unsupported.join(", ")
-                )));
-            }
-            let library_name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("library")
-                .to_string();
-            let symbol = a.symbol.clone();
+            let (library_name, definition, symbol) = if by_name {
+                let item = a.name.clone().unwrap_or_default();
+                if item.len() > 128 {
+                    return Err(Error::Invalid("symbol names must be 1 to 128 bytes".into()));
+                }
+                let definition = p
+                    .library
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == item)
+                    .cloned()
+                    .ok_or_else(missing)?;
+                definition
+                    .validate()
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                if !definition.unsupported.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "unsupported symbol features: {}",
+                        definition.unsupported.join(", ")
+                    )));
+                }
+                ("project".to_string(), definition, item)
+            } else {
+                let path = a.path.clone().unwrap_or_default();
+                let symbol = a.symbol.clone().unwrap_or_default();
+                if path.is_empty() || path.len() > 1024 {
+                    return Err(Error::Invalid("path must be 1 to 1024 bytes".into()));
+                }
+                if symbol.is_empty() || symbol.len() > 64 {
+                    return Err(Error::Invalid("symbol name must be 1 to 64 bytes".into()));
+                }
+                let resolved = resolve_library_path(p, &path);
+                let file = std::path::Path::new(&resolved);
+                let definition = library::symbol(file, &symbol)?;
+                definition
+                    .validate()
+                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                if !definition.unsupported.is_empty() {
+                    return Err(Error::Invalid(format!(
+                        "unsupported symbol features: {}",
+                        definition.unsupported.join(", ")
+                    )));
+                }
+                let library_name = file
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("library")
+                    .to_string();
+                (library_name, definition, symbol)
+            };
             let ids: Vec<u64> = p
                 .components
                 .iter()
@@ -44934,6 +44972,75 @@ mod tests {
         s.undo()?;
         assert_eq!(placed_drill(&s), 0.8, "one undo restores the stock package");
         std::fs::remove_dir_all(&directory).map_err(|e| Error::Invalid(e.to_string()))?;
+        Ok(())
+    }
+
+    #[test]
+    fn symbol_refresh_from_the_project_library_reaches_placed_parts() -> Result<(), Error> {
+        let mut s = Session::default();
+        const DEVICE: &str = include_str!("../../library/tests/fixtures/device.kicad_sym");
+        const R0805: &str =
+            include_str!("../../library/tests/fixtures/R_0805_2012Metric.kicad_mod");
+        const NOTICE: &str = "Imported symbol from Open library (open-library): Device.kicad_symdir/R.kicad_sym. Licence CC-BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).";
+        let symbol = pcbcraft_library::read_symbols(DEVICE)
+            .map_err(|e| Error::Invalid(e.to_string()))?
+            .into_iter()
+            .find(|sym| sym.name == "R")
+            .ok_or_else(missing)?;
+        let footprint =
+            pcbcraft_library::read_footprint(R0805).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute(
+            "library.import_online",
+            json!({"symbol": symbol, "footprint": footprint, "notices": [NOTICE]}),
+            None,
+        )?;
+        let placed = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == "R")
+            .cloned()
+            .ok_or_else(missing)?;
+        let id = s.execute(
+            "part.place",
+            json!({
+                "symbol": placed,
+                "target": "schematic",
+                "position": {"x": 30.0, "y": 30.0}
+            }),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "library.symbol.set_properties",
+            json!({"name": "R", "description": "Updated at source"}),
+            None,
+        )?;
+        let before = s
+            .project
+            .component(id)
+            .ok_or_else(missing)?
+            .library_symbol
+            .as_ref()
+            .map(|l| l.definition.description.clone())
+            .ok_or_else(missing)?;
+        assert_ne!(before, "Updated at source");
+        let refreshed = s.execute("symbol.refresh", json!({"name": "R"}), None)?;
+        assert_eq!(
+            refreshed["result"]["assigned"].as_array().map(Vec::len),
+            Some(1)
+        );
+        let after = s
+            .project
+            .component(id)
+            .ok_or_else(missing)?
+            .library_symbol
+            .as_ref()
+            .map(|l| l.definition.description.clone())
+            .ok_or_else(missing)?;
+        assert_eq!(after, "Updated at source");
         Ok(())
     }
 
