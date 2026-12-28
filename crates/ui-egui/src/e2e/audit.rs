@@ -870,7 +870,7 @@ fn every_icon_only_control_in_the_e2e_walk_has_a_tooltip() -> Result<(), String>
     icon_with_spoken_name_shows_tooltip(
         &ctx,
         &mut app,
-        &t!("library.dock.open_in_library.tip"),
+        &t!("library.dock.open_in_library"),
         "on a hovered library card open button",
     )?;
     recorded.extend(snapshot_recorded_icons(&app));

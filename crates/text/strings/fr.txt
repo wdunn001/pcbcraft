@@ -2,6 +2,7 @@
 # Les clés restent identiques ; seules les valeurs sont traduites.
 language.name = Français
 language.direction = ltr
+mixed_line.net_sentence = Le net {name} se termine ici
 app.name = PCBCraft
 app.brand.tip = Revenir à l'écran d'accueil, où l'on ouvre ou débute une conception.
 shell.presence.with_one = Édition avec {name}

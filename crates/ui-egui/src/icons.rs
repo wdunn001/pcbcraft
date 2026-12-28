@@ -471,11 +471,15 @@ mod tests {
                     }
                 }
                 out.extend(quoted_strings_in_bracket_array(text, "let icon_names = ["));
+                if text.contains("fn star_button") {
+                    out.extend(["star".to_owned(), "star-filled".to_owned()]);
+                }
             }
             "workspace.rs" => {
-                for group in
-                    quoted_strings_per_tuple_in_array(text, "for (id, name, tip, yaw, pitch) in [")
-                {
+                for group in quoted_strings_per_tuple_in_array(
+                    text,
+                    "for (id, name, short, tip, yaw, pitch) in [",
+                ) {
                     if let Some(name) = group.get(1).cloned()
                         && !name.starts_with("view3d-")
                     {
@@ -588,7 +592,15 @@ mod tests {
     fn every_icon_name_used_in_code_exists_in_the_set_and_has_a_docs_row() -> Result<(), String> {
         let docs = icon_names_in_docs()?;
         let used = icon_names_used_in_code()?;
-        for must in ["fit", "rotate-ccw", "view-top", "box", "open", "zoom-in"] {
+        for must in [
+            "fit",
+            "rotate-ccw",
+            "view-top",
+            "box",
+            "open",
+            "zoom-in",
+            "star-filled",
+        ] {
             if !used.contains(*must) {
                 return Err(format!(
                     "icon name scanner missed {must}; check call needles and tuple markers"

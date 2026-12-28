@@ -2,6 +2,7 @@
 # Schluessel bleiben unveraendert; nur die Werte sind uebersetzt.
 language.name = Deutsch
 language.direction = ltr
+mixed_line.net_sentence = Netz {name} endet hier
 app.name = PCBCraft
 app.brand.tip = Zurück zum Startbildschirm, wo du ein Design öffnest oder beginnst.
 shell.presence.with_one = Gemeinsam mit {name} bearbeiten

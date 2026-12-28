@@ -2,6 +2,7 @@
 # {placeholder} exactly as English has them and change only the values.
 language.name = Español
 language.direction = ltr
+mixed_line.net_sentence = La red {name} termina aquí
 
 app.name = PCBCraft
 app.brand.tip = Volver a la pantalla de inicio, donde abres o empiezas un diseño.
