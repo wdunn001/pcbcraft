@@ -600,7 +600,7 @@ fn control_spoken_label(control: &Control) -> Option<String> {
     LABELS.with(|labels| {
         labels
             .borrow()
-            .get(&control.widget.id.value())
+            .get(&control.widget.value())
             .and_then(|(_, label, _)| label.clone())
     })
 }

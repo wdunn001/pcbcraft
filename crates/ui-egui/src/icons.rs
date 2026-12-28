@@ -368,7 +368,7 @@ mod tests {
         !(prev.is_ascii_alphanumeric() || prev == b'_')
     }
 
-    fn array_body_after_marker(text: &str, marker: &str) -> Option<&str> {
+    fn array_body_after_marker<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
         let start = text.find(marker)? + marker.len();
         let after = &text[start..];
         let end = after.find(']')?;

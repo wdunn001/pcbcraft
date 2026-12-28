@@ -544,7 +544,7 @@ fn a_newcomer_reads_the_app_in_german() -> Result<(), String> {
         paints_text(&ctx, &mut app, "Hilfe")?,
         "the Help menu reads Hilfe"
     );
-    app.tool_call("sample_design", json!({}))?;
+    assert!(app.tool_call("sample_design", json!({})), "{}", app.message);
     ctx.enable_accesskit();
     app.change_tab(Tab::Pcb);
     app.select(Some(app.project.components[0].id));
@@ -2464,12 +2464,13 @@ fn canvas_glyph_matches_scale(
     }
     let need_px = painted * ppp;
     let lo_px = need_px * 0.85;
-    let tex = ctx
+    let size = ctx
         .tex_manager()
         .read()
         .meta(glyph.texture)
+        .map(|meta| meta.size)
         .ok_or_else(|| format!("{id} glyph texture is missing from the atlas"))?;
-    let tex_px = tex.size[0].max(tex.size[1]) as f32;
+    let tex_px = size[0].max(size[1]) as f32;
     if tex_px < lo_px {
         return Err(format!(
             "{id} texture is {tex_px:.0} px at {ppp} pixels per point; need at least {lo_px:.0} for a sharp {need_pt} point glyph"
