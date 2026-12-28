@@ -500,7 +500,7 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
     } else {
         ("star", t!("library.dock.star.tip"))
     };
-    icons::icon_button(&mut child, icon, &tip, starred)
+    icons::icon_button(&mut child, icon, &tip, &tip, starred)
 }
 
 /// A generator's name, tooltip, description and picture.
@@ -954,13 +954,8 @@ impl App {
             ];
             for (i, (icon, hidden, tip)) in sources.into_iter().enumerate() {
                 let id = format!("library-chip-{icon}");
-                let chip = icons::icon_button_sized(
-                    ui,
-                    icon,
-                    &pcbcraft_text::lookup(tip, &[]),
-                    !hidden,
-                    SIDE,
-                );
+                let chip_tip = pcbcraft_text::lookup(tip, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_tip, &chip_tip, !hidden, SIDE);
                 self.record_icon(&id, chip.rect);
                 if chip.clicked() {
                     match i {
@@ -975,8 +970,8 @@ impl App {
             for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names) {
                 let on = self.dock.kinds.contains(*name);
                 let id = format!("library-chip-{icon}");
-                let chip =
-                    icons::icon_button_sized(ui, icon, &pcbcraft_text::lookup(tip, &[]), on, SIDE);
+                let chip_tip = pcbcraft_text::lookup(tip, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_tip, &chip_tip, on, SIDE);
                 self.record_icon(&id, chip.rect);
                 if chip.clicked() {
                     if on {
@@ -986,10 +981,12 @@ impl App {
                     }
                 }
             }
+            let star_tip = pcbcraft_text::lookup("library.dock.favourites.tip", &[]);
             let star = icons::icon_button_sized(
                 ui,
                 "star",
-                &pcbcraft_text::lookup("library.dock.favourites.tip", &[]),
+                &star_tip,
+                &star_tip,
                 self.dock.favourites_only,
                 SIDE,
             );
@@ -1930,12 +1927,8 @@ impl App {
                 egui::Vec2::splat(26.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            let open = icons::icon_button(
-                &mut child,
-                "open",
-                &t!("library.dock.open_in_library.tip"),
-                false,
-            );
+            let open_tip = t!("library.dock.open_in_library.tip");
+            let open = icons::icon_button(&mut child, "open", &open_tip, &open_tip, false);
             if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }

@@ -2735,6 +2735,7 @@ view.reset.tip = Ansicht zurücksetzen. Platine einpassen, aufrecht drehen, wied
 view.viewing = Ansicht: {layer}
 view.viewing.tip = Lagen darüber sind durchscheinend. Klicke auf das Kreuz, drücke Esc oder setze die Ansicht zurück, um zurückzukehren.
 view.unpin = Lageansicht lösen
+view.unpin.tip = Diese Lage nicht mehr allein anzeigen.
 view.layer_status = Lage {n} von {total} · {name}
 view.layer_status.tip = Die Lage, auf der die Zeichenwerkzeuge zeichnen, von oben gezählt. Bild auf und Bild ab durchlaufen den Stapel.
 view.stepped = Zu {name} gewechselt.

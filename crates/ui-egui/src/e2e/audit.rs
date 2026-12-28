@@ -718,9 +718,7 @@ fn icon_with_spoken_name_shows_tooltip(
     let control = listed
         .into_iter()
         .find(|c| control_spoken_label(c).as_deref() == Some(spoken))
-        .ok_or_else(|| {
-            format!("no icon-only control with spoken name `{spoken}` {where_}")
-        })?;
+        .ok_or_else(|| format!("no icon-only control with spoken name `{spoken}` {where_}"))?;
     if shows_tooltip(ctx, app, &control) {
         Ok(())
     } else {

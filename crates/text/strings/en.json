@@ -2393,6 +2393,7 @@
   "view.viewing": "Viewing: {layer}",
   "view.viewing.tip": "Layers above this one are see-through. Click the cross, press Esc or Reset view to go back.",
   "view.unpin": "Unpin layer view",
+  "view.unpin.tip": "Stop viewing this layer on its own.",
   "view.layer_status": "Layer {n} of {total} · {name}",
   "view.layer_status.tip": "The layer the drawing tools draw on, counted from the top. Page Up and Page Down step through the stack.",
   "view.stepped": "Stepped to {name}.",

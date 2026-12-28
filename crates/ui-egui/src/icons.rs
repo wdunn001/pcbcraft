@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Draw icons only through the helpers in this file.
-//! - `icon_button` requires a tooltip. The tooltip is the screen-reader name.
+//! - `icon_button` requires an accessible name and a tooltip.
 //!
 //! # Dependencies
 //! - assets/icons/ui (SVG files)
@@ -186,26 +186,32 @@ pub(crate) fn icon_at(ui: &mut Ui, rect: egui::Rect, name: &str, color: Color32)
     });
 }
 
-/// An icon-only button. The tip is required: it is the hover text and the
-/// screen-reader name.
-pub(crate) fn icon_button(ui: &mut Ui, name: &str, tip: &str, selected: bool) -> Response {
-    icon_button_sized(ui, name, tip, selected, 26.0)
+/// An icon-only button. `name` is the screen-reader label; `tip` is hover text.
+pub(crate) fn icon_button(
+    ui: &mut Ui,
+    icon: &str,
+    name: &str,
+    tip: &str,
+    selected: bool,
+) -> Response {
+    icon_button_sized(ui, icon, name, tip, selected, 26.0)
 }
 
 /// An icon-only button of a given side, for dense rows of toggles. The side
 /// must stay at least `targets::MIN_TARGET`.
 pub(crate) fn icon_button_sized(
     ui: &mut Ui,
+    icon: &str,
     name: &str,
     tip: &str,
     selected: bool,
     side: f32,
 ) -> Response {
-    let button = egui::Button::image(image(ui, name, ICON_SIZE, selected))
+    let button = egui::Button::image(image(ui, icon, ICON_SIZE, selected))
         .selected(selected)
         .min_size(Vec2::splat(side.max(crate::targets::MIN_TARGET)));
     let response = ui.add(button).on_hover_text(tip);
-    crate::a11y::name_control(&response, tip, Some(selected));
+    crate::a11y::name_control(&response, name, Some(selected));
     response
 }
 
@@ -566,14 +572,7 @@ mod tests {
     fn every_icon_name_used_in_code_exists_in_the_set_and_has_a_docs_row() -> Result<(), String> {
         let docs = icon_names_in_docs()?;
         let used = icon_names_used_in_code()?;
-        for must in [
-            "fit",
-            "rotate-ccw",
-            "view-top",
-            "box",
-            "open",
-            "zoom-in",
-        ] {
+        for must in ["fit", "rotate-ccw", "view-top", "box", "open", "zoom-in"] {
             if !used.contains(*must) {
                 return Err(format!(
                     "icon name scanner missed {must}; check call needles and tuple markers"

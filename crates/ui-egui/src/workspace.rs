@@ -560,6 +560,7 @@ impl App {
                                     ui,
                                     "rotate-ccw",
                                     &rotate_left_tip,
+                                    &rotate_left_tip,
                                     false,
                                 );
                                 self.record_icon("layout-rotate-ccw", ccw.rect);
@@ -570,13 +571,16 @@ impl App {
                                     ui,
                                     "rotate",
                                     &rotate_right_tip,
+                                    &rotate_right_tip,
                                     false,
                                 );
                                 self.record_icon("layout-rotate", cw.rect);
                                 if cw.clicked() {
                                     turn = 1;
                                 }
-                                let fit = crate::icons::icon_button(ui, "fit", &reset_tip, false);
+                                let fit = crate::icons::icon_button(
+                                    ui, "fit", &reset_tip, &reset_tip, false,
+                                );
                                 self.record_icon("layout-fit", fit.rect);
                                 if fit.clicked() {
                                     reset = true;
@@ -588,6 +592,7 @@ impl App {
                                         ui,
                                         "close",
                                         &t!("view.unpin"),
+                                        &t!("view.unpin.tip"),
                                         false,
                                     );
                                     self.record_icon("layout-unpin", close.rect);
@@ -683,8 +688,8 @@ impl App {
                     ui.add_space(Self::PAGE_GUTTER);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let v = &mut self.view3d;
-                    let turn =
-                        crate::icons::icon_button(ui, "rotate", &t!("workspace.turn.tip"), false);
+                    let turn_tip = t!("workspace.turn.tip");
+                    let turn = crate::icons::icon_button(ui, "rotate", &turn_tip, &turn_tip, false);
                     self.record_icon("view3d-rotate", turn.rect);
                     if turn.clicked() {
                         v.yaw += FRAC_PI_2;
@@ -712,19 +717,15 @@ impl App {
                             0.0,
                         ),
                     ] {
-                        let r = crate::icons::icon_button(ui, name, &tip, false);
+                        let r = crate::icons::icon_button(ui, name, &tip, &tip, false);
                         self.record_icon(id, r.rect);
                         if r.clicked() {
                             v.yaw = yaw;
                             v.pitch = pitch;
                         }
                     }
-                    let fit = crate::icons::icon_button(
-                        ui,
-                        "fit",
-                        &t!("board.board3d.reset_view.tip"),
-                        false,
-                    );
+                    let reset_tip = t!("board.board3d.reset_view.tip");
+                    let fit = crate::icons::icon_button(ui, "fit", &reset_tip, &reset_tip, false);
                     self.record_icon("view3d-fit", fit.rect);
                     if fit.clicked() {
                         v.fit();
@@ -732,8 +733,13 @@ impl App {
                     // Part marking is a view option: flipping it makes the next refresh
                     // rebuild the mesh with or without the text on chip bodies.
                     let marking_tip = t!("board.board3d.part_marking.tip");
-                    let marking =
-                        crate::icons::icon_button(ui, "text", &marking_tip, v.show_marking);
+                    let marking = crate::icons::icon_button(
+                        ui,
+                        "text",
+                        &marking_tip,
+                        &marking_tip,
+                        v.show_marking,
+                    );
                     self.record_icon("view3d-marking", marking.rect);
                     if marking.clicked() {
                         v.show_marking = !v.show_marking;

@@ -2664,6 +2664,7 @@ view.reset.tip = Réinitialiser la vue. Ajuster la carte, la remettre droite, re
 view.viewing = Affichage : {layer}
 view.viewing.tip = Les couches au-dessus sont transparentes. Cliquez la croix, appuyez sur Échap ou Réinitialiser la vue pour revenir.
 view.unpin = Détacher la vue de couche
+view.unpin.tip = Ne plus afficher cette couche seule.
 view.layer_status = Couche {n} sur {total} · {name}
 view.layer_status.tip = La couche sur laquelle les outils de dessin tracent, comptée depuis le dessus. Page préc. et Page suiv. parcourent la pile.
 view.stepped = Passé à {name}.
