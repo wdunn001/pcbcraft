@@ -225,6 +225,7 @@ Menu panel: `panel` fill, 1 px `edge` border, radius 4, items 28 high with 12 px
 **File menu:**
 - New project, Open (opens a project), Open recent (submenu).
 - Save and Save as write the whole project (native `.pcbcraft`, or another whole-project format).
+- Compare with another design opens the compare window: a path on the desktop, the file picker in the browser. The open design is not changed. Cancelling the picker, closing compare, or stopping compare sends the next dropped file back through normal open, not compare or library load.
 - Import (submenu) brings things into the project. Export (submenu) makes things from the project (bill of materials, plot files, PDF, STEP, packages). Copy picture puts a PNG snapshot of the current schematic or board view on the clipboard. Generate fabrication files makes every stale fabrication output in the make folder.
 - Import and Export submenus list Recent (up to five, remembering the format and its options), then Common, then More…. Every entry opens the same dialog; a specific entry opens it preconfigured. The format lists come from the one format registry in `crates/io/src/formats.rs`, so never add a menu item per format. Packages (named multi-format bundles for a vendor or fab) are a group inside Export.
 - Project settings, Close project.

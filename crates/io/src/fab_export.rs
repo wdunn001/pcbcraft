@@ -1114,13 +1114,20 @@ pub fn gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
             return Err("gerber export exceeds the object limit".into());
         }
         outline.select(edge_code);
+        let Some((center, radius)) = c.as_circle() else {
+            let (draws, ops) =
+                crate::board_edge::gerber_segments(scale, &crate::board_edge::cutout_segments(c))?;
+            outline.ops += ops;
+            outline.body.push_str(&draws);
+            continue;
+        };
         outline.body.push_str("G75*\n");
         outline.body.push_str(&format!(
             "X{x}Y{y}D02*\nG02*\nX{x}Y{y}I{}J{}D01*\nG01*\n",
-            coordinate(c.radius * scale),
+            coordinate(radius * scale),
             0,
-            x = coordinate((c.center.x - c.radius) * scale),
-            y = coordinate(c.center.y * scale)
+            x = coordinate((center.x - radius) * scale),
+            y = coordinate(center.y * scale)
         ));
     }
 

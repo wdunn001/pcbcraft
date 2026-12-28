@@ -23,6 +23,10 @@ pub trait ProjectHost {
     fn request_open(&mut self) {}
     /// Return the next user-picked file, if one is ready.
     fn pick_open(&mut self) -> Option<(String, Vec<u8>)>;
+    /// True once when the user closed the file picker without choosing a file.
+    fn take_open_cancelled(&mut self) -> bool {
+        false
+    }
     /// Download one file in the browser, or write through native paths when unset.
     fn save_download(&mut self, filename: &str, bytes: &[u8]) -> Result<(), String>;
     /// Download several named files as one zip archive.

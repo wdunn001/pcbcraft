@@ -1279,7 +1279,17 @@ pub(crate) fn pdf_draw(page: &mut impl DrawPage, p: &Project, view: &str) -> Res
             }
         }
         for c in &p.board.cutouts {
-            page.circle(c.center, c.radius, [1.0, 1.0, 1.0], 0.1, true)?;
+            match c.as_circle() {
+                Some((center, radius)) => {
+                    page.circle(center, radius, [1.0, 1.0, 1.0], 0.1, true)?
+                }
+                None => page.path(
+                    &c.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR),
+                    [1.0, 1.0, 1.0],
+                    0.1,
+                    true,
+                )?,
+            }
         }
         for z in &p.board.zones {
             let rgb = if z.layer == pcbcraft_doc::Layer::Front {
@@ -2121,16 +2131,17 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
         }
     }
     for c in &p.board.cutouts {
-        for i in 0..32 {
-            let a1 = std::f64::consts::TAU * i as f64 / 32.0;
-            let a2 = std::f64::consts::TAU * (i + 1) as f64 / 32.0;
-            misc.line(
-                0.1,
-                c.center.x + c.radius * a1.cos(),
-                c.center.y + c.radius * a1.sin(),
-                c.center.x + c.radius * a2.cos(),
-                c.center.y + c.radius * a2.sin(),
-            )?;
+        let ring = match c.as_circle() {
+            Some((center, radius)) => (0..32)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * f64::from(i) / 32.0;
+                    Point::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+                })
+                .collect(),
+            None => c.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR),
+        };
+        for (from, to) in pcbcraft_geom::polygon_edges(&ring) {
+            misc.line(0.1, from.x, from.y, to.x, to.y)?;
         }
     }
     let matrix = format!(
@@ -2999,14 +3010,39 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
         )),
     }
     for c in &b.cutouts {
-        s.push_str(&format!(
-            " (gr_circle (center {} {}) (end {} {}) (stroke (width 0.05) (type solid)) (fill none) (layer \"Edge.Cuts\") (uuid {}))\n",
-            f64s(c.center.x),
-            f64s(c.center.y),
-            f64s(c.center.x + c.radius),
-            f64s(c.center.y),
-            uuid(c.id, 1)
-        ));
+        if let Some((center, radius)) = c.as_circle() {
+            s.push_str(&format!(
+                " (gr_circle (center {} {}) (end {} {}) (stroke (width 0.05) (type solid)) (fill none) (layer \"Edge.Cuts\") (uuid {}))\n",
+                f64s(center.x),
+                f64s(center.y),
+                f64s(center.x + radius),
+                f64s(center.y),
+                uuid(c.id, 1)
+            ));
+            continue;
+        }
+        let at = |name: &str, p: Point| format!("({name} {} {})", f64s(p.x), f64s(p.y));
+        for (i, segment) in board_edge::cutout_segments(c).iter().enumerate() {
+            let (shape, ends) = match segment {
+                board_edge::EdgeSegment::Line { from, to } => (
+                    "gr_line",
+                    format!("{} {}", at("start", *from), at("end", *to)),
+                ),
+                board_edge::EdgeSegment::Arc { from, to, arc } => (
+                    "gr_arc",
+                    format!(
+                        "{} {} {}",
+                        at("start", *from),
+                        at("mid", arc.point_at(0.5)),
+                        at("end", *to)
+                    ),
+                ),
+            };
+            s.push_str(&format!(
+                " ({shape} {ends} (stroke (width 0.05) (type solid)) (layer \"Edge.Cuts\") (uuid {}))\n",
+                uuid(c.id, 100 + i)
+            ));
+        }
     }
     s.push_str(")\n");
     Ok(s)
@@ -4005,6 +4041,27 @@ fn gerber_files_core(
         outline.stroke(edge_code, &board_edge_points(p), true)?;
     }
     for c in &p.board.cutouts {
+        let Some((center, radius)) = c.as_circle() else {
+            if opts.arcs {
+                let (draws, ops) =
+                    board_edge::gerber_segments(scale, &board_edge::cutout_segments(c))?;
+                outline.ops += ops;
+                if outline.ops > MAX_OPS {
+                    return Err("gerber export exceeds the object limit".into());
+                }
+                outline.arcs.push_str(&draws);
+                report.record_written();
+            } else {
+                let ring: Vec<(f64, f64)> = c
+                    .ring(pcbcraft_doc::CUTOUT_CHORD_ERROR)
+                    .iter()
+                    .map(|q| (q.x, q.y))
+                    .collect();
+                outline.stroke(edge_code, &ring, true)?;
+                report.record_flattened(pcbcraft_doc::CUTOUT_CHORD_ERROR);
+            }
+            continue;
+        };
         if opts.arcs {
             outline.ops += 1;
             if outline.ops > MAX_OPS {
@@ -4012,10 +4069,10 @@ fn gerber_files_core(
             }
             outline.arcs.push_str(&format!(
                 "G75*\nX{x}Y{y}D02*\nG02*\nX{x}Y{y}I{}J{}D01*\nG01*\n",
-                coordinate(c.radius * scale),
+                coordinate(radius * scale),
                 0,
-                x = coordinate((c.center.x - c.radius) * scale),
-                y = coordinate(c.center.y * scale),
+                x = coordinate((center.x - radius) * scale),
+                y = coordinate(center.y * scale),
             ));
             report.record_written();
         } else {
@@ -4023,14 +4080,11 @@ fn gerber_files_core(
             let ring: Vec<(f64, f64)> = (0..=n)
                 .map(|i| {
                     let a = std::f64::consts::TAU * i as f64 / n as f64;
-                    (
-                        c.center.x + c.radius * a.cos(),
-                        c.center.y + c.radius * a.sin(),
-                    )
+                    (center.x + radius * a.cos(), center.y + radius * a.sin())
                 })
                 .collect();
             outline.stroke(edge_code, &ring, false)?;
-            report.record_flattened(c.radius * (1.0 - (std::f64::consts::PI / n as f64).cos()));
+            report.record_flattened(radius * (1.0 - (std::f64::consts::PI / n as f64).cos()));
         }
     }
     let hits = project_drill_hits(p)?;
@@ -6515,7 +6569,7 @@ pub fn dxf_board(p: &Project) -> Result<String, String> {
     let mut w = DxfWriter::new();
     write_dxf_edge(&mut w, p)?;
     for c in &p.board.cutouts {
-        w.circle("Edge", c.center.x, c.center.y, c.radius)?;
+        board_edge::write_dxf_cutout(&mut w, c)?;
     }
     for t in &p.board.tracks {
         let layer = if t.layer == pcbcraft_doc::Layer::Back {
@@ -6985,7 +7039,17 @@ pub fn svg(p: &Project, view: &str) -> Result<String, String> {
             None => s.push_str(&format!("<rect width=\"{}\" height=\"{}\" rx=\"0.4\" fill=\"#193a36\" stroke=\"#5ae0bc\" stroke-width=\"0.15\"/>",p.board.width,p.board.height)),
         }
         for c in &p.board.cutouts {
-            s.push_str(&format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#131c29\" stroke=\"#5ae0bc\" stroke-width=\"0.1\"/>",c.center.x,c.center.y,c.radius));
+            match c.as_circle() {
+                Some((center, radius)) => s.push_str(&format!("<circle cx=\"{}\" cy=\"{}\" r=\"{radius}\" fill=\"#131c29\" stroke=\"#5ae0bc\" stroke-width=\"0.1\"/>",center.x,center.y)),
+                None => {
+                    let points: Vec<String> = c
+                        .ring(pcbcraft_doc::CUTOUT_CHORD_ERROR)
+                        .iter()
+                        .map(|pt| format!("{} {}", pt.x, pt.y))
+                        .collect();
+                    s.push_str(&format!("<polygon points=\"{}\" fill=\"#131c29\" stroke=\"#5ae0bc\" stroke-width=\"0.1\"/>", points.join(" ")));
+                }
+            }
         }
         for z in &p.board.zones {
             let color = if z.layer == pcbcraft_doc::Layer::Front {
@@ -8000,12 +8064,19 @@ pub fn preview_png(p: &Project, view: &str) -> Result<Vec<u8>, String> {
             }
         }
         for c in &p.board.cutouts {
-            disk(
-                &mut image,
-                to_pixel(c.center),
-                c.radius * scale,
-                [19, 28, 41],
-            );
+            match c.as_circle() {
+                Some((center, radius)) => {
+                    disk(&mut image, to_pixel(center), radius * scale, [19, 28, 41])
+                }
+                None => {
+                    let points: Vec<Point> = c
+                        .ring(pcbcraft_doc::CUTOUT_CHORD_ERROR)
+                        .iter()
+                        .map(|pt| to_pixel(*pt))
+                        .collect();
+                    fill_polygon(&mut image, &points, [19, 28, 41]);
+                }
+            }
         }
         for z in &p.board.zones {
             let color = if z.layer == pcbcraft_doc::Layer::Front {
@@ -11489,11 +11560,10 @@ mod tests {
             pour: Default::default(),
             preserved: Default::default(),
         });
-        project.board.cutouts.push(pcbcraft_doc::Cutout {
-            id: 6,
-            center: Point::new(46.0, 20.0),
-            radius: 2.0,
-        });
+        project
+            .board
+            .cutouts
+            .push(pcbcraft_doc::Cutout::circle(6, Point::new(46.0, 20.0), 2.0));
         let through_pad = pcbcraft_doc::Pad {
             number: "1".into(),
             offset: Point::new(0.0, 0.0),

@@ -169,7 +169,8 @@ impl App {
             return bounds_of_points(&z.outline);
         }
         if let Some(c) = b.cutouts.iter().find(|c| c.id == id) {
-            return Some(around(c.center, c.radius));
+            let (lo, hi) = c.extent();
+            return bounds_of_points(&[lo, hi]);
         }
         if let Some(h) = b.holes.iter().find(|h| h.id == id) {
             return Some(around(h.position, h.diameter / 2.0));

@@ -23,7 +23,7 @@ const MAX_SIZE: f64 = 2000.0;
 
 /// Sizes a preset may use; each shape reads only the ones it names.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Sizes {
+pub(crate) struct Sizes {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub diameter: Option<f64>,
@@ -35,7 +35,7 @@ pub(super) struct Sizes {
 }
 
 /// Vertices plus one optional arc midpoint per segment.
-pub(super) type Ring = (Vec<Point>, Vec<Option<Point>>);
+pub(crate) type Ring = (Vec<Point>, Vec<Option<Point>>);
 
 fn size(name: &str, v: Option<f64>) -> Result<f64, String> {
     let v = v.ok_or_else(|| format!("this shape needs {name}"))?;
@@ -65,7 +65,7 @@ fn straight(points: Vec<Point>) -> Ring {
 ///
 /// # Do not
 /// - Do not store anything here; the caller writes the outline.
-pub(super) fn build(kind: &str, s: &Sizes) -> Result<Ring, String> {
+pub(crate) fn build(kind: &str, s: &Sizes) -> Result<Ring, String> {
     match kind {
         "rectangle" => {
             let (w, h) = (size("width", s.width)?, size("height", s.height)?);

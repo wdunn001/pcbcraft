@@ -1179,7 +1179,8 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
                     RowKind::Hole,
                     t!("tree.cutout"),
                 );
-                r.sub = format!("{:.0}, {:.0}", cut.center.x, cut.center.y);
+                let centre = cut.center();
+                r.sub = format!("{:.0}, {:.0}", centre.x, centre.y);
                 r.select = Some(cut.id);
                 out.push(r);
             }

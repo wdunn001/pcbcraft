@@ -4455,7 +4455,7 @@ impl App {
             self.home_open = false;
         }
     }
-    /// The File menu: new, open, save, import, export and copy picture.
+    /// The File menu: new, open, save, compare, import, export and copy picture.
     ///
     /// # Rules
     /// - Save and export use the same engine tools as non-interactive callers; the browser uses webfs where needed.
@@ -4563,6 +4563,20 @@ impl App {
                 if !self.webfs_save() {
                     self.open_dialog(file_dialogs::Mode::SaveAs, None, None, vec![]);
                 }
+                ui.close();
+            }
+            if Self::menubar_row(
+                ui,
+                muted,
+                &t!("menu.file.compare"),
+                "",
+                &t!("menu.file.compare.tip"),
+                true,
+                "",
+            )
+            .clicked()
+            {
+                self.compare_open = true;
                 ui.close();
             }
             ui.separator();
@@ -5661,7 +5675,13 @@ impl App {
             return Err("pick a baseline design file to compare against".into());
         }
         let baseline = pcbcraft_io::load(std::path::Path::new(path))?;
-        let diff = pcbcraft_io::project_diff(&baseline, &self.project);
+        self.compare_with(&baseline);
+        Ok(())
+    }
+
+    /// Diff the open design against `baseline`, tint what changed and report the count.
+    pub(crate) fn compare_with(&mut self, baseline: &Project) {
+        let diff = pcbcraft_io::project_diff(baseline, &self.project);
         let count = diff.changes.len();
         self.compare_diff = Some(diff);
         self.refresh_compare_tints();
@@ -5671,10 +5691,10 @@ impl App {
             self.catalog
                 .plural("menu.file.compare.changes", count as u64)
         };
-        Ok(())
     }
 
     fn compare_window(&mut self, ctx: &egui::Context) {
+        let was_open = self.compare_open;
         let mut open = self.compare_open;
         egui::Window::new("Compare design")
             .open(&mut open)
@@ -5683,7 +5703,17 @@ impl App {
                 ui.label(
                     "Compare the open design against an older saved file. Changed parts highlight on the schematic and board.",
                 );
-                ui.horizontal(|ui| {
+                let picks = self.host.takes_bytes();
+                if picks
+                    && ui
+                        .button(t!("menu.file.compare.choose"))
+                        .on_hover_text(t!("menu.file.compare.choose.tip"))
+                        .clicked()
+                {
+                    self.webfs_pick_baseline();
+                }
+                if !picks {
+                    ui.horizontal(|ui| {
                     ui.label("Baseline file");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.compare_baseline_path)
@@ -5693,9 +5723,10 @@ impl App {
                     .on_hover_text(
                         "The saved design you want to diff against; your open design is the newer side.",
                     );
-                });
+                    });
+                }
                 ui.horizontal(|ui| {
-                    if ui
+                    if !picks && ui
                         .button("Run compare")
                         .on_hover_text(
                             "Load the baseline file and highlight what changed in the open design.",
@@ -5723,6 +5754,7 @@ impl App {
                         self.compare_tint.clear();
                         self.compare_open = false;
                         self.compare_report_open = false;
+                        self.webfs_clear_pick_wait();
                         self.message = "Compare ended.".into();
                     }
                 });
@@ -5738,6 +5770,9 @@ impl App {
                 }
             });
         self.compare_open = open;
+        if was_open && !self.compare_open {
+            self.webfs_clear_pick_wait();
+        }
         if self.compare_report_open {
             let mut report_open = self.compare_report_open;
             egui::Window::new("Compare report")

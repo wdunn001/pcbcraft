@@ -40,6 +40,7 @@ pub use schematic_connections::project_onto_polyline;
 pub use schematic_wiring::{SchematicWiringBreak, schematic_wiring_breaks};
 pub use wire_repair::WiringRepair;
 mod corner;
+mod cutout;
 mod net_properties;
 mod outline;
 pub use constraint::{Constraint, ConstraintKind, ConstraintValue, MAX_CONSTRAINTS, driven_target};
@@ -68,6 +69,7 @@ pub use component_kind::{
     assign_kind_from_library, is_ic_like_kind, is_valid_component_kind, kind_matches,
     parse_component_kind, validate_component_kinds,
 };
+pub use cutout::{CUTOUT_CHORD_ERROR, Cutout, CutoutShape, MAX_CUTOUT_POINTS};
 pub use drawing_frame::{
     DrawingFrame, MAX_LOGO_TEXT, MAX_TITLE_BLOCK_FIELDS, MAX_TITLE_BLOCK_LABEL,
     MAX_TITLE_BLOCK_TEMPLATE, PAGE_SIZES, TitleBlockField, known_page_size, page_size_mm,
@@ -90,7 +92,7 @@ pub use net_properties::{
 };
 pub use outline::{
     MIN_ARC_SAGITTA, VALIDATION_CHORD_ERROR, arc_chord_worst_error, arc_polyline, arc_sagitta,
-    flatten_outline, outline_extent, segment_arc, validate_outline_arcs,
+    flatten_outline, outline_extent, refine_outline_arcs, segment_arc, validate_outline_arcs,
 };
 pub use package_def::{
     MAX_PACKAGE_CONTENTS, MAX_PROJECT_PACKAGES, PACKAGE_CONTAINERS, PACKAGE_TOKENS, PackageContent,
@@ -2443,19 +2445,6 @@ impl CopperZone {
         self.kind.as_deref() == Some("teardrop")
     }
 }
-/// A circular opening cut through the board substrate.
-///
-/// # Rules
-/// - Centre and radius are in millimetres; the opening is not plated and carries no net.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Cutout {
-    /// Stable id within the board.
-    pub id: Id,
-    /// Centre of the circle in board coordinates, in millimetres.
-    pub center: Point,
-    /// Radius of the cut in millimetres.
-    pub radius: f64,
-}
 /// A rectangular area that silences one check code for objects inside it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct RuleRegion {
@@ -4180,7 +4169,7 @@ pub struct Board {
     /// Poured copper zones, one polygon per zone on a single layer.
     #[serde(default)]
     pub zones: Vec<CopperZone>,
-    /// Circular holes cut through the board, strictly inside the outline.
+    /// Openings cut through the board, strictly inside the outline.
     pub cutouts: Vec<Cutout>,
     /// Text labels drawn on the board.
     #[serde(default)]
@@ -6507,7 +6496,7 @@ impl Project {
             return Some(Point::new(sx / n as f64, sy / n as f64));
         }
         if let Some(c) = b.cutouts.iter().find(|c| c.id == id) {
-            return Some(c.center);
+            return Some(c.center());
         }
         if let Some(l) = b.user_layers.iter().find(|l| l.id == id) {
             return l.shapes.first().map(ArtShape::anchor);
@@ -7945,15 +7934,7 @@ impl Project {
             }
         }
         for c in &b.cutouts {
-            if !c.center.valid()
-                || !positive(c.radius)
-                || c.center.x - c.radius <= 0.0
-                || c.center.y - c.radius <= 0.0
-                || c.center.x + c.radius >= b.width
-                || c.center.y + c.radius >= b.height
-            {
-                return Err("cutout must be strictly inside the board".into());
-            }
+            c.check(b.width, b.height)?;
         }
         if b.texts.len() > 256 {
             return Err("a board carries at most 256 text labels".into());

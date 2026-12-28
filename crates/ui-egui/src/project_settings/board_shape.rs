@@ -156,11 +156,22 @@ fn paint_shape(ui: &egui::Ui, rect: Rect, board: &Board, facts: &Facts) {
         Stroke::new(1.5, edge),
     ));
     for cut in &board.cutouts {
-        painter.circle_stroke(
-            to_screen(cut.center),
-            (cut.radius as f32 * scale).max(2.0),
-            Stroke::new(1.0, edge),
-        );
+        match cut.as_circle() {
+            Some((centre, radius)) => {
+                painter.circle_stroke(
+                    to_screen(centre),
+                    (radius as f32 * scale).max(2.0),
+                    Stroke::new(1.0, edge),
+                );
+            }
+            None => {
+                let ring = cut.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR);
+                painter.add(egui::Shape::closed_line(
+                    ring.into_iter().map(to_screen).collect(),
+                    Stroke::new(1.0, edge),
+                ));
+            }
+        }
     }
     for hole in &board.holes {
         let radius = (hole.diameter as f32 / 2.0 * scale).max(2.5);

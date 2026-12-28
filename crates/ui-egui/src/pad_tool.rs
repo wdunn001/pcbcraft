@@ -25,7 +25,10 @@ use pcbcraft_library::{NotchPlace, PadKind};
 const ROW: FormWidth = FormWidth::Aside;
 
 /// Copper shapes, in the order of the shape list.
-const SHAPES: [&str; 4] = ["circle", "rect", "oval", "roundrect"];
+const SHAPES: [&str; 5] = ["circle", "rect", "oval", "roundrect", "chamfered"];
+/// Index of the rounded rectangle and chamfered shapes, which have a corner size.
+const ROUNDRECT: usize = 3;
+const CHAMFERED: usize = 4;
 /// Sides, in the order of the side list.
 const SIDES: [&str; 3] = ["top", "bottom", "through"];
 /// Pad kinds, in the order of the kind list.
@@ -46,6 +49,12 @@ pub(crate) struct PadFields {
     pub height: f64,
     /// Drill diameter in millimetres, used when the side is through-hole.
     pub drill: f64,
+    /// Slot length in millimetres; 0 is a round hole.
+    pub slot: f64,
+    /// Pad rotation in degrees.
+    pub rotation: f64,
+    /// Corner radius or cut as a fraction of the shorter side.
+    pub corner: f64,
     /// The net the pad joins, if any.
     pub net: Option<Id>,
     /// Index into the kind list: plain, exposed or notched.
@@ -69,6 +78,9 @@ impl Default for PadFields {
             width: 1.6,
             height: 1.6,
             drill: 0.8,
+            slot: 0.0,
+            rotation: 0.0,
+            corner: 0.25,
             net: None,
             kind: 0,
             paste: 0,
@@ -87,6 +99,8 @@ pub(crate) struct Changed {
     pub shape: bool,
     pub size: bool,
     pub drill: bool,
+    pub rotation: bool,
+    pub corner: bool,
     pub net: bool,
     pub kind: bool,
     pub paste: bool,
@@ -100,6 +114,8 @@ impl Changed {
             || self.shape
             || self.size
             || self.drill
+            || self.rotation
+            || self.corner
             || self.net
             || self.kind
             || self.paste
@@ -134,6 +150,14 @@ impl PadFields {
             width: g.map_or(pad.diameter, |g| g.size.x),
             height: g.map_or(pad.diameter, |g| g.size.y),
             drill: g.and_then(|g| g.drill.as_ref()).map_or(0.8, |d| d.size.x),
+            slot: g
+                .and_then(|g| g.drill.as_ref())
+                .filter(|d| (d.size.x - d.size.y).abs() > 1e-9)
+                .map_or(0.0, |d| d.size.y),
+            rotation: g.map_or(0.0, |g| g.rotation),
+            corner: g
+                .and_then(|g| g.chamfer.map(|c| c.ratio).or(g.roundrect_ratio))
+                .unwrap_or(defaults.corner),
             net: pad.net,
             kind: KINDS.iter().position(|k| *k == kind).unwrap_or(0),
             paste: usize::from(g.is_some_and(|g| !g.has_paste())),
@@ -161,13 +185,18 @@ impl PadFields {
     /// The `pad.add` parameters for this draft.
     pub(crate) fn add_params(&self) -> Value {
         let mut params = json!({
-            "shape": SHAPES[self.shape.min(3)],
+            "shape": SHAPES[self.shape.min(CHAMFERED)],
             "width": self.width,
             "height": self.height,
             "side": SIDES[self.side.min(2)],
+            "rotation": self.rotation,
         });
         if self.side == 2 {
             params["drill"] = json!(self.drill);
+            params["drill_height"] = json!(self.slot);
+        }
+        if self.shape == ROUNDRECT || self.shape == CHAMFERED {
+            params["corner_ratio"] = json!(self.corner);
         }
         self.kind_params(&mut params);
         if !self.number.trim().is_empty() {
@@ -266,6 +295,7 @@ impl App {
             t!("pad.shape.rect"),
             t!("pad.shape.oval"),
             t!("pad.shape.roundrect"),
+            t!("pad.shape.chamfered"),
         ];
         let shape_names: Vec<&str> = shapes.iter().map(String::as_str).collect();
         if !notched {
@@ -314,6 +344,46 @@ impl App {
                 .changed();
             });
         }
+        if !notched && (f.shape == ROUNDRECT || f.shape == CHAMFERED) {
+            let ratio = NumberSpec {
+                min: 0.01,
+                max: 0.5,
+                step: 0.05,
+                unit: "",
+                width: 110.0,
+                ..NumberSpec::default()
+            };
+            form_row(ui, ROW, &t!("pad.corner"), None, None, |ui| {
+                changed.corner |= number_field(
+                    ui,
+                    (salt, "pad-corner"),
+                    &mut f.corner,
+                    &ratio,
+                    &t!("pad.corner"),
+                    &t!("pad.corner.tip"),
+                )
+                .changed();
+            });
+        }
+        let turn = NumberSpec {
+            unit: "°",
+            step: 15.0,
+            min: -360.0,
+            max: 360.0,
+            places: 0,
+            width: 110.0,
+        };
+        form_row(ui, ROW, &t!("pad.rotation"), None, None, |ui| {
+            changed.rotation |= number_field(
+                ui,
+                (salt, "pad-rotation"),
+                &mut f.rotation,
+                &turn,
+                &t!("pad.rotation"),
+                &t!("pad.rotation.tip"),
+            )
+            .changed();
+        });
         if notched {
             let places = [
                 t!("pad.notch.corner_nw"),
@@ -388,6 +458,24 @@ impl App {
                     &spec,
                     &t!("pad.drill"),
                     &t!("pad.drill.tip"),
+                )
+                .changed();
+            });
+            let slot = NumberSpec {
+                min: 0.0,
+                max: 100.0,
+                step: 0.1,
+                width: 110.0,
+                ..NumberSpec::default()
+            };
+            form_row(ui, ROW, &t!("pad.slot"), None, None, |ui| {
+                changed.drill |= number_field(
+                    ui,
+                    (salt, "pad-slot"),
+                    &mut f.slot,
+                    &slot,
+                    &t!("pad.slot"),
+                    &t!("pad.slot.tip"),
                 )
                 .changed();
             });
@@ -467,38 +555,33 @@ impl App {
             }
             return;
         }
-        let half_w = (d.width / 2.0) as f32 * zoom;
-        let half_h = (if d.shape == 0 { d.width } else { d.height } / 2.0) as f32 * zoom;
-        match d.shape {
-            0 => {
-                painter.circle_stroke(centre, half_w, stroke);
-            }
-            2 => {
-                let r = half_w.min(half_h);
-                painter.rect_stroke(
-                    Rect::from_center_size(centre, Vec2::new(half_w * 2.0, half_h * 2.0)),
-                    r,
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-            }
-            3 => {
-                painter.rect_stroke(
-                    Rect::from_center_size(centre, Vec2::new(half_w * 2.0, half_h * 2.0)),
-                    half_w.min(half_h) * 0.5,
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-            }
-            _ => {
-                painter.rect_stroke(
-                    Rect::from_center_size(centre, Vec2::new(half_w * 2.0, half_h * 2.0)),
-                    0.0,
-                    stroke,
-                    egui::StrokeKind::Middle,
-                );
-            }
-        }
+        // The same outline the placed pad will have.
+        let size = Point::new(d.width, if d.shape == 0 { d.width } else { d.height });
+        let shape = SHAPES[d.shape.min(CHAMFERED)];
+        let ghost = pcbcraft_doc::Pad {
+            number: String::new(),
+            offset: Point::new(0.0, 0.0),
+            diameter: size.x.min(size.y),
+            net: None,
+            castellated: None,
+            geometry: Some(pcbcraft_library::FootprintPad {
+                shape: shape.into(),
+                size,
+                rotation: d.rotation,
+                roundrect_ratio: (d.shape == ROUNDRECT).then_some(d.corner),
+                chamfer: (d.shape == CHAMFERED).then_some(pcbcraft_library::PadChamfer {
+                    ratio: d.corner,
+                    corners: pcbcraft_library::ChamferCorners::ALL,
+                }),
+                ..Default::default()
+            }),
+        };
+        let points: Vec<egui::Pos2> = ghost
+            .outline_points()
+            .iter()
+            .map(|v| camera.screen(Point::new(at.x + v.x, at.y + v.y), rect))
+            .collect();
+        painter.add(egui::Shape::closed_line(points, stroke));
         if d.side == 2 {
             painter.circle_stroke(centre, (d.drill / 2.0) as f32 * zoom, stroke);
         }
@@ -569,7 +652,7 @@ impl App {
                         params["number"] = json!(fields.number.trim());
                     }
                     if changed.shape {
-                        params["shape"] = json!(SHAPES[fields.shape.min(3)]);
+                        params["shape"] = json!(SHAPES[fields.shape.min(CHAMFERED)]);
                     }
                     if changed.kind || changed.notch || changed.paste {
                         fields.kind_params(&mut params);
@@ -582,7 +665,14 @@ impl App {
                         params["side"] = json!(SIDES[fields.side.min(2)]);
                         if fields.side == 2 {
                             params["drill"] = json!(fields.drill);
+                            params["drill_height"] = json!(fields.slot);
                         }
+                    }
+                    if changed.rotation {
+                        params["rotation"] = json!(fields.rotation);
+                    }
+                    if changed.corner {
+                        params["corner_ratio"] = json!(fields.corner);
                     }
                     if changed.net {
                         match fields.net {

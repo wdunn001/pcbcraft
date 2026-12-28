@@ -9,10 +9,10 @@
 //! - crates/geom/src/lib.rs
 //!
 use pcbcraft_doc::{
-    ArtKind, ArtShape, Board, Component, FabRules, Footprint, Id, Layer, PANEL_ASSEMBLER_MAX_MM,
-    PANEL_FIDUCIAL_COUNT, PANEL_SCORE_COMPONENT_MIN_MM, PANEL_SCORE_COPPER_MIN_MM,
-    PANEL_TAB_CHANNEL_MIN_MM, Pad, PanelSeparation, Project, VALIDATION_CHORD_ERROR, Via, ViaKind,
-    panel_layout, panel_score_lines,
+    ArtKind, ArtShape, Board, CUTOUT_CHORD_ERROR, Component, Cutout, FabRules, Footprint, Id,
+    Layer, PANEL_ASSEMBLER_MAX_MM, PANEL_FIDUCIAL_COUNT, PANEL_SCORE_COMPONENT_MIN_MM,
+    PANEL_SCORE_COPPER_MIN_MM, PANEL_TAB_CHANNEL_MIN_MM, Pad, PanelSeparation, Project,
+    VALIDATION_CHORD_ERROR, Via, ViaKind, panel_layout, panel_score_lines,
 };
 use pcbcraft_geom::{Point, hull, point_segment, polygon_is_simple, segment_distance};
 use serde::Serialize;
@@ -954,6 +954,38 @@ fn region_point_distance(outline: &[Point], holes: &[Vec<Point>], point: Point) 
     for hole in holes {
         for edge in hole.windows(2) {
             best = best.min(point_segment(point, edge[0], edge[1]));
+        }
+    }
+    best
+}
+/// Distance from a copper region with knock-out holes to a shaped cut-out.
+///
+/// # Rules
+/// - Zero when copper lies in the opening or the two edges meet.
+/// - Solid fills sample the opening ring; pours with knock-outs measure edge gaps only.
+fn region_opening_distance(outline: &[Point], holes: &[Vec<Point>], cut: &Cutout) -> f64 {
+    let ring = cut.ring(CUTOUT_CHORD_ERROR);
+    let on_copper = |p: Point| inside(p, outline) && !holes.iter().any(|hole| inside(p, hole));
+    // With pour knock-outs, clearance is measured from copper edges to the opening.
+    // Sampling ring vertices only works for solid fills where the zone still spans the void.
+    if holes.is_empty() {
+        if ring.iter().any(|p| on_copper(*p)) {
+            return 0.0;
+        }
+        let n = ring.len();
+        for i in 0..n {
+            let a = ring[i];
+            let b = ring[(i + 1) % n];
+            let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+            if on_copper(mid) {
+                return 0.0;
+            }
+        }
+    }
+    let mut best = f64::INFINITY;
+    for edges in std::iter::once(outline).chain(holes.iter().map(Vec::as_slice)) {
+        for edge in edges.windows(2) {
+            best = best.min(cut.segment_gap(edge[0], edge[1]));
         }
     }
     best
@@ -2068,10 +2100,14 @@ fn copper_findings(
             });
         }
         for cut in &board.cutouts {
-            let clearance = if let Some(points) = &a.outline {
-                region_point_distance(points, &a.cutouts, cut.center) - cut.radius - a.outline_error
-            } else {
-                point_segment(cut.center, a.start, a.end) - cut.radius - a.radius
+            let clearance = match (&a.outline, cut.as_circle()) {
+                (Some(points), Some((center, radius))) => {
+                    region_point_distance(points, &a.cutouts, center) - radius - a.outline_error
+                }
+                (Some(points), None) => {
+                    region_opening_distance(points, &a.cutouts, cut) - a.outline_error
+                }
+                (None, _) => cut.segment_gap(a.start, a.end) - a.radius,
             };
             if clearance + 1e-6 < board.clearance {
                 result.push(Finding {
@@ -6791,7 +6827,7 @@ mod tests {
 mod pour_tests {
     use super::*;
     use pcbcraft_doc::{
-        CopperZone, Cutout, DiffPair, Footprint, Keepout, Label, Net, NetClass, Pad, RuleArea,
+        CopperZone, Cutout, DiffPair, Footprint, Id, Keepout, Label, Net, NetClass, Pad, RuleArea,
         RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
     };
     use pcbcraft_library::{Drill, FootprintPad};
@@ -6937,11 +6973,9 @@ mod pour_tests {
     #[test]
     fn a_pour_that_clears_a_cutout_has_no_cutout_finding() -> Result<(), String> {
         let mut p = board();
-        p.board.cutouts.push(Cutout {
-            id: 100,
-            center: Point::new(20.0, 20.0),
-            radius: 1.6,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(100, Point::new(20.0, 20.0), 1.6));
         p.validate()?;
         assert!(
             !drc(&p).iter().any(|f| f.code == "cutout_clearance"),
@@ -6956,11 +6990,9 @@ mod pour_tests {
         let center = Point::new(20.0, 20.0);
         let cut_radius = 1.6;
         let board_clearance = p.board.clearance;
-        p.board.cutouts.push(Cutout {
-            id: 100,
-            center,
-            radius: cut_radius,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(100, center, cut_radius));
         let hole_radius = cut_radius + board_clearance - 0.05;
         let hole = pcbcraft_geom::poly::circle(center, hole_radius)[0].clone();
         let outline = square(5.0, 5.0, 35.0, 35.0);
@@ -6993,11 +7025,9 @@ mod pour_tests {
         let mut p = board();
         let center = Point::new(20.0, 20.0);
         let cut_radius = 1.6;
-        p.board.cutouts.push(Cutout {
-            id: 100,
-            center,
-            radius: cut_radius,
-        });
+        p.board
+            .cutouts
+            .push(Cutout::circle(100, center, cut_radius));
         let outline = square(5.0, 5.0, 35.0, 35.0);
         let items = vec![solid_zone_copper(outline, vec![])];
         let finding = copper_findings(&p, &items, None)
@@ -7008,6 +7038,74 @@ mod pour_tests {
             finding.message.contains("-1.600"),
             "copper through the cutout centre reports -radius: {}",
             finding.message
+        );
+        Ok(())
+    }
+
+    fn l_shaped_cutout(id: Id) -> Cutout {
+        let p = Point::new;
+        Cutout::path(
+            id,
+            vec![
+                p(10.0, 10.0),
+                p(20.0, 10.0),
+                p(20.0, 14.0),
+                p(14.0, 14.0),
+                p(14.0, 20.0),
+                p(10.0, 20.0),
+            ],
+            vec![],
+        )
+    }
+
+    #[test]
+    fn copper_over_an_l_shaped_cutout_is_still_reported() -> Result<(), String> {
+        let mut p = board();
+        p.board.cutouts.push(l_shaped_cutout(101));
+        p.validate()?;
+        let outline = square(5.0, 5.0, 35.0, 35.0);
+        let items = vec![solid_zone_copper(outline, vec![])];
+        let finding = copper_findings(&p, &items, None)
+            .into_iter()
+            .find(|f| f.code == "cutout_clearance")
+            .ok_or("solid copper over an L-shaped cutout should fail cutout clearance")?;
+        assert!(
+            finding.message.contains("0.000 mm"),
+            "copper through the L-shaped opening should report zero clearance: {}",
+            finding.message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pour_hole_that_is_too_tight_round_an_l_shaped_cutout_is_still_reported()
+    -> Result<(), String> {
+        let mut p = board();
+        p.board.cutouts.push(l_shaped_cutout(102));
+        p.validate()?;
+        let board_clearance = p.board.clearance;
+        let hole_radius = 2.0;
+        // Board remains east of the L's outer vertical edge at x = 20.
+        let center = Point::new(20.0 + board_clearance - 0.05 + hole_radius, 12.0);
+        let hole = pcbcraft_geom::poly::circle(center, hole_radius)[0].clone();
+        let outline = square(5.0, 5.0, 35.0, 35.0);
+        let items = vec![solid_zone_copper(outline, vec![hole])];
+        let finding = copper_findings(&p, &items, None)
+            .into_iter()
+            .find(|f| f.code == "cutout_clearance")
+            .ok_or(
+                "expected a cutout clearance finding for a tight hole around an L-shaped cutout",
+            )?;
+        let gap: f64 = finding
+            .message
+            .split('(')
+            .nth(1)
+            .and_then(|tail| tail.split_whitespace().next())
+            .and_then(|token| token.parse().ok())
+            .ok_or("could not parse clearance from the finding message")?;
+        assert!(
+            gap > 0.0 && gap < board_clearance,
+            "a tight hole should report a positive gap below the board clearance, got {gap}"
         );
         Ok(())
     }

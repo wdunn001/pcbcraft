@@ -473,10 +473,10 @@ fn a_newcomer_cuts_a_round_hole_in_the_board() -> Result<(), String> {
         .board
         .cutouts
         .iter()
-        .find(|h| (h.center.x - 25.0).abs() < 1e-9 && (h.center.y - 20.0).abs() < 1e-9)
+        .find(|h| h.center().distance(pcbcraft_geom::Point::new(25.0, 20.0)) < 1e-9)
         .ok_or("the hole should sit exactly where it was placed")?;
     assert!(
-        (hole.radius - 1.5).abs() < 1e-9,
+        hole.as_circle().is_some_and(|c| (c.1 - 1.5).abs() < 1e-9),
         "the hole should be exactly the size that was typed"
     );
     Ok(())

@@ -187,7 +187,8 @@ fn a_newcomer_deletes_picked_objects_from_the_drawing() -> Result<(), String> {
         .first()
         .ok_or("no cut-out")?
         .clone();
-    app.canvas_click(Point::new(cut.center.x + cut.radius, cut.center.y), 10.0);
+    let (centre, radius) = cut.as_circle().ok_or("a round cut-out")?;
+    app.canvas_click(Point::new(centre.x + radius, centre.y), 10.0);
     assert_eq!(app.selection(), vec![cut.id], "the ring picks the cut-out");
     key(&ctx, &mut app, egui::Key::Delete);
     assert!(app.project.board.cutouts.is_empty(), "the cut-out is gone");

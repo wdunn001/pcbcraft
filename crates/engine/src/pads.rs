@@ -16,7 +16,8 @@
 use super::*;
 use pcbcraft_doc::{Component, Footprint, LibraryFootprint, Pin, PinRef};
 use pcbcraft_library::{
-    Drill, FootprintDefinition, FootprintPad, NotchPlace, PadKind, notched_rectangle,
+    ChamferCorners, Drill, FootprintDefinition, FootprintPad, NotchPlace, PadChamfer, PadKind,
+    notched_rectangle,
 };
 
 /// Most pads one part may carry through these commands.
@@ -33,7 +34,9 @@ const DEFINITION_NAME: &str = "Pad";
 
 const KINDS: [&str; 3] = ["plain", "exposed", "notched"];
 const PASTES: [&str; 2] = ["full", "none"];
-const SHAPES: [&str; 4] = ["circle", "rect", "oval", "roundrect"];
+const SHAPES: [&str; 5] = ["circle", "rect", "oval", "roundrect", "chamfered"];
+/// Chamfer depth, as a fraction of the shorter side, a chamfered pad starts with.
+const CHAMFER_RATIO: f64 = 0.25;
 const SIDES: [&str; 3] = ["top", "bottom", "through"];
 
 #[derive(Deserialize)]
@@ -73,6 +76,12 @@ struct AddParams {
     #[serde(default)]
     height: Option<f64>,
     #[serde(default)]
+    drill_height: Option<f64>,
+    #[serde(default)]
+    rotation: Option<f64>,
+    #[serde(default)]
+    corner_ratio: Option<f64>,
+    #[serde(default)]
     drill: Option<f64>,
     #[serde(default)]
     side: Option<String>,
@@ -106,6 +115,12 @@ struct EditParams {
     #[serde(default)]
     height: Option<f64>,
     #[serde(default)]
+    drill_height: Option<f64>,
+    #[serde(default)]
+    rotation: Option<f64>,
+    #[serde(default)]
+    corner_ratio: Option<f64>,
+    #[serde(default)]
     drill: Option<f64>,
     #[serde(default)]
     side: Option<String>,
@@ -131,7 +146,10 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         "shape":{"type":"string","enum":SHAPES},
         "width":{"type":"number","minimum":MIN_SIZE,"maximum":MAX_SIZE,"description":"copper extent in x, millimetres"},
         "height":{"type":"number","minimum":MIN_SIZE,"maximum":MAX_SIZE,"description":"copper extent in y, millimetres; a circle uses the width"},
-        "drill":{"type":"number","minimum":0,"maximum":MAX_SIZE,"description":"drill diameter, millimetres; a surface pad has none"},
+        "drill":{"type":"number","minimum":0,"maximum":MAX_SIZE,"description":"drill diameter, or the slot width in x, millimetres; a surface pad has none"},
+        "drill_height":{"type":"number","minimum":0,"maximum":MAX_SIZE,"description":"slot length in y, millimetres; 0 or absent on a new pad is a round hole"},
+        "rotation":{"type":"number","minimum":-360,"maximum":360,"description":"pad rotation in degrees about its own centre"},
+        "corner_ratio":{"type":"number","minimum":0.01,"maximum":0.5,"description":"corner radius of a roundrect, or corner cut of a chamfered pad, as a fraction of the shorter side"},
         "kind":{"type":"string","enum":KINDS,"description":"plain, exposed (open mask, no paste, surface only) or notched (a rectangle with one notch)"},
         "paste":{"type":"string","enum":PASTES,"description":"paste on a notched pad: full or none"},
         "notch_place":{"type":"string","enum":NotchPlace::ALL.map(NotchPlace::word),"description":"where a notched pad is cut: a corner or the middle of an edge"},
@@ -234,7 +252,9 @@ fn check_shape(shape: &str) -> Result<(), Error> {
     if SHAPES.contains(&shape) {
         Ok(())
     } else {
-        Err(invalid("shape is circle, rect, oval or roundrect"))
+        Err(invalid(
+            "shape is circle, rect, oval, roundrect or chamfered",
+        ))
     }
 }
 
@@ -279,6 +299,52 @@ struct Style {
     paste: bool,
     /// Polygon and anchor of a notched pad.
     custom: Option<(Vec<Point>, Point)>,
+    finish: Finish,
+}
+
+/// The settings that apply to any kind of pad.
+#[derive(Clone, Copy, Default)]
+struct Finish {
+    /// Degrees about the pad centre.
+    rotation: f64,
+    /// Corner radius or cut as a fraction of the shorter side.
+    corner: Option<f64>,
+    /// The chamfered corners of an existing pad, so an edit keeps them.
+    corners: Option<ChamferCorners>,
+    /// Slot length in y; absent is a round hole.
+    drill_height: Option<f64>,
+}
+
+/// The finish a request asks for, over what `old` already had.
+fn finish_of(
+    old: Option<&FootprintPad>,
+    rotation: Option<f64>,
+    corner: Option<f64>,
+    drill_height: Option<f64>,
+) -> Result<Finish, Error> {
+    let rotation = rotation.unwrap_or(old.map_or(0.0, |o| o.rotation));
+    if !rotation.is_finite() || !(-360.0..=360.0).contains(&rotation) {
+        return Err(invalid("rotation is -360 to 360 degrees"));
+    }
+    let corner =
+        corner.or_else(|| old.and_then(|o| o.chamfer.map(|c| c.ratio).or(o.roundrect_ratio)));
+    if corner.is_some_and(|c| !c.is_finite() || !(0.01..=0.5).contains(&c)) {
+        return Err(invalid("corner_ratio is 0.01 to 0.5"));
+    }
+    let drill_height = match drill_height {
+        Some(h) if h > 0.0 => Some(h),
+        Some(_) => None,
+        None => old
+            .and_then(|o| o.drill.as_ref())
+            .filter(|d| (d.size.x - d.size.y).abs() > 1e-9)
+            .map(|d| d.size.y),
+    };
+    Ok(Finish {
+        rotation,
+        corner,
+        corners: old.and_then(|o| o.chamfer).map(|c| c.corners),
+        drill_height,
+    })
 }
 
 impl Style {
@@ -287,6 +353,7 @@ impl Style {
             kind: PadKind::Plain,
             paste: true,
             custom: None,
+            finish: Finish::default(),
         }
     }
 }
@@ -348,10 +415,19 @@ fn build_pad(
     } else {
         Point::new(width, height)
     };
+    let finish = style.finish;
     if let Some(d) = drill {
         check_size(d, "the drill")?;
-        if d >= size.x.min(size.y) {
+        let slot = finish.drill_height.unwrap_or(d);
+        check_size(slot, "the slot length")?;
+        let short = size.x.min(size.y);
+        if d >= short {
             return Err(invalid("the drill must be smaller than the copper"));
+        }
+        if slot >= size.y {
+            return Err(invalid(
+                "the slot length must be smaller than the copper height",
+            ));
         }
         if let Some((ring, _)) = &style.custom
             && (!pcbcraft_geom::point_in_polygon(Point::new(0.0, 0.0), ring)
@@ -371,7 +447,7 @@ fn build_pad(
         pad_type: if drill.is_some() { "thru_hole" } else { "smd" }.into(),
         shape: shape.into(),
         position: offset,
-        rotation: 0.0,
+        rotation: finish.rotation,
         size,
         layers: if drill.is_some() {
             through_layers()
@@ -379,11 +455,14 @@ fn build_pad(
             surface_layers(style.paste)
         },
         drill: drill.map(|d| Drill {
-            size: Point::new(d, d),
+            size: Point::new(d, finish.drill_height.unwrap_or(d)),
             offset: Point::new(0.0, 0.0),
         }),
-        roundrect_ratio: (shape == "roundrect").then_some(ROUNDRECT_RATIO),
-        chamfer: None,
+        roundrect_ratio: (shape == "roundrect").then(|| finish.corner.unwrap_or(ROUNDRECT_RATIO)),
+        chamfer: (shape == "chamfered").then(|| PadChamfer {
+            ratio: finish.corner.filter(|c| *c > 0.0).unwrap_or(CHAMFER_RATIO),
+            corners: finish.corners.unwrap_or(ChamferCorners::ALL),
+        }),
         polygon,
         raw_source: String::new(),
     })
@@ -424,6 +503,7 @@ fn style_for_add(a: &AddParams, width: f64, height: f64, through: bool) -> Resul
                 kind,
                 paste: false,
                 custom: None,
+                finish: Finish::default(),
             })
         }
         PadKind::Notched => {
@@ -441,6 +521,7 @@ fn style_for_add(a: &AddParams, width: f64, height: f64, through: bool) -> Resul
                 kind,
                 paste: paste.unwrap_or(true) && !through,
                 custom: Some(custom),
+                finish: Finish::default(),
             })
         }
     }
@@ -573,7 +654,11 @@ fn add(p: &mut Project, next: &mut Id, a: AddParams) -> Result<Value, Error> {
             check_point(point, what)?;
         }
     }
-    let style = style_for_add(&a, width, height, side == Side::Through)?;
+    let mut style = style_for_add(&a, width, height, side == Side::Through)?;
+    style.finish = finish_of(None, a.rotation, a.corner_ratio, a.drill_height)?;
+    if side != Side::Through && style.finish.drill_height.is_some() {
+        return Err(invalid("a surface pad has no drill; choose through"));
+    }
     let shape = if style.kind == PadKind::Notched {
         "rect".to_owned()
     } else {
@@ -898,6 +983,7 @@ fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
                 kind,
                 paste: false,
                 custom: None,
+                finish: Finish::default(),
             }
         }
         PadKind::Notched => {
@@ -933,6 +1019,7 @@ fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
                     true
                 }) && side != Side::Through,
                 custom: Some(custom),
+                finish: Finish::default(),
             }
         }
     };
@@ -947,10 +1034,11 @@ fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
         }
         _ => None,
     };
+    let mut style = style;
+    style.finish = finish_of(Some(&old), a.rotation, a.corner_ratio, a.drill_height)?;
     let offset = a.offset.unwrap_or(old.position);
     check_point(offset, "the offset")?;
-    let mut rebuilt = build_pad(&number, &shape, width, height, drill, offset, &style)?;
-    rebuilt.rotation = old.rotation;
+    let rebuilt = build_pad(&number, &shape, width, height, drill, offset, &style)?;
     let mut new_side = f.side;
     if matches!(side, Side::Top | Side::Bottom) {
         let wanted = if side == Side::Top {
@@ -1135,6 +1223,76 @@ mod tests {
         assert_eq!(s.project.board.footprints.len(), 1);
         let table = s.execute("pad.table", json!({}), None)?;
         assert!(table.to_string().contains("A1"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_pad_takes_a_rotation_a_corner_and_a_slot_and_an_edit_keeps_them() -> Result<(), Error> {
+        let (mut s, _) = session_with_net()?;
+        let out = s.execute(
+            "pad.add",
+            json!({"position":{"x":10.0,"y":10.0},"shape":"chamfered","width":3.0,"height":2.0,"corner_ratio":0.2,"rotation":90.0,"side":"through","drill":0.8,"drill_height":1.4}),
+            None,
+        )?["result"]
+            .clone();
+        let id = out["id"].as_u64().ok_or_else(missing)?;
+        s.execute("pad.edit", json!({"id":id,"pad":"1","width":3.2}), None)?;
+        let pad = &s.project.board.footprints[0].pads[0];
+        let g = pad.geometry.as_ref().ok_or_else(missing)?;
+        assert_eq!(g.shape, "chamfered");
+        assert_eq!(g.chamfer.map(|c| c.ratio), Some(0.2));
+        assert!((g.rotation - 90.0).abs() < 1e-9);
+        let hole = g.drill.as_ref().ok_or_else(missing)?;
+        assert_eq!((hole.size.x, hole.size.y), (0.8, 1.4));
+        let outline = pad.outline_points();
+        assert_eq!(
+            outline.len(),
+            9,
+            "four cut corners and a closing point on the ring"
+        );
+        let widest = outline.iter().map(|p| p.x.abs()).fold(0.0, f64::max);
+        assert!((widest - 1.0).abs() < 1e-9, "turned a quarter: {widest}");
+        s.execute(
+            "pad.edit",
+            json!({"id":id,"pad":"1","shape":"roundrect","corner_ratio":0.4,"drill_height":0.0}),
+            None,
+        )?;
+        let g = s.project.board.footprints[0].pads[0]
+            .geometry
+            .as_ref()
+            .ok_or_else(missing)?;
+        assert_eq!(g.roundrect_ratio, Some(0.4));
+        assert!(g.chamfer.is_none());
+        let hole = g.drill.as_ref().ok_or_else(missing)?;
+        assert_eq!((hole.size.x, hole.size.y), (0.8, 0.8));
+        s.execute("pad.edit", json!({"id":id,"pad":"1","width":3.4}), None)?;
+        let g = s.project.board.footprints[0].pads[0]
+            .geometry
+            .as_ref()
+            .ok_or_else(missing)?;
+        assert_eq!(
+            g.roundrect_ratio,
+            Some(0.4),
+            "a width-only edit keeps the corner size"
+        );
+        assert!(
+            s.execute(
+                "pad.edit",
+                json!({"id":id,"pad":"1","drill_height":9.0}),
+                None
+            )
+            .is_err(),
+            "a slot longer than the copper is refused"
+        );
+        assert!(
+            s.execute(
+                "pad.add",
+                json!({"position":{"x":11.0,"y":10.0},"shape":"rect","width":3.0,"height":2.0,"side":"through","drill":2.5,"drill_height":1.0}),
+                None
+            )
+            .is_err(),
+            "a slot wider than the shorter copper side is refused"
+        );
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 //! True arc export and import for board outlines (issue #590).
 
-use pcbcraft_doc::Project;
+use pcbcraft_doc::{Cutout, Project, refine_outline_arcs};
 use pcbcraft_geom::Point;
 use std::f64::consts::PI;
 
@@ -28,6 +28,34 @@ fn board_with_arc() -> Project {
     p.board.width = 50.0;
     p.board.height = 40.0;
     p
+}
+
+fn half_disc_cutout() -> Cutout {
+    let p = Point::new;
+    let (points, arcs) = refine_outline_arcs(
+        vec![p(10.0, 5.0), p(20.0, 5.0)],
+        vec![None, Some(p(15.0, 11.0))],
+    );
+    Cutout::path(2, points, arcs)
+}
+
+#[test]
+fn gerber_edge_layer_draws_path_cutout_arcs() -> Result<(), String> {
+    let mut p = Project::default();
+    p.board.width = 40.0;
+    p.board.height = 30.0;
+    p.board.cutouts.push(half_disc_cutout());
+    let files = pcbcraft_io::gerber_files(&p)?;
+    let edge = files.get("pcb-Edge.gbr").ok_or("edge layer file")?;
+    assert!(
+        edge.contains("G75*"),
+        "path cutout gerber must set relative arc mode"
+    );
+    assert!(
+        edge.contains("G02*") || edge.contains("G03*"),
+        "path cutout gerber must write true arcs, not only straight segments"
+    );
+    Ok(())
 }
 
 #[test]

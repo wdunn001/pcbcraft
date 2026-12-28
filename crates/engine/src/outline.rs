@@ -11,7 +11,7 @@
 //! - crates/engine/src/outline/shapes.rs
 //! - crates/doc/src/outline.rs
 //! - crates/geom/src/lib.rs#arc_through
-mod shapes;
+pub(crate) mod shapes;
 use super::*;
 use pcbcraft_doc::{
     flatten_outline, outline_area, outline_extent, outline_signed_area, segment_arc,
@@ -316,6 +316,21 @@ fn straighten(p: &mut Project, params: &Value) -> Result<Value, Error> {
     commit(p, points, arcs)
 }
 
+/// The arc midpoint of `segment` once its corners moved from `before` to
+/// `after`: same radius and side, or none when the new chord is too long.
+pub(super) fn arc_after_move(
+    before: &[Point],
+    after: &[Point],
+    arcs: &[Option<Point>],
+    segment: usize,
+) -> Option<Point> {
+    let old_mid = (*arcs.get(segment)?)?;
+    let old = segment_arc(before, arcs, segment)?;
+    let next = (segment + 1) % before.len();
+    let left = is_left(before[segment], before[next], old_mid);
+    mid_for_radius(after[segment], after[next], old.radius, left).ok()
+}
+
 /// `board.outline_set_vertex`: move a vertex, keeping neighbouring arc radii.
 ///
 /// # Rules
@@ -336,23 +351,14 @@ fn set_vertex(p: &mut Project, params: &Value) -> Result<Value, Error> {
     points[a.index] = a.at;
     let mut straightened = Vec::new();
     for segment in [(a.index + n - 1) % n, a.index] {
-        let Some(old_mid) = arcs[segment] else {
+        if arcs[segment].is_none() {
             continue;
-        };
-        let Some(old) = segment_arc(&before, &arcs, segment) else {
-            arcs[segment] = None;
-            continue;
-        };
-        let (from, to) = (before[segment], before[(segment + 1) % n]);
-        let left = is_left(from, to, old_mid);
-        let (nf, nt) = (points[segment], points[(segment + 1) % n]);
-        match mid_for_radius(nf, nt, old.radius, left) {
-            Ok(m) => arcs[segment] = Some(m),
-            Err(_) => {
-                arcs[segment] = None;
-                straightened.push(segment);
-            }
         }
+        let kept = arc_after_move(&before, &points, &arcs, segment);
+        if kept.is_none() && segment_arc(&before, &arcs, segment).is_some() {
+            straightened.push(segment);
+        }
+        arcs[segment] = kept;
     }
     let mut result = commit(p, points, arcs)?;
     if let Some(map) = result.as_object_mut() {
