@@ -607,7 +607,13 @@ impl Project {
                 continue;
             }
             if on_polyline(label.position, before, SAME_SPOT) {
-                label.position = project_onto_polyline(label.position, after);
+                let at_end = before
+                    .first()
+                    .is_some_and(|p| same_spot(*p, label.position))
+                    || before.last().is_some_and(|p| same_spot(*p, label.position));
+                if !at_end {
+                    label.position = project_onto_polyline(label.position, after);
+                }
             }
         }
         for port in &mut self.ports {
@@ -615,7 +621,11 @@ impl Project {
                 continue;
             }
             if net.is_some_and(|n| port.net == n) && on_polyline(port.position, before, SAME_SPOT) {
-                port.position = project_onto_polyline(port.position, after);
+                let at_end = before.first().is_some_and(|p| same_spot(*p, port.position))
+                    || before.last().is_some_and(|p| same_spot(*p, port.position));
+                if !at_end {
+                    port.position = project_onto_polyline(port.position, after);
+                }
             }
         }
     }

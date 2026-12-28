@@ -325,6 +325,7 @@ mod tests {
         let pin_ref = PinRef {
             component: comp_id,
             pin: pin_num.clone(),
+            unit: None,
         };
         let pin_pos = s.project.pin_position(&pin_ref).ok_or_else(missing)?;
         let on_bus = Point::new(5.0, 0.0);

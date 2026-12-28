@@ -869,6 +869,57 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_wired_part_leaves_an_anchor_on_its_pin_in_place() -> Result<(), Error> {
+        for kind in ["power", "label", "port"] {
+            let mut s = Session::default();
+            let (r, wire, _) = wired(&mut s)?;
+            let was = pin_at(&s, r, "1")?;
+            let net = s
+                .project
+                .drawn_wires
+                .iter()
+                .find(|w| w.id == wire)
+                .and_then(|w| w.net)
+                .ok_or_else(missing)?;
+            let anchor_id = match kind {
+                "power" | "label" => id_of(&run(
+                    &mut s,
+                    "label.place",
+                    json!({"kind":kind,"name":"3V3","position":was}),
+                )?)?,
+                _ => id_of(&run(
+                    &mut s,
+                    "schematic.place_port",
+                    json!({"name":"3V3","net":net,"sheet":0,"position":was}),
+                )?)?,
+            };
+            run(&mut s, "object.nudge", json!({"id":r,"dx":0.0,"dy":7.0}))?;
+            let anchor_at = match kind {
+                "port" => s
+                    .project
+                    .ports
+                    .iter()
+                    .find(|p| p.id == anchor_id)
+                    .map(|p| p.position)
+                    .ok_or_else(missing)?,
+                _ => s
+                    .project
+                    .labels
+                    .iter()
+                    .find(|l| l.id == anchor_id)
+                    .map(|l| l.position)
+                    .ok_or_else(missing)?,
+            };
+            assert!(
+                anchor_at.distance(was) < 0.05,
+                "{kind}: anchor should stay on the spot the pin left, not follow the wire: {anchor_at:?}"
+            );
+            assert_eq!(breaks(&s), 0, "{kind}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_group_move_slides_the_wire_between_two_parts() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
