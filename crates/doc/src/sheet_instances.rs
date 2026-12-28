@@ -408,9 +408,9 @@ pub fn collapse_instance(project: &mut Project, instance: Id) -> Result<(), Stri
     Ok(())
 }
 
-/// Remove the wires and labels an instance drew on its parent page on nets it
-/// shares with that page. A wire that was changed since, or that the parent
-/// drew to a copied part, is left for `repair_schematic_wiring` to cut back.
+/// Remove wires and labels on the parent page that match the instance template
+/// by page and vertex positions, and labels at template spots. A wire changed
+/// since, or that the parent drew to a copied part, is left for wiring repair.
 fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTreeSet<Id>) {
     let moved = |p: Point| Point::new(p.x + inst.entry.x, p.y + inst.entry.y);
     let template_wires: Vec<Vec<Point>> = project

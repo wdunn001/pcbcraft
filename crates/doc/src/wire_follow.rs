@@ -537,10 +537,15 @@ impl Project {
                 }
             }
         }
+        let wire_vertices: Vec<(Id, Vec<Point>)> = self
+            .drawn_wires
+            .iter()
+            .map(|w| (w.id, w.points.clone()))
+            .collect();
         let vertex_shared = |wire_id: Id, q: Point| {
-            self.drawn_wires
+            wire_vertices
                 .iter()
-                .any(|w| w.id != wire_id && w.points.iter().any(|p| same(*p, q)))
+                .any(|(id, pts)| *id != wire_id && pts.iter().any(|p| same(*p, q)))
         };
         for ((wire_id, idx), to) in updates {
             let Some(wi) = self.drawn_wires.iter().position(|w| w.id == wire_id) else {

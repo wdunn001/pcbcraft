@@ -92,7 +92,8 @@ fn union_wires_at(
         }
         for r in &other.points {
             if same_spot(at, *r) {
-                uf.union(i, spot_grow(spots, uf, page, *r));
+                let j = spot_grow(spots, uf, page, *r);
+                uf.union(i, j);
             }
         }
     }
@@ -102,7 +103,8 @@ fn union_wires_at(
         }
         let jpage = project.schematic_label_page(label);
         if jpage == page && same_spot(label.position, at) {
-            uf.union(i, spot_grow(spots, uf, page, label.position));
+            let j = spot_grow(spots, uf, page, label.position);
+            uf.union(i, j);
         }
     }
 }
@@ -148,10 +150,8 @@ fn union_bus_member_taps(
     uf: &mut UnionFind,
     net: Id,
 ) {
-    for (bus_idx, bus_wire) in project.drawn_wires.iter().enumerate() {
-        if !project.is_schematic_bus_wire(bus_wire) {
-            continue;
-        }
+    for &bus_idx in drawing.bus_wire_indices() {
+        let bus_wire = &project.drawn_wires[bus_idx];
         if !drawing.net_on_bus_wire(bus_wire, net) {
             continue;
         }
@@ -207,7 +207,7 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<Schematic
             }
         }
         let mut logical: Vec<usize> = vec![];
-        for cp in &drawing.points {
+        for cp in drawing.connection_points() {
             if cp.net != Some(net.id) {
                 continue;
             }
@@ -526,6 +526,40 @@ mod tests {
         assert!(
             breaks.iter().any(|b| b.code == "pin_not_joined"),
             "R1 pins are not visibly joined: {breaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_junction_dot_on_a_loose_wire_end_is_reported() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        let loose = Point::new(40.0, 0.0);
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![Point::new(10.0, 0.0), loose],
+        });
+        p.labels.push(Label {
+            id: 2,
+            kind: "junction".into(),
+            net: 10,
+            position: loose,
+            rotation: 0.0,
+            text: String::new(),
+            style: String::new(),
+        });
+        p.validate()?;
+        let breaks = schematic_wiring_breaks(&p);
+        assert!(
+            breaks
+                .iter()
+                .any(|b| b.code == "wire_loose_end" && b.objects == vec![20]),
+            "a dot alone does not hold a loose end: {breaks:?}"
         );
         Ok(())
     }

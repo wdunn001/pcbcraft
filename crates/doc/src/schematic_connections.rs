@@ -234,6 +234,8 @@ pub(crate) struct Drawing<'a> {
     wire_pages: Vec<Id>,
     /// Junction dots as net, page and spot.
     junctions: Vec<(Id, Id, Point)>,
+    /// Indices in `drawn_wires` that are bus polylines, worked out once.
+    bus_wire_indices: Vec<usize>,
 }
 
 impl<'a> Drawing<'a> {
@@ -252,13 +254,53 @@ impl<'a> Drawing<'a> {
                 .filter(|l| l.kind == "junction")
                 .map(|l| (l.net, project.schematic_label_page(l), l.position))
                 .collect(),
+            bus_wire_indices: project
+                .drawn_wires
+                .iter()
+                .enumerate()
+                .filter_map(|(i, w)| project.is_schematic_bus_wire(w).then_some(i))
+                .collect(),
         }
+    }
+
+    /// Connection points on the schematic, with page when known.
+    pub(crate) fn connection_points(&self) -> &[ConnectionPoint<'a>] {
+        &self.points
+    }
+
+    /// Indices of bus polylines in `drawn_wires`, in wire order.
+    pub(crate) fn bus_wire_indices(&self) -> &[usize] {
+        &self.bus_wire_indices
     }
 
     fn junction_at(&self, page: Id, net: Id, at: Point) -> bool {
         self.junctions
             .iter()
             .any(|(n, p, q)| *n == net && *p == page && same_spot(*q, at))
+    }
+
+    /// True when a junction dot at `at` joins this wire to something else on `net`.
+    fn junction_meets_elsewhere(&self, page: Id, net: Id, at: Point, skip_wire: Id) -> bool {
+        if !self.junction_at(page, net, at) {
+            return false;
+        }
+        if self
+            .project
+            .drawn_wires
+            .iter()
+            .zip(&self.wire_pages)
+            .any(|(w, on)| {
+                w.id != skip_wire
+                    && *on == page
+                    && w.net == Some(net)
+                    && w.points.iter().any(|q| same_spot(*q, at))
+            })
+        {
+            return true;
+        }
+        self.points
+            .iter()
+            .any(|a| a.page == page && a.net == Some(net) && same_spot(a.at, at))
     }
 
     fn on_bus_wire(&self, wire: &DrawnWire) -> bool {
@@ -335,7 +377,7 @@ impl<'a> Drawing<'a> {
                         && w.points.iter().any(|q| same_spot(*q, at))
                 })
             || self.on_bus_for_net(page, net, at)
-            || (dots && self.junction_at(page, net, at))
+            || (dots && self.junction_meets_elsewhere(page, net, at, skip_wire))
     }
 
     /// The page of the wire at `index` in `drawn_wires`.
