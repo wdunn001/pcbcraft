@@ -330,6 +330,10 @@ impl App {
         }
         let ids = self.selection();
         let mut commands: Vec<Value> = vec![];
+        let only_wires = !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| self.project.drawn_wires.iter().any(|w| w.id == *id));
         for id in &ids {
             let Some(c) = self.project.component(*id) else {
                 continue;
@@ -340,14 +344,13 @@ impl App {
                 "params": {"id": id, "position": to},
             }));
         }
-        for id in &ids {
-            if !self.project.drawn_wires.iter().any(|w| w.id == *id) {
-                continue;
+        if only_wires {
+            for id in &ids {
+                commands.push(json!({
+                    "command": "wire.move",
+                    "params": {"id": id, "delta": {"x": dx, "y": dy}},
+                }));
             }
-            commands.push(json!({
-                "command": "wire.move",
-                "params": {"id": id, "delta": {"x": dx, "y": dy}},
-            }));
         }
         for id in &ids {
             if self.project.component(*id).is_some()

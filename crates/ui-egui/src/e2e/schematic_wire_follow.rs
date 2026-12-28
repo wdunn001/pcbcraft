@@ -303,6 +303,174 @@ fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String
 }
 
 #[test]
+fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 0.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let mid = Point::new(from.x, to.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, mid, Point::new(mid.x, to.y), to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    let before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    app.set_selection(vec![a, b, wire]);
+    app.move_selection(5.0, 0.0);
+    let after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 5.0, q.y)).collect();
+    assert_eq!(
+        after, shifted,
+        "including the wire in the selection must not move it twice: {after:?}"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_group_moves_a_power_symbol_and_its_wire_together() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (r, pin) = resistor(&mut app, 0.0, 18.0)?;
+    let port = power_symbol(&ctx, &mut app, Point::new(pin.x - 12.0, pin.y - 14.0))?;
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, pin);
+    tap_world(&ctx, &mut app, Point::new(port.position.x, pin.y));
+    tap_world(&ctx, &mut app, port.position);
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    let before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    app.set_selection(vec![port.id, wire]);
+    app.move_selection(4.0, 0.0);
+    let after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the wire should remain")?;
+    let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 4.0, q.y)).collect();
+    assert_eq!(
+        after, shifted,
+        "the wire should follow the symbol once, not twice: {after:?}"
+    );
+    let moved_pin = pin_of(&app, r)?;
+    let symbol_at = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == port.id)
+        .map(|l| l.position)
+        .ok_or("the symbol should remain")?;
+    assert!(
+        joins(&after, moved_pin, symbol_at),
+        "the wire should stay on the resistor and the symbol: {after:?}"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_lit_net_label_on_main_while_parts_sit_on_another_page() -> Result<(), String>
+{
+    let (mut app, ctx) = sample(Tab::Schematic);
+    app.run("schematic.new_sheet", json!({"name":"Two"}));
+    let page = app
+        .project
+        .sheets
+        .last()
+        .ok_or("a second page should exist")?
+        .id;
+    app.show_page(page);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let (part, _) = resistor(&mut app, 0.0, 0.0)?;
+    app.run("net.create", json!({"name": "ONLY_TWO"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    app.run(
+        "net.connect",
+        json!({"net": net, "pins": [{"component": part, "pin": "1"}]}),
+    );
+    app.show_page(0);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert!(
+        app.project.on_schematic_page(page, part) && !app.project.on_schematic_page(0, part),
+        "the only part should sit on page Two"
+    );
+    app.highlight_net = Some(net);
+    tap_strip(&ctx, &mut app, "icon:tool-label")?;
+    let at = screen_of(
+        &app,
+        Point::new(app.schematic.center.x, app.schematic.center.y),
+    );
+    click(&ctx, &mut app, at, Modifiers::NONE);
+    let label = app
+        .project
+        .labels
+        .last()
+        .ok_or_else(|| format!("a label should be placed: {}", app.message))?;
+    assert_eq!(label.net, net, "the label should name the lit net");
+    assert!(
+        app.project.on_schematic_page(0, label.id),
+        "the label should stay on Main"
+    );
+    assert!(
+        !app.project.on_schematic_page(page, label.id),
+        "the label must not jump to page Two"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_clicks_empty_schematic_space() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
