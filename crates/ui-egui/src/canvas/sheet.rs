@@ -956,19 +956,17 @@ pub(super) struct HitOutline {
     pub bounds: Rect,
 }
 
-/// Every actionable object of the schematic as a screen outline: symbol body
-/// boxes, pin ends, wire runs, net labels and junctions.
-///
-/// Why: one list answers both "what is under the pointer" and "what should
-/// glow", so the hover highlight cannot drift from what is drawn.
+/// Screen outlines for every actionable schematic object: symbol bodies, pin
+/// ends, wire runs, net labels and junctions. One list feeds hit tests and hover
+/// glow. The highlight stays on the drawn geometry.
 ///
 /// # Rules
-/// - A ground wire is not listed as a wire (it is drawn as stubs); its pins
-///   are listed as pins.
-/// - Only objects of `page` are listed, so a part of another page never glows.
+/// - Ground nets omit the wire stub. List their pins instead.
+/// - List only objects on `page`.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/canvas/sheet.rs` (`hover_outline`, below) and `crates/ui-egui/src/canvas.rs` (`paint_schematic`).
+/// - crates/ui-egui/src/canvas/sheet.rs (`hover_outline`)
+/// - crates/ui-egui/src/canvas.rs (`paint_schematic`)
 ///
 /// # Do not
 /// - Paint here, or read the pointer.
