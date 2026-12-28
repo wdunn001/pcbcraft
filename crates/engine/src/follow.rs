@@ -1077,6 +1077,73 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_bus_member_stub_keeps_its_tap_on_the_bus() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let stub_id = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id && w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let tap_before = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == stub_id)
+            .ok_or_else(missing)?
+            .points[0];
+        let pin_before = pin_at(&s, r, "1")?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": stub_id, "delta": {"x": 1.0, "y": 0.5}}),
+        )?;
+        let stub = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == stub_id)
+            .ok_or_else(missing)?;
+        let tap_after = stub.points[0];
+        assert!(
+            tap_after.distance(tap_before) < 0.1,
+            "the tap should stay on the bus: {:?} vs {:?}",
+            tap_after,
+            tap_before
+        );
+        let pin_after = pin_at(&s, r, "1")?;
+        assert!(
+            stub.points
+                .last()
+                .is_some_and(|p| p.distance(pin_after) < 0.1),
+            "the pin end should still reach the pin {:?} vs {:?}",
+            stub.points.last(),
+            pin_after
+        );
+        assert!(pin_before.distance(pin_after) < 0.1);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn deleting_only_the_bus_label_keeps_the_member_stubs() -> Result<(), Error> {
         let mut s = Session::default();
         run(

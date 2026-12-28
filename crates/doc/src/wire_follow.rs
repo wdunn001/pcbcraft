@@ -25,7 +25,7 @@
 
 use crate::power_port::drag_wire_end;
 use crate::schematic_connections::{
-    ConnectionOwner, ConnectionPoint, SAME_SPOT, connection_points, on_polyline,
+    ConnectionOwner, ConnectionPoint, Drawing, SAME_SPOT, connection_points, on_polyline,
     project_onto_polyline, same_spot,
 };
 use crate::{DrawnWire, Id, Project};
@@ -98,20 +98,12 @@ impl Project {
         let page = self.schematic_drawn_wire_page(wire);
         let (first, last) = (*wire.points.first()?, *wire.points.last()?);
         let net = wire.net;
-        let points_of_net = anchors(self, true);
+        let drawing = Drawing::new(self);
         let held = |q: Point| {
             let Some(n) = net else {
                 return false;
             };
-            points_of_net
-                .iter()
-                .any(|a| a.page == page && a.net == Some(n) && same(a.at, q))
-                || self.drawn_wires.iter().any(|w| {
-                    w.id != id
-                        && w.net == Some(n)
-                        && self.schematic_drawn_wire_page(w) == page
-                        && w.points.iter().any(|x| same(*x, q))
-                })
+            drawing.held(page, n, q, id, false)
         };
         let (hold_first, hold_last) = (held(first), held(last));
         let mut points: Vec<Point> = wire
@@ -461,12 +453,16 @@ impl Project {
                 if on_end && before_anchor_at(page, from) {
                     continue;
                 }
+                // A vertex that still exists on another wire after a tee or split is
+                // not a move; skip only when that spot is an interior vertex there.
                 if w.net.is_some_and(|net| {
                     self.drawn_wires.iter().any(|other| {
                         other.id != w.id
                             && other.net == Some(net)
                             && self.schematic_drawn_wire_page(other) == page
-                            && other.points.iter().any(|p| same(*p, from))
+                            && other.points.iter().enumerate().any(|(i, p)| {
+                                same(*p, from) && i != 0 && i + 1 != other.points.len()
+                            })
                     })
                 }) {
                     continue;
