@@ -27,7 +27,7 @@ pub(super) fn defers_wiring_settle(command: &str, following: Option<&str>) -> bo
     })
 }
 
-/// True for a command that only changes where parts or their pins are.
+/// True for a command that moves geometry and should settle wiring with its neighbours.
 fn moves_parts(command: &str) -> bool {
     matches!(
         command,
@@ -41,6 +41,7 @@ fn moves_parts(command: &str) -> bool {
             | "label.move"
             | "schematic.move_port"
             | "power_port.move"
+            | "wire.move"
     )
 }
 

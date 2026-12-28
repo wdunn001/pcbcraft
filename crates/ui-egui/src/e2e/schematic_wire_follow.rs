@@ -585,6 +585,93 @@ fn a_newcomer_group_moves_two_power_symbols_and_the_wire_between_them() -> Resul
 }
 
 #[test]
+fn a_newcomer_group_moves_a_part_symbol_z_wire_and_plain_line_together() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (r, pin) = resistor(&mut app, 0.0, 0.0)?;
+    let port = power_symbol(&ctx, &mut app, Point::new(36.0, 16.0))?;
+    app.run("net.create", json!({"name": "V"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let sym = port.position;
+    let mid = Point::new(pin.x, sym.y);
+    let elbow = Point::new(sym.x, sym.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [pin, mid, elbow, sym],
+            "pins": [{"component": r, "pin": "1"}],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the netted wire should exist")?
+        .id;
+    let line_end = Point::new(pin.x + 14.0, pin.y - 10.0);
+    app.run("wire.draw", json!({"points": [pin, line_end]}));
+    let line = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the plain line should exist")?
+        .id;
+    let wire_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the Z wire should remain")?;
+    let line_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == line)
+        .map(|w| w.points.clone())
+        .ok_or("the plain line should remain")?;
+    app.set_selection(vec![r, port.id, wire, line]);
+    app.move_selection(4.0, 0.0);
+    let wire_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == wire)
+        .map(|w| w.points.clone())
+        .ok_or("the Z wire should remain")?;
+    let line_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == line)
+        .map(|w| w.points.clone())
+        .ok_or("the plain line should remain")?;
+    let wire_shift: Vec<Point> = wire_before
+        .iter()
+        .map(|q| Point::new(q.x + 4.0, q.y))
+        .collect();
+    assert_eq!(
+        wire_after, wire_shift,
+        "the Z wire should slide with the part and symbol: {wire_after:?}"
+    );
+    let line_shift: Vec<Point> = line_before
+        .iter()
+        .map(|q| Point::new(q.x + 4.0, q.y))
+        .collect();
+    assert_eq!(
+        line_after, line_shift,
+        "the plain line should move with the selection: {line_after:?}"
+    );
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_moves_a_part_and_a_selected_plain_line_together() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (r, pin) = resistor(&mut app, 0.0, 0.0)?;
