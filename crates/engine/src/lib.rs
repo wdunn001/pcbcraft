@@ -4713,7 +4713,10 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     let net = wire.net;
     let wire_page = p.schematic_drawn_wire_page(wire);
     let is_bus = net.is_none() && p.is_schematic_bus_wire(wire);
-    if delta.x == 0.0 && delta.y == 0.0 || moved == old {
+    if delta.x == 0.0 && delta.y == 0.0 {
+        return Err(Error::Invalid("wire move is a no-op".into()));
+    }
+    if moved == old {
         return Ok(());
     }
     let wire = p

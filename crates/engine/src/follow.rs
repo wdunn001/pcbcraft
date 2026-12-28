@@ -345,6 +345,50 @@ mod tests {
     }
 
     #[test]
+    fn batched_nudge_of_two_parts_and_the_wire_between_the_moves_once() -> Result<(), Error> {
+        for wire_first in [true, false] {
+            let mut s = Session::default();
+            let a = part(&mut s, 0.0, 0.0, 0)?;
+            let b = part(&mut s, 40.0, 20.0, 0)?;
+            let (from, to) = (pin_at(&s, a, "2")?, pin_at(&s, b, "1")?);
+            let bend = Point::new(from.x, to.y);
+            let wire = id_of(&run(
+                &mut s,
+                "wire.place",
+                json!({"points":[from, bend, to],
+                       "pins":[pin_of(a, "2"), pin_of(b, "1")]}),
+            )?)?;
+            let nudge = |id: Id| Command {
+                command: "object.nudge".into(),
+                params: json!({"id":id,"dx":5.0,"dy":3.0}),
+            };
+            let cmds = if wire_first {
+                vec![nudge(wire), nudge(a), nudge(b)]
+            } else {
+                vec![nudge(a), nudge(b), nudge(wire)]
+            };
+            s.batch(&cmds, None)?;
+            let pin_a = pin_at(&s, a, "2")?;
+            let pin_b = pin_at(&s, b, "1")?;
+            let pts = points(&s, wire)?;
+            assert!(
+                joins(&pts, pin_a, pin_b),
+                "wire_first={wire_first}: the wire should stay on both pins: {pts:?} {pin_a:?} {pin_b:?}"
+            );
+            let shifted: Vec<Point> = [from, bend, to]
+                .iter()
+                .map(|q| Point::new(q.x + 5.0, q.y + 3.0))
+                .collect();
+            assert_eq!(
+                pts, shifted,
+                "wire_first={wire_first}: the wire should move once with the parts"
+            );
+            assert_eq!(breaks(&s), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn nudging_a_bus_wire_moves_its_label_with_it() -> Result<(), Error> {
         let mut s = Session::default();
         run(

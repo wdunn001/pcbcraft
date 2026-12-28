@@ -351,10 +351,12 @@ impl Project {
                 (same(d, e) && !inner.iter().any(|q| shared(*q))).then_some(d)
             });
             if let Some(d) = together {
-                for q in &mut points {
-                    *q = Point::new(q.x + d.x, q.y + d.y);
+                if !batch_edited {
+                    for q in &mut points {
+                        *q = Point::new(q.x + d.x, q.y + d.y);
+                    }
                 }
-            } else {
+            } else if !batch_edited {
                 if let Some(m) = start {
                     stretch(&mut points, true, m.to, &shared);
                 }

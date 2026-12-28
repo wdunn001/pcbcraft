@@ -203,6 +203,30 @@ impl App {
 
     /// End the wire being drawn on a power or ground port: the wire joins the
     /// port's net and the start pin joins it too.
+    /// End a wire drawn from one power symbol on another of the same page.
+    fn finish_wire_port_to_port(&mut self, start: &Label, end: &Label) {
+        let mut points = self.wire_route.clone();
+        if points.is_empty() {
+            points.push(start.position);
+        }
+        if points.last().copied() != Some(end.position) {
+            points.push(end.position);
+        }
+        let page = self.project.schematic_label_page(start);
+        if self.project.schematic_label_page(end) != page {
+            self.message = t!("schematic.wire.other_page");
+            self.clear_wire_draft();
+            return;
+        }
+        let points = self.points_to_page(page, &points);
+        let params = json!({
+            "sheet": page,
+            "points": points,
+            "net": start.net
+        });
+        let _ = self.try_wire_place(params);
+    }
+
     fn finish_wire_to_port(&mut self, start: PinRef, port: &Label) {
         let mut points = self.wire_route.clone();
         if points.is_empty()
@@ -293,6 +317,13 @@ impl App {
         {
             self.wire_route = vec![port.position];
             self.wire_from_port = Some(port);
+            return;
+        }
+        if let Some(start_port) = from_port
+            && let Some(end_port) = self.label_under(pos, zoom).filter(|l| l.kind == "power")
+            && end_port.id != start_port.id
+        {
+            self.finish_wire_port_to_port(&start_port, &end_port);
             return;
         }
         if let Some(pin) = self.pick_pin(pos, zoom) {

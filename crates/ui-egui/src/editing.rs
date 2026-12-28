@@ -13,7 +13,6 @@ pub(super) const MAX_SELECTED: usize = 64;
 const MEASURE_SNAP: f64 = 10.0;
 /// How far each repeated paste steps away from the copied objects, in mm.
 const PASTE_STEP: f64 = 5.0;
-/// Most commands one engine `batch` accepts; larger moves are sent as several batches.
 
 /// Everything the editing gestures remember between frames.
 #[derive(Default)]
