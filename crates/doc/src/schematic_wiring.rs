@@ -554,6 +554,41 @@ mod tests {
     }
 
     #[test]
+    fn a_wire_with_a_symbol_on_one_end_and_open_on_the_other_is_reported() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        let sym = Point::new(0.0, 0.0);
+        let open = Point::new(15.0, 0.0);
+        p.labels.push(Label {
+            id: 2,
+            kind: "power".into(),
+            net: 10,
+            position: sym,
+            rotation: 0.0,
+            text: String::new(),
+            style: "ground".into(),
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![sym, open],
+        });
+        p.validate()?;
+        let breaks = schematic_wiring_breaks(&p);
+        assert!(
+            breaks
+                .iter()
+                .any(|b| b.code == "wire_loose_end" && b.objects == vec![20]),
+            "a symbol on one end must not hide a loose end on the other: {breaks:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_junction_dot_on_a_loose_wire_end_is_reported() -> Result<(), String> {
         let mut p = Project::default();
         p.nets.push(Net {

@@ -49,25 +49,46 @@ fn distance_along_wire_from_first(points: &[Point], at: Point) -> f64 {
     f64::INFINITY
 }
 
-fn logical_anchors_on_wire(project: &Project, page: Id, net: Id, points: &[Point]) -> Vec<Point> {
+fn logical_anchors_on_wire(
+    project: &Project,
+    page: Id,
+    net: Id,
+    wire_id: Id,
+    points: &[Point],
+) -> Vec<Point> {
     let mut out = vec![];
     for l in &project.labels {
-        if l.kind == "junction" || l.kind == "bus" {
+        if l.kind == "bus" {
             continue;
         }
         if l.net != net || project.schematic_label_page(l) != page {
             continue;
         }
         if on_polyline(l.position, points, SAME_SPOT) {
-            out.push(l.position);
+            if !out.iter().any(|a| same_spot(*a, l.position)) {
+                out.push(l.position);
+            }
         }
     }
     for p in &project.ports {
         if p.net != net || p.sheet != page {
             continue;
         }
-        if on_polyline(p.position, points, SAME_SPOT) {
+        if on_polyline(p.position, points, SAME_SPOT)
+            && !out.iter().any(|a| same_spot(*a, p.position))
+        {
             out.push(p.position);
+        }
+    }
+    for pt in points {
+        let shared = project.drawn_wires.iter().any(|w| {
+            w.id != wire_id
+                && w.net == Some(net)
+                && project.schematic_drawn_wire_page(w) == page
+                && w.points.iter().any(|q| same_spot(*q, *pt))
+        });
+        if shared && !out.iter().any(|a| same_spot(*a, *pt)) {
+            out.push(*pt);
         }
     }
     out
@@ -77,6 +98,7 @@ fn logical_anchor_to_retain(
     project: &Project,
     page: Id,
     net: Id,
+    wire_id: Id,
     points: &[Point],
     loose_first: bool,
 ) -> Option<Point> {
@@ -86,16 +108,16 @@ fn logical_anchor_to_retain(
     let Some(last) = points.last() else {
         return None;
     };
-    let mut anchors = logical_anchors_on_wire(project, page, net, points);
+    let mut anchors = logical_anchors_on_wire(project, page, net, wire_id, points);
     if loose_first {
         anchors.retain(|a| !same_spot(*a, *first));
-        anchors.into_iter().max_by(|a, b| {
+        anchors.into_iter().min_by(|a, b| {
             distance_along_wire_from_first(points, *a)
                 .total_cmp(&distance_along_wire_from_first(points, *b))
         })
     } else {
         anchors.retain(|a| !same_spot(*a, *last));
-        anchors.into_iter().min_by(|a, b| {
+        anchors.into_iter().max_by(|a, b| {
             distance_along_wire_from_first(points, *a)
                 .total_cmp(&distance_along_wire_from_first(points, *b))
         })
@@ -315,7 +337,8 @@ impl Project {
                 (drawing.wire_page(index), net, w.id)
             };
             let points = self.drawn_wires[index].points.clone();
-            if let Some(anchor) = logical_anchor_to_retain(self, page, net, &points, first) {
+            if let Some(anchor) = logical_anchor_to_retain(self, page, net, wire_id, &points, first)
+            {
                 let Some(wire) = self.drawn_wires.get_mut(index) else {
                     break;
                 };

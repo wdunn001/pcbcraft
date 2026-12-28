@@ -391,7 +391,7 @@ impl<'a> Drawing<'a> {
             || self.wire_end_held_by_label_or_port_on_segment(page, net, skip_wire, at)
     }
 
-    /// True when `at` is an end of `skip_wire` and a label or port of `net` sits on that polyline.
+    /// True when `at` is an end of `skip_wire` and a label or port of `net` sits at `at`.
     fn wire_end_held_by_label_or_port_on_segment(
         &self,
         page: Id,
@@ -415,9 +415,9 @@ impl<'a> Drawing<'a> {
                 && l.kind != "bus"
                 && l.net == net
                 && self.project.schematic_label_page(l) == page
-                && on_polyline(l.position, &wire.points, SAME_SPOT)
+                && same_spot(l.position, at)
         }) || self.project.ports.iter().any(|p| {
-            p.net == net && p.sheet == page && on_polyline(p.position, &wire.points, SAME_SPOT)
+            p.net == net && p.sheet == page && same_spot(p.position, at)
         })
     }
 

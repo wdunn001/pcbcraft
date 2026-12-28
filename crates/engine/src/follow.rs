@@ -2391,12 +2391,20 @@ mod tests {
                 == Some(net),
             "pin should stay on SIG after delete trims to the mid-wire label"
         );
+        let label_pos = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == label)
+            .map(|l| l.position)
+            .ok_or_else(missing)?;
         assert!(
-            s.project
-                .drawn_wires
-                .iter()
-                .any(|w| w.net == Some(net) && w.points.first() == Some(&pin1)),
-            "wire should run from R1 toward the label"
+            s.project.drawn_wires.iter().any(|w| {
+                w.net == Some(net)
+                    && w.points.first() == Some(&pin1)
+                    && w.points.last() == Some(&label_pos)
+            }),
+            "wire should run from R1 to the mid-wire label"
         );
         assert!(
             s.project
@@ -2404,6 +2412,44 @@ mod tests {
                 .iter()
                 .any(|l| l.id == label && l.net == net),
             "label should remain"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_the_start_of_a_teed_trunk_trims_at_the_tee_not_the_far_symbol() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        let r1 = part(&mut s, 0.0, 0.0, 0)?;
+        let r3 = part(&mut s, 20.0, 30.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"GND"}))?)?;
+        let p1 = pin_at(&s, r1, "1")?;
+        let tee = Point::new(20.0, 0.0);
+        let p3 = pin_at(&s, r3, "1")?;
+        let sym = Point::new(45.0, 0.0);
+        run(
+            &mut s,
+            "label.place",
+            json!({"kind":"power","name":"GND","position":sym}),
+        )?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, tee, sym],
+                   "pins":[pin_of(r1, "1")],"net": net}),
+        )?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[tee, p3], "pins":[pin_of(r3, "1")], "net": net}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        run(&mut s, "object.delete", json!({"id": r1}))?;
+        assert_eq!(
+            net_on(&s, r3, "1"),
+            Some(net),
+            "R3 should stay on GND when the trunk is trimmed at the tee"
         );
         assert_eq!(breaks(&s), 0);
         Ok(())

@@ -168,7 +168,9 @@ impl Project {
         } else {
             BTreeSet::new()
         };
-        self.follow_moved_wire_vertices(before, &drag_settled);
+        if before.drawn_wires != self.drawn_wires {
+            self.follow_moved_wire_vertices(before, &drag_settled);
+        }
         Ok(())
     }
 
