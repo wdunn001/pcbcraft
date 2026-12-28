@@ -1,10 +1,23 @@
 # Catalogue français, traduit depuis strings/en.json.
 # Les clés restent identiques ; seules les valeurs sont traduites.
+chooser.empty.import = Aucun fichier de ce type dans ce dossier.
+chooser.title.import = Choisir un fichier à importer
+import.choose = Choisir un fichier…
+import.choose.tip = Choisissez le fichier à importer. Accepte {types}.
+import.choose_first = Choisissez d'abord un fichier.
+import.pick_after_close = La fenêtre d'importation s'est fermée avant l'arrivée du fichier, qui n'a pas été lu.
+import.done = {name} a été importé.
+import.drop_hint = Vous pouvez aussi déposer un fichier sur cette fenêtre.
+import.file = Fichier
+import.not_text = {name} n'est pas un fichier texte et n'a pas été lu.
+import.path.tip = Le fichier à importer. Accepte {types}.
 language.name = Français
 language.direction = ltr
 mixed_line.net_sentence = Le net {name} se termine ici
 app.name = PCBCraft
 app.brand.tip = Revenir à l'écran d'accueil, où l'on ouvre ou débute une conception.
+settings.settings_tab.choose_drawing = Importer un dessin…
+settings.settings_tab.choose_drawing.tip = Choisissez un dessin à importer comme graphiques de carte ou comme contour.
 shell.presence.with_one = Édition avec {name}
 shell.presence.with_many = Édition avec {count} autres
 shell.presence.and_more = {count} de plus

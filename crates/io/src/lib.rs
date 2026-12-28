@@ -110,6 +110,7 @@ pub use bitmap_trace::{
 /// - crates/io/src/bitmap_trace.rs
 pub use schematic_import::{
     import_summary, read_schematic_interchange, read_schematic_interchange_path,
+    read_schematic_interchange_text,
 };
 mod cam;
 mod cam_drill;

@@ -310,7 +310,15 @@ pub fn profile_list() -> Value {
     json!({"profiles": profiles})
 }
 
-/// Exactly one of `id` or `path` for [`profile_read`].
+/// A profile given as text, held to the file size limit.
+fn given_text(text: String) -> Result<String, String> {
+    if text.len() as u64 > pcbcraft_io::MAX_FILE_BYTES {
+        return Err("profile exceeds 8 MiB".into());
+    }
+    Ok(text)
+}
+
+/// Exactly one of `id`, `path` or `text` for [`profile_read`].
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileIdOrPathParams {
@@ -318,6 +326,9 @@ pub struct ProfileIdOrPathParams {
     pub id: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
+    /// Profile TOML as text, for a caller with no file path.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// Loads one interface profile by built-in id, project library, user folder, or
@@ -333,12 +344,15 @@ pub fn profile_read(p: &Project, config: &UserConfig, params: &Value) -> Result<
         .map_err(|e| format!("profile read parameters: {e}"))?;
     let has_id = a.id.as_ref().is_some_and(|s| !s.is_empty());
     let has_path = a.path.as_ref().is_some_and(|s| !s.is_empty());
-    if has_id == has_path {
-        return Err("give exactly one of id or path".into());
+    let has_text = a.text.as_ref().is_some_and(|s| !s.is_empty());
+    if u8::from(has_id) + u8::from(has_path) + u8::from(has_text) != 1 {
+        return Err("give exactly one of id or path or text".into());
     }
     let (text, origin) = if let Some(id) = a.id.filter(|s| !s.is_empty()) {
         let (text, origin) = resolve_profile_by_id(p, config, &id)?;
         (text, origin)
+    } else if let Some(text) = a.text.filter(|s| !s.is_empty()) {
+        (given_text(text)?, "file".into())
     } else {
         let path = a.path.as_ref().ok_or_else(|| "missing path".to_string())?;
         if path.len() > MAX_PATH {
@@ -370,6 +384,9 @@ pub struct ProfileApplyParams {
     /// Filesystem path to a profile TOML; exactly one of this and `id` is allowed.
     #[serde(default)]
     pub path: Option<String>,
+    /// Profile TOML as text, for a caller with no file path.
+    #[serde(default)]
+    pub text: Option<String>,
     /// When non-empty, only these net names join net classes from the profile.
     #[serde(default)]
     pub nets_override: Vec<String>,
@@ -381,7 +398,7 @@ pub struct ProfileApplyParams {
 /// Applies a built-in or file-based interface rule profile to the project.
 ///
 /// # Rules
-/// - Exactly one of `id` or `path` is given; both or neither is refused.
+/// - Exactly one of `id`, `path`, or `text` is given; more than one or none is refused.
 /// - `nets_override` lists at most 128 names of 1 to 128 bytes each.
 ///
 /// # Dependencies
@@ -396,8 +413,9 @@ pub fn profile_apply(
         .map_err(|e| format!("profile apply parameters: {e}"))?;
     let has_id = a.id.as_ref().is_some_and(|s| !s.is_empty());
     let has_path = a.path.as_ref().is_some_and(|s| !s.is_empty());
-    if has_id == has_path {
-        return Err("give exactly one of id or path".into());
+    let has_text = a.text.as_ref().is_some_and(|s| !s.is_empty());
+    if u8::from(has_id) + u8::from(has_path) + u8::from(has_text) != 1 {
+        return Err("give exactly one of id or path or text".into());
     }
     if a.nets_override.len() > 128 {
         return Err("nets_override lists at most 128 names".into());
@@ -410,6 +428,11 @@ pub fn profile_apply(
     let (text, profile_id, origin) = if let Some(id) = a.id.filter(|s| !s.is_empty()) {
         let (text, origin) = resolve_profile_by_id(p, config, &id)?;
         (text, id, origin)
+    } else if let Some(text) = a.text.filter(|s| !s.is_empty()) {
+        let text = given_text(text)?;
+        let doc = interface_profile_from_toml(&text)?;
+        validate_profile_id(&doc.profile.id)?;
+        (text, doc.profile.id, "file".into())
     } else {
         let path = a.path.as_ref().ok_or_else(|| "missing path".to_string())?;
         if path.len() > MAX_PATH {

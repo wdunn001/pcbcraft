@@ -50,6 +50,7 @@ mod hide_layer;
 mod i18n;
 mod images;
 mod impedance_target;
+mod import_dialog;
 mod keymap;
 mod layer_shape;
 mod layers;

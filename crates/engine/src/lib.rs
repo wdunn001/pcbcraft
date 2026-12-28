@@ -274,8 +274,8 @@ pub fn commands() -> Vec<CommandSpec> {
             "project.import",
             "Replace the open design from an interchange board or schematic file on disk in one undo step",
             schema(
-                json!({"format":{"type":"string","enum":["board","schematic"]},"path":{"type":"string","minLength":1,"maxLength":4096}}),
-                &["format", "path"],
+                json!({"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB, in place of reading path"},"format":{"type":"string","enum":["board","schematic"]},"path":{"type":"string","minLength":1,"maxLength":4096}}),
+                &["format"],
             ),
         ),
         (
@@ -953,8 +953,8 @@ pub fn commands() -> Vec<CommandSpec> {
             "dxf.import",
             "Import a DXF drawing from disk as board graphics (lines, arcs, circles, polylines and text); with use_outline a closed Edge polyline also traces the board outline and the whole drawing shifts to the first quadrant",
             schema(
-                json!({"path":{"type":"string","minLength":1,"maxLength":1024},"use_outline":{"type":"boolean"}}),
-                &["path"],
+                json!({"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB, in place of reading path"},"path":{"type":"string","minLength":1,"maxLength":1024},"use_outline":{"type":"boolean"}}),
+                &[],
             ),
         ),
         (
@@ -987,8 +987,8 @@ pub fn commands() -> Vec<CommandSpec> {
             "svg.import",
             "Import an SVG drawing from disk as board graphics (lines, polylines, polygons, rectangles, circles, simple paths and text, in millimetres with the page flipping y up); with use_outline a closed polygon also traces the board outline and the whole drawing shifts to the first quadrant",
             schema(
-                json!({"path":{"type":"string","minLength":1,"maxLength":1024},"use_outline":{"type":"boolean"}}),
-                &["path"],
+                json!({"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB, in place of reading path"},"path":{"type":"string","minLength":1,"maxLength":1024},"use_outline":{"type":"boolean"}}),
+                &[],
             ),
         ),
         (
@@ -1178,8 +1178,8 @@ pub fn commands() -> Vec<CommandSpec> {
             "schematic.import_sheet",
             "Import a sheet file from disk as a new schematic page: components built from the built-in symbol templates with their positions, rotations and properties, and hierarchy ports that join existing nets by name",
             schema(
-                json!({"path":{"type":"string","minLength":1,"maxLength":1024},"name":{"type":"string","minLength":1,"maxLength":128}}),
-                &["path"],
+                json!({"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB, in place of reading path"},"path":{"type":"string","minLength":1,"maxLength":1024},"name":{"type":"string","minLength":1,"maxLength":128}}),
+                &[],
             ),
         ),
         (
@@ -2510,7 +2510,8 @@ pub fn commands() -> Vec<CommandSpec> {
             schema(
                 json!({
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in or library profile id"},
-                    "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"}
+                    "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
+                    "text":{"type":"string","minLength":1,"description":"profile TOML as text"}
                 }),
                 &[],
             ),
@@ -2522,6 +2523,7 @@ pub fn commands() -> Vec<CommandSpec> {
                 json!({
                     "id":{"type":"string","minLength":1,"maxLength":64,"description":"built-in profile id"},
                     "path":{"type":"string","minLength":1,"maxLength":4096,"description":"path to profile TOML"},
+                    "text":{"type":"string","minLength":1,"description":"profile TOML as text"},
                     "nets_override":{"type":"array","items":{"type":"string","minLength":1,"maxLength":128},"maxItems":128,"description":"only assign nets in this list"},
                     "dry_run":{"type":"boolean","default":false}
                 }),
@@ -2796,8 +2798,8 @@ pub fn commands() -> Vec<CommandSpec> {
             "machine.import",
             "Read a machine profile TOML file from disk and upsert it on the design by profile id",
             schema(
-                json!({"path":{"type":"string","minLength":1,"maxLength":4096}}),
-                &["path"],
+                json!({"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB, in place of reading path"},"path":{"type":"string","minLength":1,"maxLength":4096}}),
+                &[],
             ),
         ),
         (
@@ -3679,6 +3681,24 @@ impl Session {
         s.redo.clear();
         s.project.auto_sync = true;
         Ok(s)
+    }
+}
+
+/// The contents of a file to import: the text given, else the file at `path`.
+///
+/// Why: a browser has no path to hand over, so it sends the chosen file's text; `path`
+/// then only names the file and nothing is read from disk.
+///
+/// # Rules
+/// - Given text holds at most 8 MiB.
+///
+/// # Dependencies
+/// - crates/io/src/lib.rs (`read_text`, `MAX_FILE_BYTES`)
+fn import_source(path: &str, text: Option<String>) -> Result<String, Error> {
+    match text {
+        Some(text) if text.len() as u64 <= pcbcraft_io::MAX_FILE_BYTES => Ok(text),
+        Some(_) => Err(Error::Invalid("the file exceeds 8 MiB".into())),
+        None => pcbcraft_io::read_text(std::path::Path::new(path)).map_err(Error::Invalid),
     }
 }
 
@@ -5416,7 +5436,10 @@ struct ArchivePathParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectImportParams {
+    #[serde(default)]
     path: String,
+    #[serde(default)]
+    text: Option<String>,
     format: String,
 }
 /// Parameters of `export.laser_job`: export the board as a laser cutting job.
@@ -6008,11 +6031,6 @@ struct MachineIdParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MachinePathParams {
-    path: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct MachineExportParams {
     id: String,
     path: String,
@@ -6120,6 +6138,15 @@ struct OutputJobPackageParams {
     #[serde(default)]
     variant: Option<String>,
 }
+/// Parameters of `machine.import`: a profile file on disk, or its text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MachineImportParams {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    text: Option<String>,
+}
 /// Parameters of `dxf.import`: read a DXF drawing into board graphics and optionally the board outline.
 ///
 /// # Rules
@@ -6133,7 +6160,10 @@ struct OutputJobPackageParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DxfImportParams {
+    #[serde(default)]
     path: String,
+    #[serde(default)]
+    text: Option<String>,
     #[serde(default)]
     use_outline: bool,
 }
@@ -6164,7 +6194,10 @@ struct EnclosureTransformParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SvgImportParams {
+    #[serde(default)]
     path: String,
+    #[serde(default)]
+    text: Option<String>,
     #[serde(default)]
     use_outline: bool,
 }
@@ -6180,7 +6213,10 @@ struct SvgImportParams {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ImportSheetParams {
+    #[serde(default)]
     path: String,
+    #[serde(default)]
+    text: Option<String>,
     #[serde(default)]
     name: Option<String>,
 }
@@ -12986,18 +13022,26 @@ fn run_command_part_1(
         "project.import" => {
             let a: ProjectImportParams = parse(params)?;
             let path = std::path::Path::new(&a.path);
-            let text = pcbcraft_io::read_text(path).map_err(Error::Invalid)?;
+            let given = a.text.is_some();
+            let text = import_source(&a.path, a.text)?;
             match a.format.as_str() {
                 "schematic" => {
-                    let imported = pcbcraft_io::read_schematic_interchange_path(path, &text)
-                        .map_err(Error::Invalid)?;
+                    // Given text stands alone, so no sub-sheet is read from disk.
+                    let imported = if given {
+                        pcbcraft_io::read_schematic_interchange_text(&text)
+                    } else {
+                        pcbcraft_io::read_schematic_interchange_path(path, &text)
+                    }
+                    .map_err(Error::Invalid)?;
                     let preserved_bytes = 0usize;
                     let summary = pcbcraft_io::import_summary(&imported, preserved_bytes);
                     *p = imported;
                     Ok(summary)
                 }
                 "board" => {
-                    let rules = pcbcraft_io::read_text(&path.with_extension("kicad_pro")).ok();
+                    let rules = (!given)
+                        .then(|| pcbcraft_io::read_text(&path.with_extension("kicad_pro")).ok())
+                        .flatten();
                     let (imported, report) =
                         pcbcraft_io::read_board_interchange_with_rules(&text, rules.as_deref())
                             .map_err(Error::Invalid)?;
@@ -15764,8 +15808,7 @@ fn run_command_part_6(
         }
         "dxf.import" => {
             let a: DxfImportParams = parse(params)?;
-            let text =
-                pcbcraft_io::read_text(std::path::Path::new(&a.path)).map_err(Error::Invalid)?;
+            let text = import_source(&a.path, a.text)?;
             let entities = pcbcraft_io::dxf_entities(&text).map_err(Error::Invalid)?;
             if entities.is_empty() {
                 return Err(Error::Invalid(
@@ -16158,8 +16201,7 @@ fn run_command_part_7(
     match command {
         "svg.import" => {
             let a: SvgImportParams = parse(params)?;
-            let text =
-                pcbcraft_io::read_text(std::path::Path::new(&a.path)).map_err(Error::Invalid)?;
+            let text = import_source(&a.path, a.text)?;
             let entities = pcbcraft_io::svg_entities(&text).map_err(Error::Invalid)?;
             if entities.is_empty() {
                 return Err(Error::Invalid(
@@ -17851,8 +17893,7 @@ fn run_command_part_10(
         }
         "schematic.import_sheet" => {
             let a: ImportSheetParams = parse(params)?;
-            let text =
-                pcbcraft_io::read_text(std::path::Path::new(&a.path)).map_err(Error::Invalid)?;
+            let text = import_source(&a.path, a.text)?;
             let file = pcbcraft_io::sheet_file(&text).map_err(Error::Invalid)?;
             let name = a
                 .name
@@ -23139,12 +23180,11 @@ fn run_command_part_19(
             Ok(json!({"profiles": profiles, "count": profiles.len()}))
         }
         "machine.import" => {
-            let a: MachinePathParams = parse(params)?;
-            if a.path.is_empty() || a.path.len() > 4096 {
+            let a: MachineImportParams = parse(params)?;
+            if a.path.len() > 4096 || (a.path.is_empty() && a.text.is_none()) {
                 return Err(Error::Invalid("import path must be 1 to 4096 bytes".into()));
             }
-            let text =
-                pcbcraft_io::read_text(std::path::Path::new(&a.path)).map_err(Error::Invalid)?;
+            let text = import_source(&a.path, a.text)?;
             let profile = pcbcraft_io::machine_profile_from_toml(&text).map_err(Error::Invalid)?;
             let replaced = upsert_machine_profile(&mut p.machine_profiles, profile.clone())?;
             Ok(json!({"id": profile.id, "replaced": replaced}))
@@ -31951,6 +31991,33 @@ mod tests {
         assert_eq!(keeper.project, before, "a refused import changes nothing");
         std::fs::remove_file(&plain).ok();
         std::fs::remove_file(&path).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn imports_read_given_text_without_a_file() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        let before = s.project.graphics.len();
+        let svg = "<svg width=\"20mm\" height=\"20mm\"><line x1=\"1mm\" y1=\"1mm\" x2=\"9mm\" y2=\"1mm\"/></svg>";
+        s.execute("svg.import", json!({"text": svg}), None)?;
+        assert_eq!(s.project.graphics.len(), before + 1);
+        s.execute(
+            "schematic.import_sheet",
+            json!({"path": "power.json", "text": "{\"components\":[{\"kind\":\"led\",\"position\":{\"x\":1,\"y\":2}}]}"}),
+            None,
+        )?;
+        assert!(s.project.sheets.iter().any(|sheet| sheet.name == "power"));
+        let toml = include_str!("../../io/tests/fixtures/machine-profiles/commarker-b6-mopa.toml");
+        s.execute("machine.import", json!({"text": toml}), None)?;
+        assert!(!s.project.machine_profiles.is_empty());
+        assert!(s.execute("dxf.import", json!({}), None).is_err());
+        let profile = include_str!("../profiles/usb2.toml");
+        let preview = s.profile_preview(&json!({"text": profile}))?;
+        assert_eq!(preview["id"], "usb2");
+        assert!(
+            s.profile_preview(&json!({"text": profile, "id": "usb2"}))
+                .is_err()
+        );
         Ok(())
     }
 

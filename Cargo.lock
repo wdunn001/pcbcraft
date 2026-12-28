@@ -1263,9 +1263,7 @@ dependencies = [
  "faer",
  "libm",
  "num-complex",
- "rayon",
  "thiserror 2.0.24",
- "xingo-sparse",
 ]
 
 [[package]]
@@ -7044,12 +7042,6 @@ dependencies = [
  "libc",
  "windows-sys 0.59.0",
 ]
-
-[[package]]
-name = "xingo-sparse"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4c738d1ee268c5126177b757d6f50d619b9752f783ac7bad28e237c8cf9ef49"
 
 [[package]]
 name = "xkbcommon-dl"

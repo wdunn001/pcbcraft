@@ -13,7 +13,7 @@ use super::*;
 use std::sync::{Arc, Mutex};
 
 /// One dropped file after reading: its name and contents, or why it failed.
-type Read = (String, Result<Vec<u8>, String>);
+pub(crate) type Read = (String, Result<Vec<u8>, String>);
 
 /// What the drop area keeps between frames.
 #[derive(Default)]
@@ -36,7 +36,11 @@ fn import_command(name: &str) -> Option<&'static str> {
 }
 
 /// Read a dropped file into the inbox; a browser read finishes later.
-fn read(file: egui::DroppedFileHandle, inbox: Arc<Mutex<Vec<Read>>>, ctx: egui::Context) {
+pub(crate) fn read(
+    file: egui::DroppedFileHandle,
+    inbox: Arc<Mutex<Vec<Read>>>,
+    ctx: egui::Context,
+) {
     let name = file.path().file_name().map_or_else(
         || file.path().display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -59,7 +63,8 @@ impl App {
     pub(crate) fn dock_file_drop(&mut self, ui: &mut egui::Ui) {
         let (dropped, hovering) =
             ui.input(|i| (i.raw.dropped_files.clone(), !i.raw.hovered_files.is_empty()));
-        for file in dropped {
+        // An open Import window takes dropped files itself.
+        for file in dropped.into_iter().filter(|_| !self.import_window_open()) {
             read(file, self.dock.drop.inbox.clone(), ui.ctx().clone());
         }
         let default_note = t!("library.drop.default_note");

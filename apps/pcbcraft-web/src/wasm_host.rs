@@ -102,6 +102,13 @@ impl ProjectHost for WasmHost {
 
     fn request_open(&mut self) {
         OPEN_CANCELLED.with(|slot| *slot.borrow_mut() = false);
+        self.input.set_accept(OPEN_ACCEPT);
+        self.trigger_open();
+    }
+
+    fn request_open_types(&mut self, accept: &str) {
+        OPEN_CANCELLED.with(|slot| *slot.borrow_mut() = false);
+        self.input.set_accept(accept);
         self.trigger_open();
     }
 

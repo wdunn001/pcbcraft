@@ -59,6 +59,225 @@ fn key(key: egui::Key) -> egui::Event {
     }
 }
 
+/// Labels in the File menu popup, same set as `a_newcomer_reads_the_final_file_menu_in_order`.
+const FILE_MENU_LABELS: &[&str] = &[
+    "New",
+    "Open\u{2026}",
+    "Open recent",
+    "Save",
+    "Save as\u{2026}",
+    "Compare with another design\u{2026}",
+    "Import",
+    "Export",
+    "Copy picture",
+    "Generate fabrication files",
+    "Project settings\u{2026}",
+    "Close project",
+];
+
+/// Press an item in the open File menu popup, not a tool bar control that shares
+/// its label.
+fn tap_file_menu_item(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let mut seen: Vec<(String, egui::Pos2, egui::Vec2)> = Vec::new();
+    for shape in &output.shapes {
+        let egui::Shape::Text(text) = &shape.shape else {
+            continue;
+        };
+        let word = text.galley.text().to_string();
+        if FILE_MENU_LABELS.contains(&word.as_str()) {
+            seen.push((word, text.pos, text.galley.size()));
+        }
+    }
+    if seen.is_empty() {
+        return Err("the File menu is not open".to_owned());
+    }
+    // The open menu is the vertical stack most of these labels share; the Files
+    // tool bar paints the same words farther right.
+    let column = seen
+        .iter()
+        .map(|(_, at, _)| at.x)
+        .max_by_key(|x| {
+            seen.iter()
+                .filter(|(_, o, _)| (o.x - x).abs() < 1.0)
+                .count()
+        })
+        .ok_or_else(|| "could not find the File menu column".to_owned())?;
+    let (_, pos, size) = seen
+        .into_iter()
+        .find(|(word, at, _)| word == label && (at.x - column).abs() < 1.0)
+        .ok_or_else(|| format!("{label} is not in the open File menu"))?;
+    tap_at(ctx, app, pos + size / 2.0)
+}
+
+/// Row height on the Recent projects list (name plus when it was opened).
+const RECENT_ROW_HEIGHT: f32 = crate::ui_kit::rows::FINDING_ROW_HEIGHT;
+
+/// Click Open on the recent row whose name is `project_name`.
+fn tap_recent_row_open(
+    ctx: &egui::Context,
+    app: &mut App,
+    project_name: &str,
+) -> Result<(), String> {
+    let mut row_y = None;
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape
+                && t.galley.text() == project_name
+            {
+                let center = t.pos + t.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) && center.y >= TOOL_BAR_BOTTOM {
+                    row_y = Some(center.y);
+                    break;
+                }
+            }
+        }
+        if row_y.is_some() {
+            break;
+        }
+    }
+    let row_y = row_y.ok_or_else(|| format!("{project_name} is not in Recent projects"))?;
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let at = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Text(t) = &shape.shape
+                    && t.galley.text() == t!("files.details.open")
+                {
+                    let center = t.pos + t.galley.size() / 2.0;
+                    if shape.clip_rect.contains(center)
+                        && center.y >= TOOL_BAR_BOTTOM
+                        && (center.y - row_y).abs() <= RECENT_ROW_HEIGHT / 2.0
+                    {
+                        return Some(center);
+                    }
+                }
+                None
+            })
+            .next_back();
+        if let Some(pos) = at {
+            return tap_at(ctx, app, pos);
+        }
+    }
+    Err(format!("Open is not on the recent row for {project_name}"))
+}
+
+/// True when `value` is painted in the Files stat card whose caption is `caption`.
+///
+/// Card captions use the section caption style, which uppercases the label on screen.
+/// Counts use the display role; the board shape card paints its detail in caption size.
+fn card_shows_value(
+    ctx: &egui::Context,
+    app: &mut App,
+    caption: &str,
+    value: &str,
+) -> Result<bool, String> {
+    let painted_caption = caption.to_uppercase();
+    let expect_display = !value.contains(',');
+    let min_height = crate::fonts::SIZE_DISPLAY - 4.0;
+    for _ in 0..6 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let captions: Vec<(egui::Pos2, egui::Vec2)> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Text(t) = &shape.shape {
+                    let words = t.galley.text();
+                    (words == painted_caption || words == caption)
+                        .then_some((t.pos, t.galley.size()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (cap_pos, cap_size) in captions {
+            let col_min_x = cap_pos.x - 8.0;
+            // Parts, nets and checks paint the count under the caption. The board shape card
+            // lays the preview beside the name and detail line, so the detail sits farther right.
+            let col_max_x = if value.contains(',') {
+                cap_pos.x + 380.0
+            } else {
+                cap_pos.x + cap_size.x.max(72.0) + 96.0
+            };
+            let row_min_y = cap_pos.y + cap_size.y - 2.0;
+            let row_max_y = cap_pos.y + 200.0;
+            let found = output.shapes.iter().any(|shape| {
+                if let egui::Shape::Text(t) = &shape.shape
+                    && t.galley.text() == value
+                {
+                    if expect_display && t.galley.size().y < min_height {
+                        return false;
+                    }
+                    let center = t.pos + t.galley.size() / 2.0;
+                    return center.x >= col_min_x
+                        && center.x <= col_max_x
+                        && center.y >= row_min_y
+                        && center.y <= row_max_y;
+                }
+                false
+            });
+            if found {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Press a gated control in the stat card whose caption is `caption`.
+///
+/// Several cards share the same link label (for example Open Findings on Checks
+/// and on Next). This helper only hits a control in the column under `caption`.
+fn tap_stat_card_control(
+    ctx: &egui::Context,
+    app: &mut App,
+    caption: &str,
+    control_id: &str,
+) -> Result<(), String> {
+    let painted_caption = caption.to_uppercase();
+    for _ in 0..6 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let column = output.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(t) = &shape.shape {
+                let words = t.galley.text();
+                (words == painted_caption || words == caption).then(|| {
+                    let cap_pos = t.pos;
+                    let cap_size = t.galley.size();
+                    (
+                        cap_pos.x - 8.0,
+                        cap_pos.x + cap_size.x.max(72.0) + 96.0,
+                        cap_pos.y,
+                    )
+                })
+            } else {
+                None
+            }
+        });
+        let Some((col_min_x, col_max_x, cap_y)) = column else {
+            continue;
+        };
+        let row_max_y = cap_y + 280.0;
+        if let Some(control) = super::audit::controls(ctx, app).into_iter().find(|c| {
+            c.enabled && c.id.as_deref() == Some(control_id) && {
+                let center = c.rect.center();
+                center.x >= col_min_x
+                    && center.x <= col_max_x
+                    && center.y > cap_y
+                    && center.y < row_max_y
+            }
+        }) {
+            return tap_at(ctx, app, control.rect.center());
+        }
+    }
+    Err(format!(
+        "{control_id} is not in the {caption} stat card column"
+    ))
+}
+
 #[test]
 fn a_newcomer_opens_files_and_sees_the_project_summary() -> Result<(), String> {
     let recents = IsolatedRecents::new()?;
@@ -593,5 +812,192 @@ fn a_newcomer_reads_what_the_app_is_doing_while_it_loads() -> Result<(), String>
             "step {step} paints '{expected_line}'"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_four_counts_on_the_files_page() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, _) = files_tab(&recents)?;
+    let settled = waits_until(&ctx, &mut app, |app| !app.checking());
+    assert!(
+        settled,
+        "board checks finish before the Checks card is read"
+    );
+    let parts = app.project.components.len();
+    let nets = app.project.nets.len();
+    assert!(parts > 0, "the sample design has parts to count");
+    assert!(nets > 0, "the sample design has nets to count");
+    let (errors, warnings) = app.findings().counts().strip();
+    let checks = if errors > 0 {
+        errors.to_string()
+    } else if warnings > 0 {
+        warnings.to_string()
+    } else {
+        "0".to_owned()
+    };
+    let view = crate::shape_preview::view_of(&app.project.board);
+    let shape_detail = t!(
+        "files.shape.detail",
+        corners = app
+            .catalog
+            .plural("files.shape.corners", view.corners as u64),
+        cutouts = app
+            .catalog
+            .plural("files.shape.cutouts", view.cutouts.len() as u64),
+        holes = app
+            .catalog
+            .plural("files.shape.holes", view.holes.len() as u64)
+    );
+    for (caption, value) in [
+        (t!("files.stat.parts"), parts.to_string()),
+        (t!("files.stat.nets"), nets.to_string()),
+        (t!("files.stat.checks"), checks),
+        (t!("files.card.shape"), shape_detail),
+    ] {
+        assert!(
+            card_shows_value(&ctx, &mut app, &caption, &value)?,
+            "the {caption} card shows {value}, not another number on the page"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_a_recent_project_from_the_files_page() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, files) = files_tab(&recents)?;
+    authoring::tests::tap(&ctx, &mut app, "alpha")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(app.tab, Tab::Files, "one click only selects the row");
+    assert_eq!(
+        app.files_home.selected(),
+        Some(files[0].as_str()),
+        "one click selects the row"
+    );
+    tap_recent_row_open(&ctx, &mut app, "alpha")?;
+    assert_eq!(
+        app.path, files[0],
+        "Open on the row loads the project you picked"
+    );
+    assert_eq!(app.tab, Tab::Schematic, "and takes you to the drawing");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_the_files_open_page_from_the_file_menu() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, _) = files_tab(&recents)?;
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_file_menu_item(&ctx, &mut app, &t!("menu.file.open"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.tab,
+        Tab::Files,
+        "File > Open keeps you on the Files tab"
+    );
+    assert_eq!(
+        app.files_home.page,
+        files_home::Page::Open,
+        "File > Open shows the same page as the tool bar Open control"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_runs_a_command_from_the_files_page_and_gets_the_menu_result() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, files) = files_tab(&recents)?;
+    app.path = files[1].clone();
+    type_into(&ctx, &mut app, "textinput:Project name", "From toolbar")?;
+    let revision_before_toolbar_save = app.revision;
+    app.message.clear();
+    tap_strip(&ctx, &mut app, "button:Save")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.message.starts_with("Saved to"),
+        "Save on the tool bar answers when the message was cleared: {}",
+        app.message
+    );
+    assert_eq!(
+        app.saved_revision,
+        Some(revision_before_toolbar_save),
+        "Save on the tool bar records the revision"
+    );
+    let on_disk_toolbar =
+        pcbcraft_io::load(std::path::Path::new(&files[1])).map_err(|e| e.to_string())?;
+    assert_eq!(
+        on_disk_toolbar.name, "From toolbar",
+        "the tool bar save wrote the project name to disk"
+    );
+    type_into(&ctx, &mut app, "textinput:Project name", "From menu")?;
+    assert_ne!(
+        app.saved_revision,
+        Some(app.revision),
+        "the edit is unsaved before File > Save"
+    );
+    let revision_before_menu_save = app.revision;
+    app.message.clear();
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_file_menu_item(&ctx, &mut app, &t!("menu.file.save"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.message.starts_with("Saved to"),
+        "File > Save answers when the message was cleared: {}",
+        app.message
+    );
+    assert_eq!(
+        app.saved_revision,
+        Some(revision_before_menu_save),
+        "File > Save records the revision"
+    );
+    let on_disk = pcbcraft_io::load(std::path::Path::new(&files[1])).map_err(|e| e.to_string())?;
+    assert_eq!(
+        on_disk.name, "From menu",
+        "the menu save wrote the project name to disk"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_no_made_files_and_taps_the_button_to_manufacture() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, _) = files_tab(&recents)?;
+    assert!(
+        paints_text(&ctx, &mut app, "Nothing made yet")?,
+        "Made files explains that nothing was generated yet"
+    );
+    tap_id(&ctx, &mut app, "button:Open Manufacture")?;
+    assert_eq!(
+        app.tab,
+        Tab::PlotFiles,
+        "the Next card sends you to Manufacture"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicks_the_checks_card_and_the_findings_sheet_opens() -> Result<(), String> {
+    let recents = IsolatedRecents::new()?;
+    let (ctx, mut app, _) = files_tab(&recents)?;
+    // Findings is the default tab, so start on another one.
+    app.region().bottom_tab = "console".to_owned();
+    tap_stat_card_control(
+        &ctx,
+        &mut app,
+        &t!("files.stat.checks"),
+        "button:Open Findings",
+    )?;
+    assert!(
+        app.region().bottom_open,
+        "the Checks card opens the Findings sheet"
+    );
+    assert_eq!(
+        app.region().bottom_tab,
+        "findings",
+        "the Checks card selects the Findings tab, not Output or Console"
+    );
     Ok(())
 }

@@ -358,7 +358,6 @@ const KNOWN_REFLOW_DEFECTS: &[&str] = &[
     "Project settings, Electrical rules: \"Each cell is what happens when\" ends at 427",
     "Project settings, Machines: \"A project keeps its own copy o\" ends at 408",
     "Project settings, Machines: \"Add one from the library. The \" ends at 325",
-    "Save as dialog: \"The whole design in PCBCraft's\" ends at 461",
 ];
 
 fn spill_at(screen: &str, ctx: &egui::Context, app: &mut App) -> Vec<String> {

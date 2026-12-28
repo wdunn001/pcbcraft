@@ -8,6 +8,7 @@ use std::sync::MutexGuard;
 /// - crates/mcp/src/project_host.rs
 /// - apps/pcbcraft-web/src/wasm_host.rs
 /// - crates/ui-egui/src/e2e/webfs.rs
+/// - crates/ui-egui/src/e2e/import_dialog.rs
 ///
 /// The UI asks the provider and never touches the file system itself. A provider
 /// that moves bytes (`takes_bytes` is true) picks files to open, downloads one
@@ -21,6 +22,10 @@ pub trait ProjectHost {
     }
     /// Ask the user to pick a file; the bytes arrive later through `pick_open`.
     fn request_open(&mut self) {}
+    /// As `request_open`, offering only the named endings, such as `.svg,.dxf`.
+    fn request_open_types(&mut self, _accept: &str) {
+        self.request_open();
+    }
     /// Return the next user-picked file, if one is ready.
     fn pick_open(&mut self) -> Option<(String, Vec<u8>)>;
     /// True once when the user closed the file picker without choosing a file.

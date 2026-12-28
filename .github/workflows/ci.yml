@@ -113,6 +113,10 @@ jobs:
         with:
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Before the first xtask step: the xtask alias builds without --locked and would rewrite a
+      # stale Cargo.lock, hiding it from every later --locked command.
+      - name: Cargo.lock is up to date
+        run: cargo update --workspace --locked
       - name: Lint
         run: cargo xtask lint --json
       # A pull request that changes the app, the engine or the site needs a change file, unless it
