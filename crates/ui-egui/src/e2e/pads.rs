@@ -100,7 +100,7 @@ fn a_newcomer_adds_a_pad_to_the_board() -> Result<(), String> {
     );
     // The Layers tree lists the new part.
     app.region().left_tab = "layers".to_owned();
-    open_tree_row(&ctx, &mut app, "components");
+    open_tree_row(&ctx, &mut app, "side:top/components");
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         scrolled_to(&ctx, &mut app, &reference)?,
@@ -245,6 +245,48 @@ fn a_newcomer_places_a_test_pad_in_the_schematic() -> Result<(), String> {
         "the board pad is on the wired net"
     );
     assert!(members_text(&app, net).contains(&pad.reference));
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_pad_and_sees_bare_copper_with_no_part_fields() -> Result<(), String> {
+    let (ctx, mut app) = sample_app(Tab::Pcb);
+    tap_strip(&ctx, &mut app, "button:Pad")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.canvas_click(Point::new(-25.0, -17.0), 1.0);
+    tap_strip(&ctx, &mut app, "button:Select")?;
+    let f = pad_part(&app).ok_or_else(|| format!("no pad dropped: {}", app.message))?;
+    let (id, component) = (f.id, f.component);
+    app.select(Some(id));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for text in [
+        "Sourcing",
+        "SOURCING",
+        "Include in parts list",
+        "Include in placement file",
+        "Assign footprint in Library",
+    ] {
+        assert!(
+            !scrolled_to(&ctx, &mut app, text)?,
+            "a bare pad's Properties has no {text}"
+        );
+    }
+    let reference = app
+        .project
+        .component(component)
+        .map(|c| c.reference.clone())
+        .ok_or("no part")?;
+    let c = app.project.component(component).ok_or("no part")?;
+    assert!(!c.in_placement(), "a bare pad is not in the placement file");
+    app.change_tab(Tab::Board3d);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let mesh = pcbcraft_io::board_mesh(&app.project, pcbcraft_io::MeshLayers::default())?;
+    assert!(
+        mesh.parts
+            .iter()
+            .all(|m| m.kind != pcbcraft_io::PartKind::Body || m.name != reference),
+        "the 3D view draws no body over the pad"
+    );
     Ok(())
 }
 

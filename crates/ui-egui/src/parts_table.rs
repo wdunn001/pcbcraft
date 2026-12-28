@@ -234,6 +234,7 @@ impl App {
         self.project
             .components
             .iter()
+            .filter(|c| !c.is_bare_pad())
             .map(|c| {
                 let footprint = match &c.library_footprint {
                     Some(f) => f.definition.name.clone(),

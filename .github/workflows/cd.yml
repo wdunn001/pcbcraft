@@ -24,6 +24,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
+  # What is deployed is compiled here from source, never out of the runners' shared compile cache.
+  RUSTC_WRAPPER: ""
 
 jobs:
   deploy-site:

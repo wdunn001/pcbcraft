@@ -717,9 +717,13 @@ fn top_level(env: &Env) -> Vec<Row> {
     let mut comps = counted(
         row("", "components", RowKind::Layer, t!("tree.section.parts")),
         if env.tab == TreeTab::Layout {
-            board.footprints.len()
+            board
+                .footprints
+                .iter()
+                .filter(|f| !is_bare_pad(env.project, f.component))
+                .count()
         } else {
-            env.project.components.len()
+            part_count(env.project)
         },
         true,
     );
@@ -738,6 +742,22 @@ fn top_level(env: &Env) -> Vec<Row> {
 /// True when the part is soldered on the top (`front`) or bottom side.
 fn on_side(f: &pcbcraft_doc::Footprint, front: bool) -> bool {
     f.side.is_none_or(|l| l == Layer::Front) == front
+}
+
+/// True when the component is only copper or a hole, so it is not counted as a part.
+fn is_bare_pad(project: &Project, component: Id) -> bool {
+    project
+        .component(component)
+        .is_some_and(pcbcraft_doc::Component::is_bare_pad)
+}
+
+/// The number of parts in the design, bare pads left out.
+fn part_count(project: &Project) -> usize {
+    project
+        .components
+        .iter()
+        .filter(|c| !c.is_bare_pad())
+        .count()
 }
 
 fn footprint_row(
@@ -1194,7 +1214,11 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
         }
         ["components"] => {
             let labels = (t!("tree.side.top"), t!("tree.side.bottom"));
-            for f in &board.footprints {
+            for f in board
+                .footprints
+                .iter()
+                .filter(|f| !is_bare_pad(project, f.component))
+            {
                 out.push(footprint_row(project, key, f, (&labels.0, &labels.1)));
             }
         }
@@ -1384,7 +1408,7 @@ fn schematic_children(env: &Env, key: &str) -> Vec<Row> {
             }
             let mut comps = counted(
                 row("", "components", RowKind::Layer, t!("tree.section.parts")),
-                project.components.len(),
+                part_count(project),
                 true,
             );
             comps.swatch = Some(c.ink);
@@ -1451,7 +1475,7 @@ fn schematic_children(env: &Env, key: &str) -> Vec<Row> {
             }
         }
         ["components"] => {
-            for comp in &project.components {
+            for comp in project.components.iter().filter(|c| !c.is_bare_pad()) {
                 out.push(component_row(key, comp));
             }
         }
@@ -1743,10 +1767,14 @@ pub(crate) fn reveal_path(env: &Env, id: Id) -> Option<(Vec<String>, String)> {
                 format!("edge/cut:{id}")
             } else if board.holes.iter().any(|h| h.id == id) {
                 format!("drills/hole:{id}")
-            } else if board.footprints.iter().any(|f| f.id == id) {
-                format!("components/fp:{id}")
             } else {
-                return None;
+                let f = board.footprints.iter().find(|f| f.id == id)?;
+                if is_bare_pad(project, f.component) {
+                    // A bare pad is listed under the pads of its side, not under Parts.
+                    format!("{}/components/fp:{id}", side_key(f.board_side()))
+                } else {
+                    format!("components/fp:{id}")
+                }
             }
         }
         TreeTab::Schematic => {
