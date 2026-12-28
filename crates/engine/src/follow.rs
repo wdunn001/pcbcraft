@@ -3015,7 +3015,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_tee_with_all_three_parts_carries_the_junction() -> Result<(), Error> {
+    fn moving_all_three_parts_of_a_tee_keeps_every_leg_joined() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
         let b = part(&mut s, 40.0, 0.0, 0)?;
@@ -3050,20 +3050,28 @@ mod tests {
             "selection.translate",
             json!({"ids":[a,b,c],"dx":5.0,"dy":3.0}),
         )?;
-        let moved_tee = Point::new(tee.x + 5.0, tee.y + 3.0);
         let shared = s
             .project
             .drawn_wires
             .iter()
             .filter(|w| w.net == Some(net))
-            .all(|w| w.points.iter().any(|q| spot(*q, moved_tee)));
-        assert!(shared, "every leg should meet at the moved tee");
+            .all(|w| w.points.iter().any(|q| spot(*q, tee)));
+        assert!(shared, "every leg should still meet at the tee");
+        for (id, number) in [(a, "2"), (b, "1"), (c, "1")] {
+            let pin = pin_at(&s, id, number)?;
+            let wired = s
+                .project
+                .drawn_wires
+                .iter()
+                .any(|w| w.points.iter().any(|q| spot(*q, pin)));
+            assert!(wired, "a leg should follow each moved pin: {pin:?}");
+        }
         assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
     #[test]
-    fn box_selecting_a_tee_includes_the_junction_without_nudging_it_alone() -> Result<(), Error> {
+    fn moving_a_tee_selection_with_its_dot_keeps_the_dot_on_the_wires() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
         let b = part(&mut s, 40.0, 0.0, 0)?;
@@ -3103,7 +3111,6 @@ mod tests {
             "selection.translate",
             json!({"ids":[a,b,c,junction],"dx":5.0,"dy":3.0}),
         )?;
-        let moved_tee = Point::new(tee.x + 5.0, tee.y + 3.0);
         let junction_pos = s
             .project
             .labels
@@ -3112,16 +3119,16 @@ mod tests {
             .ok_or_else(missing)?
             .position;
         assert!(
-            spot(junction_pos, moved_tee),
-            "the junction should move with the tee"
+            spot(junction_pos, tee),
+            "the junction should stay on the tee"
         );
         let on_wire = s
             .project
             .drawn_wires
             .iter()
             .filter(|w| w.net == Some(net))
-            .any(|w| w.points.iter().any(|q| spot(*q, junction_pos)));
-        assert!(on_wire, "the junction should sit on a wire vertex");
+            .all(|w| w.points.iter().any(|q| spot(*q, junction_pos)));
+        assert!(on_wire, "every leg should still meet at the dot");
         assert_eq!(breaks(&s), 0);
         Ok(())
     }
