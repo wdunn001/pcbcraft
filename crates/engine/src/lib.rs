@@ -3037,7 +3037,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "selection.paste",
             "Paste a text clipboard selection at an offset, renumbering references when asked and matching nets by name",
             schema(
-                json!({"text":{"type":"string","minLength":1,"maxLength":524288},"offset":point_schema(),"renumber":{"type":"boolean","default":true},"sheet":id_schema()}),
+                json!({"text":{"type":"string","minLength":1,"maxLength":524288},"offset":point_schema(),"renumber":{"type":"boolean","default":true},"sheet":{"type":"integer","minimum":0}}),
                 &["text", "offset"],
             ),
         ),

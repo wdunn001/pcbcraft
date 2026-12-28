@@ -30,6 +30,8 @@ use crate::schematic_connections::{
 };
 use crate::{DrawnWire, Id, Project};
 use pcbcraft_geom::Point;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 type Owner<'a> = ConnectionOwner<'a>;
 type Anchor<'a> = ConnectionPoint<'a>;
@@ -156,10 +158,12 @@ impl Project {
         let pin_geometry_changed = self.components != before.components
             || self.labels != before.labels
             || self.ports != before.ports;
-        if pin_geometry_changed {
-            self.follow_moved_pins_inner(before, &mut new_id)?;
-        }
-        self.follow_moved_wire_vertices(before);
+        let drag_settled = if pin_geometry_changed {
+            self.follow_moved_pins_inner(before, &mut new_id)?
+        } else {
+            BTreeSet::new()
+        };
+        self.follow_moved_wire_vertices(before, &drag_settled);
         Ok(())
     }
 
@@ -167,7 +171,7 @@ impl Project {
         &mut self,
         before: &Project,
         new_id: &mut impl FnMut() -> Result<Id, String>,
-    ) -> Result<(), String> {
+    ) -> Result<BTreeSet<Id>, String> {
         let old = anchors(before, true);
         let now = anchors(self, false);
         let at_now = |owner: Owner<'_>| now.iter().find(|a| a.owner == owner);
@@ -194,7 +198,7 @@ impl Project {
             })
             .collect();
         if moves.is_empty() {
-            return Ok(());
+            return Ok(BTreeSet::new());
         }
         // Connections to keep by a new wire: from the moved point to what stayed.
         let mut bridges: Vec<(Id, Id, Point, Point)> = vec![];
@@ -236,7 +240,7 @@ impl Project {
                 bridges.push((net, m.page, m.to, is.at));
             }
         }
-        self.drag_wires(before, &moves);
+        let drag_settled = self.drag_wires(before, &moves);
         for (net, page, from, to) in bridges {
             let joined = self.drawn_wires.iter().any(|w| {
                 let ends = [w.points.first(), w.points.last()];
@@ -259,10 +263,11 @@ impl Project {
                 self.schematic_pages.insert(id, page);
             }
         }
-        Ok(())
+        Ok(drag_settled)
     }
 
-    fn drag_wires(&mut self, before: &Project, moves: &[(usize, Move)]) {
+    fn drag_wires(&mut self, before: &Project, moves: &[(usize, Move)]) -> BTreeSet<Id> {
+        let mut settled = BTreeSet::new();
         let mut doomed: Vec<Id> = vec![];
         let mut junctions: Vec<(Id, Point)> = vec![];
         let mut repaged: Vec<(Id, Id)> = vec![];
@@ -293,6 +298,7 @@ impl Project {
                 && a.new_page == b.new_page
             {
                 repaged.push((id, a.new_page));
+                settled.insert(id);
                 continue;
             }
             let (start, end) = (
@@ -359,6 +365,7 @@ impl Project {
                 wire.points = was.points.clone();
             } else {
                 wire.points = points;
+                settled.insert(id);
             }
         }
         self.schematic_pages.extend(repaged);
@@ -370,7 +377,9 @@ impl Project {
         self.drawn_wires.retain(|w| !doomed.contains(&w.id));
         for id in doomed {
             self.schematic_pages.remove(&id);
+            settled.insert(id);
         }
+        settled
     }
 
     /// After a bus polyline moves, carry its label and member stubs with it.
@@ -421,54 +430,96 @@ impl Project {
     }
 
     /// Move wire ends that sat on a vertex another wire dragged away.
-    fn follow_moved_wire_vertices(&mut self, before: &Project) {
-        let mut shifts: Vec<(Id, Option<Id>, Point, Point)> = vec![];
-        for w in &self.drawn_wires {
-            let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
-                continue;
-            };
-            if was.points.len() != w.points.len() {
-                continue;
-            }
-            for (old, new) in was.points.iter().zip(&w.points) {
-                if !same(*old, *new) {
-                    shifts.push((w.id, w.net, *old, *new));
-                }
-            }
-        }
-        let wire_meta: Vec<(Id, Id, Option<Id>)> = self
+    fn follow_moved_wire_vertices(&mut self, before: &Project, drag_settled: &BTreeSet<Id>) {
+        let wire_pages: Vec<(Id, Id, Option<Id>)> = self
             .drawn_wires
             .iter()
             .map(|w| (w.id, self.schematic_drawn_wire_page(w), w.net))
             .collect();
-        for (skip, skip_net, from, to) in shifts {
-            let page = wire_meta
+        let before_anchor_at = |page: Id, at: Point| -> bool {
+            anchors(before, true)
                 .iter()
-                .find(|(id, ..)| *id == skip)
+                .any(|a| a.page == page && same(a.at, at))
+        };
+        let mut shifts: Vec<(Id, Option<Id>, Id, Point, Point)> = vec![];
+        for w in &self.drawn_wires {
+            if drag_settled.contains(&w.id) {
+                continue;
+            }
+            let Some(was) = before.drawn_wires.iter().find(|x| x.id == w.id) else {
+                continue;
+            };
+            let page = wire_pages
+                .iter()
+                .find(|(id, ..)| *id == w.id)
                 .map(|(_, p, _)| *p)
                 .unwrap_or(0);
-            for wire in &mut self.drawn_wires {
-                if wire.id == skip {
+            for (from, to) in wire_vertex_shifts(&was.points, &w.points) {
+                let on_end = was.points.first().is_some_and(|p| same(*p, from))
+                    || was.points.last().is_some_and(|p| same(*p, from));
+                if on_end && before_anchor_at(page, from) {
                     continue;
                 }
-                let Some((_, wire_page, wire_net)) =
-                    wire_meta.iter().find(|(id, ..)| *id == wire.id)
-                else {
+                shifts.push((w.id, w.net, page, from, to));
+            }
+        }
+        let mut updates: BTreeMap<(Id, usize), Point> = BTreeMap::new();
+        for (skip, skip_net, page, from, to) in shifts {
+            for (wire_id, wire_page, wire_net) in &wire_pages {
+                if *wire_id == skip || drag_settled.contains(wire_id) {
                     continue;
-                };
+                }
                 if *wire_page != page || *wire_net != skip_net {
                     continue;
                 }
-                if wire.points.first().is_some_and(|p| same(*p, from)) {
-                    wire.points[0] = to;
+                let Some(was_wire) = before.drawn_wires.iter().find(|x| x.id == *wire_id) else {
+                    continue;
+                };
+                for (idx, pt) in was_wire.points.iter().enumerate() {
+                    if same(*pt, from) {
+                        updates.insert((*wire_id, idx), to);
+                    }
                 }
-                let last = wire.points.len().saturating_sub(1);
-                if wire.points.last().is_some_and(|p| same(*p, from)) {
-                    wire.points[last] = to;
+            }
+        }
+        for ((wire_id, idx), to) in updates {
+            if let Some(wire) = self.drawn_wires.iter_mut().find(|w| w.id == wire_id) {
+                if idx < wire.points.len() {
+                    wire.points[idx] = to;
                 }
             }
         }
     }
+}
+
+/// Each vertex of `old` that is not at the same spot in `new`.
+fn wire_vertex_shifts(old: &[Point], new: &[Point]) -> Vec<(Point, Point)> {
+    if old.len() == new.len() {
+        return old
+            .iter()
+            .zip(new.iter())
+            .filter(|(a, b)| !same(**a, **b))
+            .map(|(a, b)| (*a, *b))
+            .collect();
+    }
+    let mut out = Vec::new();
+    for (i, old_pt) in old.iter().enumerate() {
+        if new.iter().any(|p| same(*p, *old_pt)) {
+            continue;
+        }
+        if i == 0 || i + 1 == old.len() {
+            continue;
+        }
+        let Some(new_pt) = new
+            .iter()
+            .filter(|p| !old.iter().any(|o| same(**p, *o)))
+            .min_by(|a, b| a.distance(old_pt).total_cmp(&b.distance(old_pt)))
+        else {
+            continue;
+        };
+        out.push((*old_pt, *new_pt));
+    }
+    out
 }
 
 /// The points of a square run from `from` towards `to`, without `to` itself.

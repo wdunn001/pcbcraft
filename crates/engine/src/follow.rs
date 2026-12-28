@@ -1132,7 +1132,7 @@ mod tests {
             &mut s,
             "wire.place",
             json!({"points":[p1, bend, p2],
-                   "pins":[pin_of(a, "2"), pin_of(b, "1")],"net":net}),
+                   "pins":[pin_of(a, "1"), pin_of(b, "1")],"net":net}),
         )?;
         let trunk = s.project.drawn_wires[0].id;
         let c = part(&mut s, bend.x, bend.y + 20.0, 0)?;
@@ -1271,6 +1271,94 @@ mod tests {
             json!({"id": bus_id, "delta": {"x": 4.0, "y": 0.0}}),
         )?;
         assert_eq!(points(&s, stub_main)?, stub_before);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_a_part_with_two_adjacent_net_pins_keeps_each_wire_on_its_pin() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 0.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"GND"}))?)?;
+        let p1 = pin_at(&s, r, "1")?;
+        let p2 = pin_at(&s, r, "2")?;
+        let leg1 = Point::new(p1.x, p1.y - 10.0);
+        let leg2 = Point::new(p2.x, p2.y - 10.0);
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1, leg1], "pins":[pin_of(r, "1")], "net": net}),
+        )?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p2, leg2], "pins":[pin_of(r, "2")], "net": net}),
+        )?;
+        let dx = p2.x - p1.x;
+        run(
+            &mut s,
+            "component.move",
+            json!({"id": r, "delta": {"x": dx, "y": 0.0}}),
+        )?;
+        let p1_after = pin_at(&s, r, "1")?;
+        let p2_after = pin_at(&s, r, "2")?;
+        for wire in &s.project.drawn_wires {
+            let start = wire.points[0];
+            let end = *wire.points.last().ok_or_else(missing)?;
+            assert!(
+                start.distance(p1_after) < 0.1 || start.distance(p2_after) < 0.1,
+                "each wire should still start on its pin: {start:?}"
+            );
+            assert!(
+                end.distance(p1_after) > 0.1 && end.distance(p2_after) > 0.1,
+                "wire ends should stay distinct from the pins they do not use"
+            );
+        }
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_one_wire_off_a_shared_pin_leaves_the_other_wire_on_the_pin() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 0.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let pin = pin_at(&s, r, "1")?;
+        let away = Point::new(pin.x, pin.y - 15.0);
+        let side = Point::new(pin.x - 15.0, pin.y);
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, away], "pins":[pin_of(r, "1")], "net": net}),
+        )?;
+        let stay = s.project.drawn_wires[0].id;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, side], "pins":[pin_of(r, "1")], "net": net}),
+        )?;
+        let drag = s.project.drawn_wires[1].id;
+        run(
+            &mut s,
+            "wire.set_point",
+            json!({
+                "id": drag,
+                "index": 0,
+                "position": {"x": side.x - 5.0, "y": side.y}
+            }),
+        )?;
+        let pin_after = pin_at(&s, r, "1")?;
+        let stay_start = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == stay)
+            .ok_or_else(missing)?
+            .points[0];
+        assert!(
+            stay_start.distance(pin_after) < 0.1,
+            "the other wire should still end on the pin: {stay_start:?}"
+        );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
