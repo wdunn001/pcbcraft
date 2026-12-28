@@ -262,16 +262,28 @@ fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) ->
     if rect.width() < 1.0 || rect.height() < 1.0 {
         return false;
     }
-    // Three frames: a button drawn only under the pointer exists after the
-    // first, is hovered in the second and shows its hint in the third.
-    for _ in 0..3 {
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(rect.center())],
-            egui::Modifiers::NONE,
-        );
+    for _ in 0..2 {
+        hover(ctx, app, rect.center());
     }
+    if has_tooltip(ctx, control) {
+        return true;
+    }
+    // A button drawn only under the pointer exists after the first frame and
+    // is hovered in the second, so its hint needs a third.
+    hover(ctx, app, rect.center());
+    has_tooltip(ctx, control)
+}
+
+fn hover(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+}
+
+fn has_tooltip(ctx: &egui::Context, control: &Control) -> bool {
     ctx.viewport(|v| {
         v.this_pass
             .tooltips
