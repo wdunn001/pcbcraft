@@ -1318,6 +1318,60 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_part_and_a_port_together_slides_both_and_keeps_the_wire() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 20.0, 20.0, 0)?;
+        let pin = pin_at(&s, r, "1")?;
+        let at = Point::new(pin.x - 10.0, pin.y - 10.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let port = id_of(&run(
+            &mut s,
+            "schematic.add_port",
+            json!({"name":"SIG","net":net,"sheet":0,"position":at}),
+        )?)?;
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, Point::new(at.x, pin.y), at],
+                   "pins":[pin_of(r, "1")],"net":net}),
+        )?)?;
+        assert_eq!(breaks(&s), 0);
+        let component = s.project.component(r).ok_or_else(missing)?;
+        let dx = 5.0;
+        let dy = 3.0;
+        let to = Point::new(component.position.x + dx, component.position.y + dy);
+        s.batch(
+            &[
+                Command {
+                    command: "component.move".into(),
+                    params: json!({"id":r,"position":to}),
+                },
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id":port,"dx":dx,"dy":dy}),
+                },
+            ],
+            None,
+        )?;
+        let port_at = s
+            .project
+            .ports
+            .iter()
+            .find(|o| o.id == port)
+            .map(|o| o.position)
+            .ok_or_else(missing)?;
+        let pin_moved = pin_at(&s, r, "1")?;
+        assert_eq!(port_at, Point::new(at.x + dx, at.y + dy));
+        assert!(
+            joins(&points(&s, wire)?, pin_moved, port_at),
+            "wire should follow the part and stay on the port: {:?}",
+            points(&s, wire)?
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn moving_or_removing_a_port_leaves_the_wiring_sound() -> Result<(), Error> {
         let mut s = Session::default();
         let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;

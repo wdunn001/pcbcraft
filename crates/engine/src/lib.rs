@@ -4757,8 +4757,8 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
 }
 
 /// Move one object by (dx, dy) millimetres: a part, footprint, track, via,
-/// zone, cutout, datum, board text, drawn graphic or schematic label. Shared by `object.nudge`
-/// and `object.group_translate` so both honour the same lock and range rules.
+/// zone, cutout, datum, board text, drawn graphic, schematic label or hierarchy port.
+/// Shared by `object.nudge` and `object.group_translate` so both honour the same lock and range rules.
 ///
 /// # Rules
 /// - A locked object (`Project::is_locked`) is refused, never skipped.
@@ -4862,6 +4862,14 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
             return Err(Error::Invalid("nudged position is out of range".into()));
         }
         l.position = position;
+        return Ok(());
+    }
+    if let Some(port) = p.ports.iter_mut().find(|o| o.id == id) {
+        let position = shift(port.position);
+        if !position.valid() {
+            return Err(Error::Invalid("nudged position is out of range".into()));
+        }
+        port.position = position;
         return Ok(());
     }
     if let Some(t) = p.board.texts.iter_mut().find(|t| t.id == id) {
@@ -16787,6 +16795,12 @@ fn run_command_part_7(
             if !a.position.valid() {
                 return Err(Error::Invalid("vertex is out of range".into()));
             }
+            let is_bus = p
+                .drawn_wires
+                .iter()
+                .find(|w| w.id == a.id)
+                .map(|wire| wire.net.is_none() && p.is_schematic_bus_wire(wire))
+                .ok_or_else(missing)?;
             let wire = p
                 .drawn_wires
                 .iter_mut()
@@ -16806,14 +16820,6 @@ fn run_command_part_7(
                     "vertex is too close to a neighbouring vertex".into(),
                 ));
             }
-            let is_bus = {
-                let wire = p
-                    .drawn_wires
-                    .iter()
-                    .find(|w| w.id == a.id)
-                    .ok_or_else(missing)?;
-                wire.net.is_none() && p.is_schematic_bus_wire(wire)
-            };
             let before = wire.points.clone();
             wire.points.insert(at, a.position);
             if is_bus {
@@ -16852,37 +16858,36 @@ fn run_command_part_8(
     match command {
         "wire.remove_point" => {
             let a: RemovePointParams = parse(params)?;
-            let wire = p
+            let wire_before = p
                 .drawn_wires
-                .iter_mut()
+                .iter()
                 .find(|w| w.id == a.id)
                 .ok_or_else(missing)?;
-            if wire.points.len() <= 2 {
+            if wire_before.points.len() <= 2 {
                 return Err(Error::Invalid(
                     "a wire must keep at least two vertices".into(),
                 ));
             }
             let at = usize::try_from(a.index).map_err(|_| missing())?;
-            if at >= wire.points.len() {
+            if at >= wire_before.points.len() {
                 return Err(Error::Invalid("vertex index is out of range".into()));
             }
-            let removed = wire.points[at];
-            if p.labels
-                .iter()
-                .any(|l| l.kind == "junction" && wire.net == Some(l.net) && l.position == removed)
-            {
+            let removed = wire_before.points[at];
+            if p.labels.iter().any(|l| {
+                l.kind == "junction"
+                    && wire_before.net == Some(l.net)
+                    && l.position == removed
+            }) {
                 return Err(Error::Invalid(
                     "a junction sits on this vertex; move the junction first".into(),
                 ));
             }
-            let is_bus = {
-                let wire = p
-                    .drawn_wires
-                    .iter()
-                    .find(|w| w.id == a.id)
-                    .ok_or_else(missing)?;
-                wire.net.is_none() && p.is_schematic_bus_wire(wire)
-            };
+            let is_bus = wire_before.net.is_none() && p.is_schematic_bus_wire(wire_before);
+            let wire = p
+                .drawn_wires
+                .iter_mut()
+                .find(|w| w.id == a.id)
+                .ok_or_else(missing)?;
             let before = wire.points.clone();
             wire.points.remove(at);
             if is_bus {
