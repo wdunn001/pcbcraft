@@ -435,6 +435,7 @@ impl App {
                 }
             },
         );
+        crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
         section(ui, "pins", &t!("props.pins"), &t!("props.pins.tip"), |ui| {
             for pin in &c.pins {
                 let net = pin.net.map(|n| self.project.net_name(n).to_owned());

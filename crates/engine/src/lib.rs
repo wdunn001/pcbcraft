@@ -80,6 +80,7 @@ pub use dry_run::{ChangeSummary, DryRun};
 pub use legalize::{MAX_PASSES, Plan, plan_moves};
 use pcbcraft_doc::*;
 use pcbcraft_geom::{Point, positive, segment_distance};
+pub use pin_map::{PinDetail, PinDetailRow, PinRowState, pin_map_detail, pin_row_state};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, VecDeque};
@@ -2576,6 +2577,17 @@ pub fn commands() -> Vec<CommandSpec> {
             schema(
                 json!({"text":{"type":"string","minLength":1,"maxLength":1048576}}),
                 &["text"],
+            ),
+        ),
+        (
+            "pinmap.assignment.relocate",
+            "Move one firmware pin assignment onto a free alternate pin that supports the same function",
+            schema(
+                json!({
+                    "pin":{"type":"string","minLength":1,"maxLength":32},
+                    "function":{"type":"string","minLength":1,"maxLength":64}
+                }),
+                &["pin", "function"],
             ),
         ),
         (
@@ -12567,6 +12579,7 @@ fn run_command(
         | "plugins.export"
         | "pinmap.export"
         | "pinmap.check"
+        | "pinmap.assignment.relocate"
         | "board.layer_add"
         | "board.layer_rename"
         | "board.layer_kind_set"
@@ -22400,6 +22413,9 @@ fn run_command_part_17(
         "plugins.export" => plugins::plugins_export(p, params).map_err(Error::Invalid),
         "pinmap.export" => pin_map::pin_map_export(p, params).map_err(Error::Invalid),
         "pinmap.check" => pin_map::pin_map_check(p, params).map_err(Error::Invalid),
+        "pinmap.assignment.relocate" => {
+            pin_map::pin_map_assignment_relocate(p, params).map_err(Error::Invalid)
+        }
         "board.layer_add" => {
             let a: LayerAddParams = parse(params)?;
             if a.name.trim().is_empty() || a.name.len() > 64 {

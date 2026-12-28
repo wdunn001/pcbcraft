@@ -12,13 +12,14 @@ focus-order | Pcb | 35 | #922 first measured count, lower it as controls are fix
 duplicate-name | Board3d | 15 | #920 same twin layer list
 focus-order | Board3d | 31 | #922 first measured count, lower it as controls are fixed
 focus-order | Rules | 5 | #922 first measured count, lower it as controls are fixed
-colour-only | Checks | 0 | #88 decorative toolbar icons are hidden from the tree
-focus-order | Checks | 28 | #922 first measured count, lower it as controls are fixed
 focus-order | Settings | 5 | #922 first measured count, lower it as controls are fixed
 focus-order | PlotFiles | 6 | #1245 fiber laser output group adds one focus stop
 duplicate-name | Pcb, lower dock page 2 | 15 | #920 same twin layer list
 colour-only | Pcb, lower dock page 2 | 0 | #88 decorative toolbar icons are hidden from the tree
 focus-order | Pcb, lower dock page 2 | 36 | #922 first measured count, lower it as controls are fixed
+duplicate-name | Pcb, Findings sheet | 15 | #920 same twin layer list
+colour-only | Pcb, Findings sheet | 0 | #322 severity dots are named in the row hover text
+focus-order | Pcb, Findings sheet | 37 | #922 first measured count, lower it as controls are fixed
 focus-order | Start page | 3 | #922 first measured count, lower it as controls are fixed
 colour-only | About dialog | 0 | #88 decorative toolbar icons are hidden from the tree
 focus-order | About dialog | 18 | #922 first measured count, lower it as controls are fixed

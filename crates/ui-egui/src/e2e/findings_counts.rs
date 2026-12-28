@@ -219,6 +219,37 @@ fn a_newcomer_sees_the_same_finding_counts_everywhere() -> Result<(), String> {
     Ok(())
 }
 
+/// A newcomer taps the error count on the status strip and the Findings sheet opens.
+#[test]
+fn a_newcomer_opens_findings_from_the_status_strip_error_count() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("showcase-with-findings.pcbcraft");
+    open_example(&mut app, &path)?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !app.region().bottom_open,
+        "the sheet starts collapsed on Layout"
+    );
+    let (errors, _) = app.findings().counts().strip();
+    assert!(errors >= 1, "the sample carries an error");
+    let strip_errors = app.catalog.plural("board.footer.errors", errors as u64);
+    authoring::tests::tap(&ctx, &mut app, &strip_errors)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.region().bottom_open,
+        "tapping the error count should open the Findings sheet"
+    );
+    assert_eq!(app.region().bottom_tab, "findings");
+    Ok(())
+}
+
 /// The showcase example opens to a status strip that reads no errors and no
 /// warnings, and the findings variant reads exactly its one error and two
 /// warnings. The numbers come from the same set the strip paints.
@@ -262,9 +293,10 @@ fn the_showcase_status_strip_reads_zero_and_the_variant_reads_its_three() -> Res
     Ok(())
 }
 
-/// `--tab checks` lands on Layout with the Findings sheet expanded.
+/// Non-CLI launchers may still pass `tab == "checks"`; it maps to Layout plus an open
+/// Findings sheet (CLI `--tab checks` is rejected separately).
 #[test]
-fn the_checks_start_option_opens_layout_with_the_sheet() -> Result<(), String> {
+fn embedded_checks_startup_opens_layout_with_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, Some("checks"));
     app.refresh();
@@ -272,7 +304,28 @@ fn the_checks_start_option_opens_layout_with_the_sheet() -> Result<(), String> {
     for _ in 0..6 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    assert_eq!(app.tab, Tab::Pcb, "checks opens Layout");
+    assert_eq!(
+        app.tab,
+        Tab::Pcb,
+        "embedded checks startup lands on Layout, not a Checks tab"
+    );
+    assert!(app.region().bottom_open, "the Findings sheet is expanded");
+    assert_eq!(app.region().bottom_tab, "findings");
+    Ok(())
+}
+
+/// `--sheet` on startup expands the Findings panel on Layout.
+#[test]
+fn the_sheet_flag_opens_layout_with_findings() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app =
+        App::create(shared, Preferences::default(), None, Some("pcb")).with_capture_sheet(true);
+    app.refresh();
+    let ctx = egui::Context::default();
+    for _ in 0..6 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(app.tab, Tab::Pcb, "--sheet stays on Layout");
     assert!(app.region().bottom_open, "the Findings sheet is expanded");
     assert_eq!(app.region().bottom_tab, "findings");
     Ok(())

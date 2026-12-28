@@ -377,7 +377,10 @@ impl App {
             Some(0) => self.change_tab(Tab::Schematic),
             Some(1) => self.change_tab(Tab::Schematic),
             Some(2) => self.files_edit_shape(),
-            Some(_) => self.change_tab(Tab::Checks),
+            Some(_) => {
+                self.change_tab(Tab::Pcb);
+                self.open_sheet(bottom_sheet::SheetTab::Findings);
+            }
             None => {}
         }
     }
@@ -572,7 +575,10 @@ impl App {
             },
         );
         match go {
-            Some(0) => self.change_tab(Tab::Checks),
+            Some(0) => {
+                self.change_tab(Tab::Pcb);
+                self.open_sheet(bottom_sheet::SheetTab::Findings);
+            }
             Some(1) => self.change_tab(Tab::PlotFiles),
             Some(_) => self.files_run(Command::Export),
             None => {}

@@ -18,5 +18,5 @@ literals | via_span.rs | 13
 missing | de | 0
 missing | es | 0
 missing | fr | 0
-unused | keys | 83
+unused | keys | 78
 concatenation | library_dock.rs | 0

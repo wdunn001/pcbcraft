@@ -16,3 +16,6 @@ escaped | PlotFiles | 320 | 2
 clipped | Pcb, lower dock page 2 | 1280 | 1
 clipped | Pcb, lower dock page 2 | 320 | 3
 escaped | Pcb, lower dock page 2 | 320 | 2
+clipped | Pcb, Findings sheet | 1280 | 1
+clipped | Pcb, Findings sheet | 320 | 3
+escaped | Pcb, Findings sheet | 320 | 2

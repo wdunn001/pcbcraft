@@ -319,6 +319,7 @@ fn spill_line(text: &str, end: f32) -> String {
 /// Text that spills past a 320 point window today (issue #217 audit). The walk fails on a
 /// new spill and on a listed one that no longer happens, so the list shrinks as layouts are fixed.
 const KNOWN_REFLOW_DEFECTS: &[&str] = &[
+    "Findings sheet: \"40\" ends at 327",
     "Analyze dock: \"Cursors\" ends at 352",
     "PlotFiles dock: \"Load a folder of plot files to\" ends at 370",
     "PlotFiles dock: \"Load\" ends at 340",
@@ -375,7 +376,6 @@ fn each_reflow_screen(
         Tab::Board3d,
         Tab::Analyze,
         Tab::Rules,
-        Tab::Checks,
         Tab::Settings,
         Tab::PlotFiles,
         Tab::Library,
@@ -384,6 +384,10 @@ fn each_reflow_screen(
         app.change_tab(tab);
         collect(&format!("{tab:?} dock"), &ctx, &mut app);
     }
+    let (ctx, mut app) = practice();
+    app.change_tab(Tab::Pcb);
+    app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
+    collect("Findings sheet", &ctx, &mut app);
     let (ctx, mut app) = practice();
     app.change_tab(Tab::Pcb);
     app.preferences.aside_lower_tab = 1;

@@ -115,7 +115,8 @@ fn check_instance_conflicts(ctx: &FirmwareContext, project: &Project, out: &mut 
             .push(&assign.pin);
     }
     for (signal, pins) in &by_signal {
-        if pins.len() > 1 {
+        // Any number of pins may be plain GPIO.
+        if pins.len() > 1 && signal != "GPIO" {
             push(
                 project,
                 out,
@@ -414,5 +415,19 @@ mod tests {
             finding.message
         );
         Ok(())
+    }
+
+    #[test]
+    fn two_gpio_pins_are_not_an_instance_conflict() {
+        let mut project = fixture_project();
+        project.files[0].data = project.files[0]
+            .data
+            .replace("function = \"SPI1_SCK\"", "function = \"GPIO\"")
+            .replace("function = \"SPI1_MISO\"", "function = \"GPIO\"");
+        assert!(
+            !peripheral(&project)
+                .iter()
+                .any(|f| f.code == "peripheral_instance_conflict")
+        );
     }
 }

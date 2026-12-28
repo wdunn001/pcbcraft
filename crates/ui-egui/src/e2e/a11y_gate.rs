@@ -13,6 +13,7 @@
 //! - Raise a count to make the gate pass. Fix the control instead.
 //! - File an issue and say so in the line when the count cannot drop yet.
 
+use super::super::bottom_sheet::SheetTab;
 use super::super::*;
 use super::support::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -190,8 +191,9 @@ pub(crate) fn practice() -> (egui::Context, App) {
 }
 
 /// Visit every screen a person reaches without typing: each tab, the lower dock's
-/// second page, the start page, the About dialog and each menu. `setup` runs on a
-/// fresh app before it is drawn; `visit` is called with the screen's name.
+/// second page, the Findings sheet on Layout, the start page, the About dialog and
+/// each menu. `setup` runs on a fresh app before it is drawn; `visit` is called with
+/// the screen's name.
 pub(crate) fn each_screen(
     setup: &dyn Fn(&mut App),
     visit: &mut dyn FnMut(&str, &egui::Context, &mut App),
@@ -202,7 +204,6 @@ pub(crate) fn each_screen(
         Tab::Pcb,
         Tab::Board3d,
         Tab::Rules,
-        Tab::Checks,
         Tab::Settings,
         Tab::PlotFiles,
     ] {
@@ -216,6 +217,14 @@ pub(crate) fn each_screen(
     app.change_tab(Tab::Pcb);
     app.preferences.aside_lower_tab = 1;
     visit("Pcb, lower dock page 2", &ctx, &mut app);
+    let (ctx, mut app) = practice();
+    setup(&mut app);
+    app.change_tab(Tab::Pcb);
+    app.open_sheet(SheetTab::Findings);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let run = super::audit::fold_label(&t!("sheet.run_checks"));
+    tap_id(&ctx, &mut app, &format!("button:{run}"))?;
+    visit("Pcb, Findings sheet", &ctx, &mut app);
     let (ctx, mut app) = practice();
     setup(&mut app);
     app.home_open = true;
@@ -282,6 +291,19 @@ fn write_report(rows: &[Row]) {
         std::path::Path::new(&dir).join("report.json"),
         serde_json::to_string_pretty(&list).unwrap_or_default(),
     );
+}
+
+#[test]
+fn the_walk_covers_the_findings_sheet_on_layout() -> Result<(), String> {
+    let mut screens = Vec::new();
+    each_screen(&|_| {}, &mut |name, _ctx, _app| {
+        screens.push(name.to_owned());
+    })?;
+    assert!(
+        screens.iter().any(|s| s == "Pcb, Findings sheet"),
+        "the accessibility walk must open the Findings sheet on Layout: {screens:?}"
+    );
+    Ok(())
 }
 
 #[test]

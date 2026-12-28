@@ -358,8 +358,11 @@ fn a_newcomer_reads_every_dock_and_tab_body_with_room_to_spare() -> Result<(), S
             );
         }
     }
-    for tab in [Tab::Files, Tab::Checks] {
+    for tab in [Tab::Files, Tab::Pcb] {
         app.change_tab(tab);
+        if tab == Tab::Pcb {
+            app.open_sheet(bottom_sheet::SheetTab::Findings);
+        }
         let out = settled(&ctx, &mut app);
         // The left aside grows to the widest thing it held (the Layers tree).
         // The page starts where the aside really ends.
@@ -430,7 +433,6 @@ fn tabbing_through_the_docks_never_leaves_focus_under_a_floating_window() -> Res
         (Tab::Pcb, false),
         (Tab::Pcb, true),
         (Tab::Rules, false),
-        (Tab::Checks, false),
         (Tab::Settings, false),
     ] {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());

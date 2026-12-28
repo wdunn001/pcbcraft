@@ -318,29 +318,38 @@ fn a_newcomer_edits_the_shape_in_layout_from_the_card_and_the_aside() -> Result<
 #[test]
 fn a_newcomer_follows_each_card_link_to_its_tab() -> Result<(), String> {
     for (control, tab) in [
-        ("button:Open in Schematic", Tab::Schematic),
-        ("button:Open Findings", Tab::Checks),
-        ("button:Open Manufacture", Tab::PlotFiles),
-        ("button:Stackup and finish", Tab::Files),
-        ("button:Export", Tab::Files),
+        ("button:Open in Schematic", Some(Tab::Schematic)),
+        ("button:Open Findings", None),
+        ("button:Open Manufacture", Some(Tab::PlotFiles)),
+        ("button:Stackup and finish", Some(Tab::Files)),
+        ("button:Export", Some(Tab::Files)),
     ] {
         let (ctx, mut app) = l_shaped_files()?;
         tap_id(&ctx, &mut app, control)?;
         match tab {
-            Tab::Checks => assert!(
-                app.region().bottom_open,
-                "{control} opens the Findings sheet"
-            ),
-            Tab::Files if control == "button:Stackup and finish" => assert!(
+            None => {
+                assert_eq!(
+                    app.tab,
+                    Tab::Pcb,
+                    "{control} switches to Layout before opening the sheet"
+                );
+                assert!(app.region().bottom_open, "{control} opens the bottom sheet");
+                assert_eq!(
+                    app.region().bottom_tab,
+                    "findings",
+                    "{control} lands on Findings"
+                );
+            }
+            Some(Tab::Files) if control == "button:Stackup and finish" => assert!(
                 app.project_settings.open,
                 "{control} opens Project settings"
             ),
-            Tab::Files => assert_eq!(
+            Some(Tab::Files) => assert_eq!(
                 app.files_home.page,
                 files_home::Page::Export,
                 "{control} opens the Export page"
             ),
-            other => assert_eq!(app.tab, other, "{control} goes to its tab"),
+            Some(other) => assert_eq!(app.tab, other, "{control} goes to its tab"),
         }
     }
     Ok(())

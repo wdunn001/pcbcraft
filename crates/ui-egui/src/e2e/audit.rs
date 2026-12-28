@@ -305,7 +305,7 @@ fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
         ("pcb", None, Some(Tab::Pcb)),
         ("3d", None, Some(Tab::Board3d)),
         ("rules", None, Some(Tab::Rules)),
-        ("checks", None, Some(Tab::Checks)),
+        ("checks", None, Some(Tab::Pcb)),
         ("settings", None, Some(Tab::Settings)),
         ("analyze-scope", None, Some(Tab::Analyze)),
         ("analyze-checks", None, Some(Tab::Analyze)),
@@ -400,6 +400,20 @@ fn apply_minimap_walk_phase(app: &mut App, name: &str, phase: MinimapWalkPhase) 
 
 /// Puts the page into the state the walk lists, without recording controls yet.
 fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
+    if name == "checks" {
+        app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
+    }
+    // The context is shared by the pages, so the last hover of the page before
+    // can leave the pointer on this page's canvas. The cursor position and
+    // modifier hint in the status bar exist only while it is there, and they
+    // vanish (shifting the ids beside them) as soon as it leaves to hover one.
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerGone],
+        egui::Modifiers::NONE,
+    );
+    // A Preferences page is the dialog over the Layout tab; only what the dialog draws counts.
     let dialog = name.starts_with("preferences-") && app.capture_preferences(name);
     if matches!(app.tab, Tab::Schematic | Tab::Pcb) {
         app.minimap.click_open = true;

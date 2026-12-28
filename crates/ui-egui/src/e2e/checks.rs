@@ -8,6 +8,7 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
+use super::super::bottom_sheet::{SeverityFilter, SheetTab};
 use super::super::*;
 use super::support::*;
 
@@ -352,13 +353,13 @@ fn a_newcomer_jumps_from_a_finding_to_the_copper_it_names() -> Result<(), String
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     for name in ["GND", "LED", "VCC"] {
-        app.change_tab(Tab::Checks);
+        app.open_sheet(SheetTab::Findings);
         app.selected = None;
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-        tap_id(
+        authoring::tests::tap(
             &ctx,
             &mut app,
-            &format!("button:{name} has disconnected copper islands"),
+            &format!("{name} has disconnected copper islands"),
         )?;
         assert_eq!(app.tab, Tab::Pcb, "{name}: the finding opens the board");
         assert!(
@@ -726,5 +727,88 @@ fn a_newcomer_sees_an_uncovered_net_in_the_findings_list() -> Result<(), String>
         paints_text(&ctx, &mut app, &message)?,
         "the Findings sheet shows the uncovered net: {message}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_about_these_checks_and_reads_what_is_not_covered() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.open_sheet(SheetTab::Findings);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let scope_bit = "pins with no connection";
+    scrolled_to_at(&ctx, &mut app, "About these checks", 720.0)?;
+    assert!(
+        paints_text(&ctx, &mut app, "About these checks")?,
+        "the disclosure header is visible while collapsed"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, scope_bit)?,
+        "the scope paragraph stays hidden until the header opens"
+    );
+    authoring::tests::tap(&ctx, &mut app, "About these checks")?;
+    scrolled_to_at(&ctx, &mut app, scope_bit, 720.0)?;
+    assert!(
+        paints_text(&ctx, &mut app, scope_bit)?,
+        "opening the disclosure paints what the electrical checks cover"
+    );
+    assert!(
+        paints_text(
+            &ctx,
+            &mut app,
+            &t!("checks.checks_view.electrical_does_not_cover")
+        )?,
+        "the disclosure also says what the electrical checks skip"
+    );
+    scrolled_to_at(
+        &ctx,
+        &mut app,
+        &t!("checks.checks_view.board_does_not_cover"),
+        720.0,
+    )?;
+    assert!(
+        paints_text(
+            &ctx,
+            &mut app,
+            &t!("checks.checks_view.board_does_not_cover")
+        )?,
+        "the disclosure also says what the board checks skip"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_narrows_the_findings_to_warnings_and_back() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    for (entry, want) in [
+        (t!("sheet.filter_warnings"), SeverityFilter::Warnings),
+        (t!("sheet.filter_all"), SeverityFilter::All),
+    ] {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        tap_id(&ctx, &mut app, "combobox:Filter findings")?;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        let found = ["button", "radiobutton", "menuitem", "selectable"]
+            .iter()
+            .any(|role| tap_id(&ctx, &mut app, &format!("{role}:{entry}")).is_ok());
+        if !found {
+            authoring::tests::tap(&ctx, &mut app, &entry)?;
+        }
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        assert!(
+            app.sheet.filter == want,
+            "picking {entry} sets the filter the list uses"
+        );
+    }
     Ok(())
 }

@@ -575,12 +575,12 @@ fn app_with_overlapping_pads() -> Result<(App, egui::Context), String> {
 }
 
 #[test]
-fn a_newcomer_sees_a_library_finding_with_a_fix_on_the_checks_tab() -> Result<(), String> {
+fn a_newcomer_sees_a_library_finding_with_a_fix_in_the_findings_sheet() -> Result<(), String> {
     let (mut app, ctx) = app_with_overlapping_pads()?;
     app.home_open = false;
     app.change_tab(Tab::Pcb);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    app.change_tab(Tab::Checks);
+    app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     {
         let needle = "SquashedPair: Two pads share the same copper area";

@@ -263,7 +263,7 @@ when the reading is inside the range (a reading on a bound passes), `fail` when 
 `unchecked` when the probe has no range or the solve could not run or did not reach its net, in
 which case the reason says why and no number is made up. A probe that fails raises the finding
 `probe_out_of_range`, a warning by default, naming the probe, the reading and the range; it is
-listed with the other findings in the findings panel, on the Checks page and in `checks`, a
+listed with the other findings in the Findings sheet and in `checks`, a
 severity set with `rules.severity` applies to it, `off` hides it, and no finding is raised while
 the solve cannot run. An assistant can set expectations from a datasheet or from the intent of a
 rail (for example 3.3 V within 5 percent on the supply of a part), place the probes, and read back
