@@ -448,12 +448,12 @@ mod tests {
         let mut i = 0;
         let bytes = body.as_bytes();
         while i < bytes.len() {
-            if bytes[i] == b'(' {
-                if let Some((strings, next)) = quoted_strings_in_paren_group(body, i) {
-                    groups.push(strings);
-                    i = next;
-                    continue;
-                }
+            if bytes[i] == b'('
+                && let Some((strings, next)) = quoted_strings_in_paren_group(body, i)
+            {
+                groups.push(strings);
+                i = next;
+                continue;
             }
             i += 1;
         }
@@ -471,18 +471,18 @@ mod tests {
         let mut i = 0;
         let bytes = body.as_bytes();
         while i < bytes.len() {
-            if bytes[i] == b'(' {
-                if let Some((strings, next)) = quoted_strings_in_paren_group(body, i) {
-                    if let Some(icon) = strings.first()
-                        && !icon.is_empty()
-                        && !icon.contains('.')
-                        && icon.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                    {
-                        names.insert(icon.clone());
-                    }
-                    i = next;
-                    continue;
+            if bytes[i] == b'('
+                && let Some((strings, next)) = quoted_strings_in_paren_group(body, i)
+            {
+                if let Some(icon) = strings.first()
+                    && !icon.is_empty()
+                    && !icon.contains('.')
+                    && icon.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                {
+                    names.insert(icon.clone());
                 }
+                i = next;
+                continue;
             }
             i += 1;
         }

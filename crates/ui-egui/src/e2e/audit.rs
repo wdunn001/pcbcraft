@@ -370,7 +370,9 @@ fn minimap_walk_tab_key(app: &App) -> Option<&'static str> {
 }
 
 fn apply_minimap_walk_phase(app: &mut App, name: &str, phase: MinimapWalkPhase) {
-    let tab_key = minimap_walk_tab_key(app).expect("minimap phase on a non-canvas tab");
+    let Some(tab_key) = minimap_walk_tab_key(app) else {
+        return;
+    };
     let mut prefs = app.map_prefs();
     match phase {
         MinimapWalkPhase::Popover => {
