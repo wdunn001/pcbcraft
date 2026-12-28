@@ -408,9 +408,6 @@ pub fn collapse_instance(project: &mut Project, instance: Id) -> Result<(), Stri
     Ok(())
 }
 
-/// Remove wires and labels on the parent page that match the instance template
-/// by page and vertex positions, and labels at template spots. A wire changed
-/// since, or that the parent drew to a copied part, is left for wiring repair.
 fn parent_net_for_template_net(
     project: &Project,
     inst: &SheetInstance,
@@ -442,6 +439,9 @@ fn parent_net_for_copied_template_net(
     parent_net_for_template_net(project, inst, template_net)
 }
 
+/// Remove wires and labels on the parent page that match the instance template
+/// by page and vertex positions, and labels at template spots. A wire changed
+/// since, or that the parent drew to a copied part, is left for wiring repair.
 fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTreeSet<Id>) {
     let moved = |p: Point| Point::new(p.x + inst.entry.x, p.y + inst.entry.y);
     let template_wires: Vec<(Option<Id>, Vec<Point>)> = project

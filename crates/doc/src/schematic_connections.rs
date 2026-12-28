@@ -681,6 +681,40 @@ impl Project {
         false
     }
 
+    /// Bus polylines to move when the selection picked a bus label but not the wire.
+    pub fn selection_move_extra_bus_wire_ids(&self, ids: &[Id]) -> BTreeSet<Id> {
+        let selected: BTreeSet<Id> = ids.iter().copied().collect();
+        let mut out = BTreeSet::new();
+        for id in ids {
+            let Some(label) = self.labels.iter().find(|l| l.id == *id && l.kind == "bus") else {
+                continue;
+            };
+            let lpage = self.schematic_label_page(label);
+            for wire in &self.drawn_wires {
+                if !self.is_schematic_bus_wire(wire) {
+                    continue;
+                }
+                if self.schematic_drawn_wire_page(wire) != lpage {
+                    continue;
+                }
+                let Some(head) = wire.points.first() else {
+                    continue;
+                };
+                if same_spot(*head, label.position) && !selected.contains(&wire.id) {
+                    out.insert(wire.id);
+                }
+            }
+        }
+        out
+    }
+
+    /// Junction dots are not nudged on their own; wire follow and `wire.move` carry them.
+    pub fn selection_move_skips_object_nudge(&self, id: Id) -> bool {
+        self.labels
+            .iter()
+            .any(|l| l.id == id && l.kind == "junction")
+    }
+
     /// True when `at` is a wire to wire joint and every wire there has its other
     /// end on a pin, symbol or port in `selected`.
     fn wire_joint_moves_with_selection(

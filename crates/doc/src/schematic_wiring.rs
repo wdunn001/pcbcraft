@@ -223,28 +223,45 @@ fn net_drawn_split_breaks(project: &Project, drawing: &Drawing<'_>) -> Vec<Schem
                 vertices.push((page, *q, i));
             }
         }
-        let mut join = WireUnion {
-            project,
-            drawing,
-            spots: &mut spots,
-            uf: &mut uf,
-        };
-        for (page, q, i) in vertices {
-            join.union_at_vertex(net.id, page, q, i);
+        {
+            let mut join = WireUnion {
+                project,
+                drawing,
+                spots: &mut spots,
+                uf: &mut uf,
+            };
+            for (page, q, i) in vertices {
+                join.union_at_vertex(net.id, page, q, i);
+            }
         }
         let mut logical: Vec<usize> = vec![];
+        let mut connection_joins: Vec<(Id, Point, usize, bool)> = vec![];
         for cp in drawing.connection_points() {
             if cp.net != Some(net.id) {
                 continue;
             }
             let ci = spot_grow(&mut spots, &mut uf, cp.page, cp.at);
-            match cp.owner {
-                ConnectionOwner::Label(_) | ConnectionOwner::Port(_) => {
-                    logical.push(ci);
-                    join.union_at_logical(net.id, cp.page, cp.at, ci);
-                }
-                ConnectionOwner::Pin(_, _, _) => {
-                    join.union_at_vertex(net.id, cp.page, cp.at, ci);
+            let is_logical = matches!(
+                cp.owner,
+                ConnectionOwner::Label(_) | ConnectionOwner::Port(_)
+            );
+            if is_logical {
+                logical.push(ci);
+            }
+            connection_joins.push((cp.page, cp.at, ci, is_logical));
+        }
+        {
+            let mut join = WireUnion {
+                project,
+                drawing,
+                spots: &mut spots,
+                uf: &mut uf,
+            };
+            for (page, at, ci, is_logical) in connection_joins {
+                if is_logical {
+                    join.union_at_logical(net.id, page, at, ci);
+                } else {
+                    join.union_at_vertex(net.id, page, at, ci);
                 }
             }
         }

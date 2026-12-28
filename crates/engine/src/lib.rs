@@ -3723,12 +3723,14 @@ fn build_selection_move_commands(
             params: json!({"id": id, "position": to}),
         });
     }
-    for id in ids {
-        let Some(wire) = p.drawn_wires.iter().find(|w| w.id == *id) else {
+    let mut wire_ids: BTreeSet<Id> = ids.iter().copied().collect();
+    wire_ids.extend(p.selection_move_extra_bus_wire_ids(ids));
+    for id in wire_ids {
+        let Some(wire) = p.drawn_wires.iter().find(|w| w.id == id) else {
             continue;
         };
         if only_wires || p.drawn_wire_needs_translate_in_group_move(wire, ids) {
-            labels_carried_by_wire_move.extend(p.label_ids_carried_by_drawn_wire_move(*id, ids));
+            labels_carried_by_wire_move.extend(p.label_ids_carried_by_drawn_wire_move(id, ids));
             commands.push(Command {
                 command: "wire.move".into(),
                 params: json!({"id": id, "delta": {"x": dx, "y": dy}}),
@@ -3737,6 +3739,9 @@ fn build_selection_move_commands(
     }
     for id in ids {
         if labels_carried_by_wire_move.contains(id) {
+            continue;
+        }
+        if p.selection_move_skips_object_nudge(*id) {
             continue;
         }
         if p.component(*id).is_some() || p.drawn_wires.iter().any(|w| w.id == *id) {

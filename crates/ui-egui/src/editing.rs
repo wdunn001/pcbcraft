@@ -356,8 +356,10 @@ impl App {
                 "params": {"id": id, "position": to},
             }));
         }
-        for id in &ids {
-            let Some(wire) = self.project.drawn_wires.iter().find(|w| w.id == *id) else {
+        let mut wire_ids: std::collections::BTreeSet<Id> = ids.iter().copied().collect();
+        wire_ids.extend(self.project.selection_move_extra_bus_wire_ids(&ids));
+        for id in wire_ids {
+            let Some(wire) = self.project.drawn_wires.iter().find(|w| w.id == id) else {
                 continue;
             };
             if only_wires
@@ -366,7 +368,7 @@ impl App {
                     .drawn_wire_needs_translate_in_group_move(wire, &ids)
             {
                 labels_carried_by_wire_move
-                    .extend(self.project.label_ids_carried_by_drawn_wire_move(*id, &ids));
+                    .extend(self.project.label_ids_carried_by_drawn_wire_move(id, &ids));
                 commands.push(json!({
                     "command": "wire.move",
                     "params": {"id": id, "delta": {"x": dx, "y": dy}},
@@ -375,6 +377,9 @@ impl App {
         }
         for id in &ids {
             if labels_carried_by_wire_move.contains(id) {
+                continue;
+            }
+            if self.project.selection_move_skips_object_nudge(*id) {
                 continue;
             }
             if self.project.component(*id).is_some()
@@ -415,10 +420,11 @@ impl App {
             }
             return true;
         }
-        self.tool_call(
+        self.run(
             "selection.translate",
             json!({"ids": ids, "dx": dx, "dy": dy}),
-        )
+        );
+        true
     }
 
     /// Net lit by a drawn wire before it is removed from the project.

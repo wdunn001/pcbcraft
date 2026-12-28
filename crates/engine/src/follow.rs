@@ -3064,6 +3064,113 @@ mod tests {
     }
 
     #[test]
+    fn box_selecting_a_tee_includes_the_junction_without_nudging_it_alone() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 40.0, 0.0, 0)?;
+        let c = part(&mut s, 20.0, -20.0, 0)?;
+        let tee = Point::new(20.0, 0.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"T"}))?)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(a,"2"),pin_of(b,"1"),pin_of(c,"1")]}),
+        )?;
+        let pa = pin_at(&s, a, "2")?;
+        let pb = pin_at(&s, b, "1")?;
+        let pc = pin_at(&s, c, "1")?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pa,tee],"pins":[pin_of(a,"2")],"net":net}),
+        )?)?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[tee,pb],"pins":[pin_of(b,"1")],"net":net}),
+        )?)?;
+        id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[tee,pc],"pins":[pin_of(c,"1")],"net":net}),
+        )?)?;
+        let junction = id_of(&run(
+            &mut s,
+            "label.place",
+            json!({"kind":"junction","net":net,"position":tee}),
+        )?)?;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids":[a,b,c,junction],"dx":5.0,"dy":3.0}),
+        )?;
+        let moved_tee = Point::new(tee.x + 5.0, tee.y + 3.0);
+        let junction_pos = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.id == junction)
+            .ok_or_else(missing)?
+            .position;
+        assert!(
+            spot(junction_pos, moved_tee),
+            "the junction should move with the tee"
+        );
+        let on_wire = s
+            .project
+            .drawn_wires
+            .iter()
+            .filter(|w| w.net == Some(net))
+            .any(|w| w.points.iter().any(|q| spot(*q, junction_pos)));
+        assert!(on_wire, "the junction should sit on a wire vertex");
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn box_selecting_a_bus_label_moves_the_bus_polyline() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let label_id = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        let head_before = s.project.drawn_wires[0]
+            .points
+            .first()
+            .copied()
+            .ok_or_else(missing)?;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids":[label_id],"dx":4.0,"dy":0.0}),
+        )?;
+        let head_after = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == bus_id)
+            .and_then(|w| w.points.first())
+            .copied()
+            .ok_or_else(missing)?;
+        let expect = Point::new(head_before.x + 4.0, head_before.y);
+        assert!(
+            head_after.distance(expect) < 0.1,
+            "the bus should move with its label: {head_after:?}"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn batch_with_129_commands_is_rejected() -> Result<(), Error> {
         let mut s = Session::default();
         let id = part(&mut s, 0.0, 0.0, 0)?;
