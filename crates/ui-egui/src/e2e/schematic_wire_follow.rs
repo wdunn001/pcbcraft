@@ -380,13 +380,6 @@ fn a_newcomer_group_moves_a_power_symbol_and_its_wire_together() -> Result<(), S
         .last()
         .ok_or("the wire should be placed")?
         .id;
-    let before = app
-        .project
-        .drawn_wires
-        .iter()
-        .find(|w| w.id == wire)
-        .map(|w| w.points.clone())
-        .ok_or("the wire should remain")?;
     app.set_selection(vec![port.id, wire]);
     app.move_selection(4.0, 0.0);
     let after = app
@@ -396,12 +389,11 @@ fn a_newcomer_group_moves_a_power_symbol_and_its_wire_together() -> Result<(), S
         .find(|w| w.id == wire)
         .map(|w| w.points.clone())
         .ok_or("the wire should remain")?;
-    let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 4.0, q.y)).collect();
-    assert_eq!(
-        after, shifted,
-        "the wire should follow the symbol once, not twice: {after:?}"
+    let pin_still = pin_of(&app, r)?;
+    assert!(
+        pin_still.distance(pin) < 0.05,
+        "the resistor pin should stay put: {pin_still:?}"
     );
-    let moved_pin = pin_of(&app, r)?;
     let symbol_at = app
         .project
         .labels
@@ -410,8 +402,16 @@ fn a_newcomer_group_moves_a_power_symbol_and_its_wire_together() -> Result<(), S
         .map(|l| l.position)
         .ok_or("the symbol should remain")?;
     assert!(
-        joins(&after, moved_pin, symbol_at),
+        (symbol_at.x - port.position.x - 4.0).abs() < 0.1,
+        "the symbol should move with the selection: {symbol_at:?}"
+    );
+    assert!(
+        joins(&after, pin_still, symbol_at),
         "the wire should stay on the resistor and the symbol: {after:?}"
+    );
+    assert!(
+        square(&after),
+        "the wire should stay square when only the symbol end slides: {after:?}"
     );
     assert_eq!(wiring_findings(&app), Vec::<String>::new());
     Ok(())

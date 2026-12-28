@@ -500,11 +500,27 @@ impl Project {
                 }
             }
         }
+        let vertex_shared = |wire_id: Id, q: Point| {
+            self.drawn_wires
+                .iter()
+                .any(|w| w.id != wire_id && w.points.iter().any(|p| same(*p, q)))
+        };
         for ((wire_id, idx), to) in updates {
-            if let Some(wire) = self.drawn_wires.iter_mut().find(|w| w.id == wire_id) {
-                if idx < wire.points.len() {
-                    wire.points[idx] = to;
-                }
+            let Some(wi) = self.drawn_wires.iter().position(|w| w.id == wire_id) else {
+                continue;
+            };
+            if idx >= self.drawn_wires[wi].points.len() {
+                continue;
+            }
+            let shared = |q: Point| vertex_shared(wire_id, q);
+            if idx == 0 {
+                stretch(&mut self.drawn_wires[wi].points, true, to, &shared);
+                tidy(&mut self.drawn_wires[wi].points, &shared);
+            } else if idx + 1 == self.drawn_wires[wi].points.len() {
+                stretch(&mut self.drawn_wires[wi].points, false, to, &shared);
+                tidy(&mut self.drawn_wires[wi].points, &shared);
+            } else {
+                self.drawn_wires[wi].points[idx] = to;
             }
         }
     }

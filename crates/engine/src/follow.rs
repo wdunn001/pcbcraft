@@ -1431,9 +1431,21 @@ mod tests {
             .find(|w| w.id == branch)
             .ok_or_else(missing)?
             .points[0];
+        let branch_pts = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id == branch)
+            .ok_or_else(missing)?
+            .points
+            .clone();
         assert!(
             branch_end.distance(moved_bend) < 0.1,
             "the branch should follow the bend: {branch_end:?} vs {moved_bend:?}"
+        );
+        assert!(
+            square(&branch_pts),
+            "the branch should stay square when the trunk slides: {branch_pts:?}"
         );
         assert_eq!(breaks(&s), 0);
         Ok(())
@@ -1994,37 +2006,72 @@ mod tests {
     #[test]
     fn a_chained_paste_does_not_leave_a_loose_netted_end() -> Result<(), Error> {
         let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
         let b = part(&mut s, 30.0, 0.0, 0)?;
+        let c = part(&mut s, 15.0, 12.0, 0)?;
         let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let p1 = pin_at(&s, a, "1")?;
         let p2 = pin_at(&s, b, "1")?;
-        let mid = Point::new(p2.x - 15.0, p2.y);
-        let free = Point::new(mid.x, mid.y + 10.0);
-        let loose = id_of(&run(
-            &mut s,
-            "wire.draw",
-            json!({"net":net,"points":[mid, free]}),
-        )?)?;
+        let p3 = pin_at(&s, c, "1")?;
+        let mid = Point::new(15.0, 0.0);
         let branch = id_of(&run(
             &mut s,
-            "wire.draw",
-            json!({"net":net,"points":[p2, mid]}),
+            "wire.place",
+            json!({
+                "points":[p2, mid],
+                "pins":[pin_of(b, "1")],
+                "net": net
+            }),
         )?)?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[p1, mid],
+                "pins":[pin_of(a, "1")],
+                "net": net
+            }),
+        )?;
+        let loose = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[mid, p3],
+                "pins":[pin_of(c, "1")],
+                "net": net
+            }),
+        )?)?;
+        assert_eq!(breaks(&s), 0);
         let copied = run(
             &mut s,
             "selection.copy_text",
-            json!({"ids":[loose, branch]}),
+            json!({"ids":[branch, loose]}),
         )?;
+        let before = s.project.drawn_wires.len();
         run(
             &mut s,
             "selection.paste",
             json!({"text":copied["text"],"offset":{"x":50.0,"y":0.0}}),
         )?;
+        let pasted: Vec<Id> = s
+            .project
+            .drawn_wires
+            .iter()
+            .skip(before)
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(pasted.len(), 2, "paste should add the two chained wires");
+        let pasted_breaks: usize = pcbcraft_doc::schematic_wiring_breaks(&s.project)
+            .into_iter()
+            .filter(|b| b.objects.iter().any(|id| pasted.contains(id)))
+            .count();
         assert_eq!(
-            breaks(&s),
+            pasted_breaks,
             0,
             "{:?}",
             pcbcraft_doc::schematic_wiring_breaks(&s.project)
         );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 }
