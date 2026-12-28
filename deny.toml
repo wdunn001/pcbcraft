@@ -43,6 +43,8 @@ exceptions = [
     # CDLA-Permissive-2.0 is a permissive data license; limited to the crate that carries it.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # The BSIM4 transistor model files of the simulation engine (#1121).
+    { allow = ["ECL-2.0"], crate = "dune-core" },
 ]
 
 

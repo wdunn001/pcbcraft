@@ -1,0 +1,452 @@
+diff -ruN a/src/devices.rs b/src/devices.rs
+--- a/src/devices.rs
++++ b/src/devices.rs
+@@ -108,6 +108,11 @@
+     }
+     /// Overwrite the DC value (`.dc` sweep). No-op elsewhere.
+     fn set_dc(&mut self, _value: f64) {}
++    /// Hold an independent source at `value` from now on, dropping any
++    /// time function. False for a device that is not one.
++    fn hold(&mut self, _value: f64) -> bool {
++        false
++    }
+     /// `DEVsetic` (`*getic.c`), called by `CKTic` under UIC with the
+     /// right-hand side holding the `.nodeset`/`.ic` node values (zero
+     /// elsewhere): an initial condition not given on the instance is
+@@ -1179,6 +1184,11 @@
+         self.dc = Some(value);
+     }
+ 
++    fn hold(&mut self, value: f64) -> bool {
++        (self.dc, self.wave, self.noise) = (Some(value), None, None);
++        true
++    }
++
+     /// `VSRCpTable` (ngspice-47 `vsrc.c`, RF ports compiled in): the
+     /// principal `dc`, the AC-only `acmag`/`acphase`, then the port
+     /// entries `z0 pwr freq phase`, inert without `portnum`. On a
+@@ -1393,6 +1403,11 @@
+     fn set_dc(&mut self, value: f64) {
+         self.dc = Some(value);
+     }
++
++    fn hold(&mut self, value: f64) -> bool {
++        (self.dc, self.wave, self.noise) = (Some(value), None, None);
++        true
++    }
+ }
+ 
+ /// `VCVSload`: E source.
+diff -ruN a/src/engine.rs b/src/engine.rs
+--- a/src/engine.rs
++++ b/src/engine.rs
+@@ -434,6 +434,25 @@
+     /// `.dc` (the task defaults), `.tran`'s during its operating point.
+     op_delmin: f64,
+     op_min_break: f64,
++    /// Stepping: return from the timestep loop once this time is
++    /// accepted (it is also in the breakpoint table).
++    pause_at: Option<Pause>,
++    /// Stepping: the loop locals of a paused run.
++    paused: Option<Paused>,
++}
++
++/// The locals of [`Engine::tran_loop`] that outlive a pause.
++struct Paused {
++    delta: f64,
++    save_delta: f64,
++    firsttime: bool,
++}
++
++#[derive(Clone, Copy)]
++struct Pause {
++    time: f64,
++    /// The breakpoint at `time` is ours, not a source corner.
++    planted: bool,
+ }
+ 
+ impl Engine {
+@@ -509,6 +528,8 @@
+             compactions: 0,
+             op_delmin: 0.0,
+             op_min_break: 0.0,
++            pause_at: None,
++            paused: None,
+         }
+     }
+ 
+@@ -1642,6 +1663,12 @@
+     /// `DCtran`: the transient loop. Returns `(time, solution)` rows
+     /// for every accepted timepoint at or after `tstart`.
+     pub fn tran(&mut self, opts: &Options, p: &TranParams) -> Result<Vec<(f64, Vec<f64>)>, Error> {
++        let lp = self.tran_begin(opts, p)?;
++        self.tran_loop(opts, &lp, None)
++    }
++
++    /// Everything `DCtran` does before its timestep loop.
++    pub(crate) fn tran_begin(&mut self, opts: &Options, p: &TranParams) -> Result<TranLoop, Error> {
+         // Default TMAX: the 3f5 used only (tstop-tstart)/50; ngspice
+         // restored the SPICE2 default min(tstep, span/50), which is
+         // what bounds its point density — the oracle's grid
+@@ -1691,19 +1718,54 @@
+             r?;
+         }
+ 
+-        self.tran_loop(
+-            opts,
+-            &TranLoop {
+-                tstart: p.tstart,
+-                uic: p.uic,
+-                max_step,
+-                delmin,
+-                delta,
+-                save_delta: p.tstop / 50.0,
+-                step_budget: opts.tran_step_budget(p.tstop, max_step),
+-            },
+-            None,
+-        )
++        Ok(TranLoop {
++            tstart: p.tstart,
++            uic: p.uic,
++            max_step,
++            delmin,
++            delta,
++            save_delta: p.tstop / 50.0,
++            step_budget: opts.tran_step_budget(p.tstop, max_step),
++        })
++    }
++
++    /// The time reached.
++    pub(crate) fn now(&self) -> f64 {
++        self.time
++    }
++
++    /// Times closer together than this are one timepoint.
++    pub(crate) fn time_resolution(&self) -> f64 {
++        self.min_break
++    }
++
++    /// Run the loop until `t` (before the final time) is accepted.
++    pub(crate) fn tran_until(
++        &mut self,
++        opts: &Options,
++        lp: &TranLoop,
++        t: f64,
++    ) -> Result<Vec<(f64, Vec<f64>)>, Error> {
++        let planted = !self.breaks.iter().any(|b| (b - t).abs() <= self.min_break);
++        self.set_break(t)?;
++        self.pause_at = Some(Pause { time: t, planted });
++        let rows = self.tran_loop(opts, lp, None);
++        self.pause_at = None;
++        rows
++    }
++
++    /// Change an independent source at the time reached. The next step
++    /// restarts at order 1, as after a waveform corner. False when
++    /// `name` is not an independent source.
++    pub(crate) fn hold_source(&mut self, name: &str, value: f64) -> Result<bool, Error> {
++        let Some(&(device, _)) = self.sources.get(name) else {
++            return Ok(false);
++        };
++        let held = self.devices[device].hold(value);
++        if held {
++            self.set_break(self.time)?;
++        }
++        Ok(held)
+     }
+ 
+     /// `CKTic` (`cktic.c`) under UIC: the right-hand side holds the
+@@ -1744,7 +1806,7 @@
+     /// `log`, every accepted step is recorded (end time, the order it
+     /// was solved at, the `CKTbreak` flag its accept saw) so that
+     /// [`Engine::tran_replay`] can retrace the same grid.
+-    fn tran_loop(
++    pub(crate) fn tran_loop(
+         &mut self,
+         opts: &Options,
+         lp: &TranLoop,
+@@ -1757,20 +1819,30 @@
+             .locates_events()
+             .then_some(opts.reltol * max_step)
+             .filter(|t| *t > 0.0);
+-        // Switch to transient proper (`MODETRAN | MODEINITTRAN`).
+-        self.set_kind(AnKind::Tran, lp.uic);
+-        self.compactions = 0;
+-        self.order = 1;
+-        self.ag = [0.0; 7];
+-        self.states.copy01();
+-        self.delta_old = [max_step; 8];
+-        self.step_old = [max_step; 8];
+-        self.delta = delta;
++        // A resumed run keeps its history, and its point is already
++        // accepted.
++        let paused = self.paused.take();
++        let mut resuming = paused.is_some();
++        if !resuming {
++            // Switch to transient proper (`MODETRAN | MODEINITTRAN`).
++            self.set_kind(AnKind::Tran, lp.uic);
++            self.compactions = 0;
++            self.order = 1;
++            self.ag = [0.0; 7];
++            self.states.copy01();
++            self.delta_old = [max_step; 8];
++            self.step_old = [max_step; 8];
++            self.delta = delta;
++        }
+         let mut save_delta = lp.save_delta;
+         let mut firsttime = true;
+         let mut brk = true; // CKTbreak
+         let mut rows: Vec<(f64, Vec<f64>)> = Vec::new();
+         let mut steps: usize = 0;
++        if let Some(p) = paused {
++            (delta, save_delta, firsttime) = (p.delta, p.save_delta, p.firsttime);
++            brk = false;
++        }
+         let step_budget = lp.step_budget;
+         // The order the point just computed was solved at (0 before
+         // the first step).
+@@ -1786,26 +1858,44 @@
+                     brk,
+                 });
+             }
+-            // Accept the computed point: device hooks plant
+-            // breakpoints, stale ones retire.
+-            self.accept(brk, firsttime, opts)?;
+-            if self.time > self.breaks[0] {
+-                self.clr_break();
+-            }
+-            brk = false;
+-            // Under UIC ngspice omits the t=0 point (the 3f5 dumped
+-            // the untouched zero vector there — KNOWN_DIFFS.md).
+-            let skip = lp.uic && self.time == 0.0;
+-            if self.time >= lp.tstart && !skip {
+-                if (rows.len() + 1).saturating_mul(self.vars.len()) > MAX_OUTPUT_VALUES {
+-                    return Err(Error::Build(
+-                        "transient produces too many points; refusing".into(),
+-                    ));
++            if !std::mem::take(&mut resuming) {
++                // Accept the computed point: device hooks plant
++                // breakpoints, stale ones retire.
++                self.accept(brk, firsttime, opts)?;
++                if self.time > self.breaks[0] {
++                    self.clr_break();
++                }
++                brk = false;
++                // Under UIC ngspice omits the t=0 point (the 3f5 dumped
++                // the untouched zero vector there — KNOWN_DIFFS.md).
++                let skip = lp.uic && self.time == 0.0;
++                if self.time >= lp.tstart && !skip {
++                    if (rows.len() + 1).saturating_mul(self.vars.len()) > MAX_OUTPUT_VALUES {
++                        return Err(Error::Build(
++                            "transient produces too many points; refusing".into(),
++                        ));
++                    }
++                    rows.push((self.time, self.sol.clone()));
++                }
++                if (self.time - self.final_time).abs() < self.min_break {
++                    return Ok(rows);
++                }
++                if let Some(p) = self.pause_at
++                    && self.time >= p.time - self.min_break
++                {
++                    // A pause is not a corner: unless an input changes,
++                    // carry on at the order and step we had.
++                    if p.planted && (self.breaks[0] - p.time).abs() <= self.min_break {
++                        self.clr_break();
++                        delta = f64::max(delta, save_delta);
++                    }
++                    self.paused = Some(Paused {
++                        delta,
++                        save_delta,
++                        firsttime,
++                    });
++                    return Ok(rows);
+                 }
+-                rows.push((self.time, self.sol.clone()));
+-            }
+-            if (self.time - self.final_time).abs() < self.min_break {
+-                return Ok(rows);
+             }
+ 
+             // "resume": pick the next delta. `CKTmaxStep` may have been
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -61,6 +61,7 @@
+ mod sp;
+ mod srcfn;
+ mod state;
++mod stepper;
+ mod sweep;
+ mod switch;
+ mod tf;
+@@ -117,6 +118,7 @@
+ pub use solution::Solution;
+ pub use sp::Sp;
+ pub use srcfn::Wave;
++pub use stepper::TranSession;
+ #[cfg(feature = "parallel")]
+ pub use sweep::sweep_parallel;
+ pub use sweep::{SEED_MAX, SweepOutput, SweepParam, SweepRun, sweep};
+diff -ruN a/src/stepper.rs b/src/stepper.rs
+--- a/src/stepper.rs
++++ b/src/stepper.rs
+@@ -0,0 +1,158 @@
++//! A transient that runs as far as it is told, takes a changed source
++//! at the time reached, and continues.
++
++use crate::circuit::Circuit;
++use crate::engine::{Engine, TranLoop, TranParams};
++use crate::error::Error;
++use crate::options::Options;
++
++/// A transient held open between calls.
++pub struct TranSession {
++    engine: Engine,
++    opts: Options,
++    lp: TranLoop,
++    tstop: f64,
++    rows: Vec<(f64, Vec<f64>)>,
++    failed: bool,
++}
++
++impl Circuit {
++    /// Start a transient from the operating point, to be advanced in
++    /// slices up to the horizon `tstop`.
++    pub fn tran_session(
++        &self,
++        opts: &Options,
++        tstep: f64,
++        tstop: f64,
++        tmax: Option<f64>,
++    ) -> Result<TranSession, Error> {
++        if !(tstep > 0.0 && tstep.is_finite() && tstop > 0.0 && tstop.is_finite()) {
++            return Err(Error::Build("session times are inconsistent".into()));
++        }
++        let mut engine = Engine::new(self.build(opts)?);
++        let lp = engine.tran_begin(
++            opts,
++            &TranParams {
++                tstep,
++                tstop,
++                tstart: 0.0,
++                tmax,
++                uic: false,
++            },
++        )?;
++        Ok(TranSession {
++            engine,
++            opts: opts.clone(),
++            lp,
++            tstop,
++            rows: Vec::new(),
++            failed: false,
++        })
++    }
++}
++
++impl TranSession {
++    /// The time reached, in seconds.
++    pub fn time(&self) -> f64 {
++        self.engine.now()
++    }
++
++    /// Times closer together than this are one timepoint.
++    pub fn resolution(&self) -> f64 {
++        self.engine.time_resolution()
++    }
++
++    fn check(&self) -> Result<(), Error> {
++        if self.failed {
++            return Err(Error::Build("the session failed earlier".into()));
++        }
++        Ok(())
++    }
++
++    /// Run until `t`, which may not be past the horizon.
++    pub fn advance_to(&mut self, t: f64) -> Result<(), Error> {
++        self.check()?;
++        let slack = self.engine.time_resolution();
++        if !t.is_finite() || t < self.time() - slack || t > self.tstop + slack {
++            return Err(Error::Build(format!(
++                "cannot advance to {t}: the session is at {} of {}",
++                self.time(),
++                self.tstop
++            )));
++        }
++        if t - self.time() <= slack {
++            return Ok(());
++        }
++        let run = if t >= self.tstop - slack {
++            self.engine.tran_loop(&self.opts, &self.lp, None)
++        } else {
++            self.engine.tran_until(&self.opts, &self.lp, t)
++        };
++        match run {
++            Ok(rows) => {
++                self.rows.extend(rows);
++                Ok(())
++            }
++            Err(e) => {
++                self.failed = true;
++                Err(e)
++            }
++        }
++    }
++
++    /// Hold the voltage or current source `name` at `value` from the
++    /// time reached.
++    pub fn set_source(&mut self, name: &str, value: f64) -> Result<(), Error> {
++        self.check()?;
++        if !value.is_finite() {
++            return Err(Error::Build(format!("`{name}`: the value must be finite")));
++        }
++        if self.engine.hold_source(&name.to_ascii_lowercase(), value)? {
++            Ok(())
++        } else {
++            Err(Error::Build(format!(
++                "`{name}` is not an independent source"
++            )))
++        }
++    }
++
++    /// The voltage of a net at the time reached.
++    pub fn voltage(&self, net: &str) -> Option<f64> {
++        let net = net.to_ascii_lowercase();
++        if net == "0" || net == "gnd" {
++            return Some(0.0);
++        }
++        let i = self.engine.vars.names.iter().position(|n| *n == net)?;
++        self.engine.sol.get(i).copied()
++    }
++
++    /// The accepted timepoints since the last call: each time with the
++    /// voltage of every net in `nets`. Ground reads zero, and a net the
++    /// circuit does not have reads NaN.
++    pub fn take_points(&mut self, nets: &[&str]) -> Vec<(f64, Vec<f64>)> {
++        let columns: Vec<Option<usize>> = nets
++            .iter()
++            .map(|net| {
++                let net = net.to_ascii_lowercase();
++                if net == "0" || net == "gnd" {
++                    return Some(usize::MAX);
++                }
++                self.engine.vars.names.iter().position(|n| *n == net)
++            })
++            .collect();
++        std::mem::take(&mut self.rows)
++            .into_iter()
++            .map(|(t, x)| {
++                let values = columns
++                    .iter()
++                    .map(|column| match column {
++                        Some(usize::MAX) => 0.0,
++                        Some(i) => x.get(*i).copied().unwrap_or(f64::NAN),
++                        None => f64::NAN,
++                    })
++                    .collect();
++                (t, values)
++            })
++            .collect()
++    }
++}

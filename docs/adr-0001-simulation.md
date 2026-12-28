@@ -48,6 +48,8 @@ The proof is a resistor divider: 10 V, 1k over 1k, middle node 5 V within 1e-9. 
 
 Checked 2026-10-29. The broadest active Rust simulator is source-available under a personal-use licence that forbids commercial use, redistribution and derivative works. It is incompatible with MIT OR Apache-2.0: do not use it and do not read it for adaptation. A small Unlicense project (operating point and transient for R, C, D, E, G, I, V) may be adapted freely. A GPL-3.0 learning project may be read for ideas only: its code cannot be adapted into a MIT OR Apache-2.0 project. A third project is Apache-2.0 on its repository page and MIT or Apache-2.0 in its manifest, so its terms are unclear; do not adapt it. Anything adapted is recorded in ATTRIBUTION.md with source, revision and licence. Writing a netlist for another engine to read has no licence interaction.
 
+Update 2026-12-27: permissively licensed Rust engines now exist, so the statement that there is nothing to depend on no longer holds. See section 10.
+
 ## 9. Plan
 
 1. This page (#754).
@@ -55,3 +57,15 @@ Checked 2026-10-29. The broadest active Rust simulator is source-available under
 3. Filed after step 2 merges, so their anchors are real: the engine command `sim.dc` (read-only, no revision bump), `pcbcraft_io::spice_netlist` beside `hyperlynx_csv` with a `spice` output kind, diodes with the fallbacks in section 5, and a results section in the Checks tab with the story `a_newcomer_reads_the_voltage_on_each_net`.
 
 Sources: SPICE3 manual, circuit description chapter; Electronic Design, "Taking a peek under the hood of your SPICE circuit simulation engine"; crates.io licence fields for the solver crates; research-292-simulation.md.
+
+## 10. The engine (2026-12-27)
+
+Decided in #1121: the app takes the `dune-core` engine, with pause and resume added, and accepts ECL-2.0 for its BSIM4 files as a licence exception for that crate alone. The maintainer also accepts the UC Berkeley terms of use of BSIM3: the BSIM Research Group is acknowledged in the product documentation (`NOTICE`, `README.md`, the site licence page) and the University code is not charged for. This replaces writing our own transient and nonlinear solvers. It changes nothing yet in what the app does: `sim.dc` and the netlist export still use the code of sections 2 to 4.
+
+- The patched source is in `vendor/dune-core`; the patch is `vendor/dune-core/pause-resume.patch`. Its netlist reader and raw file crates are pinned registry versions.
+- Callers use the `Simulator` and `Transient` traits of `crates/sim`. No engine type appears outside that crate.
+- The topology checks of section 4 and the run bounds stay in front of the engine, which solves some impossible circuits silently.
+- A trial (#1125) found that the engine cannot read `POLY`, `E` or `G` `VALUE=`, `TABLE`, or `min` and `max` in a behavioural source.
+- Accuracy has not been compared with a reference simulator.
+
+Still open in #1121: what full support means, imported model files in shared projects, the reference simulator and how the source is carried in the long run.

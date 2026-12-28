@@ -383,6 +383,14 @@ fn import(
     }
     let mut notice_added = false;
     for n in notices {
+        // A replaced copy keeps one notice per upstream file: the one for what it now holds.
+        if on_conflict == Conflict::Replace {
+            let held = p.library.notices.len();
+            p.library
+                .notices
+                .retain(|old| old == n || !same_upstream_file(old, n));
+            notice_added |= p.library.notices.len() != held;
+        }
         if !p.library.notices.contains(n) {
             p.library.notices.push(n.clone());
             notice_added = true;
@@ -395,6 +403,19 @@ fn import(
         footprint,
         unchanged,
     })
+}
+
+/// True when two notices record the same upstream file, at whatever revision.
+fn same_upstream_file(a: &str, b: &str) -> bool {
+    match (Provenance::parse_notice(a), Provenance::parse_notice(b)) {
+        (Ok(a), Ok(b)) => {
+            a.kind == b.kind
+                && a.source_id == b.source_id
+                && a.source_name == b.source_name
+                && a.upstream_path == b.upstream_path
+        }
+        _ => false,
+    }
 }
 
 fn refusal(what: &str, name: &str) -> Error {

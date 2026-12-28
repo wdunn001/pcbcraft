@@ -84,3 +84,6 @@ MIT OR Apache-2.0, at your option; see [LICENSE-MIT](LICENSE-MIT),
 [LICENSE-APACHE](LICENSE-APACHE) and [NOTICE](NOTICE). Third-party crates and
 assets keep their own licences ([THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt)). Provenance of adapted code and library fixtures:
 [ATTRIBUTION.md](ATTRIBUTION.md).
+
+The circuit simulation engine includes the BSIM3 and BSIM4 transistor models. PCBCraft
+acknowledges the UC Berkeley BSIM Research Group that developed them.

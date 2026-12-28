@@ -59,6 +59,7 @@ mod library_browser;
 mod library_datasheet;
 mod library_dock;
 mod library_drop;
+mod library_online_update;
 mod library_part_3d;
 mod library_real_part;
 mod library_sources;
