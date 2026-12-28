@@ -497,7 +497,7 @@ impl Project {
         })
     }
 
-    /// Labels `wire.move` already carries with this drawn wire.
+    /// Labels and ports `wire.move` already carries with this drawn wire.
     pub fn label_ids_carried_by_drawn_wire_move(&self, wire_id: Id) -> BTreeSet<Id> {
         let Some(wire) = self.drawn_wires.iter().find(|w| w.id == wire_id) else {
             return BTreeSet::new();
@@ -538,6 +538,17 @@ impl Project {
             }
             if wire.points.iter().any(|p| same_spot(*p, label.position)) {
                 out.insert(label.id);
+            }
+        }
+        if let Some(n) = net {
+            for port in &self.ports {
+                if port.sheet == wire_page
+                    && port.net == n
+                    && (wire.points.iter().any(|p| same_spot(*p, port.position))
+                        || on_polyline(port.position, &wire.points, SAME_SPOT))
+                {
+                    out.insert(port.id);
+                }
             }
         }
         out

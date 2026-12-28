@@ -426,6 +426,22 @@ fn parent_net_for_template_net(
         .map(|n| n.id)
 }
 
+/// Parent-page net id for a template sheet net after `expand_instance`.
+fn parent_net_for_copied_template_net(
+    project: &Project,
+    inst: &SheetInstance,
+    template_net: Id,
+) -> Option<Id> {
+    if let Some(port) = project
+        .ports
+        .iter()
+        .find(|p| p.sheet == inst.sheet && p.net == template_net)
+    {
+        return parent_net_for_port(project, inst.parent, &port.name).ok();
+    }
+    parent_net_for_template_net(project, inst, template_net)
+}
+
 fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTreeSet<Id>) {
     let moved = |p: Point| Point::new(p.x + inst.entry.x, p.y + inst.entry.y);
     let template_wires: Vec<(Option<Id>, Vec<Point>)> = project
@@ -435,7 +451,7 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         .map(|w| {
             let parent_net = w
                 .net
-                .and_then(|n| parent_net_for_template_net(project, inst, n));
+                .and_then(|n| parent_net_for_copied_template_net(project, inst, n));
             (parent_net, w.points.iter().map(|p| moved(*p)).collect())
         })
         .collect();
@@ -458,7 +474,7 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         .filter(|l| project.schematic_label_page(l) == inst.sheet)
         .map(|l| {
             (
-                parent_net_for_template_net(project, inst, l.net),
+                parent_net_for_copied_template_net(project, inst, l.net),
                 moved(l.position),
             )
         })
@@ -467,11 +483,9 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         .ports
         .iter()
         .filter(|p| p.sheet == inst.sheet)
-        .map(|p| {
-            (
-                parent_net_for_template_net(project, inst, p.net).unwrap_or(p.net),
-                moved(p.position),
-            )
+        .filter_map(|p| {
+            let net = parent_net_for_copied_template_net(project, inst, p.net)?;
+            Some((net, moved(p.position)))
         })
         .collect();
     let mut spots: Vec<Point> = template_label_spots.iter().map(|(_, q)| *q).collect();
@@ -502,9 +516,12 @@ fn remove_copied_wiring(project: &mut Project, inst: &SheetInstance, parts: &BTr
         .iter()
         .filter(|l| {
             project.schematic_label_page(l) == inst.parent
-                && template_label_spots
+                && (template_label_spots
                     .iter()
                     .any(|(tnet, q)| *tnet == Some(l.net) && same_spot(*q, l.position))
+                    || template_port_spots
+                        .iter()
+                        .any(|(tnet, q)| l.net == *tnet && same_spot(*q, l.position)))
                 && !used(l.position)
         })
         .map(|l| l.id)

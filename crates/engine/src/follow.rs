@@ -723,6 +723,43 @@ mod tests {
     }
 
     #[test]
+    fn group_move_of_a_wire_and_port_on_it_nudges_the_port_once() -> Result<(), Error> {
+        let mut s = Session::default();
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let a = Point::new(0.0, 0.0);
+        let b = Point::new(20.0, 0.0);
+        let mid = Point::new(10.0, 0.0);
+        let wire = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[a, b], "net": net}),
+        )?)?;
+        let port = id_of(&run(
+            &mut s,
+            "schematic.place_port",
+            json!({"name":"SIG","net":net,"sheet":0,"position":mid}),
+        )?)?;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids":[wire, port], "dx": 0.0, "dy": 5.0}),
+        )?;
+        let port_at = s
+            .project
+            .ports
+            .iter()
+            .find(|p| p.id == port)
+            .map(|p| p.position)
+            .ok_or_else(missing)?;
+        assert!(
+            port_at.distance(Point::new(10.0, 5.0)) < 0.05,
+            "the port should move once with the wire, not twice: {port_at:?}"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
     fn a_symbol_or_pin_sitting_on_a_moved_pin_gets_a_wire() -> Result<(), Error> {
         for kind in ["power", "label", "pin"] {
             let mut s = Session::default();
@@ -1365,7 +1402,7 @@ mod tests {
         let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
         let port = id_of(&run(
             &mut s,
-            "schematic.add_port",
+            "schematic.place_port",
             json!({"name":"SIG","net":net,"sheet":0,"position":at}),
         )?)?;
         let wire = id_of(&run(
@@ -1420,7 +1457,7 @@ mod tests {
         let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
         let port = id_of(&run(
             &mut s,
-            "schematic.add_port",
+            "schematic.place_port",
             json!({"name":"SIG","net":net,"sheet":0,"position":at}),
         )?)?;
         let wire = id_of(&run(
@@ -1467,7 +1504,7 @@ mod tests {
         for sheet in [0, page] {
             run(
                 &mut s,
-                "schematic.add_port",
+                "schematic.place_port",
                 json!({"name":"SIG","net":net,"sheet":sheet,"position":at}),
             )?;
         }
@@ -1500,6 +1537,50 @@ mod tests {
         assert_eq!(breaks(&s), 0);
         assert_eq!(s.project.drawn_wires.len(), 1);
         assert!(s.project.labels.is_empty(), "{:?}", s.project.labels);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_sheet_instance_does_not_delete_a_netless_line_with_matching_shape()
+    -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let a = Point::new(100.0, 0.0);
+        let b = Point::new(110.0, 0.0);
+        let entry = Point::new(200.0, 0.0);
+        for sheet in [0, page] {
+            run(
+                &mut s,
+                "schematic.place_port",
+                json!({"name":"SIG","net":net,"sheet":sheet,"position":a}),
+            )?;
+        }
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[a, b], "net": net, "sheet": page}),
+        )?;
+        let plain = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[
+                Point::new(entry.x + a.x, a.y),
+                Point::new(entry.x + b.x, b.y)
+            ]}),
+        )?)?;
+        let inst = id_of(&run(
+            &mut s,
+            "schematic.instance_add",
+            json!({"sheet":page,"parent":0,"name":"a","reference_offset":50,
+                   "entry":entry}),
+        )?)?;
+        run(&mut s, "schematic.instance_remove", json!({"id":inst}))?;
+        assert!(
+            s.project.drawn_wires.iter().any(|w| w.id == plain),
+            "a netless parent line must not be removed when only the copied netted wire matched its shape"
+        );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
