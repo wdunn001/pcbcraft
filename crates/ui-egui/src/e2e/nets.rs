@@ -684,6 +684,94 @@ fn a_newcomer_marks_an_unused_pin_so_no_one_asks_again() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_spotlights_a_net_and_sees_its_name_in_the_spotlight_line() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Pcb);
+    open_tree_row(&ctx, &mut app, "nets");
+    tap_properties_text(&ctx, &mut app, "VCC")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.highlight_net,
+        app.project
+            .nets
+            .iter()
+            .find(|n| n.name == "VCC")
+            .map(|n| n.id),
+        "clicking the connection row lights it on the board"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "VCC")?,
+        "the spotlight line names the connection"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Spotlighting")?,
+        "the spotlight line says the board is highlighting it"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_spotlights_a_net_in_pseudo_rtl_and_the_latin_name_stays_in_order()
+-> Result<(), String> {
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+    app.tool_call("sample_design", json!({}));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.change_tab(Tab::Pcb);
+    open_tree_row(&ctx, &mut app, "nets");
+    tap_properties_text(&ctx, &mut app, "VCC")?;
+    let mut pieces = Vec::new();
+    for _ in 0..3 {
+        let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(t) = &shape.shape {
+                pieces.push((t.pos.x, t.pos.y, t.galley.text().to_owned()));
+            }
+        }
+        if pieces
+            .iter()
+            .any(|(_, _, text)| text.contains("gnithgilthpotS"))
+        {
+            break;
+        }
+        pieces.clear();
+    }
+    let line_y = pieces
+        .iter()
+        .find(|(_, _, text)| text.contains("gnithgilthpotS"))
+        .map(|(_, y, _)| *y)
+        .ok_or_else(|| {
+            format!("the spotlight line should say the board is highlighting it: {pieces:?}")
+        })?;
+    const LINE_EPS: f32 = 4.0;
+    let mut line: Vec<(f32, String)> = pieces
+        .iter()
+        .filter(|(_, y, _)| (*y - line_y).abs() <= LINE_EPS)
+        .map(|(x, _, text)| (*x, text.clone()))
+        .collect();
+    line.sort_by(|a, b| a.0.total_cmp(&b.0));
+    line.iter()
+        .find(|(_, text)| text.as_str() == "VCC")
+        .ok_or_else(|| format!("the net name should appear as its own label: {line:?}"))?;
+    assert!(
+        line.first()
+            .is_some_and(|(_, t)| t.contains("gnithgilthpotS")),
+        "pseudo RTL text anchors on the left while the sentence reads right to left: {line:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apart()
 -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
