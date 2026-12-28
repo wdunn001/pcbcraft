@@ -230,11 +230,11 @@ fn a_newcomer_sees_in_the_page_properties_what_the_sheet_prints() -> Result<(), 
     );
     app.tool_call(
         "schematic.set_page_setting",
-        json!({"sheet": 0, "field": "company", "value": "Quasarke"}),
+        json!({"sheet": 0, "field": "company", "value": "Example Works"}),
     );
     app.tool_call(
         "schematic.set_page_setting",
-        json!({"sheet": 0, "field": "drawn_by", "value": "William"}),
+        json!({"sheet": 0, "field": "drawn_by", "value": "Alex"}),
     );
     select_page_row(&mut app, &ctx, 0);
     let boxes = properties_texts(&ctx, &mut app);
@@ -246,8 +246,8 @@ fn a_newcomer_sees_in_the_page_properties_what_the_sheet_prints() -> Result<(), 
         ("Title", page.as_str()),
         ("Revision", "A"),
         ("Date", "2026-10-29"),
-        ("Company", "Quasarke"),
-        ("Drawn by", "William"),
+        ("Company", "Example Works"),
+        ("Drawn by", "Alex"),
     ] {
         assert!(
             boxes.iter().any(|t| t == value),
@@ -282,8 +282,8 @@ fn a_newcomer_edits_the_title_block_in_the_page_properties() -> Result<(), Strin
     select_page_row(&mut app, &ctx, 0);
     type_into(&ctx, &mut app, "textinput:Title", "Sensor board")?;
     type_into(&ctx, &mut app, "textinput:Revision", "B")?;
-    type_into(&ctx, &mut app, "textinput:Company", "Quasarke")?;
-    type_into(&ctx, &mut app, "textinput:Drawn by", "William")?;
+    type_into(&ctx, &mut app, "textinput:Company", "Example Works")?;
+    type_into(&ctx, &mut app, "textinput:Drawn by", "Alex")?;
     assert_eq!(
         app.page_name(0),
         "Sensor board",
@@ -291,8 +291,8 @@ fn a_newcomer_edits_the_title_block_in_the_page_properties() -> Result<(), Strin
     );
     let settings = app.project.page_settings_of(0);
     assert_eq!(settings.revision, "B");
-    assert_eq!(settings.company, "Quasarke");
-    assert_eq!(settings.drawn_by, "William");
+    assert_eq!(settings.company, "Example Works");
+    assert_eq!(settings.drawn_by, "Alex");
     assert!(
         canvas_text(&app).iter().any(|t| t == "Sensor board"),
         "the sheet prints the new title"
@@ -308,13 +308,11 @@ fn a_newcomer_edits_the_title_block_in_the_page_properties() -> Result<(), Strin
         "an edit is one undo step"
     );
     assert!(
-        properties_texts(&ctx, &mut app)
-            .iter()
-            .all(|t| t != "William"),
+        properties_texts(&ctx, &mut app).iter().all(|t| t != "Alex"),
         "the box follows the undo"
     );
     app.tool_call("redo", json!({}));
-    assert_eq!(app.project.page_settings_of(0).drawn_by, "William");
+    assert_eq!(app.project.page_settings_of(0).drawn_by, "Alex");
     // A rename from elsewhere reaches the Title box at once.
     app.tool_call(
         "schematic.rename_sheet",

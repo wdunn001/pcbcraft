@@ -507,10 +507,27 @@ mod tests {
                     text,
                     "for (id, name, short, tip, yaw, pitch) in [",
                 ) {
-                    if let Some(name) = group.get(1).cloned()
-                        && !name.starts_with("view3d-")
-                    {
+                    if let Some(name) = group.get(1).cloned() {
                         out.push(name);
+                    }
+                }
+                let layout_needles = [
+                    "layout-rotate-ccw",
+                    "layout-rotate",
+                    "layout-fit",
+                    "layout-unpin",
+                ];
+                for needle in layout_needles {
+                    let marker = format!("record_icon(\"{needle}\"");
+                    if text.contains(&marker) {
+                        let icon = match needle {
+                            "layout-rotate-ccw" => "rotate-ccw",
+                            "layout-rotate" => "rotate",
+                            "layout-fit" => "fit",
+                            "layout-unpin" => "close",
+                            _ => continue,
+                        };
+                        out.push(icon.to_owned());
                     }
                 }
             }
@@ -622,12 +639,21 @@ mod tests {
         for must in [
             "fit",
             "rotate-ccw",
+            "rotate",
+            "close",
             "view-top",
             "view-front",
             "view-side",
             "box",
+            "folder",
+            "library",
+            "globe",
             "open",
             "zoom-in",
+            "zoom-out",
+            "map",
+            "move",
+            "text",
             "star",
             "star-filled",
         ] {

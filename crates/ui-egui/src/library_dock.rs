@@ -1408,8 +1408,12 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if (hovered || starred) && star_button(ui, rect, starred).clicked() {
-            self.dock_toggle_favourite(key);
+        if hovered || starred {
+            let star = star_button(ui, rect, starred);
+            self.record_icon("library-card-star", star.rect);
+            if star.clicked() {
+                self.dock_toggle_favourite(key);
+            }
         } else if response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
@@ -1978,6 +1982,7 @@ impl App {
         let mut action: Option<CardAction> = None;
         if hovered || starred {
             let star = star_button(ui, rect, starred);
+            self.record_icon("library-card-star", star.rect);
             if star.clicked() {
                 action = Some(CardAction::Favourite);
             }
@@ -1991,6 +1996,7 @@ impl App {
             let open_name = t!("library.dock.open_in_library");
             let open_tip = t!("library.dock.open_in_library.tip");
             let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
+            self.record_icon("library-card-open", open.rect);
             if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }
@@ -2008,6 +2014,7 @@ impl App {
                 &t!("library.dock.add_to_project.tip"),
                 false,
             );
+            self.record_icon("library-card-add", add.rect);
             if add.clicked() {
                 action = Some(CardAction::Import);
             }
@@ -2028,6 +2035,7 @@ impl App {
                 &t!("library.dock.place_two_click.tip"),
                 facts.armed,
             );
+            self.record_icon("library-card-place", place.rect);
             if place.clicked() {
                 action = Some(CardAction::Arm);
             }

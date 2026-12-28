@@ -743,27 +743,6 @@ fn icon_only_controls_with_tooltips(
     }
 }
 
-/// An icon-only control located by its spoken name must show a hover tooltip.
-fn icon_with_spoken_name_shows_tooltip(
-    ctx: &egui::Context,
-    app: &mut App,
-    spoken: &str,
-    where_: &str,
-) -> Result<(), String> {
-    let listed = controls(ctx, app);
-    let control = listed
-        .into_iter()
-        .find(|c| control_spoken_label(c).as_deref() == Some(spoken))
-        .ok_or_else(|| format!("no icon-only control with spoken name `{spoken}` {where_}"))?;
-    if shows_tooltip(ctx, app, &control) {
-        Ok(())
-    } else {
-        Err(format!(
-            "icon-only control with spoken name `{spoken}` had no hover tooltip {where_}"
-        ))
-    }
-}
-
 fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
     ids.iter()
         .filter(|id| id.starts_with(prefix))
@@ -843,10 +822,12 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
             egui::Modifiers::NONE,
         );
     }
-    icon_with_spoken_name_shows_tooltip(
+    let mut library_card = BTreeSet::new();
+    library_card.insert("library-card-star".to_owned());
+    icon_only_controls_with_tooltips(
         &ctx,
         &mut app,
-        &t!("library.dock.star"),
+        library_card,
         "on a hovered library card star button",
     )?;
     recorded.extend(snapshot_recorded_icons(&app));
@@ -872,11 +853,15 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
             egui::Modifiers::NONE,
         );
     }
-    icon_with_spoken_name_shows_tooltip(
+    let mut schematic_card = BTreeSet::new();
+    schematic_card.insert("library-card-star".to_owned());
+    schematic_card.insert("library-card-open".to_owned());
+    schematic_card.insert("library-card-place".to_owned());
+    icon_only_controls_with_tooltips(
         &ctx,
         &mut app,
-        &t!("library.dock.open_in_library"),
-        "on a hovered library card open button",
+        schematic_card,
+        "on a hovered library card beside the schematic",
     )?;
     recorded.extend(snapshot_recorded_icons(&app));
 

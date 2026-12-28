@@ -60,10 +60,10 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | library-chip-cpu | Library dock filters | icon | cpu |
 | library-chip-plug | Library dock filters | icon | plug |
 | library-chip-star | Library dock filters | icon | star |
-| (hover) library card star | Library dock card | icon | star / star-filled |
-| (hover) library card open | Library dock card | icon | open |
-| (hover) library card add | Library dock card | both | add |
-| (hover) library card place | Library dock card | both | move |
+| library-card-star | Library dock card | icon | star / star-filled |
+| library-card-open | Library dock card | icon | open |
+| library-card-add | Library dock card | both | add |
+| library-card-place | Library dock card | both | move |
 | layout-rotate-ccw | Layout canvas overlay | icon | rotate-ccw |
 | layout-rotate | Layout canvas overlay | icon | rotate |
 | layout-fit | Layout canvas overlay | icon | fit |
