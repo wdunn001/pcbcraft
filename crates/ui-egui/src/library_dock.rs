@@ -898,9 +898,9 @@ impl App {
         if self.dock.favourites_only {
             cards.retain(|c| favourites.contains(&c.key()));
         }
-        let both = cards.len();
+        let total = cards.len();
         let footprints = cards.iter().filter(|c| c.has_footprint()).count();
-        (cards, sets, [both, footprints, both])
+        (cards, sets, [total, footprints, total])
     }
 
     /// Full-width Symbols | Footprints | Both control under the search.
@@ -919,6 +919,9 @@ impl App {
             t!("library.dock.view.footprints.tip"),
             t!("library.dock.view.both.tip"),
         );
+        let footprints_empty = counts[1] == 0;
+        let fp_disabled_reason = footprints_empty.then(|| t!("library.dock.view.footprints.empty"));
+        let fp_disabled = fp_disabled_reason.as_deref();
         let items = [
             Segment {
                 label: &symbols,
@@ -932,7 +935,7 @@ impl App {
                 tip: &fp_tip,
                 icon: Some("footprint"),
                 count: Some(counts[1]),
-                disabled: None,
+                disabled: fp_disabled,
             },
             Segment {
                 label: &both,
@@ -954,12 +957,13 @@ impl App {
             },
         )
         .changed();
-        if changed {
-            self.dock.view = match selected {
-                1 => ViewKind::Footprints,
-                2 => ViewKind::Both,
-                _ => ViewKind::Symbols,
-            };
+        let view = match selected {
+            1 => ViewKind::Footprints,
+            2 => ViewKind::Both,
+            _ => ViewKind::Symbols,
+        };
+        if changed || self.dock.view != view {
+            self.dock.view = view;
             self.dock.view_saved[view_tab_bucket(self.tab)] = Some(self.dock.view);
         }
     }

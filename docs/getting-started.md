@@ -100,7 +100,7 @@ Limits: some findings can be false alarms. When fabrication limits are set on th
 
 ## The 3D view
 
-A cut-out can be any closed shape: a circle, a preset shape, or straight and arced segments you give point by point. `board.cutout.add` makes one, `board.cutout.from_shape` turns drawn board shapes into one, and the other `board.cutout.*` commands move, resize and edit it.
+A cut-out can be any closed shape: a circle, a preset shape, or straight and arced segments you give point by point. On the Layout tab, pick the Cutout tool, choose a shape and click on the board; a freehand shape closes on its first point or with Enter. Select a cut-out to drag its corners, bend its sides or set its size. A selected drawn shape has a Cut out this shape button. `board.cutout.add` makes one, `board.cutout.from_shape` turns drawn board shapes into one, and the other `board.cutout.*` commands move, resize and edit it.
 
 The 3D view cuts drills, mounting holes and cutouts through the board. A cutout that crosses the board edge shows as a notch. When something cannot be cut, the line under the view says what was left out and how many.
 

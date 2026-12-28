@@ -651,7 +651,10 @@ impl App {
                 self.art_start = None;
                 self.art_points.clear();
             }
-            Act::Cutout => self.tool = Tool::Cutout,
+            Act::Cutout => {
+                self.tool = Tool::Cutout;
+                self.cutout_ui.clear();
+            }
             Act::Hole => self.tool = Tool::Hole,
             Act::Fiducial => self.tool = Tool::Fiducial,
             Act::Pad => self.tool = Tool::Pad,

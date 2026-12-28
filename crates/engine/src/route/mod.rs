@@ -18,6 +18,7 @@ use crate::Error;
 use pcbcraft_doc::{Cutout, Id, Layer, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_geom::hull::octagon;
+use pcbcraft_geom::triangulate;
 use pcbcraft_rules::{Obstacle, drc, obstacles};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -207,13 +208,43 @@ pub(crate) fn bounds(p: &Project) -> (Point, Point) {
 /// Convex hulls that keep a centre line `keep` millimetres from a cut-out.
 ///
 /// # Rules
-/// - One grown octagon around the whole opening; concave voids stay blocked.
+/// - A circle or a convex path is one hull.
+/// - A concave path splits into triangles; each triangle is one hull so the hole
+///   interior is blocked without growing past the shape's convex hull.
 pub(super) fn cutout_hulls(cut: &Cutout, keep: f64) -> Vec<Vec<Point>> {
     if let Some((center, radius)) = cut.as_circle() {
         return vec![octagon(&[center], radius + keep)];
     }
     let ring = cut.ring(0.02);
-    vec![octagon(&ring, keep)]
+    let n = ring.len();
+    let turn = |i: usize| {
+        let (a, b, c) = (ring[i], ring[(i + 1) % n], ring[(i + 2) % n]);
+        (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+    };
+    let convex = (0..n).all(|i| turn(i) >= -1e-9) || (0..n).all(|i| turn(i) <= 1e-9);
+    if convex {
+        return vec![octagon(&ring, keep)];
+    }
+    let tris = triangulate(&ring);
+    if tris.is_empty() {
+        return vec![octagon(&ring, keep)];
+    }
+    let hulls: Vec<Vec<Point>> = tris
+        .into_iter()
+        .map(|tri| {
+            let (Some(a), Some(b), Some(c)) =
+                (ring.get(tri[0]), ring.get(tri[1]), ring.get(tri[2]))
+            else {
+                return vec![];
+            };
+            octagon(&[*a, *b, *c], keep)
+        })
+        .filter(|h| h.len() >= 3)
+        .collect();
+    if hulls.is_empty() {
+        return vec![octagon(&ring, keep)];
+    }
+    hulls
 }
 
 /// Hulls of every fixed copper item and cutout that a track of `net` and

@@ -159,8 +159,8 @@ fn pour(
         .collect();
     let mut copper = poly::difference(&[vec![outline]], &keepouts);
 
-    // Foreign copper, manual cutouts, drilled holes and circular cutouts, each
-    // grown by the clearance the rules demand of it.
+    // Foreign copper, zone cut-outs, drilled holes and board cut-outs, each grown
+    // by the clearance the rules demand of it.
     let mut knockout: Vec<Piece> = Vec::new();
     for item in &items {
         if item.net == zone.net && item.net != 0 {
@@ -185,7 +185,14 @@ fn pour(
     for cutout in &project.board.cutouts {
         if let Some((center, radius)) = cutout.as_circle() {
             knockout.push(poly::circle(center, radius + project.board.clearance));
-        } else if let Some(hole) = ring(&cutout.ring(crate::CUTOUT_CHORD_ERROR)) {
+        } else {
+            let flat = cutout.ring(crate::CUTOUT_CHORD_ERROR);
+            let Some(hole) = ring(&flat) else {
+                return Err(format!(
+                    "zone {} cannot knock out shaped board cut-out {}",
+                    zone.id, cutout.id
+                ));
+            };
             let grown = poly::offset(&[vec![hole]], project.board.clearance).ok_or_else(|| {
                 format!(
                     "zone {} clearance growth left the coordinate range",

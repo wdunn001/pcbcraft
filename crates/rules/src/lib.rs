@@ -7062,6 +7062,31 @@ mod pour_tests {
     }
 
     #[test]
+    fn copper_over_a_rectangular_cutout_is_still_reported() -> Result<(), String> {
+        let mut p = board();
+        p.board.cutouts.push(Cutout::path(
+            100,
+            vec![
+                Point::new(18.0, 18.0),
+                Point::new(22.0, 18.0),
+                Point::new(22.0, 22.0),
+                Point::new(18.0, 22.0),
+            ],
+            vec![],
+        ));
+        p.validate()?;
+        let outline = square(5.0, 5.0, 35.0, 35.0);
+        let items = vec![solid_zone_copper(outline, vec![])];
+        assert!(
+            copper_findings(&p, &items, None)
+                .into_iter()
+                .any(|f| f.code == "cutout_clearance"),
+            "solid copper over a rectangular board cutout should fail cutout clearance"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn foreign_via_inside_a_filled_zone_is_no_longer_a_short() -> Result<(), String> {
         let mut p = board();
         p.board.vias.push(Via {
