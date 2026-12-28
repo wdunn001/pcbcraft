@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn group_translate_with_wire_listed_first_keeps_wiring_on_pins() -> Result<(), Error> {
+    fn batch_wire_move_before_group_translate_of_parts_keeps_wiring_on_pins() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
         let b = part(&mut s, 40.0, 20.0, 0)?;
@@ -401,17 +401,19 @@ mod tests {
             json!({"points":[from, bend, to],
                    "pins":[pin_of(a, "2"), pin_of(b, "1")]}),
         )?)?;
-        let group = run(
-            &mut s,
-            "object.group",
-            json!({"members":[wire, a, b]}),
-        )?;
+        let group = run(&mut s, "object.group", json!({"members":[a, b]}))?;
         let group_id = id_of(&group)?;
         s.batch(
-            &[Command {
-                command: "object.group_translate".into(),
-                params: json!({"id": group_id, "delta": {"x": 5.0, "y": 3.0}}),
-            }],
+            &[
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id":wire,"delta":{"x":2.0,"y":1.0}}),
+                },
+                Command {
+                    command: "object.group_translate".into(),
+                    params: json!({"id": group_id, "delta": {"x": 5.0, "y": 3.0}}),
+                },
+            ],
             None,
         )?;
         let pin_a = pin_at(&s, a, "2")?;
@@ -419,7 +421,7 @@ mod tests {
         let pts = points(&s, wire)?;
         assert!(
             joins(&pts, pin_a, pin_b),
-            "the wire should stay on both pins: {pts:?} {pin_a:?} {pin_b:?}"
+            "the wire should stay on both pins after an early wire.move: {pts:?} {pin_a:?} {pin_b:?}"
         );
         assert_eq!(breaks(&s), 0);
         Ok(())

@@ -4,6 +4,8 @@
 //! - Every drawn wire end sits on a connection point of its net on its page.
 //! - Every pin on a net is visibly joined by a wire end, symbol, label, port or
 //!   another pin on that net at the same spot.
+//! - Pins on one net that the drawing connects only in separate islands are
+//!   reported when [`schematic_wiring_breaks`] runs.
 //!
 //! # Dependencies
 //! - crates/doc/src/schematic_connections.rs (`Drawing`)
@@ -12,9 +14,212 @@
 //! # Do not
 //! - Repair breaks here; `wire_follow.rs` and `wire_repair.rs` keep wiring sound.
 
-use crate::schematic_connections::{Drawing, pin_spots};
-use crate::{Id, Project};
+use crate::schematic_connections::{Drawing, connection_points, pin_spots, same_spot};
+use crate::{Id, PinRef, Project};
 use pcbcraft_geom::Point;
+use std::collections::BTreeMap;
+
+struct SpotIndex {
+    spots: Vec<(Id, Point)>,
+}
+
+impl SpotIndex {
+    fn new() -> Self {
+        Self { spots: vec![] }
+    }
+
+    fn index(&mut self, page: Id, at: Point) -> usize {
+        for (i, (p, q)) in self.spots.iter().enumerate() {
+            if *p == page && same_spot(*q, at) {
+                return i;
+            }
+        }
+        self.spots.push((page, at));
+        self.spots.len() - 1
+    }
+}
+
+struct UnionFind {
+    parent: Vec<usize>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+        }
+    }
+
+    fn find(&mut self, x: usize) -> usize {
+        if self.parent[x] != x {
+            self.parent[x] = self.find(self.parent[x]);
+        }
+        self.parent[x]
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.parent[b] = a;
+        }
+    }
+}
+
+fn pin_ref_spot(project: &Project, pin: &PinRef) -> Option<(Id, Point)> {
+    let c = project.components.iter().find(|c| c.id == pin.component)?;
+    let world = project.pin_position(pin)?;
+    Some((c.sheet, world))
+}
+
+fn net_drawn_split_breaks(project: &Project, drawing: &Drawing) -> Vec<SchematicWiringBreak> {
+    let mut out = vec![];
+    for net in &project.nets {
+        let mut spots = SpotIndex::new();
+        let mut uf = UnionFind::new(0);
+        let mut grow = |page: Id, at: Point| -> usize {
+            let n = spots.spots.len();
+            let i = spots.index(page, at);
+            if i == n {
+                uf.parent.push(i);
+            }
+            i
+        };
+        for (wi, wire) in project.drawn_wires.iter().enumerate() {
+            let Some(wire_net) = wire.net else {
+                continue;
+            };
+            if wire_net != net.id {
+                continue;
+            }
+            let page = drawing.wire_page(wi);
+            let indices: Vec<usize> = wire
+                .points
+                .iter()
+                .map(|q| grow(page, *q))
+                .collect();
+            for pair in indices.windows(2) {
+                uf.union(pair[0], pair[1]);
+            }
+        }
+        for (wi, wire) in project.drawn_wires.iter().enumerate() {
+            let Some(wire_net) = wire.net else {
+                continue;
+            };
+            if wire_net != net.id {
+                continue;
+            }
+            let page = drawing.wire_page(wi);
+            for q in &wire.points {
+                let i = grow(page, *q);
+                for (wj, other) in project.drawn_wires.iter().enumerate() {
+                    if other.net != Some(net.id) {
+                        continue;
+                    }
+                    let other_page = drawing.wire_page(wj);
+                    if other_page != page {
+                        continue;
+                    }
+                    for r in &other.points {
+                        if same_spot(*q, *r) {
+                            uf.union(i, grow(other_page, *r));
+                        }
+                    }
+                }
+            }
+        }
+        let anchors = connection_points(project, true);
+        for cp in &anchors {
+            if cp.net != Some(net.id) {
+                continue;
+            }
+            let pin_at = grow(cp.page, cp.at);
+            for (wi, wire) in project.drawn_wires.iter().enumerate() {
+                if wire.net != Some(net.id) {
+                    continue;
+                }
+                let page = drawing.wire_page(wi);
+                if page != cp.page {
+                    continue;
+                }
+                for q in &wire.points {
+                    if same_spot(cp.at, *q) {
+                        uf.union(pin_at, grow(page, *q));
+                    }
+                }
+            }
+        }
+        for w in &project.wires {
+            if w.net != net.id {
+                continue;
+            }
+            let Some((from_page, from_at)) = pin_ref_spot(project, &w.from) else {
+                continue;
+            };
+            let Some((to_page, to_at)) = pin_ref_spot(project, &w.to) else {
+                continue;
+            };
+            uf.union(grow(from_page, from_at), grow(to_page, to_at));
+        }
+        if spots.spots.is_empty() {
+            continue;
+        }
+        let mut pin_roots: BTreeMap<usize, BTreeMap<Id, ()>> = BTreeMap::new();
+        let mut joined = 0usize;
+        for c in &project.components {
+            for pin in &c.pins {
+                if pin.net != Some(net.id) || pin_flagged_no_connect(project, c.id, &pin.number) {
+                    continue;
+                }
+                let mut on_drawing = false;
+                for (_, at) in pin_spots(c, pin) {
+                    let i = grow(c.sheet, at);
+                    if drawing.pin_joined(c.sheet, net.id, at, c.id, &pin.number) {
+                        on_drawing = true;
+                        let root = uf.find(i);
+                        pin_roots.entry(root).or_default().insert(c.id, ());
+                    }
+                }
+                if on_drawing {
+                    joined += 1;
+                }
+            }
+        }
+        if joined < 2 || pin_roots.len() < 2 {
+            continue;
+        }
+        let mut parts: Vec<String> = pin_roots
+            .values()
+            .map(|ids| {
+                ids.keys()
+                    .map(|id| {
+                        project
+                            .components
+                            .iter()
+                            .find(|c| c.id == *id)
+                            .map(|c| c.reference.as_str())
+                            .unwrap_or("?")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .collect();
+        parts.sort();
+        out.push(SchematicWiringBreak {
+            code: "net_drawn_split",
+            message: format!(
+                "{} schematic shows separate wiring groups ({}) that do not connect",
+                net.name,
+                parts.join(" | ")
+            ),
+            objects: vec![net.id],
+            hint: Some(
+                "Draw one continuous wire or label between the groups, or split the net."
+                    .into(),
+            ),
+        });
+    }
+    out
+}
 
 /// One schematic drawing versus netlist mismatch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +268,8 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
     let mut out = vec![];
     let loose = !project.rule_disabled("wire_loose_end");
     let unjoined = !project.rule_disabled("pin_not_joined");
-    if !loose && !unjoined {
+    let split = !project.rule_disabled("net_drawn_split");
+    if !loose && !unjoined && !split {
         return out;
     }
     let drawing = Drawing::new(project);
@@ -99,39 +305,41 @@ pub fn schematic_wiring_breaks(project: &Project) -> Vec<SchematicWiringBreak> {
             }
         }
     }
-    if !unjoined {
-        return out;
-    }
-    for c in &project.components {
-        for pin in &c.pins {
-            let Some(net) = pin.net else {
-                continue;
-            };
-            if pin_flagged_no_connect(project, c.id, &pin.number) {
-                continue;
+    if unjoined {
+        for c in &project.components {
+            for pin in &c.pins {
+                let Some(net) = pin.net else {
+                    continue;
+                };
+                if pin_flagged_no_connect(project, c.id, &pin.number) {
+                    continue;
+                }
+                let spots = pin_spots(c, pin);
+                if spots.is_empty()
+                    || spots.iter().any(|(_, at)| {
+                        drawing.pin_joined(c.sheet, net, *at, c.id, &pin.number)
+                    })
+                {
+                    continue;
+                }
+                out.push(SchematicWiringBreak {
+                    code: "pin_not_joined",
+                    message: format!(
+                        "{} pin {} on {} has no wire or symbol joining it on the schematic",
+                        c.reference,
+                        pin.number,
+                        net_name(project, net)
+                    ),
+                    objects: vec![c.id],
+                    hint: Some(
+                        "Draw a wire to the pin, or place a power symbol or label on it.".into(),
+                    ),
+                });
             }
-            let spots = pin_spots(c, pin);
-            if spots.is_empty()
-                || spots
-                    .iter()
-                    .any(|(_, at)| drawing.pin_joined(c.sheet, net, *at, c.id, &pin.number))
-            {
-                continue;
-            }
-            out.push(SchematicWiringBreak {
-                code: "pin_not_joined",
-                message: format!(
-                    "{} pin {} on {} has no wire or symbol joining it on the schematic",
-                    c.reference,
-                    pin.number,
-                    net_name(project, net)
-                ),
-                objects: vec![c.id],
-                hint: Some(
-                    "Draw a wire to the pin, or place a power symbol or label on it.".into(),
-                ),
-            });
         }
+    }
+    if split {
+        out.extend(net_drawn_split_breaks(project, &drawing));
     }
     out
 }
@@ -306,6 +514,41 @@ mod tests {
             schematic_wiring_breaks(&p).is_empty(),
             "joined pin and symbol: {:?}",
             schematic_wiring_breaks(&p)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn two_drawn_islands_on_one_net_are_reported() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 10,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        p.components.push(resistor(1, "R1", 0.0, 0.0, [Some(10), None]));
+        p.components.push(resistor(2, "R2", 30.0, 0.0, [Some(10), None]));
+        p.components.push(resistor(3, "R3", 0.0, 30.0, [Some(10), None]));
+        p.components.push(resistor(4, "R4", 30.0, 30.0, [Some(10), None]));
+        let r1 = Point::new(-5.08, 0.0);
+        let r2 = Point::new(24.92, 0.0);
+        let r3 = Point::new(-5.08, 30.0);
+        let r4 = Point::new(24.92, 30.0);
+        p.drawn_wires.push(DrawnWire {
+            id: 20,
+            net: Some(10),
+            points: vec![r1, Point::new((r1.x + r2.x) / 2.0, r1.y), r2],
+        });
+        p.drawn_wires.push(DrawnWire {
+            id: 21,
+            net: Some(10),
+            points: vec![r3, Point::new((r3.x + r4.x) / 2.0, r3.y), r4],
+        });
+        p.validate()?;
+        let breaks = schematic_wiring_breaks(&p);
+        assert!(
+            breaks.iter().any(|b| b.code == "net_drawn_split"),
+            "two separate wires on one net should split the drawing: {breaks:?}"
         );
         Ok(())
     }

@@ -94,6 +94,7 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("net_not_drawn", "warning"),
     ("wire_loose_end", "error"),
     ("pin_not_joined", "error"),
+    ("net_drawn_split", "error"),
     ("pin_conflict", "error"),
     ("undriven_input", "warning"),
     ("power_not_driven", "warning"),
