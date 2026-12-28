@@ -13,7 +13,7 @@ import.not_text = {name} no es un archivo de texto y no se leyó.
 import.path.tip = El archivo que quieres traer. Admite {types}.
 language.name = Español
 language.direction = ltr
-mixed_line.net_sentence = La red {name} termina aquí
+mixed_line.net_sentence = La red {name} se une aquí
 
 app.name = PCBCraft
 app.brand.tip = Volver a la pantalla de inicio, donde abres o empiezas un diseño.

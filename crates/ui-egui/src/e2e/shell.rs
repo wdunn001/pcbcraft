@@ -544,6 +544,19 @@ fn a_newcomer_reads_the_app_in_german() -> Result<(), String> {
         paints_text(&ctx, &mut app, "Hilfe")?,
         "the Help menu reads Hilfe"
     );
+    app.tool_call("sample_design", json!({}))?;
+    ctx.enable_accesskit();
+    app.change_tab(Tab::Pcb);
+    app.select(Some(app.project.components[0].id));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let nodes = a11y::audit::interactive_nodes(&out);
+    assert!(
+        nodes.iter().any(|(role, label)| {
+            *role == egui::accesskit::Role::Button && label == "Einpassen"
+        }),
+        "the layout Fit button should read Einpassen in German, not English Fit: {nodes:?}"
+    );
     // Closing and reopening the app keeps the saved language.
     let saved = app.preferences.clone();
     let mut reopened = App::create(shared, saved, None, None);

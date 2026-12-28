@@ -354,8 +354,50 @@ fn walk_ctx() -> egui::Context {
     ctx
 }
 
-/// Lists the enabled interactive controls the audit walk paints on one page.
-fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+/// Minimap preference states used on schematic and layout audit walk pages.
+#[derive(Clone, Copy)]
+enum MinimapWalkPhase {
+    Popover,
+    Pinned,
+}
+
+fn minimap_walk_tab_key(app: &App) -> Option<&'static str> {
+    match app.tab {
+        Tab::Pcb => Some("layout"),
+        Tab::Schematic => Some("schematic"),
+        _ => None,
+    }
+}
+
+fn apply_minimap_walk_phase(app: &mut App, name: &str, phase: MinimapWalkPhase) {
+    let tab_key = minimap_walk_tab_key(app).expect("minimap phase on a non-canvas tab");
+    let mut prefs = app.map_prefs();
+    match phase {
+        MinimapWalkPhase::Popover => {
+            prefs.pinned = false;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = true;
+            app.minimap.hover_open = true;
+            app.minimap.ejected = false;
+        }
+        MinimapWalkPhase::Pinned => {
+            prefs.pinned = true;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = false;
+            app.minimap.hover_open = false;
+            if name == "schematic" {
+                app.minimap.ejected = true;
+            }
+        }
+    }
+}
+
+/// Puts the page into the state the walk lists, without recording controls yet.
+fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
     let dialog = name.starts_with("preferences-") && app.capture_preferences(name);
     if matches!(app.tab, Tab::Schematic | Tab::Pcb) {
         app.minimap.click_open = true;
@@ -376,51 +418,62 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
         let _ = super::support::waits_for_library_read(ctx, app);
         settle(ctx, app);
     }
-    let mut listed = if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
-        let tab_key = if app.tab == Tab::Pcb {
-            "layout"
-        } else {
-            "schematic"
-        };
-        // List the click-open popover first so pin-off controls stay in the walk.
-        {
-            let mut prefs = app.map_prefs();
-            prefs.pinned = false;
-            app.preferences
-                .minimap
-                .insert(tab_key.to_owned(), prefs.clamped());
-            app.minimap.click_open = true;
-            app.minimap.hover_open = true;
-            app.minimap.ejected = false;
-            settle(ctx, app);
-        }
-        let mut listed = controls(ctx, app);
-        // Pinned (and ejected-on-schematic) chrome stays listed for label limits on PCB.
-        {
-            let mut prefs = app.map_prefs();
-            prefs.pinned = true;
-            app.preferences
-                .minimap
-                .insert(tab_key.to_owned(), prefs.clamped());
-            app.minimap.click_open = false;
-            app.minimap.hover_open = false;
-            if name == "schematic" {
-                app.minimap.ejected = true;
-            }
-            settle(ctx, app);
-            listed = merge_listed_controls(listed, controls(ctx, app));
-        }
-        listed
+    dialog
+}
+
+/// One paint pass on a walk page. Tooltip checks run while the matching phase is active.
+struct WalkListPass {
+    minimap: Option<MinimapWalkPhase>,
+    controls: Vec<Control>,
+}
+
+fn dialog_layer_controls(listed: &mut Vec<Control>) {
+    let layer = listed
+        .iter()
+        .find(|c| c.id.as_deref() == Some("tab:Appearance"))
+        .map(|c| c.layer);
+    listed.retain(|c| Some(c.layer) == layer);
+}
+
+fn listed_walk_passes(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<WalkListPass> {
+    let dialog = prepare_walk_page(ctx, app, name);
+    let mut passes = if crate::minimap::EJECTABLE && minimap_walk_tab_key(app).is_some() {
+        apply_minimap_walk_phase(app, name, MinimapWalkPhase::Popover);
+        settle(ctx, app);
+        let popover = controls(ctx, app);
+        apply_minimap_walk_phase(app, name, MinimapWalkPhase::Pinned);
+        settle(ctx, app);
+        let pinned = controls(ctx, app);
+        vec![
+            WalkListPass {
+                minimap: Some(MinimapWalkPhase::Popover),
+                controls: popover,
+            },
+            WalkListPass {
+                minimap: Some(MinimapWalkPhase::Pinned),
+                controls: pinned,
+            },
+        ]
     } else {
-        controls(ctx, app)
+        vec![WalkListPass {
+            minimap: None,
+            controls: controls(ctx, app),
+        }]
     };
     TALL_SCREEN.with(|tall| tall.set(false));
     if dialog {
-        let layer = listed
-            .iter()
-            .find(|c| c.id.as_deref() == Some("tab:Appearance"))
-            .map(|c| c.layer);
-        listed.retain(|c| Some(c.layer) == layer);
+        for pass in &mut passes {
+            dialog_layer_controls(&mut pass.controls);
+        }
+    }
+    passes
+}
+
+/// Lists the enabled interactive controls the audit walk paints on one page.
+fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+    let mut listed = Vec::new();
+    for pass in listed_walk_passes(ctx, app, name) {
+        listed = merge_listed_controls(listed, pass.controls);
     }
     listed
 }
@@ -448,8 +501,12 @@ fn walk(path: &Path) {
                 app.message = t!("status.done.sample_design");
             }
         }
-        let listed = listed_walk_controls(&ctx, &mut app, name);
-        let mut checked = BTreeSet::new();
+        let passes = listed_walk_passes(&ctx, &mut app, name);
+        let mut listed = Vec::new();
+        for pass in &passes {
+            listed = merge_listed_controls(listed, pass.controls.clone());
+        }
+        let mut tooltip_checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
                 continue;
@@ -463,11 +520,25 @@ fn walk(path: &Path) {
                 continue;
             };
             painted.entry(id.clone()).or_insert(name);
-            if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
-                continue;
+        }
+        for pass in passes {
+            if let Some(phase) = pass.minimap {
+                apply_minimap_walk_phase(&mut app, name, phase);
+                settle(&ctx, &mut app);
             }
-            if !shows_tooltip(&ctx, &mut app, &control) {
-                no_tip.insert(id, name.to_owned());
+            for control in pass.controls {
+                if !control.enabled {
+                    continue;
+                }
+                let Some(id) = control.id.clone() else {
+                    continue;
+                };
+                if !tooltip_checked.insert(id.clone()) || no_tip.contains_key(&id) {
+                    continue;
+                }
+                if !shows_tooltip(&ctx, &mut app, &control) {
+                    no_tip.insert(id, name.to_owned());
+                }
             }
         }
     }
