@@ -16190,7 +16190,13 @@ fn run_command_part_7(
                     "vertex is too close to a neighbouring vertex".into(),
                 ));
             }
+            let is_bus = wire.net.is_none() && p.is_schematic_bus_wire(wire);
+            let before = wire.points.clone();
             wire.points.insert(at, a.position);
+            if is_bus {
+                let after = wire.points.clone();
+                p.follow_bus_wire_drag(a.id, &before, &after);
+            }
             Ok(json!({"id": a.id, "index": at}))
         }
         _ => Err(Error::Invalid(format!("unknown command: {command}"))),
@@ -16246,7 +16252,13 @@ fn run_command_part_8(
                     "a junction sits on this vertex; move the junction first".into(),
                 ));
             }
+            let is_bus = wire.net.is_none() && p.is_schematic_bus_wire(wire);
+            let before = wire.points.clone();
             wire.points.remove(at);
+            if is_bus {
+                let after = wire.points.clone();
+                p.follow_bus_wire_drag(a.id, &before, &after);
+            }
             Ok(json!({"id": a.id}))
         }
         "wire.move" => {

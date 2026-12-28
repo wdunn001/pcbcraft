@@ -37,6 +37,44 @@ pub(crate) fn bus_member_net_name(name: &str) -> bool {
     !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
 }
 
+/// The stem of a bus member net name such as DB from DB0.
+pub(crate) fn bus_member_stem(name: &str) -> Option<&str> {
+    if !bus_member_net_name(name) {
+        return None;
+    }
+    let digit_len = name
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    Some(&name[..name.len() - digit_len])
+}
+
+/// Split bus notation such as DB*8 into stem and member count.
+pub(crate) fn parse_bus_notation(name: &str) -> Option<(String, usize)> {
+    let (stem, digits) = name.rsplit_once('*')?;
+    if stem.is_empty()
+        || stem.len() > 63
+        || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let count = digits.parse::<usize>().ok()?;
+    if count == 0 || count > 64 {
+        return None;
+    }
+    Some((stem.to_string(), count))
+}
+
+/// True when `name` names a fan-out member such as DB0 from a bus on the design.
+pub(crate) fn net_is_bus_fanout_member(p: &Project, name: &str) -> bool {
+    let Some(stem) = bus_member_stem(name) else {
+        return false;
+    };
+    let zero = format!("{stem}0");
+    p.nets.iter().any(|n| n.name == zero)
+}
+
 /// True when `at` lies within `max_dist` of some segment of `points`.
 pub(crate) fn on_polyline(at: Point, points: &[Point], max_dist: f64) -> bool {
     points
@@ -170,20 +208,61 @@ impl<'a> Drawing<'a> {
             .any(|(n, p, q)| *n == net && *p == page && same_spot(*q, at))
     }
 
-    /// True when `at` on `page` lies on a drawn bus wire (netless polyline that
-    /// carries a bus label at its head or already has member stubs on it).
-    fn on_bus(&self, page: Id, at: Point) -> bool {
+    fn on_bus_wire(&self, wire: &DrawnWire) -> bool {
+        self.project.is_schematic_bus_wire(wire)
+    }
+
+    /// True when `net` may end on `at` because it taps the bus polyline `bus`.
+    fn net_on_bus_wire(&self, bus: &DrawnWire, net: Id) -> bool {
+        let Some(net_name) = self
+            .project
+            .nets
+            .iter()
+            .find(|n| n.id == net)
+            .map(|n| &n.name[..])
+        else {
+            return false;
+        };
+        if !net_is_bus_fanout_member(self.project, net_name) {
+            return false;
+        }
+        let Some(stem) = bus_member_stem(net_name) else {
+            return false;
+        };
+        if let Some(head) = bus.points.first() {
+            if let Some(label) = self
+                .project
+                .labels
+                .iter()
+                .find(|l| l.kind == "bus" && same_spot(l.position, *head))
+            {
+                if let Some((bus_stem, _)) = parse_bus_notation(&label.text) {
+                    return bus_stem == stem;
+                }
+            }
+        }
+        self.project.drawn_wires.iter().any(|stub| {
+            stub.net == Some(net)
+                && stub.points.len() == 2
+                && stub
+                    .points
+                    .first()
+                    .is_some_and(|tap| on_polyline(*tap, &bus.points, SAME_SPOT))
+        })
+    }
+
+    /// True when `at` on `page` is a bus tap held by `net`.
+    fn on_bus_for_net(&self, page: Id, net: Id, at: Point) -> bool {
         self.project
             .drawn_wires
             .iter()
             .zip(&self.wire_pages)
             .any(|(w, on)| {
-                *on == page && self.on_bus_wire(w) && on_polyline(at, &w.points, SAME_SPOT)
+                *on == page
+                    && self.on_bus_wire(w)
+                    && on_polyline(at, &w.points, SAME_SPOT)
+                    && self.net_on_bus_wire(w, net)
             })
-    }
-
-    fn on_bus_wire(&self, wire: &DrawnWire) -> bool {
-        self.project.is_schematic_bus_wire(wire)
     }
 
     /// True when `at` on `page` is held by a pin, symbol, label, port or a
@@ -203,7 +282,7 @@ impl<'a> Drawing<'a> {
                         && w.net == Some(net)
                         && w.points.iter().any(|q| same_spot(*q, at))
                 })
-            || self.on_bus(page, at)
+            || self.on_bus_for_net(page, net, at)
             || (dots && self.junction_at(page, net, at))
     }
 
@@ -280,7 +359,7 @@ impl Project {
                     .is_some_and(|tap| on_polyline(*tap, bus_points, SAME_SPOT))
                 && w.net
                     .and_then(|id| self.nets.iter().find(|n| n.id == id))
-                    .is_some_and(|n| bus_member_net_name(&n.name))
+                    .is_some_and(|n| net_is_bus_fanout_member(self, &n.name))
         })
     }
 }

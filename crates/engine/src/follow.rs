@@ -1289,7 +1289,7 @@ mod tests {
         run(
             &mut s,
             "wire.move",
-            json!({"id": bus_id, "delta": {"x": 4.0, "y": 0.0}}),
+            json!({"id": bus_id, "delta": {"x": 0.0, "y": 4.0}}),
         )?;
         assert_eq!(points(&s, stub_main)?, stub_before);
         Ok(())
@@ -1369,13 +1369,91 @@ mod tests {
         run(
             &mut s,
             "wire.set_point",
-            json!({"id": bus_id, "index": 1, "position": {"x": 12.0, "y": 0.0}}),
+            json!({"id": bus_id, "index": 1, "position": {"x": 10.0, "y": 2.0}}),
         )?;
         let stub_after = points(&s, stub_id)?;
         assert_ne!(
             stub_before, stub_after,
             "the stub tap should follow the bus"
         );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_bus_vertex_carries_its_member_stubs() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let stub_id = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id && w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let stub_before = points(&s, stub_id)?;
+        run(
+            &mut s,
+            "wire.add_point",
+            json!({"id": bus_id, "index": 1, "position": {"x": 10.0, "y": 3.0}}),
+        )?;
+        let stub_after = points(&s, stub_id)?;
+        assert_ne!(stub_before, stub_after);
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_a_bus_vertex_carries_its_member_stubs() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0},{"x":10.0,"y":5.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 5.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let stub_id = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.id != bus_id && w.net.is_some())
+            .ok_or_else(missing)?
+            .id;
+        let stub_before = points(&s, stub_id)?;
+        run(
+            &mut s,
+            "wire.remove_point",
+            json!({"id": bus_id, "index": 1}),
+        )?;
+        let stub_after = points(&s, stub_id)?;
+        assert_ne!(stub_before, stub_after);
         assert_eq!(breaks(&s), 0);
         Ok(())
     }
@@ -1557,7 +1635,7 @@ mod tests {
     fn a_signal_starting_on_a_plain_line_is_not_held_by_it() -> Result<(), Error> {
         let mut s = Session::default();
         let a = part(&mut s, 0.0, 0.0, 0)?;
-        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG1"}))?)?;
         let p1 = pin_at(&s, a, "1")?;
         let on_line = Point::new(p1.x + 10.0, p1.y - 5.0);
         run(
@@ -1579,7 +1657,7 @@ mod tests {
         )?;
         assert!(
             breaks(&s) > 0,
-            "the end on the plain line should count as loose"
+            "the end on the plain line should count as loose even when the net name looks like a bus member"
         );
         Ok(())
     }
