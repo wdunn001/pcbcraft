@@ -315,7 +315,11 @@ impl Project {
             for (q, m) in [(*first, start), (*last, end)] {
                 let Some(m) = m else { continue };
                 for l in &before.labels {
-                    if l.kind == "junction" && Some(l.net) == net && same(l.position, q) {
+                    if l.kind == "junction"
+                        && Some(l.net) == net
+                        && before.schematic_label_page(l) == page
+                        && same(l.position, q)
+                    {
                         junctions.push((l.id, m.to));
                     }
                 }
@@ -391,34 +395,42 @@ impl Project {
         };
         if let (Some(old_head), Some(new_head)) = (before.first(), after.first()) {
             for label in &mut self.labels {
-                if label.kind == "bus" && same(old_head, label.position) {
+                if label.kind == "bus"
+                    && self.schematic_label_page(label) == bus_page
+                    && same(old_head, label.position)
+                {
                     label.position = *new_head;
                 }
             }
         }
-        let stub_pages: Vec<(Id, Id)> = self
-            .drawn_wires
-            .iter()
-            .filter(|w| w.id != bus_id && w.net.is_some())
-            .map(|w| (w.id, self.schematic_drawn_wire_page(w)))
-            .collect();
-        for wire in &mut self.drawn_wires {
-            if wire.id == bus_id || wire.net.is_none() {
-                continue;
-            }
-            let Some(&(_, page)) = stub_pages.iter().find(|(id, _)| *id == wire.id) else {
-                continue;
+        let taps: Vec<(usize, Point)> = {
+            let drawing = Drawing::new(self);
+            let Some(bus_wire) = self.drawn_wires.iter().find(|w| w.id == bus_id) else {
+                return;
             };
-            if page != bus_page {
-                continue;
+            let mut out = vec![];
+            for (idx, wire) in self.drawn_wires.iter().enumerate() {
+                if wire.id == bus_id {
+                    continue;
+                }
+                let Some(net) = wire.net else {
+                    continue;
+                };
+                if self.schematic_drawn_wire_page(wire) != bus_page {
+                    continue;
+                }
+                let Some(tap) = wire.points.first().copied() else {
+                    continue;
+                };
+                if !on_polyline(tap, before, SAME_SPOT) || !drawing.net_on_bus_wire(bus_wire, net) {
+                    continue;
+                }
+                out.push((idx, project_onto_polyline(tap, after)));
             }
-            let Some(tap) = wire.points.first().copied() else {
-                continue;
-            };
-            if !on_polyline(tap, before, SAME_SPOT) {
-                continue;
-            }
-            wire.points[0] = project_onto_polyline(tap, after);
+            out
+        };
+        for (idx, tap) in taps {
+            self.drawn_wires[idx].points[0] = tap;
         }
     }
 

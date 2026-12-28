@@ -471,6 +471,45 @@ fn a_newcomer_places_a_lit_net_label_on_main_while_parts_sit_on_another_page() -
 }
 
 #[test]
+fn a_newcomer_group_moves_a_part_and_a_selected_plain_line_together() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (r, pin) = resistor(&mut app, 0.0, 0.0)?;
+    let line_end = Point::new(pin.x + 20.0, pin.y - 8.0);
+    app.run(
+        "wire.draw",
+        json!({"points": [pin, line_end]}),
+    );
+    let line = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the plain line should exist")?
+        .id;
+    let before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == line)
+        .map(|w| w.points.clone())
+        .ok_or("the line should remain")?;
+    app.set_selection(vec![r, line]);
+    app.move_selection(6.0, 0.0);
+    let after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == line)
+        .map(|w| w.points.clone())
+        .ok_or("the line should remain")?;
+    let shifted: Vec<Point> = before.iter().map(|q| Point::new(q.x + 6.0, q.y)).collect();
+    assert_eq!(
+        after, shifted,
+        "the selected plain line should move with the part: {after:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_clicks_empty_schematic_space() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);

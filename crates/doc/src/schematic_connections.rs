@@ -213,7 +213,7 @@ impl<'a> Drawing<'a> {
     }
 
     /// True when `net` may end on `at` because it taps the bus polyline `bus`.
-    fn net_on_bus_wire(&self, bus: &DrawnWire, net: Id) -> bool {
+    pub(crate) fn net_on_bus_wire(&self, bus: &DrawnWire, net: Id) -> bool {
         let Some(net_name) = self
             .project
             .nets
@@ -243,7 +243,6 @@ impl<'a> Drawing<'a> {
         }
         self.project.drawn_wires.iter().any(|stub| {
             stub.net == Some(net)
-                && stub.points.len() == 2
                 && stub
                     .points
                     .first()
@@ -353,7 +352,6 @@ impl Project {
             w.id != wire.id
                 && w.net.is_some()
                 && self.schematic_drawn_wire_page(w) == page
-                && w.points.len() == 2
                 && w.points
                     .first()
                     .is_some_and(|tap| on_polyline(*tap, bus_points, SAME_SPOT))
@@ -361,5 +359,20 @@ impl Project {
                     .and_then(|id| self.nets.iter().find(|n| n.id == id))
                     .is_some_and(|n| net_is_bus_fanout_member(self, &n.name))
         })
+    }
+
+    /// True when a mixed selection group move should also run `wire.move` on this
+    /// wire instead of leaving it to the part-follow pass alone.
+    pub fn drawn_wire_needs_translate_in_group_move(&self, wire: &DrawnWire) -> bool {
+        let Some(net) = wire.net else {
+            return true;
+        };
+        let drawing = Drawing::new(self);
+        let page = self.schematic_drawn_wire_page(wire);
+        let (Some(&first), Some(&last)) = (wire.points.first(), wire.points.last()) else {
+            return true;
+        };
+        let held = |at: Point| drawing.held(page, net, at, wire.id, false);
+        !held(first) || !held(last)
     }
 }

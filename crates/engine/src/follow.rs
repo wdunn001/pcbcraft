@@ -1296,6 +1296,50 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_part_after_the_bus_label_is_gone_keeps_the_member_stub() -> Result<(), Error> {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 0.0, 0)?;
+        run(
+            &mut s,
+            "wire.bus_entry",
+            json!({
+                "bus": bus_id,
+                "member": 0,
+                "at": {"x": 5.0, "y": 0.0},
+                "pin": {"component": r, "pin": "1"}
+            }),
+        )?;
+        let label = s
+            .project
+            .labels
+            .iter()
+            .find(|l| l.kind == "bus")
+            .ok_or_else(missing)?
+            .id;
+        run(&mut s, "object.delete", json!({"id": label}))?;
+        run(
+            &mut s,
+            "component.move",
+            json!({"id": r, "position": {"x": 18.0, "y": 3.0}}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        assert!(
+            s.project
+                .drawn_wires
+                .iter()
+                .any(|w| w.id != bus_id && w.net.is_some() && w.points.len() >= 2),
+            "the member stub should survive a diagonal part move without the bus label"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn net_disconnect_trims_the_drawn_wire_end() -> Result<(), Error> {
         let mut s = Session::default();
         let (r, wire, _) = wired(&mut s)?;
@@ -1477,6 +1521,68 @@ mod tests {
             json!({"id": bus_id, "delta": {"x": 0.0, "y": 4.0}}),
         )?;
         assert_eq!(points(&s, stub_main)?, stub_before);
+        let label_at = |page: Id| {
+            s.project
+                .labels
+                .iter()
+                .find(|l| l.kind == "bus" && s.project.schematic_label_page(l) == page)
+                .map(|l| l.position)
+        };
+        let label_other_before = label_at(other).ok_or_else(missing)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_main, "delta": {"x": 0.0, "y": 4.0}}),
+        )?;
+        let label_other_after = label_at(other).ok_or_else(missing)?;
+        assert_eq!(
+            label_other_before, label_other_after,
+            "the bus label on the other page should stay with its bus"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_a_bus_does_not_move_a_signal_whose_first_point_lies_on_the_bus() -> Result<(), Error>
+    {
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "wire.draw_bus",
+            json!({"name":"DB*8","points":[{"x":0.0,"y":0.0},{"x":10.0,"y":0.0}]}),
+        )?;
+        let bus_id = s.project.drawn_wires[0].id;
+        let r = part(&mut s, 15.0, 0.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        let pin = pin_at(&s, r, "1")?;
+        let tap = Point::new(5.0, 0.0);
+        run(
+            &mut s,
+            "wire.place",
+            json!({
+                "points":[tap, pin],
+                "pins":[pin_of(r, "1")],
+                "net": net
+            }),
+        )?;
+        let signal = s
+            .project
+            .drawn_wires
+            .iter()
+            .find(|w| w.net == Some(net))
+            .ok_or_else(missing)?
+            .id;
+        let before = points(&s, signal)?;
+        run(
+            &mut s,
+            "wire.move",
+            json!({"id": bus_id, "delta": {"x": 0.0, "y": 3.0}}),
+        )?;
+        assert_eq!(
+            points(&s, signal)?,
+            before,
+            "a non-member signal must not follow the bus drag"
+        );
         Ok(())
     }
 
