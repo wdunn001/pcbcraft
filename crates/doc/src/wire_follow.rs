@@ -355,8 +355,16 @@ impl Project {
                     for q in &mut points {
                         *q = Point::new(q.x + d.x, q.y + d.y);
                     }
+                } else {
+                    if let Some(m) = start {
+                        stretch(&mut points, true, m.to, &shared);
+                    }
+                    if let Some(m) = end {
+                        stretch(&mut points, false, m.to, &shared);
+                    }
+                    tidy(&mut points, &shared);
                 }
-            } else if !batch_edited {
+            } else {
                 if let Some(m) = start {
                     stretch(&mut points, true, m.to, &shared);
                 }
@@ -516,7 +524,7 @@ impl Project {
                 if *wire_id == skip || drag_settled.contains(wire_id) {
                     continue;
                 }
-                if *wire_page != page || wire_net != Some(skip_net) {
+                if *wire_page != page || *wire_net != Some(skip_net) {
                     continue;
                 }
                 let Some(was_wire) = before.drawn_wires.iter().find(|x| x.id == *wire_id) else {
@@ -576,7 +584,7 @@ fn wire_vertex_shifts(old: &[Point], new: &[Point]) -> Vec<(Point, Point)> {
         let Some(new_pt) = new
             .iter()
             .filter(|p| !old.iter().any(|o| same(**p, *o)))
-            .min_by(|a, b| a.distance(old_pt).total_cmp(&b.distance(old_pt)))
+            .min_by(|a, b| a.distance(*old_pt).total_cmp(&b.distance(*old_pt)))
         else {
             continue;
         };
