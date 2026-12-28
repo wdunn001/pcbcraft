@@ -14,6 +14,7 @@
 
 use crate::App;
 use pcbcraft_doc::Layer;
+use pcbcraft_text::t;
 
 impl App {
     /// Move the routing layer one step through the stackup, wrapping at the ends.
@@ -88,5 +89,19 @@ impl App {
         if was_bottom || self.route_layer.index() >= count {
             self.route_layer = self.project.bottom_layer();
         }
+    }
+
+    /// Route layer line for the status bar while the keyboard cursor is on.
+    ///
+    /// # Rules
+    /// - Reflects `route_layer`, what `L` toggles and what `track.route` uses.
+    ///
+    /// # Do not
+    /// - Use `layer_status`; that follows the view target, not the route layer.
+    pub(crate) fn route_layer_status(&self) -> String {
+        let total = self.project.copper_layer_count().max(2);
+        let n = self.route_layer.index() as usize + 1;
+        let name = self.project.layer_name(self.route_layer);
+        t!("view.layer_status", n = n, total = total, name = name)
     }
 }

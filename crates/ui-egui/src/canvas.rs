@@ -773,7 +773,7 @@ impl App {
         // Holding Space turns a plain drag into a pan. The canvas then senses hover only, so no
         // tool, selection or route gesture sees the drag; the pan itself reads the raw pointer.
         let space_pan =
-            ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input();
+            ui.input(|i| i.key_down(egui::Key::Space)) && !self.field_has_keyboard(ui.ctx());
         let (response, painter) = ui.allocate_painter(
             ui.available_size(),
             if space_pan {
@@ -783,6 +783,27 @@ impl App {
             },
         );
         let rect = response.rect;
+        if self.tab == Tab::Pcb {
+            self.layout_board_key_id = Some(response.id);
+            if response.clicked() {
+                response.request_focus();
+            }
+            if response.has_focus() {
+                ui.memory_mut(|m| {
+                    m.set_focus_lock_filter(
+                        response.id,
+                        egui::EventFilter {
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            escape: true,
+                            ..Default::default()
+                        },
+                    );
+                });
+            }
+        } else {
+            self.layout_board_key_id = None;
+        }
         self.canvas_rect = rect;
         let mut camera = if self.tab == Tab::Pcb {
             self.pcb
@@ -3246,6 +3267,7 @@ impl App {
         }
         self.paint_axis_glyph(painter, rect, camera);
         self.paint_rulers(painter, rect, camera);
+        self.paint_keyboard_cursor(painter, rect, camera);
     }
 }
 

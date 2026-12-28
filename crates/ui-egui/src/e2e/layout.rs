@@ -790,3 +790,233 @@ fn a_newcomer_lets_the_app_arrange_the_unlocked_parts() -> Result<(), String> {
     );
     Ok(())
 }
+
+fn layout_key(ctx: &egui::Context, app: &mut App, key: egui::Key) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        egui::Modifiers::NONE,
+    );
+}
+
+fn walk_keyboard_cursor_to(
+    ctx: &egui::Context,
+    app: &mut App,
+    target: Point,
+    limit: usize,
+) -> Result<(), String> {
+    for _ in 0..limit {
+        let at = app
+            .key_cursor
+            .ok_or("the keyboard cursor should be on for walking")?;
+        if (at.x - target.x).abs() < 0.01 && (at.y - target.y).abs() < 0.01 {
+            return Ok(());
+        }
+        if at.x + 0.25 < target.x {
+            layout_key(ctx, app, egui::Key::ArrowRight);
+        } else if at.x > target.x + 0.25 {
+            layout_key(ctx, app, egui::Key::ArrowLeft);
+        } else if at.y + 0.25 < target.y {
+            layout_key(ctx, app, egui::Key::ArrowUp);
+        } else if at.y > target.y + 0.25 {
+            layout_key(ctx, app, egui::Key::ArrowDown);
+        } else {
+            return Err(format!(
+                "the cursor stopped one step from the target: {:?} wanted {:?}",
+                at, target
+            ));
+        }
+    }
+    Err(format!(
+        "the keyboard cursor did not reach {:?} after {limit} steps",
+        target
+    ))
+}
+
+#[test]
+fn a_newcomer_routes_a_track_with_the_keyboard_only() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Pcb);
+    let from = app
+        .project
+        .footprint(10)
+        .and_then(|f| f.pad_position("1"))
+        .ok_or("the sample should have footprint 10 pad 1")?;
+    let to = app
+        .project
+        .footprint(11)
+        .and_then(|f| f.pad_position("1"))
+        .ok_or("the sample should have footprint 11 pad 1")?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let before = app.project.board.tracks.len();
+    layout_key(&ctx, &mut app, egui::Key::K);
+    assert!(
+        app.key_cursor.is_some(),
+        "K should turn the keyboard cursor on"
+    );
+    walk_keyboard_cursor_to(&ctx, &mut app, from, 120)?;
+    layout_key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        matches!(
+            &app.tool,
+            Tool::Route(Some(route_drag::RouteEnd::Pad(10, pad))) if pad == "1"
+        ),
+        "Enter on the first pad should start a route: {:?}",
+        app.tool
+    );
+    walk_keyboard_cursor_to(&ctx, &mut app, to, 120)?;
+    layout_key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        app.project.board.tracks.len() > before,
+        "Enter on the second pad should finish a track: {}",
+        app.message
+    );
+    assert!(
+        matches!(app.tool, Tool::Select),
+        "a finished route returns to Select: {:?}",
+        app.tool
+    );
+    assert!(
+        app.tool_call("undo", json!({})),
+        "the finished route should undo in one step: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.board.tracks.len(),
+        before,
+        "undo removes the keyboard route"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_nudges_a_part_with_the_arrow_keys() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Pcb);
+    app.select(Some(10));
+    let before = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("footprint 10 should exist")?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.key_cursor.is_none(),
+        "the keyboard cursor should stay off for nudging"
+    );
+    layout_key(&ctx, &mut app, egui::Key::ArrowRight);
+    let after = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("footprint 10 should exist")?;
+    assert!(
+        (after.x - before.x - 0.5).abs() < 0.01,
+        "one ArrowRight should move one grid step: {:?} -> {:?}",
+        before,
+        after
+    );
+    assert!(
+        app.tool_call("undo", json!({})),
+        "one undo should be available: {}",
+        app.message
+    );
+    let back = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("footprint 10 should exist")?;
+    assert!(
+        (back.x - before.x).abs() < 0.01 && (back.y - before.y).abs() < 0.01,
+        "undo should restore the old place: {:?} -> {:?} -> {:?}",
+        before,
+        after,
+        back
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_nudges_a_part_after_clicking_the_board_with_two_arrows() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Pcb);
+    app.select(Some(10));
+    let before = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("footprint 10 should exist")?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // A click on empty board lets go of the selection, so the click that gives
+    // the board the keyboard lands on the part.
+    let on_part = app.pcb.screen(before, app.canvas_rect);
+    tap_at(&ctx, &mut app, on_part)?;
+    assert_eq!(
+        app.selected,
+        Some(10),
+        "the click keeps the part selected: {}",
+        app.message
+    );
+    layout_key(&ctx, &mut app, egui::Key::ArrowRight);
+    layout_key(&ctx, &mut app, egui::Key::ArrowRight);
+    let after = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("footprint 10 should exist")?;
+    assert!(
+        (after.x - before.x - 1.0).abs() < 0.01,
+        "two ArrowRight presses after focusing the board should move two grid steps: {:?} -> {:?}",
+        before,
+        after
+    );
+    let turned = |app: &App| app.project.footprint(10).map(|f| f.rotation);
+    let upright = turned(&app);
+    layout_key(&ctx, &mut app, egui::Key::R);
+    assert!(
+        turned(&app) != upright,
+        "other shortcuts still work while the board holds the keyboard: {}",
+        app.message
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Copy],
+        egui::Modifiers::NONE,
+    );
+    assert!(
+        app.edit.clip.is_some(),
+        "copy still works while the board holds the keyboard: {}",
+        app.message
+    );
+    // With a route being drawn, the arrows leave the part where it is.
+    app.tool = Tool::Route(None);
+    let held = app.project.footprint(10).map(|f| f.position);
+    layout_key(&ctx, &mut app, egui::Key::ArrowRight);
+    assert_eq!(
+        app.project.footprint(10).map(|f| f.position),
+        held,
+        "arrows must not move a part while routing"
+    );
+    Ok(())
+}
