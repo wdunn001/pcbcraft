@@ -2579,28 +2579,20 @@ mod tests {
         let mut s = Session::default();
         let (r, wire, _) = wired(&mut s)?;
         let before = points(&s, wire)?;
-        let mut cmds = vec![];
+        let mut ids = vec![r];
         for i in 0..128_u32 {
-            let id = part(&mut s, f64::from(i), -80.0, 0)?;
-            cmds.push(Command {
-                command: "component.move".into(),
-                params: json!({"id": id, "position": {"x": f64::from(i) + 1.0, "y": -80.0}}),
-            });
+            ids.push(part(&mut s, f64::from(i), -80.0, 0)?);
         }
-        let c = s
-            .project
-            .component(r)
-            .ok_or_else(|| "part missing before move".into())?;
-        cmds.push(Command {
-            command: "component.move".into(),
-            params: json!({"id": r, "position": {"x": c.position.x + 2.54, "y": c.position.y}}),
-        });
-        s.batch(&cmds, None)?;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids": ids, "dx": 2.54, "dy": 0.0}),
+        )?;
         let after = points(&s, wire)?;
         let moved_pin = pin_at(&s, r, "1")?;
         assert!(
             after.first().is_some_and(|p| p.distance(moved_pin) < 0.05),
-            "the wire should follow its part across a 129-command batch: pin {:?}, wire {:?} -> {:?}",
+            "the wire should follow its part across a 129-id translate: pin {:?}, wire {:?} -> {:?}",
             moved_pin,
             before,
             after
@@ -2616,26 +2608,22 @@ mod tests {
         for i in 0..130_u32 {
             ids.push(part(&mut s, f64::from(i), 0.0, 0)?);
         }
-        let cmds: Vec<Command> = ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| Command {
-                command: "component.move".into(),
-                params: json!({"id": id, "position": {"x": f64::from(i as u32) + 1.0, "y": 0.0}}),
-            })
-            .collect();
         let undo_before = s.undo.len();
-        s.batch(&cmds, None)?;
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids": ids, "dx": 1.0, "dy": 0.0}),
+        )?;
         assert_eq!(
             s.undo.len(),
             undo_before + 1,
-            "every command in the batch should share one undo step"
+            "a 130-id translate should be one undo step"
         );
         for (i, id) in ids.iter().enumerate() {
             let c = s
                 .project
                 .component(*id)
-                .ok_or_else(|| "part missing after move".into())?;
+                .ok_or_else(missing)?;
             let expect = f64::from(i as u32) + 1.0;
             assert!(
                 (c.position.x - expect).abs() < 1e-6,
@@ -2751,17 +2739,66 @@ mod tests {
     fn batch_with_129_commands_is_rejected() -> Result<(), Error> {
         let mut s = Session::default();
         let id = part(&mut s, 0.0, 0.0, 0)?;
-        let cmds: Vec<Command> = (0..129).map(|_| Command {
-            command: "object.nudge".into(),
-            params: json!({"id": id, "dx": 1.0, "dy": 0.0}),
-        }).collect();
-        let err = s
-            .batch(&cmds, None)
-            .expect_err("engine batch must stay capped at 128 commands");
-        let msg = err.to_string();
+        let cmds: Vec<Command> = (0..129)
+            .map(|_| Command {
+                command: "object.nudge".into(),
+                params: json!({"id": id, "dx": 1.0, "dy": 0.0}),
+            })
+            .collect();
         assert!(
-            msg.contains("batch must contain"),
-            "refusal should name the batch cap, not nudge validation: {msg}"
+            matches!(
+                s.batch(&cmds, None),
+                Err(Error::Invalid(ref m)) if m.contains("batch must contain")
+            ),
+            "engine batch must stay capped at 128 commands"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn selection_translate_on_the_board_does_not_run_auto_sync() -> Result<(), Error> {
+        let mut s = Session::default();
+        assert!(s.project.auto_sync);
+        let r1 = part(&mut s, 10.0, 10.0, 0)?;
+        let r2 = part(&mut s, 30.0, 10.0, 0)?;
+        assert_eq!(s.project.board.footprints.len(), 2);
+        let fp2 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == r2)
+            .ok_or_else(missing)?
+            .id;
+        run(&mut s, "object.delete", json!({"id": fp2}))?;
+        assert_eq!(s.project.board.footprints.len(), 1);
+        let footprint_ids: Vec<Id> = s.project.board.footprints.iter().map(|f| f.id).collect();
+        run(
+            &mut s,
+            "selection.translate",
+            json!({"ids": [r1, r2], "dx": 5.0, "dy": 0.0}),
+        )?;
+        assert_eq!(
+            s.project.board.footprints.len(),
+            1,
+            "moving two parts must not run board sync and recreate a removed footprint"
+        );
+        assert_eq!(
+            s.project
+                .board
+                .footprints
+                .iter()
+                .map(|f| f.id)
+                .collect::<Vec<_>>(),
+            footprint_ids
+        );
+        assert!(
+            s.project
+                .board
+                .footprints
+                .iter()
+                .all(|f| f.component != r2),
+            "the part without a footprint should stay off the board"
         );
         Ok(())
     }
@@ -2880,7 +2917,7 @@ mod tests {
             let c = s
                 .project
                 .component(*id)
-                .ok_or_else(|| "part missing after translate".into())?;
+                .ok_or_else(missing)?;
             let expect = f64::from(i as u32) + 1.0;
             assert!(
                 (c.position.x - expect).abs() < 1e-6,

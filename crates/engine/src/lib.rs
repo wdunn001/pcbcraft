@@ -5372,7 +5372,6 @@ fn command_triggers_board_sync(command: &str) -> bool {
             | "object.delete"
             | "object.duplicate"
             | "selection.paste"
-            | "selection.translate"
     )
 }
 
