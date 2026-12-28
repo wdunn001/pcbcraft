@@ -642,6 +642,12 @@ pub fn paste(
         wire.to.component = remap(wire.to.component)?;
         p.wires.push(wire);
     }
+    let wire_or_label_old: BTreeSet<Id> = fragment
+        .drawn_wires
+        .iter()
+        .map(|w| w.id)
+        .chain(fragment.labels.iter().map(|l| l.id))
+        .collect();
     for mut drawn in fragment.drawn_wires {
         let old = drawn.id;
         drawn.id = remap(old)?;
@@ -676,12 +682,8 @@ pub fn paste(
         text_obj.position = shift_point(text_obj.position, offset)?;
         p.board.texts.push(text_obj);
     }
-    let wire_or_label = |old: Id| -> bool {
-        fragment.drawn_wires.iter().any(|w| w.id == old)
-            || fragment.labels.iter().any(|l| l.id == old)
-    };
     for (&old, &new) in &id_map {
-        if !wire_or_label(old) {
+        if !wire_or_label_old.contains(&old) {
             continue;
         }
         let page = paste_page.or_else(|| fragment.schematic_pages.get(&old).copied());

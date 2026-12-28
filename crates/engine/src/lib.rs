@@ -4729,16 +4729,29 @@ fn move_drawn_wire_by_delta(p: &mut Project, id: Id, delta: Point) -> Result<(),
     if is_bus {
         p.follow_bus_wire_drag(id, &old, &moved_points);
     }
-    for label in &mut p.labels {
-        if label.kind != "junction"
-            || net.is_none_or(|n| label.net != n)
-            || p.schematic_label_page(label) != wire_page
-            || !old.contains(&label.position)
-            || moved_points.contains(&label.position)
-        {
-            continue;
-        }
-        label.position = Point::new(label.position.x + delta.x, label.position.y + delta.y);
+    let junction_indices: Vec<usize> = p
+        .labels
+        .iter()
+        .enumerate()
+        .filter_map(|(i, label)| {
+            if label.kind != "junction" {
+                return None;
+            }
+            if net.is_none_or(|n| label.net != n) {
+                return None;
+            }
+            if p.schematic_label_page(label) != wire_page {
+                return None;
+            }
+            if !old.contains(&label.position) || moved_points.contains(&label.position) {
+                return None;
+            }
+            Some(i)
+        })
+        .collect();
+    for i in junction_indices {
+        let pos = p.labels[i].position;
+        p.labels[i].position = Point::new(pos.x + delta.x, pos.y + delta.y);
     }
     Ok(())
 }
@@ -5902,7 +5915,7 @@ struct GraphicPointParams {
 struct LabelParams {
     /// Schematic page the new object sits on; read when the edit is recorded.
     #[serde(default, rename = "sheet")]
-    _sheet: Option<Id>,
+    sheet: Option<Id>,
     kind: String,
     #[serde(default)]
     net: Option<Id>,
@@ -5913,8 +5926,6 @@ struct LabelParams {
     rotation: f64,
     #[serde(default)]
     style: Option<String>,
-    #[serde(default)]
-    sheet: Option<Id>,
 }
 /// Parameters of `wire.draw_bus`: draw a polyline bus wire and place its bus label.
 ///
@@ -16795,7 +16806,14 @@ fn run_command_part_7(
                     "vertex is too close to a neighbouring vertex".into(),
                 ));
             }
-            let is_bus = wire.net.is_none() && p.is_schematic_bus_wire(wire);
+            let is_bus = {
+                let wire = p
+                    .drawn_wires
+                    .iter()
+                    .find(|w| w.id == a.id)
+                    .ok_or_else(missing)?;
+                wire.net.is_none() && p.is_schematic_bus_wire(wire)
+            };
             let before = wire.points.clone();
             wire.points.insert(at, a.position);
             if is_bus {
@@ -16857,7 +16875,14 @@ fn run_command_part_8(
                     "a junction sits on this vertex; move the junction first".into(),
                 ));
             }
-            let is_bus = wire.net.is_none() && p.is_schematic_bus_wire(wire);
+            let is_bus = {
+                let wire = p
+                    .drawn_wires
+                    .iter()
+                    .find(|w| w.id == a.id)
+                    .ok_or_else(missing)?;
+                wire.net.is_none() && p.is_schematic_bus_wire(wire)
+            };
             let before = wire.points.clone();
             wire.points.remove(at);
             if is_bus {
