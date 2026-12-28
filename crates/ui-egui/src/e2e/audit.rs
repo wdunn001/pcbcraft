@@ -361,6 +361,14 @@ fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<C
         let _ = super::support::waits_for_library_read(ctx, app);
         settle(ctx, app);
     }
+    if crate::minimap::EJECTABLE && matches!(app.tab, Tab::Schematic | Tab::Pcb) {
+        let _ = crate::authoring::tests::tap_icon(ctx, app, "minimap-pin");
+        settle(ctx, app);
+        if name == "schematic" {
+            let _ = crate::authoring::tests::tap_icon(ctx, app, "minimap-eject");
+            settle(ctx, app);
+        }
+    }
     let mut listed = controls(ctx, app);
     TALL_SCREEN.with(|tall| tall.set(false));
     if dialog {

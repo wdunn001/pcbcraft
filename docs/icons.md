@@ -44,7 +44,13 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | tool-pad | Tool strip | both | pad-smd |
 | tool-measure | Tool strip | both | measure |
 | tool-arrange | Tool strip | both | grid |
+| tool-cleanup | Tool strip | both | trash |
+| tool-array | Tool strip | both | part |
+| tool-round | Tool strip | both | route |
+| tool-clear-net | Tool strip | both | trash |
+| tool-clear-all | Tool strip | both | trash |
 | tool-probe | Tool strip | both | focus |
+| library-search | Library dock | both | search |
 | library-view | Library dock | both | sheet / footprint / layers |
 | library-chip-box | Library dock filters | icon | box |
 | library-chip-folder | Library dock filters | icon | folder |
