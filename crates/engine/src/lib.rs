@@ -1047,7 +1047,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "wire.move",
-            "Slide a drawn wire by a distance; junctions sitting on its vertices travel with it",
+            "Move a drawn wire by a distance; ends that meet a pin, port or another wire stay put and grow or shrink legs instead",
             schema(
                 json!({"id":id_schema(),"delta":point_schema()}),
                 &["id", "delta"],
@@ -3348,7 +3348,7 @@ impl Session {
     }
     pub fn batch(&mut self, commands: &[Command], expected: Option<u64>) -> Result<Value, Error> {
         self.check_revision(expected)?;
-        const BATCH_MAX: usize = 512;
+        const BATCH_MAX: usize = 128;
         if commands.is_empty() || commands.len() > BATCH_MAX {
             return Err(Error::Invalid(format!(
                 "batch must contain 1–{BATCH_MAX} commands"
@@ -3775,6 +3775,7 @@ fn run_selection_translate(
         return Err(Error::Invalid("move distance is out of range".into()));
     }
     let subs = build_selection_move_commands(p, ids, dx, dy)?;
+    let saved_co_moving = follow::co_moving_wires();
     follow::begin_co_moving_wires(&subs);
     let mut wiring = follow::Follow::start(p);
     for (at, command) in subs.iter().enumerate() {
@@ -3795,7 +3796,7 @@ fn run_selection_translate(
             p.validate()?;
         }
     }
-    follow::end_co_moving_wires();
+    follow::restore_co_moving_wires(saved_co_moving);
     Ok(json!({"moved": subs.len()}))
 }
 

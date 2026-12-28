@@ -44,6 +44,11 @@ pub(super) fn end_co_moving_wires() {
     CO_MOVING_WIRES.with(|cell| cell.borrow_mut().clear());
 }
 
+/// Put back a `wire.move` list saved before a nested pass (for example `selection.translate`).
+pub(super) fn restore_co_moving_wires(ids: Vec<Id>) {
+    CO_MOVING_WIRES.with(|cell| *cell.borrow_mut() = ids);
+}
+
 /// Other drawn wires moving in the same batch as the current `wire.move`.
 pub(super) fn co_moving_wires() -> Vec<Id> {
     CO_MOVING_WIRES.with(|cell| cell.borrow().clone())
@@ -148,6 +153,7 @@ impl Follow {
         following: Option<&str>,
     ) -> Result<(), Error> {
         if command.command == "selection.translate" {
+            self.base = p.clone();
             return Ok(());
         }
         if command.command.starts_with("project.") {
@@ -2742,17 +2748,113 @@ mod tests {
     }
 
     #[test]
-    fn batch_with_513_commands_is_rejected() -> Result<(), Error> {
+    fn batch_with_129_commands_is_rejected() -> Result<(), Error> {
         let mut s = Session::default();
         let id = part(&mut s, 0.0, 0.0, 0)?;
-        let cmds: Vec<Command> = (0..513).map(|_| Command {
+        let cmds: Vec<Command> = (0..129).map(|_| Command {
             command: "object.nudge".into(),
-            params: json!({"id": id, "dx": 0.0, "dy": 0.0}),
+            params: json!({"id": id, "dx": 1.0, "dy": 0.0}),
         }).collect();
+        let err = s
+            .batch(&cmds, None)
+            .expect_err("engine batch must stay capped at 128 commands");
+        let msg = err.to_string();
         assert!(
-            s.batch(&cmds, None).is_err(),
-            "engine batch must stay capped at 512 commands"
+            msg.contains("batch must contain"),
+            "refusal should name the batch cap, not nudge validation: {msg}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn selection_translate_then_nudge_in_one_batch_follows_once() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, at) = wired(&mut s)?;
+        let pin_before = pin_at(&s, r, "1")?;
+        s.batch(
+            &[
+                Command {
+                    command: "selection.translate".into(),
+                    params: json!({"ids": [r], "dx": 5.0, "dy": 0.0}),
+                },
+                Command {
+                    command: "object.nudge".into(),
+                    params: json!({"id": r, "dx": 0.0, "dy": 3.0}),
+                },
+            ],
+            None,
+        )?;
+        let expect_pin = Point::new(pin_before.x + 5.0, pin_before.y + 3.0);
+        let wire_pts = points(&s, wire)?;
+        assert!(
+            wire_pts
+                .first()
+                .is_some_and(|p| p.distance(expect_pin) < 0.05),
+            "translate then nudge in one batch should leave one wire end on the pin: pin {expect_pin:?}, wire {wire_pts:?}"
+        );
+        assert!(
+            joins(&wire_pts, expect_pin, at),
+            "the other end should still reach the power port: port {at:?}, wire {wire_pts:?}"
+        );
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn selection_translate_between_wire_moves_keeps_joint_tracking() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 0.0, 0.0, 0)?;
+        let b = part(&mut s, 10.0, 10.0, 0)?;
+        let other = part(&mut s, 80.0, 80.0, 0)?;
+        let p1 = pin_at(&s, a, "1")?;
+        let p2 = pin_at(&s, b, "1")?;
+        let joint = Point::new(10.0, 0.0);
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"J"}))?)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(a,"1"),pin_of(b,"1")]}),
+        )?;
+        let wire_a = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[p1,joint],"pins":[pin_of(a,"1")],"net":net}),
+        )?)?;
+        let wire_b = id_of(&run(
+            &mut s,
+            "wire.place",
+            json!({"points":[joint,p2],"pins":[pin_of(b,"1")],"net":net}),
+        )?)?;
+        let delta = json!({"x": 0.0, "y": 5.0});
+        s.batch(
+            &[
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id": wire_a, "delta": delta.clone()}),
+                },
+                Command {
+                    command: "selection.translate".into(),
+                    params: json!({"ids": [other], "dx": 1.0, "dy": 0.0}),
+                },
+                Command {
+                    command: "wire.move".into(),
+                    params: json!({"id": wire_b, "delta": delta}),
+                },
+            ],
+            None,
+        )?;
+        let shifted_joint = Point::new(joint.x, joint.y + 5.0);
+        let after_a = points(&s, wire_a)?;
+        let after_b = points(&s, wire_b)?;
+        assert!(
+            after_a.iter().any(|q| spot(*q, shifted_joint)),
+            "wire A should still meet wire B after translate sat between the moves: {after_a:?}"
+        );
+        assert!(
+            after_b.iter().any(|q| spot(*q, shifted_joint)),
+            "wire B should still meet wire A after translate sat between the moves: {after_b:?}"
+        );
+        assert_eq!(breaks(&s), 0);
         Ok(())
     }
 
