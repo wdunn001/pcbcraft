@@ -37,6 +37,7 @@ pub const DISPATCHED: &[&str] = &[
     "policy",
     "screenshots",
     "showcase",
+    "sim-wasm",
     "status-data",
     "strings",
     "test",

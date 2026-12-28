@@ -55,6 +55,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   wasm         [--optimize] wasm-check, then wasm-bundle
   wasm-check   WebAssembly check of the shared UI and browser entry point, and wasm clippy
   wasm-bundle  [--optimize] trunk release build (wasm-opt only with --optimize or PCBCRAFT_WASM_OPT=1) and browser smoke
+  sim-wasm     run a simulation transient as wasm under node; needs wasm-bindgen-test-runner
   wasm-deps    the portable crates must pass cargo check for wasm32; reports the craft-libs revision
   tooltips     [--strict] check tooltip text against docs/tooltips.md
   docs         rustdoc with warnings denied
@@ -542,6 +543,30 @@ fn wasm_check() -> Result<(), String> {
         "cargo",
         &clippy_args,
         &[("CLIPPY_CONF_DIR", conf.to_str().ok_or("clippy-wasm path")?)],
+    )
+}
+
+/// Runs a transient of the simulation engine as wasm, under node.
+fn sim_wasm() -> Result<(), String> {
+    if !has_program("wasm-bindgen-test-runner") {
+        return Err("wasm-bindgen-test-runner is not installed: see docs/ci.md".into());
+    }
+    run_env(
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "--target",
+            "wasm32-unknown-unknown",
+            "-p",
+            "pcbcraft-sim",
+            "--test",
+            "engine_wasm",
+        ],
+        &[(
+            "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER",
+            "wasm-bindgen-test-runner",
+        )],
     )
 }
 
@@ -1064,6 +1089,7 @@ fn run() -> Result<(), String> {
         "changeset" => changeset::run_changeset(&root()?, args.get(1..).unwrap_or(&[]))?,
         "changelog" => changeset::run_changelog(&root()?, args.get(1..).unwrap_or(&[]))?,
         "wasm-deps" => wasm_deps()?,
+        "sim-wasm" => sim_wasm()?,
         "fmt" => fmt()?,
         "clippy" => clippy()?,
         "test" => test(args.iter().any(|a| a == "--without-stories"))?,

@@ -3,6 +3,9 @@
 | Component | Source | Revision / license | Use |
 |---|---|---|---|
 | ipc2581 | https://github.com/diodeinc/pcb | 0.3.3; MIT OR Apache-2.0 | Native dependency: IPC-2581C XSD validation before fabrication packages; schema file IPC-2581C.xsd ships in the crate |
+| dune-core | https://github.com/milkway/dune | 0.12.1 (a6f61e6e72266622fd8a2e11ee6af81dcd32c893); BSD-3-Clause AND ECL-2.0 (ECL-2.0 for `src/bsim4/`) | Simulation engine, copied into `vendor/dune-core` with `pause-resume.patch` applied; its LICENSE and NOTICE are kept beside it |
+| BSIM3v3.3.0 and BSIM4 4.8.3 MOSFET models | UC Berkeley BSIM Research Group, translated in dune-core (`src/bsim3/`, `src/bsim4/`) | BSIM3 terms of use (acknowledgment in the product documentation, no charge for the University code) and ECL-2.0; both reproduced in `vendor/dune-core/NOTICE` | PCBCraft acknowledges the UC Berkeley BSIM Research Group, which developed the software |
+| dune-netlist, dune-raw | https://github.com/milkway/dune | 0.12.1; BSD-3-Clause | Cargo dependencies of the engine |
 | craft-ui | https://github.com/storytold/craft-libs | 1aa81a773aa9198a0e4c0daeda954d622475af38; MIT OR Apache-2.0 | Shared egui tab and widget components, Cargo dependency |
 | craft-ui | https://github.com/wdunn001/craft-libs | 1a3cbfd724bf28ccbe51a1f45f19022f131f15bb; MIT OR Apache-2.0 | Shared egui tab and widget components, Cargo dependency |
 | SolidCraft architecture | https://github.com/bherbruck/solidcraft | README / AGENTS consulted; MIT OR Apache-2.0 | Architectural reference; no implementation copied |

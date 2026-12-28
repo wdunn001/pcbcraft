@@ -1,0 +1,12 @@
+* Generic fixed 5 V linear regulator, the same with VALUE rewritten as a B source
+* NODES: IN GND OUT
+.SUBCKT VRXT7805 IN GND OUT
+IQ IN GND DC 5M
+* min(v(IN,GND)-2, 5) then max with 0, written with abs
+BMIN MIN GND V=(v(IN,GND)-2+5-abs(v(IN,GND)-2-5))/2
+BREF REF GND V=(v(MIN,GND)+abs(v(MIN,GND)))/2
+RF REF FIL 100
+CF FIL GND 1N
+EOUT DRV GND FIL GND 1
+ROUT DRV OUT 0.05
+.ENDS VRXT7805
