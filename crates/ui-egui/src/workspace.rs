@@ -691,15 +691,12 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(Self::PAGE_GUTTER);
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let v = &mut self.view3d;
                     let turn_name = t!("workspace.turn");
                     let turn_tip = t!("workspace.turn.tip");
                     let turn =
                         crate::icons::icon_button(ui, "rotate", &turn_name, &turn_tip, false);
-                    self.record_icon("view3d-rotate", turn.rect);
-                    if turn.clicked() {
-                        v.yaw += FRAC_PI_2;
-                    }
+                    let turn_rect = turn.rect;
+                    let turn_clicked = turn.clicked();
                     for (id, name, short, tip, yaw, pitch) in [
                         (
                             "view3d-top",
@@ -727,8 +724,11 @@ impl App {
                         ),
                     ] {
                         let r = crate::icons::icon_button(ui, name, &short, &tip, false);
-                        self.record_icon(id, r.rect);
-                        if r.clicked() {
+                        let rect = r.rect;
+                        let clicked = r.clicked();
+                        self.record_icon(id, rect);
+                        if clicked {
+                            let v = &mut self.view3d;
                             v.yaw = yaw;
                             v.pitch = pitch;
                         }
@@ -736,24 +736,33 @@ impl App {
                     let reset_name = t!("board.board3d.reset_view");
                     let reset_tip = t!("board.board3d.reset_view.tip");
                     let fit = crate::icons::icon_button(ui, "fit", &reset_name, &reset_tip, false);
-                    self.record_icon("view3d-fit", fit.rect);
-                    if fit.clicked() {
-                        v.fit();
-                    }
+                    let fit_rect = fit.rect;
+                    let fit_clicked = fit.clicked();
                     // Part marking is a view option: flipping it makes the next refresh
                     // rebuild the mesh with or without the text on chip bodies.
                     let marking_name = t!("board.board3d.part_marking");
                     let marking_tip = t!("board.board3d.part_marking.tip");
+                    let show_marking = self.view3d.show_marking;
                     let marking = crate::icons::icon_button(
                         ui,
                         "text",
                         &marking_name,
                         &marking_tip,
-                        v.show_marking,
+                        show_marking,
                     );
-                    self.record_icon("view3d-marking", marking.rect);
-                    if marking.clicked() {
-                        v.show_marking = !v.show_marking;
+                    let marking_rect = marking.rect;
+                    let marking_clicked = marking.clicked();
+                    self.record_icon("view3d-rotate", turn_rect);
+                    self.record_icon("view3d-fit", fit_rect);
+                    self.record_icon("view3d-marking", marking_rect);
+                    if turn_clicked {
+                        self.view3d.yaw += FRAC_PI_2;
+                    }
+                    if fit_clicked {
+                        self.view3d.fit();
+                    }
+                    if marking_clicked {
+                        self.view3d.show_marking = !self.view3d.show_marking;
                     }
                 });
             });
