@@ -1412,12 +1412,13 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if hovered || starred {
+        let star_clicked = (hovered || starred) && {
             let star = star_button(ui, rect, starred);
             self.record_icon("library-card-star", star.rect);
-            if star.clicked() {
-                self.dock_toggle_favourite(key);
-            }
+            star.clicked()
+        };
+        if star_clicked {
+            self.dock_toggle_favourite(key);
         } else if response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
