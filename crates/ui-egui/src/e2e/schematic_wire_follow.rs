@@ -57,6 +57,34 @@ fn power_symbol(
         .ok_or_else(|| format!("the symbol should be placed: {}", app.message))
 }
 
+/// Place a GND power symbol at `at` with the engine so tests can clash nets.
+fn gnd_power_symbol(app: &mut App, at: Point) -> Result<pcbcraft_doc::Label, String> {
+    app.run("net.create", json!({"name": "GND"}));
+    let net = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "GND")
+        .ok_or("GND net")?
+        .id;
+    app.run(
+        "label.place",
+        json!({
+            "kind": "power",
+            "name": "GND",
+            "style": "bar",
+            "position": {"x": at.x, "y": at.y},
+            "rotation": 0.0,
+            "net": net
+        }),
+    );
+    app.project
+        .labels
+        .last()
+        .cloned()
+        .ok_or_else(|| format!("the GND symbol should be placed: {}", app.message))
+}
+
 fn pin_of(app: &App, part: Id) -> Result<Point, String> {
     app.project
         .component(part)
@@ -156,6 +184,76 @@ fn a_newcomer_starts_a_wire_on_a_power_symbol() -> Result<(), String> {
         Some(port.net),
         "pin 1 joins 3V3"
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_prompted_when_wiring_one_power_symbol_to_another_on_a_different_net(
+) -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let v3 = power_symbol(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let gnd = gnd_power_symbol(&mut app, Point::new(30.0, 0.0))?;
+    let wires_before = app.project.drawn_wires.len();
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, v3.position);
+    tap_world(&ctx, &mut app, gnd.position);
+    let prompted = waits_until(&ctx, &mut app, |_| on_screen(&ctx, &mut app, "button:Cancel"));
+    assert!(
+        prompted,
+        "clashing nets should open the choose-net prompt instead of placing: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires_before,
+        "no wire should be placed until the user picks a net"
+    );
+    assert_ne!(
+        v3.net, gnd.net,
+        "the sample symbols should sit on different nets"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_prompted_when_teeing_from_a_power_symbol_onto_a_wire_on_another_net(
+) -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    app.run("net.create", json!({"name": "GND"}));
+    let gnd = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "GND")
+        .ok_or("GND net")?
+        .id;
+    app.run(
+        "wire.place",
+        json!({
+            "points": [{"x": 0.0, "y": 20.0}, {"x": 50.0, "y": 20.0}],
+            "net": gnd
+        }),
+    );
+    let v3 = power_symbol(&ctx, &mut app, Point::new(25.0, 0.0))?;
+    let wires_before = app.project.drawn_wires.len();
+    tap_strip(&ctx, &mut app, "icon:tool-wire")?;
+    tap_world(&ctx, &mut app, v3.position);
+    tap_world(&ctx, &mut app, Point::new(25.0, 20.0));
+    let prompted = waits_until(&ctx, &mut app, |_| on_screen(&ctx, &mut app, "button:Cancel"));
+    assert!(
+        prompted,
+        "teeing 3V3 onto a GND wire should ask for a net: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires_before,
+        "the GND wire should not gain a false junction"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    assert_eq!(wiring_findings(&app), Vec::<String>::new());
     Ok(())
 }
 
