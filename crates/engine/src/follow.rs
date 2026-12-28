@@ -2553,10 +2553,10 @@ mod tests {
                 params: json!({"id": id, "position": {"x": f64::from(i as u32) + 1.0, "y": 0.0}}),
             })
             .collect();
-        let undo_before = s.history_len();
+        let undo_before = s.undo.len();
         s.batch(&cmds, None)?;
         assert_eq!(
-            s.history_len(),
+            s.undo.len(),
             undo_before + 1,
             "every command in the batch should share one undo step"
         );

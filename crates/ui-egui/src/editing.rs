@@ -431,7 +431,7 @@ impl App {
     }
 
     /// Clears a wire-lit net when those wires are about to be deleted.
-    pub(super) fn clear_wire_highlight_before_delete(&mut self, ids: &[Id]) {
+    pub(crate) fn clear_wire_highlight_before_delete(&mut self, ids: &[Id]) {
         if self.net_lit_by_wires(ids).is_some() {
             self.highlight_net = None;
         }
