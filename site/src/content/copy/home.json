@@ -143,7 +143,7 @@
     "cards": [
       {
         "title": "Guide",
-        "body": "Run PCBCraft and open the sample board.",
+        "body": "Install PCBCraft and make your first board.",
         "path": "docs/guide/getting-started/"
       },
       {
