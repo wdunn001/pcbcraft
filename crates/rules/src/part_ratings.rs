@@ -10,7 +10,7 @@
 //! - crates/rules/src/lib.rs (`Finding`, `is_ground_name`)
 use crate::{Finding, FindingMarkers};
 use pcbcraft_doc::{Component, Id, Pin, Project};
-use pcbcraft_library::builtin_part::parse::PartFile;
+use pcbcraft_library::builtin_part::PartFile;
 use pcbcraft_library::{builtin_ids, load_builtin};
 use std::collections::BTreeSet;
 
@@ -179,7 +179,7 @@ fn is_ground_pin_net(project: &Project, net: Id) -> bool {
 }
 
 fn input_threshold_volts(
-    limits: &pcbcraft_library::builtin_part::parse::PartLimitsToml,
+    limits: &pcbcraft_library::builtin_part::PartLimitsToml,
     vdd: f64,
 ) -> Option<f64> {
     if let Some(f) = parse_vdd_fraction(&limits.vih_min) {

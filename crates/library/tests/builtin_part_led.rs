@@ -30,8 +30,7 @@ fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
 
 fn assert_kind(id: &str, package: &str, number: &str, kind: PinKind) -> Result<(), String> {
     let part = make(id, package)?;
-    let pin = part
-        .symbol
+    part.symbol
         .pins
         .iter()
         .find(|p| p.number == number)

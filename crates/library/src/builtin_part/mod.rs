@@ -14,8 +14,8 @@ mod parse;
 pub use builtins::{builtin_ids, load_builtin};
 pub use generate::{GeneratedBuiltinPart, generate_builtin_part};
 pub use parse::{
-    LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile, parse_part_file,
-    validate_part_file,
+    LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile, PartLimitsToml,
+    parse_part_file, validate_part_file,
 };
 
 use crate::listing::{Category, Lifecycle, ListingSource, PartListing};
