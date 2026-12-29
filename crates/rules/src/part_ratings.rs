@@ -3,6 +3,7 @@
 //! # Rules
 //! - Ratings come only from embedded cited part files matched by MPN or id.
 //! - Parts without a cited supply current are named unknown and add nothing to the sum.
+//! - Supply totals run only on rails that feed at least one cited addressable LED part.
 //! - Logic checks use the load supply pin voltage and the driver IO supply voltage.
 //!
 //! # Dependencies
@@ -154,6 +155,11 @@ fn supply_consumer_kind(kind: &str) -> bool {
     )
 }
 
+/// True when this cited part participates in the LED white-current total for its rail.
+fn part_triggers_supply_current_total(part: &PartFile) -> bool {
+    parse_current_amps(&part.limits.idd_white_max).is_some() || part.part.dock_category == "led"
+}
+
 fn pin_kind_str(pin: &Pin) -> &str {
     pin.electrical_type.as_str()
 }
@@ -229,21 +235,26 @@ fn supply_current_findings(project: &Project) -> Vec<Finding> {
         if !is_power_supply_net(project, net.id) || is_ground_pin_net(project, net.id) {
             continue;
         }
+        let on_rail: Vec<_> = components_on_net(project, net.id)
+            .into_iter()
+            .filter(|c| {
+                c.pins
+                    .iter()
+                    .any(|p| p.net == Some(net.id) && p.electrical_type == "power_in")
+                    && supply_consumer_kind(&c.kind)
+            })
+            .collect();
+        if !on_rail
+            .iter()
+            .any(|c| cited_part(c).is_some_and(part_triggers_supply_current_total))
+        {
+            continue;
+        }
         let mut sum = 0.0;
         let mut led_count = 0u32;
         let mut unknown = BTreeSet::new();
         let mut objects = vec![net.id];
-        for component in components_on_net(project, net.id) {
-            if !component
-                .pins
-                .iter()
-                .any(|p| p.net == Some(net.id) && p.electrical_type == "power_in")
-            {
-                continue;
-            }
-            if !supply_consumer_kind(&component.kind) {
-                continue;
-            }
+        for component in on_rail {
             let Some(part) = cited_part(component) else {
                 unknown.insert(component.reference.clone());
                 objects.push(component.id);
@@ -651,6 +662,7 @@ mod tests {
     #[test]
     fn a_part_without_a_cited_load_current_is_named_unknown() -> Result<(), String> {
         let mut p = rail_project()?;
+        p.components.push(ws2812("D1", 10, 1, 3));
         p.components.push(lm358_load(30, 1));
         p.validate().map_err(|e| e.to_string())?;
         let hits: Vec<_> = part_ratings(&p)
@@ -662,6 +674,20 @@ mod tests {
             hits[0].message.contains("U2") && hits[0].message.contains("unknown"),
             "{}",
             hits[0].message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_power_net_with_only_a_non_led_ic_stays_quiet() -> Result<(), String> {
+        let mut p = rail_project()?;
+        p.components.push(lm358_load(30, 1));
+        p.validate().map_err(|e| e.to_string())?;
+        assert!(
+            !part_ratings(&p)
+                .iter()
+                .any(|f| f.code == "supply_current_total"),
+            "generic IC rails are out of scope for LED supply totals"
         );
         Ok(())
     }
