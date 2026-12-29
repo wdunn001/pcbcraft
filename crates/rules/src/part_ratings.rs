@@ -96,10 +96,8 @@ fn parse_current_amps(text: &str) -> Option<f64> {
     }
     let (num, scale) = if let Some(stripped) = s.strip_suffix("ma") {
         (stripped, 1e-3)
-    } else if let Some(stripped) = s.strip_suffix('a') {
-        (stripped, 1.0)
     } else {
-        return None;
+        (s.strip_suffix('a')?, 1.0)
     };
     let v = num.parse::<f64>().ok()?;
     if v.is_finite() && v > 0.0 {
@@ -141,7 +139,7 @@ fn nominal_volts_from_net_name(name: &str) -> Option<f64> {
 }
 
 fn net_nominal_volts(project: &Project, net: Id) -> Option<f64> {
-    nominal_volts_from_net_name(&project.net_name(net))
+    nominal_volts_from_net_name(project.net_name(net))
 }
 
 fn supply_consumer_kind(kind: &str) -> bool {
@@ -175,7 +173,7 @@ fn driver_high_volts(project: &Project, component: &Component) -> Option<f64> {
 }
 
 fn is_ground_pin_net(project: &Project, net: Id) -> bool {
-    crate::is_ground_name(&project.net_name(net))
+    crate::is_ground_name(project.net_name(net))
 }
 
 fn input_threshold_volts(
@@ -193,7 +191,7 @@ fn is_power_supply_net(project: &Project, net: Id) -> bool {
         return false;
     }
     let name = project.net_name(net);
-    if Project::is_power_net_name(&name) {
+    if Project::is_power_net_name(name) {
         return !is_ground_pin_net(project, net);
     }
     project.components.iter().any(|c| {
@@ -204,7 +202,7 @@ fn is_power_supply_net(project: &Project, net: Id) -> bool {
     })
 }
 
-fn components_on_net<'a>(project: &'a Project, net: Id) -> Vec<&'a Component> {
+fn components_on_net(project: &Project, net: Id) -> Vec<&Component> {
     project
         .components
         .iter()
@@ -392,7 +390,8 @@ pub(crate) fn part_ratings(project: &Project) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_doc::{Net, Point};
+    use pcbcraft_doc::Net;
+    use pcbcraft_geom::Point;
 
     fn ws2812(reference: &str, id: Id, vdd: Id, din: Id) -> Component {
         Component {
