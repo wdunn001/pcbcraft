@@ -51,6 +51,7 @@ pub mod package_key;
 mod pad_kind;
 pub mod param_body;
 pub mod part_import;
+pub mod part_model;
 mod part_record_validation;
 pub mod part_search;
 pub mod part_sidecar;

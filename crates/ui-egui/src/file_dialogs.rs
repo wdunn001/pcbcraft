@@ -800,12 +800,12 @@ impl App {
     fn import_file(&mut self, f: &FormatSpec, d: &DialogState) -> bool {
         let path = d.path.trim();
         if let Some((name, bytes)) = &d.picked
-            && crate::library_drop::is_binary_library_file(name)
+            && crate::library_drop::is_reported_file(name)
         {
-            return self.import_binary_library(name, bytes, None);
+            return self.import_reported(name, bytes, None);
         }
-        if crate::library_drop::is_binary_library_file(path) && !self.host.takes_bytes() {
-            return self.import_binary_library_path(path);
+        if crate::library_drop::is_reported_file(path) && !self.host.takes_bytes() {
+            return self.import_reported_path(path);
         }
         let (name, mut params) = if let Some((name, bytes)) = &d.picked {
             let Ok(text) = std::str::from_utf8(bytes) else {

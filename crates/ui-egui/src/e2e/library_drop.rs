@@ -183,12 +183,35 @@ fn a_newcomer_imports_a_binary_library_file_by_its_path() -> Result<(), String> 
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     assert!(
-        app.import_binary_library_path(&path.to_string_lossy()),
+        app.import_reported_path(&path.to_string_lossy()),
         "{}",
         app.message
     );
     assert_eq!(app.project.library.symbols.len(), 1);
-    assert!(!app.import_binary_library_path("/nowhere/none.SchLib"));
+    assert!(!app.import_reported_path("/nowhere/none.SchLib"));
     assert!(app.message.contains("Could not read"), "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_a_part_model_file_and_reads_what_it_lacks() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    const OLD: &str = include_str!("../../../library/tests/fixtures/part_model/first_edition.xml");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    drop_file(&ctx, &mut app, "TEST100.xml", FULL);
+    assert_eq!(app.project.library.symbols.len(), 1, "{}", app.message);
+    assert_eq!(app.project.library.footprints.len(), 1);
+    drop_file(&ctx, &mut app, "OLD7.xml", OLD);
+    assert_eq!(app.project.library.symbols.len(), 2);
+    assert!(
+        app.message.contains("No footprint for package X2"),
+        "{}",
+        app.message
+    );
     Ok(())
 }

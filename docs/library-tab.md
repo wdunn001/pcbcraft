@@ -241,4 +241,16 @@ The file can be a text symbol or footprint file, or a binary `.SchLib` symbol li
 - The STEP model inside a footprint file is stored with the footprint. The browser build leaves the model out.
 - Vias under a part, keepout shapes, pictures, text frames and symbol text parameters are left out. The message after the import names what was left out.
 
+### PartModel files
+
+A PartModel file (`.xml`, JEDEC standard JEP30) is a part description that a manufacturer publishes. Drop it in the same place, or pick PartModel file in the Import window.
+
+- The pin table becomes a symbol. Pin types come from the stated direction and ground marks. Power pins stay unspecified, because files do not agree on what their power marks mean. A drawn symbol in the file sets the side and order of the pins.
+- The recommended land pattern becomes a footprint, when the file gives every pad its place, shape and number.
+- Nothing is worked out from package dimensions. The message after the import says what the file does not state, such as a missing land pattern.
+- Not read yet: pad numbers given as a rule or by index, pads on a circle, turned rows, and pads with free outlines or openings. Such a package gets no footprint, and the message says why.
+- The reader was written from the first edition of the schemas and one file of version 5.0.0. The newer schemas have not been checked.
+
+From a command, use `library.import_part_model`. It takes the same fields as the two commands below.
+
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.

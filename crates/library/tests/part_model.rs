@@ -1,0 +1,146 @@
+//! Reads the hand written PartModel files in tests/fixtures/part_model/.
+use pcbcraft_library::part_model::{is_part_model, read_part_model};
+
+type Boxed = Box<dyn std::error::Error>;
+const CURRENT: &str = include_str!("fixtures/part_model/current.xml");
+const FIRST: &str = include_str!("fixtures/part_model/first_edition.xml");
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+#[test]
+fn a_pin_table_becomes_a_symbol_laid_out_as_the_file_draws_it() -> Result<(), Boxed> {
+    assert!(is_part_model(CURRENT));
+    let part = read_part_model(CURRENT)?;
+    // The supply pin is the one thing the file leaves open.
+    assert_eq!(
+        part.missing,
+        ["Some pins have no clear direction, or are power pins. Their type is unspecified."]
+    );
+    let s = part.symbols.first().ok_or("no symbol")?;
+    assert_eq!((s.name.as_str(), s.footprint.as_str()), ("TEST100", "DR5"));
+    assert_eq!(s.description, "Test buffer");
+    let pin = |n: &str| s.pins.iter().find(|p| p.number == n).ok_or("no pin");
+    let kinds: Vec<&str> = ["1", "4", "5", "2", "3"]
+        .iter()
+        .map(|n| pin(n).map(|p| p.electrical_type.as_str()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        kinds,
+        ["input", "output", "unspecified", "power_in", "power_in"]
+    );
+    assert_eq!(pin("3")?.name, "GND");
+    // Each stem ends nearer the body than its free end.
+    let (a, y, v, g) = (pin("1")?, pin("4")?, pin("5")?, pin("2")?);
+    assert!(a.position.x < 0.0 && a.stem_end().x > a.position.x);
+    assert!(y.position.x > 0.0 && y.stem_end().x < y.position.x);
+    assert!(v.position.y < 0.0 && v.stem_end().y > v.position.y);
+    assert!(g.position.y > 0.0 && g.stem_end().y < g.position.y);
+    Ok(())
+}
+
+#[test]
+fn a_recommended_land_pattern_becomes_a_footprint() -> Result<(), Boxed> {
+    let part = read_part_model(CURRENT)?;
+    let f = part.footprints.first().ok_or("no footprint")?;
+    assert_eq!(f.pads.len(), 5);
+    let pad = |n: &str| f.pads.iter().find(|p| p.number == n).ok_or("no pad");
+    let one = pad("1")?;
+    // The front row is stated at y = -1300 um, which is down on a board.
+    assert!(near(one.position.x, -0.95) && near(one.position.y, 1.3));
+    assert!(near(one.size.x, 0.6) && near(one.size.y, 1.1));
+    assert_eq!(one.shape, "roundrect");
+    assert!(one.roundrect_ratio.is_some_and(|r| near(r, 0.25)));
+    assert!(near(pad("3")?.position.x, 0.95));
+    assert_eq!(pad("4")?.shape, "rect");
+    let post = pad("5")?;
+    assert_eq!(post.pad_type, "thru_hole");
+    assert!(post.drill.as_ref().is_some_and(|d| near(d.size.x, 0.5)));
+    let body = f.box_body.as_ref().ok_or("no body")?;
+    assert!(near(body.width, 3.1) && near(body.depth, 1.7) && near(body.height, 1.45));
+    Ok(())
+}
+
+#[test]
+fn an_older_file_gives_its_pins_and_names_what_it_lacks() -> Result<(), Boxed> {
+    let part = read_part_model(FIRST)?;
+    assert!(part.footprints.is_empty());
+    let s = part.symbols.first().ok_or("no symbol")?;
+    let pins: Vec<(&str, &str, &str)> = s
+        .pins
+        .iter()
+        .map(|p| {
+            (
+                p.number.as_str(),
+                p.name.as_str(),
+                p.electrical_type.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(pins, [("1", "IN", "input"), ("2", "OUT", "unspecified")]);
+    let missing = part.missing.join("\n");
+    for expected in [
+        "No footprint for package X2: the file states no recommended land pattern.",
+        "no drawn symbol",
+        "no clear direction",
+    ] {
+        assert!(missing.contains(expected), "{expected} in {missing}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_land_pattern_that_is_not_complete_gives_no_footprint() -> Result<(), Boxed> {
+    let detail = "<TerminalDetail><TerminalNumber>2</TerminalNumber><TerminalCenter><x>0</x><y>-1200</y></TerminalCenter></TerminalDetail>";
+    let cases = [
+        (detail, "", "not every recommended pad has a number"),
+        (
+            "<TerminalNumber>2</TerminalNumber><TerminalCenter>",
+            "<TerminalNumber>1</TerminalNumber><TerminalCenter>",
+            "",
+        ),
+        (
+            "<x>0</x><y>-1200</y>",
+            "<x>475</x><y>-1200</y>",
+            "terminal 2 does not stand on one recommended pad",
+        ),
+        ("<DimensionUOM>um</DimensionUOM>", "", "no unit"),
+        (
+            "<dy></dy><Angle>0</Angle>",
+            "<dy></dy><Angle>90</Angle>",
+            "turned rows",
+        ),
+        (
+            "<OppositeSidePad><Circle><Diameter><Nominal>900",
+            "<OppositeSidePad><Circle><Diameter><Nominal>800",
+            "differ between front and back",
+        ),
+    ];
+    for (from, to, why) in cases {
+        assert!(CURRENT.contains(from), "{from}");
+        let part = read_part_model(&CURRENT.replacen(from, to, 1))?;
+        assert_eq!(part.symbols.len(), 1);
+        if why.is_empty() {
+            // Two pads of one number are what the file states.
+            assert_eq!(part.footprints.len(), 1);
+            continue;
+        }
+        assert!(part.footprints.is_empty(), "{why}");
+        assert!(
+            part.missing.iter().any(|m| m.contains(why)),
+            "{why} in {:?}",
+            part.missing
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn damaged_and_foreign_files_are_refused() {
+    assert!(read_part_model("<PartModel>").is_err());
+    assert!(read_part_model("<Other/>").is_err());
+    assert!(read_part_model("<PartModel/>").is_err());
+    assert!(read_part_model("<!DOCTYPE a [<!ENTITY b \"c\">]><PartModel/>").is_err());
+    assert!(!is_part_model("<svg/>"));
+}

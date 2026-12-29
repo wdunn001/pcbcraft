@@ -29,11 +29,15 @@ pub(crate) struct DropState {
 /// Endings of the binary library files, in lower case.
 const BINARY_SYMBOLS: &str = ".schlib";
 const BINARY_FOOTPRINTS: &str = ".pcblib";
+/// Ending of a PartModel file, in lower case.
+const PART_MODEL: &str = ".xml";
 
-/// True when the file name is a binary symbol or footprint library.
-pub(crate) fn is_binary_library_file(name: &str) -> bool {
+/// True for the files whose import says what was left out: binary libraries and PartModel files.
+pub(crate) fn is_reported_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with(BINARY_SYMBOLS) || lower.ends_with(BINARY_FOOTPRINTS)
+    [BINARY_SYMBOLS, BINARY_FOOTPRINTS, PART_MODEL]
+        .iter()
+        .any(|e| lower.ends_with(e))
 }
 
 /// The import command for a file name, or `None` when it is no library file.
@@ -43,6 +47,8 @@ fn import_command(name: &str) -> Option<&'static str> {
         Some("library.import_symbol_file")
     } else if lower.ends_with(".kicad_mod") || lower.ends_with(BINARY_FOOTPRINTS) {
         Some("library.import_footprint_file")
+    } else if lower.ends_with(PART_MODEL) {
+        Some("library.import_part_model")
     } else {
         None
     }
@@ -150,8 +156,8 @@ impl App {
             None => t!("library.drop.default_note").to_string(),
         };
         let bytes = match bytes {
-            Ok(bytes) if is_binary_library_file(name) => {
-                self.import_binary_library(name, &bytes, Some(&note));
+            Ok(bytes) if is_reported_file(name) => {
+                self.import_reported(name, &bytes, Some(&note));
                 return;
             }
             other => other,
@@ -175,13 +181,13 @@ impl App {
         }
     }
 
-    /// Add the binary library file at `path`; true when it was added.
-    pub(crate) fn import_binary_library_path(&mut self, path: &str) -> bool {
+    /// Add the library file at `path`; true when it was added.
+    pub(crate) fn import_reported_path(&mut self, path: &str) -> bool {
         let name = std::path::Path::new(path)
             .file_name()
             .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
         match pcbcraft_io::read_bytes(std::path::Path::new(path)) {
-            Ok(bytes) => self.import_binary_library(&name, &bytes, None),
+            Ok(bytes) => self.import_reported(&name, &bytes, None),
             Err(why) => {
                 self.message = t!("library.drop.unreadable", file = name, why = why);
                 false
@@ -189,14 +195,14 @@ impl App {
         }
     }
 
-    /// Add the symbols or footprints of a binary library file; true when they were added.
+    /// Add the parts of a library file and report what was left out; true when they were added.
     ///
     /// # Rules
     /// - The message names what was left out, so nothing goes missing unnoticed.
     ///
     /// # Dependencies
     /// - crates/engine/src/library_binary.rs
-    pub(crate) fn import_binary_library(
+    pub(crate) fn import_reported(
         &mut self,
         name: &str,
         bytes: &[u8],
