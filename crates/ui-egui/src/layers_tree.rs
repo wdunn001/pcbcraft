@@ -5007,6 +5007,29 @@ mod tests {
         }
     }
 
+    /// Pads, zones and vias on net `id` that the front copper tree lists besides track runs.
+    fn net_front_copper_extras(project: &Project, id: Id) -> usize {
+        let board = &project.board;
+        let side = Layer::Front;
+        let pads = board
+            .footprints
+            .iter()
+            .flat_map(|f| &f.pads)
+            .filter(|p| p.net == Some(id))
+            .count();
+        let zones = board
+            .zones
+            .iter()
+            .filter(|z| z.layer == side && z.net == id)
+            .count();
+        let vias = board
+            .vias
+            .iter()
+            .filter(|v| v.net == id && project.via_span_layers(v).contains(&side))
+            .count();
+        pads + zones + vias
+    }
+
     #[test]
     fn renamable_rows_are_nets_layers_and_pages_only() {
         let mut project = sample();
@@ -5136,6 +5159,17 @@ mod tests {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
         let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
         app.tool_call("sample_design", serde_json::json!({}));
+        let front_tracks_before = app
+            .project
+            .board
+            .tracks
+            .iter()
+            .filter(|t| t.layer == Layer::Front)
+            .count();
+        assert_eq!(
+            front_tracks_before, 0,
+            "the sample board should have no front copper before routing"
+        );
         app.tool_call(
             "track.route",
             serde_json::json!({
@@ -5171,21 +5205,24 @@ mod tests {
             Some(segments),
             "the row remembers every segment"
         );
-        let layer_runs = layer_track_run_count(&app.project.board, Layer::Front);
         let top = children(&env(&app.project, &[]), "side:top");
         let copper = top
             .iter()
             .find(|r| r.key == "side:top/copper")
             .ok_or("copper row")?;
+        let tracks_shown = copper
+            .count
+            .parse::<usize>()
+            .map_err(|_| format!("Tracks count is not a number: {}", copper.count))?;
         assert_eq!(
-            copper.count.parse::<usize>().unwrap_or(0),
-            layer_runs,
-            "the Tracks count on the layer is run rows, not segment rows"
+            tracks_shown, 1,
+            "one routed connection counts as one track on the layer, not one per segment"
         );
         let net_total = net_copper_count(&env(&app.project, &[]), net, Layer::Front);
-        assert!(
-            net_total > runs.len(),
-            "the net row count still lists pads and vias, not track runs alone: {net_total}"
+        let expected_net_total = 1 + net_front_copper_extras(&app.project, net);
+        assert_eq!(
+            net_total, expected_net_total,
+            "the net row count is one run plus pads, zones and vias on the front side"
         );
         Ok(())
     }
