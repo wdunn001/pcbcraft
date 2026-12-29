@@ -82,8 +82,10 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
     } else {
         positive(long)
     };
-    let span_ok = if land.style == LandStyle::Single || corner_quad {
-        corner_quad && positive(pitch) && positive(off)
+    let span_ok = if land.style == LandStyle::Single {
+        true
+    } else if corner_quad {
+        positive(pitch) && positive(off)
     } else {
         positive(off)
     };

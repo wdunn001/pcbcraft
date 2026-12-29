@@ -614,7 +614,7 @@ fn a_newcomer_places_a_dual_op_amp_from_the_builtin_catalog() -> Result<(), Stri
 
 #[test]
 fn a_newcomer_places_an_addressable_led_from_the_builtin_catalog() -> Result<(), String> {
-    let (ctx, mut app) = builtin_part_open(Tab::Library, "WS2812B", "button:WS####B, Worldsemi")?;
+    let (ctx, mut app) = builtin_part_open(Tab::Library, "WS2812B", "button:WS#B, Worldsemi")?;
     assert!(
         paints_text(&ctx, &mut app, "Package")?,
         "the LED opens its package choices"
