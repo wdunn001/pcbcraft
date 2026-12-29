@@ -1,7 +1,7 @@
 //! Pin tables and pad layouts of the built-in PIC parts, typed from the datasheets.
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, generate_builtin_part, load_builtin,
-    parse_part_file, validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
+    generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
 };
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
@@ -63,6 +63,37 @@ const PIC18F2550: &str = "MCLR/VPP/RE3 RA0/AN0 RA1/AN1 RA2/AN2/VREF-/CVREF RA3/A
     RC1/T1OSI/CCP2/UOE RC2/CCP1 VUSB RC4/D-/VM RC5/D+/VP RC6/TX/CK RC7/RX/DT/SDO VSS VDD \
     RB0/AN12/INT0/FLT0/SDI/SDA RB1/AN10/INT1/SCK/SCL RB2/AN8/INT2/VMO RB3/AN9/CCP2/VPO \
     RB4/AN11/KBI0 RB5/KBI1/PGM RB6/KBI2/PGC RB7/KBI3/PGD";
+
+#[test]
+fn the_catalog_lists_each_pic_family_in_dip_and_soic() -> Result<(), String> {
+    let list = catalog_listings()?;
+    for id in ["pic12f675", "pic16f628a", "pic18f2550"] {
+        let row = list
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| format!("catalog missing {id}"))?;
+        assert_eq!(row.dock_category, "ic_mcu", "{id} is an MCU");
+        assert!(
+            row.package_labels
+                .iter()
+                .any(|label| label.contains("DIP") || label.contains("PDIP")),
+            "{id} offers DIP: {:?}",
+            row.package_labels
+        );
+        assert!(
+            row.package_labels
+                .iter()
+                .any(|label| label.contains("SOIC")),
+            "{id} offers SOIC: {:?}",
+            row.package_labels
+        );
+        assert!(
+            !row.datasheet_url.trim().is_empty(),
+            "{id} cites a datasheet url"
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn pic12f675_pins_carry_the_datasheet_names() -> Result<(), String> {

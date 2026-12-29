@@ -79,7 +79,11 @@ fn pinout_label(pinout: InductorPinout) -> String {
 
 pub(crate) fn inductor_card_wanted(query: &str) -> bool {
     let q = query.trim().to_lowercase();
-    q.is_empty() || q.contains("induct") || "passive generator".contains(&q)
+    q.is_empty()
+        || q.contains("induct")
+        || "inductor".contains(&q)
+        || q.contains("inductor")
+        || "passive generator".contains(&q)
 }
 
 impl InductorState {

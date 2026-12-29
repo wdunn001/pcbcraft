@@ -3,11 +3,12 @@
 //! Context: issue #1421 (SIM-3-01) approves a sixth main tab named Analyze, placed after Layout; the
 //! simulation epic is #1360. The left aside lists the analyses in groups (Checks, Signal integrity,
 //! Power integrity, Protocols, Instruments, Rules), the centre shows the page of the picked entry,
-//! and the right aside is that page's Properties. Pages include Scope, Checks, Net classes,
-//! Eye diagram, PDN impedance, Reflections and levels, RF, Antenna, Firmware, Hardware link and IDE link.
+//! and the right aside is that page's Properties. The twelve pages are Scope, Checks, Net classes,
+//! Rule sets, PDN impedance, Reflections and levels, Eye diagram, RF, Antenna, Firmware, Hardware
+//! link and IDE link.
 //!
-//! Local rules: this module holds view state only and draws nothing it cannot back. The Checks and
-//! Net classes pages read the design's own findings and net classes. Every other page draws its
+//! Local rules: this module holds view state only and draws nothing it cannot back. The Checks page
+//! reads the design's findings; Rule sets and Net classes edit its rules. Every other page draws its
 //! structure with a plain empty state that says what is missing and where it will come from; no
 //! waveform, number or status on those pages is invented. A control with nothing behind it is
 //! disabled and its tooltip says why.
@@ -20,6 +21,7 @@
 //! - crates/ui-egui/src/analyze/pending.rs (the pages with no data source yet)
 //! - crates/ui-egui/src/analyze/eye_diagram.rs (the Eye diagram page)
 //! - crates/ui-egui/src/analyze/probes.rs (the Probes card of the Scope page)
+//! - crates/ui-egui/src/analyze/rules.rs (the Rule sets page and the board areas)
 //! - crates/ui-egui/src/ui_kit/rows.rs (`list_row`)
 //!
 //! # Do not
@@ -36,11 +38,12 @@ use egui::{Rect, Sense, Vec2, pos2};
 
 mod checks;
 mod eye_diagram;
-mod net_classes;
+pub(crate) mod net_classes;
 mod pending;
 mod probes;
+mod rules;
 
-/// The main pages of the tab, plus the plain page shared by entries that have no page yet.
+/// The twelve pages of the tab, plus the plain page shared by entries that have no page yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     /// Oscilloscope view with channels, trigger, decoders and measurements.
@@ -49,6 +52,8 @@ pub(crate) enum Page {
     Checks,
     /// The design's net classes.
     NetClasses,
+    /// The rules that are not net classes.
+    RuleSets,
     /// Power delivery impedance and load step response.
     Pdn,
     /// Reflections and noise margin on one digital line.
@@ -226,6 +231,7 @@ impl Entry {
         match self {
             Entry::DesignRules | Entry::ElectricalChecks => Page::Checks,
             Entry::NetClasses => Page::NetClasses,
+            Entry::RuleSets => Page::RuleSets,
             Entry::Reflections => Page::Reflections,
             Entry::EyeDiagram => Page::EyeDiagram,
             Entry::PdnImpedance | Entry::LoadStep => Page::Pdn,
@@ -239,8 +245,7 @@ impl Entry {
             | Entry::ImpedanceTargets
             | Entry::ReturnPath
             | Entry::Crosstalk
-            | Entry::Rails
-            | Entry::RuleSets => Page::Pending,
+            | Entry::Rails => Page::Pending,
         }
     }
 }
@@ -651,6 +656,7 @@ impl App {
                     .show(ui, |ui| match self.analyze.entry.page() {
                         Page::Checks => self.analyze_checks_center(ui),
                         Page::NetClasses => self.analyze_classes_center(ui),
+                        Page::RuleSets => self.analyze_rule_sets_center(ui),
                         Page::EyeDiagram => self.analyze_eye_center(ui),
                         page => {
                             if page == Page::Scope {
@@ -672,6 +678,7 @@ impl App {
                 match self.analyze.entry.page() {
                     Page::Checks => self.analyze_checks_properties(ui),
                     Page::NetClasses => self.analyze_classes_properties(ui),
+                    Page::RuleSets => self.analyze_rule_sets_properties(ui),
                     Page::EyeDiagram => self.analyze_eye_properties(ui),
                     page => self.analyze_pending_properties(ui, page),
                 }

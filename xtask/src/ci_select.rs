@@ -111,6 +111,22 @@ const ANALYZE: &[&str] = &[
     "probes",
     "sim",
 ];
+const ANALYZE_RULES: &[&str] = &[
+    "analyze",
+    "board",
+    "checks",
+    "impedance_target",
+    "import_dialog",
+    "layout",
+    "net_class_si",
+    "nets",
+    "pours",
+    "probes",
+    "rules",
+    "settings",
+    "sim",
+    "workbench",
+];
 const VIAS: &[&str] = &[
     "copper_layers",
     "layer_shape",
@@ -123,6 +139,8 @@ const VIAS: &[&str] = &[
 /// `ui-egui/src` files (or folders, ending in `/`) and the story modules that cover
 /// them. A file that is not listed runs every story.
 pub const STORY_MAP: &[(&str, &[&str])] = &[
+    ("analyze/net_classes.rs", ANALYZE_RULES),
+    ("analyze/rules.rs", ANALYZE_RULES),
     ("analyze/", ANALYZE),
     ("assistant/", &["assistant", "assistant_browser", "collab"]),
     (
@@ -559,6 +577,26 @@ mod tests {
             ])
         );
         assert_eq!((p.stories, p.wasm), (Stories::All, true));
+    }
+
+    #[test]
+    fn analyze_rules_pages_run_rules_pours_and_nets_stories() -> Result<(), String> {
+        for path in [
+            "crates/ui-egui/src/analyze/net_classes.rs",
+            "crates/ui-egui/src/analyze/rules.rs",
+        ] {
+            let p = plan(&[path], true);
+            let Stories::Some(modules) = p.stories else {
+                return Err(format!("{path}: expected a partial story set"));
+            };
+            for need in ["rules", "pours", "nets"] {
+                assert!(
+                    modules.contains(need),
+                    "{path}: missing story module {need}"
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

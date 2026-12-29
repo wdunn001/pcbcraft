@@ -30,3 +30,24 @@ impl FindingMarkers {
         self.gap_mm.is_none() && self.stitch_mm.is_none() && self.parallel_mm.is_none()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_markers_are_empty() -> Result<(), String> {
+        assert!(FindingMarkers::default().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn gap_marker_alone_is_not_empty() -> Result<(), String> {
+        let m = FindingMarkers {
+            gap_mm: Some([1.0, 2.0]),
+            ..FindingMarkers::default()
+        };
+        assert!(!m.is_empty());
+        Ok(())
+    }
+}

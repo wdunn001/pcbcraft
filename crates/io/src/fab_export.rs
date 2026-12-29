@@ -1222,13 +1222,20 @@ pub fn gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
     // fabricator finds the same set of files for every board.
     files.insert(
         "pcb-Plated.drl".into(),
-        write_excellon(&plated, "Plated,1,2,PTH", scale, origin, inch, tolerance)?,
+        write_excellon(
+            &plated,
+            &crate::fab_layers::through_plating_line(p),
+            scale,
+            origin,
+            inch,
+            tolerance,
+        )?,
     );
     files.insert(
         "pcb-NPTH.drl".into(),
         write_excellon(
             &unplated,
-            "NonPlated,1,2,NPTH",
+            &crate::fab_layers::npth_plating_line(p),
             scale,
             origin,
             inch,

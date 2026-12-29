@@ -1,0 +1,40 @@
+# Reference values of the scope frame, each with a second method.
+# name | planner value | second method | tolerance between them
+# tests/scope_vectors.rs recomputes every second method and compares.
+
+# Vertical scale and channel math by hand.
+vertical_divisions_500mv_1p5v | 3.0 | 3.0 | 1e-12
+math_diff_3p5_1p5 | 2.0 | 2.0 | 1e-12
+
+# Square wave, 0 V to 3.3 V with 50 percent duty.
+square_vpp_3p3 | 3.3 | 3.3 | 1e-12
+square_mean_3p3_50 | 1.65 | 1.65 | 1e-12
+square_rms_3p3_50 | 2.3335 | 2.3334523779156067 | 1e-4
+
+# Sine with 1 V peak.
+sine_rms_1v_peak | 0.7071 | 0.7071067811865476 | 1e-4
+sine_vpp_1v_peak | 2.0 | 2.0 | 1e-12
+
+# First-order rise time, ten to ninety percent.
+rise_time_rc_ln9_tau | 2.1972 | 2.1972245773362196 | 5e-4
+
+# Edge trigger on a 1 kHz sine at level 0 rising.
+trigger_edge_1khz_t0 | 0.0 | 0.0 | 1e-6
+trigger_edge_1khz_t1 | 0.001 | 0.001 | 1e-6
+trigger_edge_1khz_t2 | 0.002 | 0.002 | 1e-6
+
+# FFT spacing and bin gain for N=1024, fs=1 MHz.
+fft_df_1024_1mhz | 976.5625 | 976.5625 | 1e-9
+fft_bin_gain_center | 512.0 | 511.9999999999998 | 1e-9
+
+# Window gains from N=4096 numeric coefficients.
+hann_cg | 0.5 | 0.4998779296875 | 5e-3
+hann_enbw | 1.5 | 1.5003663003663004 | 5e-3
+hamming_cg | 0.54 | 0.5398876953125 | 5e-3
+hamming_enbw | 1.36 | 1.3630653248956126 | 5e-3
+blackman_cg | 0.42 | 0.4198974609375 | 5e-3
+blackman_enbw | 1.73 | 1.7271790441858468 | 5e-3
+
+# dBV from calibrated peak amplitude.
+dbv_1v_peak | 0.0 | 0.0 | 1e-12
+dbv_0p1v_peak | -20.0 | -20.0 | 1e-12

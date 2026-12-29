@@ -76,14 +76,19 @@ impl App {
     ///
     /// # Do not
     /// - Write to the project directly; use `settings_run`.
-    pub(super) fn settings_class_si(&mut self, ui: &mut egui::Ui, class: &NetClass) {
+    pub(super) fn settings_class_si(
+        &mut self,
+        ui: &mut egui::Ui,
+        class: &NetClass,
+        width: FormWidth,
+    ) {
         let id = class.id;
         let name = t!("settings.project.classes.rise_time");
         let tip = t!("settings.project.classes.rise_time.tip");
         match class.rise_time {
             Some(s) => {
                 let mut v = rise_time_seconds_to_nanoseconds(s);
-                let resp = form_row(ui, FormWidth::Page, &name, None, None, |ui| {
+                let resp = form_row(ui, width, &name, None, None, |ui| {
                     number_field(ui, ("ps-class-rise", id), &mut v, &ns_spec(), &name, &tip)
                 });
                 if resp.changed() {
@@ -110,7 +115,7 @@ impl App {
                 });
             }
             None => {
-                let resp = form_row(ui, FormWidth::Page, &name, Some(&tip), None, |ui| {
+                let resp = form_row(ui, width, &name, Some(&tip), None, |ui| {
                     secondary(
                         ui,
                         &t!("settings.project.rules.set_limit"),
@@ -134,7 +139,7 @@ impl App {
         match class.impedance_target {
             Some(z) => {
                 let mut v = z;
-                let resp = form_row(ui, FormWidth::Page, &imp_name, None, None, |ui| {
+                let resp = form_row(ui, width, &imp_name, None, None, |ui| {
                     number_field(
                         ui,
                         ("ps-class-imp", id),
@@ -164,7 +169,7 @@ impl App {
                 });
             }
             None => {
-                let resp = form_row(ui, FormWidth::Page, &imp_name, Some(&imp_tip), None, |ui| {
+                let resp = form_row(ui, width, &imp_name, Some(&imp_tip), None, |ui| {
                     secondary(
                         ui,
                         &t!("settings.project.classes.impedance_target.set"),
@@ -188,7 +193,7 @@ impl App {
             let tol_tip = t!("settings.project.classes.impedance_tolerance.tip");
             let tol = class.impedance_tolerance_pct.unwrap_or(10.0);
             let mut v = tol;
-            let resp = form_row(ui, FormWidth::Page, &tol_name, Some(&tol_tip), None, |ui| {
+            let resp = form_row(ui, width, &tol_name, Some(&tol_tip), None, |ui| {
                 number_field(
                     ui,
                     ("ps-class-tol", id),

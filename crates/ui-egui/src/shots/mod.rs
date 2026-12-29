@@ -17,6 +17,8 @@
 mod catalog;
 #[cfg(test)]
 mod docs;
+#[cfg(test)]
+mod swatch_page;
 
 use super::App;
 use egui::Vec2;

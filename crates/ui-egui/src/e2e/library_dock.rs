@@ -804,6 +804,270 @@ fn a_newcomer_still_finds_a_placed_chip_with_the_integrated_circuit_chip_on() ->
     Ok(())
 }
 
+fn set_on_design(app: &App, symbol_name: &str) -> usize {
+    app.project
+        .components
+        .iter()
+        .filter(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == symbol_name)
+        })
+        .count()
+}
+
+fn shape_in_rect(shape: &egui::Shape, rect: Rect) -> bool {
+    match shape {
+        egui::Shape::Vec(inner) => inner.iter().any(|s| shape_in_rect(s, rect)),
+        egui::Shape::Path(path) => path.points.iter().any(|p| rect.contains(*p)),
+        egui::Shape::LineSegment { points, .. } => {
+            rect.contains(points[0]) || rect.contains(points[1])
+        }
+        egui::Shape::Mesh(mesh) => mesh.vertices.iter().any(|v| rect.contains(v.pos)),
+        _ => false,
+    }
+}
+
+fn card_thumb_rect(ctx: &egui::Context, app: &App, needle: &str) -> Result<Rect, String> {
+    let control = audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.contains(needle) && id.starts_with("button:"))
+        })
+        .ok_or_else(|| format!("no library card matching {needle:?}"))?;
+    Ok(Rect::from_min_size(
+        control.rect.min,
+        egui::Vec2::splat(crate::library_dock::THUMB),
+    ))
+}
+
+fn paints_geometry_in_thumb(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let thumb = card_thumb_rect(ctx, app, needle)?;
+    let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(out
+        .shapes
+        .iter()
+        .any(|clipped| shape_in_rect(&clipped.shape, thumb)))
+}
+
+#[test]
+fn a_newcomer_sees_how_often_a_part_is_already_on_the_design() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.tool_call("sample_design", json!({}));
+    app.tool_call(
+        "library.symbol.upsert",
+        json!({"definition": {
+            "name": "UseCount",
+            "reference": "R",
+            "value": "1k",
+            "description": "A deliberately long project part description so the library card wraps this text to two lines before the used count line",
+            "keywords": "",
+            "footprint": "Resistor_SMD:R_0805_2012Metric",
+            "set": "",
+            "pins": [{"number": "1", "name": "", "position": {"x": -5.0, "y": 0.0},
+                "angle": 0.0, "length": 2.5, "electrical_type": "passive",
+                "unit": 1, "body_style": 0},
+                {"number": "2", "name": "", "position": {"x": 5.0, "y": 0.0},
+                "angle": 0.0, "length": 2.5, "electrical_type": "passive",
+                "unit": 1, "body_style": 0}],
+            "graphics": [],
+            "extends": null,
+            "raw_source": "",
+            "unsupported": []
+        }}),
+    );
+    let ctx = library_tab_ctx();
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let at = app.schematic.center;
+    for dy in [0.0_f64, 18.0] {
+        app.run(
+            "part.place",
+            json!({
+                "target": "schematic",
+                "position": {"x": at.x, "y": at.y + dy},
+                "name": "UseCount"
+            }),
+        );
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(set_on_design(&app, "UseCount"), 2);
+    set_library_aside_width(&ctx, 240.0);
+    for _ in 0..5 {
+        frame_at(
+            &ctx,
+            &mut app,
+            egui::vec2(1200.0, 640.0),
+            vec![],
+            egui::Modifiers::NONE,
+        );
+    }
+    assert!(
+        painted_text_at(&ctx, &mut app, "Used 2")?.is_some(),
+        "the used count is its own text at the narrow library width even when the footprint name is long"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_narrows_project_parts_with_a_keyword_chip() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.tool_call("sample_design", json!({}));
+    for (name, keywords) in [
+        ("AlphaTag", "alpha_only shared"),
+        ("BetaTag", "beta_only shared"),
+    ] {
+        app.tool_call(
+            "library.symbol.upsert",
+            json!({"definition": {
+                "name": name,
+                "reference": "R",
+                "value": "",
+                "description": name,
+                "keywords": keywords,
+                "footprint": "",
+                "set": "",
+                "pins": [{"number": "1", "name": "", "position": {"x": -5.0, "y": 0.0},
+                    "angle": 0.0, "length": 2.5, "electrical_type": "passive",
+                    "unit": 1, "body_style": 0}],
+                "graphics": [],
+                "extends": null,
+                "raw_source": "",
+                "unsupported": []
+            }}),
+        );
+    }
+    let ctx = library_tab_ctx();
+    app.change_tab(Tab::Schematic);
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "AlphaTag")? && paints_text(&ctx, &mut app, "BetaTag")?,
+        "both tagged parts start in the list"
+    );
+    authoring::tests::tap(&ctx, &mut app, "alpha_only")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "AlphaTag")? && !paints_text(&ctx, &mut app, "BetaTag")?,
+        "the alpha chip keeps only the matching card"
+    );
+    authoring::tests::tap(&ctx, &mut app, "alpha_only")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "AlphaTag")? && paints_text(&ctx, &mut app, "BetaTag")?,
+        "tapping the chip again brings every project part back"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_geometry_in_a_project_part_thumbnail() -> Result<(), String> {
+    use pcbcraft_geom::Point;
+    use pcbcraft_library::{
+        FootprintDefinition, FootprintPad, Graphic, SymbolDefinition, SymbolPin, UnitGraphic,
+    };
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.tool_call("sample_design", json!({}));
+    let symbol = SymbolDefinition {
+        name: "ThumbDraw".into(),
+        reference: "U".into(),
+        value: String::new(),
+        description: "drawn".into(),
+        keywords: String::new(),
+        footprint: "ThumbDraw_fp".into(),
+        set: String::new(),
+        pins: vec![SymbolPin {
+            number: "1".into(),
+            name: String::new(),
+            position: Point::new(-5.0, 0.0),
+            angle: 0.0,
+            length: 2.5,
+            electrical_type: "passive".into(),
+            unit: 1,
+            body_style: 0,
+            graphical_style: "line".into(),
+            visible: true,
+        }],
+        graphics: vec![UnitGraphic {
+            unit: 1,
+            body_style: 0,
+            primitive: Graphic::Line {
+                start: Point::new(-4.0, 0.0),
+                end: Point::new(4.0, 0.0),
+                width: 0.3,
+                layer: "symbol".into(),
+            },
+        }],
+        extends: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let footprint = FootprintDefinition {
+        name: "ThumbDraw_fp".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pads: vec![FootprintPad {
+            number: "1".into(),
+            pad_type: "smd".into(),
+            shape: "rect".into(),
+            position: Point::new(0.0, 0.0),
+            rotation: 0.0,
+            size: Point::new(1.0, 1.0),
+            layers: vec!["F.Cu".into()],
+            drill: None,
+            roundrect_ratio: None,
+            chamfer: None,
+            polygon: vec![],
+            raw_source: String::new(),
+        }],
+        graphics: vec![Graphic::Rectangle {
+            start: Point::new(-2.0, -1.5),
+            end: Point::new(2.0, 1.5),
+            width: 0.12,
+            fill: String::new(),
+            layer: "F.SilkS".into(),
+        }],
+        model: None,
+        rules: None,
+        box_body: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    app.tool_call("library.footprint.upsert", json!({"definition": footprint}));
+    app.tool_call("library.symbol.upsert", json!({"definition": symbol}));
+    let ctx = library_tab_ctx();
+    app.change_tab(Tab::Library);
+    set_library_aside_width(&ctx, 400.0);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    settle(&ctx, &mut app);
+    assert!(
+        paints_geometry_in_thumb(&ctx, &mut app, "ThumbDraw")?,
+        "the symbol view paints real geometry inside the card thumbnail"
+    );
+    tap_library_view(&ctx, &mut app, 1)?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_geometry_in_thumb(&ctx, &mut app, "ThumbDraw")?,
+        "the footprint view paints the package inside the card thumbnail"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_opens_the_socket_strip_series_and_chooses_a_lead_code() -> Result<(), String> {
     let (ctx, mut app) = series_open("button:SSW series, Samtec")?;

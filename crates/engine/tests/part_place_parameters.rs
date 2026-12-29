@@ -1,8 +1,49 @@
 //! `part.place` keeps generator ratings in the library part record and on the instance.
 
 use pcbcraft_engine::Session;
-use pcbcraft_library::{NetworkRatings, generate_isolated_network, isolated_pinouts};
+use pcbcraft_library::{
+    BipolarPackage, BipolarPolarity, BipolarRatings, NetworkRatings, bjt_pinouts_for_package,
+    generate_bipolar, generate_isolated_network, isolated_pinouts,
+};
 use serde_json::json;
+
+#[test]
+fn placing_a_generated_bipolar_keeps_ratings_as_part_fields() -> Result<(), String> {
+    let mut s = Session::default();
+    let ratings = BipolarRatings {
+        vceo_v: 45.0,
+        ic_a: 0.3,
+        gain: 150.0,
+    };
+    let part = generate_bipolar(
+        BipolarPolarity::Npn,
+        BipolarPackage::Sot23,
+        bjt_pinouts_for_package(BipolarPackage::Sot23)[0],
+        &ratings,
+    )?;
+    s.execute(
+        "part.place",
+        json!({
+            "target": "schematic",
+            "position": {"x": 20.0, "y": 20.0},
+            "symbol": part.symbol,
+            "footprint": part.footprint,
+            "value": part.symbol.value,
+            "parameters": part.parameters,
+        }),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    let placed = s
+        .project
+        .components
+        .last()
+        .ok_or("placed component missing")?;
+    assert_eq!(placed.field("Vceo"), Some("45"));
+    assert_eq!(placed.field("Ic"), Some("0.3"));
+    assert_eq!(placed.field("hFE"), Some("150"));
+    Ok(())
+}
 
 #[test]
 fn placing_a_generated_network_keeps_tolerance_and_power_as_part_data() -> Result<(), String> {

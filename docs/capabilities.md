@@ -45,7 +45,7 @@ castellated pad flags.
 Net classes set default width, clearance, length targets and a maximum routed
 length that the design rule check enforces. Per-net length targets, width
 bounds, net-pair gaps, rectangular rule areas. Built-in interface rule profiles
-and profiles loaded from disk apply as one undo step from the Rules tab.
+and profiles loaded from disk apply as one undo step from Analyze > Rule sets.
 Assembly variants with do-not-populate sets and footprint swaps.
 
 ## Libraries

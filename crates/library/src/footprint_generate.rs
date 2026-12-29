@@ -652,7 +652,11 @@ fn to_single(
         let x = -span / 2.0 + i as f64 * pitch;
         pads.push(th_pad(&(i + 1).to_string(), x, 0.0, pad, drill));
     }
-    let body_l = span + pitch;
+    let body_l = if params.body_length > 0.0 {
+        require_finite_positive(params.body_length, "body length")?
+    } else {
+        span + pitch
+    };
     let body_w = if params.body_width > 0.0 {
         require_finite_positive(params.body_width, "body width")?
     } else {

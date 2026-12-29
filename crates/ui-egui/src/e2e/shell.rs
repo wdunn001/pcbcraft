@@ -297,7 +297,7 @@ fn library_strings_are_all_catalog_keys() -> Result<(), String> {
 fn rules_strings_are_all_catalog_keys() -> Result<(), String> {
     let listed = pcbcraft_text::scan::converted_fns();
     for (file, function) in [
-        ("lib.rs", "rules_tab"),
+        ("analyze/rules.rs", "analyze_rule_sets_center"),
         ("lib.rs", "param_help"),
         ("lib.rs", "field_help"),
     ] {
@@ -1083,8 +1083,8 @@ fn a_newcomer_reads_plain_tool_names_and_closes_and_reopens_a_view() -> Result<(
     }
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
     assert!(
-        matches!(app.tab, Tab::Rules),
-        "View > Rules opens the rules page"
+        matches!(app.tab, Tab::Analyze) && app.analyze.entry == analyze::Entry::RuleSets,
+        "View > Rules opens Analyze > Rule sets"
     );
     authoring::tests::tap(&ctx, &mut app, "Files")?;
     assert!(
@@ -2218,11 +2218,12 @@ fn named_walk_nodes() -> Result<Vec<(u64, egui::accesskit::Role, String)>, Strin
             Tab::Schematic,
             Tab::Pcb,
             Tab::Board3d,
-            Tab::Rules,
+            Tab::Analyze,
             Tab::Settings,
         ] {
             let (ctx, mut app) = practice_app();
             app.preferences.aside_lower_tab = lower;
+            app.analyze.entry = analyze::Entry::RuleSets;
             app.change_tab(tab);
             frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
             let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -2315,7 +2316,7 @@ fn every_interactive_accesskit_node_has_a_name_on_each_tab() -> Result<(), Strin
             Tab::Schematic,
             Tab::Pcb,
             Tab::Board3d,
-            Tab::Rules,
+            Tab::Analyze,
             Tab::Settings,
         ] {
             let (ctx, mut app) = practice_app();
@@ -2323,6 +2324,7 @@ fn every_interactive_accesskit_node_has_a_name_on_each_tab() -> Result<(), Strin
             if lower == 1 {
                 seed_assistant_connection_picker(&mut app);
             }
+            app.analyze.entry = analyze::Entry::RuleSets;
             app.change_tab(tab);
             if tab == Tab::Pcb {
                 select_first_via(&mut app)?;
@@ -2645,12 +2647,12 @@ fn a_newcomer_never_meets_a_control_too_small_to_hit() -> Result<(), String> {
         Tab::Schematic,
         Tab::Pcb,
         Tab::Board3d,
-        Tab::Rules,
         Tab::Analyze,
         Tab::Settings,
         Tab::PlotFiles,
         Tab::Library,
     ] {
+        app.analyze.entry = analyze::Entry::RuleSets;
         app.change_tab(tab);
         let rects = interactive_rects(&ctx, &mut app);
         seen += rects.len();

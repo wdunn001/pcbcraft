@@ -1,5 +1,5 @@
 //! End-to-end stories for rule sets, diff pairs, custom checks, severities and class clearance on
-//! the Rules tab. Each `a_newcomer_*` test drives the real window like a first-time user.
+//! the Analyze rule pages. Each `a_newcomer_*` test drives the real window like a first-time user.
 //!
 //! # Rules
 //! - Tests act through the helpers in `support` and the shared session; they assert on what
@@ -10,6 +10,18 @@
 use super::super::*;
 use super::support::*;
 
+/// Press the Net classes row of the Analyze aside.
+fn open_net_classes(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    authoring::tests::tap(ctx, app, "Net classes")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.analyze.entry,
+        analyze::Entry::NetClasses,
+        "the aside row opens the Net classes page"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -19,12 +31,12 @@ fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    open_net_classes(&ctx, &mut app)?;
     assert!(
-        paints_text(&ctx, &mut app, "No rule sets yet")?,
+        paints_text(&ctx, &mut app, "No net classes yet")?,
         "a design without rule sets says so"
     );
-    authoring::tests::tap(&ctx, &mut app, "New class")?;
+    tap_id(&ctx, &mut app, "button:New class")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.project.net_classes.len(),
@@ -33,16 +45,11 @@ fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
         app.message
     );
     assert!(
-        paints_text(&ctx, &mut app, "Gap 0.200 mm")?,
+        paints_text(&ctx, &mut app, "0.20 mm")?,
         "the new rule set shows its starting numbers"
     );
-    let id = app.project.net_classes[0].id;
-    authoring::tests::tap(&ctx, &mut app, "Tune")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    app.rule_draft = Some((id, 0.5, 0.6));
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Apply")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    type_into(&ctx, &mut app, "spinbutton:Clearance", "0.5")?;
+    type_into(&ctx, &mut app, "spinbutton:Track width", "0.6")?;
     let class = &app.project.net_classes[0];
     assert!(
         (class.clearance - 0.5).abs() < 1e-9 && (class.width - 0.6).abs() < 1e-9,
@@ -51,7 +58,7 @@ fn a_newcomer_adds_a_rule_set_and_tunes_its_numbers() -> Result<(), String> {
         class.width,
         app.message
     );
-    authoring::tests::tap(&ctx, &mut app, "Remove")?;
+    tap_id(&ctx, &mut app, "button:Remove")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         app.project.net_classes.is_empty(),
@@ -69,32 +76,27 @@ fn a_newcomer_puts_a_connection_under_a_rule_set_and_lets_it_go() -> Result<(), 
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    open_net_classes(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:New class")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "New class")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let vcc = app
+    let (first, name) = app
         .project
         .nets
-        .iter()
-        .find(|n| n.name == "VCC")
-        .map(|n| n.id)
-        .ok_or("the sample should have a VCC connection")?;
-    authoring::tests::tap(&ctx, &mut app, "choose a connection to put here")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "VCC")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Assign")?;
+        .first()
+        .map(|n| (n.id, app.project.net_name(n.id).to_owned()))
+        .ok_or("the sample should have a connection")?;
+    tap_id(&ctx, &mut app, "button:Add net")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        app.project.net_classes[0].nets.contains(&vcc),
+        app.project.net_classes[0].nets.contains(&first),
         "the connection joins the rule set: {}",
         app.message
     );
     assert!(
-        paints_text(&ctx, &mut app, "1 nets")?,
-        "the row counts its connections"
+        paints_text_tall(&ctx, &mut app, "Nets: 1")?,
+        "the card counts its connections"
     );
-    authoring::tests::tap(&ctx, &mut app, "\u{d7}")?;
+    authoring::tests::tap(&ctx, &mut app, &name)?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         app.project.net_classes[0].nets.is_empty(),
@@ -111,14 +113,17 @@ fn a_newcomer_opens_rules_from_the_top() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    assert_eq!(app.tab, Tab::Analyze, "View > Rules opens Analyze");
+    assert_eq!(app.analyze.entry, analyze::Entry::RuleSets, "on Rule sets");
     assert!(
         paints_text(&ctx, &mut app, "Design rules travel with the design")?,
-        "the Rules tab explains what rules are for: {}",
+        "Rule sets explains what rules are for: {}",
         app.message
     );
+    open_net_classes(&ctx, &mut app)?;
     assert!(
         paints_text(&ctx, &mut app, "New class")?,
-        "the Rules tab offers a way to add a rule set"
+        "Net classes offers a way to add a rule set"
     );
     authoring::tests::open_page(&ctx, &mut app, "Settings")?;
     assert!(
@@ -142,7 +147,7 @@ fn sample_in_rules() -> Result<(App, egui::Context), String> {
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
-    app.change_tab(Tab::Rules);
+    app.open_rules_page();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     Ok((app, ctx))
 }
@@ -207,6 +212,7 @@ fn a_newcomer_picks_two_connections_to_keep_apart_by_a_set_distance() -> Result<
 #[test]
 fn a_newcomer_marks_a_stricter_corner_with_a_height_limit() -> Result<(), String> {
     let (mut app, ctx) = sample_in_rules()?;
+    open_net_classes(&ctx, &mut app)?;
     let areas = app.project.board.rule_areas.len();
     type_into(&ctx, &mut app, "spinbutton:Area corner X", "2")?;
     type_into(&ctx, &mut app, "spinbutton:Area corner Y", "3")?;
@@ -419,9 +425,10 @@ fn a_newcomer_keeps_two_classes_further_apart() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    open_net_classes(&ctx, &mut app)?;
     assert!(
         scrolled_to_at(&ctx, &mut app, "Add gap", 700.0)?,
-        "the Rules page has a place to add a gap between classes"
+        "the Net classes page has a place to add a gap between classes"
     );
     authoring::tests::tap(&ctx, &mut app, "Add gap")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -599,7 +606,12 @@ fn a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule() -> Result<(), String
     assert_eq!(app.project.board.diff_pairs.len(), 1, "one pair was made");
     assert!(
         paints_text_tall(&ctx, &mut app, "from usb2")?,
-        "the Rules page says which profile set the rules"
+        "Rule sets says which profile set the rules"
+    );
+    open_net_classes(&ctx, &mut app)?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "from usb2")?,
+        "Net classes says which profile made the class"
     );
     app.tool_call("undo", json!({}));
     app.refresh();

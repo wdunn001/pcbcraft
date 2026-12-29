@@ -142,7 +142,7 @@ pub fn swatches(ui: &mut egui::Ui, state: &GalleryState) {
     let t = &state.tokens;
     ui.label(fonts::title(format!("Colour roles, {:?}", t.theme)));
     ui.add_space(8.0);
-    let roles: [(&str, Color32); 18] = [
+    let roles: [(&str, Color32); 19] = [
         ("ground", t.ground),
         ("panel", t.panel),
         ("raised", t.raised),
@@ -161,6 +161,7 @@ pub fn swatches(ui: &mut egui::Ui, state: &GalleryState) {
         ("gold tint", t.gold_tint),
         ("red tint", t.red_tint),
         ("mask tint", t.mask_tint),
+        ("scrim", t.scrim),
     ];
     swatch_rows(ui, t, &roles);
     ui.add_space(16.0);

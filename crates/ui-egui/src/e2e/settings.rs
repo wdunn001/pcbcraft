@@ -28,7 +28,7 @@ fn a_newcomer_visits_settings_and_comes_back_to_the_same_zoom() -> Result<(), St
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     app.pcb.zoom = 33.0;
-    for tab in [Tab::Settings, Tab::Rules, Tab::Pcb] {
+    for tab in [Tab::Settings, Tab::Analyze, Tab::Pcb] {
         app.change_tab(tab);
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
@@ -40,7 +40,8 @@ fn a_newcomer_visits_settings_and_comes_back_to_the_same_zoom() -> Result<(), St
 fn a_newcomer_reads_settings_with_room_around_the_text() -> Result<(), String> {
     let mut app = fresh();
     let ctx = egui::Context::default();
-    for tab in [Tab::Settings, Tab::Rules] {
+    for tab in [Tab::Settings, Tab::Analyze] {
+        app.analyze.entry = analyze::Entry::RuleSets;
         app.change_tab(tab);
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

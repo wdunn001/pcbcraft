@@ -837,6 +837,19 @@ fn category_name(source: &str, text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// How many schematic parts already carry this library symbol by name.
+fn symbol_use_count(project: &pcbcraft_doc::Project, name: &str) -> usize {
+    project
+        .components
+        .iter()
+        .filter(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == name)
+        })
+        .count()
+}
+
 impl App {
     /// The whole left-dock browser body: search, chips, sets, cards, sources.
     ///
@@ -1827,7 +1840,9 @@ impl App {
             &source,
             false,
             None,
-            std::iter::once(meta),
+            &meta,
+            None,
+            std::iter::empty(),
         );
         // The form opens under the row, so bring the row up to where the form can be seen.
         if open && self.dock.reveal > 0 {
@@ -1889,6 +1904,21 @@ impl App {
         );
         painter.rect_filled(thumb, 6.0, self.surface());
         thumb
+    }
+
+    /// Times this card's symbol or built-in kind is already on the schematic.
+    fn card_used_count(&self, card: &Card) -> usize {
+        match card {
+            Card::BuiltIn(kind, _) => self
+                .project
+                .components
+                .iter()
+                .filter(|c| c.kind == *kind)
+                .count(),
+            Card::Project(d) => symbol_use_count(&self.project, &d.name),
+            Card::Installed(i) => symbol_use_count(&self.project, &i.name),
+            Card::Online(p, _) => symbol_use_count(&self.project, &p.mpn),
+        }
     }
 
     /// Facts a card shows, gathered before it is drawn.
@@ -2465,6 +2495,7 @@ impl App {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
             child.add(egui::Spinner::new().size(12.0).color(self.muted()));
         }
+        let used = t!("library.dock.used", count = self.card_used_count(card));
         self.paint_card_text(
             ui,
             rect,
@@ -2474,9 +2505,9 @@ impl App {
             &facts.source,
             facts.outside,
             update_badge.as_deref(),
-            [facts.meta.clone()]
-                .into_iter()
-                .chain(facts.licence.clone()),
+            &facts.meta,
+            Some(used.as_str()),
+            facts.licence.clone().into_iter(),
         );
         let mut action: Option<CardAction> = None;
         if (hovered || starred) && star_button(ui, rect, starred) {
@@ -2727,7 +2758,9 @@ impl App {
         source: &str,
         outside: bool,
         update_badge: Option<&str>,
-        lines: impl Iterator<Item = String>,
+        meta: &str,
+        used_count: Option<&str>,
+        extra_lines: impl Iterator<Item = String>,
     ) {
         let accent = self.accent();
         let painter = ui.painter_at(rect);
@@ -2799,14 +2832,45 @@ impl App {
             }
         }
         y += h + 1.0;
-        for line in lines.filter(|l| !l.is_empty()) {
-            if y + 12.0 < rect.bottom() {
+        let caption = crate::fonts::Role::Caption.font();
+        let muted = self.muted();
+        let used_on_meta = used_count.filter(|s| !s.is_empty());
+        if (!meta.is_empty() || used_on_meta.is_some()) && y + 12.0 < rect.bottom() {
+            let suffix = used_on_meta
+                .map(|label| painter.layout_no_wrap(label.to_owned(), caption.clone(), muted));
+            let suffix_w = suffix.as_ref().map_or(0.0, |g| g.size().x);
+            let gap = if meta.is_empty() || suffix_w == 0.0 {
+                0.0
+            } else {
+                6.0
+            };
+            let mut row_h = 0.0_f32;
+            if !meta.is_empty() {
+                let meta_width = (text_width - suffix_w - gap).max(20.0);
                 let mut job = egui::text::LayoutJob::simple(
-                    line,
-                    crate::fonts::Role::Caption.font(),
-                    self.muted(),
-                    text_width,
+                    meta.to_owned(),
+                    caption.clone(),
+                    muted,
+                    meta_width,
                 );
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                job.wrap.overflow_character = Some('\u{2026}');
+                let galley = painter.layout_job(job);
+                row_h = row_h.max(galley.size().y);
+                painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
+            }
+            if let Some(galley) = suffix {
+                row_h = row_h.max(galley.size().y);
+                let x = rect.right() - 12.0 - galley.size().x;
+                painter.galley(egui::pos2(x, y), galley, Color32::WHITE);
+            }
+            y += row_h + 1.0;
+        }
+        for line in extra_lines.filter(|l| !l.is_empty()) {
+            if y + 12.0 < rect.bottom() {
+                let mut job =
+                    egui::text::LayoutJob::simple(line, caption.clone(), muted, text_width);
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 job.wrap.overflow_character = Some('\u{2026}');

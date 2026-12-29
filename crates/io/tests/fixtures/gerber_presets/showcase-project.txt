@@ -13,8 +13,8 @@ pcb-F.Cu.gbr	Copper,L1,Top
 pcb-F.Mask.gbr	Soldermask,Top
 pcb-F.Paste.gbr	Paste,Top
 pcb-F.SilkS.gbr	Legend,Top
-pcb-In1.Cu.gbr	Copper,L2,Inr
-pcb-In2.Cu.gbr	Copper,L3,Inr
+pcb-In1.Cu.gbr	Copper,L2,Inr,Signal
+pcb-In2.Cu.gbr	Copper,L3,Inr,Signal
 pcb-NPTH.drl	-
 pcb-Plated.drl	-
 pcb-Viafill.gbr	Viafill

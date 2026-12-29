@@ -1872,7 +1872,11 @@ mod area_tests {
     #[test]
     fn every_key_used_by_rules_exists() -> Result<(), String> {
         keys_exist(&[
-            ("lib.rs", "rules_tab"),
+            ("analyze/rules.rs", "analyze_rule_sets_center"),
+            ("analyze/rules.rs", "analyze_rule_sets_properties"),
+            ("analyze/rules.rs", "board_areas_section"),
+            ("rules_fab.rs", "fab_rules_section"),
+            ("rules_fab.rs", "class_pair_section"),
             ("lib.rs", "param_help"),
             ("lib.rs", "field_help"),
         ])

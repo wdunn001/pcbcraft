@@ -75,7 +75,11 @@ pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
         (PolarCapKind::Tantalum, &["tantalum", "polarized"]),
     ];
     for (kind, words) in cards {
-        if q.is_empty() || words.iter().any(|w| q.contains(w)) {
+        if q.is_empty()
+            || words
+                .iter()
+                .any(|w| w.contains(q.as_str()) || q.contains(w))
+        {
             out.push(kind);
         }
     }

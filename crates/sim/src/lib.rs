@@ -20,6 +20,7 @@ pub mod check;
 pub mod companion;
 mod dune;
 pub mod net;
+pub mod scope;
 pub mod simulator;
 pub mod solve;
 pub mod source;
@@ -32,6 +33,14 @@ pub use check::check;
 pub use companion::{Companion, stamp_cap_be, stamp_cap_trap, stamp_ind_be, stamp_ind_trap};
 pub use dune::Dune;
 pub use net::{DcRule, Element, MAX_ELEMENTS, MAX_NODES, Netlist};
+pub use scope::{
+    Cursor, CursorDelta, FftBin, MAX_SCOPE_CHANNELS, MAX_SCOPE_SAMPLES, MAX_VISIBLE_COLUMNS,
+    MathExpr, Measurement, Persistence, PersistenceHit, ScopeChannel, Timebase, Trigger,
+    TriggerHit, TriggerMode, TriggerSlope, Window, WindowGain, ac_couple, cursor_delta, decimate,
+    duty, fall_time, fft, find_pulse_width_triggers, find_triggers, frequency, math_channel, mean,
+    overshoot, period, pulse_width, rise_time, rms, spectrum_dbv, vbase, vmax, vmin, vpp, vtop,
+    window_coeffs, window_gain,
+};
 pub use simulator::{Point, SimError, Simulator, Transient};
 pub use solve::{Lu, Solution, SourceCurrent, solve_at, solve_dc};
 pub use source::{MAX_BREAKPOINTS, MAX_PWL_POINTS, Pulse, Pwl, Sine, SourceWave};

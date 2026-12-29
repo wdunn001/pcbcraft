@@ -15,6 +15,7 @@
 //! - crates/ui-egui/src/shots/mod.rs
 //! - crates/ui-egui/src/keymap.rs
 
+use super::super::analyze::Entry;
 use super::super::keymap::{Keymap, action_label, format_chord, rebindable_actions};
 use super::super::{App, Tab};
 use super::shot_app;
@@ -171,19 +172,24 @@ fn run_line(h: &mut Shot<'_>, line: &str, run: &mut Run) -> Result<(), String> {
             settle(h);
         }
         "tab" => {
-            let tab = match rest {
-                "files" => Tab::Files,
-                "schematic" => Tab::Schematic,
-                "layout" => Tab::Pcb,
-                "analyze" => Tab::Analyze,
-                "library" => Tab::Library,
-                "manufacture" => Tab::PlotFiles,
-                "3d" => Tab::Board3d,
-                "settings" => Tab::Settings,
-                "rules" => Tab::Rules,
-                _ => return Err(format!("unknown tab {rest}")),
-            };
-            h.state_mut().change_tab(tab);
+            if rest == "rules" {
+                let app = h.state_mut();
+                app.analyze.entry = Entry::RuleSets;
+                app.change_tab(Tab::Analyze);
+            } else {
+                let tab = match rest {
+                    "files" => Tab::Files,
+                    "schematic" => Tab::Schematic,
+                    "layout" => Tab::Pcb,
+                    "analyze" => Tab::Analyze,
+                    "library" => Tab::Library,
+                    "manufacture" => Tab::PlotFiles,
+                    "3d" => Tab::Board3d,
+                    "settings" => Tab::Settings,
+                    _ => return Err(format!("unknown tab {rest}")),
+                };
+                h.state_mut().change_tab(tab);
+            }
             settle(h);
         }
         "click" | "rclick" | "hover" => {
