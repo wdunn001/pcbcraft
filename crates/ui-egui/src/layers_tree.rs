@@ -19,8 +19,9 @@ use crate::layer_visibility::{self, SubLayer};
 use crate::palette::ThemeColours;
 use egui::{Align2, Color32, Event, Modifiers, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, epaint};
 use pcbcraft_doc::{Id, Layer, Project};
+use pcbcraft_geom::Point;
 use pcbcraft_text::t;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Height of one tree row in points; also the smallest target size.
 pub(crate) const ROW_HEIGHT: f32 = 28.0;
@@ -112,6 +113,8 @@ pub(crate) struct Row {
     pub expandable: bool,
     /// The document object the canvas selects for this row.
     pub select: Option<Id>,
+    /// Every segment id when this row stands for a full track run.
+    pub run_tracks: Option<Vec<Id>>,
     /// Whether the row lights up when `select` is the canvas selection.
     pub marks: bool,
     pub controls: Option<LayerControls>,
@@ -135,6 +138,8 @@ pub(crate) struct Row {
 pub(crate) enum Action {
     /// Select a document object on the canvas and in Properties.
     Select(Id),
+    /// Select every segment of one track run; the first id is primary.
+    SelectTracks(Vec<Id>),
     /// Select a row that is not one object (the board outline, a layer, a net).
     SelectKey(String),
     /// Light the copper layer group at this tree path and dim the rest; none clears it.
@@ -422,6 +427,7 @@ pub(crate) fn row(path: &str, seg: &str, kind: RowKind, label: String) -> Row {
         dim: false,
         expandable: false,
         select: None,
+        run_tracks: None,
         marks: true,
         controls: None,
         swatch: None,
@@ -798,19 +804,116 @@ fn footprint_row(
     r
 }
 
+const TRACK_JOIN: f64 = 1e-6;
+
+/// How many track runs sit on `layer`, grouped by net and width like the canvas.
+fn layer_track_run_count(board: &pcbcraft_doc::Board, layer: Layer) -> usize {
+    let tracks: Vec<&pcbcraft_doc::Track> =
+        board.tracks.iter().filter(|t| t.layer == layer).collect();
+    let mut groups: BTreeMap<(Id, u64), Vec<&pcbcraft_doc::Track>> = BTreeMap::new();
+    for t in tracks {
+        groups
+            .entry((t.net, t.width.to_bits()))
+            .or_default()
+            .push(t);
+    }
+    groups
+        .values()
+        .map(|list| {
+            let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
+            crate::track_runs::assemble_runs(&segs).len()
+        })
+        .sum()
+}
+
+/// Label for one end of a board track run: pad, via, or a plain coordinate.
+fn track_endpoint_label(project: &Project, net: Id, layer: Layer, width: f64, pt: Point) -> String {
+    for f in &project.board.footprints {
+        let reference = project
+            .component(f.component)
+            .map(|c| c.reference.clone())
+            .unwrap_or_else(|| "?".to_owned());
+        for pad in &f.pads {
+            if pad.net != Some(net) {
+                continue;
+            }
+            let at = f.pad_world_position(pad);
+            if at.distance(pt) <= TRACK_JOIN {
+                return format!("{reference}.{}", pad.number);
+            }
+        }
+    }
+    for v in project.board.vias.iter().filter(|v| v.net == net) {
+        if v.position.distance(pt) <= v.diameter / 2.0 + TRACK_JOIN {
+            return t!("tree.endpoint.via");
+        }
+    }
+    format!("{:.0}, {:.0}", pt.x, pt.y)
+}
+
+fn push_track_runs(project: &Project, path: &str, net: Id, side: Layer, out: &mut Vec<Row>) {
+    let tracks: Vec<&pcbcraft_doc::Track> = project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == side && t.net == net)
+        .collect();
+    let mut groups: BTreeMap<u64, Vec<&pcbcraft_doc::Track>> = BTreeMap::new();
+    for t in tracks {
+        groups.entry(t.width.to_bits()).or_default().push(t);
+    }
+    for list in groups.values() {
+        let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
+        let id_at: Vec<Id> = list.iter().map(|t| t.id).collect();
+        for run in crate::track_runs::assemble_runs(&segs) {
+            let ids: Vec<Id> = run.segments.iter().map(|&i| id_at[i]).collect();
+            let (Some(&first), Some(last_pt)) = (run.points.first(), run.points.last()) else {
+                continue;
+            };
+            let sample = list[run.segments[0]];
+            let from = track_endpoint_label(project, net, side, sample.width, *first);
+            let to = track_endpoint_label(project, net, side, sample.width, *last_pt);
+            let head = ids[0];
+            let mut r = row(
+                path,
+                &format!("run:{head}"),
+                RowKind::Track,
+                t!("tree.wire_ends", from = from, to = to),
+            );
+            r.sub = t!("tree.track", width = format!("{:.2}", sample.width));
+            r.mono = true;
+            r.net = Some(net);
+            r.run_tracks = Some(ids);
+            r.expandable = run.segments.len() > 1;
+            out.push(r);
+        }
+    }
+}
+
+/// The run row key for one segment id on a layer and net, if any.
+fn track_run_reveal_key(project: &Project, t: &pcbcraft_doc::Track) -> String {
+    let tracks: Vec<&pcbcraft_doc::Track> = project
+        .board
+        .tracks
+        .iter()
+        .filter(|u| u.layer == t.layer && u.net == t.net && u.width.to_bits() == t.width.to_bits())
+        .collect();
+    let segs: Vec<(Point, Point)> = tracks.iter().map(|u| (u.start, u.end)).collect();
+    let id_at: Vec<Id> = tracks.iter().map(|u| u.id).collect();
+    for run in crate::track_runs::assemble_runs(&segs) {
+        let ids: Vec<Id> = run.segments.iter().map(|&i| id_at[i]).collect();
+        if ids.contains(&t.id) {
+            return format!("run:{}", ids[0]);
+        }
+    }
+    format!("run:{}", t.id)
+}
+
 /// Tracks, zones and pads of net `id` on one copper side, as rows.
 fn net_copper(env: &Env, path: &str, id: Id, side: Layer, out: &mut Vec<Row>) {
     let project = env.project;
     let board = &project.board;
-    for t in board
-        .tracks
-        .iter()
-        .filter(|t| t.layer == side && t.net == id)
-    {
-        let mut r = track_row(path, t);
-        r.net = Some(id);
-        out.push(r);
-    }
+    push_track_runs(project, path, id, side, out);
     for z in board
         .zones
         .iter()
@@ -847,11 +950,22 @@ fn net_copper(env: &Env, path: &str, id: Id, side: Layer, out: &mut Vec<Row>) {
 /// How many rows of copper net `id` has on `side`.
 fn net_copper_count(env: &Env, id: Id, side: Layer) -> usize {
     let board = &env.project.board;
-    let mut n = board
+    let tracks: Vec<&pcbcraft_doc::Track> = board
         .tracks
         .iter()
         .filter(|t| t.layer == side && t.net == id)
-        .count()
+        .collect();
+    let mut groups: BTreeMap<u64, Vec<&pcbcraft_doc::Track>> = BTreeMap::new();
+    for t in tracks {
+        groups.entry(t.width.to_bits()).or_default().push(t);
+    }
+    let mut n = groups
+        .values()
+        .map(|list| {
+            let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
+            crate::track_runs::assemble_runs(&segs).len()
+        })
+        .sum::<usize>()
         + board
             .zones
             .iter()
@@ -894,7 +1008,7 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
             let s = path_layer(env, side);
             let front = s == Layer::Front;
             let inner = side.starts_with("inner:");
-            let tracks = board.tracks.iter().filter(|t| t.layer == s).count();
+            let tracks = layer_track_run_count(board, s);
             let zones = board.zones.iter().filter(|z| z.layer == s).count();
             let pads: usize = board
                 .footprints
@@ -928,7 +1042,7 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
                     sub: SubLayer::Tracks,
                 },
                 !inner,
-                tracks + zones + pads,
+                tracks,
                 true,
             );
             copper.target = Some(Target::Copper(s));
@@ -1080,6 +1194,20 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
         [side, "copper", net] if net.starts_with("net:") => {
             let id: Id = net[4..].parse().unwrap_or(0);
             net_copper(env, key, id, path_layer(env, side), &mut out);
+        }
+        [side, "copper", net, run] if net.starts_with("net:") && run.starts_with("run:") => {
+            let id: Id = net[4..].parse().unwrap_or(0);
+            let head: Id = run[4..].parse().unwrap_or(0);
+            let s = path_layer(env, side);
+            for t in board.tracks.iter().filter(|t| t.layer == s && t.net == id) {
+                let key = track_run_reveal_key(project, t);
+                if key != format!("run:{head}") {
+                    continue;
+                }
+                let mut r = track_row(key, t);
+                r.net = Some(id);
+                out.push(r);
+            }
         }
         [side, "silk"] => {
             let s = path_layer(env, side);
@@ -1742,6 +1870,7 @@ pub(crate) fn rows(env: &Env, view: &mut TreeView) -> std::rc::Rc<Vec<Row>> {
                         dim: false,
                         expandable: false,
                         select: None,
+                        run_tracks: None,
                         marks: false,
                         controls: None,
                         swatch: None,
@@ -1773,7 +1902,12 @@ pub(crate) fn reveal_path(env: &Env, id: Id) -> Option<(Vec<String>, String)> {
     let target: String = match env.tab {
         TreeTab::Layout => {
             if let Some(t) = board.tracks.iter().find(|t| t.id == id) {
-                format!("{}/copper/net:{}/track:{id}", side_key(t.layer), t.net)
+                format!(
+                    "{}/copper/net:{}/{}",
+                    side_key(t.layer),
+                    t.net,
+                    track_run_reveal_key(project, t)
+                )
             } else if let Some(v) = board.vias.iter().find(|v| v.id == id) {
                 format!("drills/drill:{:.2}/via:{id}", v.drill)
             } else if let Some(z) = board.zones.iter().find(|z| z.id == id) {
@@ -2628,6 +2762,18 @@ pub(crate) fn related_weakly(env: &Env, r: &Row) -> bool {
     if r.kind == RowKind::Net && r.net.is_some() && r.net == rel.net {
         return true;
     }
+    if let Some(ids) = &r.run_tracks {
+        if let Some(id) = env.selected {
+            if ids.contains(&id) {
+                return true;
+            }
+        }
+        for id in ids {
+            if crate::selection::object_level(sel, rel, *id) == crate::selection::Level::Weak {
+                return true;
+            }
+        }
+    }
     if r.kind == RowKind::Layer
         && matches!(
             r.controls.as_ref().map(|c| &c.visibility),
@@ -2712,7 +2858,10 @@ fn paint_row(
     }
     let net_selected = matches!(env.subject, Some(crate::selection::Selection::Net(n))
         if r.kind == RowKind::Net && r.net == Some(*n));
-    let selected = (r.marks && r.select.is_some() && r.select == env.selected)
+    let run_selected =
+        view.selected_key.as_deref() == Some(r.key.as_str()) && r.run_tracks.is_some();
+    let selected = run_selected
+        || (r.marks && r.select.is_some() && r.select == env.selected)
         || view.selected_key.as_deref() == Some(r.key.as_str())
         || net_selected
         || crate::artifact_rows::row_is_selected(env, r);
@@ -3938,6 +4087,7 @@ pub(crate) fn explain(tab: TreeTab, r: &Row) -> String {
         ("pad", _) => t!("tree.explain.pad"),
         ("pin", _) | ("npin", _) => t!("tree.explain.pin"),
         ("track", _) => t!("tree.explain.track"),
+        ("run", _) => t!("tree.explain.track"),
         ("zone", _) => t!("tree.explain.zone"),
         ("wire", _) => t!("tree.explain.wire"),
         ("layer", _) => t!("tree.explain.net_layer"),
@@ -3951,6 +4101,11 @@ pub(crate) fn explain(tab: TreeTab, r: &Row) -> String {
 
 /// The result of clicking or pressing Enter on a row.
 fn activate(view: &mut TreeView, r: &Row, actions: &mut Vec<Action>) {
+    if let Some(ids) = &r.run_tracks {
+        view.selected_key = Some(r.key.clone());
+        actions.push(Action::SelectTracks(ids.clone()));
+        return;
+    }
     if let Some(page) = r.page {
         view.selected_key = Some(r.key.clone());
         actions.push(Action::SelectPage(page));
@@ -4343,6 +4498,15 @@ impl crate::App {
                 Action::Select(id) => {
                     self.follow_object_page(id);
                     self.select(Some(id));
+                    if !matches!(self.tab, crate::Tab::Pcb | crate::Tab::Schematic) {
+                        self.change_tab(crate::Tab::Pcb);
+                    }
+                }
+                Action::SelectTracks(ids) => {
+                    if let Some(&first) = ids.first() {
+                        self.follow_object_page(first);
+                    }
+                    self.set_selection(ids);
                     if !matches!(self.tab, crate::Tab::Pcb | crate::Tab::Schematic) {
                         self.change_tab(crate::Tab::Pcb);
                     }
@@ -4904,6 +5068,118 @@ mod tests {
     }
 
     #[test]
+    fn a_bent_net_lists_one_track_row_for_the_whole_run() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.tool_call("sample_design", serde_json::json!({}));
+        app.tool_call(
+            "track.route",
+            serde_json::json!({
+                "from": {"footprint": 10, "pad": "1"},
+                "to": {"footprint": 11, "pad": "1"},
+                "layer": "F.Cu"
+            }),
+        );
+        let net = app
+            .project
+            .board
+            .tracks
+            .first()
+            .map(|t| t.net)
+            .ok_or("routing should leave tracks")?;
+        let segments = app
+            .project
+            .board
+            .tracks
+            .iter()
+            .filter(|t| t.net == net && t.layer == Layer::Front)
+            .count();
+        assert!(
+            segments > 1,
+            "a corner route is stored as several segments: {segments}"
+        );
+        let path = format!("side:top/copper/net:{net}");
+        let rows = children(&env(&app.project, &[]), &path);
+        let runs: Vec<_> = rows.iter().filter(|r| r.run_tracks.is_some()).collect();
+        assert_eq!(runs.len(), 1, "one row stands for the run: {runs:?}");
+        assert_eq!(
+            runs[0].run_tracks.as_ref().map(Vec::len),
+            Some(segments),
+            "the row remembers every segment"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_junction_splits_track_rows_under_a_net() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.tool_call("sample_design", serde_json::json!({}));
+        app.tool_call("net.create", serde_json::json!({"name": "T"}));
+        let net = app.project.nets.last().ok_or("net")?.id;
+        for (start, end) in [
+            ([0.0, 0.0], [10.0, 0.0]),
+            ([10.0, 0.0], [20.0, 0.0]),
+            ([10.0, 0.0], [10.0, 10.0]),
+        ] {
+            app.tool_call(
+                "track.add",
+                serde_json::json!({
+                    "net": net,
+                    "layer": "F.Cu",
+                    "width": 0.25,
+                    "start": start,
+                    "end": end
+                }),
+            );
+        }
+        let path = format!("side:top/copper/net:{net}");
+        let runs: usize = children(&env(&app.project, &[]), &path)
+            .iter()
+            .filter(|r| r.run_tracks.is_some())
+            .count();
+        assert_eq!(runs, 3, "a tee is three runs, not one through the junction");
+        Ok(())
+    }
+
+    #[test]
+    fn picking_a_track_run_row_selects_every_segment() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.tool_call("sample_design", serde_json::json!({}));
+        app.tool_call(
+            "track.route",
+            serde_json::json!({
+                "from": {"footprint": 10, "pad": "1"},
+                "to": {"footprint": 11, "pad": "1"},
+                "layer": "F.Cu"
+            }),
+        );
+        let net = app.project.board.tracks[0].net;
+        let ids: Vec<Id> = app
+            .project
+            .board
+            .tracks
+            .iter()
+            .filter(|t| t.net == net && t.layer == Layer::Front)
+            .map(|t| t.id)
+            .collect();
+        let path = format!("side:top/copper/net:{net}");
+        let row = children(&env(&app.project, &[]), &path)
+            .into_iter()
+            .find(|r| r.run_tracks.is_some())
+            .ok_or("a run row")?;
+        let mut view = TreeView::default();
+        let mut actions = Vec::new();
+        activate(&mut view, &row, &mut actions);
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            Action::SelectTracks(want) if want.len() == ids.len()
+        )));
+        Ok(())
+    }
+
+    #[test]
     fn locking_a_layer_locks_its_tracks_only() {
         let project = sample();
         let mut locked = BTreeSet::new();
@@ -5056,6 +5332,7 @@ mod tests {
                 dim: false,
                 expandable: false,
                 select: None,
+                run_tracks: None,
                 marks: false,
                 controls: None,
                 swatch: None,
@@ -5078,6 +5355,7 @@ mod tests {
                 dim: false,
                 expandable: false,
                 select: None,
+                run_tracks: None,
                 marks: false,
                 controls: None,
                 swatch: None,
@@ -5100,6 +5378,7 @@ mod tests {
                 dim: false,
                 expandable: false,
                 select: None,
+                run_tracks: None,
                 marks: false,
                 controls: None,
                 swatch: None,
@@ -5130,6 +5409,7 @@ mod tests {
             dim: false,
             expandable: true,
             select: None,
+            run_tracks: None,
             marks: false,
             controls: None,
             swatch: None,

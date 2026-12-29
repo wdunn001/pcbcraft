@@ -2420,6 +2420,7 @@
   "tree.track": "Track {width} mm",
   "tree.via": "Via {drill} mm",
   "tree.wire_ends": "{from} to {to}",
+  "tree.endpoint.via": "Via",
   "tree.zone": "Zone on {net}",
   "tree.sch.buses": "Buses",
   "tree.sch.drawing": "Drawing",

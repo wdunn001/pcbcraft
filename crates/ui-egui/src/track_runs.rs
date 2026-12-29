@@ -30,7 +30,14 @@ fn key(p: Point) -> Key {
     (flat(p.x).to_bits(), flat(p.y).to_bits())
 }
 
-/// Chain `segs` into as few paths as possible, each a list of points.
+/// One joined run: the segment indexes in input order and its polyline.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Run {
+    pub segments: Vec<usize>,
+    pub points: Vec<Point>,
+}
+
+/// Chain `segs` into as few runs as possible.
 ///
 /// # Rules
 /// - Two segments join only where their ends are exactly equal.
@@ -38,14 +45,14 @@ fn key(p: Point) -> Key {
 ///   and mitering through one would draw copper that is not there.
 /// - Every segment lands in exactly one path, so nothing is drawn twice and
 ///   a translucent layer blends once.
-pub(crate) fn assemble(segs: &[(Point, Point)]) -> Vec<Vec<Point>> {
+pub(crate) fn assemble_runs(segs: &[(Point, Point)]) -> Vec<Run> {
     let mut ends: HashMap<Key, Vec<usize>> = HashMap::new();
     for (i, s) in segs.iter().enumerate() {
         ends.entry(key(s.0)).or_default().push(i);
         ends.entry(key(s.1)).or_default().push(i);
     }
     let mut used = vec![false; segs.len()];
-    let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut runs: Vec<Run> = Vec::new();
 
     // A run starts at a free end or a junction. What is left over after that
     // is a closed loop, which can start anywhere.
@@ -65,6 +72,11 @@ pub(crate) fn assemble(segs: &[(Point, Point)]) -> Vec<Vec<Point>> {
     runs
 }
 
+/// Chain `segs` into point paths only, for stroking copper.
+pub(crate) fn assemble(segs: &[(Point, Point)]) -> Vec<Vec<Point>> {
+    assemble_runs(segs).into_iter().map(|r| r.points).collect()
+}
+
 /// Follow the chain from segment `first`, entering it at `from`.
 fn walk(
     segs: &[(Point, Point)],
@@ -72,14 +84,16 @@ fn walk(
     used: &mut [bool],
     first: usize,
     from: Point,
-) -> Vec<Point> {
-    let mut path = vec![from];
+) -> Run {
+    let mut points = vec![from];
+    let mut segments = Vec::new();
     let (mut here, mut at) = (first, from);
     loop {
         used[here] = true;
+        segments.push(here);
         let (a, b) = segs[here];
         let far = if key(a) == key(at) { b } else { a };
-        path.push(far);
+        points.push(far);
         let Some(touching) = ends.get(&key(far)) else {
             break;
         };
@@ -95,7 +109,7 @@ fn walk(
             _ => break,
         }
     }
-    path
+    Run { segments, points }
 }
 
 #[cfg(test)]
@@ -107,12 +121,25 @@ mod tests {
     }
 
     #[test]
-    fn a_bend_becomes_one_path_so_the_corner_can_be_mitered() {
-        // The shape that showed the notch: two records sharing a point.
-        let runs = assemble(&[
+    fn assemble_runs_names_the_segment_indexes_in_each_run() {
+        let runs = assemble_runs(&[
             (pt(0.0, 0.0), pt(10.0, 0.0)),
             (pt(10.0, 0.0), pt(10.0, 10.0)),
         ]);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].segments, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_bend_becomes_one_path_so_the_corner_can_be_mitered() {
+        // The shape that showed the notch: two records sharing a point.
+        let runs: Vec<Vec<Point>> = assemble_runs(&[
+            (pt(0.0, 0.0), pt(10.0, 0.0)),
+            (pt(10.0, 0.0), pt(10.0, 10.0)),
+        ])
+        .into_iter()
+        .map(|r| r.points)
+        .collect();
         assert_eq!(runs.len(), 1, "one bend is one path: {runs:?}");
         assert_eq!(
             runs[0],

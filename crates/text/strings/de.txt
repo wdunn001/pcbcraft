@@ -2843,6 +2843,7 @@ tree.state.unlocked = entsperrt
 tree.track = Leiterbahn {width} mm
 tree.via = Via {drill} mm
 tree.wire_ends = {from} bis {to}
+tree.endpoint.via = Via
 tree.zone = Fläche auf {net}
 tree.sch.buses = Busse
 tree.sch.drawing = Zeichnung
