@@ -244,10 +244,11 @@ fn supply_current_findings(project: &Project) -> Vec<Finding> {
                     && supply_consumer_kind(&c.kind)
             })
             .collect();
-        if !on_rail
-            .iter()
-            .any(|c| cited_part(c).is_some_and(part_triggers_supply_current_total))
-        {
+        if !on_rail.iter().any(|c| {
+            cited_part(c)
+                .as_ref()
+                .is_some_and(part_triggers_supply_current_total)
+        }) {
             continue;
         }
         let mut sum = 0.0;
