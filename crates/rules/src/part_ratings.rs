@@ -122,17 +122,22 @@ fn nominal_volts_from_net_name(name: &str) -> Option<f64> {
         s = rest.to_string();
     }
     if let Some(idx) = s.find('V') {
-        let digits = &s[..idx];
-        if digits.contains('.') {
-            return parse_voltage_volts(digits);
+        let before = &s[..idx];
+        let after = &s[idx + 1..];
+        if before.contains('.') {
+            return parse_voltage_volts(before);
         }
-        if digits.len() == 2 && digits.chars().all(|c| c.is_ascii_digit()) {
-            let tens = digits.chars().next()? as u8 - b'0';
-            let ones = digits.chars().nth(1)? as u8 - b'0';
+        let after_digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if before.len() == 1
+            && before.chars().all(|c| c.is_ascii_digit())
+            && after_digits.len() == 1
+        {
+            let tens = before.chars().next()? as u8 - b'0';
+            let ones = after_digits.chars().next()? as u8 - b'0';
             return Some(f64::from(tens) + f64::from(ones) / 10.0);
         }
-        if digits.len() == 1 {
-            return parse_voltage_volts(digits);
+        if !before.is_empty() && before.chars().all(|c| c.is_ascii_digit()) {
+            return parse_voltage_volts(before);
         }
     }
     None
@@ -500,6 +505,22 @@ mod tests {
     }
 
     #[test]
+    fn power_net_names_with_a_v_decimal_or_whole_volts_parse_for_logic() -> Result<(), String> {
+        let cases = [
+            ("+3V3", Some(3.3)),
+            ("+1V8", Some(1.8)),
+            ("+4V5", Some(4.5)),
+            ("+12V", Some(12.0)),
+            ("+24V", Some(24.0)),
+            ("+5V", Some(5.0)),
+        ];
+        for (name, want) in cases {
+            assert_eq!(nominal_volts_from_net_name(name), want, "net name {name}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_power_net_sums_addressable_led_white_current() -> Result<(), String> {
         let mut p = rail_project()?;
         for i in 0..3 {
@@ -524,11 +545,90 @@ mod tests {
         p.components.push(gpio_mcu("U1", 20, 2, 3));
         p.components.push(ws2812("D1", 10, 1, 3));
         p.validate().map_err(|e| e.to_string())?;
+        let hits: Vec<_> = part_ratings(&p)
+            .into_iter()
+            .filter(|f| f.code == "logic_level_high")
+            .collect();
+        assert_eq!(hits.len(), 1, "one logic level warning");
+        let msg = &hits[0].message;
+        assert!(msg.contains("3.30 V IO"), "{msg}");
+        assert!(msg.contains("needs 3.50 V high"), "{msg}");
+        assert!(msg.contains("5.00 V supply"), "{msg}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_driver_on_12v_into_a_5v_ws2812_stays_clean() -> Result<(), String> {
+        let mut p = Project::default();
+        for (id, name) in [(1, "+5V"), (4, "+12V"), (3, "DIN"), (99, "GND")] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        p.components.push(gpio_mcu("U1", 20, 4, 3));
+        p.components.push(ws2812("D1", 10, 1, 3));
+        p.validate().map_err(|e| e.to_string())?;
         assert!(
-            part_ratings(&p)
+            !part_ratings(&p)
                 .iter()
                 .any(|f| f.code == "logic_level_high"),
-            "expect a logic level warning"
+            "12 V IO should meet a 5 V WS2812 high threshold"
+        );
+        Ok(())
+    }
+
+    fn ws2812d_f5(reference: &str, id: Id, vdd: Id, din: Id) -> Component {
+        Component {
+            id,
+            reference: reference.into(),
+            value: "WS2812D-F5".into(),
+            kind: "led".into(),
+            pins: vec![
+                Pin {
+                    number: "2".into(),
+                    name: "VDD".into(),
+                    offset: Point::default(),
+                    net: Some(vdd),
+                    electrical_type: "power_in".into(),
+                    direction: Some(270.0),
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "4".into(),
+                    name: "DIN".into(),
+                    offset: Point::default(),
+                    net: Some(din),
+                    electrical_type: "input".into(),
+                    direction: Some(90.0),
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_2v8_driver_into_a_2v8_ws2812d_f5_stays_clean() -> Result<(), String> {
+        let mut p = Project::default();
+        for (id, name) in [(5, "+2V8"), (3, "DIN"), (99, "GND")] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        p.components.push(gpio_mcu("U1", 20, 5, 3));
+        p.components.push(ws2812d_f5("D1", 10, 5, 3));
+        p.validate().map_err(|e| e.to_string())?;
+        assert!(
+            !part_ratings(&p)
+                .iter()
+                .any(|f| f.code == "logic_level_high"),
+            "2.8 V IO should meet 2.7 V cited high for WS2812D-F5"
         );
         Ok(())
     }
