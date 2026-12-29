@@ -1,6 +1,6 @@
 //! Storage for per-user distributor keys. Keys never belong in project files.
 
-use pcbcraft_platform::{SecretError, SecretStore};
+use pcbcraft_platform::{MAX_SECRET_NAME_BYTES, MAX_SECRET_VALUE_BYTES, SecretError, SecretStore};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ impl KeyStore for MemoryKeyStore {
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), CredentialError> {
-        if name.len() > 128 || value.len() > 4096 {
+        if name.len() > MAX_SECRET_NAME_BYTES || value.len() > MAX_SECRET_VALUE_BYTES {
             return Err(CredentialError::Failed(
                 "the key name or value is too long".into(),
             ));
@@ -140,7 +140,7 @@ impl KeyStore for FileKeyStore {
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), CredentialError> {
-        if name.len() > 128 || value.len() > 4096 {
+        if name.len() > MAX_SECRET_NAME_BYTES || value.len() > MAX_SECRET_VALUE_BYTES {
             return Err(CredentialError::Failed(
                 "the key name or value is too long".into(),
             ));
@@ -196,7 +196,7 @@ impl KeyStore for KeyringStore {
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), CredentialError> {
-        if name.len() > 128 || value.len() > 4096 {
+        if name.len() > MAX_SECRET_NAME_BYTES || value.len() > MAX_SECRET_VALUE_BYTES {
             return Err(CredentialError::Failed(
                 "the key name or value is too long".into(),
             ));
@@ -215,5 +215,32 @@ impl KeyStore for KeyringStore {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(CredentialError::Failed(e.to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod secret_store_tests {
+    use super::MemoryKeyStore;
+    use pcbcraft_platform::{
+        MAX_SECRET_NAME_BYTES, MAX_SECRET_VALUE_BYTES, SecretError, SecretStore,
+    };
+
+    #[test]
+    fn memory_key_store_round_trips_through_secret_store() -> Result<(), SecretError> {
+        let store = MemoryKeyStore::default();
+        store.set("provider.key", "secret")?;
+        assert_eq!(store.get("provider.key")?, Some("secret".into()));
+        store.delete("provider.key")?;
+        assert_eq!(store.get("provider.key")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn memory_key_store_rejects_overlong_names_and_values() {
+        let store = MemoryKeyStore::default();
+        let long_name = "n".repeat(MAX_SECRET_NAME_BYTES + 1);
+        assert!(store.set(&long_name, "v").is_err());
+        let long_value = "v".repeat(MAX_SECRET_VALUE_BYTES + 1);
+        assert!(store.set("name", &long_value).is_err());
     }
 }

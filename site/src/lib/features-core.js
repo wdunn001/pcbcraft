@@ -95,6 +95,23 @@ export function parseFeatures(text, opts = {}) {
     if (e.key) keyCount[e.area] = (keyCount[e.area] ?? 0) + 1;
     if (BANNED.test(`${e.name} ${e.summary}`)) problems.push(`${where}: names another tool`);
     if (typeof e.summary === 'string' && /[–—]/.test(e.summary)) problems.push(`${where}: dash in summary`);
+    if (
+      e.status === 'browser' &&
+      typeof e.summary === 'string' &&
+      /\bchange the design\b/i.test(e.summary)
+    ) {
+      const browserStory = (e.evidence ?? []).some(
+        (ev) =>
+          String(ev).startsWith('test:') &&
+          /_in_the_browser/.test(String(ev)) &&
+          /(add_|change_|design)/i.test(String(ev)),
+      );
+      if (!browserStory) {
+        problems.push(
+          `${where}: status browser but summary claims design changes without a browser story`,
+        );
+      }
+    }
     if (!Array.isArray(e.evidence) || e.evidence.length === 0) {
       problems.push(`${where}: no evidence`);
       return;

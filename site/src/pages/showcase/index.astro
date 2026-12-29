@@ -18,6 +18,14 @@ import { REPO_URL, url } from '../../lib/site';
   <section class="wrap shot" aria-label="The showcase board">
     <ShotFrame id="layout-routed" alt="The routed showcase board in the Layout tab" title="PCBCraft · showcase board" ratio="16 / 10.5" eager />
   </section>
+  <section class="wrap probes" aria-labelledby="probe-h">
+    <h2 id="probe-h">Simulated DC probes</h2>
+    <p class="sub">The showcase board ships with six saved probes. Open the Analyze tab, pick Scope, and read each rail in the Probes card. The readings are DC only; no waveforms are simulated yet.</p>
+    <div class="probe-grid">
+      <ShotFrame id="showcase-analyze" alt="Analyze Scope with showcase probe DC readings" title="PCBCraft · Analyze · Scope" caption="Scope · Probes" />
+      <ShotFrame id="showcase-schematic-probes" alt="Showcase schematic with probe badges" title="PCBCraft · schematic probes" caption="Schematic · probes" />
+    </div>
+  </section>
   <section class="wrap how" aria-labelledby="how-h">
     <h2 id="how-h">Open it yourself</h2>
     <p>Start PCBCraft and pick <b>Showcase board</b> on the Start page. The file is <code>examples/showcase.pcbcraft</code> in the source tree. <code>examples/showcase-with-findings.pcbcraft</code> is the same design with one error and two warnings, for reading the Findings sheet.</p>
@@ -32,6 +40,24 @@ import { REPO_URL, url } from '../../lib/site';
 <style>
   .head {
     padding: 3.5rem 0 2rem;
+  }
+  .probes {
+    padding-top: 2.5rem;
+    max-width: 56rem;
+  }
+  .probes .sub {
+    margin: 0 0 1.4rem;
+    color: var(--pc-muted);
+  }
+  .probe-grid {
+    display: grid;
+    gap: 1.5rem;
+    align-items: start;
+  }
+  @media (min-width: 56rem) {
+    .probe-grid {
+      grid-template-columns: 1fr 1fr;
+    }
   }
   .how {
     padding-top: 2.5rem;

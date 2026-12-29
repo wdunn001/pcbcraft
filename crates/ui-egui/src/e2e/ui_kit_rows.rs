@@ -107,6 +107,7 @@ fn a_newcomer_browses_the_layers_tree_and_the_findings_list() -> Result<(), Stri
         chip: Some("GND"),
         selected: false,
         compact: false,
+        stack_actions: false,
     };
 
     let mut finding_rect = egui::Rect::NOTHING;

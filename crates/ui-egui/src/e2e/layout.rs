@@ -322,7 +322,6 @@ fn spill_line(text: &str, end: f32) -> String {
 /// new spill and on a listed one that no longer happens, so the list shrinks as layouts are fixed.
 const KNOWN_REFLOW_DEFECTS: &[&str] = &[
     "Findings sheet: \"40\" ends at 327",
-    "Rules and checks dialog: \"Show\" ends at 346",
     "Preferences, Libraries: \"Searches look in every source \" ends at 366",
 ];
 
@@ -332,6 +331,48 @@ fn spill_at(screen: &str, ctx: &egui::Context, app: &mut App) -> Vec<String> {
         .into_iter()
         .map(|line| format!("{screen}: {line}"))
         .collect()
+}
+
+/// Project settings body clip (tabs through footer), for reflow rect checks.
+fn project_settings_body_rect(ctx: &egui::Context) -> Result<egui::Rect, String> {
+    use crate::theme::BAR_HEIGHT;
+    use crate::ui_kit::dialog::{self, BODY_PADDING, HEADER_HEIGHT};
+    let dialog_id = egui::Id::new(("pcbcraft-dialog", "project-settings"));
+    let dialog = ctx
+        .memory(|m| m.area_rect(dialog_id))
+        .ok_or("project settings should be open")?;
+    let footer = dialog::take_footer_control_rects();
+    let footer_top = footer
+        .primary
+        .ok_or("the save button should sit in the project settings footer")?
+        .min
+        .y;
+    let pad = f32::from(BODY_PADDING);
+    let top = dialog.min.y + HEADER_HEIGHT + BAR_HEIGHT;
+    Ok(egui::Rect::from_min_max(
+        egui::pos2(dialog.min.x + pad, top),
+        egui::pos2(dialog.max.x - pad, footer_top),
+    ))
+}
+
+fn control_rect(ctx: &egui::Context, app: &App, id: &str) -> Result<egui::Rect, String> {
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| c.id.as_deref() == Some(id))
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("{id} should be on screen after scrolling to the picker"))
+}
+
+fn scrolled_to_at_reflow(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+    x: f32,
+) -> Result<bool, String> {
+    REPLAY_SCREEN.with(|cell| cell.set(Some((REFLOW_SIZE.x, REFLOW_SIZE.y))));
+    let found = scrolled_to_at(ctx, app, needle, x)?;
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    Ok(found)
 }
 
 /// Visit every dock page and dialog at 320 points wide; `collect` gathers spill lines.
@@ -498,6 +539,57 @@ fn a_newcomer_scrolls_to_appearance_side_docks_without_spills_at_320_points() ->
         dock_spills.is_empty(),
         "side-dock width controls should fit inside the dialog: {dock_spills:?}; all {spills:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_project_settings_without_spills_at_320_points() -> Result<(), String> {
+    let (ctx, mut app) = practice();
+    app.open_project_settings(project_settings::TAB_BOARD);
+    let spills = spill_at("Project settings", &ctx, &mut app);
+    assert!(
+        spills.is_empty(),
+        "the project settings footer note and body should fit a 320 point window: {spills:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_class_pair_picker_without_spills_at_320_points() -> Result<(), String> {
+    let (ctx, mut app) = practice();
+    app.tool_call(
+        "netclass.add",
+        json!({"name": "Signal", "clearance": 0.2, "width": 0.25}),
+    );
+    app.tool_call(
+        "netclass.add",
+        json!({"name": "Power", "clearance": 0.2, "width": 0.25}),
+    );
+    app.open_project_settings(project_settings::TAB_CLASSES);
+    assert!(
+        scrolled_to_at_reflow(&ctx, &mut app, "Add gap", REFLOW_SIZE.x * 0.5)?,
+        "the picker sits below two class cards and must be scrolled into view"
+    );
+    let out = settled_at(&ctx, &mut app);
+    let spills = spilled_text(&out, REFLOW_SIZE.x);
+    assert!(
+        spills.is_empty(),
+        "the class pair picker row should stay inside the dialog body: {spills:?}"
+    );
+    frame_at(&ctx, &mut app, REFLOW_SIZE, vec![], egui::Modifiers::NONE);
+    let body = project_settings_body_rect(&ctx)?;
+    for id in [
+        "combobox:First class",
+        "combobox:Second class",
+        "spinbutton:Gap",
+        "button:Add gap",
+    ] {
+        let rect = control_rect(&ctx, &app, id)?;
+        assert!(
+            body.contains_rect(rect),
+            "{id} should fit inside the scrolling body at 320 points (body {body:?}, control {rect:?})"
+        );
+    }
     Ok(())
 }
 

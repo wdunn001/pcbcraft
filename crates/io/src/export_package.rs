@@ -144,6 +144,23 @@ pub fn content_format(id: &str) -> Option<&'static ContentFormat> {
     CONTENT_FORMATS.iter().find(|f| f.id == id)
 }
 
+/// Refuses writer option pairs that each value allows alone but not together.
+fn validate_content_option_pairs(
+    package_id: &str,
+    format_id: &str,
+    options: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if format_id == "bom_csv" {
+        let grouped = options.get("flavour").is_some_and(|v| v == "grouped");
+        if !grouped && options.get("dnp").is_some_and(|v| v == "list") {
+            return Err(format!(
+                "{package_id}: dnp: list is not supported for the plain bill flavour; use grouped flavour"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether a package can run, and if not why.
 ///
 /// # Rules
@@ -178,6 +195,7 @@ pub fn availability(def: &PackageDef) -> Result<Availability, String> {
                 return Err(format!("{}: {k} cannot be {v} for {}", def.id, f.id));
             }
         }
+        validate_content_option_pairs(&def.id, &c.format, &c.options)?;
         if let Status::Unavailable(why, issue) = f.status {
             let line = format!("{}: {why} (#{issue})", f.label);
             if !reasons.contains(&line) {
@@ -1123,7 +1141,7 @@ mod tests {
                 ("dnp".into(), "list".into()),
             ]),
         }];
-        match build_package(&p, &def_list, Some("Build A")) {
+        match availability(&def_list) {
             Ok(_) => return Err("dnp: list on plain bill flavour should be refused".into()),
             Err(msg) => {
                 assert!(
@@ -1136,6 +1154,10 @@ mod tests {
                 );
             }
         }
+        assert!(
+            build_package(&p, &def_list, Some("Build A")).is_err(),
+            "build should stay refused after validation"
+        );
         Ok(())
     }
 }

@@ -1,0 +1,102 @@
+//! Pin tables and pad layouts of the built-in AVR parts, typed from the datasheets.
+use pcbcraft_library::{
+    FootprintPad, GeneratedBuiltinPart, auto_fill, generate_builtin_part, load_builtin,
+    validate_pin_pad_map,
+};
+
+fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
+    generate_builtin_part(&load_builtin(id)?, package)
+}
+
+/// `names` lists pin 1 first.
+fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
+    let part = make(id, package)?;
+    let got: Vec<String> = part
+        .symbol
+        .pins
+        .iter()
+        .map(|p| format!("{}={}", p.number, p.name))
+        .collect();
+    let want: Vec<String> = names
+        .split_whitespace()
+        .enumerate()
+        .map(|(i, name)| format!("{}={name}", i + 1))
+        .collect();
+    assert_eq!(got, want, "{id} {package}");
+    let map = auto_fill(&part.symbol, &part.footprint);
+    let findings = validate_pin_pad_map(&part.symbol, &part.footprint, &map);
+    assert!(findings.is_empty(), "{id} {package}: {findings:?}");
+    Ok(())
+}
+
+fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String> {
+    part.footprint
+        .pads
+        .iter()
+        .find(|p| p.number == number)
+        .cloned()
+        .ok_or_else(|| format!("no pad {number}"))
+}
+
+fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
+    let got = pad(part, number)?.position;
+    assert!(
+        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
+        "{} pad {number} at {got:?}, wanted {x}, {y}",
+        part.footprint.name
+    );
+    Ok(())
+}
+
+// 2586Q-AVR-08/2013, figure 1-1, page 2.
+const ATTINY85: &str = "PB5/PCINT5/~RESET/ADC0/dW PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3 \
+    PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2 GND PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0 \
+    PB1/MISO/DO/AIN1/OC0B/OC1A/PCINT1 PB2/SCK/USCK/SCL/ADC1/T0/INT0/PCINT2 VCC";
+
+// DS40002061B, figure 1-1, 28 SPDIP, page 12.
+const ATMEGA328P_DIP: &str = "PC6/PCINT14/~RESET PD0/PCINT16/RXD PD1/PCINT17/TXD \
+    PD2/PCINT18/INT0 PD3/PCINT19/OC2B/INT1 PD4/PCINT20/XCK/T0 VCC GND PB6/PCINT6/XTAL1/TOSC1 \
+    PB7/PCINT7/XTAL2/TOSC2 PD5/PCINT21/OC0B/T1 PD6/PCINT22/OC0A/AIN0 PD7/PCINT23/AIN1 \
+    PB0/PCINT0/CLKO/ICP1 PB1/OC1A/PCINT1 PB2/~SS/OC1B/PCINT2 PB3/MOSI/OC2A/PCINT3 \
+    PB4/MISO/PCINT4 PB5/SCK/PCINT5 AVCC AREF GND PC0/ADC0/PCINT8 PC1/ADC1/PCINT9 \
+    PC2/ADC2/PCINT10 PC3/ADC3/PCINT11 PC4/ADC4/SDA/PCINT12 PC5/ADC5/SCL/PCINT13";
+
+// DS40002061B, figure 1-1, 32 TQFP, page 12.
+const ATMEGA328P_TQFP: &str = "PD3/PCINT19/OC2B/INT1 PD4/PCINT20/XCK/T0 GND VCC GND VCC \
+    PB6/PCINT6/XTAL1/TOSC1 PB7/PCINT7/XTAL2/TOSC2 PD5/PCINT21/OC0B/T1 PD6/PCINT22/OC0A/AIN0 \
+    PD7/PCINT23/AIN1 PB0/PCINT0/CLKO/ICP1 PB1/OC1A/PCINT1 PB2/~SS/OC1B/PCINT2 \
+    PB3/MOSI/OC2A/PCINT3 PB4/MISO/PCINT4 PB5/SCK/PCINT5 AVCC ADC6 AREF GND ADC7 \
+    PC0/ADC0/PCINT8 PC1/ADC1/PCINT9 PC2/ADC2/PCINT10 PC3/ADC3/PCINT11 PC4/ADC4/SDA/PCINT12 \
+    PC5/ADC5/SCL/PCINT13 PC6/PCINT14/~RESET PD0/PCINT16/RXD PD1/PCINT17/TXD PD2/PCINT18/INT0";
+
+#[test]
+fn attiny85_pins_carry_the_datasheet_names() -> Result<(), String> {
+    assert_pinout("attiny85", "dip8", ATTINY85)?;
+    assert_pinout("attiny85", "soic8_208", ATTINY85)
+}
+
+#[test]
+fn atmega328p_pins_carry_the_datasheet_names_per_package() -> Result<(), String> {
+    assert_pinout("atmega328p", "dip28", ATMEGA328P_DIP)?;
+    assert_pinout("atmega328p", "tqfp32", ATMEGA328P_TQFP)
+}
+
+#[test]
+fn tqfp32_pads_run_counterclockwise_on_the_land_pattern() -> Result<(), String> {
+    // C04-2074B: rows 8.50 apart, pads 0.55 by 1.60 at 0.80 pitch.
+    let part = make("atmega328p", "tqfp32")?;
+    assert_at(&part, "1", -4.25, -2.8)?;
+    assert_at(&part, "9", -2.8, 4.25)?;
+    assert_at(&part, "17", 4.25, 2.8)?;
+    assert_at(&part, "25", 2.8, -4.25)?;
+    let size = pad(&part, "1")?.size;
+    assert_eq!((size.x, size.y), (1.6, 0.55));
+    Ok(())
+}
+
+#[test]
+fn attiny85_soic_is_the_wide_body_the_maker_ships() -> Result<(), String> {
+    let part = make("attiny85", "soic8_208")?;
+    assert_at(&part, "1", -3.715, -1.905)?;
+    assert_at(&part, "8", 3.715, -1.905)
+}

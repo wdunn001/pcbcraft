@@ -3,23 +3,10 @@
 use pcbcraft_engine::Session;
 use pcbcraft_engine::library::read_tool;
 use pcbcraft_engine::user_config::UserConfig;
-use pcbcraft_library::{PinKind, builtin_ids, generate_builtin_part, load_builtin};
+use pcbcraft_library::{
+    builtin_ids, generate_builtin_part, load_builtin, pin_electrical_type_for_kind,
+};
 use serde_json::json;
-
-/// What the schematic should call each pin kind.
-fn expected_type(kind: PinKind) -> &'static str {
-    match kind {
-        PinKind::PowerIn => "power_in",
-        PinKind::PowerOut => "power_out",
-        PinKind::Input => "input",
-        PinKind::Output => "output",
-        PinKind::Bidirectional => "bidirectional",
-        PinKind::OpenDrain | PinKind::OpenCollector => "open_collector",
-        PinKind::TriState => "tri_state",
-        PinKind::NoConnect => "no_connect",
-        PinKind::Passive | PinKind::Analog | PinKind::Mechanical | PinKind::Thermal => "passive",
-    }
-}
 
 #[test]
 fn every_built_in_part_places_in_every_package_with_its_pin_types() -> Result<(), String> {
@@ -53,7 +40,7 @@ fn every_built_in_part_places_in_every_package_with_its_pin_types() -> Result<()
             let want: Vec<(&str, &str)> = package
                 .pin
                 .iter()
-                .map(|p| (p.number.as_str(), expected_type(p.kind)))
+                .map(|p| (p.number.as_str(), pin_electrical_type_for_kind(p.kind)))
                 .collect();
             assert_eq!(got, want, "{at}: the placed pins carry the wrong types");
             assert!(

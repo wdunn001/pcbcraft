@@ -657,6 +657,51 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
 }
 
 #[test]
+fn a_newcomer_sees_the_clockwise_pin_warning_in_the_library() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(
+        shared,
+        Preferences::default(),
+        None,
+        Some("footprint-editor"),
+    );
+    app.refresh();
+    let params = pcbcraft_library::LandPatternParams {
+        name: "MirrorSoic".into(),
+        pitch: 1.27,
+        pin_count: 8,
+        body_length: 4.9,
+        body_width: 3.9,
+        ..Default::default()
+    };
+    let mut def = pcbcraft_library::generate_footprint(
+        "soic",
+        pcbcraft_library::LandPatternDensity::Nominal,
+        &params,
+    )?;
+    for pad in &mut def.pads {
+        pad.position.x = -pad.position.x;
+    }
+    def.name = "MirrorSoic".into();
+    app.run("library.footprint.upsert", json!({"definition": def}));
+    let revision = app.revision;
+    app.refresh_footprint_quality();
+    assert_eq!(
+        app.revision, revision,
+        "checking a footprint must not change the design"
+    );
+    assert!(
+        app.library
+            .quality
+            .findings_for("MirrorSoic")
+            .iter()
+            .any(|f| f.code == "lib_pin_order_clockwise"),
+        "the mirrored SOIC should warn about clockwise pins"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_draws_a_two_pin_symbol_with_the_mouse() -> Result<(), String> {
     let (shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
     authoring::tests::clear_symbol_draft(&mut app);

@@ -8,6 +8,7 @@
 //! # Dependencies
 //! - crates/io/src/plot_read.rs
 //! - crates/geom/src/lib.rs
+//! - crates/text/src/lib.rs
 //! - crates/ui-egui/src/a11y.rs
 //! - crates/ui-egui/src/workspace.rs
 
@@ -15,7 +16,25 @@ use crate::a11y::Named;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use pcbcraft_geom::Point;
 use pcbcraft_io::{PlotPackage, distance_mm, layer_bounds, load_plot_folder};
-use pcbcraft_text::{Catalog, t};
+use pcbcraft_text::{Catalog, plural_format, t};
+
+/// Maximum width of the plot folder path field so Load and Clear stay on one row.
+const PATH_FIELD_MAX: f32 = 220.0;
+/// Layer list column width cap in the loaded-package layout.
+const SIDE_LIST_MAX: f32 = 180.0;
+/// Aperture list column width cap in the loaded-package layout.
+const APERTURE_LIST_MAX: f32 = 200.0;
+/// Minimum plot canvas height when a package is loaded.
+const CANVAS_MIN_HEIGHT: f32 = 180.0;
+/// Below this panel width the layer list, canvas and aperture list stack vertically.
+const LOADED_STACK_BELOW: f32 = 520.0;
+/// Maximum canvas width in the side-by-side loaded layout.
+const CANVAS_MAX_WIDTH: f32 = 560.0;
+
+/// Width for the path field from the space left on the load row.
+fn path_field_desired_width(available: f32) -> f32 {
+    available.clamp(80.0, PATH_FIELD_MAX)
+}
 
 /// Camera for the plot canvas: a world centre in millimetres and a zoom.
 ///
@@ -138,6 +157,35 @@ pub struct Theme {
     pub accent: Color32,
 }
 
+/// Status text after a folder load, with the right plural for `layer_count`.
+pub fn loaded_layers_message(catalog: &Catalog, layer_count: u64, folder: &str) -> String {
+    let count = layer_count.to_string();
+    plural_format(
+        catalog,
+        "manufacture.plot_viewer.loaded",
+        layer_count,
+        &[("count", &count), ("folder", folder)],
+    )
+}
+
+/// One drill-tool row in the aperture list for `hit_count` hits.
+pub fn drill_tool_message(
+    catalog: &Catalog,
+    tool_number: u32,
+    diameter_mm: f64,
+    hit_count: u64,
+) -> String {
+    let count = hit_count.to_string();
+    let diameter = format!("{diameter_mm:.3}");
+    let tool = tool_number.to_string();
+    plural_format(
+        catalog,
+        "manufacture.plot_viewer.drill_tool",
+        hit_count,
+        &[("tool", &tool), ("diameter", &diameter), ("count", &count)],
+    )
+}
+
 /// Build the plot viewer UI: load button, layer list and canvas.
 ///
 /// # Rules
@@ -164,24 +212,22 @@ pub fn ui(
     });
 
     ui.horizontal_wrapped(|ui| {
-        ui.label(crate::fonts::caption("Plot folder").color(theme.muted));
-        let field_w = ui.available_width().max(80.0);
+        ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.folder")).color(theme.muted));
+        let field_w = path_field_desired_width(ui.available_width());
         let path_response = ui
             .add(
                 crate::targets::text_field(&mut state.folder_path)
                     .desired_width(field_w)
-                    .hint_text("Path to copper and drill files"),
+                    .hint_text(t!("a11y.path_to_copper_and_drill_files")),
             )
             .named(&t!("a11y.path_to_copper_and_drill_files"))
-            .on_hover_text(
-                "Type the folder where copper and drill files were written, then load them here.",
-            );
+            .on_hover_text(t!("manufacture.plot_viewer.folder.tip"));
         if path_response.changed() && state.folder_path.trim().is_empty() && !make_dir.is_empty() {
             state.folder_path = make_dir.to_owned();
         }
         if ui
-            .button("Load")
-            .on_hover_text("Read every plot and drill file in this folder.")
+            .button(t!("manufacture.plot_viewer.load"))
+            .on_hover_text(t!("manufacture.plot_viewer.load.tip"))
             .clicked()
         {
             let path = std::path::Path::new(state.folder_path.trim());
@@ -197,66 +243,59 @@ pub fn ui(
                                 .find_map(|l| l.hints.first().map(|h| h.message.clone()))
                         });
                     let count = pkg.layers.len() as u64;
-                    let count_s = count.to_string();
-                    let suffix =
-                        pcbcraft_text::plural_category(catalog.number_tag(), count).suffix();
-                    let key = format!("manufacture.plot_viewer.loaded.{suffix}");
-                    *message = catalog.format(
-                        &key,
-                        &[("count", &count_s), ("folder", state.folder_path.trim())],
-                    );
+                    *message = loaded_layers_message(catalog, count, state.folder_path.trim());
                     state.package = Some(pkg);
                 }
                 Err(e) => {
                     state.package = None;
-                    *message = format!("Could not load plot folder: {e}");
+                    *message = catalog.format(
+                        "manufacture.plot_viewer.load_failed",
+                        &[("reason", &e.to_string())],
+                    );
                 }
             }
         }
         if ui
-            .button("Clear")
-            .on_hover_text("Unload the current plot set and reset the viewer.")
+            .button(t!("manufacture.plot_viewer.clear"))
+            .on_hover_text(t!("manufacture.plot_viewer.clear.tip"))
             .clicked()
         {
             state.package = None;
             state.hidden_layers.clear();
             state.measure_pts.clear();
             state.hint_banner = None;
-            *message = "Plot viewer cleared".into();
+            *message = t!("manufacture.plot_viewer.cleared");
         }
     });
 
     if let Some(hint) = &state.hint_banner {
-        ui.label(crate::fonts::caption(hint).color(theme.muted));
+        ui.add(egui::Label::new(crate::fonts::caption(hint).color(theme.muted)).wrap());
     }
 
     ui.horizontal_wrapped(|ui| {
         let measure_label = if state.measure_mode {
-            "Measure (on)"
+            t!("manufacture.plot_viewer.measure.on")
         } else {
-            "Measure"
+            t!("manufacture.plot_viewer.measure")
         };
         if ui
             .selectable_label(state.measure_mode, measure_label)
-            .on_hover_text(
-                "Click two points on the canvas to read the distance in millimetres. Esc cancels.",
-            )
+            .on_hover_text(t!("manufacture.plot_viewer.measure.tip"))
             .clicked()
         {
             state.measure_mode = !state.measure_mode;
             state.measure_pts.clear();
         }
         if ui
-            .button("Fit view")
-            .on_hover_text("Frame every visible layer in the canvas.")
+            .button(t!("manufacture.plot_viewer.fit_view"))
+            .on_hover_text(t!("manufacture.plot_viewer.fit_view.tip"))
             .clicked()
         {
             state.needs_fit = true;
         }
         ui.add(
             egui::Label::new(
-                crate::fonts::caption("middle-drag: pan · scroll: zoom · Esc exits measure")
-                    .color(theme.muted),
+                crate::fonts::caption(t!("manufacture.plot_viewer.canvas_hint")).color(theme.muted),
             )
             .wrap(),
         );
@@ -264,91 +303,152 @@ pub fn ui(
 
     if state.measure_pts.len() == 2 {
         let d = distance_mm(state.measure_pts[0], state.measure_pts[1]);
-        ui.label(format!("Distance: {d:.3} mm"));
+        let distance = format!("{d:.3}");
+        ui.label(catalog.format(
+            "manufacture.plot_viewer.distance",
+            &[("distance", &distance)],
+        ));
     }
 
     let Some(package) = state.package.clone() else {
-        ui.add(
-            egui::Label::new(
-                crate::fonts::caption("Load a folder of plot files to inspect layers here.")
-                    .color(theme.muted),
-            )
-            .wrap(),
-        );
+        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(
+                    crate::fonts::caption(t!("manufacture.plot_viewer.empty")).color(theme.muted),
+                )
+                .wrap(),
+            );
+        });
         return;
     };
 
-    ui.horizontal(|ui| {
+    let panel_w = ui.available_width();
+    let stack = panel_w < LOADED_STACK_BELOW;
+    if stack {
         ui.vertical(|ui| {
-            ui.set_min_width(180.0);
-            ui.label(crate::fonts::caption("Layers").color(theme.muted))
-                .on_hover_text("Toggle which files are drawn on the canvas.");
-            for layer in &package.layers {
-                let visible = state.layer_visible(&layer.id);
-                let label = if visible {
-                    layer.id.clone()
-                } else {
-                    format!("{} (hidden)", layer.id)
-                };
-                let mut show = visible;
-                if ui
-                    .checkbox(&mut show, &label)
-                    .on_hover_text("Show or hide this layer in the overlay.")
-                    .changed()
-                {
-                    if show {
-                        state.hidden_layers.retain(|h| h != &layer.id);
-                    } else if !state.hidden_layers.iter().any(|h| h == &layer.id) {
-                        state.hidden_layers.push(layer.id.clone());
-                    }
+            layers_column(ui, state, &package, catalog, theme.muted);
+            ui.separator();
+            canvas_block(ui, state, &package, &theme, panel_w, CANVAS_MIN_HEIGHT);
+            ui.separator();
+            apertures_column(ui, state, &package, catalog, theme.muted);
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            layers_column(ui, state, &package, catalog, theme.muted);
+            ui.separator();
+            let canvas_w = ui.available_width().clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
+            canvas_block(ui, state, &package, &theme, canvas_w, CANVAS_MIN_HEIGHT);
+            ui.separator();
+            apertures_column(ui, state, &package, catalog, theme.muted);
+        });
+    }
+}
+
+/// Draw the layer checkbox column for a loaded plot package.
+///
+/// # Rules
+/// - Caps width at [`SIDE_LIST_MAX`] so wrapped layouts keep other columns on screen.
+fn layers_column(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    package: &PlotPackage,
+    catalog: &Catalog,
+    muted: Color32,
+) {
+    ui.vertical(|ui| {
+        ui.set_max_width(SIDE_LIST_MAX);
+        ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.layers")).color(muted))
+            .on_hover_text(t!("manufacture.plot_viewer.layers.tip"));
+        for layer in &package.layers {
+            let visible = state.layer_visible(&layer.id);
+            let label = if visible {
+                layer.id.clone()
+            } else {
+                catalog.format(
+                    "manufacture.plot_viewer.layer.hidden",
+                    &[("name", &layer.id)],
+                )
+            };
+            let mut show = visible;
+            if ui
+                .checkbox(&mut show, &label)
+                .on_hover_text(t!("manufacture.plot_viewer.layer.tip"))
+                .changed()
+            {
+                if show {
+                    state.hidden_layers.retain(|h| h != &layer.id);
+                } else if !state.hidden_layers.iter().any(|h| h == &layer.id) {
+                    state.hidden_layers.push(layer.id.clone());
                 }
             }
-        });
-        ui.separator();
-        let canvas = ui.available_rect_before_wrap();
-        paint_canvas(ui, state, &package, canvas, &theme);
-        ui.separator();
-        ui.vertical(|ui| {
-            ui.set_min_width(200.0);
-            ui.label(crate::fonts::caption("Apertures").color(theme.muted))
-                .on_hover_text("Tooling definitions from the loaded gerber files.");
-            egui::ScrollArea::vertical()
-                .max_height(200.0)
-                .show(ui, |ui| {
-                    for layer in &package.layers {
-                        if !state.layer_visible(&layer.id) || layer.apertures.is_empty() {
-                            continue;
-                        }
-                        ui.label(egui::RichText::new(&layer.id).weak());
-                        for ap in &layer.apertures {
-                            let func = ap.function.as_deref().unwrap_or("—");
-                            ui.label(format!(
-                                "D{} · {} · {:.3}×{:.3} mm · {func}",
-                                ap.code, ap.template, ap.width_mm, ap.height_mm
-                            ));
-                        }
+        }
+    });
+}
+
+/// Draw the aperture scroll list and drill-tool table for a loaded package.
+///
+/// # Rules
+/// - Caps width at [`APERTURE_LIST_MAX`].
+fn apertures_column(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    package: &PlotPackage,
+    catalog: &Catalog,
+    muted: Color32,
+) {
+    ui.vertical(|ui| {
+        ui.set_max_width(APERTURE_LIST_MAX);
+        ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.apertures")).color(muted))
+            .on_hover_text(t!("manufacture.plot_viewer.apertures.tip"));
+        egui::ScrollArea::vertical()
+            .max_height(200.0)
+            .show(ui, |ui| {
+                for layer in &package.layers {
+                    if !state.layer_visible(&layer.id) || layer.apertures.is_empty() {
+                        continue;
                     }
-                });
-            ui.add_space(8.0);
-            ui.label(crate::fonts::caption("Drill tools").color(theme.muted))
-                .on_hover_text("Excellon tool table: diameter and hit counts.");
-            for tool in &package.drill_tools {
-                let count = tool.hit_count as u64;
-                let count_s = count.to_string();
-                let diameter = format!("{:.3}", tool.diameter_mm);
-                let tool_s = tool.number.to_string();
-                let suffix = pcbcraft_text::plural_category(catalog.number_tag(), count).suffix();
-                let key = format!("manufacture.plot_viewer.drill_tool.{suffix}");
-                ui.label(catalog.format(
-                    &key,
-                    &[
-                        ("tool", &tool_s),
-                        ("diameter", &diameter),
-                        ("count", &count_s),
-                    ],
-                ));
-            }
-        });
+                    ui.label(egui::RichText::new(&layer.id).weak());
+                    for ap in &layer.apertures {
+                        let func = ap.function.as_deref().unwrap_or("—");
+                        ui.label(format!(
+                            "D{} · {} · {:.3}×{:.3} mm · {func}",
+                            ap.code, ap.template, ap.width_mm, ap.height_mm
+                        ));
+                    }
+                }
+            });
+        ui.add_space(8.0);
+        ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.drill_tools")).color(muted))
+            .on_hover_text(t!("manufacture.plot_viewer.drill_tools.tip"));
+        for tool in &package.drill_tools {
+            ui.label(drill_tool_message(
+                catalog,
+                tool.number,
+                tool.diameter_mm,
+                tool.hit_count as u64,
+            ));
+        }
+    });
+}
+
+/// Allocate a fixed-size rect and paint the plot canvas inside it.
+///
+/// # Rules
+/// - Does not use `available_rect_before_wrap`, so side columns are not pushed off screen.
+fn canvas_block(
+    ui: &mut egui::Ui,
+    state: &mut State,
+    package: &PlotPackage,
+    theme: &Theme,
+    width: f32,
+    height: f32,
+) {
+    ui.vertical(|ui| {
+        ui.set_min_height(height);
+        let w = width.max(80.0);
+        let h = height.max(CANVAS_MIN_HEIGHT);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
+        paint_canvas(ui, state, package, rect, theme);
     });
 }
 
@@ -469,4 +569,57 @@ fn paint_canvas(
     }
 
     ui.allocate_rect(rect, egui::Sense::hover());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_field_desired_width;
+
+    #[test]
+    fn the_path_field_width_stays_capped_at_two_hundred_twenty_points() {
+        assert_eq!(path_field_desired_width(600.0), 220.0);
+        assert_eq!(path_field_desired_width(220.0), 220.0);
+        assert_eq!(path_field_desired_width(150.0), 150.0);
+        assert_eq!(path_field_desired_width(40.0), 80.0);
+    }
+}
+
+#[cfg(test)]
+mod plural_tests {
+    use super::*;
+    use pcbcraft_text::Catalog;
+
+    #[test]
+    fn converted_ui_plurals_show_one_and_two_items_in_english() {
+        let english = Catalog::english();
+        assert_eq!(english.plural("library.browser.set_len.parts", 1), "1 part");
+        assert_eq!(
+            english.plural("library.browser.set_len.parts", 2),
+            "2 parts"
+        );
+        assert_eq!(
+            loaded_layers_message(&english, 1, "tmp"),
+            "Loaded 1 layer file from tmp"
+        );
+        assert_eq!(
+            loaded_layers_message(&english, 2, "tmp"),
+            "Loaded 2 layer files from tmp"
+        );
+        assert_eq!(
+            drill_tool_message(&english, 1, 0.5, 1),
+            "T1 · 0.500 mm · 1 hit"
+        );
+        assert_eq!(
+            drill_tool_message(&english, 1, 0.5, 2),
+            "T1 · 0.500 mm · 2 hits"
+        );
+        assert_eq!(
+            crate::reference_panel::traced_outline_message(&english, 1, "Front silk"),
+            "Traced 1 outline to Front silk"
+        );
+        assert_eq!(
+            crate::reference_panel::traced_outline_message(&english, 2, "Front silk"),
+            "Traced 2 outlines to Front silk"
+        );
+    }
 }

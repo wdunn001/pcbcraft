@@ -107,7 +107,7 @@ fn is_sharp_rect_pad(pad: &Pad) -> bool {
 fn pad_outline_world(footprint: &pcbcraft_doc::Footprint, pad: &Pad) -> Vec<Point> {
     pad.outline_points()
         .into_iter()
-        .map(|p| footprint.position.offset(p.rotate(-footprint.rotation)))
+        .map(|local| footprint.place(local))
         .collect()
 }
 
@@ -405,6 +405,7 @@ pub(crate) fn acute_angle_findings(project: &Project) -> Vec<Finding> {
 mod tests {
     use super::super::Finding;
     use super::super::drc;
+    use super::pad_outline_world;
     use pcbcraft_doc::{Footprint, Id, Layer, Net, Pad, Project, Track, component_template};
     use pcbcraft_geom::Point;
     use pcbcraft_library::{Drill, FootprintPad};
@@ -931,7 +932,39 @@ mod tests {
     }
 
     fn footprint_local_to_world(footprint_at: Point, footprint_deg: f64, local: Point) -> Point {
-        footprint_at.offset(local.rotate(-footprint_deg))
+        pcbcraft_doc::place_local(footprint_at, footprint_deg, local)
+    }
+
+    #[test]
+    fn pad_outline_world_follows_footprint_place() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "sig".into(),
+            ..Default::default()
+        });
+        let g = rect_pad_geom_sized("1", "rect", None, Point::new(4.0, 2.0));
+        rect_pad_with_options(
+            &mut p,
+            40,
+            Point::new(5.0, -3.0),
+            45.0,
+            None,
+            &[("1".into(), Point::new(1.0, 2.0), g)],
+        )?;
+        let footprint = p.board.footprints.first().ok_or("no footprint")?;
+        let pad = footprint.pads.first().ok_or("no pad")?;
+        let outline = pad_outline_world(footprint, pad);
+        for local in pad.outline_points() {
+            let want = footprint.place(local);
+            assert!(
+                outline
+                    .iter()
+                    .any(|p| (p.x - want.x).abs() < 1e-9 && (p.y - want.y).abs() < 1e-9),
+                "outline missing {want:?} from local {local:?}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

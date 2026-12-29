@@ -453,29 +453,36 @@ impl App {
             return (vec![], None);
         };
         let ids = self.with_group_members(self.selection());
-        // A part checked alone does not settle schematic wiring, so it may be
-        // refused although it only moves with the rest of the selection.
-        let schematic_group = ids.len() > 1 && self.tab == Tab::Schematic;
-        let mut commands = Vec::new();
         let mut refused: Option<String> = None;
+        let mut candidates = Vec::new();
         for id in ids {
             if self.follows_selection(id) {
                 continue;
             }
-            let (command, params) = self.move_by_delta(id, dx, dy);
-            let locked = self.project.is_lockable(id) && self.project.is_locked(id);
-            if !locked && schematic_group && self.project.component(id).is_some() {
-                commands.push(pcbcraft_engine::Command {
-                    command: command.into(),
-                    params,
-                });
+            if self.project.is_lockable(id) && self.project.is_locked(id) {
+                if refused.is_none() {
+                    refused = Some("the object is locked".into());
+                }
                 continue;
             }
-            match session.peek(command, params.clone()) {
-                Ok(_) => commands.push(pcbcraft_engine::Command {
-                    command: command.into(),
-                    params,
-                }),
+            let (command, params) = self.move_by_delta(id, dx, dy);
+            candidates.push(pcbcraft_engine::Command {
+                command: command.into(),
+                params,
+            });
+        }
+        if candidates.is_empty() {
+            return (vec![], refused);
+        }
+        if session.preview(&candidates).is_ok() {
+            return (candidates, refused);
+        }
+        let mut commands = Vec::new();
+        for candidate in candidates {
+            let mut trial = commands.clone();
+            trial.push(candidate.clone());
+            match session.preview(&trial) {
+                Ok(_) => commands.push(candidate),
                 Err(err) if refused.is_none() => refused = Some(err.to_string()),
                 Err(_) => {}
             }
@@ -544,11 +551,18 @@ impl App {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let following = self
+        let wire_before: Vec<(Id, Vec<Point>)> = self
             .selection()
             .into_iter()
             .filter(|id| self.follows_selection(*id))
-            .count();
+            .filter_map(|id| {
+                self.project
+                    .drawn_wires
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| (id, w.points.clone()))
+            })
+            .collect();
         let (commands, refused) = self.selection_moves(dx, dy);
         if commands.is_empty() {
             if let Some(reason) = refused {
@@ -556,7 +570,7 @@ impl App {
             }
             return;
         }
-        let moved = commands.len() + following;
+        let nudged = commands.len();
         // One batch holds at most 128 commands; the batches undo as one step.
         let mut steps = 0;
         let all = commands.chunks(128).all(|some| {
@@ -572,7 +586,24 @@ impl App {
         if !all {
             return;
         }
-        let asked = self.with_group_members(self.selection()).len();
+        let following_moved = wire_before
+            .iter()
+            .filter(|(id, before)| {
+                self.project
+                    .drawn_wires
+                    .iter()
+                    .find(|w| w.id == *id)
+                    .is_some_and(|w| w.points != *before)
+            })
+            .count();
+        let moved = nudged + following_moved;
+        let expanded = self.with_group_members(self.selection());
+        let non_wires = expanded
+            .iter()
+            .filter(|id| !self.follows_selection(**id))
+            .count();
+        // A selected wire that did not slide is not part of the move report.
+        let asked = non_wires + following_moved;
         if asked > moved {
             self.message = t!(
                 "status.move_selection.moved_left_stayed",

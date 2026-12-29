@@ -432,6 +432,22 @@ pub fn plural_category(tag: &str, count: u64) -> Category {
     }
 }
 
+/// User-visible text for a counted message: `{base}.{suffix}` with placeholders.
+///
+/// # Rules
+/// `suffix` comes from [`plural_category`] for `catalog.number_tag()` and
+/// `count`. Plot viewer, reference image and other screens build plurals
+/// through this helper so tests can drive counts 1 and 2 without naming
+/// `.one` or `.other` in the test.
+///
+/// # Dependencies
+/// - `crates/text/strings/en.json` supplies the one and other plural suffix keys.
+pub fn plural_format(catalog: &Catalog, base: &str, count: u64, args: &[(&str, &str)]) -> String {
+    let suffix = plural_category(catalog.number_tag(), count).suffix();
+    let key = format!("{base}.{suffix}");
+    catalog.format(&key, args)
+}
+
 /// The categories a language uses, so a file can be checked against them.
 /// Derived from [`plural_category`] over a spread of counts that reaches
 /// every branch. `other` is always included: CLDR keeps it for fractions.
@@ -484,11 +500,12 @@ thread_local! {
 }
 
 /// Remember the locale the `system` tag should follow. The browser entry point
-/// sets this from the navigator; stories may set it instead of environment
-/// variables. Stored per thread so parallel stories do not share a hint.
+/// sets this from the navigator; the desktop entry point sets it from the
+/// display language on Windows and macOS. Stories may set it instead of
+/// environment variables. Stored per thread so parallel stories do not share a hint.
 ///
 /// # Do not
-/// Call from production code except the browser entry point and tests.
+/// Call from production code except those entry points and tests.
 pub fn set_system_language_hint(locale: impl Into<String>) {
     SYSTEM_LANGUAGE_HINT.with(|slot| {
         *slot.borrow_mut() = Some(locale.into());
@@ -519,6 +536,16 @@ impl Drop for SystemLanguageHintGuard {
             *slot.borrow_mut() = self.previous.take();
         });
     }
+}
+
+/// Turn a platform locale answer into a hint for [`set_system_language_hint`].
+/// Empty and whitespace answers become `None` so callers can keep environment
+/// variables first when no display language is known.
+pub fn system_language_hint_from_platform(locale: Option<&str>) -> Option<String> {
+    locale
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(ToString::to_string)
 }
 
 /// Map a system locale such as `de_DE.UTF-8` or `de-DE` to a shipped tag, or `en`.
@@ -884,6 +911,133 @@ mod tests {
             spanish.missing_keys().is_empty(),
             "es.txt defines every key, so nothing falls back"
         );
+    }
+
+    #[test]
+    fn spanish_catalog_uses_informal_address() {
+        const BANNED: [&str; 59] = [
+            "usted",
+            "Usted",
+            "librer",
+            "palabre",
+            "puede pulsar",
+            "use una ",
+            "use el ",
+            "use la ",
+            "Desactívelo",
+            "Elija",
+            "Seleccione",
+            "Haga clic",
+            "Añada",
+            "Empiece",
+            "Pruébelo",
+            "póngale",
+            "cámbiese",
+            "Pulse",
+            "Escriba",
+            "Siga",
+            "Cambie",
+            "Arrastre",
+            "Quite",
+            "Déjelo",
+            "Marque",
+            "Mueva",
+            "Desmarque",
+            "Guarde",
+            "Vuelva",
+            "Busque",
+            "Copie",
+            "Descargue",
+            "Elimine",
+            "Conecte",
+            "Deslice",
+            "Acote",
+            "Configure",
+            "Termine",
+            "Revise",
+            "Edite",
+            "Pruebe",
+            "Use el",
+            "Use la",
+            "Use Corregir",
+            "Use Editar",
+            "Use Cargar",
+            "Ejecute",
+            "Borre",
+            "Lea",
+            "Introduzca",
+            "Inicie",
+            "Suba",
+            "Asigne",
+            "Apague",
+            "enderécelo",
+            "suéltelo",
+            "añádalo",
+            "Reanude",
+            "Reinicie",
+        ];
+        // Words that are formal wherever they appear, matched whole so that
+        // "apliques" still passes.
+        const WORD_BANNED: [&str; 3] = ["silencie", "aplique", "ábralo"];
+        const PHRASE_BANNED: [&str; 23] = [
+            "el arrastra",
+            " o arrastra ahora",
+            " o cree ",
+            " o ajuste el ",
+            " que escribió",
+            " que comprobó",
+            " lo dejó",
+            " no la ve,",
+            " que abrió:",
+            " que puede colocar",
+            " que necesita van",
+            " que inicie la",
+            "use exportar",
+            "nombre primero",
+            "puede arrastrar",
+            "pueda nombrar",
+            "esté listo",
+            "dónde está en este",
+            "lo pida.",
+            "donde añade una",
+            "en cuanto pulsa ",
+            "su propia clave",
+            "con su clave",
+        ];
+        for (key, value) in parse(SPANISH_ES).0 {
+            let lower = value.to_lowercase();
+            for word in lower.split(|c: char| !c.is_alphabetic()) {
+                assert!(
+                    !WORD_BANNED.contains(&word),
+                    "es.txt key {key} still uses formal Spanish ({word})"
+                );
+            }
+            for token in BANNED {
+                // The shortcut label "Middle-drag" is the noun "arrastre".
+                if token == "Arrastre" && key == "shortcut.keys.middle_drag" {
+                    continue;
+                }
+                let hit = if token == "librer" || token == "palabre" {
+                    lower.contains(token)
+                } else if token.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    value.contains(token)
+                } else {
+                    lower.contains(token)
+                };
+                assert!(!hit, "es.txt key {key} still uses formal Spanish ({token})");
+            }
+            for phrase in PHRASE_BANNED {
+                let hit = if phrase == " no la ve," {
+                    value.contains(phrase)
+                } else {
+                    lower.contains(phrase)
+                };
+                assert!(
+                    !hit,
+                    "es.txt key {key} still uses formal Spanish ({phrase})"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1575,7 +1729,7 @@ mod area_tests {
     }
 
     #[test]
-    fn converted_ui_plurals_show_one_and_two_items_in_english() {
+    fn converted_ui_plurals_show_one_and_two_items_in_english() -> Result<(), String> {
         let english = Catalog::english();
         assert_eq!(english.plural("library.browser.set_len.parts", 1), "1 part");
         assert_eq!(
@@ -1583,47 +1737,75 @@ mod area_tests {
             "2 parts"
         );
         assert_eq!(
-            english.format(
-                "manufacture.plot_viewer.loaded.one",
+            plural_format(
+                &english,
+                "manufacture.plot_viewer.loaded",
+                1,
                 &[("count", "1"), ("folder", "tmp")]
             ),
             "Loaded 1 layer file from tmp"
         );
         assert_eq!(
-            english.format(
-                "manufacture.plot_viewer.loaded.other",
+            plural_format(
+                &english,
+                "manufacture.plot_viewer.loaded",
+                2,
                 &[("count", "2"), ("folder", "tmp")]
             ),
             "Loaded 2 layer files from tmp"
         );
         assert_eq!(
-            english.format(
-                "manufacture.plot_viewer.drill_tool.one",
-                &[("tool", "1"), ("diameter", "0.500"), ("count", "1")]
+            plural_format(
+                &english,
+                "manufacture.plot_viewer.drill_tool",
+                1,
+                &[("tool", "1"), ("diameter", "0.500"), ("count", "1"),]
             ),
             "T1 · 0.500 mm · 1 hit"
         );
         assert_eq!(
-            english.format(
-                "manufacture.plot_viewer.drill_tool.other",
-                &[("tool", "1"), ("diameter", "0.500"), ("count", "2")]
+            plural_format(
+                &english,
+                "manufacture.plot_viewer.drill_tool",
+                2,
+                &[("tool", "1"), ("diameter", "0.500"), ("count", "2"),]
             ),
             "T1 · 0.500 mm · 2 hits"
         );
         assert_eq!(
-            english.format(
-                "settings.reference_image.traced.one",
+            plural_format(
+                &english,
+                "settings.reference_image.traced",
+                1,
                 &[("count", "1"), ("target", "Front silk")]
             ),
             "Traced 1 outline to Front silk"
         );
         assert_eq!(
-            english.format(
-                "settings.reference_image.traced.other",
+            plural_format(
+                &english,
+                "settings.reference_image.traced",
+                2,
                 &[("count", "2"), ("target", "Front silk")]
             ),
             "Traced 2 outlines to Front silk"
         );
+        let ui_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
+        let plot =
+            std::fs::read_to_string(ui_src.join("plot_viewer.rs")).map_err(|e| e.to_string())?;
+        for hook in ["loaded_layers_message(", "drill_tool_message("] {
+            assert!(
+                plot.contains(hook),
+                "plot_viewer.rs must call {hook} for plural messages"
+            );
+        }
+        let reference = std::fs::read_to_string(ui_src.join("reference_panel.rs"))
+            .map_err(|e| e.to_string())?;
+        assert!(
+            reference.contains("traced_outline_message("),
+            "reference_panel.rs must call traced_outline_message for plural messages"
+        );
+        Ok(())
     }
 
     #[test]
@@ -1721,6 +1903,36 @@ mod area_tests {
             ("lib.rs", "shortcut_rows"),
             ("lib.rs", "command_tip"),
         ])
+    }
+
+    #[test]
+    fn build_report_docs_name_en_json_not_en_txt() -> Result<(), String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTRIBUTING.md");
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read CONTRIBUTING.md: {e}"))?;
+        if !text.contains("crates/text/strings/en.json") || !text.contains("not `en.txt`") {
+            return Err(
+                "CONTRIBUTING build report should name en.json and warn against en.txt".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn review_follow_ups_name_about_and_rules_done_destinations() -> Result<(), String> {
+        let about = lookup("about.close.tip", &[]);
+        if !about.contains("About window") || !about.contains("design") {
+            return Err(format!(
+                "about.close.tip should name the About window and the design: {about}"
+            ));
+        }
+        let done = lookup("rules.dialog.done.tip", &[]);
+        if !done.contains("design") {
+            return Err(format!(
+                "rules.dialog.done.tip should say where return goes: {done}"
+            ));
+        }
+        Ok(())
     }
 
     #[test]

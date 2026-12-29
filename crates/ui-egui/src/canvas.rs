@@ -2520,6 +2520,8 @@ impl App {
             sc.body
         };
         let text_colour = if ghost { self.ghost_tint() } else { sc.text };
+        let pin_fill = if ghost { self.ghost_tint() } else { sc.sheet };
+        let pin_ring = if ghost { self.ghost_tint() } else { sc.pin };
         let stroke = Stroke::new(2.2, color);
         let is_connector = c.library_symbol.is_none() && c.kind == "connector";
         // Half extent of the body across the pin axis, in millimetres.
@@ -2693,8 +2695,8 @@ impl App {
         let center = camera.screen(c.position, rect);
         for pin in &c.pins {
             let position = at(pin.offset);
-            painter.circle_filled(position, 3.5, sc.sheet);
-            painter.circle_stroke(position, 3.5, Stroke::new(1.6, sc.pin));
+            painter.circle_filled(position, 3.5, pin_fill);
+            painter.circle_stroke(position, 3.5, Stroke::new(1.6, pin_ring));
             let toward = center - position;
             let spot = if toward.x.abs() >= toward.y.abs() {
                 position + Vec2::new(toward.x.signum() * 7.0, -10.0)
@@ -2706,7 +2708,7 @@ impl App {
                 Align2::CENTER_CENTER,
                 &pin.number,
                 role_font(TextRole::PinNumber, camera.zoom),
-                sc.pin,
+                pin_ring,
             );
             if is_connector {
                 // A connector names each pin by the net it carries.

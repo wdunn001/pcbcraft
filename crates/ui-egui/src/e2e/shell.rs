@@ -1460,7 +1460,7 @@ fn a_newcomer_narrows_the_window_and_the_canvas_buttons_stay_inside() -> Result<
         };
         for id in ids.iter().copied() {
             let rect = app
-                .icon_rects
+                .icon_rects()
                 .get(id)
                 .copied()
                 .ok_or_else(|| format!("{id} was not drawn at width {width}"))?;
@@ -1510,7 +1510,7 @@ fn a_newcomer_widens_the_right_dock_and_the_canvas_buttons_move_with_it() -> Res
         ctx.data_mut(|d| d.insert_persisted(egui::Id::new("inspector"), saved));
     };
     let fit = |app: &App, what: &str| {
-        app.icon_rects
+        app.icon_rects()
             .get("canvas-fit")
             .copied()
             .ok_or(format!("canvas-fit was not drawn at {what} dock width"))
@@ -1519,7 +1519,7 @@ fn a_newcomer_widens_the_right_dock_and_the_canvas_buttons_move_with_it() -> Res
         let canvas = app.canvas_rect;
         for id in ["canvas-fit", "handle-move", "handle-rotate"] {
             let icon = app
-                .icon_rects
+                .icon_rects()
                 .get(id)
                 .copied()
                 .ok_or_else(|| format!("{id} was not drawn at {label} dock width"))?;
@@ -1844,7 +1844,7 @@ fn a_newcomer_pans_near_the_right_edge_and_the_selection_handles_flip_left() -> 
     let part = app.project.components[0].position;
     let screen = app.schematic.screen(part, app.canvas_rect);
     let move_default = app
-        .icon_rects
+        .icon_rects()
         .get("handle-move")
         .copied()
         .ok_or("handle-move was not drawn before the pan")?;
@@ -1868,12 +1868,12 @@ fn a_newcomer_pans_near_the_right_edge_and_the_selection_handles_flip_left() -> 
         "the selected part sits near the right edge inside the canvas: {screen:?} in {canvas:?}"
     );
     let move_left = app
-        .icon_rects
+        .icon_rects()
         .get("handle-move")
         .copied()
         .ok_or("handle-move was not drawn after the pan")?;
     let rotate_left = app
-        .icon_rects
+        .icon_rects()
         .get("handle-rotate")
         .copied()
         .ok_or("handle-rotate was not drawn after the pan")?;

@@ -127,8 +127,64 @@ impl SourceWave {
         match self {
             SourceWave::Dc(v) => Ok(*v),
             SourceWave::Step { before, after, at } => Ok(if t <= *at { *before } else { *after }),
-            SourceWave::Pulse(_) | SourceWave::Sine(_) | SourceWave::Pwl(_) => {
-                Err("not built yet: SIM-0-09 (#479)".to_string())
+            SourceWave::Sine(s) => {
+                if t < s.delay {
+                    Ok(s.offset)
+                } else {
+                    let phase = 2.0 * std::f64::consts::PI * s.hertz * (t - s.delay);
+                    Ok(s.offset + s.amplitude * phase.sin())
+                }
+            }
+            SourceWave::Pulse(p) => {
+                if t < p.delay {
+                    return Ok(p.v1);
+                }
+                let mut tau = t - p.delay;
+                if p.period > 0.0 {
+                    tau -= (tau / p.period).floor() * p.period;
+                }
+                let edge = |start: f64, span: f64, v_start: f64, v_end: f64| -> f64 {
+                    if span <= 0.0 {
+                        v_end
+                    } else {
+                        v_start + (v_end - v_start) * ((tau - start) / span)
+                    }
+                };
+                if tau < p.rise {
+                    Ok(edge(0.0, p.rise, p.v1, p.v2))
+                } else if tau < p.rise + p.width {
+                    Ok(p.v2)
+                } else if tau < p.rise + p.width + p.fall {
+                    Ok(edge(p.rise + p.width, p.fall, p.v2, p.v1))
+                } else {
+                    Ok(p.v1)
+                }
+            }
+            SourceWave::Pwl(p) => {
+                let pts = p.points();
+                if pts.is_empty() {
+                    return Err("a piecewise linear source has no points".to_string());
+                }
+                if t <= pts[0].0 {
+                    return Ok(pts[0].1);
+                }
+                let last = pts.len() - 1;
+                if t >= pts[last].0 {
+                    return Ok(pts[last].1);
+                }
+                for w in pts.windows(2) {
+                    let (t0, v0) = w[0];
+                    let (t1, v1) = w[1];
+                    if t >= t0 && t <= t1 {
+                        let span = t1 - t0;
+                        if span <= 0.0 {
+                            return Ok(v1);
+                        }
+                        let u = (t - t0) / span;
+                        return Ok(v0 + (v1 - v0) * u);
+                    }
+                }
+                Err("could not locate a piecewise linear segment".to_string())
             }
         }
     }

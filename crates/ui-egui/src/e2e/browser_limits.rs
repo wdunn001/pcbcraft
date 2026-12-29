@@ -197,7 +197,8 @@ fn a_newcomer_in_the_browser_is_not_offered_a_plot_folder_that_cannot_open() -> 
 }
 
 #[test]
-fn a_newcomer_is_told_when_a_large_design_has_no_recovery_copy() -> Result<(), String> {
+fn a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design()
+-> Result<(), String> {
     let mut app = app_in(true);
     app.tool_call("sample_design", json!({}));
     let mut storage = RefusingRecoveryStorage::default();
@@ -213,8 +214,70 @@ fn a_newcomer_is_told_when_a_large_design_has_no_recovery_copy() -> Result<(), S
     }
     assert!(
         paints_text(&ctx, &mut app, &failed)?,
-        "the status line tells them recovery did not save: {}",
+        "the persistent warning tells them recovery did not save: {}",
         app.message
+    );
+    let unrelated = "sample status unrelated to recovery";
+    app.message = unrelated.into();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, &failed)?,
+        "the top warning still shows recovery did not save when the status line says something else"
+    );
+    eframe::App::save(&mut app, &mut storage);
+    assert_eq!(
+        app.message, unrelated,
+        "a second failed save must not replace another status message"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.browser = true;
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let chunk = "x".repeat(256 * 1024);
+    {
+        let mut session = shared.lock().map_err(|e| e.to_string())?;
+        for index in 0..32 {
+            session.project.files.push(pcbcraft_doc::EmbeddedFile {
+                name: format!("f{index:02}"),
+                data: chunk.clone(),
+                encoding: String::new(),
+            });
+        }
+        session.revision += 1;
+    }
+    app.refresh();
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut app, &mut storage);
+    assert!(
+        storage.get_string("recovery").is_none(),
+        "recovery storage stays empty when the design is too large"
+    );
+    let too_large = pcbcraft_text::Catalog::english().get("web.recovery.off.too_large");
+    let ctx = egui::Context::default();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, &too_large)?,
+        "the persistent warning tells them recovery is off for size: {}",
+        app.message
+    );
+    let unrelated = "sample status unrelated to recovery";
+    app.message = unrelated.into();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, &too_large)?,
+        "the top warning still shows recovery is off for size when the status line says something else"
     );
     Ok(())
 }

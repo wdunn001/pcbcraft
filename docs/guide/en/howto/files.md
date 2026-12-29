@@ -26,9 +26,11 @@ The {{ui:menu.file}} menu starts, opens, saves and closes a design.
 
 1. Choose {{ui:menu.file.compare}}.
 2. In a browser, press {{ui:menu.file.compare.choose}} and pick the older file.
-3. On the desktop, type the path of the older file and press "Run compare".
-4. Press "Show text report" to list every change.
-5. Press "Stop comparing" to clear the highlights.
+3. On the desktop, type the path of the older file and press {{ui:menu.file.compare.run}}.
+4. Press {{ui:menu.file.compare.show_report}} to list every change.
+5. Press {{ui:menu.file.compare.stop}} to clear the highlights.
+
+<!-- guide-coverage: {{ui:menu.file.compare.run.tip}} {{ui:menu.file.compare.show_report.tip}} {{ui:menu.file.compare.stop.tip}} -->
 
 Added parts show in green and changed parts in amber. Removed items appear only in the text report.
 

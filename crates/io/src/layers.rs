@@ -35,19 +35,24 @@ pub enum FabLayer {
     User(Id),
 }
 
+/// Whether raster and plot output paints ink or clears it on a layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShapePolarity {
+    /// Filled or stroked features are dark on the film or page.
     Positive,
+    /// Clears material, for example a drill hole in mask or paste.
     Negative,
 }
 
 /// One drawable fabrication primitive in board millimetres after the fab transform.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
+    /// Closed polygon outline with positive or negative polarity.
     Polygon(Vec<Point>, ShapePolarity),
     /// Outer ring first, then holes; raster export fills with even-odd so a hole
     /// does not clear copper from another pour drawn earlier on the layer.
     EvenOddRegion(Vec<Vec<Point>>),
+    /// Filled circle at a centre point with positive or negative polarity.
     Disk(Point, f64, ShapePolarity),
     Stroke(Vec<Point>, f64, bool, ShapePolarity),
 }
@@ -55,7 +60,9 @@ pub enum Shape {
 /// Geometry collected for one layer, plus reasons anything was skipped.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerShapes {
+    /// Primitives collected for the layer in fabrication coordinates.
     pub shapes: Vec<Shape>,
+    /// Plain sentences when geometry was omitted, for example an empty outline.
     pub skipped: Vec<String>,
 }
 

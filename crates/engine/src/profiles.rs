@@ -13,6 +13,7 @@
 //! - crates/engine/src/user_config.rs
 //! - crates/io/src/lib.rs
 //! - crates/doc/src/lib.rs
+//! - crates/rules/src/net_pair_leg.rs (`pair_leg_matches_net`)
 use crate::user_config::UserConfig;
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
@@ -21,6 +22,7 @@ use pcbcraft_doc::{
 use pcbcraft_io::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
 };
+use pcbcraft_rules::pair_leg_matches_net;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -194,21 +196,6 @@ fn class_matches(
             json!({"name": class.name, "nets": nets, "unmatched_patterns": unmatched})
         })
         .collect()
-}
-
-fn pair_leg_matches_net(leg: &str, net_name: &str) -> bool {
-    if leg == net_name {
-        return true;
-    }
-    let leg_u = leg.to_ascii_uppercase();
-    let net_u = net_name.to_ascii_uppercase();
-    if leg_u.contains("D+") {
-        return net_u == leg_u.replace("D+", "DP");
-    }
-    if leg_u.contains("D-") {
-        return net_u == leg_u.replace("D-", "DM");
-    }
-    false
 }
 
 enum PairOverrideApply {

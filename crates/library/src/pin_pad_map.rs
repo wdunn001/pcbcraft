@@ -254,9 +254,25 @@ pub fn validate_pin_pad_map(
     footprint: &FootprintDefinition,
     map: &PinPadMap,
 ) -> Vec<PinPadFinding> {
+    validate_pin_pad_map_for_labels(
+        symbol,
+        footprint,
+        map,
+        &PinPadMap::all_pad_labels(footprint),
+    )
+}
+
+/// Like `validate_pin_pad_map` but treats `pad_labels` as the footprint pad identity set.
+///
+/// Use fixed physical slot labels when saved pad numbers no longer match those labels.
+pub fn validate_pin_pad_map_for_labels(
+    symbol: &SymbolDefinition,
+    footprint: &FootprintDefinition,
+    map: &PinPadMap,
+    pad_labels: &[String],
+) -> Vec<PinPadFinding> {
     let mut findings = Vec::new();
     let pin_set = pin_numbers(symbol);
-    let pad_labels = PinPadMap::all_pad_labels(footprint);
     let pad_set: BTreeSet<_> = pad_labels.iter().cloned().collect();
 
     for row in &map.rows {
@@ -283,7 +299,7 @@ pub fn validate_pin_pad_map(
         }
     }
 
-    for pad in &pad_labels {
+    for pad in pad_labels {
         let role = map.pad_role(pad);
         let claimed = pad_claimed(map, pad);
         if role == PadRole::Electrical && !claimed {

@@ -17,7 +17,7 @@ bundle and pass it into shells that need files, HTTP, secrets, dialogs or time.
 | HTTP | [`HttpClient`](../crates/platform/src/http.rs) | [`RecordedHttp`](../crates/library/src/http_client.rs), [`WebHttp`](../crates/library/src/web_http.rs), [`DistributorHttp`](../apps/pcbcraft/src/distributor_http.rs), [`UreqClient`](../apps/pcbcraft/src/providers.rs). |
 | Secrets | [`SecretStore`](../crates/platform/src/secret.rs) | [`MemoryKeyStore`](../crates/library/src/credentials.rs) for tests. Desktop keychain routes still use [`KeyStore`](../crates/library/src/credentials.rs) until migrated. |
 | Dialogs | [`FilePicker`](../crates/platform/src/picker.rs) | None wired yet; desktop and browser shells will supply routes. |
-| Time | [`Clock`](../crates/platform/src/clock.rs) | [`SystemClock`](../crates/library/src/rate_limit.rs) and [`FixedClock`](../crates/library/src/rate_limit.rs) (tests). Wall clock helpers re-export from `pcbcraft-clock`. |
+| Time | [`Clock`](../crates/platform/src/clock.rs) | [`SystemClock`](../crates/library/src/rate_limit.rs) and [`FixedClock`](../crates/library/src/rate_limit.rs) (tests). Distributor HTTP uses [`ClockProxy`](../crates/library/src/digikey.rs) in digikey, element14, jlcpcb, lcsc and mouser. Wall clock helpers re-export from `pcbcraft-clock`. |
 
 ## Logical paths
 

@@ -1345,7 +1345,8 @@ const MAX_PAGES: usize = 100;
 /// The path of the `rel="next"` entry of a `Link` header, without the API host.
 /// A next link to any other host is an error.
 fn next_path(link: &str) -> Result<Option<String>, String> {
-    for entry in link.split(", ") {
+    for entry in link.split(',') {
+        let entry = entry.trim();
         let Some((target, params)) = entry.split_once(';') else {
             continue;
         };
@@ -1362,7 +1363,8 @@ fn next_path(link: &str) -> Result<Option<String>, String> {
 }
 
 /// Reads a list endpoint, 100 items a page, following `rel="next"`. Page 1 may send `etag`.
-/// A list with more than [`MAX_PAGES`] pages is an error, never a short list.
+/// Pagination stops when the `Link` header has no `rel="next"`, not when a page has fewer than
+/// 100 items. A list with more than [`MAX_PAGES`] pages is an error, never a short list.
 fn api_pages(
     client: &mut dyn ApiClient,
     stats: &mut RequestStats,

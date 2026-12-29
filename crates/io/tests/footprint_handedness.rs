@@ -8,10 +8,11 @@
 //! # Dependencies
 //! - `crates/doc/src/lib.rs` `place_local`
 //! - `crates/io/src/board_import.rs`
-//! - `crates/ui-egui/src/canvas.rs` pads use [`Footprint::pad_world_position`] and the board
-//!   view [`Camera::screen`] (`crates/ui-egui/src/lib.rs`, y up, no mirror or quarter turns).
+//! - `crates/geom/src/view.rs` `board_view_screen` matches the board
+//!   [`Camera::screen`] (`crates/ui-egui/src/lib.rs`, y up, no mirror or quarter turns).
+//! - `crates/ui-egui/src/e2e/view_side.rs` keeps that mapping tied to the canvas camera.
 use gerber_parser::gerber_types::{Command, DCode, FunctionCode, Operation};
-use pcbcraft_doc::LibraryFootprint;
+use pcbcraft_doc::{LibraryFootprint, Pin};
 use pcbcraft_engine::Session;
 use pcbcraft_geom::Point;
 use pcbcraft_io::{gerber_files_at, kicad_board, placement_rows, read_board_interchange};
@@ -80,15 +81,14 @@ fn near(a: Point, b: Point) -> bool {
     a.distance(b) < 1e-6
 }
 
-/// Board layout screen position: same pan, zoom, mirror and quarter turns as
-/// `Camera::screen` with `up` set, `mirror` false and `turns` zero.
+/// Same pan, zoom and y-up mapping as the sample layout camera in the footprint test.
 fn layout_screen(world: Point) -> Point {
-    let center = Point::new(28.0, 12.0);
-    let zoom = 10.0;
-    let rect_center = Point::new(200.0, 150.0);
-    let dx = world.x - center.x;
-    let dy = world.y - center.y;
-    Point::new(rect_center.x + dx * zoom, rect_center.y - dy * zoom)
+    pcbcraft_geom::view::board_view_screen(
+        world,
+        Point::new(28.0, 12.0),
+        10.0,
+        Point::new(200.0, 150.0),
+    )
 }
 
 /// Pad 1 on screen matches its board position and the same layout camera the canvas uses.
@@ -176,46 +176,147 @@ fn rotation_is_counter_clockwise_in_copper_and_placement_on_both_sides() -> T {
     Ok(())
 }
 
-#[test]
-fn the_generated_soic_counts_counter_clockwise_from_the_top_left() -> T {
-    let params = LandPatternParams {
-        name: "SOIC8".into(),
+/// Land pattern inputs for generated families, with every optional field set like
+/// `nominal_params` in `crates/library/tests/footprint_generate.rs`.
+fn family_land_params(
+    name: String,
+    pitch: f64,
+    pin_count: u32,
+    body_length: f64,
+    body_width: f64,
+    row_spacing: f64,
+) -> LandPatternParams {
+    LandPatternParams {
+        name,
         description: String::new(),
         keywords: String::new(),
-        pitch: 1.27,
-        pin_count: 8,
-        body_length: 4.9,
-        body_width: 3.9,
-        row_spacing: 0.0,
+        pitch,
+        pin_count,
+        body_length,
+        body_width,
+        row_spacing,
         lead_width: 0.0,
         pad_length: 0.0,
         lead_diameter: 0.0,
         grid_rows: 0,
         grid_cols: 0,
         thermal_size: 0.0,
-    };
-    let def = generate_footprint("soic", LandPatternDensity::Nominal, &params)?;
-    let mut at = Vec::new();
-    for number in 1..=8 {
-        let pad = def
-            .pads
-            .iter()
-            .find(|p| p.number == number.to_string())
-            .ok_or("missing pad")?;
-        at.push(pcbcraft_doc::place_local(
-            Point::default(),
-            0.0,
-            pad.position,
-        ));
     }
-    let one = at.first().copied().ok_or("no pads")?;
-    assert!(one.x < 0.0 && one.y > 0.0, "pin 1 is top left: {one:?}");
+}
+
+fn place_generated(family: &str, params: LandPatternParams) -> Result<Session, String> {
+    let name = params.name.clone();
+    let def = generate_footprint(family, LandPatternDensity::Nominal, &params)?;
+    let pad_numbers: std::collections::BTreeSet<_> = def
+        .pads
+        .iter()
+        .filter(|p| !p.number.is_empty())
+        .map(|p| p.number.as_str())
+        .collect();
+    let mut s = Session::sample().map_err(|e| e.to_string())?;
+    run(
+        &mut s,
+        "library.footprint.upsert",
+        json!({"definition": def}),
+    )?;
+    let part = s
+        .project
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "R1")
+        .ok_or("no R1")?;
+    // R1 is wired in the sample, so pins 1 and 2 keep their nets and only the
+    // missing pad numbers are added.
+    for number in pad_numbers {
+        if part.pins.iter().all(|pin| pin.number != number) {
+            part.pins.push(Pin {
+                number: number.into(),
+                ..Default::default()
+            });
+        }
+    }
+    let component = part.id;
+    run(
+        &mut s,
+        "footprint.assign_custom",
+        json!({"id": component, "name": name}),
+    )?;
+    run(&mut s, "board.sync", json!({}))?;
+    Ok(s)
+}
+
+/// Numbered pads in order on the board follow the generator, not a mirror of it.
+fn assert_pins_count_counter_clockwise(s: &Session, label: &str, pin_count: u32) -> T {
+    let component = s
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .ok_or("no R1")?
+        .id;
+    let f = s
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|fp| fp.component == component)
+        .ok_or("R1 has no footprint")?;
+    let mut at = Vec::new();
+    for number in 1..=pin_count {
+        at.push(
+            f.pad_position(&number.to_string())
+                .ok_or_else(|| format!("pad {number} is missing"))?,
+        );
+    }
+    let one = at[0];
+    assert!(
+        one.x < f.position.x && one.y > f.position.y,
+        "{label}: pin 1 is top left of the part: {one:?} at {pos:?}",
+        pos = f.position
+    );
     let area: f64 = at
         .iter()
         .zip(at.iter().cycle().skip(1))
         .map(|(a, b)| a.x * b.y - b.x * a.y)
         .sum();
-    assert!(area > 0.0, "pins count counter clockwise: {at:?}");
+    assert!(
+        area > 0.0,
+        "{label}: pads 1 to {pin_count} count counter clockwise on the board: {at:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_generated_footprint_is_not_mirrored_on_the_board() -> T {
+    // Family, pitch, pin count, body length, body width and lead span (0 is typical).
+    let families: [(&str, f64, u32, f64, f64, f64); 12] = [
+        ("dip", 2.54, 8, 9.27, 6.35, 0.0),
+        ("sot", 0.95, 3, 2.9, 1.3, 0.0),
+        ("sot", 0.95, 5, 2.9, 1.6, 0.0),
+        ("sot", 0.95, 6, 2.9, 1.6, 0.0),
+        ("soic", 1.27, 8, 4.9, 3.9, 0.0),
+        ("tssop", 0.65, 14, 5.0, 4.4, 0.0),
+        ("ssop", 0.65, 14, 6.2, 5.3, 0.0),
+        ("msop", 0.65, 8, 3.0, 3.0, 0.0),
+        ("dfn", 0.5, 8, 2.0, 2.0, 0.0),
+        ("qfn", 0.5, 32, 5.0, 5.0, 0.0),
+        ("qfp", 0.5, 48, 7.0, 7.0, 9.0),
+        ("qfp", 0.8, 32, 7.0, 7.0, 0.0),
+    ];
+    for (family, pitch, pin_count, body_length, body_width, row_spacing) in families {
+        let label = format!("{family}-{pin_count}");
+        let params = family_land_params(
+            label.clone(),
+            pitch,
+            pin_count,
+            body_length,
+            body_width,
+            row_spacing,
+        );
+        let s = place_generated(family, params).map_err(|e| format!("{label}: {e}"))?;
+        assert_pins_count_counter_clockwise(&s, &label, pin_count)
+            .map_err(|e| format!("{label}: {e}"))?;
+    }
     Ok(())
 }
 

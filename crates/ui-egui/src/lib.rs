@@ -69,10 +69,12 @@ mod library;
 mod library_builtin;
 mod library_collection_file;
 mod library_dock;
+mod library_dock_header;
 mod library_dock_led_tvs;
 mod library_dock_network;
 mod library_dock_part;
 mod library_dock_passive;
+mod library_dock_polar_cap;
 mod library_dock_series;
 mod library_drop;
 mod library_online;
@@ -80,6 +82,7 @@ mod library_online_update;
 mod library_quality;
 mod library_rank;
 mod library_workspace;
+mod manufacture_coverage;
 mod mcu_pin_table;
 mod minimap;
 mod mixed_line;
@@ -122,6 +125,8 @@ mod sheet_lit;
 mod sheet_rows;
 mod sheet_shape_tool;
 mod sheet_text_tool;
+#[cfg(feature = "shots")]
+mod shots;
 mod showcase;
 mod si_findings;
 mod sources;
@@ -153,7 +158,7 @@ use pcbcraft_doc::{Id, PanelSeparation, PinRef, Project, TEMPLATES};
 use pcbcraft_geom::Point;
 use pcbcraft_mcp::SharedSession;
 use pcbcraft_text::t;
-#[cfg(test)]
+#[cfg(any(test, feature = "shots"))]
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use targets::TapButton;
@@ -1717,7 +1722,7 @@ pub struct App {
     tour: tour::Controller,
     datasheet: datasheet_reader::State,
     datasheet_pane: datasheet::Pane,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     icon_rects: BTreeMap<String, Rect>,
     /// This design's autosave slot, while the desktop has a recovery folder.
     autosave: Option<pcbcraft_engine::recovery::Autosaver>,
@@ -1749,6 +1754,8 @@ pub struct App {
     browser_recovery_forget: bool,
     /// After Discard, do not write recovery again until the session revision changes.
     browser_recovery_skip_store_at_revision: Option<u64>,
+    /// Browser build could not refresh recovery; show the top warning until storage works.
+    browser_recovery_store_warning: Option<browser_recovery::RecoveryStoreOutcome>,
     /// Stored position for the sheet text tool while waiting for text input.
     sheet_text_position: Option<Point>,
     /// The text the user is typing for the sheet text tool.
@@ -2397,6 +2404,27 @@ impl App {
         } else {
             tab
         };
+        let tour = {
+            let tours = tour::data::embedded_for_shell();
+            let mut catalog = Vec::new();
+            for t in tours.tour {
+                if let (Some(ws), Some(tr)) = (
+                    tour::state::WorkspaceId::parse(&t.workspace),
+                    tour::state::Trigger::parse(&t.trigger),
+                ) {
+                    catalog.push(tour::state::TourMeta {
+                        id: t.id,
+                        version: t.version,
+                        trigger: tr,
+                        workspace: ws,
+                        step_count: t.steps.len(),
+                    });
+                }
+            }
+            #[cfg(test)]
+            catalog.extend(tour::state::e2e_fixture_catalog());
+            tour::Controller::for_shell_at_app_create(catalog, capture.as_deref())
+        };
         let mut app = Self {
             session,
             assistant: assistant::State::default(),
@@ -2646,35 +2674,8 @@ impl App {
             compare_diff: None,
             compare_tint: std::collections::BTreeMap::new(),
             library,
-            tour: {
-                let tours = tour::data::embedded_for_shell();
-                let mut catalog = Vec::new();
-                for t in tours.tour {
-                    if let (Some(ws), Some(tr)) = (
-                        tour::state::WorkspaceId::parse(&t.workspace),
-                        tour::state::Trigger::parse(&t.trigger),
-                    ) {
-                        catalog.push(tour::state::TourMeta {
-                            id: t.id,
-                            version: t.version,
-                            trigger: tr,
-                            workspace: ws,
-                            step_count: t.steps.len(),
-                        });
-                    }
-                }
-                #[cfg(test)]
-                catalog.extend(tour::state::e2e_fixture_catalog());
-                let controller = tour::Controller::new(catalog);
-                #[cfg(test)]
-                let controller = {
-                    let mut quiet = controller;
-                    quiet.set_unprompted_offers(false);
-                    quiet
-                };
-                controller
-            },
-            #[cfg(test)]
+            tour,
+            #[cfg(any(test, feature = "shots"))]
             icon_rects: BTreeMap::new(),
             autosave,
             recovery_open: !recovery_offer.is_empty(),
@@ -2691,6 +2692,7 @@ impl App {
             browser_recovery_banner: false,
             browser_recovery_forget: false,
             browser_recovery_skip_store_at_revision: None,
+            browser_recovery_store_warning: None,
             sheet_text_position: None,
             sheet_text_input: String::new(),
         };
@@ -3076,6 +3078,11 @@ impl App {
             }
         }
     }
+    #[cfg(any(test, feature = "shots"))]
+    pub(crate) fn tool_call(&mut self, name: &str, args: Value) -> bool {
+        self.tool_call_impl(name, args)
+    }
+
     /// Runs an MCP tool by name and refreshes local project state on success.
     ///
     /// # Rules
@@ -3086,7 +3093,12 @@ impl App {
     ///
     /// # Do not
     /// - Call engine handlers directly; tools wrap the same session as the CLI.
+    #[cfg(not(any(test, feature = "shots")))]
     fn tool_call(&mut self, name: &str, args: Value) -> bool {
+        self.tool_call_impl(name, args)
+    }
+
+    fn tool_call_impl(&mut self, name: &str, args: Value) -> bool {
         if self.browser && browser::needs_desktop(name) {
             self.message = browser::refusal();
             return false;
@@ -3264,9 +3276,18 @@ impl App {
             }
         }
     }
+    #[cfg(any(test, feature = "shots"))]
+    pub(crate) fn change_tab(&mut self, tab: Tab) {
+        self.change_tab_impl(tab);
+    }
+
     /// Switches the main tab, normalizes selection across schematic and board, resets the tool.
-    ///
+    #[cfg(not(any(test, feature = "shots")))]
     fn change_tab(&mut self, tab: Tab) {
+        self.change_tab_impl(tab);
+    }
+
+    fn change_tab_impl(&mut self, tab: Tab) {
         if tab != Tab::Pcb {
             self.key_cursor = None;
         }
@@ -5846,27 +5867,23 @@ impl App {
                 }
                 ui.horizontal_wrapped(|ui| {
                     if !picks && ui
-                        .button("Run compare")
-                        .on_hover_text(
-                            "Load the baseline file and highlight what changed in the open design.",
-                        )
+                        .button(t!("menu.file.compare.run"))
+                        .on_hover_text(t!("menu.file.compare.run.tip"))
                         .clicked()
                         && let Err(err) = self.run_design_compare()
                     {
                         self.message = err;
                     }
                     if ui
-                        .button("Show text report")
-                        .on_hover_text(
-                            "Open a scrollable list of every change, for copying into a review note.",
-                        )
+                        .button(t!("menu.file.compare.show_report"))
+                        .on_hover_text(t!("menu.file.compare.show_report.tip"))
                         .clicked()
                     {
                         self.compare_report_open = true;
                     }
                     if ui
-                        .button("Stop comparing")
-                        .on_hover_text("Clear highlights and return to normal editing.")
+                        .button(t!("menu.file.compare.stop"))
+                        .on_hover_text(t!("menu.file.compare.stop.tip"))
                         .clicked()
                     {
                         self.compare_diff = None;
@@ -7969,6 +7986,7 @@ impl App {
                 .show(ui, |ui| self.analyze_properties(ui));
             return;
         }
+        let manufacture_tab = self.tab == Tab::PlotFiles;
         if self.tab == Tab::Files {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -7992,6 +8010,9 @@ impl App {
                 {
                     let ui = &mut padded.content_ui;
                     ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
+                    if manufacture_tab {
+                        self.manufacture_probe_coverage_section(ui);
+                    }
                     if matches!(
                         self.tool,
                         Tool::DrawLayer | Tool::Hole | Tool::Fiducial | Tool::Cutout
@@ -8957,10 +8978,16 @@ impl App {
         }
     }
 
-    /// Record a control rectangle for scripted screenshots (e2e tests only).
+    /// Record a control rectangle for scripted screenshots (e2e tests and shots).
     fn record_icon(&mut self, _id: &str, _rect: Rect) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "shots"))]
         self.icon_rects.insert(_id.to_owned(), _rect);
+    }
+
+    /// Toolbar and canvas icon hit areas from the last frame (stories and shots).
+    #[cfg(any(test, feature = "shots"))]
+    pub(crate) fn icon_rects(&self) -> &BTreeMap<String, Rect> {
+        &self.icon_rects
     }
 
     /// A toolbar tooltip with the tool's hotkey and modifier lines added.
@@ -9100,7 +9127,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.repaint = Some(ctx.clone());
         pcbcraft_text::activate(&self.catalog);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "shots"))]
         self.icon_rects.clear();
         self.refresh();
         // Folder linking finishes on a worker thread; poll every frame so the table
@@ -9138,6 +9165,7 @@ impl App {
         self.edit_events(&ctx);
         self.header(ui);
         self.browser_recovery_banner(ui);
+        self.browser_recovery_store_warning_banner(ui);
         self.footer(ui);
         self.renumber_window(&ctx);
         self.rules_dialog_window(&ctx);
@@ -9655,7 +9683,7 @@ mod tests {
             "sync moved into the Edit menu"
         );
         let fit = app
-            .icon_rects
+            .icon_rects()
             .get("canvas-fit")
             .copied()
             .ok_or("a floating Fit icon sits in the work area")?;
@@ -9669,7 +9697,7 @@ mod tests {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         let handle = app
-            .icon_rects
+            .icon_rects()
             .get("handle-rotate")
             .copied()
             .ok_or("a selected part grows a Rotate handle beside it")?;
@@ -10272,7 +10300,7 @@ mod tests {
             ["ImportCache::", "default("].concat(),
             ["ModelCache::", "default("].concat(),
         ];
-        let allowed = ["sources.rs", "library_workspace/mod.rs"];
+        let allowed = ["sources.rs", "library_workspace/mod.rs", "shots/mod.rs"];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut offenders = Vec::new();
         let mut stack = vec![root.clone()];
@@ -11571,10 +11599,33 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn create_with_capture_suppresses_unprompted_first_launch_tour_offer() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(
+            shared,
+            Preferences::default(),
+            Some("showcase-analyze".into()),
+            None,
+        );
+        if app.preferences.tour_first_launch_done {
+            return Err("expected default preferences to leave first launch open".into());
+        }
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let title = pcbcraft_text::lookup("tour.card.first_launch.title", &[]);
+        if e2e::support::paints_text(&ctx, &mut app, &title)? {
+            return Err("capture mode must not offer the first-launch tour card".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod e2e;
+#[cfg(any(test, feature = "shots"))]
+pub(crate) mod e2e_session;
 
 #[cfg(test)]
 mod vendor_integrations_tests {

@@ -1,5 +1,5 @@
 //! The tool bar row under the tab nav: Layout and Schematic tool buttons, route
-//! options on Layout, and the schematic Add menu, drawn with the kit and never clipped.
+//! options on Layout, and the schematic Draw and Add menus, drawn with the kit and never clipped.
 //!
 //! Context: design system 5.14 and the Layout mockup. One 40 high row; tools that do not
 //! fit the width move into a "More" menu, so the row never scrolls or cuts a label.
@@ -16,6 +16,7 @@
 //! # Do not
 //! - Add a tool button anywhere else; add an `Item` here.
 use super::*;
+use crate::a11y::Named;
 use crate::fonts::{self, Role};
 use crate::theme::{self, Tokens};
 use crate::ui_kit::button::{self, Kind, Size};
@@ -29,6 +30,7 @@ enum Act {
     Select,
     Move,
     Add,
+    SheetDraw,
     NetLabel,
     PowerLabel,
     Bus,
@@ -225,47 +227,15 @@ impl App {
                 Act::NoConnect,
                 false,
             );
-            let sch_shapes = [
-                (
-                    sheet_shape_tool::SheetShapeKind::Line,
-                    "tool-line",
-                    "line",
-                    t!("board.tool_strip.line"),
-                    t!("schematic.shape.line.tip"),
-                ),
-                (
-                    sheet_shape_tool::SheetShapeKind::Rect,
-                    "tool-box",
-                    "box",
-                    t!("board.tool_strip.box"),
-                    t!("schematic.shape.rect.tip"),
-                ),
-                (
-                    sheet_shape_tool::SheetShapeKind::Circle,
-                    "tool-circle",
-                    "circle",
-                    t!("board.tool_strip.circle"),
-                    t!("schematic.shape.circle.tip"),
-                ),
-                (
-                    sheet_shape_tool::SheetShapeKind::Arc,
-                    "tool-arc",
-                    "arc",
-                    t!("schematic.shape.arc"),
-                    t!("schematic.shape.arc.tip"),
-                ),
-                (
-                    sheet_shape_tool::SheetShapeKind::Polygon,
-                    "tool-outline",
-                    "board-outline",
-                    t!("board.tool_strip.outline"),
-                    t!("schematic.shape.polygon.tip"),
-                ),
-            ];
-            for (i, (kind, id, icon, label, tip)) in sch_shapes.into_iter().enumerate() {
-                let armed = matches!(self.tool, Tool::SheetShape(active) if active == kind);
-                push(id, icon, label, tip, armed, Act::SheetShape(kind), i == 0);
-            }
+            push(
+                "tool-draw",
+                "shapes",
+                t!("schematic.tool_strip.draw"),
+                t!("schematic.tool_strip.draw.tip"),
+                false,
+                Act::SheetDraw,
+                true,
+            );
             push(
                 "tool-text",
                 "text",
@@ -507,6 +477,11 @@ impl App {
             );
         }
         if self.tab == Tab::Schematic {
+            let draw_menu = self.draw_menu();
+            if let Some(item) = out.iter_mut().find(|i| i.act == Act::SheetDraw) {
+                item.armed = draw_menu.iter().any(|m| m.armed);
+                item.menu = draw_menu;
+            }
             let menu = self.add_menu();
             if let Some(item) = out.iter_mut().find(|i| i.act == Act::Add) {
                 item.armed = menu.iter().any(|m| m.armed);
@@ -514,6 +489,74 @@ impl App {
             }
         }
         out
+    }
+
+    /// The shape kinds the Draw menu offers on the schematic, in menu order.
+    ///
+    /// # Rules
+    /// - Each entry arms the sheet shape tool; the tool stays armed until Esc.
+    /// - Ids stay `tool-<kind>` so a story finds an entry by its name.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/sheet_shape_tool.rs (`SheetShapeKind`)
+    ///
+    /// # Do not
+    /// - Put Text here; it stays on the strip.
+    fn draw_menu(&self) -> Vec<Item> {
+        let entry = |id, icon, label: String, tip: String, armed, act| Item {
+            id,
+            icon,
+            label,
+            tip,
+            armed,
+            act,
+            divider: false,
+            menu: Vec::new(),
+        };
+        let shapes = [
+            (
+                sheet_shape_tool::SheetShapeKind::Line,
+                "tool-line",
+                "line",
+                t!("board.tool_strip.line"),
+                t!("schematic.shape.line.tip"),
+            ),
+            (
+                sheet_shape_tool::SheetShapeKind::Rect,
+                "tool-box",
+                "box",
+                t!("board.tool_strip.box"),
+                t!("schematic.shape.rect.tip"),
+            ),
+            (
+                sheet_shape_tool::SheetShapeKind::Circle,
+                "tool-circle",
+                "circle",
+                t!("board.tool_strip.circle"),
+                t!("schematic.shape.circle.tip"),
+            ),
+            (
+                sheet_shape_tool::SheetShapeKind::Arc,
+                "tool-arc",
+                "arc",
+                t!("schematic.shape.arc"),
+                t!("schematic.shape.arc.tip"),
+            ),
+            (
+                sheet_shape_tool::SheetShapeKind::Polygon,
+                "tool-outline",
+                "board-outline",
+                t!("board.tool_strip.outline"),
+                t!("schematic.shape.polygon.tip"),
+            ),
+        ];
+        shapes
+            .into_iter()
+            .map(|(kind, id, icon, label, tip)| {
+                let armed = matches!(self.tool, Tool::SheetShape(active) if active == kind);
+                entry(id, icon, label, tip, armed, Act::SheetShape(kind))
+            })
+            .collect()
     }
 
     /// The kinds the Add menu offers on the schematic, in menu order.
@@ -527,7 +570,7 @@ impl App {
     /// - crates/ui-egui/src/tool_modifiers.rs (tool tips)
     ///
     /// # Do not
-    /// - Put a strip drawing tool here: lines, boxes and sheet text stay on the strip.
+    /// - Put a strip drawing tool here: sheet shapes live under Draw; text stays on the strip.
     fn add_menu(&self) -> Vec<Item> {
         use tool_modifiers::ToolKind;
         let entry = |id, icon, label: String, tip: String, armed, act| Item {
@@ -610,7 +653,7 @@ impl App {
         match act {
             Act::Select => self.tool = Tool::Select,
             Act::Move => self.tool = Tool::Move,
-            Act::Add => {}
+            Act::Add | Act::SheetDraw => {}
             Act::NetLabel => {
                 self.clear_wire_draft();
                 self.tool = Tool::SchematicLabel(wire_canvas::SchematicLabelKind::Local);
@@ -787,17 +830,17 @@ impl App {
                     egui::Popup::menu(&r).show(|ui| {
                         ui.set_min_width(200.0);
                         for entry in &item.menu {
-                            if ui
+                            let row = ui
                                 .selectable_label(
                                     entry.armed,
                                     fonts::text(Role::Body, entry.label.clone()),
                                 )
-                                .on_hover_text(&entry.tip)
-                                .clicked()
-                            {
+                                .on_hover_text(&entry.tip);
+                            if row.clicked() {
                                 action = Some(entry.act);
                                 ui.close();
                             }
+                            row.named(&entry.label);
                         }
                     });
                 }
@@ -836,14 +879,14 @@ impl App {
                     });
                     for item in flat {
                         let label = item.label.clone();
-                        if ui
-                            .selectable_label(item.armed, fonts::text(Role::Body, label))
-                            .on_hover_text(&item.tip)
-                            .clicked()
-                        {
+                        let row = ui
+                            .selectable_label(item.armed, fonts::text(Role::Body, label.clone()))
+                            .on_hover_text(&item.tip);
+                        if row.clicked() {
                             action = Some(item.act);
                             ui.close();
                         }
+                        row.named(&label);
                     }
                 });
             }

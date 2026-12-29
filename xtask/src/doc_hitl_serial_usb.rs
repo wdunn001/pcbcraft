@@ -37,6 +37,28 @@ fn check_text(text: &str) -> Vec<String> {
     };
     need(
         &mut errors,
+        text.contains("Part of #469")
+            && text.contains("SIM-7-01")
+            && text.contains("Depends on: #562"),
+        "expected status line to tie SIM-7-01 to epic #469 and dependency #562",
+    );
+    need(
+        &mut errors,
+        text.contains("Version one adds one native dependency"),
+        "expected version one native dependency statement",
+    );
+    need(
+        &mut errors,
+        !text.contains("first release ships native only"),
+        "must not use retired first-release-native-only wording",
+    );
+    need(
+        &mut errors,
+        !text.contains("browser when APIs land"),
+        "must not use retired browser-when-APIs-land wording",
+    );
+    need(
+        &mut errors,
         text.contains("SerialPort") && text.contains("UsbDevice"),
         "expected trait names SerialPort and UsbDevice",
     );
@@ -122,16 +144,11 @@ fn check_text(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn docs_check_serial_usb_traits() -> Result<(), String> {
-        let root = crate::root()?;
-        check(&root)
-    }
 
     fn sample_adr_pins() -> &'static str {
-        "SerialPort UsbDevice WebSerial WebUSB\n\
+        "Part of #469 SIM-7-01 Depends on: #562\n\
+         Version one adds one native dependency\n\
+         SerialPort UsbDevice WebSerial WebUSB\n\
          | WebSerial | 89 |\n| WebUSB | 61 |\nFirefox 151\n\
          Unavailable navigator.serial navigator.usb\n\
          serialport 4.10.1 MPL-2.0 default-features = false libudev\n\
@@ -145,10 +162,11 @@ mod tests {
     fn missing_unavailable_fails() -> Result<(), String> {
         let sample = sample_adr_pins().replace("Unavailable", "");
         let errs = check_text(&sample);
-        if errs.is_empty() {
-            return Err("expected missing Unavailable to fail".into());
+        if errs.iter().any(|e| e.contains("Unavailable")) {
+            Ok(())
+        } else {
+            Err(format!("expected Unavailable error, got {errs:?}"))
         }
-        Ok(())
     }
 
     #[test]
@@ -175,9 +193,43 @@ mod tests {
 
     #[test]
     fn check_reads_adr_from_disk() -> Result<(), String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .ok_or("no parent")?;
-        check(root)
+        check(&crate::root()?)
+    }
+
+    #[test]
+    fn missing_status_epic_fails() -> Result<(), String> {
+        let sample = sample_adr_pins().replace("Part of #469", "");
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("epic #469")) {
+            Ok(())
+        } else {
+            Err(format!("expected epic status error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn obsolete_first_release_wording_fails() -> Result<(), String> {
+        let sample = format!("{} first release ships native only", sample_adr_pins());
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("first-release-native-only")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected retired first-release wording error, got {errs:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn obsolete_browser_when_apis_wording_fails() -> Result<(), String> {
+        let sample = format!("{} browser when APIs land", sample_adr_pins());
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("browser-when-APIs-land")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected retired browser-when-APIs error, got {errs:?}"
+            ))
+        }
     }
 }

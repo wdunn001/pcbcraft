@@ -63,3 +63,25 @@ pub fn pin_kind_from_library_string(raw: &str) -> (PinKind, bool) {
     };
     (kind, false)
 }
+
+/// Map a [`PinKind`] to an electrical type accepted by project validation.
+///
+/// # Rules
+/// - Strings must be members of `PIN_ELECTRICAL_TYPES` in `crates/doc/src/lib.rs`.
+/// - `Analog`, `Mechanical` and `Thermal` use `passive` because the ERC matrix has no row for them.
+/// - `OpenDrain` uses `open_emitter`, the closest accepted output style name.
+pub fn pin_electrical_type_for_kind(kind: PinKind) -> &'static str {
+    match kind {
+        PinKind::PowerIn => "power_in",
+        PinKind::PowerOut => "power_out",
+        PinKind::Input => "input",
+        PinKind::Output => "output",
+        PinKind::Bidirectional => "bidirectional",
+        PinKind::OpenDrain => "open_emitter",
+        PinKind::OpenCollector => "open_collector",
+        PinKind::TriState => "tri_state",
+        PinKind::Passive => "passive",
+        PinKind::Analog | PinKind::Mechanical | PinKind::Thermal => "passive",
+        PinKind::NoConnect => "no_connect",
+    }
+}

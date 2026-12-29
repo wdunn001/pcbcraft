@@ -7,6 +7,8 @@
 //! - crates/engine/src/lib.rs
 //! - crates/mcp/src/lib.rs (`--control` bridge)
 //! - apps/pcbcraft/src/providers.rs
+//! - apps/pcbcraft/src/system_language.rs
+//! - crates/text/src/lib.rs
 
 // Release builds on Windows are a window program, so no console opens behind it.
 #![cfg_attr(
@@ -17,6 +19,7 @@
 mod collab_cloud;
 mod distributor_http;
 mod host;
+mod system_language;
 // The transport behind the Library tab's Online source. Its background read and
 // cache purge helpers are for the settings page and are not called yet.
 #[allow(dead_code)]
@@ -99,6 +102,7 @@ fn sheet_capture_flags(args: &[String]) -> (bool, Option<String>) {
 
 /// Parses the arguments, starts the control bridge when asked and runs the window.
 fn main() -> eframe::Result {
+    system_language::apply_display_language_hint();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let option = |key: &str| {
         args.iter()

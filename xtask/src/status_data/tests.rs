@@ -951,6 +951,42 @@ fn a_next_link_to_another_host_is_refused() {
     assert_eq!(calls, 1);
 }
 
+#[test]
+fn next_path_reads_next_when_link_commas_have_no_space() -> Result<(), String> {
+    let link = concat!(
+        "<https://api.github.com/list?after=c0>; rel=\"prev\",",
+        "<https://api.github.com/list?after=c1>; rel=\"next\""
+    );
+    assert_eq!(next_path(link)?, Some("list?after=c1".to_string()));
+    Ok(())
+}
+
+#[test]
+fn api_pages_stops_when_link_has_no_next_not_on_short_page() -> Result<(), String> {
+    struct OneFullPageNoLink;
+    impl ApiClient for OneFullPageNoLink {
+        fn get(&mut self, _path: &str, _etag: Option<&str>) -> Result<ApiReply, String> {
+            Ok(ApiReply {
+                status: 200,
+                body: format!(
+                    "[{}]",
+                    (0..100)
+                        .map(|i| i.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                etag: None,
+                rate_remaining: None,
+                link: None,
+            })
+        }
+    }
+    let mut client = OneFullPageNoLink;
+    let (items, _) = api_pages(&mut client, &mut RequestStats::default(), "list", None)?;
+    assert_eq!(items.map(|list| list.len()), Some(100));
+    Ok(())
+}
+
 fn check_doc(yaml: &str, doc: &Value) -> Result<Vec<String>, String> {
     check_feature_rules(yaml, doc)
 }

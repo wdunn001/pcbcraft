@@ -351,8 +351,9 @@ impl App {
         if self.tab == Tab::Pcb
             && let Some(i) = self.outline_ui.corner()
         {
-            self.outline_ui.clear_pick();
-            self.shape_remove_corner(i);
+            if self.shape_remove_corner(i) {
+                self.outline_ui.clear_pick();
+            }
             return true;
         }
         false
@@ -387,7 +388,7 @@ impl App {
         matches!(part, Some(CutoutHandle::Corner(_)))
     }
 
-    /// Arrow keys move the picked side and Escape drops a drag.
+    /// Arrow keys move the picked side when the keyboard cursor is off; Escape drops a drag.
     pub(crate) fn shape_keys(&mut self, ctx: &egui::Context) {
         if self.command_open || self.prefs_ui.open {
             return;
@@ -418,10 +419,15 @@ impl App {
         if step == (0.0, 0.0) || self.tab != Tab::Pcb {
             return;
         }
+        if self.key_cursor.is_some() {
+            return;
+        }
         let delta = Point::new(step.0, step.1);
         if let Some((shape, CutoutHandle::Side(i))) = self.picked_part() {
             self.move_shape_side(&shape, i, delta);
-        } else if let Some(i) = self.outline_ui.side() {
+        } else if let Some((shape, CutoutHandle::Curve(i))) = self.picked_part() {
+            self.move_shape_side(&shape, i, delta);
+        } else if let Some(i) = self.outline_ui.side_move_segment() {
             self.outline_move_side(i, delta);
         }
     }
@@ -960,5 +966,78 @@ mod tests {
             part_at(&shape, Point::new(30.7, 16.0), 10.0),
             Some(CutoutHandle::Curve(1))
         );
+    }
+
+    #[test]
+    fn delete_on_a_three_corner_outline_keeps_the_corner_pick() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.change_tab(Tab::Pcb);
+        app.run(
+            "board.set_outline",
+            json!({"points": [
+                {"x":0.0,"y":0.0},
+                {"x":60.0,"y":0.0},
+                {"x":0.0,"y":40.0}
+            ]}),
+        );
+        assert!(
+            app.try_pick_outline(Point::new(0.0, 0.0), 20.0),
+            "a corner should be picked: {}",
+            app.message
+        );
+        assert!(app.remove_picked_corner());
+        assert!(
+            app.outline_ui.corner().is_some(),
+            "the corner pick stays when removal fails: {}",
+            app.message
+        );
+        Ok(())
+    }
+
+    fn press_arrow(ctx: &egui::Context, key: egui::Key) {
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        });
+    }
+
+    #[test]
+    fn shape_keys_ignore_arrows_while_the_keyboard_cursor_is_on() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.change_tab(Tab::Pcb);
+        app.run(
+            "board.set_outline",
+            json!({"points": [
+                {"x":0.0,"y":0.0},
+                {"x":60.0,"y":0.0},
+                {"x":60.0,"y":40.0},
+                {"x":0.0,"y":40.0}
+            ]}),
+        );
+        assert!(
+            app.try_pick_outline(Point::new(20.0, 0.0), 20.0),
+            "a side should be picked: {}",
+            app.message
+        );
+        let before = app.project.board.outline.clone();
+        app.key_cursor = Some(Point::new(30.0, 15.0));
+        let ctx = egui::Context::default();
+        press_arrow(&ctx, egui::Key::ArrowRight);
+        app.shape_keys(&ctx);
+        assert_eq!(
+            app.project.board.outline, before,
+            "arrow nudge should wait for the keyboard cursor to finish: {}",
+            app.message
+        );
+        Ok(())
     }
 }

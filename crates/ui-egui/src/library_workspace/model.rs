@@ -172,19 +172,33 @@ pub(crate) fn auto_align_translation(
 }
 
 impl App {
+    /// Footprint used for model editing and matched previews when a project copy exists.
+    pub(super) fn library_effective_footprint(&self, card: &Card) -> Option<FootprintDefinition> {
+        let def = self.dock_card_footprint(card)?;
+        Some(
+            self.project
+                .library
+                .footprints
+                .iter()
+                .find(|f| f.name == def.name)
+                .cloned()
+                .unwrap_or(def),
+        )
+    }
+
     /// The footprint of the showing part, and whether it is in this project's library (so
     /// its model can be edited).
     fn library_model_footprint(&self, card: &Card) -> Option<(FootprintDefinition, bool)> {
-        let def = self.dock_card_footprint(card)?;
+        let card_def = self.dock_card_footprint(card)?;
         match self
             .project
             .library
             .footprints
             .iter()
-            .find(|f| f.name == def.name)
+            .find(|f| f.name == card_def.name)
         {
             Some(own) => Some((own.clone(), true)),
-            None => Some((def, self.project.library.allow_library_footprint_edits)),
+            None => Some((card_def, self.project.library.allow_library_footprint_edits)),
         }
     }
 

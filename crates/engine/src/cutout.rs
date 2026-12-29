@@ -82,7 +82,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "board.cutout.remove_point",
-            description: "Remove one corner of a board cutout; at least two remain when arcs close the loop, otherwise at least three",
+            description: "Remove one corner of a board cutout; at least three corners remain",
             input_schema: schema(json!({"id":id_schema(),"index":index}), &["id", "index"]),
         },
         CommandSpec {
@@ -532,11 +532,8 @@ fn remove_point(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: PointIndex = parse(params)?;
     let (mut points, mut arcs) = corners(p, a.id)?;
     check_index(&points, a.index)?;
-    let min_corners = if arcs.is_empty() { 3 } else { 2 };
-    if points.len() <= min_corners {
-        return Err(bad(
-            "a cutout shape needs at least three corners, or two when arcs close the loop",
-        ));
+    if points.len() <= 3 {
+        return Err(bad("a cutout shape needs at least three corners"));
     }
     let before = (a.index + points.len() - 1) % points.len();
     arcs[before] = None;
@@ -658,6 +655,28 @@ mod tests {
             extent(&s, s.project.board.cutouts[0].id)?,
             (10.0, 8.0, 20.0, 18.0),
         );
+        Ok(())
+    }
+
+    #[test]
+    fn remove_point_keeps_at_least_three_corners_even_with_arcs() -> Result<(), Error> {
+        let mut s = board()?;
+        s.execute(
+            "board.cutout.add",
+            json!({"points":[{"x":10.0,"y":10.0},{"x":20.0,"y":10.0},{"x":15.0,"y":18.0}],"arcs":[{"x":15.0,"y":8.0},null,null]}),
+            None,
+        )?;
+        let id = s.project.board.cutouts[0].id;
+        assert!(
+            s.execute(
+                "board.cutout.remove_point",
+                json!({"id":id,"index":2}),
+                None
+            )
+            .is_err(),
+            "a three-corner cutout must not shrink further"
+        );
+        assert_eq!(find(&s.project, id)?.edges().0.len(), 3);
         Ok(())
     }
 

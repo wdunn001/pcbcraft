@@ -14,7 +14,7 @@ Open the sample with `cargo run -p pcbcraft -- --sample` and stay on the **Schem
 ## Pick a tool
 
 1. Look at the tool strip under the tabs.
-2. The tools are **Select**, **Move**, **Wire**, **No connect**, the drawing tools (**Line**, **Box**, **Circle**, **Arc**, **Outline** and **Text**), **Add** and **Measure**. **Add** holds **Label**, **Power symbol**, **Bus**, **Bus entry**, **Port**, **Probe** and **Pad**.
+2. The tools are **Select**, **Move**, **Wire**, **No connect**, **Draw**, **Text**, **Add** and **Measure**. **Draw** holds **Line**, **Box**, **Circle**, **Arc** and **Outline**. **Add** holds **Label**, **Power symbol**, **Bus**, **Bus entry**, **Port**, **Probe** and **Pad**.
 3. Hover a tool to read what it does. The active tool is outlined.
 
 Press **Esc** at any time to go back to Select.

@@ -1,6 +1,6 @@
 # ADR 0002: Co-simulation protocol shape, transport and versioning
 
-Status: Proposed. Part of #1365 (roadmap id SIM-8-01). Depends on SIM-5-01 (#1464).
+Status: Accepted. Part of #470 (roadmap id SIM-8-01). Depends on: #562 (SIM-5-01, the in-circuit simulator).
 
 ## 1. Decision
 
@@ -32,8 +32,8 @@ This protocol carries simulation data only. It does not carry code editing comma
 
 ## 6. Plan
 
-1. This page (#1499).
+1. This page (#597).
 2. Protocol specification and message schemas (filed after step 1 merges).
 3. Implementation in crates/sim as a WebSocket server.
 
-Sources: SIM-5-01 research (#1464), WebSocket specification, semantic versioning specification.
+Sources: SIM-5-01 research (#562), WebSocket specification, semantic versioning specification.

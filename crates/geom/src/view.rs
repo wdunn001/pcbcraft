@@ -1,0 +1,48 @@
+//! World to screen mapping for the board layout view (y up, no mirror, no turn).
+//!
+//! # Rules
+//! - Matches `Camera::screen` in `crates/ui-egui/src/lib.rs` when `up` is set,
+//!   `mirror` is false and `turns` is zero.
+//!
+//! # Dependencies
+//! - crates/geom/src/lib.rs `Point`
+//!
+//! # Do not
+//! - Add egui or UI types here; callers pass rectangle centre and zoom in mm.
+use crate::Point;
+
+/// Maps a board world point to screen millimetres for the layout camera.
+///
+/// # Rules
+/// - `center` is the world point at `rect_center`.
+/// - Positive world y moves up on screen when `zoom` is positive.
+pub fn board_view_screen(world: Point, center: Point, zoom: f64, rect_center: Point) -> Point {
+    let dx = world.x - center.x;
+    let dy = world.y - center.y;
+    Point::new(rect_center.x + dx * zoom, rect_center.y - dy * zoom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn board_view_screen_lifts_positive_world_y() {
+        let origin = board_view_screen(
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0),
+            10.0,
+            Point::new(100.0, 100.0),
+        );
+        let above = board_view_screen(
+            Point::new(0.0, 2.0),
+            Point::new(0.0, 0.0),
+            10.0,
+            Point::new(100.0, 100.0),
+        );
+        assert!(
+            (above.y - origin.y + 20.0).abs() < 1e-9,
+            "two mm above the centre sits twenty screen mm higher"
+        );
+    }
+}

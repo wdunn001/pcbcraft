@@ -360,6 +360,49 @@ fn board_camera(mirror: bool, turns: u8) -> Camera {
     }
 }
 
+/// Pan, zoom and centre used by `crates/io/tests/footprint_handedness.rs`.
+const HANDEDNESS_LAYOUT_CENTER: pcbcraft_geom::Point = pcbcraft_geom::Point { x: 28.0, y: 12.0 };
+const HANDEDNESS_LAYOUT_ZOOM: f32 = 10.0;
+const HANDEDNESS_RECT_CENTER: pcbcraft_geom::Point = pcbcraft_geom::Point { x: 200.0, y: 150.0 };
+
+#[test]
+fn footprint_handedness_layout_screen_matches_the_board_camera() {
+    let rect = Rect::from_center_size(
+        egui::Pos2::new(
+            HANDEDNESS_RECT_CENTER.x as f32,
+            HANDEDNESS_RECT_CENTER.y as f32,
+        ),
+        Vec2::new(400.0, 300.0),
+    );
+    let camera = Camera {
+        center: HANDEDNESS_LAYOUT_CENTER,
+        zoom: HANDEDNESS_LAYOUT_ZOOM,
+        mirror: false,
+        turns: 0,
+        up: true,
+    };
+    for world in [
+        pcbcraft_geom::Point::new(26.0, 13.0),
+        pcbcraft_geom::Point::new(30.0, 11.0),
+        pcbcraft_geom::Point::new(28.0, 12.0),
+    ] {
+        let from_geom = pcbcraft_geom::view::board_view_screen(
+            world,
+            HANDEDNESS_LAYOUT_CENTER,
+            f64::from(HANDEDNESS_LAYOUT_ZOOM),
+            HANDEDNESS_RECT_CENTER,
+        );
+        let from_camera = camera.screen(world, rect);
+        assert!(
+            (from_geom.x - f64::from(from_camera.x)).abs() < 1e-6
+                && (from_geom.y - f64::from(from_camera.y)).abs() < 1e-6,
+            "world {world:?}: geom {from_geom:?}, camera ({}, {})",
+            from_camera.x,
+            from_camera.y
+        );
+    }
+}
+
 #[test]
 fn a_newcomer_sees_a_part_at_y_20_twenty_millimetres_above_the_origin() {
     let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));

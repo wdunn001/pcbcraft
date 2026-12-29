@@ -230,4 +230,26 @@ mod tests {
         assert!(fs.write_atomic("/absolute", b"x").is_err());
         assert!(fs.write_atomic("drop/../secret", b"x").is_err());
     }
+
+    #[test]
+    fn memfs_list_returns_sorted_immediate_children() -> Result<(), StoreError> {
+        let (clock, _) = FixedClock::at(1);
+        let fs = MemFs::new(Box::new(clock));
+        fs.write_atomic("dir/a.txt", b"1")?;
+        fs.write_atomic("dir/b.txt", b"2")?;
+        fs.write_atomic("dir/nested/x.txt", b"3")?;
+        fs.write_atomic("other.txt", b"4")?;
+        assert_eq!(fs.list("dir")?, vec!["a.txt", "b.txt"]);
+        assert!(fs.list("").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn memfs_rejects_oversize_write() {
+        use crate::path::MAX_FILE_BYTES;
+        let (clock, _) = FixedClock::at(0);
+        let fs = MemFs::new(Box::new(clock));
+        let huge = vec![0_u8; MAX_FILE_BYTES + 1];
+        assert!(fs.write_atomic("big.bin", &huge).is_err());
+    }
 }

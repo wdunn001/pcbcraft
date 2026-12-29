@@ -1,0 +1,388 @@
+//! Electrolytic and tantalum capacitor generators in the Library dock (issue #975).
+//!
+//! Context: `generate_electrolytic` and `generate_tantalum` build a generic symbol and footprint
+//! from capacitance, voltage rating and a named pinout. The dock lists one card each. Place uses
+//! `part.place` in one undo step.
+//!
+//! # Rules
+//! - Ratings are only what the person enters; invalid input is refused in plain text.
+//! - Pinout names are fixed choices; the pin map shows pin to pad before Place.
+//!
+//! # Dependencies
+//! - crates/library/src/polarized_capacitor_generator.rs
+//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/ui-egui/src/library_dock_passive.rs (value chips and E series)
+//!
+//! # Do not
+//! - Offer a package or pinout the generator does not know.
+
+use crate::library_dock_passive::{SERIES, decade_values, nearest, tolerance_for, value_text};
+use crate::ui_kit::button::{self, Size};
+use crate::{App, Tab, fonts, t};
+use pcbcraft_library::passive_series::{ESeries, PassiveKind};
+use pcbcraft_library::polarized_capacitor_generator::offered_pinouts;
+use pcbcraft_library::{
+    ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
+    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+};
+use serde_json::json;
+
+const VOLTAGES: [&str; 8] = [
+    "6.3 V", "10 V", "16 V", "25 V", "35 V", "50 V", "63 V", "100 V",
+];
+
+/// State for the open electrolytic or tantalum generator card.
+pub(crate) struct PolarCapState {
+    open: Option<PolarCapKind>,
+    series: ESeries,
+    exp: i32,
+    value: f64,
+    voltage: &'static str,
+    pitch: &'static str,
+    case_code: &'static str,
+    pinout_electrolytic: &'static str,
+    pinout_tantalum: &'static str,
+}
+
+impl Default for PolarCapState {
+    fn default() -> Self {
+        Self {
+            open: None,
+            series: ESeries::E12,
+            exp: -6,
+            value: 1e-6,
+            voltage: "16 V",
+            pitch: "P2.5",
+            case_code: "B",
+            pinout_electrolytic: POLAR_CAP_PINOUTS[0].id,
+            pinout_tantalum: POLAR_CAP_PINOUTS[0].id,
+        }
+    }
+}
+
+fn decades() -> std::ops::RangeInclusive<i32> {
+    -9..=-4
+}
+
+pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
+    let q = query.trim().to_lowercase();
+    let mut out = Vec::new();
+    let cards: [(PolarCapKind, &[&str]); 2] = [
+        (
+            PolarCapKind::Electrolytic,
+            &["electrolytic", "radial", "ecap"],
+        ),
+        (PolarCapKind::Tantalum, &["tantalum", "polarized"]),
+    ];
+    for (kind, words) in cards {
+        if q.is_empty() || words.iter().any(|w| q.contains(w)) {
+            out.push(kind);
+        }
+    }
+    out
+}
+
+fn pinout_label(pinout: &PolarCapPinout) -> String {
+    if pinout.positive_pad == "1" {
+        t!("library.dock.polar_cap.pinout.positive_pad_1")
+    } else {
+        t!("library.dock.polar_cap.pinout.positive_pad_2")
+    }
+}
+
+fn pin_map_text(pinout: &PolarCapPinout) -> String {
+    t!(
+        "library.dock.polar_cap.pin_map",
+        pin1 = pinout.pin1_name,
+        pad1 = "1",
+        pin2 = pinout.pin2_name,
+        pad2 = "2"
+    )
+}
+
+impl PolarCapState {
+    #[cfg(test)]
+    pub(crate) fn open_for_test(&self) -> Option<PolarCapKind> {
+        self.open
+    }
+
+    pub(crate) fn is_open(&self, kind: PolarCapKind) -> bool {
+        self.open == Some(kind)
+    }
+
+    pub(crate) fn start(&mut self, kind: PolarCapKind) {
+        self.open = Some(kind);
+        self.series = ESeries::E12;
+        self.exp = -6;
+        self.value = nearest(&decade_values(self.series, self.exp), 1e-6);
+    }
+
+    pub(crate) fn set_series(&mut self, series: ESeries) {
+        self.series = series;
+        self.value = nearest(&decade_values(series, self.exp), self.value);
+    }
+
+    pub(crate) fn set_decade(&mut self, exp: i32) {
+        self.exp = exp;
+        if let Some(first) = decade_values(self.series, exp).first() {
+            self.value = *first;
+        }
+    }
+
+    pub(crate) fn pinout(&self, kind: PolarCapKind) -> &'static PolarCapPinout {
+        let id = match kind {
+            PolarCapKind::Electrolytic => self.pinout_electrolytic,
+            PolarCapKind::Tantalum => self.pinout_tantalum,
+        };
+        offered_pinouts()
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap_or(&POLAR_CAP_PINOUTS[0])
+    }
+
+    pub(crate) fn make(&self, kind: PolarCapKind) -> Result<GeneratedPolarCap, String> {
+        let pinout = self.pinout(kind);
+        match kind {
+            PolarCapKind::Electrolytic => {
+                generate_electrolytic(self.value, self.voltage, self.pitch, pinout.id)
+            }
+            PolarCapKind::Tantalum => {
+                generate_tantalum(self.value, self.voltage, self.case_code, pinout.id)
+            }
+        }
+    }
+
+    pub(crate) fn value_label(&self) -> String {
+        value_text(PassiveKind::Capacitor, self.value)
+    }
+}
+
+impl App {
+    pub(crate) fn dock_polar_cap_wanted(&self, query: &str) -> Vec<PolarCapKind> {
+        if self.dock.tag.is_some() {
+            return Vec::new();
+        }
+        polar_cap_cards(query)
+            .into_iter()
+            .filter(|_| self.kind_allows("capacitor"))
+            .collect()
+    }
+
+    pub(crate) fn dock_polar_cap_toggle(&mut self, kind: PolarCapKind) {
+        if self.dock.polar_cap.is_open(kind) {
+            self.dock.polar_cap.open = None;
+        } else {
+            self.dock.polar_cap.start(kind);
+        }
+    }
+
+    pub(crate) fn dock_polar_cap_panel(&mut self, ui: &mut egui::Ui, kind: PolarCapKind) {
+        let muted = self.muted();
+        let chip = |ui: &mut egui::Ui, text: &str, tip: &str, on: bool| -> bool {
+            ui.add(
+                egui::Button::new(text)
+                    .selected(on)
+                    .min_size(egui::Vec2::splat(crate::targets::MIN_TARGET)),
+            )
+            .on_hover_text(tip)
+            .clicked()
+        };
+        ui.add_space(4.0);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let state = &mut self.dock.polar_cap;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.passive.series")).color(muted));
+                for (series, name) in SERIES {
+                    let tip = t!(
+                        "library.dock.passive.series.tip",
+                        series = name,
+                        count = pcbcraft_library::passive_series::decade(series).len(),
+                        tol = tolerance_for(series)
+                    );
+                    if chip(ui, name, &tip, state.series == series) {
+                        state.set_series(series);
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.passive.range")).color(muted));
+                for exp in decades() {
+                    let low = 10f64.powi(exp);
+                    let text = value_text(PassiveKind::Capacitor, low);
+                    let tip = t!(
+                        "library.dock.passive.range.tip",
+                        low = text,
+                        high = value_text(PassiveKind::Capacitor, low * 10.0)
+                    );
+                    if chip(ui, &text, &tip, state.exp == exp) {
+                        state.set_decade(exp);
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.passive.value_label")).color(muted));
+                for v in decade_values(state.series, state.exp) {
+                    let text = value_text(PassiveKind::Capacitor, v);
+                    let tip = t!("library.dock.passive.value.tip", value = text);
+                    let on = (state.value / v - 1.0).abs() < 1e-9;
+                    if chip(ui, &text, &tip, on) {
+                        state.value = v;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.polar_cap.voltage")).color(muted));
+                for v in VOLTAGES {
+                    let tip = t!("library.dock.polar_cap.voltage.tip", rating = v);
+                    if chip(ui, v, &tip, state.voltage == v) {
+                        state.voltage = v;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.passive.package")).color(muted));
+                match kind {
+                    PolarCapKind::Electrolytic => {
+                        for code in ELECTROLYTIC_PITCHES {
+                            let tip = t!("library.dock.polar_cap.pitch.tip", pitch = code);
+                            if chip(ui, code, &tip, state.pitch == code) {
+                                state.pitch = code;
+                            }
+                        }
+                    }
+                    PolarCapKind::Tantalum => {
+                        for code in TANTALUM_CASES {
+                            let tip = t!("library.dock.polar_cap.case.tip", case = code);
+                            if chip(ui, code, &tip, state.case_code == code) {
+                                state.case_code = code;
+                            }
+                        }
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(fonts::caption(t!("library.dock.polar_cap.pinout")).color(muted));
+                for pinout in offered_pinouts() {
+                    let name = pinout_label(pinout);
+                    let id = pinout.id;
+                    let on = match kind {
+                        PolarCapKind::Electrolytic => state.pinout_electrolytic == id,
+                        PolarCapKind::Tantalum => state.pinout_tantalum == id,
+                    };
+                    if chip(ui, &name, &name, on) {
+                        match kind {
+                            PolarCapKind::Electrolytic => state.pinout_electrolytic = id,
+                            PolarCapKind::Tantalum => state.pinout_tantalum = id,
+                        }
+                    }
+                }
+            });
+            let pinout = state.pinout(kind);
+            ui.label(fonts::caption(pin_map_text(pinout)).color(muted));
+        });
+        let made = self.dock.polar_cap.make(kind);
+        match &made {
+            Ok(part) => {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(t!(
+                            "library.dock.polar_cap.makes",
+                            name = part.generic_name,
+                            value = self.dock.polar_cap.value_label(),
+                            voltage = part.voltage_rating
+                        ))
+                        .strong(),
+                    )
+                    .truncate(),
+                );
+            }
+            Err(said) => {
+                ui.label(fonts::caption(said.clone()).color(crate::theme::tokens(ui.ctx()).red));
+            }
+        }
+        let ready = made.is_ok();
+        let target = if self.tab == Tab::Pcb {
+            "board"
+        } else {
+            "schematic"
+        };
+        let (label, tip) = if target == "board" {
+            (
+                t!("library.dock.passive.place_board"),
+                t!("library.dock.passive.place_board.tip"),
+            )
+        } else {
+            (
+                t!("library.dock.passive.place"),
+                t!("library.dock.passive.place.tip"),
+            )
+        };
+        if button::primary_button(ui, None, &label, &tip, Size::Normal, ready).clicked()
+            && let Ok(part) = made
+        {
+            self.dock_polar_cap_place(kind, part, target);
+        }
+        ui.add_space(6.0);
+    }
+
+    fn dock_polar_cap_place(&mut self, kind: PolarCapKind, part: GeneratedPolarCap, target: &str) {
+        let at = crate::canvas::snap(if target == "board" {
+            self.pcb.center
+        } else {
+            self.schematic.center
+        });
+        let sheet = self.dock_sheet(target);
+        let value = format!(
+            "{} {}",
+            self.dock.polar_cap.value_label(),
+            part.voltage_rating
+        );
+        let params = crate::library_dock::with_sheet(
+            json!({
+                "target": target,
+                "position": at,
+                "symbol": part.symbol,
+                "footprint": part.footprint,
+                "notice": t!("library.dock.polar_cap.notice", name = part.generic_name),
+                "value": value,
+            }),
+            sheet,
+        );
+        self.run("part.place", params);
+        self.dock_after_place(target);
+        let _ = kind;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_electrolytic_card_opens_and_makes_a_part() -> Result<(), String> {
+        let mut state = PolarCapState::default();
+        state.start(PolarCapKind::Electrolytic);
+        assert_eq!(state.open_for_test(), Some(PolarCapKind::Electrolytic));
+        let part = state.make(PolarCapKind::Electrolytic)?;
+        assert!(part.generic_name.starts_with("GEN-ECAP"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_tantalum_card_makes_a_part_with_voltage_stored() -> Result<(), String> {
+        let mut state = PolarCapState::default();
+        state.start(PolarCapKind::Tantalum);
+        let part = state.make(PolarCapKind::Tantalum)?;
+        assert_eq!(part.voltage_rating, "16 V");
+        assert!(part.generic_name.contains("GEN-TANT"));
+        Ok(())
+    }
+
+    #[test]
+    fn polar_cap_search_finds_both_generators() {
+        assert_eq!(polar_cap_cards("").len(), 2);
+        assert_eq!(polar_cap_cards("tantalum"), vec![PolarCapKind::Tantalum]);
+        assert!(polar_cap_cards("electrolytic").contains(&PolarCapKind::Electrolytic));
+    }
+}

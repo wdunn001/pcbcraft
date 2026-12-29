@@ -336,14 +336,20 @@ impl App {
     }
 
     /// Remove corner `corner`. Its neighbours join with a straight side.
-    pub(crate) fn shape_remove_corner(&mut self, corner: usize) {
+    ///
+    /// Returns true when the corner was removed.
+    pub(crate) fn shape_remove_corner(&mut self, corner: usize) -> bool {
         let (points, arcs) = self.editing_shape();
         match pcbcraft_doc::remove_corner(&points, &arcs, corner) {
             Ok((points, arcs)) => {
                 let own = self.active_own_shape();
                 self.commit_shape(own, &points, &arcs);
+                true
             }
-            Err(err) => self.message = crate::cutout_edit::corner_remove_message(&err),
+            Err(err) => {
+                self.message = crate::cutout_edit::corner_remove_message(&err);
+                false
+            }
         }
     }
 

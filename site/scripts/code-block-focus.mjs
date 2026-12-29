@@ -29,9 +29,9 @@ for (const file of walk(dist)) {
     pres += 1;
     return `<pre tabindex="0"${gap}`;
   });
-  html = html.replace(/<table(?![^>]*\btabindex=)(?=[\s>])/g, () => {
+  html = html.replace(/<table(?![^>]*\btabindex=)((?:\s[^>]*)?>)/g, (_all, rest) => {
     tables += 1;
-    return `<table tabindex="0"`;
+    return `<table tabindex="0"${rest}`;
   });
   html = html.replace(/<div class="scroll"(\s)(?![^>]*\btabindex=)/g, (_all, gap) => {
     scrolls += 1;

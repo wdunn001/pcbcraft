@@ -9,6 +9,8 @@
 //!   read of the `recovery` entry at start, not merely because the key was non-empty.
 //! - Discard runs `new_design`, hides the banner, removes `recovery` on the next save, and
 //!   skips writing recovery again until the person edits.
+//! - When recovery storage is off, a top warning stays until a save succeeds; the status line
+//!   speaks once per outcome kind.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/lib.rs (`App::save`)
@@ -62,16 +64,31 @@ pub(crate) fn store_recovery(
     }
 }
 
-/// Put a plain status-line message when recovery storage is off for this design.
+fn recovery_store_warning_message(outcome: RecoveryStoreOutcome) -> String {
+    match outcome {
+        RecoveryStoreOutcome::Stored => String::new(),
+        RecoveryStoreOutcome::TooLarge => t!("web.recovery.off.too_large"),
+        RecoveryStoreOutcome::NotStored => t!("web.recovery.off.failed"),
+    }
+}
+
+/// Remember recovery storage trouble for the top warning and speak once per outcome kind.
 pub(crate) fn note_recovery_store_outcome(app: &mut App, outcome: RecoveryStoreOutcome) {
     if !app.browser {
         return;
     }
-    app.message = match outcome {
-        RecoveryStoreOutcome::Stored => return,
-        RecoveryStoreOutcome::TooLarge => t!("web.recovery.off.too_large"),
-        RecoveryStoreOutcome::NotStored => t!("web.recovery.off.failed"),
-    };
+    match outcome {
+        RecoveryStoreOutcome::Stored => {
+            app.browser_recovery_store_warning = None;
+        }
+        _ => {
+            if app.browser_recovery_store_warning == Some(outcome) {
+                return;
+            }
+            app.browser_recovery_store_warning = Some(outcome);
+            app.message = recovery_store_warning_message(outcome);
+        }
+    }
 }
 
 /// Read and validate the `recovery` blob when it is present and within the size limit.
@@ -140,6 +157,28 @@ impl App {
             });
     }
 
+    /// Top strip: recovery storage is off until the design fits or the store accepts a write.
+    pub(crate) fn browser_recovery_store_warning_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(outcome) = self.browser_recovery_store_warning else {
+            return;
+        };
+        let tokens = theme::Tokens::for_dark(self.preferences.dark);
+        let band = theme::composite(tokens.gold_tint, tokens.ground);
+        let text = recovery_store_warning_message(outcome);
+        egui::Panel::top("browser-recovery-warning")
+            .frame(
+                egui::Frame::NONE
+                    .fill(band)
+                    .inner_margin(egui::Margin::symmetric(
+                        theme::SPACE[2] as i8,
+                        theme::SPACE[1] as i8,
+                    )),
+            )
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new(text).strong());
+            });
+    }
+
     /// Blank design, hide the banner, and drop the stored copy on the next save.
     pub(crate) fn discard_browser_recovery(&mut self) {
         self.tool_call("new_design", json!({}));
@@ -147,6 +186,7 @@ impl App {
         self.path = files_home::DEFAULT_PROJECT_PATH.into();
         self.saved_revision = None;
         self.browser_recovery_banner = false;
+        self.browser_recovery_store_warning = None;
         self.browser_recovery_forget = true;
         self.browser_recovery_skip_store_at_revision = Some(self.revision);
         self.message = t!("web.recovery.discarded");
@@ -173,6 +213,36 @@ mod tests {
             self.0.remove(key);
         }
         fn flush(&mut self) {}
+    }
+
+    fn browser_app() -> App {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.browser = true;
+        app.refresh();
+        app
+    }
+
+    #[test]
+    fn recovery_store_warning_is_announced_only_when_the_outcome_changes() -> Result<(), String> {
+        let mut app = browser_app();
+        note_recovery_store_outcome(&mut app, RecoveryStoreOutcome::NotStored);
+        let first = app.message.clone();
+        assert_eq!(
+            app.browser_recovery_store_warning,
+            Some(RecoveryStoreOutcome::NotStored)
+        );
+        note_recovery_store_outcome(&mut app, RecoveryStoreOutcome::NotStored);
+        assert_eq!(app.message, first);
+        note_recovery_store_outcome(&mut app, RecoveryStoreOutcome::TooLarge);
+        assert_ne!(app.message, first);
+        assert_eq!(
+            app.browser_recovery_store_warning,
+            Some(RecoveryStoreOutcome::TooLarge)
+        );
+        note_recovery_store_outcome(&mut app, RecoveryStoreOutcome::Stored);
+        assert!(app.browser_recovery_store_warning.is_none());
+        Ok(())
     }
 
     #[test]

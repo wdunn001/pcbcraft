@@ -94,22 +94,25 @@ fn def_from(v: &Value) -> Result<PackageDef, Error> {
     serde_json::from_value(v.clone()).map_err(|e| Error::Invalid(e.to_string()))
 }
 
-fn listing(def: &PackageDef, source: &str) -> Result<Value, Error> {
-    let a = availability(def).map_err(Error::Invalid)?;
-    Ok(json!({
+fn listing(def: &PackageDef, source: &str) -> Value {
+    let (available, reasons, issues) = match availability(def) {
+        Ok(a) => (a.available, a.reasons, a.issues),
+        Err(msg) => (false, vec![msg], Vec::new()),
+    };
+    json!({
         "id": def.id,
         "name": def.name,
         "audience": def.audience,
         "container": def.container,
         "experimental": def.experimental,
         "source": source,
-        "available": a.available,
-        "reasons": a.reasons,
-        "issues": a.issues,
+        "available": available,
+        "reasons": reasons,
+        "issues": issues,
         "contents": def.files.iter().map(|c| json!({
             "format": c.format, "kind": c.kind, "name": c.name, "options": c.options,
         })).collect::<Vec<_>>(),
-    }))
+    })
 }
 
 /// Runs a package command, or returns `None` for any other command.
@@ -132,16 +135,16 @@ pub(super) fn run(
     mutating: bool,
 ) -> Option<Result<Value, Error>> {
     Some(match command {
-        "package.list" => (|| {
+        "package.list" => {
             let mut out = Vec::new();
             for d in bundled_packages() {
-                out.push(listing(d, "bundled")?);
+                out.push(listing(d, "bundled"));
             }
             for d in &p.packages {
-                out.push(listing(d, "project")?);
+                out.push(listing(d, "project"));
             }
             Ok(json!({"packages": out}))
-        })(),
+        }
         "package.save" => (|| {
             let a: SaveParams = parse(params)?;
             let def = def_from(&a.package)?;

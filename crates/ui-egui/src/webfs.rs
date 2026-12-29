@@ -474,6 +474,8 @@ impl App {
             }
             3 => {
                 if self.revision != pending.revision_at_queue {
+                    let reason = t!("webfs.open_design_changed_during_load");
+                    self.message = t!("webfs.open_failed", name = name, reason = reason);
                     failed = true;
                 } else {
                     match pending.kind.take() {

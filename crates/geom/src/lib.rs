@@ -11,6 +11,7 @@
 //! - crates/geom/src/overlay.rs
 //! - crates/geom/src/poly.rs
 //! - crates/geom/src/track_corner.rs
+//! - crates/geom/src/view.rs
 /// Transmission-line impedance models for printed traces.
 pub mod impedance;
 /// Serpentine path geometry for length tuning.
@@ -25,6 +26,8 @@ pub use overlay::{OffsetJoin, Ring, polygon_difference, polygon_offset, polygon_
 pub mod hull;
 /// Boolean and offset operations on copper pour polygons.
 pub mod poly;
+/// Board layout view mapping shared with integration tests.
+pub mod view;
 
 /// A point in the plane, in millimetres.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

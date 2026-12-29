@@ -96,7 +96,7 @@ pub fn courtyard_layer_is_back(layer: &str) -> Option<bool> {
 ///
 /// # Rules
 /// - Returns a vector of findings; empty vector means all checks pass
-/// - Checks run in a fixed order: pad, pin, courtyard, silk, fab, origin, drill, layers
+/// - Checks run in a fixed order: pad, pin, pin order, courtyard, silk, fab, origin, drill, layers
 ///
 /// # Dependencies
 /// - crates/library/src/lib.rs `FootprintDefinition`
@@ -111,6 +111,7 @@ pub fn check_footprint(def: &FootprintDefinition) -> Vec<FootprintFinding> {
     check_pad_number_sequence(def, &mut findings);
     check_pin1(def, &mut findings);
     check_pin1_quadrant(def, &mut findings);
+    check_pin_order(def, &mut findings);
     check_courtyard(def, &mut findings);
     check_courtyard_grid(def, &mut findings);
     check_silk_over_pad(def, &mut findings);
@@ -240,21 +241,41 @@ fn pin1_mark_present(def: &FootprintDefinition) -> bool {
             return true;
         }
     }
+    let pad1 = def.pads.iter().find(|p| p.number.trim() == "1");
     for graphic in &def.graphics {
-        if matches!(
-            graphic,
-            Graphic::Circle {
-                center,
-                radius,
-                layer,
-                ..
-            } if layer == SILK_LAYER
-                && *radius > 0.05
-                && *radius < 2.0
-                && center.x <= 0.0
-                && center.y <= 0.0
-        ) {
+        let Graphic::Circle {
+            center,
+            radius,
+            layer,
+            ..
+        } = graphic
+        else {
+            continue;
+        };
+        if layer != SILK_LAYER || *radius <= 0.05 || *radius >= 2.0 {
+            continue;
+        }
+        if center.x <= 0.0 && center.y <= 0.0 {
             return true;
+        }
+        if let Some(pad1) = pad1 {
+            let reach = pad1.size.x.max(pad1.size.y) + 1.5;
+            let dx = center.x - pad1.position.x;
+            let dy = center.y - pad1.position.y;
+            let d1_sq = dx * dx + dy * dy;
+            if d1_sq <= reach * reach {
+                let nearer_pad1 = def.pads.iter().all(|pad| {
+                    if pad.number.trim() == "1" {
+                        return true;
+                    }
+                    let pdx = center.x - pad.position.x;
+                    let pdy = center.y - pad.position.y;
+                    pdx * pdx + pdy * pdy >= d1_sq - 1e-12
+                });
+                if nearer_pad1 {
+                    return true;
+                }
+            }
         }
     }
     false
@@ -273,6 +294,87 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
         FindingSeverity::Warning,
         "Pad 1 is not in the top-left quadrant of the footprint origin",
         "Move pad 1 toward the top-left corner or rotate the footprint to match zero orientation",
+    );
+}
+
+/// Warn when decimal pad numbers wind clockwise around the body centre.
+///
+/// # Rules
+/// - Footprint coordinates are y down; clockwise seen from above means
+///   `atan2(y, x)` about the pad centroid rises with pad number.
+/// - Uses the first pad per decimal number, drops unplated pads and pads
+///   near the centroid (typical exposed thermal pads).
+/// - Fires only when every step in number order turns clockwise and the
+///   steps add to one full turn, so zigzag headers, ball grids and short
+///   rows are skipped.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs `FootprintDefinition`, `FootprintPad`
+///
+/// # Do not
+/// - Treat a non monotonic sequence as clockwise; partial turns stay silent.
+fn check_pin_order(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {
+    const TURN_SLACK: f64 = 0.35;
+    let mut numbered: Vec<(u32, Point)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for pad in &def.pads {
+        if pad.pad_type == "unplated" {
+            continue;
+        }
+        let Ok(value) = pad.number.parse::<u32>() else {
+            continue;
+        };
+        if value == 0 || !seen.insert(value) {
+            continue;
+        }
+        numbered.push((value, pad.position));
+    }
+    numbered.sort_by_key(|(n, _)| *n);
+    if numbered.len() < 3 {
+        return;
+    }
+    let count = numbered.len() as f64;
+    let centroid = Point::new(
+        numbered.iter().map(|(_, p)| p.x).sum::<f64>() / count,
+        numbered.iter().map(|(_, p)| p.y).sum::<f64>() / count,
+    );
+    let max_r = numbered
+        .iter()
+        .map(|(_, p)| p.distance(centroid))
+        .fold(0.0_f64, f64::max);
+    if max_r <= 1e-6 {
+        return;
+    }
+    let near = max_r * 0.2;
+    numbered.retain(|(_, p)| p.distance(centroid) > near);
+    if numbered.len() < 3 {
+        return;
+    }
+    let angles: Vec<f64> = numbered
+        .iter()
+        .map(|(_, p)| (p.y - centroid.y).atan2(p.x - centroid.x))
+        .collect();
+    let tau = std::f64::consts::TAU;
+    let mut total = 0.0;
+    for i in 0..angles.len() {
+        let mut step = angles[(i + 1) % angles.len()] - angles[i];
+        if step <= 0.0 {
+            step += tau;
+        }
+        if step <= 1e-9 {
+            return;
+        }
+        total += step;
+    }
+    if (total - tau).abs() > TURN_SLACK {
+        return;
+    }
+    push(
+        findings,
+        "lib_pin_order_clockwise",
+        FindingSeverity::Warning,
+        "Pins run clockwise seen from above; the drawing may show the bottom of the package",
+        "Renumber pads counterclockwise from pin 1 seen from the top, or mirror the footprint if the drawing is from below",
     );
 }
 
@@ -387,6 +489,42 @@ fn required_courtyard_bounds(def: &FootprintDefinition) -> (Point, Point) {
         Point::new(min.x - excess, min.y - excess),
         Point::new(max.x + excess, max.y + excess),
     )
+}
+
+/// Grows the courtyard rectangle so it encloses pads and other artwork with margin.
+///
+/// Contract: crates/library/src/polarized_capacitor_generator.rs (silk after courtyard sizing).
+pub(crate) fn expand_courtyard_to_fit(def: &mut FootprintDefinition) {
+    let (need_min, need_max) = required_courtyard_bounds(def);
+    if need_min.x > need_max.x {
+        return;
+    }
+    let snap_floor = |v: f64| (v / GRID_MM).floor() * GRID_MM;
+    let snap_ceil = |v: f64| (v / GRID_MM).ceil() * GRID_MM;
+    for graphic in &mut def.graphics {
+        let Graphic::Rectangle {
+            start, end, layer, ..
+        } = graphic
+        else {
+            continue;
+        };
+        if !is_courtyard_layer(layer) {
+            continue;
+        }
+        let cur_min = Point::new(start.x.min(end.x), start.y.min(end.y));
+        let cur_max = Point::new(start.x.max(end.x), start.y.max(end.y));
+        let new_min = Point::new(
+            snap_floor(cur_min.x.min(need_min.x)),
+            snap_floor(cur_min.y.min(need_min.y)),
+        );
+        let new_max = Point::new(
+            snap_ceil(cur_max.x.max(need_max.x)),
+            snap_ceil(cur_max.y.max(need_max.y)),
+        );
+        *start = new_min;
+        *end = new_max;
+        return;
+    }
 }
 
 fn check_silk_over_pad(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {
@@ -1006,6 +1144,29 @@ mod tests {
             check_footprint(&def)
                 .iter()
                 .any(|f| f.code == "lib_model_origin_mismatch")
+        );
+    }
+
+    #[test]
+    fn a_pin1_silk_dot_beside_pad_two_does_not_count_as_pin_one_marked() {
+        let mut pad1 = minimal_smd_pad();
+        pad1.position = Point::new(0.0, 0.0);
+        let mut pad2 = pad1.clone();
+        pad2.number = "2".into();
+        pad2.position = Point::new(2.54, 0.0);
+        let mark = Graphic::Circle {
+            center: Point::new(1.8, 0.8),
+            radius: 0.25,
+            width: 0.12,
+            fill: String::new(),
+            layer: SILK_LAYER.into(),
+        };
+        let def = bare(vec![pad1, pad2], vec![mark]);
+        assert!(
+            check_footprint(&def)
+                .iter()
+                .any(|f| f.code == "lib_pin1_missing"),
+            "a mark nearer pad 2 than pad 1 should not satisfy pin 1"
         );
     }
 

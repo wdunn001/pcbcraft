@@ -5,6 +5,19 @@ use super::*;
 use crate::a11y::Named;
 use std::collections::BTreeMap;
 
+use pcbcraft_text::{Catalog, plural_format};
+
+/// Status text after tracing outlines, with the right plural for `added`.
+pub fn traced_outline_message(catalog: &Catalog, added: u64, target_label: &str) -> String {
+    let count = added.to_string();
+    plural_format(
+        catalog,
+        "settings.reference_image.traced",
+        added,
+        &[("count", &count), ("target", target_label)],
+    )
+}
+
 const TARGETS: [(&str, &str, &str); 6] = [
     (
         "Front silk",
@@ -342,14 +355,8 @@ impl App {
                 let result = self.run_and_keep("image.trace", params);
                 self.refresh();
                 if let Some(added) = result.get("added").and_then(Value::as_u64) {
-                    let count = added.to_string();
-                    let suffix =
-                        pcbcraft_text::plural_category(self.catalog.number_tag(), added)
-                            .suffix();
-                    let key = format!("settings.reference_image.traced.{suffix}");
                     self.message =
-                        self.catalog
-                            .format(&key, &[("count", &count), ("target", target.0)]);
+                        traced_outline_message(&self.catalog, added, target.0);
                 }
             }
         }

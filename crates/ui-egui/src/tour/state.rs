@@ -172,17 +172,45 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// Shell controller with unprompted tour offers enabled.
+    #[cfg(test)]
     pub fn new(catalog: Vec<TourMeta>) -> Self {
+        Self::for_shell(catalog, false)
+    }
+
+    /// Build the shell tour controller. While `capturing` is true, unprompted
+    /// first-launch and tab offers stay off so screenshot capture is not covered.
+    pub fn for_shell(catalog: Vec<TourMeta>, capturing: bool) -> Self {
         Self {
             catalog,
             session: Session::default(),
-            unprompted_offers: true,
+            unprompted_offers: !capturing,
         }
     }
 
-    /// Allow or stop offers the controller makes on its own (test harness only).
-    #[cfg(test)]
-    pub fn set_unprompted_offers(&mut self, on: bool) {
+    /// True when scripted screenshot capture is active and unprompted tour cards must stay off.
+    pub fn shell_capture_suppresses_offers(capture: Option<&str>) -> bool {
+        capture.is_some()
+    }
+
+    /// Build the shell tour controller for a normal or `--capture` app start.
+    pub fn for_shell_with_capture(catalog: Vec<TourMeta>, capture: Option<&str>) -> Self {
+        Self::for_shell(catalog, Self::shell_capture_suppresses_offers(capture))
+    }
+
+    /// Tour controller wired from [`crate::App::create_with_recovery`].
+    pub fn for_shell_at_app_create(catalog: Vec<TourMeta>, capture: Option<&str>) -> Self {
+        if cfg!(test) && capture.is_none() {
+            Self::for_shell(catalog, true)
+        } else {
+            Self::for_shell_with_capture(catalog, capture)
+        }
+    }
+
+    /// Allow or stop offers the controller makes on its own. Capture mode and the
+    /// test harness turn this off so a first-launch card does not cover the canvas.
+    #[cfg(any(test, feature = "shots"))]
+    pub(crate) fn set_unprompted_offers(&mut self, on: bool) {
         self.unprompted_offers = on;
     }
 
@@ -613,6 +641,73 @@ mod tests {
         ctrl.session.pending = None;
         ctrl.sync_triggers(view, pcbcraft_clock::instant_now());
         assert!(ctrl.pending_offer().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn capture_mode_blocks_unprompted_first_launch_card() -> Result<(), String> {
+        let catalog = vec![TourMeta {
+            id: "welcome".into(),
+            version: 1,
+            trigger: Trigger::FirstLaunch,
+            workspace: WorkspaceId::Files,
+            step_count: 3,
+        }];
+        let progress = BTreeMap::new();
+        let view = ShellView {
+            offer_tours: true,
+            modal_open: false,
+            file_busy: false,
+            tab: crate::Tab::Files,
+            workspace: Some(WorkspaceId::Files),
+            progress: &progress,
+            first_launch_done: false,
+            tab_changed_at: None,
+        };
+        let mut capturing =
+            Controller::for_shell_with_capture(catalog.clone(), Some("showcase-analyze"));
+        capturing.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(capturing.pending_offer().is_none());
+        let mut normal = Controller::for_shell_with_capture(catalog, None);
+        normal.sync_triggers(view, pcbcraft_clock::instant_now());
+        assert!(normal.pending_offer().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn app_create_wiring_matches_capture_helper_for_png_paths() -> Result<(), String> {
+        let catalog = vec![TourMeta {
+            id: "welcome".into(),
+            version: 1,
+            trigger: Trigger::FirstLaunch,
+            workspace: WorkspaceId::Files,
+            step_count: 3,
+        }];
+        let progress = BTreeMap::new();
+        let view = ShellView {
+            offer_tours: true,
+            modal_open: false,
+            file_busy: false,
+            tab: crate::Tab::Files,
+            workspace: Some(WorkspaceId::Files),
+            progress: &progress,
+            first_launch_done: false,
+            tab_changed_at: None,
+        };
+        let capture_png = "/tmp/showcase-analyze.png";
+        let now = pcbcraft_clock::instant_now();
+        let mut via_app = Controller::for_shell_at_app_create(catalog.clone(), Some(capture_png));
+        via_app.sync_triggers(view, now);
+        let mut via_helper = Controller::for_shell_with_capture(catalog, Some(capture_png));
+        via_helper.sync_triggers(view, now);
+        if via_app.pending_offer().is_some() {
+            return Err(
+                "app create wiring must suppress first-launch offers during capture".into(),
+            );
+        }
+        if via_helper.pending_offer().is_some() {
+            return Err("capture helper must suppress first-launch offers".into());
+        }
         Ok(())
     }
 

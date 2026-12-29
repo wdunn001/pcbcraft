@@ -2465,7 +2465,7 @@ pub(crate) mod tests {
         frame(ctx, app, vec![]);
         frame(ctx, app, vec![]);
         let pos = app
-            .icon_rects
+            .icon_rects()
             .get(id)
             .map(|rect| rect.center())
             .ok_or_else(|| format!("icon {id} was not published"))?;

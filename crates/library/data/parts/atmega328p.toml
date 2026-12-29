@@ -1,0 +1,352 @@
+schema = 1
+
+[datasheet]
+url = "https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf"
+revision = "DS40002061B"
+retrieved = "2026-12-26"
+
+[part]
+id = "atmega328p"
+manufacturer = "Microchip Technology"
+mpn = "ATmega328P"
+description = "8-bit AVR microcontroller, 32 KB flash"
+keywords = "AVR ATmega"
+dock_category = "ic_mcu"
+
+[limits]
+vdd_min = "1.8 V"
+vdd_max = "5.5 V"
+
+[[package]]
+id = "dip28"
+label = "SPDIP-28"
+pin_count = 28
+body_length_mm = 34.67
+body_width_mm = 7.24
+pinout = "Figure 1-1, 28 SPDIP, page 12"
+drawing = "28P3, C04-070B, page 644"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "PC6/PCINT14/~RESET"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "PD0/PCINT16/RXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "PD1/PCINT17/TXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "PD2/PCINT18/INT0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "PD3/PCINT19/OC2B/INT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "PD4/PCINT20/XCK/T0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "VCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "9"
+name = "PB6/PCINT6/XTAL1/TOSC1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "PB7/PCINT7/XTAL2/TOSC2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "PD5/PCINT21/OC0B/T1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "PD6/PCINT22/OC0A/AIN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "PD7/PCINT23/AIN1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "PB0/PCINT0/CLKO/ICP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "PB1/OC1A/PCINT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "PB2/~SS/OC1B/PCINT2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "PB3/MOSI/OC2A/PCINT3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "PB4/MISO/PCINT4"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "19"
+name = "PB5/SCK/PCINT5"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "20"
+name = "AVCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "21"
+name = "AREF"
+kind = "analog"
+
+[[package.pin]]
+number = "22"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "23"
+name = "PC0/ADC0/PCINT8"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "PC1/ADC1/PCINT9"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "PC2/ADC2/PCINT10"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "PC3/ADC3/PCINT11"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "PC4/ADC4/SDA/PCINT12"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "PC5/ADC5/SCL/PCINT13"
+kind = "bidirectional"
+
+[[package]]
+id = "tqfp32"
+label = "TQFP-32"
+pin_count = 32
+body_length_mm = 7.0
+body_width_mm = 7.0
+pinout = "Figure 1-1, 32 TQFP, page 12"
+drawing = "32A C04-074B and land pattern C04-2074B, pages 636 and 637"
+
+[package.land]
+style = "quad"
+pitch_mm = 0.8
+span_mm = 8.5
+pad_width_mm = 0.55
+pad_length_mm = 1.6
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "PD3/PCINT19/OC2B/INT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "PD4/PCINT20/XCK/T0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "4"
+name = "VCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "6"
+name = "VCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "7"
+name = "PB6/PCINT6/XTAL1/TOSC1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "PB7/PCINT7/XTAL2/TOSC2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "PD5/PCINT21/OC0B/T1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "PD6/PCINT22/OC0A/AIN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "PD7/PCINT23/AIN1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "PB0/PCINT0/CLKO/ICP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "PB1/OC1A/PCINT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "PB2/~SS/OC1B/PCINT2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "PB3/MOSI/OC2A/PCINT3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "PB4/MISO/PCINT4"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "PB5/SCK/PCINT5"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "AVCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "19"
+name = "ADC6"
+kind = "analog"
+
+[[package.pin]]
+number = "20"
+name = "AREF"
+kind = "analog"
+
+[[package.pin]]
+number = "21"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "22"
+name = "ADC7"
+kind = "analog"
+
+[[package.pin]]
+number = "23"
+name = "PC0/ADC0/PCINT8"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "PC1/ADC1/PCINT9"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "PC2/ADC2/PCINT10"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "PC3/ADC3/PCINT11"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "PC4/ADC4/SDA/PCINT12"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "PC5/ADC5/SCL/PCINT13"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "29"
+name = "PC6/PCINT14/~RESET"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "30"
+name = "PD0/PCINT16/RXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "31"
+name = "PD1/PCINT17/TXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "32"
+name = "PD2/PCINT18/INT0"
+kind = "bidirectional"

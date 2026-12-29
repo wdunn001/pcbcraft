@@ -2920,8 +2920,8 @@ pub fn legacy_output_kind_to_artifact(job_kind: &str) -> Option<(&'static str, &
         "bom" => ("bom", "bom.csv"),
         "placement" => ("placement", "placement.txt"),
         "drill_chart" => ("drill_map", "board-drill-tools.csv"),
-        "pdf" => ("fab_drawing", "board.pdf"),
-        "svg" => ("raster_image", "board.svg"),
+        "pdf" => ("package", "board.pdf"),
+        "svg" => ("package", "board.svg"),
         "odb" => ("package", "board.odb.zip"),
         "ipc2581" => ("package", "board.xml"),
         "netlist" => ("package", "pcb-netlist.net"),
@@ -8493,6 +8493,38 @@ mod artifact_tests {
         assert_eq!(project.artifacts[0].job.as_deref(), Some("fab"));
         assert_eq!(project.artifacts[1].kind, "bom");
         assert_eq!(project.artifacts[1].name, "fab bom");
+        project.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_svg_job_kind_uses_package_not_raster_image() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "look".into(),
+            kinds: vec!["svg".into()],
+        });
+        let mut next = 50_u64;
+        project.migrate_output_jobs_to_artifacts(&mut next)?;
+        assert_eq!(project.artifacts.len(), 1);
+        assert_eq!(project.artifacts[0].kind, "package");
+        assert_eq!(project.artifacts[0].path, "board.svg");
+        project.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_pdf_job_kind_uses_package_not_fab_drawing() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "look".into(),
+            kinds: vec!["pdf".into()],
+        });
+        let mut next = 50_u64;
+        project.migrate_output_jobs_to_artifacts(&mut next)?;
+        assert_eq!(project.artifacts.len(), 1);
+        assert_eq!(project.artifacts[0].kind, "package");
+        assert_eq!(project.artifacts[0].path, "board.pdf");
         project.validate()?;
         Ok(())
     }

@@ -40,6 +40,39 @@ fn only_extent(app: &App) -> Result<(Point, Point), String> {
     }
 }
 
+fn primary_modifiers() -> egui::Modifiers {
+    if crate::tool_modifiers::Platform::host() == crate::tool_modifiers::Platform::Mac {
+        egui::Modifiers::COMMAND
+    } else {
+        egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        }
+    }
+}
+
+fn key_with_modifiers(
+    ctx: &egui::Context,
+    app: &mut App,
+    key: egui::Key,
+    modifiers: egui::Modifiers,
+) {
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers,
+            }],
+            modifiers,
+        );
+    }
+}
+
 fn spans(app: &App, lo: (f64, f64), hi: (f64, f64)) -> Result<(), String> {
     let (a, b) = only_extent(app)?;
     let gap = (a.x - lo.0).abs() + (a.y - lo.1).abs() + (b.x - hi.0).abs() + (b.y - hi.1).abs();
@@ -411,6 +444,102 @@ fn a_newcomer_deletes_a_board_corner() -> Result<(), String> {
         app.project.board.outline.as_ref().map(Vec::len),
         Some(3),
         "{}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_a_picked_board_corner_when_delete_is_refused() -> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.tool = Tool::Select;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    click_board(&ctx, &mut app, 60.0, 40.0);
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        Some(3),
+        "{}",
+        app.message
+    );
+    click_board(&ctx, &mut app, 60.0, 0.0);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let picked = app
+        .outline_ui
+        .corner()
+        .ok_or("the corner should stay picked after the click")?;
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        Some(3),
+        "a three-corner outline does not lose another corner: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("3 corners"),
+        "the refusal is explained: {}",
+        app.message
+    );
+    assert_eq!(
+        app.outline_ui.corner(),
+        Some(picked),
+        "the pick stays on the corner: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_moves_the_keyboard_cursor_instead_of_nudging_a_picked_side() -> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    let (lo, hi) = only_extent(&app)?;
+    click_board(&ctx, &mut app, 30.0, 13.0);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    key(&ctx, &mut app, egui::Key::K);
+    assert!(
+        app.key_cursor.is_some(),
+        "K turns the keyboard cursor on: {}",
+        app.message
+    );
+    let before = app.key_cursor.ok_or("the keyboard cursor should be on")?;
+    key(&ctx, &mut app, egui::Key::ArrowRight);
+    let after = app.key_cursor.ok_or("the keyboard cursor should stay on")?;
+    assert!(
+        (after.x - before.x - 0.5).abs() < 0.01,
+        "ArrowRight moves the cursor one grid step: {:?} -> {:?}",
+        before,
+        after
+    );
+    spans(&app, (lo.x, lo.y), (hi.x, hi.y))?;
+    let (hold_lo, hold_hi) = only_extent(&app)?;
+    key_with_modifiers(&ctx, &mut app, egui::Key::ArrowRight, primary_modifiers());
+    spans(&app, (hold_lo.x, hold_lo.y), (hold_hi.x, hold_hi.y))?;
+    Ok(())
+}
+
+fn board_outline_hi_x(app: &App) -> f64 {
+    let board = &app.project.board;
+    let pts = board.outline.as_deref().unwrap_or(&[]);
+    pcbcraft_doc::outline_extent(pts, &board.outline_arcs)
+        .map(|(_, hi)| hi.x)
+        .unwrap_or(board.width)
+}
+
+#[test]
+fn a_newcomer_moves_a_board_outline_side_with_offset_on_the_curve_marker() -> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.tool = Tool::Select;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let before = board_outline_hi_x(&app);
+    let marker = screen_of(&app, Point::new(60.7, 20.0));
+    click(&ctx, &mut app, marker, Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    type_into(&ctx, &mut app, "spinbutton:Side offset", "3")?;
+    authoring::tests::tap(&ctx, &mut app, "Move side")?;
+    let after = board_outline_hi_x(&app);
+    assert!(
+        (after - before - 3.0).abs() < 0.15,
+        "the right side should move outward by 3 mm: {before} -> {after}: {}",
         app.message
     );
     Ok(())

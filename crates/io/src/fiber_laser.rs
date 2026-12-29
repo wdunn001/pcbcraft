@@ -247,8 +247,9 @@ fn legend(p: &Project, side: Layer) -> (Region, usize) {
     (poly::union(&pieces, &[]), dropped)
 }
 
-/// Paste stencil openings of one side, shrunk about each pad's own centre.
-fn paste(p: &Project, side: Layer, reduction_pct: f64) -> Result<Vec<Ring>, String> {
+/// Paste stencil openings of one side, shrunk about each pad's own centre and
+/// pulled in by half the stencil cut kerf from the machine profile.
+fn paste(p: &Project, side: Layer, reduction_pct: f64, kerf_mm: f64) -> Result<Vec<Ring>, String> {
     let mut rings = Vec::new();
     for fp in &p.board.footprints {
         let margin = gerber::footprint_margin(p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
@@ -257,7 +258,7 @@ fn paste(p: &Project, side: Layer, reduction_pct: f64) -> Result<Vec<Ring>, Stri
                 continue;
             }
             rings.extend(
-                stencil::opening_rings(fp, pad, margin, reduction_pct, 0.0)
+                stencil::opening_rings(fp, pad, margin, reduction_pct, kerf_mm)
                     .ok_or_else(|| "a paste opening is out of range".to_string())?,
             );
         }
@@ -512,7 +513,14 @@ fn job_shape(path: &Path, layer: usize) -> Value {
 }
 
 /// One job layer. Without settings the power is 0, so nothing is marked.
-fn job_layer(index: usize, name: &str, fill: bool, settings: Option<&LaserOperation>) -> Value {
+/// `job_kerf_mm`, when set, is written instead of the profile kerf offset.
+fn job_layer(
+    index: usize,
+    name: &str,
+    fill: bool,
+    settings: Option<&LaserOperation>,
+    job_kerf_mm: Option<f64>,
+) -> Value {
     let (speed, power, passes, frequency, pulse) =
         settings.map_or((500.0, 0.0, 1, 30.0, 200.0), |s| {
             (
@@ -535,7 +543,7 @@ fn job_layer(index: usize, name: &str, fill: bool, settings: Option<&LaserOperat
         "interval": settings.and_then(|s| s.line_interval_mm).unwrap_or(0.05),
         "angle": settings.and_then(|s| s.hatch_angle_deg).unwrap_or(0.0),
         "angleInc": settings.and_then(|s| s.angle_increment_deg).unwrap_or(0.0),
-        "kerf": settings.and_then(|s| s.kerf_offset_mm).unwrap_or(0.0),
+        "kerf": job_kerf_mm.unwrap_or_else(|| settings.and_then(|s| s.kerf_offset_mm).unwrap_or(0.0)),
         "freq": frequency,
         "qpulse": pulse,
         "output": true,
@@ -645,6 +653,7 @@ fn grid_page(grid: &Grid<'_>, half_field: f64, base: Option<&LaserOperation>) ->
                 &format!("{speed} mm/s x {passes} passes"),
                 grid.fill,
                 Some(&settings),
+                None,
             ));
             shapes.extend((grid.cell)(at).iter().map(|path| job_shape(path, index)));
         }
@@ -1049,6 +1058,14 @@ pub fn fiber_laser_package(
             &through,
         )],
     });
+    let stencil_kerf_mm = machine
+        .laser
+        .operation
+        .iter()
+        .find(|op| op.name == "stencil-cut")
+        .and_then(|op| op.kerf_offset_mm)
+        .filter(|k| k.is_finite())
+        .unwrap_or(0.0);
     for (step, title, side, frame) in [
         ("stencil-top", "Paste stencil, top", Layer::Front, top),
         (
@@ -1058,7 +1075,7 @@ pub fn fiber_laser_package(
             bottom,
         ),
     ] {
-        let rings = paste(p, side, options.stencil_reduction_pct)?;
+        let rings = paste(p, side, options.stencil_reduction_pct, stencil_kerf_mm)?;
         setups.push(Setup {
             step,
             title,
@@ -1091,11 +1108,17 @@ pub fn fiber_laser_package(
             let mut shapes = Vec::new();
             let mut layers = Vec::new();
             for (index, op) in setup.operations.iter().enumerate() {
+                let job_kerf_mm = if op.setting == "stencil-cut" {
+                    Some(0.0)
+                } else {
+                    None
+                };
                 layers.push(job_layer(
                     index,
                     &layer_name(machine, op),
                     op.fill,
                     sourced(machine, op.setting),
+                    job_kerf_mm,
                 ));
                 shapes.extend(op.paths.iter().map(|path| job_shape(path, index)));
             }
@@ -1275,6 +1298,67 @@ mod tests {
             });
         }
         p
+    }
+
+    /// The two sided job with paste pads so stencil setups export.
+    fn two_sided_with_paste() -> Result<Project, String> {
+        use pcbcraft_library::FootprintPad;
+
+        let mut p = two_sided();
+        let smd = |number: &str| FootprintPad {
+            number: number.into(),
+            pad_type: "smd".into(),
+            shape: "circle".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            size: Point::new(1.6, 1.6),
+            layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+            drill: None,
+            roundrect_ratio: None,
+            chamfer: None,
+            polygon: vec![],
+            raw_source: String::new(),
+        };
+        for fp in &mut p.board.footprints {
+            for pad in &mut fp.pads {
+                pad.geometry = Some(smd(&pad.number));
+            }
+        }
+        const COMP_BACK: Id = 103;
+        p.board.footprints.push(Footprint {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: 104,
+            component: COMP_BACK,
+            position: Point::new(12.0, 4.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(Layer::Back),
+            pads: vec![Pad {
+                number: "1".into(),
+                offset: Point::default(),
+                diameter: 1.0,
+                net: Some(401),
+                castellated: None,
+                geometry: Some(FootprintPad {
+                    number: "1".into(),
+                    pad_type: "smd".into(),
+                    shape: "rect".into(),
+                    position: Point::default(),
+                    rotation: 0.0,
+                    size: Point::new(1.0, 1.0),
+                    layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+                    drill: None,
+                    roundrect_ratio: None,
+                    chamfer: None,
+                    polygon: vec![],
+                    raw_source: String::new(),
+                }),
+            }],
+        });
+        p.components.push(sample_component(COMP_BACK, "P3"));
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        Ok(p)
     }
 
     fn file<'a>(package: &'a FiberLaserPackage, name: &str) -> Result<&'a str, String> {
@@ -1596,11 +1680,183 @@ mod tests {
             }
             has_isolation |= name.starts_with("isolation-cut");
         }
-        if has_isolation {
-            Ok(())
-        } else {
-            Err("top copper page has no isolation-cut layer".into())
+        if !has_isolation {
+            return Err("top copper page has no isolation-cut layer".into());
         }
+        let quiet = in_field(Point::new(10.0, 11.0), false);
+        if burnt(top, "isolation-cut", quiet)? {
+            return Err("isolation-only export must not clear copper away from the traces".into());
+        }
+        Ok(())
+    }
+
+    fn opening_diameter(
+        fp: &Footprint,
+        pad: &Pad,
+        margin: f64,
+        reduction_pct: f64,
+        kerf_mm: f64,
+    ) -> Result<f64, String> {
+        let ring = stencil::opening_rings(fp, pad, margin, reduction_pct, kerf_mm)
+            .and_then(|mut rings| rings.pop())
+            .ok_or("expected a paste opening ring")?;
+        let mut low = f64::MAX;
+        let mut high = f64::MIN;
+        for p in ring.iter().take(ring.len().saturating_sub(1)) {
+            low = low.min(p.x);
+            high = high.max(p.x);
+        }
+        if !low.is_finite() {
+            return Err("opening ring had no points".into());
+        }
+        Ok(high - low)
+    }
+
+    fn first_stencil_shape_width(page: &Value) -> Result<f64, String> {
+        let index = layer(page, "stencil-cut")?["index"].clone();
+        let shape = page["doc"]["shapes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|s| s["cut_index"] == index)
+            .ok_or("stencil page has no cut geometry")?;
+        let points = shape["geometry"]["Polyline"]["points"]
+            .as_array()
+            .ok_or("stencil shape has no points")?;
+        let mut low = f64::MAX;
+        let mut high = f64::MIN;
+        for p in points {
+            if let Some(x) = p["x"].as_f64() {
+                low = low.min(x);
+                high = high.max(x);
+            }
+        }
+        Ok(high - low)
+    }
+
+    #[test]
+    fn stencil_kerf_shrinks_fiber_laser_openings_like_stencil_cut() -> Result<(), String> {
+        let p = two_sided_with_paste()?;
+        let machine = machine()?;
+        let kerf = machine
+            .laser
+            .operation
+            .iter()
+            .find(|op| op.name == "stencil-cut")
+            .and_then(|op| op.kerf_offset_mm)
+            .filter(|k| *k > 0.0)
+            .ok_or("fixture preset must carry a stencil kerf")?;
+        let options = FiberLaserOptions::default();
+        let mut no_kerf = machine.clone();
+        for op in &mut no_kerf.laser.operation {
+            if op.name == "stencil-cut" {
+                op.kerf_offset_mm = Some(0.0);
+            }
+        }
+        let with_kerf = fiber_laser_package(&p, &machine, &options)?;
+        let without_kerf = fiber_laser_package(&p, &no_kerf, &options)?;
+        let kerf_page = pages(&with_kerf)?
+            .into_iter()
+            .find(|page| {
+                page["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("Paste stencil, top"))
+            })
+            .ok_or("no top stencil page with kerf")?;
+        let plain_page = pages(&without_kerf)?
+            .into_iter()
+            .find(|page| {
+                page["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("Paste stencil, top"))
+            })
+            .ok_or("no top stencil page without kerf")?;
+        let export_width = first_stencil_shape_width(&kerf_page)?;
+        let plain_width = first_stencil_shape_width(&plain_page)?;
+        if export_width >= plain_width {
+            return Err(format!(
+                "kerf {kerf} mm should shrink laser openings ({export_width} >= {plain_width})"
+            ));
+        }
+        let fp = p
+            .board
+            .footprints
+            .first()
+            .ok_or("fixture footprint missing")?;
+        let pad = fp.pads.first().ok_or("fixture pad missing")?;
+        let margin =
+            gerber::footprint_margin(&p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
+        let cut_with = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, kerf)?;
+        let cut_without = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, 0.0)?;
+        let cut_delta = cut_without - cut_with;
+        let export_delta = plain_width - export_width;
+        if (cut_delta - export_delta).abs() > 0.05 {
+            return Err(format!(
+                "laser opening shrink {export_delta} should match stencil cut {cut_delta}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sourced_stencil_cut_writes_zero_job_kerf_when_openings_are_precompensated()
+    -> Result<(), String> {
+        let p = two_sided_with_paste()?;
+        let mut machine = machine()?;
+        let kerf = machine
+            .laser
+            .operation
+            .iter()
+            .find(|op| op.name == "stencil-cut")
+            .and_then(|op| op.kerf_offset_mm)
+            .filter(|k| *k > 0.0)
+            .ok_or("fixture preset must carry a stencil kerf")?;
+        for op in &mut machine.laser.operation {
+            if op.name == "stencil-cut" {
+                op.source = "confirmed on test grid".into();
+            }
+        }
+        let options = FiberLaserOptions::default();
+        let package = fiber_laser_package(&p, &machine, &options)?;
+        let stencil_page = pages(&package)?
+            .into_iter()
+            .find(|page| {
+                page["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("Paste stencil, top"))
+            })
+            .ok_or("no top stencil page")?;
+        let stencil_layer = layer(&stencil_page, "stencil-cut")?;
+        let layer_kerf = stencil_layer["kerf"]
+            .as_f64()
+            .ok_or("stencil-cut layer has no kerf")?;
+        if layer_kerf != 0.0 {
+            return Err(format!(
+                "precompensated stencil-cut must export job kerf 0, not {layer_kerf} (profile kerf {kerf})"
+            ));
+        }
+        let power = stencil_layer["power_max"]
+            .as_f64()
+            .ok_or("stencil-cut layer has no power_max")?;
+        if power == 0.0 {
+            return Err("sourced stencil-cut must export cut power".into());
+        }
+        let export_width = first_stencil_shape_width(&stencil_page)?;
+        let fp = p
+            .board
+            .footprints
+            .first()
+            .ok_or("fixture footprint missing")?;
+        let pad = fp.pads.first().ok_or("fixture pad missing")?;
+        let margin =
+            gerber::footprint_margin(&p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
+        let cut_width = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, kerf)?;
+        if (export_width - cut_width).abs() > 0.05 {
+            return Err(format!(
+                "laser opening width {export_width} should match stencil cut {cut_width}"
+            ));
+        }
+        Ok(())
     }
 
     #[test]
@@ -1737,18 +1993,38 @@ mod tests {
         Ok(())
     }
 
+    fn golden_package_file(name: &str) -> bool {
+        name == "laser-job.lcproj"
+            || name == "laser-notes.txt"
+            || [
+                "top-copper.dxf",
+                "bottom-copper.dxf",
+                "top-finish.dxf",
+                "bottom-finish.dxf",
+                "stencil-top.dxf",
+                "stencil-bottom.dxf",
+                "drills.dxf",
+                "outline.dxf",
+            ]
+            .iter()
+            .any(|end| name.ends_with(end))
+    }
+
     #[test]
     fn the_package_matches_its_golden_file() -> Result<(), String> {
-        let package =
-            fiber_laser_package(&two_sided(), &riveting()?, &FiberLaserOptions::default())?;
-        let actual: String = package
+        let package = fiber_laser_package(
+            &two_sided_with_paste()?,
+            &riveting()?,
+            &FiberLaserOptions::default(),
+        )?;
+        let mut parts: Vec<_> = package
             .files
             .iter()
-            .filter(|(name, _)| {
-                ["notes.txt", "outline.dxf", "drills.dxf", "top-copper.dxf"]
-                    .iter()
-                    .any(|end| name.ends_with(end))
-            })
+            .filter(|(name, _)| golden_package_file(name))
+            .collect();
+        parts.sort_by(|a, b| a.0.cmp(&b.0));
+        let actual: String = parts
+            .into_iter()
             .map(|(name, text)| format!("=== {name}\n{text}"))
             .collect();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

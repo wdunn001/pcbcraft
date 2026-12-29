@@ -67,6 +67,63 @@ fn covered(app: &mut App, ctx: &egui::Context) -> Result<(Point, Id, Id), String
     Ok((at, part.id, track))
 }
 
+/// A track through a pad on R1 so the pad and the track share the stack.
+fn covered_by_pad(app: &mut App, ctx: &egui::Context) -> Result<(Point, Id, Id), String> {
+    let part = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| {
+            app.project
+                .component(f.component)
+                .is_some_and(|c| c.reference == "R1")
+        })
+        .ok_or("the sample has R1")?
+        .clone();
+    let pad_no = part
+        .pads
+        .iter()
+        .find(|p| p.number == "1")
+        .map(|p| p.number.clone())
+        .ok_or("R1 has pad 1")?;
+    let at = part
+        .pad_position(&pad_no)
+        .ok_or("pad 1 has a place on the board")?;
+    app.run("net.create", json!({"name":"PADHIDE"}));
+    let net = app.project.nets.last().ok_or("a net")?.id;
+    app.run(
+        "track.add",
+        json!({"net":net,"width":0.25,
+               "start":Point::new(at.x - 6.0, at.y),"end":Point::new(at.x + 6.0, at.y)}),
+    );
+    let track = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.net == net)
+        .ok_or_else(|| format!("a track: {}", app.message))?
+        .id;
+    app.needs_fit = false;
+    app.pcb.center = at;
+    app.pcb.zoom *= 4.0;
+    for _ in 0..3 {
+        frame(ctx, app, vec![], Modifiers::NONE);
+    }
+    assert!(
+        app.pick_pad(at, app.pcb.zoom).is_some(),
+        "the stack sits on a pad"
+    );
+    let here = app.items_under(at, app.pcb.zoom);
+    if !here.contains(&part.id) || !here.contains(&track) {
+        return Err(format!(
+            "the stack on pad 1 should list the part and the track, not {here:?}"
+        ));
+    }
+    Ok((at, part.id, track))
+}
+
 /// Where on screen a world point lands, clamped inside the canvas.
 fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
     let rect = app.canvas_rect;
@@ -159,6 +216,35 @@ fn a_newcomer_picks_the_covered_track_from_the_right_click_list() -> Result<(), 
     assert!(paints_text(&ctx, &mut app, "track on UNDER")?);
     authoring::tests::tap(&ctx, &mut app, "track on UNDER")?;
     assert_eq!(app.selected, Some(track), "{}", app.message);
+    assert!(
+        app.message.contains("Picked object 2 of 2"),
+        "the menu pick should name the stack place: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_a_track_hidden_under_a_pad_from_the_list() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Pcb);
+    let (spot, part, track) = covered_by_pad(&mut app, &ctx)?;
+    let at = screen_for_click(&app, spot)?;
+    right_click(&ctx, &mut app, at);
+    assert_eq!(
+        app.selected,
+        Some(part),
+        "right-click on the pad keeps the part on top selected"
+    );
+    assert!(paints_text(&ctx, &mut app, "Select what is here")?);
+    open_list(&ctx, &mut app)?;
+    assert!(paints_text(&ctx, &mut app, "track on PADHIDE")?);
+    authoring::tests::tap(&ctx, &mut app, "track on PADHIDE")?;
+    assert_eq!(app.selected, Some(track), "{}", app.message);
+    assert!(
+        app.message.contains("Picked object 2 of 2"),
+        "the menu pick should name the stack place: {}",
+        app.message
+    );
     Ok(())
 }
 

@@ -297,6 +297,90 @@ fn a_newcomer_is_told_how_to_fix_a_hole_too_close_to_copper() -> Result<(), Stri
     Ok(())
 }
 
+/// Issue #939: at 320 points wide, Show on a finding stays inside the dialog.
+#[test]
+fn a_newcomer_uses_show_on_a_finding_in_a_narrow_window() -> Result<(), String> {
+    let narrow = egui::Vec2::new(320.0, 640.0);
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    REPLAY_SCREEN.with(|cell| cell.set(Some((narrow.x, narrow.y))));
+    let result = (|| {
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        authoring::tests::tap(&ctx, &mut app, "Edit")?;
+        authoring::tests::tap(&ctx, &mut app, "Rules and checks…")?;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        tap_id(&ctx, &mut app, "button:Run checks")?;
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        let show = super::audit::controls(&ctx, &app)
+            .into_iter()
+            .find(|c| c.id.as_deref() == Some("button:Show"))
+            .ok_or_else(|| {
+                format!(
+                    "a finding row still offers Show at 320 points: {}",
+                    app.message
+                )
+            })?;
+        assert!(
+            show.rect.min.x >= -0.5 && show.rect.max.x <= narrow.x + 0.5,
+            "Show stays inside the window: {:?}",
+            show.rect
+        );
+        for name in [
+            "button:Run checks",
+            "button:Show",
+            "button:Hide",
+            "button:Mute",
+        ] {
+            let rect = super::audit::controls(&ctx, &app)
+                .into_iter()
+                .find(|c| c.id.as_deref() == Some(name))
+                .map(|c| c.rect)
+                .ok_or_else(|| format!("{name} is on screen"))?;
+            assert!(
+                rect.min.x >= -0.5 && rect.max.x <= narrow.x + 0.5,
+                "{name} stays inside the window: {rect:?}"
+            );
+        }
+        let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        for clipped in &out.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                let words = text.galley.text();
+                assert!(
+                    !words.starts_with("Rules and checks") || rect.min.x >= -0.5,
+                    "the dialog starts inside the window: {words:?} at {rect:?}"
+                );
+            }
+        }
+        tap_id(&ctx, &mut app, "button:Show")?;
+        for _ in 0..2 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        assert!(
+            !app.rules_dialog.open,
+            "Show closes the dialog: {}",
+            app.message
+        );
+        assert!(
+            app.selected.is_some(),
+            "Show selects the item the finding names: {}",
+            app.message
+        );
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
+}
+
 /// Issue #110: a check added to the engine after this window shipped must appear
 /// in the strictness rows. The window reads the engine's published codes, so
 /// turning the new check off makes it visible in the Off filter.

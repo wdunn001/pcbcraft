@@ -23,3 +23,24 @@ test('a_feature_that_names_another_tool_fails', () => {
   const bad = yaml + `- {area: schematic, name: Import from KiCad, summary: Y, status: browser, evidence: ["test:x"]}\n`;
   assert.throws(() => parseFeatures(bad, opts), /names another tool/);
 });
+
+test('guided_tours_summary_matches_spotlight_story_scope', () => {
+  const list = parseFeatures(yaml, opts);
+  const entry = list.find((e) => e.area === 'access' && e.name === 'Guided tours');
+  assert.ok(entry, 'Guided tours entry should exist');
+  assert.doesNotMatch(
+    entry.summary,
+    /each control in turn/i,
+    'one spotlight story does not prove every step highlights a control',
+  );
+});
+
+test('browser_status_cannot_claim_design_changes_without_a_browser_story', () => {
+  const bad = `- area: assistant
+  name: Assistant panel
+  summary: Ask it to change the design.
+  status: browser
+  evidence: [test:a_newcomer_asks_the_assistant_to_add_a_resistor, test:a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser]
+`;
+  assert.throws(() => parseFeatures(bad, opts), /design changes without a browser story/);
+});

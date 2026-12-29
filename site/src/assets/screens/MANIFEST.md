@@ -14,6 +14,8 @@ Every image is a crop of a real capture of the PCBCraft app (cargo xtask screens
 | view3d | 3d | 1260 x 770 |
 | layers-tree | layout-sheet | 320 x 880 |
 | bottom-sheet | layout-sheet | 1260 x 232 |
+| showcase-analyze | showcase-analyze | 1160 x 610 |
+| showcase-schematic-probes | showcase-schematic-probes | 620 x 390 |
 | guide/board-routed | showcase-layout | 960 x 830 |
 | guide/board-tools | layout | 1600 x 38 |
 | guide/board-unrouted | layout | 940 x 735 |

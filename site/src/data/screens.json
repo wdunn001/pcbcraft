@@ -147,13 +147,47 @@
         232
       ],
       "alt": "The bottom sheet under the canvas: Findings, Output and Console tabs, an All findings filter, a Run checks button, and three findings about disconnected copper islands on VCC, LED and GND, each with Show, Hide and Mute buttons."
+    },
+    "showcase-analyze": {
+      "origin": "capture",
+      "source": "showcase-analyze",
+      "crop": [
+        390,
+        120,
+        1160,
+        610
+      ],
+      "mobile": [
+        409,
+        134,
+        1123,
+        574
+      ],
+      "alt": "The Analyze tab on the showcase board with Scope selected: the Probes card lists six saved probes with their simulated DC voltages, expected ranges and In range status. The waveform area below it is empty."
+    },
+    "showcase-schematic-probes": {
+      "origin": "capture",
+      "source": "showcase-schematic-probes",
+      "crop": [
+        600,
+        450,
+        620,
+        390
+      ],
+      "mobile": [
+        765,
+        500,
+        450,
+        320
+      ],
+      "alt": "Part of the Power page of the showcase schematic with simulated DC probe badges over the circuit, among them I2C clock idle and 3V3 rail at 3.300 V. The USB supply and battery badges are partly overlapped."
     }
   },
   "slots": {
     "feature-schematic": "home-schematic",
     "feature-layout": "layout-routed",
     "feature-libraries": "home-libraries",
-    "feature-rules": "bottom-sheet",
+    "feature-rules": "showcase-analyze",
     "feature-view3d": "view3d",
     "feature-outputs": "home-outputs",
     "feature-machines": "home-outputs",

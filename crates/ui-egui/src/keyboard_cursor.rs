@@ -2,7 +2,8 @@
 //!
 //! # Rules
 //! - Enter calls `canvas_click` at the cursor so route tools reuse the pointer path.
-//! - Arrow keys move the keyboard cursor when it is on; selection nudge uses the keymap.
+//! - Arrow keys move the keyboard cursor when it is on; they do not nudge a picked shape side.
+//! - Selection nudge uses the keymap when the keyboard cursor is off.
 //! - Keys act only while the board surface owns the keyboard (see `layout_board_owns_keyboard`).
 //! - Keys are ignored while a text field holds focus; the caller checks that first.
 //! - `K` and `L` follow the single-key shortcuts preference.

@@ -1,8 +1,10 @@
-//! Stories for the Digi-Key setup card and the Digi-Key results in the Library dock.
+//! Stories for the distributor key cards on Library > Sources and the distributor results in the
+//! Library dock.
 //! Every answer comes from the recordings next to the library crate's tests, and the
 //! keys are fake placeholders held in memory; no story reaches a host.
 use super::super::*;
 use super::support::*;
+use crate::library_workspace::Page;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::collections::BTreeMap;
@@ -84,6 +86,50 @@ fn dock(http: Arc<Recorded>, store: Arc<MemoryKeyStore>) -> (egui::Context, App)
     (ctx, app)
 }
 
+/// What the dock draws while no key is stored.
+const SETUP_LINK: &str = "Add distributor key";
+
+/// Follow the dock's one line to the Sources page.
+fn open_sources(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    press(ctx, app, &format!("Button {SETUP_LINK}"))?;
+    for _ in 0..8 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
+/// No key field, card title or card button is on screen.
+fn assert_no_key_entry(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    for gone in [
+        "Digi-Key key",
+        "Mouser key",
+        "No key is stored yet.",
+        "Steps to get a key",
+    ] {
+        assert!(
+            !paints_text_tall(ctx, app, gone)?,
+            "the side panel does not show {gone:?}"
+        );
+    }
+    let _tall = TallScope::enter();
+    let names: Vec<String> = interactive_rects(ctx, app)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for field in [
+        "TextInput Client id",
+        "TextInput API key",
+        "Button Save key",
+        "Button Test key",
+    ] {
+        assert!(
+            names.iter().all(|n| n != field),
+            "the side panel has no {field}: {names:?}"
+        );
+    }
+    Ok(())
+}
+
 fn press(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
     let _tall = TallScope::enter();
     let all = interactive_rects(ctx, app);
@@ -125,32 +171,45 @@ fn stored(store: &MemoryKeyStore) -> bool {
 fn a_newcomer_follows_the_card_and_adds_a_digikey_key() -> Result<(), String> {
     let store = Arc::new(MemoryKeyStore::default());
     let (ctx, mut app) = dock(Arc::new(Recorded::good()?), store.clone());
+    open_sources(&ctx, &mut app)?;
+    assert_eq!(app.tab, Tab::Library, "the line opens the Library tab");
+    assert_eq!(app.libws.page, Page::Sources, "on its Sources page");
+    assert!(
+        app.library_source_rows()
+            .iter()
+            .all(|r| r.name != "Digi-Key"),
+        "with no key there is no Digi-Key row"
+    );
     for text in [
+        "Distributor keys",
         "Digi-Key key",
         "Create a free developer account",
         "Register an app and copy the client id",
         "No key is stored yet.",
         "system keychain",
     ] {
-        assert!(paints_text(&ctx, &mut app, text)?, "the card shows: {text}");
+        assert!(
+            paints_text_tall(&ctx, &mut app, text)?,
+            "the card shows: {text}"
+        );
     }
     assert!(!stored(&store), "nothing is stored before Save");
     type_in(&ctx, &mut app, "TextInput Client id", FAKE_ID)?;
     type_in(&ctx, &mut app, "TextInput Client secret", FAKE_SECRET)?;
     assert!(
-        !paints_text(&ctx, &mut app, FAKE_SECRET)?,
+        !paints_text_tall(&ctx, &mut app, FAKE_SECRET)?,
         "the secret is masked on screen"
     );
     press(&ctx, &mut app, "Button Test key")?;
     assert!(
-        waits_for_text(&ctx, &mut app, "Connected. Digi-Key accepted the key.")?,
+        waits_for_tall(&ctx, &mut app, "Connected. Digi-Key accepted the key.")?,
         "a good key reads Connected: {}",
         app.distributors_state()
     );
     assert!(!stored(&store), "Test key saves nothing");
     press(&ctx, &mut app, "Button Save key")?;
     assert!(
-        paints_text(&ctx, &mut app, "Key saved.")?,
+        paints_text_tall(&ctx, &mut app, "Key saved.")?,
         "Save says it kept the key"
     );
     assert_eq!(
@@ -165,14 +224,33 @@ fn a_newcomer_follows_the_card_and_adds_a_digikey_key() -> Result<(), String> {
             .map_err(|e| e.to_string())?,
         Some(FAKE_SECRET.to_owned())
     );
+    tap_id(&ctx, &mut app, "checkbox:Digi-Key on")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let row = |app: &App| {
+        app.library_source_rows()
+            .into_iter()
+            .find(|r| r.name == "Digi-Key")
+    };
+    assert_eq!(
+        row(&app).map(|r| (r.on, r.state)),
+        Some((false, "Off".to_owned())),
+        "the saved key has a row with a switch"
+    );
+    tap_id(&ctx, &mut app, "checkbox:Digi-Key on")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        row(&app).map(|r| (r.on, r.state)),
+        Some((true, "Ready".to_owned()))
+    );
     press(&ctx, &mut app, "Button Remove key")?;
     assert!(!stored(&store), "Remove deletes both values");
     assert!(
-        paints_text(&ctx, &mut app, "Key removed.")?,
+        paints_text_tall(&ctx, &mut app, "Key removed.")?,
         "Remove says so"
     );
+    assert!(row(&app).is_none(), "the row leaves with the key");
     assert!(
-        paints_text(&ctx, &mut app, "Create a free developer account")?,
+        paints_text_tall(&ctx, &mut app, "Create a free developer account")?,
         "after Remove the card shows its steps again"
     );
     assert!(
@@ -190,9 +268,10 @@ fn a_newcomer_enters_a_wrong_key_and_reads_why_it_failed() -> Result<(), String>
     let mut http = Recorded::good()?;
     http.token_status = 401;
     let (ctx, mut app) = dock(Arc::new(http), store.clone());
+    open_sources(&ctx, &mut app)?;
     press(&ctx, &mut app, "Button Test key")?;
     assert!(
-        paints_text(&ctx, &mut app, "Fill in every field of this card first.")?,
+        paints_text_tall(&ctx, &mut app, "Fill in every field of this card first.")?,
         "an empty card asks for both values"
     );
     type_in(&ctx, &mut app, "TextInput Client id", FAKE_ID)?;
@@ -204,7 +283,7 @@ fn a_newcomer_enters_a_wrong_key_and_reads_why_it_failed() -> Result<(), String>
     )?;
     press(&ctx, &mut app, "Button Test key")?;
     assert!(
-        waits_for_text(
+        waits_for_tall(
             &ctx,
             &mut app,
             "Digi-Key did not accept the key: This service has not approved the key yet"
@@ -219,6 +298,77 @@ fn a_newcomer_enters_a_wrong_key_and_reads_why_it_failed() -> Result<(), String>
 fn search_for(ctx: &egui::Context, app: &mut App, words: &str) -> Result<(), String> {
     app.part_search = words.into();
     waits_until(ctx, app, |app| app.distributors_settled());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_finds_no_key_fields_in_the_side_panel() -> Result<(), String> {
+    for store in [Arc::new(MemoryKeyStore::default()), keyed_store()?] {
+        let keyed = stored(&store);
+        let (ctx, mut app) = dock(Arc::new(Recorded::good()?), store);
+        assert_no_key_entry(&ctx, &mut app)?;
+        assert_eq!(
+            paints_text_tall(&ctx, &mut app, SETUP_LINK)?,
+            !keyed,
+            "the line to the Sources page shows only with no key stored"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_with_a_key_saved_earlier_sees_results_without_entering_it_again() -> Result<(), String>
+{
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http.clone(), keyed_store()?);
+    search_for(&ctx, &mut app, "RC0603FR-0710KL")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "450000 in stock")?,
+        "the stored key still returns results: {}",
+        app.distributors_state()
+    );
+    assert_no_key_entry(&ctx, &mut app)?;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_switches_digikey_off_and_it_is_not_asked() -> Result<(), String> {
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http.clone(), keyed_store()?);
+    app.library_source_set("distributor:Digi-Key", false);
+    search_for(&ctx, &mut app, "RC0603FR-0710KL")?;
+    for _ in 0..8 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(http.calls.load(Ordering::SeqCst), 0, "off sends nothing");
+    assert!(
+        !paints_text_tall(&ctx, &mut app, SETUP_LINK)?,
+        "a key is stored, so the dock does not ask for one"
+    );
+    assert!(
+        app.library_source_is_off("distributor:Digi-Key"),
+        "the switch stays off after frames are drawn"
+    );
+    app.library_source_set("distributor:Digi-Key", true);
+    assert!(
+        waits_for_text(&ctx, &mut app, "450000 in stock")?,
+        "switched on again it answers: {}",
+        app.distributors_state()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_hides_the_open_library_and_keeps_distributor_results() -> Result<(), String> {
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http, keyed_store()?);
+    app.library_source_set("online", false);
+    search_for(&ctx, &mut app, "RC0603FR-0710KL")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "450000 in stock")?,
+        "the distributor has its own switch: {}",
+        app.distributors_state()
+    );
     Ok(())
 }
 
@@ -490,8 +640,9 @@ fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.change_tab(Tab::Schematic);
+    open_sources(&ctx, &mut app)?;
     assert!(
-        !paints_text(&ctx, &mut app, "API key")?,
+        !paints_text_tall(&ctx, &mut app, "API key")?,
         "the Mouser card waits for a click"
     );
     press_header(&ctx, &mut app, "Mouser key")?;
@@ -500,7 +651,7 @@ fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
     type_in(&ctx, &mut app, "TextInput API key", "fake-mouser-key")?;
     press(&ctx, &mut app, "Button Test key")?;
     assert!(
-        waits_for_text(&ctx, &mut app, "Connected. Mouser accepted the key.")?,
+        waits_for_tall(&ctx, &mut app, "Connected. Mouser accepted the key.")?,
         "a good key reads Connected: {}",
         app.distributors_state()
     );
@@ -509,6 +660,7 @@ fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
         store.get(keys::MOUSER_API_KEY).map_err(|e| e.to_string())?,
         Some("fake-mouser-key".to_owned())
     );
+    app.change_tab(Tab::Schematic);
     search_for(&ctx, &mut app, "CRCW060310K0FKEA")?;
     assert!(
         waits_for_text(&ctx, &mut app, "CRCW060310K0FKEA")?,
@@ -526,6 +678,12 @@ fn a_newcomer_adds_a_mouser_key_and_sees_stock() -> Result<(), String> {
     Ok(())
 }
 
+/// `waits_for_text` for a card that may sit below the fold of the Sources page.
+fn waits_for_tall(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<bool, String> {
+    let _tall = TallScope::enter();
+    waits_for_text(ctx, app, needle)
+}
+
 /// Open or close a setup card by its title.
 fn press_header(ctx: &egui::Context, app: &mut App, title: &str) -> Result<(), String> {
     let _tall = TallScope::enter();
@@ -541,20 +699,21 @@ fn press_header(ctx: &egui::Context, app: &mut App, title: &str) -> Result<(), S
 fn a_newcomer_turns_on_an_optional_part_source_from_its_setup_card() -> Result<(), String> {
     let store = Arc::new(MemoryKeyStore::default());
     let (ctx, mut app) = dock(Arc::new(Recorded::good()?), store.clone());
+    open_sources(&ctx, &mut app)?;
     for title in ["Mouser key", "element14 key", "LCSC key", "JLCPCB key"] {
         assert!(
-            paints_text(&ctx, &mut app, title)?,
+            paints_text_tall(&ctx, &mut app, title)?,
             "there is a card: {title}"
         );
     }
     assert!(
-        !paints_text(&ctx, &mut app, "Store id")?,
+        !paints_text_tall(&ctx, &mut app, "Store id")?,
         "the other sources are off until their card is opened"
     );
     press_header(&ctx, &mut app, "Digi-Key key")?;
     press_header(&ctx, &mut app, "element14 key")?;
     assert!(
-        paints_text(&ctx, &mut app, "Apply for a partner API key")?,
+        paints_text_tall(&ctx, &mut app, "Apply for a partner API key")?,
         "the card says how to apply"
     );
     type_in(&ctx, &mut app, "TextInput API key", "fake-partner-key")?;
@@ -567,7 +726,7 @@ fn a_newcomer_turns_on_an_optional_part_source_from_its_setup_card() -> Result<(
         Some("www.newark.com".to_owned())
     );
     assert!(
-        paints_text(&ctx, &mut app, "The dock now searches element14.")?,
+        paints_text_tall(&ctx, &mut app, "The dock now searches element14.")?,
         "the source is on: {}",
         app.distributors_state()
     );

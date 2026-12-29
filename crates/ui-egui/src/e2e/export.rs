@@ -502,6 +502,163 @@ fn a_newcomer_gets_a_bring_up_checklist_for_the_board() -> Result<(), String> {
         csv.contains("header"),
         "the csv lists the header pins: {csv}"
     );
+    assert!(
+        md.contains("What to check if wrong"),
+        "the markdown plan names what to check when a reading is off: {md}"
+    );
+    assert!(
+        md.contains("Source"),
+        "the markdown plan labels where each expected voltage came from: {md}"
+    );
+    assert!(
+        csv.contains("If the reading is not near"),
+        "the csv lists what to check for each rail: {csv}"
+    );
+    Ok(())
+}
+
+fn design_with_uncovered_probe_net(shared: &pcbcraft_mcp::SharedSession) -> Result<Id, String> {
+    let geometry = pcbcraft_library::FootprintPad {
+        number: "1".into(),
+        pad_type: "smd".into(),
+        shape: "circle".into(),
+        position: pcbcraft_geom::Point::default(),
+        rotation: 0.0,
+        size: pcbcraft_geom::Point::new(0.6, 0.6),
+        layers: vec!["F.Cu".into()],
+        drill: None,
+        roundrect_ratio: None,
+        chamfer: None,
+        polygon: vec![],
+        raw_source: String::new(),
+    };
+    let mut s = shared.lock().map_err(|_| "session lock".to_string())?;
+    let net_id = 2_u64;
+    let part_id = 11_u64;
+    let fp_id = 21_u64;
+    s.project.nets.push(pcbcraft_doc::Net {
+        id: net_id,
+        name: "I2C_SDA".into(),
+        ..Default::default()
+    });
+    s.project.components.push(pcbcraft_doc::Component {
+        id: part_id,
+        reference: "U1".into(),
+        value: "U".into(),
+        kind: "library".into(),
+        position: pcbcraft_geom::Point::default(),
+        rotation: 0.0,
+        pins: vec![pcbcraft_doc::Pin {
+            number: "1".into(),
+            net: Some(net_id),
+            ..Default::default()
+        }],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: Some(pcbcraft_doc::LibraryFootprint {
+            library: "test".into(),
+            definition: pcbcraft_library::FootprintDefinition {
+                name: "TP".into(),
+                pads: vec![geometry.clone()],
+                ..Default::default()
+            },
+        }),
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        part: None,
+        sourcing: Default::default(),
+        instance: Default::default(),
+        prototype: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+    });
+    s.project.board.footprints.push(pcbcraft_doc::Footprint {
+        id: fp_id,
+        component: part_id,
+        position: pcbcraft_geom::Point::new(5.0, 5.0),
+        rotation: 0.0,
+        locked: None,
+        side: None,
+        pads: vec![pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: pcbcraft_geom::Point::default(),
+            diameter: 0.6,
+            net: Some(net_id),
+            castellated: None,
+            geometry: Some(geometry),
+        }],
+        preserved: Default::default(),
+    });
+    s.project.parameters.insert(
+        "probe_min_pad_mm".into(),
+        pcbcraft_doc::Parameter {
+            value: 0.8,
+            note: String::new(),
+        },
+    );
+    s.project.board.width = 60.0;
+    s.project.board.height = 40.0;
+    s.project.validate()?;
+    let project = s.project.clone();
+    s.replace(project).map_err(|e| e.to_string())?;
+    Ok(net_id)
+}
+
+#[test]
+fn a_newcomer_adds_a_test_point_for_an_uncovered_net() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    let net_id = design_with_uncovered_probe_net(&shared)?;
+    app.refresh();
+    app.make_dir = dir.path().to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..6 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let summary = t!("props.testpoint_coverage.summary", covered = 0, total = 1);
+    assert!(
+        paints_text(&ctx, &mut app, &summary)?,
+        "Manufacture Properties lists probe coverage"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "I2C_SDA")?,
+        "the uncovered net is named in Properties"
+    );
+    let ids = super::support::controls_tall(&ctx, &mut app);
+    let add_pad_gate =
+        super::audit::fold_label(&t!("props.testpoint_add_pad.name", name = "I2C_SDA"));
+    assert!(
+        ids.iter().any(|id| id.contains(&add_pad_gate)),
+        "the button says which net it adds a pad to: {ids:?}"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Add pad")?;
+    assert_eq!(app.tab, Tab::Pcb, "Add pad opens the Layout tab");
+    assert!(matches!(app.tool, Tool::Pad), "Add pad arms the Pad tool");
+    assert_eq!(
+        app.pad_draft.net,
+        Some(net_id),
+        "the pad draft is tied to the uncovered net"
+    );
+    let before = app.project.board.footprints.len();
+    app.canvas_click(pcbcraft_geom::Point::new(-20.0, -10.0), 1.0);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.project.board.footprints.len() > before,
+        "a click on the board places the pad: {}",
+        app.message
+    );
+    let on_net = app.project.board.footprints.iter().any(|f| {
+        f.pads
+            .iter()
+            .any(|p| p.net == Some(net_id) && p.diameter >= 0.79)
+    });
+    assert!(on_net, "the new pad sits on I2C_SDA with probe size");
     Ok(())
 }
 

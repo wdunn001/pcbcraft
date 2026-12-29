@@ -207,6 +207,8 @@ fn a_newcomer_on_the_web_reads_no_wall_of_lines_and_finds_a_series_among_parts()
         "desktop app",
         "allow list",
         "Samtec connector series",
+        "Digi-Key key",
+        "Mouser key",
         "Make a resistor or capacitor",
         "Series from the built-in catalog",
         "element14",
@@ -218,12 +220,7 @@ fn a_newcomer_on_the_web_reads_no_wall_of_lines_and_finds_a_series_among_parts()
             "the dock does not say {gone:?}"
         );
     }
-    for card in [
-        "Digi-Key key",
-        "Mouser key",
-        "TSW series",
-        "Resistor generator",
-    ] {
+    for card in ["Add distributor key", "TSW series", "Resistor generator"] {
         assert!(
             paints_text_tall(&web.ctx, &mut web.app, card)?,
             "the dock lists {card}"
@@ -243,12 +240,14 @@ fn a_newcomer_on_the_web_reads_no_wall_of_lines_and_finds_a_series_among_parts()
 #[test]
 fn a_newcomer_on_the_web_opens_the_digikey_key_card_when_wanted() -> Result<(), String> {
     let mut web = web(Arc::default());
-    web.frames(4);
+    web.app.open_library_sources();
+    web.frames(8);
     let steps = "Create a free developer account";
     assert!(
         !paints_text_tall(&web.ctx, &mut web.app, steps)?,
-        "with no key the card still starts closed, so the list stays in view"
+        "in the web app the card starts closed"
     );
+    let _tall = TallScope::enter();
     let at = painted_text_at(&web.ctx, &mut web.app, "Digi-Key key")?.ok_or("no Digi-Key card")?;
     tap_at(&web.ctx, &mut web.app, at + egui::vec2(2.0, 2.0))?;
     web.frames(8);
@@ -367,10 +366,15 @@ fn a_newcomer_on_the_web_tests_a_digikey_key_and_reads_connected() -> Result<(),
         (keys::DIGIKEY_CLIENT_ID, "fake-id"),
         (keys::DIGIKEY_CLIENT_SECRET, "fake-secret"),
     ])?);
-    web.frames(2);
+    web.app.open_library_sources();
+    web.frames(8);
     // With a key stored the card waits for a click.
-    let at = painted_text_at(&web.ctx, &mut web.app, "Digi-Key key")?.ok_or("no Digi-Key card")?;
-    tap_at(&web.ctx, &mut web.app, at + egui::vec2(2.0, 2.0))?;
+    {
+        let _tall = TallScope::enter();
+        let at =
+            painted_text_at(&web.ctx, &mut web.app, "Digi-Key key")?.ok_or("no Digi-Key card")?;
+        tap_at(&web.ctx, &mut web.app, at + egui::vec2(2.0, 2.0))?;
+    }
     web.frames(8);
     tap_named_holding(
         &web.ctx,

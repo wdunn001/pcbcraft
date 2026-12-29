@@ -242,7 +242,7 @@ Acceptance:
 
 Tests: first lines of the `cargo xtask ci` output, not the word green. CI run: <link>.
 
-Files touched: list, and "crates/ui-egui/src/lib.rs untouched" or the lane ticket number.
+Files touched: list, and "crates/ui-egui/src/lib.rs untouched" or the lane ticket number. English UI strings live in `crates/text/strings/en.json`; locale overrides are `de.txt`, `es.txt` and `fr.txt` beside it, not `en.txt`.
 
 Screenshots: before and after, in this body (UI changes only).
 

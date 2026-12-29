@@ -285,6 +285,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The ui-egui stories run in the E2E jobs only. CI result checks that the test
       # jobs together ran every test of this run once.
+      # The shot harness tests render on a software Vulkan driver.
+      - name: Install the software GPU driver
+        shell: bash
+        run: |
+          if ! ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          fi
       - run: cargo xtask test --without-stories
       - name: Upload the list of tests that ran
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

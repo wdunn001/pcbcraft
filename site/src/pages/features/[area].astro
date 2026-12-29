@@ -40,6 +40,18 @@ const others = areas.filter((a) => a.id !== area.id);
       </section>
     )
   }
+  {
+    area.id === 'rules' && (
+      <section class="wrap closer" aria-labelledby="probe-h">
+        <h2 id="probe-h">DC voltage probes</h2>
+        <p class="probe-note">The showcase board opens with saved probes. The Scope page lists simulated DC readings only. Probe badges on the schematic show the same voltages.</p>
+        <div class="closer-grid">
+          <ShotFrame id="showcase-analyze" alt="Analyze Scope with showcase probe DC readings" title="Analyze · Scope" caption="Scope · Probes" />
+          <ShotFrame id="showcase-schematic-probes" alt="Showcase schematic with probe badges" title="Schematic · probes" caption="Schematic · probes" />
+        </div>
+      </section>
+    )
+  }
   <section class="wrap list" aria-labelledby="what">
     <h2 id="what">What is in this area</h2>
     <FeatureList items={items} />
@@ -56,6 +68,11 @@ const others = areas.filter((a) => a.id !== area.id);
 <style>
   .closer {
     padding-bottom: 2rem;
+  }
+  .probe-note {
+    margin: 0 0 1.2rem;
+    max-width: 50rem;
+    color: var(--pc-muted);
   }
   .closer-grid {
     display: grid;

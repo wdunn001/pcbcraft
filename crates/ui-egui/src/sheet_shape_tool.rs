@@ -1,6 +1,6 @@
 //! Schematic sheet shape tool: draw a line, rectangle or circle on the sheet.
 //!
-//! Context: the Schematic strip arms the tool. The first click stores the start
+//! Context: the Schematic Draw menu arms the tool. The first click stores the start
 //! point, the second click completes the shape with the engine command
 //! `graphic.add` on the schematic layer. The tool stays armed until Esc.
 //! Local rules: the start point lives on the app until the shape is placed;

@@ -123,7 +123,7 @@ pub(crate) fn controls(ctx: &egui::Context, app: &App) -> Vec<Control> {
                     continue;
                 }
                 let icon = app
-                    .icon_rects
+                    .icon_rects()
                     .iter()
                     .find(|(_, rect)| near(**rect, w.rect))
                     .map(|(id, _)| id.clone());

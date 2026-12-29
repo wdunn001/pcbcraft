@@ -607,6 +607,96 @@ fn a_newcomer_model_page_leaves_mirrored_scale_unchanged() -> Result<(), String>
 }
 
 #[test]
+fn a_newcomer_compares_parts_after_a_folder_relative_companion_export() -> Result<(), String> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let file = tmp
+        .path()
+        .join(format!(
+            "pcbcraft-e2e-compare-cad-{}.pcbcraft",
+            std::process::id()
+        ))
+        .to_string_lossy()
+        .into_owned();
+    app.path = file;
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    tap_id(&ctx, &mut app, RESISTOR_CARD)?;
+    let card = app
+        .libws
+        .parts
+        .first()
+        .ok_or("a pick opens one part tab")?
+        .card
+        .clone();
+    let part_key = card.key();
+    let def = app
+        .dock_card_footprint(&card)
+        .ok_or("the resistor card carries a footprint")?;
+    let definition = serde_json::to_value(&def).map_err(|e| e.to_string())?;
+    assert!(
+        app.tool_call(
+            "library.footprint.upsert",
+            json!({"definition": definition})
+        ),
+        "the footprint is saved in the project library"
+    );
+    app.refresh();
+    app.libws.page = Page::Model;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "Button Replace with part",
+        egui::Modifiers::NONE,
+    )?;
+    app.refresh();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.libws.model_view.model_status(1),
+        Some(pcbcraft_io::ModelStatus::Loaded),
+        "export on a saved design loads the companion mesh on the model page"
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "button:LED, Built in \u{b7} MIT OR Apache-#.#",
+    )?;
+    assert_eq!(app.libws.parts.len(), 2, "two parts are open as tabs");
+    tap_id(&ctx, &mut app, "tab:Compare")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Footprint and 3D previews")?,
+        "Compare shows matched footprint and 3D previews"
+    );
+    let loaded = waits_until(&ctx, &mut app, |app| {
+        !matches!(
+            app.libws.compare_3d.model_status_for(&part_key),
+            None | Some(pcbcraft_io::ModelStatus::Loading)
+        )
+    });
+    assert!(
+        loaded,
+        "the Compare 3D preview should finish loading the folder-relative companion"
+    );
+    assert_eq!(
+        app.libws.compare_3d.model_status_for(&part_key),
+        Some(pcbcraft_io::ModelStatus::Loaded),
+        "Compare resolves the companion export against the saved design folder"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_must_save_the_design_before_companion_export() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);

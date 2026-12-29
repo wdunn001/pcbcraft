@@ -11,7 +11,6 @@ fn near(got: f64, want: f64) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-09, #479"]
 fn sine_quarter_period_is_peak() -> Result<(), String> {
     let sine = SourceWave::parse("sine 0 1 1k")?;
     near(sine.eval(250e-6)?, 1.0)?;
@@ -22,7 +21,6 @@ fn sine_quarter_period_is_peak() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-09, #479"]
 fn pulse_midrise_is_half() -> Result<(), String> {
     let once = SourceWave::parse("pulse 0 3.3 0 10n 10n 500n 0")?;
     near(once.eval(5e-9)?, 1.65)?;
@@ -35,7 +33,6 @@ fn pulse_midrise_is_half() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-09, #479"]
 fn pwl_refuses_257_points() -> Result<(), String> {
     let points = |n: usize| (0..n).map(|k| (k as f64, k as f64)).collect::<Vec<_>>();
     if Pwl::new(points(MAX_PWL_POINTS + 1)).is_ok() {

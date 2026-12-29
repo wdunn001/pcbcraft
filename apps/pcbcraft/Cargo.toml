@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 pcbcraft-clock.workspace = true
+pcbcraft-text.workspace = true
 pcbcraft-ui-egui.workspace = true
 pcbcraft-engine.workspace = true
 pcbcraft-mcp.workspace = true
@@ -23,6 +24,7 @@ keyring = { version = "3", default-features = false, features = ["apple-native",
 rfd = "0.15"
 craft-cloud-client.workspace = true
 collabcraft-share.workspace = true
+sys-locale.workspace = true
 
 [build-dependencies]
 embed-resource = "3.0.12"

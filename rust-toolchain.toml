@@ -2,3 +2,4 @@
 # Change it together with .github/actions/rust-setup (docs/ci.md lists the other places).
 [toolchain]
 channel = "1.99.1"
+components = ["clippy"]

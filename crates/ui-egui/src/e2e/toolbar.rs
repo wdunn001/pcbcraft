@@ -206,9 +206,21 @@ fn schematic_tool_strip_only_on_schematic_tab() -> Result<(), String> {
         "Wire appears on the Schematic strip"
     );
     assert!(
-        on_screen(&ctx, &mut app, "icon:tool-box"),
-        "Box appears on the Schematic strip"
+        on_screen(&ctx, &mut app, "icon:tool-draw"),
+        "Draw appears on the Schematic strip"
     );
+    for gone in [
+        "icon:tool-line",
+        "icon:tool-box",
+        "icon:tool-circle",
+        "icon:tool-arc",
+        "icon:tool-outline",
+    ] {
+        assert!(
+            !on_screen(&ctx, &mut app, gone),
+            "{gone} is not its own strip button on Schematic"
+        );
+    }
     authoring::tests::tap(&ctx, &mut app, "Layout")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(

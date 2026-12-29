@@ -107,19 +107,53 @@ fn native_prefers_reduced_motion() -> bool {
         return false;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let Some(hex) = text
+    user_preferences_mask_bytes_from_reg_stdout(&text)
+        .map(|bytes| user_preferences_mask_suggests_reduced_motion(&bytes))
+        .unwrap_or(false)
+}
+
+/// Bytes of `UserPreferencesMask` from `reg query` stdout.
+///
+/// # Rules
+/// - Missing hex after `REG_BINARY` is an error.
+#[cfg(any(target_os = "windows", test))]
+fn user_preferences_mask_bytes_from_reg_stdout(text: &str) -> Result<Vec<u8>, ()> {
+    let hex = text
         .lines()
         .find_map(|line| line.split("REG_BINARY").nth(1))
         .map(str::trim)
-    else {
-        return false;
-    };
-    let bytes: Vec<u8> = hex
-        .split_whitespace()
-        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
-        .collect();
-    // First-byte bit 0x02 is menu animation in UserPreferencesMask; clear means less motion.
-    bytes.first().is_some_and(|b| b & 0x02 == 0)
+        .filter(|s| !s.is_empty())
+        .ok_or(())?;
+    let compact: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
+    if !compact.len().is_multiple_of(2) {
+        return Err(());
+    }
+    let bytes: Vec<u8> = compact
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| {
+            let s = std::str::from_utf8(pair).map_err(|_| ())?;
+            u8::from_str_radix(s, 16).map_err(|_| ())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if bytes.is_empty() {
+        return Err(());
+    }
+    Ok(bytes)
+}
+
+/// True when the client-area animation bit of `UserPreferencesMask` is clear.
+///
+/// Why: Windows ties "Animate controls and elements inside windows" to bit 33
+/// (byte four, mask `0x02`), not the menu-animation bit in byte zero.
+///
+/// # Rules
+/// - Bit clear means less motion. Missing byte four is treated as animations off.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn user_preferences_mask_suggests_reduced_motion(bytes: &[u8]) -> bool {
+    bytes.get(4).is_some_and(|b| b & 0x02 == 0)
 }
 
 #[cfg(any(
@@ -171,7 +205,10 @@ pub(crate) fn wheel_zoom_delta(ui: &Ui, reduced: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_reduced_motion_reader, reduced_motion_reader_scope};
+    use super::{
+        clear_reduced_motion_reader, reduced_motion_reader_scope,
+        user_preferences_mask_bytes_from_reg_stdout, user_preferences_mask_suggests_reduced_motion,
+    };
     use crate::Preferences;
 
     #[test]
@@ -209,17 +246,74 @@ mod tests {
     }
 
     #[test]
+    fn windows_follows_client_area_animation_not_menu_animation() -> Result<(), String> {
+        let mut menu_on_client_off = vec![0_u8; 8];
+        menu_on_client_off[0] = 0x02;
+        assert!(
+            user_preferences_mask_suggests_reduced_motion(&menu_on_client_off),
+            "menu animation alone must not turn reduced motion off"
+        );
+        let mut menu_off_client_on = vec![0_u8; 8];
+        menu_off_client_on[4] = 0x02;
+        assert!(
+            !user_preferences_mask_suggests_reduced_motion(&menu_off_client_on),
+            "client area animation on must not ask for reduced motion"
+        );
+        let client_off = "    UserPreferencesMask    REG_BINARY    9E3E078000000000\n";
+        let bytes = user_preferences_mask_bytes_from_reg_stdout(client_off)
+            .map_err(|()| "contiguous reg hex should parse".to_string())?;
+        assert!(
+            user_preferences_mask_suggests_reduced_motion(&bytes),
+            "byte four without client-area animation should ask for reduced motion"
+        );
+        let client_on = "    UserPreferencesMask    REG_BINARY    9E3E078012000000\n";
+        let bytes = user_preferences_mask_bytes_from_reg_stdout(client_on)
+            .map_err(|()| "contiguous reg hex should parse".to_string())?;
+        assert!(
+            !user_preferences_mask_suggests_reduced_motion(&bytes),
+            "byte four with client-area animation must not ask for reduced motion"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_saved_reduced_motion_choice_wins_over_the_reader() -> Result<(), String> {
+        use crate::App;
+        use crate::e2e::support::{frame, tap_id};
+        use crate::preferences::TAB_APPEARANCE;
+        use pcbcraft_engine::Session;
+        use pcbcraft_mcp;
+
         let _guard = reduced_motion_reader_scope(|| true);
         let mut prefs = Preferences::default();
         assert!(prefs.reduced_motion);
         prefs.reduced_motion = false;
-        let text = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+        let dir = std::env::temp_dir().join(format!("pcbcraft-motion-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("preferences.json");
+        std::fs::write(
+            &path,
+            serde_json::to_string(&prefs).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         let loaded: Preferences = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         assert!(
             !loaded.reduced_motion,
-            "serde must keep the saved checkbox, not re-run the reader"
+            "a profile read from disk must keep the saved checkbox, not the reader"
         );
+        let shared = pcbcraft_mcp::shared(Session::default());
+        let mut app = App::create(shared, loaded, None, None);
+        let ctx = egui::Context::default();
+        assert!(!app.preferences.reduced_motion);
+        app.open_preferences(TAB_APPEARANCE);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        tap_id(&ctx, &mut app, "button:Reset to defaults")?;
+        assert!(
+            app.preferences.reduced_motion,
+            "resetting Appearance should follow the reader again"
+        );
+        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 }

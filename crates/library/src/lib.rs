@@ -161,7 +161,7 @@ pub use part_validation::{
 };
 pub use part_verify::{VerifyContext, verify_part};
 use pcbcraft_geom::Point;
-pub use pin_kind::{PinKind, pin_kind_from_library_string};
+pub use pin_kind::{PinKind, pin_electrical_type_for_kind, pin_kind_from_library_string};
 pub use pin_pad_map::{
     PadRole, PinPadFinding, PinPadMap, PinPadRow, auto_fill, footprint_pad_labels, pad_label,
     validate_pin_pad_map,
@@ -988,9 +988,12 @@ mod pin_graphical_tests {
 }
 pub mod bridge_generator;
 pub mod bridge_pinout;
+/// Generic pin header and socket strip generators.
+pub mod header_generator;
 pub mod led_tvs_generator;
 pub mod passive_generator;
 pub mod passive_series;
+pub mod polarized_capacitor_generator;
 pub mod resistor_network_generator;
 pub mod resistor_network_pinout;
 #[cfg(feature = "vendor-integrations")]
@@ -1001,12 +1004,21 @@ pub use bridge_pinout::{
     apply_terminal_names as apply_bridge_terminal_names, bridge_pinout_by_id, bridge_pinouts,
     validate_bridge_geometry,
 };
+pub use header_generator::{
+    GeneratedHeader, HeaderConnectorKind, HeaderGeneratorInput, HeaderPinout, PITCHES_MM,
+    POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_physical_pad_labels,
+    pin_pad_preview_rows, swap_pin_pad_on_strip,
+};
 pub use led_tvs_generator::{
     GeneratedLedTvs, LED_PACKAGES, LedTvsKind, POLAR_PINOUTS, PolarPinout, SYMMETRIC_PINOUT,
     TVS_PACKAGES, TvsTopology, generate_led, generate_tvs, offered_pinouts, pinout_by_id,
     pins_match_pads,
 };
 pub use passive_generator::{GeneratedPassive, generate_passive};
+pub use polarized_capacitor_generator::{
+    ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
+    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+};
 pub use resistor_network_generator::{
     GeneratedResistorNetwork, NetworkPinoutChoice, NetworkRatings, generate_bussed_network,
     generate_isolated_network, network_value_text,

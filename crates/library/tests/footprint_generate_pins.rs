@@ -328,6 +328,70 @@ fn pin_one_is_where_the_library_check_looks_for_it() -> Result<(), String> {
 }
 
 #[test]
+fn no_generated_footprint_runs_clockwise() -> Result<(), String> {
+    for (family, pitch, count, body, span) in [
+        ("dip", 2.54, 8, (9.27, 6.35), 0.0),
+        ("sot", 0.95, 3, (2.9, 1.3), 0.0),
+        ("sot", 0.95, 5, (2.9, 1.6), 0.0),
+        ("soic", 1.27, 8, (4.9, 3.9), 0.0),
+        ("tssop", 0.65, 14, (5.0, 4.4), 0.0),
+        ("ssop", 0.65, 14, (6.2, 5.3), 0.0),
+        ("msop", 0.65, 8, (3.0, 3.0), 0.0),
+        ("qfp", 0.5, 48, (7.0, 7.0), 9.0),
+        ("qfn", 0.5, 32, (5.0, 5.0), 0.0),
+        ("dfn", 0.5, 8, (2.0, 2.0), 0.0),
+    ] {
+        let def = build(family, pitch, count, body, span)?;
+        assert!(
+            !check_footprint(&def)
+                .iter()
+                .any(|f| f.code == "lib_pin_order_clockwise"),
+            "{family}"
+        );
+    }
+    let mut p = LandPatternParams {
+        name: "PinOrderTest".into(),
+        ..LandPatternParams::default()
+    };
+    p.body_length = 2.0;
+    p.body_width = 1.25;
+    let chip = generate_footprint("chip_2terminal", LandPatternDensity::Nominal, &p)?;
+    assert!(
+        !check_footprint(&chip)
+            .iter()
+            .any(|f| f.code == "lib_pin_order_clockwise")
+    );
+    p.pitch = 2.54;
+    p.pin_count = 6;
+    let header = generate_footprint("header_single", LandPatternDensity::Nominal, &p)?;
+    assert!(
+        !check_footprint(&header)
+            .iter()
+            .any(|f| f.code == "lib_pin_order_clockwise")
+    );
+    p.pin_count = 10;
+    p.row_spacing = 2.54;
+    let dual = generate_footprint("header_double", LandPatternDensity::Nominal, &p)?;
+    assert!(
+        !check_footprint(&dual)
+            .iter()
+            .any(|f| f.code == "lib_pin_order_clockwise")
+    );
+    p.pitch = 0.8;
+    p.grid_rows = 10;
+    p.grid_cols = 10;
+    p.body_length = 8.0;
+    p.body_width = 8.0;
+    let bga = generate_footprint("bga", LandPatternDensity::Nominal, &p)?;
+    assert!(
+        !check_footprint(&bga)
+            .iter()
+            .any(|f| f.code == "lib_pin_order_clockwise")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_lead_span_inside_the_body_is_refused() {
     let refused = build("soic", 1.27, 8, (4.9, 3.9), 3.0);
     assert!(

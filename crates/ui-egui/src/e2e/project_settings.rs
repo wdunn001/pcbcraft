@@ -155,40 +155,6 @@ fn pin_conflict_message(app: &App) -> Result<String, String> {
         .ok_or_else(|| format!("a pin conflict is listed: {:?}", app.checks))
 }
 
-fn hover_grid_tip(
-    ctx: &egui::Context,
-    app: &mut App,
-    at: egui::Pos2,
-    needle: &str,
-) -> Result<(), String> {
-    ctx.all_styles_mut(|style| {
-        style.interaction.tooltip_delay = 0.0;
-        style.interaction.tooltip_grace_time = 0.0;
-        style.interaction.show_tooltips_only_when_still = false;
-    });
-    for _ in 0..2 {
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerGone],
-            egui::Modifiers::NONE,
-        );
-    }
-    for _ in 0..3 {
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(at)],
-            egui::Modifiers::NONE,
-        );
-    }
-    assert!(
-        paints_text(ctx, app, needle)?,
-        "hovering the header explains the pin type ({needle})"
-    );
-    Ok(())
-}
-
 /// Undo the last engine edit, as Edit > Undo does.
 fn undo(app: &mut App) -> Result<(), String> {
     app.session
@@ -618,13 +584,23 @@ fn a_newcomer_lets_two_outputs_share_a_net() -> Result<(), String> {
         "reset brings the finding back: {back}"
     );
     let _tall = TallScope::enter();
-    let column = leftmost_painted_text_center(&ctx, &mut app, "Out")?
+    const DIALOG: &str = "project-settings";
+    let column = leftmost_painted_text_center_in_dialog(&ctx, &mut app, "Out", DIALOG)?
         .ok_or("the output column header is on screen")?;
-    hover_grid_tip(&ctx, &mut app, column, "fight each other")?;
-    let row =
-        leftmost_painted_text_center_filtered(&ctx, &mut app, "Output", |c| c.x < column.x - 4.0)?
-            .ok_or("the output row header is on screen")?;
-    hover_grid_tip(&ctx, &mut app, row, "drives a signal")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, column, "fight each other")?,
+        "hovering the column header explains the pin type"
+    );
+    let dialog = dialog_area_rect(&ctx, DIALOG)
+        .ok_or("the project settings dialog is open for the pin matrix")?;
+    let row = leftmost_painted_text_center_filtered(&ctx, &mut app, "Output", |c| {
+        dialog.contains(c) && c.x < column.x - 4.0
+    })?
+    .ok_or("the output row header is on screen")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, row, "drives a signal")?,
+        "hovering the row header explains the pin type"
+    );
     Ok(())
 }
 

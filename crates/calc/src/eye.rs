@@ -8,7 +8,7 @@
 //! - Bit rate sets the unit interval and the `rlgc` frequency at half the rate.
 //! - Channel length scales attenuation only; reflections and ISI are not modelled.
 //! - Swing is peak single-ended volts before loss; loss shrinks excursion around
-//!   the mid level and adds a small Gaussian spread from the estimate error budget.
+//!   the mid level and adds a small uniform spread from the estimate error budget.
 //! - The teaching mask is an axis-aligned rectangle in UI by volts, not a copy of
 //!   any compliance template.
 //!

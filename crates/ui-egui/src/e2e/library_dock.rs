@@ -639,6 +639,66 @@ fn a_newcomer_places_a_fixed_regulator_from_the_builtin_catalog() -> Result<(), 
 }
 
 #[test]
+fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(
+        Tab::Library,
+        "ATtiny85",
+        "button:ATtiny#, Microchip Technology",
+    )?;
+    assert!(
+        paints_text(&ctx, &mut app, "ATtiny85 as PDIP-8")?,
+        "the card starts on the first package"
+    );
+    tap_id(&ctx, &mut app, "button:SOIC-# (# mil)")?;
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "ATtiny85 as SOIC-8 (208 mil)")?,
+        "choosing a package changes what will be placed"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one part is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "ATtiny85", "the part carries the MPN");
+    assert_eq!(
+        footprints_named(&app, "ATtiny85_soic8_208"),
+        1,
+        "the footprint is the one for the chosen package"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_built_in_microcontroller_on_the_board() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(
+        Tab::Pcb,
+        "ATmega328P",
+        "button:ATmega#P, Microchip Technology",
+    )?;
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on board")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one part is placed: {}",
+        app.message
+    );
+    assert_eq!(
+        footprints_named(&app, "ATmega328P_dip28"),
+        1,
+        "the chosen footprint joined the project library"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_pic_microcontroller_from_the_builtin_catalog() -> Result<(), String> {
     let (ctx, mut app) =
         builtin_part_open(Tab::Library, "PIC16F628A", "button:PIC#F#A, Microchip")?;

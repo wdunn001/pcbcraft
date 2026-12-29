@@ -133,13 +133,16 @@ impl App {
     /// # Rules
     /// - Reads go through the cached source; nothing is fetched without a query.
     /// - A browser search that left requests waiting is asked again next frame.
+    /// - The Open library switch hides the open library alone; each distributor has its own.
     ///
     /// # Dependencies
     /// - crates/library/src/open_library.rs
     /// - crates/library/src/sources.rs
     pub(super) fn online_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let mut parts = self.distributor_parts(ui);
-        parts.extend(self.open_parts(ui));
+        if !self.dock.hide_online {
+            parts.extend(self.open_parts(ui));
+        }
         parts
     }
     /// The open library's share of [`App::online_parts`].

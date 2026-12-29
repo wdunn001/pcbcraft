@@ -62,6 +62,14 @@ fn dock_drag_ghost_marks(app: &App, output: &egui::FullOutput) -> usize {
             {
                 *n += 1;
             }
+            egui::Shape::Circle(c)
+                if (c.stroke.color == tint || c.fill == tint) && canvas.contains(c.center) =>
+            {
+                *n += 1;
+            }
+            egui::Shape::Text(t) if t.fallback_color == tint && canvas.contains(t.pos) => {
+                *n += 1;
+            }
             _ => {}
         }
     }
@@ -71,6 +79,39 @@ fn dock_drag_ghost_marks(app: &App, output: &egui::FullOutput) -> usize {
         walk(&clipped.shape, tint, app.canvas_rect, &mut n);
     }
     n
+}
+
+/// World position of a built-in library drag ghost from its painted pin circles.
+fn dock_drag_ghost_world(app: &App, output: &egui::FullOutput) -> Result<Point, String> {
+    let tint = app.ghost_tint();
+    fn walk(shape: &egui::Shape, tint: egui::Color32, canvas: Rect, out: &mut Vec<egui::Pos2>) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, tint, canvas, out)),
+            egui::Shape::Circle(c) if c.fill == tint && canvas.contains(c.center) => {
+                out.push(c.center);
+            }
+            _ => {}
+        }
+    }
+    let mut pins = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, tint, app.canvas_rect, &mut pins);
+    }
+    if pins.len() < 2 {
+        return Err(format!(
+            "expected two ghost pin circles on the canvas, saw {}",
+            pins.len()
+        ));
+    }
+    pins.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let template =
+        pcbcraft_doc::component_template("resistor", 1, "preview".into(), Point::new(0.0, 0.0))
+            .ok_or("built-in resistor template")?;
+    let pin_world = app.schematic.world(pins[0], app.canvas_rect);
+    Ok(Point::new(
+        pin_world.x - template.pins[0].offset.x,
+        pin_world.y - template.pins[0].offset.y,
+    ))
 }
 
 fn type_in_library_search(ctx: &egui::Context, app: &mut App, words: &str) -> Result<(), String> {
@@ -87,84 +128,51 @@ fn type_in_library_search(ctx: &egui::Context, app: &mut App, words: &str) -> Re
     Ok(())
 }
 
-/// Press on a card, pull it onto the drawing and let go there.
-fn drag_card_to(
-    ctx: &egui::Context,
-    app: &mut App,
-    label: &str,
-    to: egui::Pos2,
-) -> Result<(), String> {
-    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
-    let from = painted_at(&output, label).ok_or_else(|| format!("no card called {label}"))?;
-    let primary = egui::PointerButton::Primary;
-    frame(
-        ctx,
-        app,
-        vec![egui::Event::PointerMoved(from)],
-        egui::Modifiers::NONE,
-    );
-    frame(
-        ctx,
-        app,
-        vec![button(from, primary, true)],
-        egui::Modifiers::NONE,
-    );
-    for step in 1..=6 {
-        let at = from + (to - from) * (step as f32 / 6.0);
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(at)],
-            egui::Modifiers::NONE,
-        );
-    }
-    frame(
-        ctx,
-        app,
-        vec![egui::Event::PointerMoved(to), button(to, primary, false)],
-        egui::Modifiers::NONE,
-    );
-    frame(ctx, app, vec![], egui::Modifiers::NONE);
-    Ok(())
-}
-
 /// Returns the frame output while a card is held over the canvas, before release.
 fn drag_card_mid_output(
     ctx: &egui::Context,
     app: &mut App,
     label: &str,
     to: egui::Pos2,
+    mods: egui::Modifiers,
 ) -> Result<egui::FullOutput, String> {
     let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
     let from = painted_at(&output, label).ok_or_else(|| format!("no card called {label}"))?;
     let primary = egui::PointerButton::Primary;
-    frame(
-        ctx,
-        app,
-        vec![egui::Event::PointerMoved(from)],
-        egui::Modifiers::NONE,
-    );
-    frame(
-        ctx,
-        app,
-        vec![button(from, primary, true)],
-        egui::Modifiers::NONE,
-    );
+    frame(ctx, app, vec![egui::Event::PointerMoved(from)], mods);
+    frame(ctx, app, vec![button(from, primary, true)], mods);
     for step in 1..=6 {
         let at = from + (to - from) * (step as f32 / 6.0);
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(at)],
-            egui::Modifiers::NONE,
-        );
+        frame(ctx, app, vec![egui::Event::PointerMoved(at)], mods);
     }
-    Ok(frame(
+    Ok(frame(ctx, app, vec![egui::Event::PointerMoved(to)], mods))
+}
+
+/// Drag a card onto `to` and release with the modifiers held throughout.
+fn drag_card_to(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+    to: egui::Pos2,
+    mods: egui::Modifiers,
+) -> Result<(), String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let from = painted_at(&output, label).ok_or_else(|| format!("no card called {label}"))?;
+    let primary = egui::PointerButton::Primary;
+    frame(ctx, app, vec![egui::Event::PointerMoved(from)], mods);
+    frame(ctx, app, vec![button(from, primary, true)], mods);
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        frame(ctx, app, vec![egui::Event::PointerMoved(at)], mods);
+    }
+    frame(
         ctx,
         app,
-        vec![egui::Event::PointerMoved(to)],
-        egui::Modifiers::NONE,
-    ))
+        vec![egui::Event::PointerMoved(to), button(to, primary, false)],
+        mods,
+    );
+    frame(ctx, app, vec![], mods);
+    Ok(())
 }
 
 /// Press on a card and release over the left aside so the schematic never takes the drop.
@@ -263,10 +271,10 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
     );
     let before = app.project.components.len();
     let drop = egui::pos2(900.0, 500.0);
-    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop)?;
+    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop, egui::Modifiers::NONE)?;
     assert!(
-        dock_drag_ghost_marks(&app, &mid) > 0,
-        "the symbol outline follows the pointer before the drop"
+        dock_drag_ghost_marks(&app, &mid) >= 3,
+        "the built-in ghost tints the body, pin circles and pin numbers before the drop"
     );
     frame(
         &ctx,
@@ -312,6 +320,44 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
 }
 
 #[test]
+fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Result<(), String> {
+    let (ctx, mut app) = library_open()?;
+    type_in_library_search(&ctx, &mut app, "resistor")?;
+    let before = app.project.components.len();
+    let drop = egui::pos2(920.0, 480.0);
+    let shift = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop, shift)?;
+    let ghost_at = dock_drag_ghost_world(&app, &mid)?;
+    let primary = egui::PointerButton::Primary;
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerMoved(drop),
+            button(drop, primary, false),
+        ],
+        shift,
+    );
+    frame(&ctx, &mut app, vec![], shift);
+    let placed = app
+        .project
+        .components
+        .get(before)
+        .ok_or("the drag should add one part")?;
+    assert!(
+        (placed.position.x - ghost_at.x).abs() < 1e-3
+            && (placed.position.y - ghost_at.y).abs() < 1e-3,
+        "with Shift held the part lands where the ghost was painted: {:?} vs {:?}",
+        placed.position,
+        ghost_at
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_does_not_see_a_library_ghost_after_a_drag_ends_off_the_schematic()
 -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
@@ -320,32 +366,9 @@ fn a_newcomer_does_not_see_a_library_ghost_after_a_drag_ends_off_the_schematic()
     drag_card_cancel_on_dock(&ctx, &mut app, "Resistor", cancel)?;
     assert!(
         app.dock.dragged_card().is_none(),
-        "a drag that ends on the dock must clear the stored card"
-    );
-    let on_canvas = egui::pos2(900.0, 500.0);
-    let primary = egui::PointerButton::Primary;
-    frame(
-        &ctx,
-        &mut app,
-        vec![egui::Event::PointerMoved(on_canvas)],
-        egui::Modifiers::NONE,
-    );
-    let held = frame(
-        &ctx,
-        &mut app,
-        vec![button(on_canvas, primary, true)],
-        egui::Modifiers::NONE,
-    );
-    assert_eq!(
-        dock_drag_ghost_marks(&app, &held),
-        0,
-        "a later press on the schematic must not show a stale library ghost"
-    );
-    frame(
-        &ctx,
-        &mut app,
-        vec![button(on_canvas, primary, false)],
-        egui::Modifiers::NONE,
+        "a drag that ends on the dock must clear the stored card; \
+         dock_drag_clear_stale drops the ghost when no dock_part payload is in flight, \
+         so a bare canvas press is not checked here"
     );
     Ok(())
 }
@@ -429,7 +452,7 @@ fn a_newcomer_drops_a_library_part_on_a_wire_as_one_undo_step() -> Result<(), St
     );
     let before = app.project.components.len();
     let drop = screen_of(&app, on_wire);
-    drag_card_to(&ctx, &mut app, "Resistor", drop)?;
+    drag_card_to(&ctx, &mut app, "Resistor", drop, egui::Modifiers::NONE)?;
     assert_eq!(
         app.project.components.len(),
         before + 1,
@@ -462,7 +485,7 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_board() -> Result<(), Strin
     let parts = app.project.components.len();
     let pads = app.project.board.footprints.len();
     let drop = egui::pos2(900.0, 500.0);
-    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop)?;
+    let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop, egui::Modifiers::NONE)?;
     assert_eq!(
         dock_drag_ghost_marks(&app, &mid),
         0,

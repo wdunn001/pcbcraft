@@ -79,9 +79,10 @@ impl App {
                         }
                     }
                 })
-                .response.named(&t!("a11y.start_layer"))
+                .response
+                .named(&t!("a11y.start_layer"))
                 .on_hover_text(
-                    "The upper layer this via starts on. Through reaches both outer layers; blind ends on one outer layer; buried stays inside; micro is a shallow laser blind. Only layers the board allows are listed.",
+                    "The upper copper layer this via touches. Through spans both outer layers; blind stops on an outer layer; buried stays inside; micro is a shallow laser-drilled blind. Only allowed layers are listed.",
                 );
         });
         ui.horizontal(|ui| {
@@ -205,5 +206,39 @@ impl App {
             );
         }
         ui.add_space(8.0);
+    }
+}
+
+#[cfg(test)]
+mod tooltip_copy_tests {
+    const SOURCE: &str = include_str!("via_span.rs");
+
+    fn via_start_layer_hover_text() -> Result<String, String> {
+        let after = SOURCE
+            .split(".named(&t!(\"a11y.start_layer\"))")
+            .nth(1)
+            .ok_or("via start-layer named() call missing".to_string())?;
+        let after_call = after
+            .split(".on_hover_text(")
+            .nth(1)
+            .ok_or("via start-layer on_hover_text missing".to_string())?;
+        let literal = after_call.trim_start();
+        let body = literal
+            .strip_prefix('"')
+            .and_then(|rest| rest.find('"').map(|end| &rest[..end]))
+            .ok_or("via start-layer tip should be a string literal".to_string())?;
+        Ok(body.to_string())
+    }
+
+    #[test]
+    fn via_start_layer_tip_names_copper_and_drilled_micro_vias() -> Result<(), String> {
+        let tip = via_start_layer_hover_text()?;
+        if !tip.contains("upper copper layer") {
+            return Err("via start-layer tip should name copper".to_string());
+        }
+        if !tip.contains("laser-drilled") {
+            return Err("via start-layer tip should name laser-drilled micro vias".to_string());
+        }
+        Ok(())
     }
 }

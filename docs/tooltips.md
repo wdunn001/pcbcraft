@@ -40,7 +40,7 @@ Each example names a control in the app, the catalog key in `crates/text/strings
 "Write the design to its file on disk. Ctrl+S does the same."
 The what and the shortcut are present. The shortcut matches the table, not a hand typed string.
 
-**A toggle: Library aside tab** (`library.browser.tab_library.tip`, `crates/ui-egui/src/workspace.rs`)
+**A region tab: Library aside** (`library.browser.tab_library.tip`, `crates/ui-egui/src/workspace.rs`)
 
 "Search the parts you can place."
 The aside switches between the layer tree and the part browser. The Lib control in the top bar opens the Library tab instead of a dock header Hide button.

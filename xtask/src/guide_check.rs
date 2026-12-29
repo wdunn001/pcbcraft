@@ -291,15 +291,22 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
     errors
 }
 
+/// Splits prose into sentences for the word-count rule.
+///
+/// Stops on `!` and `?`. Stops on `.` only when it is not an ordinal marker (`1.`),
+/// a one-letter abbreviation (`e.` before `g.`), or glued to the next token (`file.md`).
+/// Multi-letter abbreviations like `Dr.` can still split early; keep those rare in the guide.
 fn split_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut start = 0;
     for (i, ch) in text.char_indices() {
-        if matches!(ch, '.' | '!' | '?') {
-            let piece = text[start..=i].trim();
-            if !piece.is_empty() {
-                out.push(piece.to_string());
-            }
+        if ch == '!' || ch == '?' {
+            push_sentence(text, start, i, &mut out);
+            start = i + ch.len_utf8();
+            continue;
+        }
+        if ch == '.' && period_ends_sentence(text, i) {
+            push_sentence(text, start, i, &mut out);
             start = i + 1;
         }
     }
@@ -311,6 +318,33 @@ fn split_sentences(text: &str) -> Vec<String> {
         out.push(text.trim().to_string());
     }
     out
+}
+
+fn push_sentence(text: &str, start: usize, end_inclusive: usize, out: &mut Vec<String>) {
+    let piece = text[start..=end_inclusive].trim();
+    if !piece.is_empty() {
+        out.push(piece.to_string());
+    }
+}
+
+fn period_ends_sentence(text: &str, dot_index: usize) -> bool {
+    let before = text[..dot_index].trim_start();
+    if before.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    if before.len() == 1
+        && before
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+    {
+        return false;
+    }
+    match text[dot_index + 1..].chars().next() {
+        None => true,
+        Some(next) if next.is_whitespace() => true,
+        _ => false,
+    }
 }
 
 fn resolve_link(from_rel: &str, target: &str) -> String {
@@ -775,6 +809,85 @@ mod tests {
     fn a_shot_picture_is_not_read_as_a_link() {
         let found = link_targets("\u{e9} ![](shot:start-tabs) and [y](other.md) after.\n");
         assert_eq!(found, vec![(1, "other.md".to_string())]);
+    }
+
+    #[test]
+    fn a_page_without_a_shot_picture_fails() {
+        let pages = [page(
+            "docs/guide/en/start/x.md",
+            "tutorial",
+            "No picture here.\n",
+        )];
+        let catalog = keys(&[]);
+        let input = CheckInput {
+            pages: &pages,
+            catalog_keys: &catalog,
+            shot_ids: None,
+            coverage_limit: None,
+            exists: &|_| true,
+            read_text: &|_| None,
+        };
+        let bad = problems(&input);
+        assert!(bad.iter().any(|m| m.contains("needs at least one shot:")));
+    }
+
+    #[test]
+    fn a_reference_page_skips_sentence_length() {
+        let long = (0..22).map(|_| "word").collect::<Vec<_>>().join(" ");
+        let pages = [page(
+            "docs/guide/en/reference/x.md",
+            "reference",
+            &format!("{long}.\n\n![](shot:start-tabs)\n"),
+        )];
+        let catalog = keys(&[]);
+        let input = CheckInput {
+            pages: &pages,
+            catalog_keys: &catalog,
+            shot_ids: None,
+            coverage_limit: None,
+            exists: &|_| true,
+            read_text: &|_| None,
+        };
+        let bad = problems(&input);
+        assert!(!bad.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_fancy_dash_in_prose_fails() {
+        let pages = [page(
+            "docs/guide/en/start/x.md",
+            "tutorial",
+            "A bad \u{2014} dash.\n\n![](shot:start-tabs)\n",
+        )];
+        let catalog = keys(&[]);
+        let input = CheckInput {
+            pages: &pages,
+            catalog_keys: &catalog,
+            shot_ids: None,
+            coverage_limit: None,
+            exists: &|_| true,
+            read_text: &|_| None,
+        };
+        let bad = problems(&input);
+        assert!(bad.iter().any(|m| m.contains("fancy dash forbidden")));
+    }
+
+    #[test]
+    fn a_numbered_step_is_one_sentence_for_length() {
+        let words: String = (0..18)
+            .map(|n| format!("word{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("1. {words}.");
+        let sentences = split_sentences(&line);
+        assert_eq!(sentences.len(), 1);
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_dotted_filename_does_not_split_early() {
+        let sentences = split_sentences("See file.md for details.");
+        assert_eq!(sentences.len(), 1);
     }
 
     #[test]

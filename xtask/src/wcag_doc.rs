@@ -2,8 +2,10 @@
 //!
 //! # Rules
 //! - Parsing is pure over file text; `check` is the only place that reads the repo root.
-//! - Every table row uses one of the allowed status words.
-//! - Every Gap row links to an open issue on the fork tracker.
+//! - The success-criteria slice stops at the next `##` heading, not at later sections such as dragging alternatives.
+//! - The table has 55 rows: 31 Level A and 24 Level AA, each SC once.
+//! - Every row uses an allowed status word; Gap rows link an issue on the fork tracker.
+//! - SC 1.4.12 must be Accepted limitation; no other SC may use that status.
 //!
 //! # Dependencies
 //! - docs/accessibility-wcag.md
@@ -134,7 +136,14 @@ fn check_text(text: &str) -> Vec<String> {
 fn table_body(text: &str) -> Option<&str> {
     let start = text.find(TABLE_START)?;
     let after = &text[start + TABLE_START.len()..];
-    let end = after.find(TABLE_END)?;
+    let end_sub = after.find("\n## ");
+    let end_named = after.find(TABLE_END);
+    let end = match (end_sub, end_named) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
     Some(after[..end].trim())
 }
 
@@ -236,6 +245,57 @@ mod tests {
             Err("short fixture should fail the 55-row count".into())
         } else {
             Ok(())
+        }
+    }
+
+    #[test]
+    fn duplicate_sc_fails() -> Result<(), String> {
+        let dup = FIXTURE.replace(
+            "| 2.3.1 Three Flashes or Below Threshold | A | Met |",
+            "| 1.1.1 Non-text Content | A | Gap |",
+        );
+        let errs = check_text(&dup);
+        if errs
+            .iter()
+            .any(|e| e.contains("duplicate row for SC 1.1.1"))
+        {
+            Ok(())
+        } else {
+            Err(format!("expected duplicate SC error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn committed_map_passes() -> Result<(), String> {
+        const COMMITTED: &str = include_str!("../../docs/accessibility-wcag.md");
+        let errs = check_text(COMMITTED);
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("\n"))
+        }
+    }
+
+    #[test]
+    fn drag_alternatives_table_does_not_count_as_sc_rows() -> Result<(), String> {
+        const COMMITTED: &str = include_str!("../../docs/accessibility-wcag.md");
+        let Some(body) = table_body(COMMITTED) else {
+            return Err("committed map missing success-criteria slice".into());
+        };
+        if body.contains("## 2.5.7") {
+            return Err("table_body must end before the 2.5.7 section".into());
+        }
+        let rows: usize = body
+            .lines()
+            .filter(|line| line.starts_with('|') && !line.contains("---"))
+            .filter_map(parse_row)
+            .count();
+        if rows == 55 {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected 55 parsed SC rows in the slice, found {rows}"
+            ))
         }
     }
 }

@@ -361,11 +361,15 @@ fn count_pullups_to_power(project: &Project, graph: &SchematicGraph, net: Id) ->
     count
 }
 
+fn is_i2c_open_drain_bus_net(name: &str) -> bool {
+    let u = name.to_ascii_uppercase();
+    u == "SDA" || u == "SCL" || u.ends_with("_SDA") || u.ends_with("_SCL")
+}
+
 fn builtin_i2c_pullup(project: &Project, graph: &SchematicGraph) -> Vec<Finding> {
     let mut out = Vec::new();
     for net in &project.nets {
-        let u = net.name.to_ascii_uppercase();
-        if u != "SDA" && u != "SCL" {
+        if !is_i2c_open_drain_bus_net(&net.name) {
             continue;
         }
         if !open_drain_on_net(project, net.id) {
@@ -1048,8 +1052,7 @@ fn pull_up_on_scope(
         if !scope.is_empty() && !scope.contains(&net.id) {
             continue;
         }
-        let u = net.name.to_ascii_uppercase();
-        if u != "SDA" && u != "SCL" {
+        if !is_i2c_open_drain_bus_net(&net.name) {
             continue;
         }
         any = true;
@@ -1593,6 +1596,96 @@ mod tests {
             !companion_findings(&p)
                 .iter()
                 .any(|f| f.code == "missing_pullup")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn companion_i2c_prefixed_sda_needs_pullup_when_open_drain() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "I2C_SDA"), net(2, "VCC")]);
+        p.components.push(part(
+            10,
+            "U1",
+            "ic",
+            "Sensor",
+            vec![pin("1", Some(1), "open_collector")],
+        ));
+        p.validate()?;
+        assert!(
+            companion_findings(&p)
+                .iter()
+                .any(|f| f.code == "missing_pullup")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn companion_i2c_prefixed_scl_satisfied_by_one_pullup() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.extend([net(1, "I2C_SCL"), net(2, "VCC")]);
+        p.components.push(part(
+            10,
+            "U1",
+            "ic",
+            "Sensor",
+            vec![pin("1", Some(1), "open_collector")],
+        ));
+        p.components.push(part(
+            11,
+            "R1",
+            "resistor",
+            "4.7k",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(2), "passive")],
+        ));
+        p.validate()?;
+        assert!(
+            !companion_findings(&p)
+                .iter()
+                .any(|f| f.code == "missing_pullup")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pull_up_role_accepts_prefixed_i2c_net_names_in_scope() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets
+            .extend([net(1, "I2C_SDA"), net(2, "I2C_SCL"), net(3, "VCC")]);
+        p.components.push(part(
+            10,
+            "U1",
+            "ic",
+            "Sensor",
+            vec![
+                pin("1", Some(1), "open_collector"),
+                pin("2", Some(2), "open_collector"),
+            ],
+        ));
+        p.validate()?;
+        let scope = vec!["I2C_SDA".to_owned(), "I2C_SCL".to_owned()];
+        assert_eq!(
+            companion_role_status(&p, "pull_up", &scope),
+            CompanionRoleStatus::Missing
+        );
+        p.components.push(part(
+            11,
+            "R1",
+            "resistor",
+            "4.7k",
+            vec![pin("1", Some(1), "passive"), pin("2", Some(3), "passive")],
+        ));
+        p.components.push(part(
+            12,
+            "R2",
+            "resistor",
+            "4.7k",
+            vec![pin("1", Some(2), "passive"), pin("2", Some(3), "passive")],
+        ));
+        p.validate()?;
+        assert_eq!(
+            companion_role_status(&p, "pull_up", &scope),
+            CompanionRoleStatus::Satisfied
         );
         Ok(())
     }

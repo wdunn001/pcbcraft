@@ -1,10 +1,10 @@
 //! Form row: a label column and a control column with a hairline divider.
 //!
-//! Context: design system 5.9. The label column is 200 wide on pages and dialogs and
-//! 104 in an aside; the control column takes the rest. A row is 40 high (36 in an
-//! aside), with an optional hint under the label and an error under the control.
-//! Local rules: the unit goes inside the control, never in the label; the divider is
-//! the `line` colour at 55 percent.
+//! Context: design system 5.9. Label column 200 on pages and dialogs, 104 in an aside;
+//! the control column takes the rest. Below 360 on a page or dialog and 260 in an aside
+//! the label stacks above the control. Row height 40 (36 in an aside), with optional
+//! hint and error lines.
+//! Local rules: the unit goes inside the control; the divider is `line` at 55 percent.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/theme.rs

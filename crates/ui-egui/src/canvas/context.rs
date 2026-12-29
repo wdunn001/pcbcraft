@@ -473,6 +473,19 @@ impl App {
             (CanvasAct::PickItem(id), _) => {
                 self.select(Some(id));
                 if let Some(at) = self.edit.menu_at {
+                    let zoom = if self.tab == Tab::Pcb {
+                        self.pcb.zoom
+                    } else {
+                        self.schematic.zoom
+                    };
+                    let here = self.items_under(at, zoom);
+                    if let Some(place) = here.iter().position(|i| *i == id) {
+                        self.message = t!(
+                            "modifier.pick_under.message",
+                            number = place + 1,
+                            count = here.len()
+                        );
+                    }
                     self.note_stack_click(at);
                 }
             }

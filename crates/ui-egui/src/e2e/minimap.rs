@@ -19,7 +19,7 @@ fn open(tab: Tab) -> (App, egui::Context) {
 }
 
 fn rect_of(app: &App, id: &str) -> Result<Rect, String> {
-    app.icon_rects
+    app.icon_rects()
         .get(id)
         .copied()
         .ok_or_else(|| format!("{id} is not on screen"))

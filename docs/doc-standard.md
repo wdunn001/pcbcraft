@@ -138,7 +138,7 @@ Review still reads whether the prose is true, whether the rule belongs at that l
 - `ModelKeyStore`, crates/assistant/src/provider.rs. Implementations: `MemKeys` (same file), `Keychain` in apps/pcbcraft/src/host.rs, `BrowserKeys` in apps/pcbcraft-web/src/browser_keys.rs.
 - `ModelProvider` and `Transport`, crates/assistant/src/provider.rs. Implementations: `CloudProvider`, `MemProvider`, `ThreadTransport` (same file), `BrowserTransport` in apps/pcbcraft-web/src/browser_keys.rs.
 - `HttpClient`, crates/platform/src/http.rs. Implementations: listed in the trait doc block (desktop, library and test routes).
-- `Clock`, crates/platform/src/clock.rs. Implementations: `SystemClock` and `FixedClock` in crates/library/src/rate_limit.rs.
+- `Clock`, crates/platform/src/clock.rs. Implementations: `SystemClock` and `FixedClock` in crates/library/src/rate_limit.rs; `ClockProxy` in crates/library/src/digikey.rs, element14.rs, jlcpcb.rs, lcsc.rs and mouser.rs; test `FixedClock` in crates/platform/src/memfs.rs.
 - `FileStore`, crates/platform/src/store.rs. Implementations: `MemFs` in crates/platform/src/memfs.rs.
 - `SecretStore`, crates/platform/src/secret.rs. Implementations: `MemoryKeyStore` in crates/library/src/credentials.rs.
 - `PartSource`, crates/library/src/sources.rs. Implementations: `FixtureSource` (same file), `DigiKeySource` in crates/library/src/digikey.rs, `MouserSource` in crates/library/src/mouser.rs, `Counting` (crates/library/tests/sources.rs, test only).

@@ -4,6 +4,7 @@
 use super::super::*;
 use super::modifiers::{click, drag, screen_of};
 use super::support::*;
+use crate::canvas::gestures::Hit;
 use egui::Modifiers;
 use pcbcraft_doc::junction_on_wire_vertex;
 use pcbcraft_geom::Point;
@@ -101,6 +102,43 @@ fn dragged(
     undo(app)?;
     assert_eq!(anchor(&app.project), Some(was), "one undo puts it back");
     Ok(())
+}
+
+#[test]
+fn a_newcomer_drags_a_single_pad_footprint_by_its_pad() -> Result<(), String> {
+    let sig = net_id("SIG")?;
+    let (mut app, ctx) = bench(
+        Tab::Pcb,
+        &[
+            net("SIG"),
+            (
+                "pad.add",
+                json!({
+                    "position": pt(20.0, 15.0),
+                    "number": "1",
+                    "shape": "circle",
+                    "width": 2.0,
+                    "net": sig,
+                }),
+            ),
+        ],
+    )?;
+    let fp = app.project.board.footprints[0].id;
+    app.select(Some(fp));
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let pad_at = app
+        .project
+        .footprint(fp)
+        .and_then(|f| f.pad_position("1"))
+        .ok_or("the pad should sit on the board")?;
+    assert_eq!(
+        app.hit_at(pad_at, 10.0),
+        Hit::Pad(fp, "1".into()),
+        "the pointer should meet the pad once the part is picked"
+    );
+    dragged(&ctx, &mut app, pad_at, |p| {
+        p.footprint(fp).map(|f| f.position)
+    })
 }
 
 #[test]

@@ -41,3 +41,29 @@ pub fn eye_input_from_controls(
         intervals: 48,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{eye_estimate, eye_input_from_controls};
+
+    #[test]
+    fn default_eye_panel_controls_are_not_always_pass_or_fail() -> Result<(), pcbcraft_calc::Error>
+    {
+        let pass_input = eye_input_from_controls(7, 480.0e6, 80.0, 0.2, 1.6);
+        let pass = eye_estimate(&pass_input)?;
+        assert!(
+            pass.passed,
+            "default controls should pass: height {}",
+            pass.eye_height_v
+        );
+
+        let fail_input = eye_input_from_controls(7, 10.0e9, 2000.0, 0.2, 1.6);
+        let fail = eye_estimate(&fail_input)?;
+        assert!(
+            !fail.passed,
+            "a lossy long channel should fail: height {}",
+            fail.eye_height_v
+        );
+        Ok(())
+    }
+}

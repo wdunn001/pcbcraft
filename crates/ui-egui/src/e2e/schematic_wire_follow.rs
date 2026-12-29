@@ -433,6 +433,41 @@ fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(
 }
 
 #[test]
+fn a_newcomer_group_move_counts_only_objects_that_slid() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (part, pin) = resistor(&mut app, 0.0, 0.0)?;
+    app.run("net.create", json!({"name": "FLOAT"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let loose = Point::new(pin.x + 40.0, pin.y + 30.0);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [loose, Point::new(loose.x + 10.0, loose.y)],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the loose wire should be placed")?
+        .id;
+    app.set_selection(vec![part, wire]);
+    app.move_selection(5.0, 0.0);
+    assert!(
+        app.message.contains("Moved 1 objects together"),
+        "only the part should count as moved when the wire is not attached: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_lit_net_label_on_main_while_parts_sit_on_another_page() -> Result<(), String>
 {
     let (mut app, ctx) = sample(Tab::Schematic);

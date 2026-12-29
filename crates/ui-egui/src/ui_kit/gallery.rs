@@ -882,6 +882,7 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
                     chip: Some("VCC"),
                     selected: false,
                     compact: false,
+                    stack_actions: false,
                 };
                 rows::finding_row(ui, &base);
                 rows::finding_row(

@@ -3,7 +3,7 @@
 //! # Rules
 //! - Findings are `file:line`, rule name and text.
 //! - Exemptions need a reason in tooltip-exemptions.txt.
-//! - Doc link and quoted examples are checked on every [`run`].
+//! - Doc link, quoted examples, and example catalog keys are checked on every [`run`].
 //! - Scan and exit behaviour are on [`run`].
 //!
 //! # Dependencies
@@ -506,6 +506,66 @@ pub fn apply_exemptions(
     (kept, stale)
 }
 
+/// True when a backtick segment from the doc is a catalog key, not a file path.
+fn is_catalog_key(segment: &str) -> bool {
+    segment.contains('.')
+        && !segment.contains('/')
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
+/// Catalog keys named in the Examples section of `docs/tooltips.md`.
+fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut in_examples = false;
+    for line in doc.lines() {
+        if line.starts_with("## Examples") {
+            in_examples = true;
+            continue;
+        }
+        if line.starts_with("## Checklist") {
+            break;
+        }
+        if !in_examples || !line.starts_with("**") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('`').collect();
+        for segment in parts.iter().skip(1).step_by(2) {
+            if is_catalog_key(segment) {
+                keys.push((*segment).to_string());
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Load every catalog key from `en.json`.
+fn catalog_key_set(catalog_text: &str) -> Result<std::collections::HashSet<String>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(catalog_text).map_err(|e| format!("{CATALOG}: {e}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{CATALOG} must be a JSON object"))?;
+    Ok(object.keys().cloned().collect())
+}
+
+/// Concatenate scanned UI sources for substring checks.
+fn ui_source_haystack(root: &Path) -> Result<String, String> {
+    let mut hay = String::new();
+    let mut files = Vec::new();
+    collect_rs(&root.join(SOURCE_DIR), &mut files)?;
+    files.sort();
+    for path in files {
+        hay.push_str(
+            &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        );
+    }
+    Ok(hay)
+}
+
 /// Read the catalog and every scanned UI source into one haystack.
 fn doc_example_haystack(root: &Path) -> Result<String, String> {
     let mut hay = String::new();
@@ -523,7 +583,7 @@ fn doc_example_haystack(root: &Path) -> Result<String, String> {
     Ok(hay)
 }
 
-/// `docs/tooltips.md` is linked from AGENTS.md and its quoted examples exist in the catalog or UI.
+/// `docs/tooltips.md` is linked from AGENTS.md; its examples exist in the catalog, UI, and `t!(...)`.
 pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
     let agents =
         std::fs::read_to_string(root.join(AGENTS)).map_err(|e| format!("{AGENTS}: {e}"))?;
@@ -544,6 +604,26 @@ pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
         if !hay.contains(snippet) {
             return Err(format!(
                 "quoted tooltip example missing from {CATALOG} or {SOURCE_DIR}: {snippet}"
+            ));
+        }
+    }
+    let catalog_text =
+        std::fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
+    let catalog_keys = catalog_key_set(&catalog_text)?;
+    let named_keys = doc_example_catalog_keys(&doc);
+    for key in &named_keys {
+        if !catalog_keys.contains(key) {
+            return Err(format!(
+                "{TOOLTIP_DOC} names catalog key missing from {CATALOG}: {key}"
+            ));
+        }
+    }
+    let sources = ui_source_haystack(root)?;
+    for key in &named_keys {
+        let needle = format!(r#"t!("{key}")"#);
+        if !sources.contains(&needle) {
+            return Err(format!(
+                "{TOOLTIP_DOC} catalog key not used as t!(...) in {SOURCE_DIR}: {key}"
             ));
         }
     }
@@ -661,6 +741,27 @@ mod tests {
     }
 
     #[test]
+    fn doc_example_catalog_keys_ignore_paths_and_skip_outside_examples() {
+        let doc = "# Top\n## Examples\n\n**Save** (`menu.file.save.tip`, `crates/ui-egui/src/lib.rs`)\n\n## Checklist\n1. One\n";
+        assert_eq!(
+            doc_example_catalog_keys(doc),
+            vec!["menu.file.save.tip".to_string()]
+        );
+    }
+
+    #[test]
+    fn doc_example_catalog_keys_collect_two_keys_on_one_line() {
+        let doc = "## Examples\n\n**Undo** (`menu.edit.undo.tip` and `menu.edit.undo.none`, toolbar in `crates/ui-egui/src/lib.rs`)\n\n## Checklist\n";
+        assert_eq!(
+            doc_example_catalog_keys(doc),
+            vec![
+                "menu.edit.undo.none".to_string(),
+                "menu.edit.undo.tip".to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn tooltip_standard_doc_links_from_agents_and_examples_exist_in_sources() -> Result<(), String>
     {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -673,6 +774,129 @@ mod tests {
         let lib_rs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
         let source = std::fs::read_to_string(&lib_rs).map_err(|e| e.to_string())?;
         lint_stage_includes_tooltips_strict(&source)
+    }
+
+    const FIXTURE_DOC: &str = "\
+# Tooltip standard
+
+## Examples
+
+**Save** (`menu.file.save.tip`, `crates/ui-egui/src/lib.rs`)
+
+\"Write the design to its file on disk. Ctrl+S does the same.\"
+
+**Library** (`library.browser.tab_library.tip`, `crates/ui-egui/src/workspace.rs`)
+
+\"Search the parts you can place.\"
+
+**Search** (`library.browser.search_parts_by_name.tip`, `crates/ui-egui/src/library_dock.rs`)
+
+\"Type any part name; the list below narrows as you type.\"
+
+**3D** (`board.board3d.3d_board_drag_to_turn.tip`, `crates/ui-egui/src/board3d.rs`)
+
+\"3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it.\"
+
+**Undo** (`menu.edit.undo.tip` and `menu.edit.undo.none`, `crates/ui-egui/src/lib.rs`)
+
+Enabled: \"Step back one action; every edit here is one undoable step. Ctrl+Z does the same.\"
+Disabled: \"Nothing to undo yet: make an edit first.\"
+
+## Checklist
+
+1. One
+";
+
+    const FIXTURE_CATALOG: &str = r#"{
+  "menu.file.save.tip": "Write the design to its file on disk. Ctrl+S does the same.",
+  "library.browser.tab_library.tip": "Search the parts you can place.",
+  "library.browser.search_parts_by_name.tip": "Type any part name; the list below narrows as you type.",
+  "board.board3d.3d_board_drag_to_turn.tip": "3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it.",
+  "menu.edit.undo.tip": "Step back one action; every edit here is one undoable step. Ctrl+Z does the same.",
+  "menu.edit.undo.none": "Nothing to undo yet: make an edit first."
+}
+"#;
+
+    const FIXTURE_UI_TIPS: &str = "\
+fn fixture_ui() {
+    let _ = t!(\"menu.file.save.tip\");
+    let _ = t!(\"library.browser.tab_library.tip\");
+    let _ = t!(\"library.browser.search_parts_by_name.tip\");
+    let _ = t!(\"board.board3d.3d_board_drag_to_turn.tip\");
+    let _ = t!(\"menu.edit.undo.tip\");
+    let _ = t!(\"menu.edit.undo.none\");
+}
+";
+
+    fn write_tooltip_standard_doc_fixture(root: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(root.join("docs")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("crates/ui-egui/src")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("crates/text/strings")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join(AGENTS),
+            format!("# Agents\n\nSee {TOOLTIP_DOC} for the tooltip standard.\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(root.join(TOOLTIP_DOC), FIXTURE_DOC).map_err(|e| e.to_string())?;
+        std::fs::write(root.join(CATALOG), FIXTURE_CATALOG).map_err(|e| e.to_string())?;
+        std::fs::write(root.join(SOURCE_DIR).join("fixture_ui.rs"), FIXTURE_UI_TIPS)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn fresh_tooltip_doc_fixture_dir(case: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "pcbcraft_tooltips_doc_{case}_{}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn tooltip_standard_doc_fixture_rejects_an_example_key_missing_from_catalog()
+    -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("missing_catalog");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let doc_path = root.join(TOOLTIP_DOC);
+        let mut doc = std::fs::read_to_string(&doc_path).map_err(|e| e.to_string())?;
+        doc = doc.replace(
+            "**Save** (`menu.file.save.tip`,",
+            "**Save** (`menu.file.save.tip`, `fixture.missing.tip`,",
+        );
+        std::fs::write(&doc_path, doc).map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("fixture.missing.tip") && err.contains(&format!("missing from {CATALOG}")),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_standard_doc_fixture_rejects_a_catalog_key_without_t_in_ui() -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("catalog_without_t");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let ui_path = root.join(SOURCE_DIR).join("fixture_ui.rs");
+        let ui = std::fs::read_to_string(&ui_path)
+            .map_err(|e| e.to_string())?
+            .replace(
+                r#"t!("menu.edit.undo.none")"#,
+                r#"t!("menu.edit.undo.tip")"#,
+            );
+        std::fs::write(&ui_path, ui).map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("menu.edit.undo.none") && err.contains("not used as t!(...)"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]

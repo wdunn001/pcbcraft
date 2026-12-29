@@ -2,7 +2,8 @@
 //! source say what is missing, and the Checks and Net classes pages show the design's real values.
 //!
 //! Context: issue #1421 (the sixth tab) and the simulation epic #1360. No story here expects a
-//! number the design did not produce.
+//! number the design did not produce, except Eye diagram: it may show an estimate from the
+//! page controls and a teaching mask (`docs/page-layouts.md`, Analyze section).
 use super::super::*;
 use super::support::*;
 
@@ -820,17 +821,10 @@ fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
             egui::Shape::Rect(r) if r.stroke.width == 2.0 && r.stroke.color == gold)),
         "the plot draws the mask outline"
     );
-    for word in ["Pass", "Fail"] {
-        if paints_text(&ctx, &mut app, word)? {
-            assert!(
-                paints_text(&ctx, &mut app, "Status")?,
-                "status is spelled out beside the word {word}"
-            );
-            return Ok(());
-        }
-    }
-    Err(format!(
-        "neither Pass nor Fail is painted: {}",
+    assert!(
+        paints_text(&ctx, &mut app, "Status Pass:")?,
+        "default channel controls should show a passing mask verdict, not only the tip text: {}",
         painted(&ctx, &mut app)
-    ))
+    );
+    Ok(())
 }

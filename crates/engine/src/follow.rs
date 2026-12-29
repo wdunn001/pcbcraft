@@ -297,6 +297,7 @@ mod tests {
         })
     }
 
+    // `symbol.refresh` is covered by `symbol_refresh_keeps_attached_wiring_sound`.
     #[test]
     fn every_way_of_moving_a_part_keeps_its_wire_on_the_pin() -> Result<(), Error> {
         for command in [

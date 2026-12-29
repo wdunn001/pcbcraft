@@ -163,18 +163,15 @@ pub(crate) fn painted_text_at(
     Ok(None)
 }
 
-/// Center of the leftmost on-screen text shape whose label is exactly `word`.
-///
-/// Contract: crates/ui-egui/src/e2e/support.rs
-pub(crate) fn leftmost_painted_text_center(
-    ctx: &egui::Context,
-    app: &mut App,
-    word: &str,
-) -> Result<Option<egui::Pos2>, String> {
-    leftmost_painted_text_center_filtered(ctx, app, word, |_| true)
+/// The egui area of an open modal dialog registered with `dialog::show`.
+pub(crate) fn dialog_area_rect(ctx: &egui::Context, id: &str) -> Option<egui::Rect> {
+    ctx.memory(|m| m.area_rect(egui::Id::new(("pcbcraft-dialog", id))))
 }
 
-/// Like [`leftmost_painted_text_center`], but only shapes whose centre passes `keep`.
+/// Center of the leftmost on-screen text shape whose label is exactly `word`
+/// and whose centre passes `keep`.
+///
+/// Contract: crates/ui-egui/src/e2e/support.rs
 pub(crate) fn leftmost_painted_text_center_filtered(
     ctx: &egui::Context,
     app: &mut App,
@@ -200,6 +197,22 @@ pub(crate) fn leftmost_painted_text_center_filtered(
         }
     }
     Ok(best.map(|(_, center)| center))
+}
+
+/// Like [`leftmost_painted_text_center_filtered`], but `keep` requires the
+/// centre to lie inside `dialog_id`.
+pub(crate) fn leftmost_painted_text_center_in_dialog(
+    ctx: &egui::Context,
+    app: &mut App,
+    word: &str,
+    dialog_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    for _ in 0..2 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    let area = dialog_area_rect(ctx, dialog_id)
+        .ok_or_else(|| format!("the {dialog_id} dialog is not open"))?;
+    leftmost_painted_text_center_filtered(ctx, app, word, |c| area.contains(c))
 }
 
 /// Screen position of the library footprint quality badge when its label is
@@ -851,6 +864,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             "tool-circle" => "Circle",
             "tool-outline" => "Outline",
             "tool-words" => "Text",
+            "tool-draw" => "Draw",
             "tool-draw-shape" => "Draw shape",
             "tool-cutout" => "Cutout",
             "tool-hole" => "Mounting hole",
@@ -878,6 +892,19 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
     if in_add_menu && app.tab == Tab::Schematic {
         // The schematic keeps these under the Add menu, opened by its button.
         tap_strip(ctx, app, "icon:tool-add")?;
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+        return authoring::tests::tap(ctx, app, &label);
+    }
+    let in_draw_menu = matches!(
+        id,
+        "icon:tool-line"
+            | "icon:tool-box"
+            | "icon:tool-circle"
+            | "icon:tool-arc"
+            | "icon:tool-outline"
+    );
+    if in_draw_menu && app.tab == Tab::Schematic {
+        tap_strip(ctx, app, "icon:tool-draw")?;
         frame(ctx, app, vec![], egui::Modifiers::NONE);
         return authoring::tests::tap(ctx, app, &label);
     }
@@ -1380,36 +1407,7 @@ pub(crate) fn tap_left(ctx: &egui::Context, app: &mut App, label: &str) -> Resul
     Ok(())
 }
 
-/// A settings folder no other test can see: unique per process, tag and call.
-///
-/// Recents, library sources and saved conversations all live below the
-/// folder a session carries, so a story that needs them gets its own and
-/// nothing leaks between tests or into the real configuration folder.
-pub(crate) fn private_config(
-    tag: &str,
-) -> Result<(pcbcraft_engine::user_config::UserConfig, std::path::PathBuf), String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let folder = std::env::temp_dir().join(format!(
-        "pcbcraft-config-{}-{}-{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    Ok((
-        pcbcraft_engine::user_config::UserConfig::in_folder(&folder),
-        folder,
-    ))
-}
-
-/// An empty session that keeps its settings in `config`.
-pub(crate) fn session_with(
-    config: &pcbcraft_engine::user_config::UserConfig,
-) -> pcbcraft_mcp::SharedSession {
-    let mut session = pcbcraft_engine::Session::default();
-    session.config = config.clone();
-    pcbcraft_mcp::shared(session)
-}
+pub(crate) use crate::e2e_session::{private_config, session_with};
 
 /// Draw frames until the collection browser has finished reading its folders
 /// on its worker thread: the catalog and the source list are both in, nothing
