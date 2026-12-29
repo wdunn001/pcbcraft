@@ -44,7 +44,7 @@ fn assert_kind(id: &str, package: &str, number: &str, kind: PinKind) -> Result<(
     Ok(())
 }
 
-fn pin_electrical_for(part: &GeneratedBuiltinPart, number: &str) -> Result<&str, String> {
+fn pin_electrical_for<'a>(part: &'a GeneratedBuiltinPart, number: &str) -> Result<&'a str, String> {
     part.symbol
         .pins
         .iter()
