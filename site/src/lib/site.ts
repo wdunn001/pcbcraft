@@ -62,7 +62,7 @@ export function footerColumns(): FooterColumn[] {
       title: 'Documentation',
       links: [
         { label: 'Guide', href: url('docs/guide/getting-started/') },
-        { label: 'Reference', href: url('docs/reference/overview/') },
+        { label: 'Reference', href: url('docs/reference/shortcuts/') },
         { label: 'Changelog', href: url('changelog/') },
       ],
     },
