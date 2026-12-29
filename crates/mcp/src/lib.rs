@@ -184,7 +184,7 @@ pub fn tool_list() -> Value {
         json!({"name":"new_design","description":"Replace the project with a new empty one; replacement is undoable","inputSchema":object(json!({}),&[])}),
         json!({"name":"sample_design","description":"Load the original LED indicator example; replacement is undoable","inputSchema":object(json!({}),&[])}),
         json!({"name":"open","description":"Open and validate a .pcbcraft project from the server host; replacement is undoable","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
-        json!({"name":"save","description":"Atomically save the current project on the server host","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
+        json!({"name":"save","description":"Atomically save the current project on the server host","inputSchema":object(json!({"path":{"type":"string"},"previous_path":{"type":"string"}}),&["path"])}),
         json!({"name":"export","description":"Export the supported PCB subset to a board interchange text file, or export a schematic/PCB preview as an SVG vector file or a PNG raster file","inputSchema":object(json!({"path":{"type":"string"},"format":{"type":"string","enum":["kicad_pcb","svg","png"]},"view":{"type":"string","enum":["schematic","pcb"]}}),&["path","format"])}),
         json!({"name":"screenshot","description":"Return a PNG design preview from current session state (not a desktop UI screenshot)","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb"]}}),&["view"])}),
     ];
@@ -927,7 +927,12 @@ pub(crate) fn invoke_session(
         }
         "save" => {
             let path = string(args, "path")?;
-            pcbcraft_io::save(&s.project, Path::new(path))?;
+            let previous = args
+                .get("previous_path")
+                .and_then(Value::as_str)
+                .filter(|p| !p.trim().is_empty())
+                .map(Path::new);
+            pcbcraft_io::save_project(&s.project, Path::new(path), previous)?;
             json!({"path":path,"revision":s.revision})
         }
         "export" => {

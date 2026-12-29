@@ -911,6 +911,69 @@ fn a_newcomer_embed_model_reads_a_folder_relative_companion_path() -> Check {
 }
 
 #[test]
+fn a_newcomer_save_as_elsewhere_keeps_folder_relative_companion_models() -> Check {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let design_path = dir.path().join("design.pcbcraft");
+    let design = design_path.to_str().ok_or("design path")?;
+    let mut session = pcbcraft_engine::Session::default();
+    let mut def = resistor_footprint();
+    def.name = "R_save_as".into();
+    def.validate().map_err(|e| e.to_string())?;
+    session
+        .execute(
+            "library.footprint.upsert",
+            serde_json::json!({"definition": def}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    let export_dir = dir
+        .path()
+        .join("companion-cad")
+        .join("design")
+        .join("R_save_as_pkg");
+    std::fs::create_dir_all(&export_dir).map_err(|e| e.to_string())?;
+    session
+        .execute(
+            "library.footprint.export_companion_cad",
+            serde_json::json!({
+                "name": "R_save_as",
+                "directory": export_dir.to_str().ok_or("export dir")?,
+                "base_name": "R_save_as_pkg",
+                "design_path": design,
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    pcbcraft_io::save_project(&session.project, &design_path, None)?;
+    let elsewhere = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let moved_path = elsewhere.path().join("moved.pcbcraft");
+    pcbcraft_io::save_project(&session.project, &moved_path, Some(design_path.as_path()))?;
+    let loaded = pcbcraft_io::load_for_open(&moved_path).map_err(|e| e.to_string())?;
+    let model = loaded
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == "R_save_as")
+        .and_then(|f| f.model.as_ref())
+        .ok_or("export keeps the companion model on the footprint")?;
+    assert!(
+        Path::new(&model.path).is_relative(),
+        "save as keeps a folder-relative companion path: {}",
+        model.path
+    );
+    let design_dir = moved_path.parent();
+    let resolved = pcbcraft_io::resolve_model_path(&loaded, &model.path, None, design_dir);
+    let bytes = std::fs::read(&resolved).map_err(|e| e.to_string())?;
+    let mesh =
+        load_model_with_part(&resolved, &bytes, model.cad_part.as_deref()).map_err(|e| e.0)?;
+    assert!(
+        !mesh.indices.is_empty(),
+        "the companion model loads from the copied folder after save as"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_companion_export_survives_moving_the_design_folder() -> Check {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let design_path = dir.path().join("design.pcbcraft");

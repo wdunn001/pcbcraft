@@ -128,12 +128,36 @@ impl DocumentHub {
             "design.activate" => self.activate(args),
             "open" => self.open_path(string_param(args, "path")?),
             "inspect_design" => self.inspect_active(),
+            "save" => {
+                let path = string_param(args, "path")?;
+                let previous = {
+                    let state = self
+                        .inner
+                        .lock()
+                        .map_err(|_| "session unavailable after internal failure".to_string())?;
+                    state
+                        .slots
+                        .get(state.active)
+                        .map(|slot| slot.path.clone())
+                        .unwrap_or_default()
+                };
+                let session = self.active_session()?;
+                let mut save_args = args.clone();
+                if !previous.is_empty()
+                    && previous != path
+                    && let Some(obj) = save_args.as_object_mut()
+                {
+                    obj.insert("previous_path".into(), json!(previous));
+                }
+                let result = invoke_session(&session, "save", &save_args)?;
+                self.set_active_path(path.to_string())?;
+                self.sync_active_saved()?;
+                Ok(result)
+            }
             _ => {
                 let session = self.active_session()?;
                 let result = invoke_session(&session, name, args)?;
-                if name == "save" {
-                    self.sync_active_saved()?;
-                } else if name == "new_design" || name == "sample_design" {
+                if name == "new_design" || name == "sample_design" {
                     self.set_active_path(String::new())?;
                     self.sync_active_saved()?;
                 }

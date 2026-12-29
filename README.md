@@ -58,8 +58,9 @@ different existing nets are refused. **Sync to PCB** creates footprints for
 assigned parts. **X**, then two same-net pads, routes an orthogonal track.
 **Checks** lists what is still wrong.
 
-Save a `.pcbcraft` project. The route tool does not dodge obstacles. Moving a
-footprint does not drag its tracks. Crossing wires do not join nets.
+Save a `.pcbcraft` project. The route tool does not dodge obstacles. Tracks
+and vias joined to a pad follow when you move its footprint, in one undo step.
+Crossing wires do not join nets.
 
 Default keys: [docs/getting-started.md](docs/getting-started.md#keyboard).
 

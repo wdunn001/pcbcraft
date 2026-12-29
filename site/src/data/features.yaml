@@ -95,7 +95,7 @@
   evidence: [test:a_newcomer_sees_a_shape_tool_under_the_pointer, test:a_newcomer_sees_a_library_part_painted_like_the_library_preview]
 - area: schematic
   name: Drawing tools on the schematic
-  summary: Draw lines, boxes, circles, arcs, outlines and text from the Schematic tool strip, with a separate text size for notes.
+  summary: Open Draw on the Schematic tool strip for line, box, circle, arc and outline; Text stays on the strip, with a separate text size for notes.
   status: available
   maturity: alpha
   issues: []
@@ -804,7 +804,7 @@
   evidence: [mcp:sample_design]
 - area: browser
   name: Edits survive a reload
-  summary: The browser keeps a copy of the project as you work, opens it again after a reload and tells you that it did.
+  summary: The browser keeps a copy of the project as you work, opens it again after a reload and tells you that it did, including when recovery storage is off or an older copy may load.
   status: browser
   maturity: alpha
   issues: []

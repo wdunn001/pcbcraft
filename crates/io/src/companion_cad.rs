@@ -15,9 +15,11 @@
 //! # Do not
 //! - Do not link the CAD app's crates; exchange is documented data only.
 
+use pcbcraft_doc::Project;
 use pcbcraft_library::{FootprintDefinition, Model3D};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Metadata key shared with the interop note.
@@ -402,6 +404,217 @@ fn read_sidecar_bytes(path: &Path) -> Result<Vec<u8>, String> {
         ));
     }
     std::fs::read(path).map_err(|_| "The STEP sidecar could not be read.".to_string())
+}
+
+fn model_path_is_absolute(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute()
+        || (cfg!(windows)
+            && path.as_bytes().get(1) == Some(&b':')
+            && path
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic()))
+}
+
+fn canonicalize_existing_dir(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        std::fs::canonicalize(path).ok()
+    } else {
+        None
+    }
+}
+
+fn design_parent_dir(design: &Path) -> Option<PathBuf> {
+    let parent = match design.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    std::fs::canonicalize(parent)
+        .ok()
+        .or_else(|| Some(parent.to_path_buf()))
+}
+
+fn canonicalize_existing_file(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        std::fs::canonicalize(path).ok()
+    } else {
+        None
+    }
+}
+
+/// True when two design paths sit in the same folder, including spelling and symlink cases.
+fn relocated_save_same_design_folder(previous_design: &Path, new_design: &Path) -> bool {
+    let (Some(old_parent), Some(new_parent)) = (
+        design_parent_dir(previous_design),
+        design_parent_dir(new_design),
+    ) else {
+        return true;
+    };
+    if old_parent == new_parent {
+        return true;
+    }
+    if canonicalize_existing_file(previous_design).is_some_and(|old_file| {
+        canonicalize_existing_file(new_design).is_some_and(|new_file| old_file == new_file)
+    }) {
+        return true;
+    }
+    matches!(
+        (
+            canonicalize_existing_dir(&old_parent.join("companion-cad")),
+            canonicalize_existing_dir(&new_parent.join("companion-cad")),
+        ),
+        (Some(old_cad), Some(new_cad)) if old_cad == new_cad,
+    )
+}
+
+fn companion_cad_relative_model_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    normalized.starts_with("companion-cad/")
+}
+
+fn reject_unsafe_companion_cad_model_path(path: &str) -> Result<(), String> {
+    let normalized = path.replace('\\', "/");
+    if !normalized.starts_with("companion-cad/") {
+        return Ok(());
+    }
+    let rest = &normalized["companion-cad/".len()..];
+    for component in Path::new(rest).components() {
+        match component {
+            std::path::Component::Normal(_) => {}
+            std::path::Component::Prefix(_) => {}
+            _ => {
+                return Err(
+                    "A companion CAD model path must stay inside the companion-cad folder.".into(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn push_unique_file(path: PathBuf, out: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+    if !path.is_file() {
+        return;
+    }
+    let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
+    if seen.insert(key) {
+        out.push(path);
+    }
+}
+
+fn sidecar_files_for_companion_project(project_file: &Path) -> Vec<PathBuf> {
+    let Ok(bytes) = std::fs::read(project_file) else {
+        return Vec::new();
+    };
+    let Ok(stub) = parse_stub(&bytes) else {
+        return Vec::new();
+    };
+    let Some(dir) = project_file.parent() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(name) = stub.step_sidecar.as_deref().and_then(relative_sidecar_name) {
+        let sidecar = dir.join(name);
+        if sidecar.is_file() {
+            out.push(sidecar);
+        }
+    }
+    for candidate in companion_default_step_sidecar_paths(project_file) {
+        if candidate.is_file() {
+            out.push(candidate);
+        }
+    }
+    out
+}
+
+fn referenced_companion_files(
+    project: &Project,
+    old_design_dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for footprint in &project.library.footprints {
+        let Some(model) = &footprint.model else {
+            continue;
+        };
+        let model_path = model.path.trim();
+        if model_path.is_empty() || model_path_is_absolute(model_path) {
+            continue;
+        }
+        if !companion_cad_relative_model_path(model_path) {
+            continue;
+        }
+        reject_unsafe_companion_cad_model_path(model_path)?;
+        let project_file = old_design_dir.join(model_path);
+        push_unique_file(project_file.clone(), &mut files, &mut seen);
+        for sidecar in sidecar_files_for_companion_project(&project_file) {
+            push_unique_file(sidecar, &mut files, &mut seen);
+        }
+    }
+    Ok(files)
+}
+
+fn copy_relocated_companion_file(source: &Path, destination: &Path) -> Result<(), String> {
+    if !source.is_file() {
+        return Ok(());
+    }
+    if let (Some(src_canon), Some(dst_canon)) = (
+        canonicalize_existing_file(source),
+        canonicalize_existing_file(destination),
+    ) && src_canon == dst_canon
+    {
+        return Ok(());
+    }
+    if destination.is_file() {
+        let existing = std::fs::read(destination).map_err(|_| {
+            "A companion CAD file in the destination could not be read.".to_string()
+        })?;
+        let proposed = std::fs::read(source).map_err(|_| {
+            "A companion CAD file beside the previous design could not be read.".to_string()
+        })?;
+        if existing != proposed {
+            return Err(
+                "Save would replace a companion CAD file in the destination that already differs. \
+                 Move or rename the destination copy first."
+                    .into(),
+            );
+        }
+        return Ok(());
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(source, destination).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Copy companion CAD files referenced by `project` when the design is saved to a new folder.
+///
+/// Folder-relative companion model paths stay unchanged; only files those paths name are copied.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn copy_companion_folder_for_relocated_save(
+    project: &Project,
+    previous_design: &Path,
+    new_design: &Path,
+) -> Result<(), String> {
+    if relocated_save_same_design_folder(previous_design, new_design) {
+        return Ok(());
+    }
+    let Some(old_dir) = design_parent_dir(previous_design) else {
+        return Ok(());
+    };
+    let Some(new_dir) = design_parent_dir(new_design) else {
+        return Ok(());
+    };
+    for source in referenced_companion_files(project, &old_dir)? {
+        let relative = source.strip_prefix(&old_dir).map_err(|_| {
+            "A companion CAD path did not sit beside the previous design.".to_string()
+        })?;
+        let destination = new_dir.join(relative);
+        copy_relocated_companion_file(&source, &destination)?;
+    }
+    Ok(())
 }
 
 /// Read a companion project file from disk with the same size limit as model loading.
@@ -2030,6 +2243,158 @@ mod tests {
                 );
             }
             Ok(_) => return Err("expected restamp refusal after stub edit".into()),
+        }
+        Ok(())
+    }
+
+    fn project_with_companion_model_path(path: &str) -> Result<Project, String> {
+        let def = FootprintDefinition {
+            name: "pkg".into(),
+            pads: vec![pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: pcbcraft_geom::Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: pcbcraft_geom::Point::new(1.0, 1.0),
+                layers: vec!["F.Cu".into()],
+                ..Default::default()
+            }],
+            model: Some(Model3D {
+                path: path.into(),
+                offset: [0.0; 3],
+                scale: [1.0; 3],
+                rotate: [0.0; 3],
+                raw_source: String::new(),
+                cad_part: None,
+                body_id: None,
+                embedded: Default::default(),
+            }),
+            ..Default::default()
+        };
+        def.validate().map_err(|e| e.to_string())?;
+        let mut project = Project::default();
+        project.library.footprints.push(def);
+        Ok(project)
+    }
+
+    #[test]
+    fn relocated_save_does_not_copy_onto_itself_with_a_different_path_spelling() -> Check {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = work.join("companion-cad").join("design").join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        let marker = b"sidecar-must-survive-same-folder-save";
+        std::fs::write(model_dir.join("pkg.solidcraft"), marker).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(work.join("sub")).map_err(|e| e.to_string())?;
+        let previous = work.join("sub").join("..").join("design.pcbcraft");
+        let new_path = work.join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        copy_companion_folder_for_relocated_save(&project, &previous, &new_path)?;
+        let after = std::fs::read(model_dir.join("pkg.solidcraft")).map_err(|e| e.to_string())?;
+        assert_eq!(
+            after.as_slice(),
+            marker,
+            "same-folder save must not truncate sidecars"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_save_copies_referenced_sidecars_when_previous_path_is_a_bare_filename() -> Check {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let prev_cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        std::env::set_current_dir(dir.path()).map_err(|e| e.to_string())?;
+        let restore_cwd = || {
+            let _ = std::env::set_current_dir(&prev_cwd);
+        };
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = dir.path().join("companion-cad").join("design").join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(model_dir.join("pkg.solidcraft"), b"from-bare-previous")
+            .map_err(|e| e.to_string())?;
+        let dest = dir.path().join("dest");
+        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+        let previous = Path::new("design.pcbcraft");
+        let new_design = dest.join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        let copy_result = copy_companion_folder_for_relocated_save(&project, previous, &new_design);
+        restore_cwd();
+        copy_result?;
+        let copied = dest
+            .join("companion-cad")
+            .join("design")
+            .join("pkg")
+            .join("pkg.solidcraft");
+        let bytes = std::fs::read(&copied).map_err(|e| e.to_string())?;
+        assert_eq!(
+            bytes.as_slice(),
+            b"from-bare-previous",
+            "bare previous path must still copy referenced sidecars into the new folder"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_save_refuses_companion_model_path_that_escapes_with_parent_dir() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let outside = source_root.path().join("outside.secret");
+        std::fs::write(&outside, b"private").map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/../outside.secret";
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        match copy_companion_folder_for_relocated_save(&project, &previous, &new_design) {
+            Err(message) => {
+                assert!(
+                    message.contains("companion-cad folder"),
+                    "escape guard fired: {message}"
+                );
+            }
+            Ok(_) => return Err("expected refusal when a model path escapes companion-cad".into()),
+        }
+        assert!(
+            !dest_root.path().join("outside.secret").exists(),
+            "escape path must not create files outside the destination tree"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn relocated_save_refuses_when_destination_sidecar_already_differs() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let src_model_dir = source_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&src_model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(src_model_dir.join("pkg.solidcraft"), b"from-old-design")
+            .map_err(|e| e.to_string())?;
+        let dst_model_dir = dest_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&dst_model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(dst_model_dir.join("pkg.solidcraft"), b"edited-elsewhere")
+            .map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        match copy_companion_folder_for_relocated_save(&project, &previous, &new_design) {
+            Err(message) => {
+                assert!(
+                    message.contains("already differs"),
+                    "overwrite guard fired: {message}"
+                );
+            }
+            Ok(_) => return Err("expected refusal when the destination sidecar differs".into()),
         }
         Ok(())
     }
