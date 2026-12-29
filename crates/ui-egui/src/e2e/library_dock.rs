@@ -775,16 +775,8 @@ fn a_newcomer_still_finds_a_placed_chip_with_the_integrated_circuit_chip_on() ->
         tap_id(&ctx, &mut app, "button:Place on schematic")?;
         settle(&ctx, &mut app);
         // Hide the built in cards, so only the project's own copy can answer.
-        tap_id(
-            &ctx,
-            &mut app,
-            "button:Show or hide the common parts that ship with the app.",
-        )?;
-        tap_id(
-            &ctx,
-            &mut app,
-            "button:Show only integrated circuits and transistors. Click again t",
-        )?;
+        tap_id(&ctx, &mut app, "icon:library-chip-box")?;
+        tap_id(&ctx, &mut app, "icon:library-chip-cpu")?;
         settle(&ctx, &mut app);
         let shown = (0..10).any(|_| {
             controls_tall(&ctx, &mut app)

@@ -6,7 +6,7 @@ use pcbcraft_library::{
     bjt_pinouts_for_package, generate_bipolar,
 };
 
-const IC_CHIP: &str = "Show only integrated circuits and transistors. Click again to clear.";
+const IC_CHIP: &str = "icon:library-chip-cpu";
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -31,8 +31,7 @@ fn open_bipolar_card(
     app: &mut App,
     polarity: BipolarPolarity,
 ) -> Result<(), String> {
-    let chip = format!("button:{}", super::audit::fold_label(IC_CHIP));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, IC_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

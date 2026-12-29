@@ -3,7 +3,7 @@ use super::super::*;
 use super::support::*;
 use pcbcraft_library::{HeaderConnectorKind, HeaderGeneratorInput, HeaderPinout, generate_header};
 
-const CONNECTOR_CHIP: &str = "Show only connectors and headers. Click again to clear.";
+const CONNECTOR_CHIP: &str = "icon:library-chip-plug";
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -24,8 +24,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 }
 
 fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), String> {
-    let chip = format!("button:{}", super::audit::fold_label(CONNECTOR_CHIP));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, CONNECTOR_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

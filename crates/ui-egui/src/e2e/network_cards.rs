@@ -3,8 +3,7 @@ use super::super::*;
 use super::support::*;
 use pcbcraft_library::{NetworkRatings, generate_isolated_network, isolated_pinouts};
 
-const PASSIVE_CHIP: &str =
-    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+const PASSIVE_CHIP: &str = "icon:library-chip-omega";
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -26,8 +25,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 
 /// Filter to passive parts, let the list finish loading so rows stop moving, then open the card.
 fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), String> {
-    let chip = format!("button:{}", super::audit::fold_label(PASSIVE_CHIP));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, PASSIVE_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
