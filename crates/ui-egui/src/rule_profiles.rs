@@ -190,7 +190,13 @@ impl App {
         if let Some(note) = note {
             ui.colored_label(ui.visuals().error_fg_color, note);
         }
-        let list = pcbcraft_engine::profiles::profile_list();
+        let list = self
+            .session
+            .lock()
+            .map(|session| {
+                pcbcraft_engine::profiles::profile_list(&session.project, &session.config)
+            })
+            .unwrap_or_else(|_| json!({"profiles": []}));
         for profile in rows(&list, "profiles") {
             let name = text(profile, "name");
             if button::secondary_button(

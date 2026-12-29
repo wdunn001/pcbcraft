@@ -1,0 +1,113 @@
+//! Default import plugin proposed changes apply as one bounded batch.
+use pcbcraft_doc::Project;
+use pcbcraft_engine::{Error, Session};
+use pcbcraft_plugin_sdk::{
+    ImportOutcome, ImportPlugin, ImportResultItem, PluginImportKind, PluginManifest, ProposedChange,
+};
+
+static TEST_MANIFEST: PluginManifest = PluginManifest {
+    id: "test-import",
+    name: "Test import",
+    version: "0.0.0",
+    license: "MIT",
+    description: "Contract harness only",
+};
+
+static TEST_KINDS: [PluginImportKind; 1] = [PluginImportKind {
+    id: "demo",
+    title: "Demo",
+    summary: "Test harness",
+    contract_truncated: b"{",
+    contract_valid: br#"{"marker":"ok"}"#,
+}];
+
+struct TestImportPlugin;
+
+impl ImportPlugin for TestImportPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &TEST_MANIFEST
+    }
+
+    fn import_kinds(&self) -> &[PluginImportKind] {
+        &TEST_KINDS
+    }
+
+    fn import(
+        &self,
+        kind: &str,
+        bytes: &[u8],
+        _project: &Project,
+    ) -> Result<ImportOutcome, String> {
+        if kind != "demo" {
+            return Err(format!("unknown import kind {kind}"));
+        }
+        if bytes.len() > pcbcraft_plugin_sdk::MAX_IMPORT_INPUT_BYTES {
+            return Err("input is too large".into());
+        }
+        if bytes.is_empty() || bytes == b"{" {
+            return Err("input is too short to parse".into());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        if text.contains("refuse") {
+            return Ok(ImportOutcome::Changes(vec![
+                ProposedChange {
+                    command: "net.create".into(),
+                    params_json: r#"{"name":"GOOD"}"#.into(),
+                },
+                ProposedChange {
+                    command: "not.allowed.command".into(),
+                    params_json: r#"{}"#.into(),
+                },
+            ]));
+        }
+        if text.contains("changes") {
+            return Ok(ImportOutcome::Changes(vec![
+                ProposedChange {
+                    command: "net.create".into(),
+                    params_json: r#"{"name":"A"}"#.into(),
+                },
+                ProposedChange {
+                    command: "net.create".into(),
+                    params_json: r#"{"name":"B"}"#.into(),
+                },
+            ]));
+        }
+        Ok(ImportOutcome::Results(vec![ImportResultItem {
+            key: "echo".into(),
+            value: text.into(),
+        }]))
+    }
+}
+
+#[test]
+fn a_proposed_change_set_is_one_undo_step() -> Result<(), Error> {
+    let plugin = TestImportPlugin;
+    let outcome = plugin
+        .import("demo", br#"{"mode":"changes"}"#, &Project::default())
+        .map_err(Error::Invalid)?;
+    let ImportOutcome::Changes(changes) = outcome else {
+        return Err(Error::Invalid("expected proposed changes".into()));
+    };
+    let mut session = Session::default();
+    session.apply_plugin_proposed_changes(&changes, None)?;
+    assert_eq!(session.project.nets.len(), 2);
+    session.undo()?;
+    assert!(session.project.nets.is_empty());
+    Ok(())
+}
+
+#[test]
+fn one_refused_change_applies_nothing() -> Result<(), Error> {
+    let plugin = TestImportPlugin;
+    let outcome = plugin
+        .import("demo", br#"{"mode":"refuse"}"#, &Project::default())
+        .map_err(Error::Invalid)?;
+    let ImportOutcome::Changes(changes) = outcome else {
+        return Err(Error::Invalid("expected proposed changes".into()));
+    };
+    let mut session = Session::default();
+    let err = session.apply_plugin_proposed_changes(&changes, None);
+    assert!(err.is_err());
+    assert!(session.project.nets.is_empty());
+    Ok(())
+}

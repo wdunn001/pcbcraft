@@ -11,7 +11,7 @@ pages = ["schematic.md", "layout.md", "checks.md", "simulation.md", "library.md"
 
 [reference]
 title = "Reference"
-pages = ["shortcuts.md", "settings.md", "file-formats.md"]
+pages = ["menus.md", "tools.md", "shortcuts.md", "checks.md", "settings.md", "commands.md", "file-formats.md"]
 
 [concepts]
 title = "Concepts"

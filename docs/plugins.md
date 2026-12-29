@@ -6,6 +6,21 @@ bundled rule-set files. Rule sets also import on their own into the rules
 library (same path as compliance packs and interface profiles); a plugin only
 groups files for distribution.
 
+## Default plugins (compiled in Rust)
+
+Shipped exchange code registers at startup as a workspace crate that implements
+[`ExportPlugin`](../crates/plugin-sdk/src/lib.rs) and optionally
+[`ImportPlugin`](../crates/plugin-sdk/src/lib.rs). An export reads the open
+project and returns named files as bytes. An import reads bytes plus a project
+snapshot and returns either proposed engine commands or read-only result rows;
+it never mutates the document. The engine applies an allowed proposed change
+set as one undo step and applies nothing when any command is refused.
+[`check_export_plugin`](../crates/plugin-sdk/src/contract.rs) and
+[`check_import_plugin`](../crates/plugin-sdk/src/contract.rs) run the shared
+contract tests. Part packs implement [`CadSource`](../crates/library/src/cad.rs);
+[`check_cad_source_contract`](../crates/library/src/cad.rs) checks licence,
+attribution and fetch for a listed entry.
+
 ## What a plugin can add
 
 | Kind | Schema 1 | Notes |

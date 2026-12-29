@@ -23,7 +23,7 @@ use base64::Engine as _;
 pub use document_hub::DocumentHub;
 use pcbcraft_doc::{chamfered_outline, default_corner_leg};
 use pcbcraft_engine::user_config::UserConfig;
-use pcbcraft_engine::{Command, Session};
+use pcbcraft_engine::{Command, Session, SessionActor};
 pub use project_host::{MemHost, NativeHost, ProjectHost, replace_session_from_open};
 use serde_json::{Value, json};
 #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -888,7 +888,8 @@ pub(crate) fn invoke_session(
             report
         }
         "execute" => s
-            .execute(
+            .execute_as(
+                SessionActor::Agent,
                 string(args, "command")?,
                 args.get("params").cloned().ok_or("missing params")?,
                 revision(args)?,
@@ -898,7 +899,7 @@ pub(crate) fn invoke_session(
             let commands: Vec<Command> =
                 serde_json::from_value(args.get("commands").cloned().ok_or("missing commands")?)
                     .map_err(|e| e.to_string())?;
-            s.batch(&commands, revision(args)?)
+            s.batch_as(SessionActor::Agent, &commands, revision(args)?)
                 .map_err(|e| e.to_string())?
         }
         "dry_run" => {
@@ -967,7 +968,7 @@ pub(crate) fn invoke_session(
             );
         }
         command => s
-            .execute(command, args.clone(), None)
+            .execute_as(SessionActor::Agent, command, args.clone(), None)
             .map_err(|e| e.to_string())?,
     };
     Ok(text_result(result))
@@ -1355,6 +1356,41 @@ mod tests {
     fn initialize_request(id: u64) -> Value {
         json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}})
     }
+    #[test]
+    fn execute_records_assumptions_as_assistant() -> Result<(), String> {
+        let session = shared(Session::sample().map_err(|e| e.to_string())?);
+        let id = session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .project
+            .components
+            .iter()
+            .find(|c| c.reference == "R1")
+            .map(|c| c.id)
+            .ok_or("missing R1")?;
+        invoke_session(
+            &session,
+            "execute",
+            &json!({
+                "command": "assumption.add",
+                "params": {
+                    "object": {"component": id},
+                    "field": {"kind": "value"},
+                    "value": "330 Ω",
+                    "source": "agent note",
+                }
+            }),
+        )?;
+        let author = session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .project
+            .assumptions[0]
+            .author;
+        assert_eq!(author, pcbcraft_doc::AssumptionAuthor::Assistant);
+        Ok(())
+    }
+
     #[test]
     fn a_client_cannot_apply_a_peer_snapshot_through_execute() -> Result<(), String> {
         let session = shared(Session::sample().map_err(|e| e.to_string())?);

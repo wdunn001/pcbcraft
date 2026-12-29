@@ -261,12 +261,18 @@ mod tests {
                 position: Point::new(10.0, 10.0),
                 diameter: 2.0,
                 end: None,
+                screw_head_diameter: None,
+                washer_diameter: None,
+                standoff_diameter: None,
             },
             Hole {
                 id: 2,
                 position: Point::new(20.0, 10.0),
                 diameter: 2.0,
                 end: None,
+                screw_head_diameter: None,
+                washer_diameter: None,
+                standoff_diameter: None,
             },
         ];
         p

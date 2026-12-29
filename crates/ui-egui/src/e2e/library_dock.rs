@@ -703,6 +703,32 @@ fn a_newcomer_places_a_built_in_microcontroller_on_the_board() -> Result<(), Str
 }
 
 #[test]
+fn a_newcomer_places_an_atmega168pa_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(
+        Tab::Library,
+        "ATmega168PA",
+        "button:ATmega#PA, Microchip Technology",
+    )?;
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one part is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "ATmega168PA", "the part carries the MPN");
+    assert_eq!(
+        footprints_named(&app, "ATmega168PA_dip28"),
+        1,
+        "its footprint joined the project library"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_pic_microcontroller_from_the_builtin_catalog() -> Result<(), String> {
     let (ctx, mut app) =
         builtin_part_open(Tab::Library, "PIC16F628A", "button:PIC#F#A, Microchip")?;

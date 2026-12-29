@@ -41,7 +41,7 @@ pub use scope::{
     overshoot, period, pulse_width, rise_time, rms, spectrum_dbv, vbase, vmax, vmin, vpp, vtop,
     window_coeffs, window_gain,
 };
-pub use simulator::{Point, SimError, Simulator, Transient};
+pub use simulator::{CANCEL_CHECK_STEPS, Point, SimError, Simulator, Transient};
 pub use solve::{Lu, Solution, SourceCurrent, solve_at, solve_dc};
 pub use source::{MAX_BREAKPOINTS, MAX_PWL_POINTS, Pulse, Pwl, Sine, SourceWave};
 pub use step::{Decision, StepController};

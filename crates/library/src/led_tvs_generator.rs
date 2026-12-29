@@ -139,18 +139,23 @@ pub fn offered_pinouts(kind: LedTvsKind, topology: TvsTopology) -> Vec<&'static 
 
 /// Generate a chip LED.
 pub fn generate_led(
-    colour: &str,
+    colour_label: &str,
+    colour_id: &str,
     package: &str,
     pinout_id: &str,
 ) -> Result<GeneratedLedTvs, String> {
-    let colour = colour.trim();
-    if colour.is_empty() || colour.len() > 32 {
+    let colour_label = colour_label.trim();
+    if colour_label.is_empty() || colour_label.len() > 32 {
         return Err("colour must be 1 to 32 characters".into());
+    }
+    let colour_id = colour_id.trim();
+    if colour_id.is_empty() || colour_id.len() > 32 {
+        return Err("colour id must be 1 to 32 characters".into());
     }
     let pinout = pinout_by_id(LedTvsKind::Led, TvsTopology::OneWay, pinout_id)
         .ok_or_else(|| "choose a pinout from the list".to_string())?;
     let key = chip_key(package)?;
-    let slug = colour_slug(colour);
+    let slug = colour_slug(colour_id);
     let generic_name = format!("GEN-LED-{package}-{slug}-{}", pinout.id);
     let mut footprint =
         generate_footprint_from_key(&key, LandPatternDensity::Nominal, &generic_name)?;
@@ -160,20 +165,20 @@ pub fn generate_led(
     let symbol = polar_symbol(
         &generic_name,
         "D",
-        colour,
+        colour_label,
         "Generic light-emitting diode",
         "led generic",
         pinout,
         SchematicBody::Led,
     )?;
     let mut parameters = BTreeMap::new();
-    parameters.insert("colour".into(), colour.into());
+    parameters.insert("colour".into(), colour_id.into());
     parameters.insert("package".into(), package.into());
     Ok(GeneratedLedTvs {
         generic_name,
         footprint,
         symbol,
-        value: colour.into(),
+        value: colour_label.into(),
         parameters,
         pinout_id: pinout.id,
     })
@@ -255,11 +260,11 @@ pub fn generate_tvs(
 }
 
 fn standoff_label(v: f64) -> String {
-    if (v.fract()).abs() < 1e-9 {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.2}")
+    let mut s = format!("{v:.2}");
+    while s.contains('.') && (s.ends_with('0') || s.ends_with('.')) {
+        s.pop();
     }
+    s
 }
 
 fn colour_slug(colour: &str) -> String {
@@ -304,28 +309,37 @@ struct TvsLand {
 
 fn tvs_land(package: &str) -> Result<TvsLand, String> {
     match package {
-        // Pad pitch matches the showcase SOD-323 nominal footprint.
+        // Nexperia SOD323 package information, 27 May 2022, Fig. 2 sod323_fr reflow footprint.
+        // Body D/E nominal 1.7 mm x 1.25 mm; Cu pads 0.6 mm x 0.5 mm; land pitch 2.1 mm.
+        // https://assets.nexperia.com/documents/package-information/SOD323.pdf
         "SOD-323" => Ok(TvsLand {
             body_length: 1.7,
             body_width: 1.25,
             pad_pitch: 2.1,
-            pad_length: 0.8,
-            pad_width: 0.7,
+            pad_length: 0.6,
+            pad_width: 0.5,
         }),
-        // Nominal SOD-123 outline: 2.7 mm body, 3.2 mm terminal span (showcase uses the same method).
+        // Nexperia SOD123 package information, 27 May 2022, Fig. 2 sod123_fr reflow footprint.
+        // Body length D 2.55 to 2.80 mm (midpoint 2.675); width E 1.5 to 1.7 mm; e pitch 3.27 mm;
+        // Cu pads 0.81 mm x 1.12 mm.
+        // https://assets.nexperia.com/documents/package-information/SOD123.pdf
         "SOD-123" => Ok(TvsLand {
-            body_length: 2.7,
+            body_length: 2.675,
             body_width: 1.6,
-            pad_pitch: 3.2,
-            pad_length: 1.1,
-            pad_width: 0.9,
+            pad_pitch: 3.27,
+            pad_length: 0.81,
+            pad_width: 1.12,
         }),
+        // Diodes Incorporated DO-214AC package file, 2019-10-14, outline and suggested pad layout.
+        // Body length E 3.99 to 4.75 mm (midpoint 4.37); width D 2.40 to 2.83 mm (midpoint 2.615);
+        // pads G gap 1.6 mm, X 2.0 mm along axis, Y 2.1 mm across; pitch G + X = 3.6 mm.
+        // https://www.diodes.com/assets/Package-Files/DO-214AC.pdf
         "SMA" => Ok(TvsLand {
-            body_length: 5.2,
-            body_width: 2.6,
-            pad_pitch: 4.6,
+            body_length: 4.37,
+            body_width: 2.615,
+            pad_pitch: 3.6,
             pad_length: 2.0,
-            pad_width: 2.2,
+            pad_width: 2.1,
         }),
         _ => Err(format!("unknown TVS package {package}")),
     }
@@ -345,6 +359,20 @@ fn strip_default_pin1_silk_dot(footprint: &mut FootprintDefinition) {
     });
 }
 
+fn courtyard_half_extents(footprint: &FootprintDefinition) -> Option<(f64, f64)> {
+    footprint.graphics.iter().find_map(|g| {
+        if let Graphic::Rectangle {
+            start, end, layer, ..
+        } = g
+            && layer == "pcbcraft.courtyard"
+        {
+            Some(((end.x - start.x).abs() / 2.0, (end.y - start.y).abs() / 2.0))
+        } else {
+            None
+        }
+    })
+}
+
 fn apply_cathode_mark(
     footprint: &mut FootprintDefinition,
     cathode_pad: &str,
@@ -360,10 +388,13 @@ fn apply_cathode_mark(
     let (cx, cy) = (pad.position.x, pad.position.y);
     let half_w = pad.size.x / 2.0;
     let half_h = pad.size.y / 2.0;
+    let inset = 0.1;
+    let (courtyard_hx, _) = courtyard_half_extents(footprint)
+        .ok_or("footprint is missing a courtyard rectangle before the cathode mark")?;
     let line_x = if cx >= 0.0 {
-        cx + half_w + 0.25
+        (cx + half_w + 0.25).min(courtyard_hx - inset)
     } else {
-        cx - half_w - 0.25
+        (cx - half_w - 0.25).max(-courtyard_hx + inset)
     };
     footprint.graphics.push(Graphic::Line {
         start: Point::new(line_x, cy - half_h),
@@ -579,6 +610,10 @@ mod tests {
     }
 
     fn cathode_silk_bar_x(footprint: &FootprintDefinition) -> Option<f64> {
+        cathode_silk_bar(footprint).map(|(x, _)| x)
+    }
+
+    fn cathode_silk_bar(footprint: &FootprintDefinition) -> Option<(f64, f64)> {
         footprint.graphics.iter().find_map(|g| {
             if let Graphic::Line {
                 start,
@@ -590,11 +625,29 @@ mod tests {
                 && (width - 0.2).abs() < 1e-6
                 && (start.x - end.x).abs() < 1e-6
             {
-                Some(start.x)
+                Some((start.x, *width))
             } else {
                 None
             }
         })
+    }
+
+    fn footprint_fab_half_length(footprint: &FootprintDefinition) -> Result<f64, String> {
+        footprint
+            .graphics
+            .iter()
+            .find_map(|g| {
+                if let Graphic::Rectangle {
+                    start, end, layer, ..
+                } = g
+                    && layer == "F.Fab"
+                {
+                    Some((end.x - start.x).abs() / 2.0)
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| "footprint is missing a fab rectangle".into())
     }
 
     fn cathode_pad_marked(footprint: &FootprintDefinition, cathode_pad: &str) -> bool {
@@ -650,7 +703,7 @@ mod tests {
     #[test]
     fn polar_footprints_drop_the_pin1_dot_and_keep_the_cathode_silk_bar() -> Result<(), String> {
         for pinout in offered_pinouts(LedTvsKind::Led, TvsTopology::OneWay) {
-            let part = generate_led("Green", "0603", pinout.id)?;
+            let part = generate_led("Green", "green", "0603", pinout.id)?;
             if has_pin1_silk_dot(&part.footprint) {
                 return Err("chip LED still draws a pin 1 silk dot".into());
             }
@@ -677,7 +730,7 @@ mod tests {
     #[test]
     fn each_polar_pinout_puts_the_cathode_bar_beside_the_k_pin() -> Result<(), String> {
         for pinout in offered_pinouts(LedTvsKind::Led, TvsTopology::OneWay) {
-            let part = generate_led("Green", "0603", pinout.id)?;
+            let part = generate_led("Green", "green", "0603", pinout.id)?;
             let bar = cathode_bar_x(&part.symbol).ok_or("cathode bar missing")?;
             let kx = pin_x(&part.symbol, "K").ok_or("K pin missing")?;
             assert!(
@@ -707,17 +760,40 @@ mod tests {
     }
 
     #[test]
+    fn sma_tvs_fab_outline_uses_cited_body_length_not_lead_span() -> Result<(), String> {
+        // Diodes Inc. DO-214AC package file (2019-10-14): outline E midpoint 4.37 mm body length.
+        const CITED_SMA_BODY_MM: f64 = 4.37;
+        let part = generate_tvs(5.0, TvsTopology::OneWay, "SMA", POLAR_PINOUTS[0].id)?;
+        let half = footprint_fab_half_length(&part.footprint)?;
+        let expected = CITED_SMA_BODY_MM / 2.0;
+        if (half - expected).abs() > 1e-6 {
+            return Err(format!(
+                "SMA fab half length {half} expected {expected} from cited body"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_tvs_package_uses_its_named_land_pattern() -> Result<(), String> {
-        // Millimetres: pad centre half-pitch, pad length, pad width. SOD-323 matches the
-        // showcase nominal `SOD-323_N` footprint. SOD-123 uses a 2.7 mm body with 3.2 mm
-        // terminal span; SMA uses its nominal tab land spacing.
-        const EXPECTED: [(&str, f64, f64, f64); 3] = [
-            ("SOD-323", 1.05, 0.8, 0.7),
-            ("SOD-123", 1.6, 1.1, 0.9),
-            ("SMA", 2.3, 2.0, 2.2),
+        // Independent literals typed from the same datasheets as `tvs_land` (not read from it).
+        // SOD-323: Nexperia SOD323 Fig. 2 sod323_fr, land pitch 2.1 mm, pads 0.6 x 0.5 mm, D nom 1.7 mm.
+        // SOD-123: Nexperia SOD123 Fig. 2 sod123_fr, e 3.27 mm pitch, pads 0.81 x 1.12 mm, D midpoint 2.675 mm.
+        // SMA: Diodes DO-214AC suggested layout, pitch 1.6 + 2.0 = 3.6 mm (G + X), pads 2.0 x 2.1 mm,
+        // body E midpoint 4.37 mm.
+        const EXPECTED: [(&str, f64, f64, f64, f64); 3] = [
+            ("SOD-323", 1.05, 0.6, 0.5, 0.85),
+            ("SOD-123", 1.635, 0.81, 1.12, 1.3375),
+            ("SMA", 1.8, 2.0, 2.1, 2.185),
         ];
-        for (package, half, pad_l, pad_w) in EXPECTED {
+        for (package, half, pad_l, pad_w, fab_half) in EXPECTED {
             let part = generate_tvs(5.0, TvsTopology::OneWay, package, POLAR_PINOUTS[0].id)?;
+            let outline_half = footprint_fab_half_length(&part.footprint)?;
+            if (outline_half - fab_half).abs() > 1e-6 {
+                return Err(format!(
+                    "{package} fab half length {outline_half} expected {fab_half}"
+                ));
+            }
             for (number, expected_x) in [("1", -half), ("2", half)] {
                 let pad = part
                     .footprint
@@ -743,9 +819,50 @@ mod tests {
     }
 
     #[test]
+    fn cathode_silk_bar_stays_inside_the_courtyard() -> Result<(), String> {
+        for pinout in offered_pinouts(LedTvsKind::Led, TvsTopology::OneWay) {
+            for package in LED_PACKAGES {
+                let part = generate_led("Green", "green", package, pinout.id)?;
+                let (bar, width) =
+                    cathode_silk_bar(&part.footprint).ok_or("cathode bar missing")?;
+                let (hx, _) = courtyard_half_extents(&part.footprint).ok_or("courtyard missing")?;
+                if bar.abs() + width / 2.0 > hx + 1e-6 {
+                    return Err(format!(
+                        "LED {package} {} cathode bar {bar} with stroke outside courtyard {hx}",
+                        pinout.id
+                    ));
+                }
+            }
+        }
+        for pinout in offered_pinouts(LedTvsKind::Tvs, TvsTopology::OneWay) {
+            for package in TVS_PACKAGES {
+                let part = generate_tvs(5.0, TvsTopology::OneWay, package, pinout.id)?;
+                let (bar, width) =
+                    cathode_silk_bar(&part.footprint).ok_or("cathode bar missing")?;
+                let (hx, _) = courtyard_half_extents(&part.footprint).ok_or("courtyard missing")?;
+                if bar.abs() + width / 2.0 > hx + 1e-6 {
+                    return Err(format!(
+                        "{package} {} cathode bar {bar} with stroke outside courtyard {hx}",
+                        pinout.id
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standoff_volts_drop_trailing_zeros() -> Result<(), String> {
+        let part = generate_tvs(3.3, TvsTopology::OneWay, "SOD-323", POLAR_PINOUTS[0].id)?;
+        assert!(part.value.starts_with("3.3 "), "value was {}", part.value);
+        assert!(!part.value.starts_with("3.30 "));
+        Ok(())
+    }
+
+    #[test]
     fn polar_pinouts_get_distinct_generic_names() -> Result<(), String> {
-        let a = generate_led("Green", "0603", POLAR_PINOUTS[0].id)?;
-        let b = generate_led("Green", "0603", POLAR_PINOUTS[1].id)?;
+        let a = generate_led("Green", "green", "0603", POLAR_PINOUTS[0].id)?;
+        let b = generate_led("Green", "green", "0603", POLAR_PINOUTS[1].id)?;
         assert_ne!(a.generic_name, b.generic_name);
         assert!(a.generic_name.contains(POLAR_PINOUTS[0].id));
         assert!(b.generic_name.contains(POLAR_PINOUTS[1].id));
@@ -757,7 +874,7 @@ mod tests {
 
     #[test]
     fn chip_leds_still_draw_light_arrows() -> Result<(), String> {
-        let part = generate_led("Green", "0603", POLAR_PINOUTS[0].id)?;
+        let part = generate_led("Green", "green", "0603", POLAR_PINOUTS[0].id)?;
         assert!(symbol_has_light_arrows(&part.symbol));
         Ok(())
     }
@@ -767,7 +884,7 @@ mod tests {
         for colour in LED_COLOURS {
             for package in LED_PACKAGES {
                 for pinout in offered_pinouts(LedTvsKind::Led, TvsTopology::OneWay) {
-                    let part = generate_led(colour, package, pinout.id)?;
+                    let part = generate_led(colour, "green", package, pinout.id)?;
                     assert!(pins_match_pads(&part), "{}", part.generic_name);
                     assert!(cathode_pad_marked(&part.footprint, pinout.cathode_pad));
                     assert!(part.symbol.keywords.contains("generic"));
@@ -797,7 +914,7 @@ mod tests {
 
     #[test]
     fn a_bad_led_colour_is_refused() {
-        assert!(generate_led("", "0603", POLAR_PINOUTS[0].id).is_err());
+        assert!(generate_led("", "green", "0603", POLAR_PINOUTS[0].id).is_err());
     }
 
     #[test]

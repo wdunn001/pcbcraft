@@ -83,6 +83,10 @@ fn cache_key(source: &str, query: &str) -> String {
     format!("{source}\u{1f}search\u{1f}{}", query.trim().to_lowercase())
 }
 
+fn fetch_cache_key(source: &str, mpn: &str) -> String {
+    format!("{source}\u{1f}fetch\u{1f}{}", mpn.trim().to_lowercase())
+}
+
 /// True when the text names a key, secret or token.
 fn holds_a_key(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
@@ -611,6 +615,80 @@ impl PartSourceCache {
         // Keeping the answer is best effort: a refused or failed write still returns it.
         if self.disk.put(source.id(), &key, now, &results).is_ok() {
             self.memory.remember(source, query, now, results.clone())?;
+        }
+        Ok(CachedSearch {
+            results,
+            age: AnswerAge::Fresh,
+        })
+    }
+
+    /// Look up one part number through the dated cache, pacer and offline switch.
+    ///
+    /// # Rules
+    /// - Takes the same path as [`Self::search`]: a fresh saved answer is reused, offline never
+    ///   calls the source, and an online ask waits for the pacer.
+    /// - A part the source does not carry is an empty answer, kept and dated like any other.
+    ///
+    /// # Dependencies
+    /// - crates/library/src/sources.rs `PartSource::fetch`, `ResponseCache`
+    pub fn fetch_part(
+        &mut self,
+        source: &dyn PartSource,
+        mpn: &str,
+        now: u64,
+    ) -> Result<CachedSearch, SourceError> {
+        let mpn = check_query(mpn)?;
+        let key = fetch_cache_key(source.id(), mpn);
+
+        if let Some(results) = self.memory.get_fetch_if_fresh(source, mpn, now) {
+            return Ok(CachedSearch {
+                results,
+                age: AnswerAge::Fresh,
+            });
+        }
+
+        if let Some(disk) = self.read_disk(source, &key, now)? {
+            match disk.age {
+                AnswerAge::Fresh => return Ok(disk),
+                AnswerAge::Stale { .. } if self.offline => return Ok(disk),
+                AnswerAge::Stale { .. } => {}
+            }
+        }
+
+        if self.offline {
+            return Err(SourceError::Unavailable(
+                "Offline: no saved answer for that part.".into(),
+            ));
+        }
+
+        if let Err(wait) = self.pacer.acquire(source.id(), Self::max_rate(source), now) {
+            return Err(SourceError::RateLimited {
+                retry_after_secs: wait,
+            });
+        }
+
+        let mut part = match source.fetch(mpn) {
+            Ok(p) => p,
+            Err(SourceError::RateLimited { retry_after_secs }) => {
+                self.pacer.pause(source.id(), now, retry_after_secs);
+                return Err(SourceError::RateLimited { retry_after_secs });
+            }
+            Err(SourceError::NotFound(_)) => {
+                if self.disk.put(source.id(), &key, now, &[]).is_ok() {
+                    self.memory.remember_fetch_miss(source, mpn, now)?;
+                }
+                return Ok(CachedSearch {
+                    results: Vec::new(),
+                    age: AnswerAge::Fresh,
+                });
+            }
+            Err(e) => return Err(e),
+        };
+        part.retrieved_at = now;
+        let results = vec![part.clone()];
+        // Keeping the answer is best effort, as in `search`.
+        if self.disk.put(source.id(), &key, now, &results).is_ok() {
+            self.memory.remember_fetch(source, mpn, now, part)?;
         }
         Ok(CachedSearch {
             results,

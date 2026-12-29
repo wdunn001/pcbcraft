@@ -27,7 +27,7 @@ of the Schematic and Layout tabs for finding and placing parts. Issues #695, #69
 | 3D model | The part on a small board in the board renderer, the model file, offset, rotation and scale, and the pads drawn over the model's outline. |
 | Edit | The symbol and footprint editor of the Libraries page, a pin map that shows which footprint pad each symbol pin reaches, and a Pad assignments card with a pad picker for every pin and a role picker for every pad. |
 
-In the browser build, dropping a PDF opens the floating reader pane on page one. Dropping on a blocked http(s) link while the library datasheet reader shows link-out attaches the file to that link when page storage has room. Attached copies share page storage with design recovery (about 3 MiB of encoded blob budget, LRU eviction, and browser save may evict or clear them when recovery needs the space); **Clear saved copy** forgets the attachment and shows the link again. Saving a large design may clear saved copies so the design can still be recovered. If recovery still cannot be stored, saved copies are put back. PDFs over 25 MiB are refused before parsing on web open paths.
+In the browser build, dropping a PDF opens the floating reader pane on page one. File > Open picks a PDF the same way. Dropping on a blocked http(s) link while the library datasheet reader shows link-out attaches the file to that link when page storage has room. The File, Edit, View and Help menus stay available while that reader is open. Attached copies share page storage with design recovery (about 3 MiB of encoded blob budget, LRU eviction, and browser save may evict or clear them when recovery needs the space); **Clear saved copy** forgets the attachment and shows the link again. Saving a large design may clear saved copies so the design can still be recovered; the library reader then says saved copies were removed. If recovery still cannot be stored, saved copies are put back. PDFs over 25 MiB are refused before parsing on web open paths.
 
 ## Prices come from cached answers
 
@@ -194,11 +194,21 @@ library first. The CLI and MCP reach the same edits through `library.pin_pad_ass
 and `only` to keep other pins' pads) and `library.pin_pad_role` (name, pad, role). A refused call,
 for an unknown part, pin, pad or role, changes nothing.
 
+## Open library and distributor stock
+
+When a distributor key is stored, each open-library card in the dock also asks the dated
+distributor cache for the same manufacturer part number and paints stock and price on that card.
+The first distributor that is switched on is asked, one part at a time in the background and only
+after the normal distributor search has answered, so stock appears card by card. A part it does not
+carry keeps its CAD card and is not asked for again until the saved answer expires. With Offline on
+nothing is sent and only saved answers are shown. Once a card has its stock and maker, the list shows
+that one card instead of a second distributor card for the same part number.
+With no key the CAD side and licence stay, and a muted line says to add a key to see stock.
+
 ## Not built yet
 
 - Symbol and footprint canvases side by side on the Edit page; today one editor shows one at a time.
 - Auto-align of the model to the pads, and snapping.
-- Joining the open library part to a distributor listing for stock and price by part number.
 
 ## Machines
 

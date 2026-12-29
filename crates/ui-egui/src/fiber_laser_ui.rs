@@ -19,7 +19,7 @@ use crate::App;
 use crate::ui_kit::button::{Size, secondary_button};
 use crate::ui_kit::number_field::{NumberSpec, number_field};
 use crate::ui_kit::select::select;
-use pcbcraft_doc::{LaserOperation, MachineProfile, ViaRivet};
+use pcbcraft_doc::{LaserOperation, MachineProfile};
 use pcbcraft_io::{FIBER_LASER_STEPS, FiberLaserOptions};
 use pcbcraft_text::t;
 use serde_json::{Value, json};
@@ -283,10 +283,6 @@ impl App {
                 next.laser.source_watts = Some(v);
             }
         });
-        ui.label(egui::RichText::new(t!("laser.rivets")).strong())
-            .on_hover_text(t!("laser.rivets.tip"));
-        self.rivet_rows(ui, &mut next);
-        ui.add_space(8.0);
         ui.label(egui::RichText::new(t!("laser.settings")).strong())
             .on_hover_text(t!("laser.settings.tip"));
         for op in &mut next.laser.operation {
@@ -296,89 +292,6 @@ impl App {
             && let Ok(profile) = serde_json::to_value(&next)
         {
             self.run("machine.set", json!({"profile": profile}));
-        }
-    }
-
-    fn rivet_rows(&mut self, ui: &mut egui::Ui, next: &mut MachineProfile) {
-        let none = t!("laser.rivet.none");
-        let mut names = vec![none.as_str()];
-        names.extend(next.laser.rivet.iter().map(|r| r.name.as_str()));
-        let mut at = next
-            .laser
-            .via_rivet
-            .as_ref()
-            .and_then(|n| names.iter().position(|name| name == n))
-            .unwrap_or(0);
-        ui.horizontal(|ui| {
-            ui.label(t!("laser.rivet.used"));
-            select(
-                ui,
-                "laser-via-rivet",
-                &mut at,
-                &names,
-                &t!("laser.rivet.used"),
-                &t!("laser.rivet.used.tip"),
-                180.0,
-            );
-        });
-        let picked = (at > 0)
-            .then(|| names.get(at).map(|n| (*n).to_owned()))
-            .flatten();
-        next.laser.via_rivet = picked;
-        egui::Grid::new("laser-rivet-grid")
-            .num_columns(5)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                ui.label(t!("laser.rivet.size"));
-                ui.label(t!("laser.rivet.barrel"));
-                ui.label(t!("laser.rivet.length"));
-                ui.label(t!("laser.rivet.head"));
-                ui.label(t!("laser.rivet.pad"));
-                ui.end_row();
-                for r in &mut next.laser.rivet {
-                    ui.label(&r.name);
-                    let tip = t!("laser.rivet.used.tip");
-                    let mm = ("mm", 0.1, 20.0, 0.1, 2);
-                    let salt = ("rivet-barrel", r.name.clone());
-                    if let Some(v) = number(ui, salt, r.barrel_mm, mm, &r.name, &tip) {
-                        r.barrel_mm = v;
-                    }
-                    let salt = ("rivet-length", r.name.clone());
-                    if let Some(v) = number(ui, salt, r.length_mm, mm, &r.name, &tip) {
-                        r.length_mm = v;
-                    }
-                    let salt = ("rivet-head", r.name.clone());
-                    let head = r.head_mm.unwrap_or(0.0);
-                    let range = ("mm", 0.0, 20.0, 0.1, 2);
-                    if let Some(v) = number(ui, salt, head, range, &r.name, &tip) {
-                        r.head_mm = (v > 0.0).then_some(v);
-                    }
-                    let salt = ("rivet-pad", r.name.clone());
-                    let pad = r.pad_mm.unwrap_or(r.barrel_mm * 2.0);
-                    if let Some(v) = number(ui, salt, pad, mm, &r.name, &tip) {
-                        r.pad_mm = Some(v);
-                    }
-                    ui.end_row();
-                }
-            });
-        if secondary_button(
-            ui,
-            None,
-            &t!("laser.rivet.add"),
-            &t!("laser.rivet.add.tip"),
-            Size::Small,
-            true,
-        )
-        .clicked()
-        {
-            let number = next.laser.rivet.len() + 1;
-            next.laser.rivet.push(ViaRivet {
-                name: format!("rivet {number}"),
-                barrel_mm: 1.0,
-                length_mm: 3.0,
-                head_mm: None,
-                pad_mm: None,
-            });
         }
     }
 }

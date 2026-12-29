@@ -119,6 +119,39 @@ pub(crate) fn waits_for_control(
     }
 }
 
+/// True when one library card paints both `first` and `second`.
+///
+/// A card clips its own words to its row, so two texts with the same clip are on the same card
+/// and words on the card above or below never count.
+pub(crate) fn one_card_paints(
+    ctx: &egui::Context,
+    app: &mut App,
+    first: &str,
+    second: &str,
+) -> bool {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let rows_with = |needle: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some(shape.clip_rect)
+                    }
+                    _ => None,
+                })
+                .filter(|row| row.is_positive())
+                .collect()
+        };
+        let rows = rows_with(second);
+        if rows_with(first).iter().any(|row| rows.contains(row)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// True when the named words appear anywhere on screen this frame or the
 /// next two, so tests can assert what a person actually sees.
 pub(crate) fn paints_text(
@@ -939,6 +972,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             "tool-measure" => "Measure",
             "tool-probe" => "Probe",
             "tool-arrange" => "Arrange",
+            "tool-shorten-routes" => "Shorten routes",
             other => return Err(format!("{other} has no known name")),
         }
         .to_owned(),

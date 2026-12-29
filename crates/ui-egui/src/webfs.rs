@@ -283,10 +283,7 @@ impl App {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());
             for file in dropped {
                 let name = library_drop::dropped_file_name(&file);
-                if name.to_ascii_lowercase().ends_with(".pdf") {
-                    continue;
-                }
-                if library_active && library_drop::is_library_file(&name) {
+                if !webfs_window_drop_queues_read(&name, library_active) {
                     continue;
                 }
                 library_drop::read(file, self.webfs.dropped_inbox.clone(), ctx.clone());
@@ -629,5 +626,30 @@ impl App {
                 false
             }
         }
+    }
+}
+
+/// True when the window drop handler should queue a file for read on the first pass.
+fn webfs_window_drop_queues_read(name: &str, library_active: bool) -> bool {
+    if name.to_ascii_lowercase().ends_with(".pdf") {
+        return false;
+    }
+    !(library_active && library_drop::is_library_file(name))
+}
+
+#[cfg(test)]
+mod window_drop_tests {
+    use super::*;
+
+    #[test]
+    fn the_window_drop_handler_skips_pdfs() {
+        assert!(
+            !webfs_window_drop_queues_read("sheet.pdf", false),
+            "PDF drops are left for webfs_strip_dropped_pdfs and webfs_open_bytes"
+        );
+        assert!(
+            webfs_window_drop_queues_read("design.pcbcraft", false),
+            "non-PDF drops are still queued for read"
+        );
     }
 }

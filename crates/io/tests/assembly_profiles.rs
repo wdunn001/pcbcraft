@@ -1,6 +1,6 @@
 //! Centroid profiles and Gerber component layers for assembly exports.
 
-use pcbcraft_doc::{Component, Footprint, Layer, Pin, Project};
+use pcbcraft_doc::{Component, ComponentField, Footprint, Layer, Pin, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_io::assembly_profiles::{PlacementColumn, PlacementUnits};
 use pcbcraft_io::{
@@ -222,6 +222,57 @@ fn a_bottom_rotation_policy_changes_only_bottom_parts() -> Result<(), String> {
     assert!(base.contains("SMT,\"R2\",20.000,8.000,45.0,B,\"0603\""));
     assert_eq!(export_rotation(45.0, true, &profile), 315.0);
     assert_eq!(export_rotation(45.0, false, &profile), 45.0);
+    Ok(())
+}
+
+#[test]
+fn typed_sourcing_without_free_form_fields_reaches_component_layers() -> Result<(), String> {
+    let mut p = two_side_board()?;
+    let c = p
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "R1")
+        .ok_or("R1 missing")?;
+    c.fields.clear();
+    c.sourcing.manufacturer = "Acme".into();
+    c.sourcing.mpn = "MPN-R1".into();
+    let files = gerber_component_layers(&p, None)?;
+    let top = files
+        .get("pcb-F.Cmp.gbr")
+        .ok_or("top component layer missing")?;
+    assert!(
+        top.contains("%TO.CMfr,Acme*%"),
+        "manufacturer comes from typed sourcing"
+    );
+    assert!(
+        top.contains("%TO.CMPN,MPN-R1*%"),
+        "mpn comes from typed sourcing"
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_manufacturer_field_spellings_still_reach_component_layers() -> Result<(), String> {
+    let mut p = two_side_board()?;
+    let c = p
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "R1")
+        .ok_or("R1 missing")?;
+    c.fields.clear();
+    c.fields.push(ComponentField {
+        key: "Mfr".into(),
+        value: "Legacy Mfr".into(),
+    });
+    c.sourcing = Default::default();
+    let files = gerber_component_layers(&p, None)?;
+    let top = files
+        .get("pcb-F.Cmp.gbr")
+        .ok_or("top component layer missing")?;
+    assert!(
+        top.contains("%TO.CMfr,Legacy Mfr*%"),
+        "Mfr property spelling must still export when typed sourcing is empty"
+    );
     Ok(())
 }
 

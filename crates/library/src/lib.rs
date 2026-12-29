@@ -40,6 +40,7 @@ pub mod listing_adapters;
 pub mod listing_compare;
 pub mod model_transform;
 pub mod mouser;
+pub mod omitted_part;
 pub mod online_import;
 pub mod online_update;
 pub mod open_library;
@@ -74,6 +75,7 @@ mod validation;
 pub mod wall_clock;
 pub use component_kind::infer_component_kind;
 pub use drop_in_check::{DropInFinding, DropInPart, DropInPin, DropInReport, drop_in_check};
+pub use omitted_part::OmittedPartRecord;
 pub mod builtin_part;
 pub mod connector_catalog;
 pub mod datasheet;
@@ -1000,6 +1002,7 @@ pub mod passive_series;
 pub mod polarized_capacitor_generator;
 pub mod resistor_network_generator;
 pub mod resistor_network_pinout;
+pub mod test_point_generator;
 pub mod timing_generator;
 #[cfg(feature = "vendor-integrations")]
 pub mod vendor_integrations;
@@ -1042,6 +1045,9 @@ pub use resistor_network_pinout::{
     BussedPinout, BussedTerminal, IsolatedPinout, IsolatedTerminal, NetworkPackage, NetworkStyle,
     apply_bussed_names, apply_isolated_names, bussed_pinout_by_id, bussed_pinouts,
     isolated_pinout_by_id, isolated_pinouts, validate_bussed_geometry, validate_isolated_geometry,
+};
+pub use test_point_generator::{
+    GeneratedTestPoint, TestPointPinout, TestPointStyle, generate_test_point, pin_pad_map_for,
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,

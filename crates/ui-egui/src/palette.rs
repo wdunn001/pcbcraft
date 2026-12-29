@@ -210,6 +210,52 @@ pub(crate) fn canvas_colours(dark: bool) -> CanvasColours {
     }
 }
 
+/// Inner copper colours in stackup order, between top and bottom.
+pub(crate) const INNER_COPPER_DARK: [Color32; 4] = [
+    Color32::from_rgb(79, 203, 140),
+    Color32::from_rgb(181, 138, 224),
+    Color32::from_rgb(230, 190, 90),
+    Color32::from_rgb(92, 200, 232),
+];
+pub(crate) const INNER_COPPER_LIGHT: [Color32; 4] = [
+    Color32::from_rgb(20, 102, 63),
+    Color32::from_rgb(138, 82, 184),
+    Color32::from_rgb(122, 90, 0),
+    Color32::from_rgb(11, 103, 133),
+];
+
+/// The canvas copper colour for one stackup index.
+///
+/// Why: inner layers must read apart on the board; the top and bottom keep the
+/// design-system front and back values.
+///
+/// # Rules
+/// - `index` is `0` through `last_index` inclusive; `last_index` is the bottom.
+/// - Inner indices cycle through [`INNER_COPPER_DARK`] or [`INNER_COPPER_LIGHT`].
+///
+/// # Dependencies
+/// - `crates/ui-egui/src/board_visibility.rs` `copper_layer_base`, for the track, zone and pad painters.
+/// - `crates/ui-egui/src/canvas/layer_shapes.rs` outline colours.
+///
+/// # Do not
+/// - Build a colour by hand in `canvas.rs`; call this.
+pub(crate) fn copper_layer_colour(dark: bool, index: u8, last_index: u8) -> Color32 {
+    let canvas = canvas_colours(dark);
+    if index == 0 {
+        return canvas.front;
+    }
+    if index >= last_index {
+        return canvas.back;
+    }
+    let table = if dark {
+        &INNER_COPPER_DARK
+    } else {
+        &INNER_COPPER_LIGHT
+    };
+    let slot = usize::from(index - 1);
+    table[slot % table.len()]
+}
+
 /// The egui visuals for a theme.
 ///
 /// Why: `App::style` and the contrast test must see the same widget colours,

@@ -66,3 +66,23 @@ fn library_list_names_every_built_in_part() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn library_list_finds_a_regulator_by_its_category() -> Result<(), String> {
+    let config = UserConfig::detached();
+    for id in ["lm7805", "lm1117-33", "lm317", "ap2112k-33"] {
+        let mpn = load_builtin(id)?.part.mpn;
+        let listed = |category: &str| {
+            read_tool(
+                &config,
+                "library.list",
+                &json!({"filter": {"text": mpn, "categories": [category]}}),
+            )
+            .map(|out| out.to_string().contains(&format!("\"{mpn}\"")))
+            .map_err(|e| format!("{id}: {e}"))
+        };
+        assert!(listed("ic_regulator")?, "{id} is not under regulators");
+        assert!(!listed("ic_mcu")?, "{id} is listed as a microcontroller");
+    }
+    Ok(())
+}

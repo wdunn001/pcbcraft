@@ -1,8 +1,10 @@
 //! Helpers that connect placed components to three-layer library records.
 use pcbcraft_doc::{Component, PlacedPartLink, Project};
+use pcbcraft_library::listing::Lifecycle;
 use pcbcraft_library::records::{
-    self, AttachRecords, OrderablePartRecord, pin_to_pad_from_pin_numbers,
+    self, AttachRecords, AttachSourceListing, OrderablePartRecord, pin_to_pad_from_pin_numbers,
 };
+use pcbcraft_library::sources::PriceBreak;
 use std::collections::BTreeMap;
 
 pub fn now_secs() -> u64 {
@@ -44,14 +46,24 @@ pub fn link_inputs(
     (symbol, footprint, pin_to_pad)
 }
 
+pub struct AttachSourceInput<'a> {
+    pub manufacturer: &'a str,
+    pub mpn: &'a str,
+    pub datasheet: &'a str,
+    pub distributor: &'a str,
+    pub sku: &'a str,
+    pub description: &'a str,
+    pub lifecycle: &'a str,
+    pub product_url: &'a str,
+    pub stock: Option<u64>,
+    pub price_breaks: &'a [PriceBreak],
+    pub retrieved_at: Option<u64>,
+}
+
 pub fn attach_source_records(
     project: &mut Project,
     component_id: pcbcraft_doc::Id,
-    manufacturer: &str,
-    mpn: &str,
-    datasheet: &str,
-    distributor: &str,
-    sku: &str,
+    input: AttachSourceInput<'_>,
 ) -> Result<AttachRecords, String> {
     let (kind, value, symbol, footprint, pin_to_pad) = {
         let component = project
@@ -75,12 +87,19 @@ pub fn attach_source_records(
         pin_to_pad,
         &kind,
         &value,
-        manufacturer,
-        mpn,
-        datasheet,
-        distributor,
-        sku,
-        now_secs(),
+        input.manufacturer,
+        input.mpn,
+        input.datasheet,
+        input.distributor,
+        input.sku,
+        input.retrieved_at.unwrap_or_else(now_secs),
+        AttachSourceListing {
+            description: input.description,
+            lifecycle: input.lifecycle,
+            product_url: input.product_url,
+            stock: input.stock.unwrap_or(0),
+            price_breaks: input.price_breaks,
+        },
     );
     records::upsert_records(
         &mut project.library.part_components,
@@ -97,11 +116,34 @@ pub fn attach_source_records(
     Ok(attach)
 }
 
+/// Make a placed part carry the facts of one orderable record.
+///
+/// # Rules
+/// - The typed sourcing record and the free-form fields both follow the record, because
+///   exports and screening prefer the typed value.
+/// - Facts of the previous part that the record does not hold are cleared.
 pub fn apply_orderable_fields(
     component: &mut Component,
     orderable: &OrderablePartRecord,
 ) -> Result<(), String> {
     clear_orderable_fields(component)?;
+    let sourcing = &mut component.sourcing;
+    sourcing.manufacturer = orderable.manufacturer.trim().to_owned();
+    sourcing.mpn = orderable.mpn.trim().to_owned();
+    let datasheet = orderable.datasheet_url.trim();
+    if !datasheet.is_empty() {
+        sourcing.datasheet_url = Some(datasheet.to_owned());
+    }
+    if orderable.lifecycle != Lifecycle::Unknown {
+        sourcing.lifecycle = Some(orderable.lifecycle);
+    }
+    for sku in &orderable.supplier_skus {
+        // The typed record needs a supplier name; a number without one stays a field.
+        if !sku.distributor.trim().is_empty() && !sku.sku.trim().is_empty() {
+            sourcing.set_supplier(&sku.distributor, Some(&sku.sku), None)?;
+        }
+    }
+    sourcing.validate()?;
     set_field(
         component,
         "Manufacturer",
@@ -122,7 +164,21 @@ pub fn apply_orderable_fields(
     Ok(())
 }
 
+/// Remove the facts of the ordered part from a placed part, typed and free-form.
+///
+/// # Rules
+/// - Clears maker, part number, datasheet link, suppliers, lifecycle, stock and snapshot times.
+/// - Keeps the description and the ratings, which can describe a generic part too.
 pub fn clear_orderable_fields(component: &mut Component) -> Result<(), String> {
+    let sourcing = &mut component.sourcing;
+    sourcing.manufacturer.clear();
+    sourcing.mpn.clear();
+    sourcing.datasheet_url = None;
+    sourcing.suppliers.clear();
+    sourcing.lifecycle = None;
+    sourcing.stock = None;
+    sourcing.retrieved_at = None;
+    sourcing.checked_at = None;
     for key in ["Manufacturer", "MPN", "Datasheet"] {
         clear_field(component, key)?;
     }
@@ -210,9 +266,7 @@ mod tests {
         let c = back
             .component(r99)
             .ok_or("component missing after reopen")?;
-        assert_eq!(c.field("Manufacturer"), Some("Example Components"));
-        assert_eq!(c.field("MPN"), Some("EX-R-10K"));
-        assert_eq!(c.field("Sample Shop SKU"), Some("SS-123"));
+        assert!(c.fields.is_empty());
         assert_eq!(c.sourcing.manufacturer, "Example Components");
         assert_eq!(c.sourcing.mpn, "EX-R-10K");
         assert_eq!(c.sourcing.suppliers[0].supplier, "Sample Shop");

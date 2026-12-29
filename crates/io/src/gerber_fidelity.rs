@@ -1,6 +1,6 @@
-//! Gerber X2 aperture and file functions for fabrication fidelity (issue #655).
+//! Gerber X2 aperture and file functions for fabrication fidelity (issue #336).
 use pcbcraft_doc::{CopperZone, Footprint, Layer, Pad, Project, ViaCovering, ZoneConnect};
-use pcbcraft_geom::Point;
+use pcbcraft_geom::{Point, point_in_polygon};
 use std::collections::BTreeMap;
 
 /// MD5 hex digest of `body`, lowercase, for `%TF.MD5`.
@@ -37,7 +37,7 @@ pub(crate) fn attach_gerber_md5_in_header(text: String) -> String {
     )
 }
 
-/// Check `%TF.MD5` against the file body (reader acceptance for issue #655).
+/// Check `%TF.MD5` against the file body (reader acceptance for issue #336).
 pub fn verify_gerber_md5(text: &str) -> Result<(), String> {
     let marker = "M02*\n";
     let Some(full) = text.strip_suffix(marker) else {
@@ -130,37 +130,45 @@ pub(crate) fn pad_copper_aperture_function(
     None
 }
 
-pub(crate) fn layer_copper_role(p: &Project, layer: Layer) -> Option<&str> {
-    let name = p.layer_name(layer);
-    p.board
-        .layer_records
-        .iter()
-        .find(|r| r.name == name)
-        .and_then(|r| r.copper_role.as_deref())
+/// True when the stackup records that the layer carries plane or pour copper.
+fn layer_records_pours(p: &Project, layer: Layer) -> bool {
+    p.copper_layer_is_plane(layer)
+        || p.copper_layer_records()
+            .nth(usize::from(layer.index()))
+            .and_then(|r| r.copper_role.as_deref())
+            .is_some_and(|role| matches!(role, "plane" | "mixed" | "hatched"))
 }
 
-pub(crate) fn layer_is_plane(p: &Project, layer: Layer) -> bool {
-    layer_copper_role(p, layer) == Some("plane")
-}
-
-/// Foreign-net clearance discs and same-net thermal pads to tag on plane pours.
+/// Antipad and thermal relief discs for the pads and vias inside one poured zone.
+///
+/// # Rules
+/// - A disc spans the gap the pour already leaves open. The caller writes it in
+///   clear polarity before any pour, so it names the gap and changes no copper.
+/// - Only layers recorded as plane, mixed or hatched copper get discs.
+///
+/// # Dependencies
+/// - crates/doc/src/fill.rs (`zone_fill` cuts the clearances and relief gaps)
 pub(crate) fn plane_pour_aperture_flashes(
     p: &Project,
     zone: &CopperZone,
 ) -> Result<Vec<(Point, f64, &'static str)>, String> {
-    if !layer_is_plane(p, zone.layer) {
+    if !layer_records_pours(p, zone.layer) {
         return Ok(Vec::new());
     }
     let settings = zone.pour_settings();
+    let inside = |at: Point| {
+        point_in_polygon(at, &zone.outline)
+            && !zone.cutouts.iter().any(|cut| point_in_polygon(at, cut))
+    };
     let mut out = Vec::new();
     for v in &p.board.vias {
-        if !p.via_span_layers(v).contains(&zone.layer) {
+        if !inside(v.position) || !p.via_span_layers(v).contains(&zone.layer) {
             continue;
         }
         if v.net == zone.net {
             if settings.via_connect == ZoneConnect::Relief {
-                let r = v.diameter / 2.0 + settings.relief_gap;
-                out.push((v.position, r * 2.0, "ThermalReliefPad"));
+                let d = v.diameter + 2.0 * settings.relief_gap;
+                out.push((v.position, d, "ThermalReliefPad"));
             }
             continue;
         }
@@ -178,27 +186,24 @@ pub(crate) fn plane_pour_aperture_flashes(
             let Some(at) = f.pad_position(&pad.number) else {
                 continue;
             };
-            let net = pad.net.unwrap_or(0);
-            if net == zone.net {
-                if settings.pad_connect == ZoneConnect::Relief {
-                    let outline = pad.outline_points();
-                    let mut max_r = 0.0f64;
-                    for pt in &outline {
-                        let d = at.distance(f.place(*pt));
-                        max_r = max_r.max(d);
-                    }
-                    let d = (max_r * 2.0 + 2.0 * settings.relief_gap).max(0.001);
-                    out.push((at, d, "ThermalReliefPad"));
-                }
+            if !inside(at) {
                 continue;
             }
-            let clearance = p.required_clearance_at(zone.net, net, at, at, zone.layer, zone.layer);
             let outline = pad.outline_points();
             let mut max_r = 0.0f64;
             for pt in &outline {
                 let d = at.distance(f.place(*pt));
                 max_r = max_r.max(d);
             }
+            let net = pad.net.unwrap_or(0);
+            if net == zone.net {
+                if settings.pad_connect == ZoneConnect::Relief {
+                    let d = (max_r * 2.0 + 2.0 * settings.relief_gap).max(0.001);
+                    out.push((at, d, "ThermalReliefPad"));
+                }
+                continue;
+            }
+            let clearance = p.required_clearance_at(zone.net, net, at, at, zone.layer, zone.layer);
             let d = (max_r * 2.0 + 2.0 * clearance).max(0.001);
             out.push((at, d, "AntiPad"));
         }
@@ -206,7 +211,7 @@ pub(crate) fn plane_pour_aperture_flashes(
     Ok(out)
 }
 
-/// Gerber file function for a mask-family stack row and its outward index (1 is outermost).
+/// Gerber file function for a mask-family stack row and its outward index (1 is next to the board).
 pub(crate) fn mask_row_file_function(kind: &str, side: &str, outward_index: u8) -> Option<String> {
     let face = if side == "bottom" { "Bot" } else { "Top" };
     let base = match kind {
@@ -242,7 +247,7 @@ fn mask_kind(rec: &pcbcraft_doc::LayerRecord) -> &str {
 pub fn mask_stack_gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
     use crate::gerber::{DEFAULT_MASK_MARGIN, gerber_mask_for_stack_row};
     p.validate()?;
-    let mut rows: Vec<(usize, &pcbcraft_doc::LayerRecord)> = p
+    let rows: Vec<(usize, &pcbcraft_doc::LayerRecord)> = p
         .board
         .layer_records
         .iter()
@@ -263,34 +268,40 @@ pub fn mask_stack_gerber_files(p: &Project) -> Result<BTreeMap<String, String>, 
     if rows.is_empty() {
         return Ok(BTreeMap::new());
     }
-    rows.sort_by_key(|(i, r)| {
-        let side = mask_side(r);
-        (side, *i)
-    });
-    let mut top_count = 0u8;
-    let mut bot_count = 0u8;
+    let mut top_rows: Vec<(usize, &pcbcraft_doc::LayerRecord)> = Vec::new();
+    let mut bot_rows: Vec<(usize, &pcbcraft_doc::LayerRecord)> = Vec::new();
+    for row in rows {
+        if mask_side(row.1) == "bottom" {
+            bot_rows.push(row);
+        } else {
+            top_rows.push(row);
+        }
+    }
+    top_rows.sort_by_key(|(i, _)| *i);
+    bot_rows.sort_by_key(|(i, _)| *i);
     let mut files = BTreeMap::new();
-    for (_, rec) in rows {
-        let side = mask_side(rec);
-        let outward = if side == "bottom" {
-            bot_count = bot_count.saturating_add(1);
-            bot_count
-        } else {
-            top_count = top_count.saturating_add(1);
-            top_count
-        };
-        let Some(function) = mask_row_file_function(mask_kind(rec), side, outward) else {
-            continue;
-        };
-        let layer = if side == "bottom" {
-            Layer::from_index(p.copper_layer_count().saturating_sub(1))?
-        } else {
-            Layer::Front
-        };
-        let stem = rec.name.replace('.', "-");
-        let name = format!("pcb-{stem}.gbr");
-        let text = gerber_mask_for_stack_row(p, layer, &function, DEFAULT_MASK_MARGIN)?;
-        files.insert(name, text);
+    for (side_rows, count_from_board) in [(top_rows, false), (bot_rows, true)] {
+        let n = side_rows.len();
+        for (rank, (_, rec)) in side_rows.iter().enumerate() {
+            let side = mask_side(rec);
+            let outward = if count_from_board {
+                (rank + 1) as u8
+            } else {
+                (n - rank) as u8
+            };
+            let Some(function) = mask_row_file_function(mask_kind(rec), side, outward) else {
+                continue;
+            };
+            let layer = if side == "bottom" {
+                Layer::from_index(p.copper_layer_count().saturating_sub(1))?
+            } else {
+                Layer::Front
+            };
+            let stem = rec.name.replace('.', "-");
+            let name = format!("pcb-{stem}.gbr");
+            let text = gerber_mask_for_stack_row(p, layer, &function, DEFAULT_MASK_MARGIN)?;
+            files.insert(name, text);
+        }
     }
     Ok(files)
 }

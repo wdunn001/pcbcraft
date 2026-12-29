@@ -18,6 +18,7 @@ use super::*;
 use crate::library_builtin;
 use crate::library_dock_part::BuiltinPartRow;
 use crate::library_dock_series::SeriesRow;
+use crate::library_dock_test_point::OpenTestPoint;
 use crate::library_workspace::Active;
 use crate::targets::TapLink;
 use pcbcraft_library::BipolarPolarity;
@@ -25,7 +26,7 @@ use pcbcraft_library::header_generator::HeaderConnectorKind;
 use pcbcraft_library::led_tvs_generator::LedTvsKind;
 use pcbcraft_library::passive_series::PassiveKind;
 use pcbcraft_library::polarized_capacitor_generator::PolarCapKind;
-use pcbcraft_library::sources::PartResult;
+use pcbcraft_library::sources::{DISTRIBUTOR_KEY_HINT, PartResult};
 use pcbcraft_library::timing_generator::TimingKind;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +80,7 @@ const KINDS: [(&str, &str, &str, &[&str]); 4] = [
         "mechanical",
         "library.dock.kind.mechanical",
         "library.dock.kind.mechanical.tip",
-        &["mechanical", "module"],
+        &["mechanical", "module", "test_point"],
     ),
 ];
 
@@ -152,6 +153,8 @@ pub(crate) struct Dock {
     pub(crate) led_tvs: crate::library_dock_led_tvs::LedTvsState,
     /// Resistor network and bridge rectifier generators.
     pub(crate) network: crate::library_dock_network::NetworkDockState,
+    /// The test point generator being configured, if any.
+    pub(crate) test_point: crate::library_dock_test_point::TestPointState,
     /// Frames left in which the row whose form was just opened scrolls to the top.
     reveal: u8,
     /// The "Add downloaded file" area.
@@ -264,6 +267,7 @@ impl Default for Dock {
             builtin_part: Default::default(),
             led_tvs: Default::default(),
             network: Default::default(),
+            test_point: Default::default(),
             reveal: 0,
             drop: Default::default(),
             roots: None,
@@ -356,6 +360,7 @@ enum Entry {
     LedTvsGenerator(LedTvsKind),
     ResistorNetworkGenerator,
     BridgeGenerator,
+    TestPoint(OpenTestPoint),
 }
 
 impl Entry {
@@ -388,6 +393,8 @@ impl Entry {
             Entry::LedTvsGenerator(LedTvsKind::Tvs) => "generator/tvs".into(),
             Entry::ResistorNetworkGenerator => "generator/resistor-network".into(),
             Entry::BridgeGenerator => "generator/bridge".into(),
+            Entry::TestPoint(OpenTestPoint::RoundSmd) => "generator/test_point_smd".into(),
+            Entry::TestPoint(OpenTestPoint::RoundThru) => "generator/test_point_thru".into(),
         }
     }
 
@@ -403,7 +410,8 @@ impl Entry {
             | Entry::BuiltinPart(_)
             | Entry::LedTvsGenerator(_)
             | Entry::ResistorNetworkGenerator
-            | Entry::BridgeGenerator => true,
+            | Entry::BridgeGenerator
+            | Entry::TestPoint(_) => true,
         }
     }
 }
@@ -560,6 +568,21 @@ fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
                         mpn: &name,
                         manufacturer: "",
                         description: "",
+                        package: "",
+                    },
+                    None,
+                )
+            }
+            Entry::TestPoint(kind) => {
+                let (name, _, summary, _) = test_point_words(*kind);
+                found_for(
+                    &CardFacts {
+                        source: ListingSource::Generated,
+                        source_id: "generator",
+                        source_ref: &name,
+                        mpn: &name,
+                        manufacturer: "",
+                        description: &summary,
                         package: "",
                     },
                     None,
@@ -732,6 +755,24 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
         ("star", t!("library.dock.star.tip"))
     };
     icons::icon_button(&mut child, icon, &tip, starred).clicked()
+}
+
+/// A test point generator row label, tooltip, description and picture.
+fn test_point_words(kind: OpenTestPoint) -> (String, String, String, &'static str) {
+    match kind {
+        OpenTestPoint::RoundSmd => (
+            t!("library.dock.test_point.smd.row"),
+            t!("library.dock.test_point.smd.row.tip"),
+            t!("library.dock.test_point.smd.summary"),
+            "pad",
+        ),
+        OpenTestPoint::RoundThru => (
+            t!("library.dock.test_point.thru.row"),
+            t!("library.dock.test_point.thru.row.tip"),
+            t!("library.dock.test_point.thru.summary"),
+            "pad",
+        ),
+    }
 }
 
 /// A generator's name, tooltip, description and picture.
@@ -1025,6 +1066,7 @@ impl App {
             Entry::LedTvsGenerator(kind) => self.dock.led_tvs.is_open(*kind),
             Entry::ResistorNetworkGenerator => self.dock.network.resistor.is_open(),
             Entry::BridgeGenerator => self.dock.network.bridge.is_open(),
+            Entry::TestPoint(kind) => self.dock.test_point.is_open(*kind),
             Entry::Part(_) => false,
         });
         let split = open.map_or(cards.len(), |at| at + 1);
@@ -1048,6 +1090,7 @@ impl App {
                 Entry::LedTvsGenerator(kind) => self.dock_led_tvs_panel(ui, *kind),
                 Entry::ResistorNetworkGenerator => self.dock_resistor_network_panel(ui),
                 Entry::BridgeGenerator => self.dock_bridge_panel(ui),
+                Entry::TestPoint(kind) => self.dock_test_point_panel(ui, *kind),
                 Entry::Part(_) => {}
             }
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1236,6 +1279,11 @@ impl App {
                     crate::library_dock_network::NetworkCard::Bridge => Entry::BridgeGenerator,
                 });
             }
+            cards.extend(
+                self.dock_test_point_wanted(query)
+                    .into_iter()
+                    .map(Entry::TestPoint),
+            );
         }
         if !self.dock.hide_installed && self.dock.tag.is_none() {
             for item in &self.dock.items {
@@ -1678,7 +1726,8 @@ impl App {
                 | Entry::BuiltinPart(_)
                 | Entry::LedTvsGenerator(_)
                 | Entry::ResistorNetworkGenerator
-                | Entry::BridgeGenerator => self.dock_form_card(ui, entry),
+                | Entry::BridgeGenerator
+                | Entry::TestPoint(_) => self.dock_form_card(ui, entry),
             }
         }
         ui.add_space((entries.len() - last) as f32 * ROW_HEIGHT);
@@ -1810,6 +1859,19 @@ impl App {
                 "omega",
                 self.dock.network.bridge.is_open(),
             ),
+            Entry::TestPoint(kind) => {
+                let (name, tip, summary, icon) = test_point_words(*kind);
+                (
+                    name.clone(),
+                    tip,
+                    name,
+                    summary,
+                    t!("library.dock.note.built_in"),
+                    String::new(),
+                    icon,
+                    self.dock.test_point.is_open(*kind),
+                )
+            }
             Entry::Part(_) => return,
         };
         let key = entry.key();
@@ -1874,6 +1936,7 @@ impl App {
                 Entry::LedTvsGenerator(kind) => self.dock_led_tvs_toggle(*kind),
                 Entry::ResistorNetworkGenerator => self.dock_resistor_network_toggle(),
                 Entry::BridgeGenerator => self.dock_bridge_toggle(),
+                Entry::TestPoint(kind) => self.dock_test_point_toggle(*kind),
                 Entry::Part(_) => {}
             }
         }
@@ -2027,7 +2090,13 @@ impl App {
                 let alone = p
                     .sku
                     .strip_prefix(pcbcraft_library::open_library::FOOTPRINT_SKU_PREFIX);
-                let mut meta = if let Some(rest) = alone {
+                let mut meta = if from_open
+                    && !self.has_distributor_key()
+                    && p.distributor.is_empty()
+                    && p.price_breaks.is_empty()
+                {
+                    DISTRIBUTOR_KEY_HINT.to_owned()
+                } else if let Some(rest) = alone {
                     rest.split('/').next().unwrap_or_default().to_owned()
                 } else if p.distributor.is_empty() && p.price_breaks.is_empty() {
                     p.sku.clone()

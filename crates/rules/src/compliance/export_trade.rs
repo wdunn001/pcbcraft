@@ -198,7 +198,7 @@ pub fn export_trade_report_with_ruleset(
     let screening_snapshot_stale = screening.is_stale(today);
     let mut screening_hits = Vec::new();
     for component in &lines {
-        let Some(mfg) = field_any(component, FIELD_MANUFACTURER) else {
+        let Some(mfg) = super::component_manufacturer(component) else {
             continue;
         };
         if let Some(entry) = screening.match_manufacturer(mfg) {

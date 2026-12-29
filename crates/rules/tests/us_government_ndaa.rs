@@ -1,6 +1,6 @@
 use pcbcraft_doc::{
     Compliance, ComplianceProjectSettings, Component, ComponentField, ManufacturerRecord, PartRole,
-    Project,
+    Project, Sourcing,
 };
 use pcbcraft_rules::compliance_check;
 
@@ -142,5 +142,45 @@ fn a_newcomer_sees_a_listed_maker_flagged_on_the_us_government_rule_set() -> Res
             .evidence
             .contains("Synthetic Semiconductor Vendor Delta")
     );
+    Ok(())
+}
+
+#[test]
+fn a_manufacturer_field_in_any_case_hits_the_entity_list() -> Result<(), String> {
+    for key in ["manufacturer", "MANUFACTURER", "mfg"] {
+        let mut project = sample_project();
+        let mut listed = component(7, "U7", None, None);
+        listed.fields.push(ComponentField {
+            key: key.into(),
+            value: "Orion Telecom Demo".into(),
+        });
+        project.components.push(listed);
+
+        let findings = compliance_check(&project);
+        let hit = findings
+            .iter()
+            .find(|f| f.objects == vec![7] && f.state == "hit")
+            .ok_or_else(|| format!("a listed maker in the field {key} must be a hit"))?;
+        assert!(hit.evidence.contains("Synthetic Telecom Vendor Orion"));
+    }
+    Ok(())
+}
+
+#[test]
+fn typed_manufacturer_without_a_field_hits_the_entity_list() -> Result<(), String> {
+    let mut project = sample_project();
+    let mut listed = component(6, "U6", None, None);
+    listed.sourcing = Sourcing {
+        manufacturer: "Orion Telecom Demo".into(),
+        ..Sourcing::default()
+    };
+    project.components.push(listed);
+
+    let findings = compliance_check(&project);
+    let hit = findings
+        .iter()
+        .find(|f| f.objects == vec![6] && f.state == "hit")
+        .ok_or("typed manufacturer on attach must match the bundled entity list")?;
+    assert!(hit.evidence.contains("Synthetic Telecom Vendor Orion"));
     Ok(())
 }

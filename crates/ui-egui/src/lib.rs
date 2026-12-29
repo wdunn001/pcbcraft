@@ -79,6 +79,7 @@ mod library_dock_part;
 mod library_dock_passive;
 mod library_dock_polar_cap;
 mod library_dock_series;
+mod library_dock_test_point;
 mod library_dock_timing;
 mod library_drop;
 mod library_online;
@@ -87,6 +88,7 @@ mod library_quality;
 mod library_rank;
 mod library_workspace;
 mod manufacture_coverage;
+mod manufacture_toolbar;
 mod mcu_pin_table;
 mod minimap;
 mod mixed_line;
@@ -126,11 +128,13 @@ mod selection;
 mod setup_wizard;
 mod shape_preview;
 mod sheet_dimension_tool;
+mod sheet_instances_ui;
 mod sheet_lit;
 mod sheet_rows;
 mod sheet_shape_tool;
 mod sheet_table_tool;
 mod sheet_text_tool;
+mod shell_layout;
 #[cfg(feature = "shots")]
 mod shots;
 mod showcase;
@@ -1478,6 +1482,8 @@ pub struct App {
     preferences: Preferences,
     /// Text for the language chosen in Settings.
     catalog: std::sync::Arc<pcbcraft_text::Catalog>,
+    /// Set each frame from `catalog.direction` for dock and menu mirroring.
+    shell_rtl: bool,
     /// Embedded in-app tour definitions (#769).
     #[allow(dead_code)]
     tours: tour::data::Doc,
@@ -1617,6 +1623,8 @@ pub struct App {
     main_view: std::sync::Mutex<page_scope::MainViewCache>,
     /// Which pages Main has opened up; closed pages show as one part. See `page_part.rs`.
     main_open: page_part::MainOpen,
+    /// Reusable page copies, repeat layout, and design block dialogs. See `sheet_instances_ui.rs`.
+    sheet_instances_ui: sheet_instances_ui::State,
     /// The Renumber parts window, opened from the Edit menu.
     renumber_open: bool,
     /// The Rules and checks window, opened from the Edit menu.
@@ -2467,6 +2475,7 @@ impl App {
             catalog: std::sync::Arc::new(pcbcraft_text::Catalog::for_language(
                 &preferences.language,
             )),
+            shell_rtl: false,
             tours: tour::data::embedded_for_shell(),
             preferences,
             recent_designs: pcbcraft_engine::recents::load_recent_paths(&config),
@@ -2604,6 +2613,7 @@ impl App {
             active_page: 0,
             main_view: std::sync::Mutex::new(page_scope::MainViewCache::default()),
             main_open: page_part::MainOpen::default(),
+            sheet_instances_ui: sheet_instances_ui::State::default(),
             power_pick: std::collections::BTreeMap::new(),
             port_pick_name: String::new(),
             page_left: 0.0,
@@ -2747,6 +2757,9 @@ impl App {
             || self.command_open
             || self.compare_open
             || self.renumber_open
+            || self.sheet_instances_ui.repeat_open
+            || self.sheet_instances_ui.block_save_open
+            || self.sheet_instances_ui.block_insert_open
             || self.rules_dialog.open
             || self.protocol_template.open
             || self.distributor_place.draft.is_some()
@@ -2900,7 +2913,7 @@ impl App {
             "separation": self.panel_separation,
         })
     }
-    fn export_panel_files(&mut self) {
+    pub(crate) fn export_panel_files(&mut self) {
         let directory = self.make_directory();
         if std::fs::create_dir_all(std::path::Path::new(&directory)).is_err() {
             self.message = t!("status.write_job_file.that_folder_could_not_be");
@@ -4263,16 +4276,18 @@ impl App {
     }
     /// The smallest side of any control a pointer must hit (WCAG 2.5.8).
     const MIN_TARGET: f32 = targets::MIN_TARGET;
-    const APP_BAR_HEIGHT: f32 = 34.0;
+    pub(crate) const APP_BAR_HEIGHT: f32 = theme::MENU_BAR_HEIGHT;
     /// Left edge shared by the tab row, the tool strip and the page content.
     const PAGE_GUTTER: f32 = 28.0;
-    /// Top app bar: brand control, File, Edit, View and Help menus, optional presence.
+    /// Top menu bar: brand control, File, Edit, View and Help menus, optional presence.
     fn header(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("app-bar")
             .exact_size(Self::APP_BAR_HEIGHT)
-            .frame(Self::dock_frame(ui.style()))
+            // 4 px above and below leaves the 24 px a menu control needs.
+            .frame(Self::dock_frame(ui.style()).inner_margin(egui::Margin::symmetric(16, 4)))
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                let rtl = self.shell_rtl;
+                let bar = |ui: &mut egui::Ui| {
                     let label = crate::fonts::strong(t!("app.name")).color(self.ink());
 
                     let button = match brand::image(ui.ctx(), 20.0) {
@@ -4284,18 +4299,21 @@ impl App {
                     if brand.on_hover_text(t!("app.brand.tip")).clicked() {
                         self.home_open = true;
                     }
-                    if self.library.editor.mode == 0 {
-                        ui.separator();
-                        self.file_menu(ui);
-                        self.edit_menu(ui);
-                        self.view_menu(ui);
-                        self.help_menu(ui);
-                    }
+                    ui.separator();
+                    self.file_menu(ui);
+                    self.edit_menu(ui);
+                    self.view_menu(ui);
+                    self.help_menu(ui);
                     // Inside the menu row: the bar is one row high, so anything below it is clipped.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(shell_layout::end_aligned_layout(rtl), |ui| {
                         self.cloud_title_bar(ui);
                     });
-                });
+                };
+                if rtl {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), bar);
+                } else {
+                    ui.horizontal_wrapped(bar);
+                }
             });
     }
     /// The tab row: Files, Schematic, Layout, Analyze, Manufacture and Library, left-aligned
@@ -4339,10 +4357,20 @@ impl App {
             })
             .unwrap_or(usize::MAX);
         let was = current;
-        let items: Vec<ui_kit::tab_bar::TabItem<'_>> = labels
+        let mut items: Vec<ui_kit::tab_bar::TabItem<'_>> = labels
             .iter()
             .map(|(_, label, tip)| ui_kit::tab_bar::TabItem::new(label, tip))
             .collect();
+        let mut tab_anchors: Vec<&str> = TAB_ANCHORS.to_vec();
+        if self.shell_rtl {
+            items.reverse();
+            tab_anchors.reverse();
+        }
+        let bar_index = if current == usize::MAX {
+            usize::MAX
+        } else {
+            shell_layout::mirror_tab_index(self.shell_rtl, items.len(), current)
+        };
         egui::Panel::top("tab-nav")
             .exact_size(theme::BAR_HEIGHT)
             .frame(
@@ -4352,17 +4380,17 @@ impl App {
             )
             .show(ui, |ui| {
                 // Another page (Rules, Settings) leaves `current` past the end: no tab is active.
-                let mut index = current;
+                let mut index = bar_index;
                 let response = ui_kit::tab_bar::tab_bar(
                     ui,
                     "workbench-tabs",
                     &mut index,
                     &items,
                     ui_kit::tab_bar::TabSize::Nav,
-                    Some(&TAB_ANCHORS),
+                    Some(&tab_anchors),
                 );
-                if response.changed() {
-                    current = index;
+                if response.changed() && index != usize::MAX {
+                    current = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), index);
                 }
             });
         if current != was
@@ -4748,6 +4776,35 @@ impl App {
                 ui.close();
             }
             ui.separator();
+            if Self::menubar_row(
+                ui,
+                muted,
+                &t!("menu.file.design_block_save"),
+                "",
+                &t!("menu.file.design_block_save.tip"),
+                true,
+                "",
+            )
+            .clicked()
+            {
+                self.sheet_instances_ui.block_save_open = true;
+                ui.close();
+            }
+            if Self::menubar_row(
+                ui,
+                muted,
+                &t!("menu.file.design_block_insert"),
+                "",
+                &t!("menu.file.design_block_insert.tip"),
+                true,
+                "",
+            )
+            .clicked()
+            {
+                self.sheet_instances_ui.block_insert_open = true;
+                ui.close();
+            }
+            ui.separator();
             self.import_submenu(ui);
             self.export_submenu(ui);
             if Self::menubar_row(
@@ -4966,6 +5023,22 @@ impl App {
             {
                 self.run("board.sync", json!({}));
                 self.change_tab(Tab::Pcb);
+            }
+            let repeat_ready = self.project.sheet_instances.len() >= 2;
+            if Self::menubar_row(
+                ui,
+                muted,
+                &t!("menu.edit.repeat_layout"),
+                "",
+                &t!("menu.edit.repeat_layout.tip"),
+                repeat_ready,
+                &t!("menu.edit.repeat_layout.none"),
+            )
+            .clicked()
+            {
+                self.sheet_instances_ui
+                    .begin_repeat_layout(&self.project.sheet_instances);
+                ui.close();
             }
             ui.separator();
             if Self::menubar_row(
@@ -5259,7 +5332,7 @@ impl App {
             "left-aside"
         };
         let widths = aside::aside_widths(ui.ctx().content_rect().width(), self.tab == Tab::Library);
-        egui::Panel::left(id)
+        shell_layout::side_panel(self.shell_rtl, id, shell_layout::AsideSide::Start)
             .default_size(widths.left_default)
             .size_range(widths.left_min..=widths.left_max)
             .frame(egui::Frame::NONE.fill(ui.style().visuals.panel_fill))
@@ -5284,7 +5357,7 @@ impl App {
             self.region().left_tab = tabs[0].id.to_owned();
         }
         let labels: Vec<(String, String)> = tabs.iter().map(|t| ((t.label)(), (t.tip)())).collect();
-        let items: Vec<ui_kit::tab_bar::TabItem<'_>> = labels
+        let mut items: Vec<ui_kit::tab_bar::TabItem<'_>> = labels
             .iter()
             .zip(tabs)
             .map(|((label, tip), tab)| {
@@ -5293,15 +5366,22 @@ impl App {
                 item
             })
             .collect();
-        let mut current = tabs
+        if self.shell_rtl {
+            items.reverse();
+        }
+        let logical = tabs
             .iter()
             .position(|t| t.id == self.region().left_tab)
             .unwrap_or(0);
+        let mut current = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), logical);
         let ws = self.workspace().id();
-        let region_ids: Vec<String> = tabs
+        let mut region_ids: Vec<String> = tabs
             .iter()
             .map(|t| tour::anchor::region_tab_id(ws, t.id))
             .collect();
+        if self.shell_rtl {
+            region_ids.reverse();
+        }
         let region_refs: Vec<&str> = region_ids.iter().map(String::as_str).collect();
         let tokens = theme::tokens(ui.ctx());
         let response = egui::Frame::NONE
@@ -5323,10 +5403,11 @@ impl App {
             rule,
             egui::Stroke::new(theme::BORDER, tokens.line),
         );
-        if response.changed()
-            && let Some(tab) = tabs.get(current)
-        {
-            self.region().left_tab = tab.id.to_owned();
+        if response.changed() {
+            let picked = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), current);
+            if let Some(tab) = tabs.get(picked) {
+                self.region().left_tab = tab.id.to_owned();
+            }
         }
         if self.region().left_tab == "library" {
             self.tour_panel_hints(ui);
@@ -7137,17 +7218,18 @@ impl App {
         }
         let tokens = theme::tokens(ui.ctx());
         let (default, range) = Self::right_aside_sizes(ui);
-        let panel = egui::Panel::right("inspector")
-            .default_size(default)
-            .size_range(range)
-            .frame(
-                egui::Frame::NONE
-                    .fill(tokens.panel)
-                    .stroke(egui::Stroke::new(theme::BORDER, tokens.line)),
-            )
-            .show(ui, |ui| {
-                self.inspector_body(ui, 0.0);
-            });
+        let panel =
+            shell_layout::side_panel(self.shell_rtl, "inspector", shell_layout::AsideSide::End)
+                .default_size(default)
+                .size_range(range)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(tokens.panel)
+                        .stroke(egui::Stroke::new(theme::BORDER, tokens.line)),
+                )
+                .show(ui, |ui| {
+                    self.inspector_body(ui, 0.0);
+                });
         if let Some(ws) = workspace::workspace_for(self.tab) {
             let id = format!("{}.inspector", ws.id());
             tour::anchor::anchor(ui, &id, &panel.response);
@@ -7169,7 +7251,11 @@ impl App {
             if assistant::shown(self) {
                 items.push(ui_kit::tab_bar::TabItem::new(&assist, &assist_tip));
             }
-            let mut index = usize::from(self.preferences.aside_lower_tab);
+            if self.shell_rtl {
+                items.reverse();
+            }
+            let logical = usize::from(self.preferences.aside_lower_tab);
+            let mut index = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), logical);
             let response = ui_kit::tab_bar::tab_bar(
                 ui,
                 "right-aside-tabs",
@@ -7179,7 +7265,8 @@ impl App {
                 None,
             );
             if response.changed() {
-                self.preferences.aside_lower_tab = index as _;
+                self.preferences.aside_lower_tab =
+                    shell_layout::mirror_tab_index(self.shell_rtl, items.len(), index) as _;
             }
         }
         if self.preferences.aside_lower_tab == 1 && assistant::shown(self) {
@@ -7262,6 +7349,9 @@ impl App {
                         egui::Frame::NONE
                             .inner_margin(egui::Margin::ZERO)
                             .show(ui, |ui| self.port_tool_options(ui));
+                    }
+                    if self.tab == Tab::Schematic && self.selected.is_none() {
+                        self.sheet_instance_properties(ui);
                     }
                     if let Some(page) = self.hovered_page_preview() {
                         self.page_properties(ui, page, true);
@@ -7553,12 +7643,14 @@ impl App {
         };
         let zoom_pct = (zoom / base * 100.0).round() as i32;
         let tokens = theme::tokens(ui.ctx());
-        egui::Panel::bottom("status")
+        // The items fill the whole height. A frame stroke or a separator line would make the
+        // contents taller than the bar and push it below the window, so the line is painted.
+        let bar = egui::Panel::bottom("status")
             .exact_size(theme::STATUS_HEIGHT)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::NONE
                     .fill(tokens.ground)
-                    .stroke(egui::Stroke::new(theme::BORDER, tokens.line))
                     .inner_margin(egui::Margin::symmetric(8, 0)),
             )
             .show(ui, |ui| {
@@ -7606,7 +7698,7 @@ impl App {
                             false,
                         );
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(shell_layout::end_aligned_layout(self.shell_rtl), |ui| {
                         let zoom_text = t!("board.footer.zoom_pct", zoom_pct = zoom_pct);
                         let zoom_level = t!("board.footer.zoom_level");
                         status_item_named(
@@ -7670,6 +7762,12 @@ impl App {
                     });
                 });
             });
+        let edge = bar.response.rect;
+        ui.painter().hline(
+            edge.x_range(),
+            edge.top() + theme::BORDER / 2.0,
+            egui::Stroke::new(theme::BORDER, tokens.line),
+        );
         if self.command_open {
             egui::Panel::bottom("commands")
                 .frame(Self::dock_frame(ui.style()))
@@ -7776,19 +7874,6 @@ impl App {
                                         .wrap(),
                                     );
                                 }
-                            }
-                            if self.tab == Tab::Pcb {
-                                ui.add_space(8.0);
-                                ui.label(crate::fonts::strong(t!(
-                                    "board.footer.keyboard_on_board_heading"
-                                )))
-                                .on_hover_text(t!("board.footer.keyboard_on_board_heading.tip"));
-                                ui.label(
-                                    crate::fonts::caption(t!(
-                                        "board.footer.keyboard_on_board_line"
-                                    ))
-                                    .color(self.muted()),
-                                );
                             }
                             for (cmd, list_key) in self.tour.command_entries() {
                                 let label = pcbcraft_text::lookup(&list_key, &[]);
@@ -7902,7 +7987,7 @@ impl App {
                                 ));
                             });
                             ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
+                                shell_layout::end_aligned_layout(self.shell_rtl),
                                 |ui| {
                                     if ui
                                         .button(t!("library.library.place_in_schematic"))
@@ -8347,6 +8432,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.repaint = Some(ctx.clone());
         pcbcraft_text::activate(&self.catalog);
+        self.shell_rtl = shell_layout::shell_reads_rtl(&self.catalog);
         #[cfg(any(test, feature = "shots"))]
         self.icon_rects.clear();
         self.refresh();
@@ -8375,6 +8461,7 @@ impl App {
         cloud::conflict_modal(self, &ctx);
         cloud::save_window(self, &ctx);
         self.share_frame(&ctx);
+        self.tick_sheet_output_run(&ctx);
         self.file_shortcuts(&ctx);
         self.shortcuts(&ctx);
         if self.compare_open {
@@ -8388,6 +8475,8 @@ impl App {
         self.browser_recovery_store_warning_banner(ui);
         self.footer(ui);
         self.renumber_window(&ctx);
+        self.repeat_layout_window(&ctx);
+        self.design_block_windows(&ctx);
         self.rules_dialog_window(&ctx);
         self.protocol_template_dialog_window(&ctx);
         self.distributor_place_window(&ctx);
@@ -8450,7 +8539,7 @@ impl eframe::App for App {
         }
         if self.browser {
             let skip_rev = self.browser_recovery_skip_store_at_revision;
-            let (outcome, clear_skip) = {
+            let (store_result, clear_skip) = {
                 let Ok(session) = self.session.lock() else {
                     return;
                 };
@@ -8465,18 +8554,22 @@ impl eframe::App for App {
                 } else {
                     false
                 };
-                let outcome = if store {
+                let result = if store {
                     Some(browser_recovery::store_recovery(storage, &session.project))
                 } else {
                     None
                 };
-                (outcome, clear_skip)
+                (result, clear_skip)
             };
             if clear_skip {
                 self.browser_recovery_skip_store_at_revision = None;
             }
-            if let Some(outcome) = outcome {
-                browser_recovery::note_recovery_store_outcome(self, outcome);
+            if let Some(result) = store_result {
+                browser_recovery::note_recovery_store_outcome(self, result.outcome);
+                browser_recovery::notify_datasheet_cache_cleared_for_recovery(
+                    self,
+                    result.datasheet_cache_cleared,
+                );
             }
         }
     }
@@ -10676,6 +10769,8 @@ mod tests {
             egui::Key::Copy,
             egui::Key::Cut,
             egui::Key::Paste,
+            // Space is not treated as a printable character: it pans the canvas,
+            // toggles layer visibility, and activates focused controls.
             egui::Key::Space,
             egui::Key::F1,
             egui::Key::F2,
@@ -10730,6 +10825,47 @@ mod tests {
                 key.name()
             );
         }
+    }
+
+    #[test]
+    fn question_mark_starts_wire_with_switch_on() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        let chord = keymap::KeyChord {
+            key: egui::Key::Questionmark,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        };
+        app.preferences
+            .active_keymap_mut()
+            .set_binding(keymap::KeyAction::WireTool, chord)
+            .map_err(|err| format!("rebind wire to question mark: {err}"))?;
+        assert!(
+            app.preferences.single_key_shortcuts,
+            "defaults leave single-key shortcuts on"
+        );
+        app.tab = Tab::Schematic;
+        let ctx = egui::Context::default();
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Questionmark,
+                physical_key: Some(egui::Key::Questionmark),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            egui::Modifiers::NONE,
+        );
+        assert!(
+            matches!(app.tool, Tool::Wire(None)),
+            "pressing ? with single-key shortcuts on starts Wire: {:?}",
+            app.tool
+        );
+        Ok(())
     }
 
     #[test]

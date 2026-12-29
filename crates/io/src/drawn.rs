@@ -10,6 +10,7 @@
 //! - crates/geom/src/lib.rs (`Point`)
 
 use super::DxfWriter;
+use crate::gerber_fidelity::attach_gerber_md5_in_header;
 use pcbcraft_doc::{ArtKind, ArtLayer, ArtPath, ConformalCoatKeepout, Id, Project};
 use pcbcraft_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,7 +236,7 @@ pub(crate) fn gerber_layer_text(layer: &ArtLayer) -> Result<String, String> {
     }
     append_drawn_layer_figures(&mut out, layer)?;
     out.push_str("M02*\n");
-    Ok(out)
+    Ok(attach_gerber_md5_in_header(out))
 }
 
 fn conformal_coat_config(p: &Project) -> Result<(&ConformalCoatKeepout, &ArtLayer), String> {
@@ -308,7 +309,7 @@ pub fn conformal_coat_keepout_gerber(p: &Project) -> Result<String, String> {
     }
     append_drawn_layer_figures(&mut out, layer)?;
     out.push_str("M02*\n");
-    Ok(out)
+    Ok(attach_gerber_md5_in_header(out))
 }
 
 /// One DXF R12 file for a layer, in millimetres. Circles stay CIRCLE

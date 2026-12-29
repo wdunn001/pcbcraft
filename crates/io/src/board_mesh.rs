@@ -2093,6 +2093,9 @@ mod tests {
             position: Point::new(30.0, 20.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.vias.push(Via {
             id: 4,
@@ -2271,12 +2274,18 @@ mod tests {
             position: Point::new(10.0, 10.0),
             diameter: 4.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.holes.push(Hole {
             id: 202,
             position: Point::new(12.0, 10.0),
             diameter: 4.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
@@ -2310,6 +2319,9 @@ mod tests {
             position: Point::new(14.0, 10.0),
             diameter: 3.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
@@ -2328,6 +2340,9 @@ mod tests {
             position: Point::new(10.0, 10.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board
             .cutouts
@@ -2405,6 +2420,9 @@ mod tests {
             position: Point::new(0.5, 15.0),
             diameter: 3.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         assert_eq!(part(&mesh, PartKind::Board)?.positions.len(), 24);
@@ -3037,6 +3055,9 @@ mod tests {
             position: Point::new(10.0, 10.0),
             diameter: 3.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
@@ -3064,6 +3085,9 @@ mod tests {
             position: Point::new(8.0, 10.0),
             diameter: 2.0,
             end: Some(Point::new(12.0, 10.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
@@ -3093,6 +3117,9 @@ mod tests {
             position: Point::new(29.8, 20.0),
             diameter: 0.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
@@ -3113,12 +3140,18 @@ mod tests {
             position: Point::new(100.0, 100.0),
             diameter: 2.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.holes.push(Hole {
             id: 104,
             position: Point::new(200.0, 200.0),
             diameter: 2.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mesh = board_mesh(&p, slab_only())?;
         assert!(

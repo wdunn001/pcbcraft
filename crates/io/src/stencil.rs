@@ -24,6 +24,9 @@ pub struct StencilOptions {
     pub thickness_mm: f64,
     #[serde(default = "default_true")]
     pub cut_file: bool,
+    /// Relative name for each cut SVG; `{side}` is `top` or `bottom`.
+    #[serde(default = "default_cut_file_name")]
+    pub cut_file_name: String,
 }
 
 fn default_thickness() -> f64 {
@@ -34,6 +37,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_cut_file_name() -> String {
+    "stencil-cut-{side}.svg".into()
+}
+
 impl Default for StencilOptions {
     fn default() -> Self {
         Self {
@@ -41,6 +48,7 @@ impl Default for StencilOptions {
             reduction_pct: 0.0,
             thickness_mm: DEFAULT_STENCIL_THICKNESS_MM,
             cut_file: true,
+            cut_file_name: default_cut_file_name(),
         }
     }
 }
@@ -67,7 +75,37 @@ pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
     if !(0.02..=0.5).contains(&o.thickness_mm) || !o.thickness_mm.is_finite() {
         return Err("stencil thickness must be 0.02 to 0.5 mm".into());
     }
+    let name = o.cut_file_name.trim();
+    if name.is_empty() {
+        return Err("stencil cut file name must not be empty".into());
+    }
+    if name.contains('/') || name.contains('\\') {
+        return Err("stencil cut file name must be a single file name".into());
+    }
     Ok(())
+}
+
+/// One stencil cut SVG with the board side it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StencilCutFile {
+    /// Relative file name inside the stencil package.
+    pub name: String,
+    /// Board face the openings were taken from.
+    pub side: Layer,
+    /// SVG text of the laser cut paths.
+    pub text: String,
+}
+
+fn stencil_cut_side_label(layer: Layer) -> &'static str {
+    if layer == Layer::Front {
+        "top"
+    } else {
+        "bottom"
+    }
+}
+
+fn stencil_cut_relative_name(pattern: &str, layer: Layer) -> String {
+    pattern.replace("{side}", stencil_cut_side_label(layer))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -373,9 +411,9 @@ pub fn stencil_files(
     );
     let mut names = vec!["paste-top.gbr".to_string(), "paste-bottom.gbr".to_string()];
     if options.cut_file {
-        for (file, text) in stencil_cut_files(p, options)? {
-            names.push(file.clone());
-            map.insert(file, text);
+        for cut in stencil_cut_files(p, options)? {
+            names.push(cut.name.clone());
+            map.insert(cut.name, cut.text);
         }
     }
     let warnings = area_ratio_warnings(p, options)?;
@@ -388,25 +426,32 @@ pub fn stencil_files(
     Ok(map)
 }
 
-/// Stencil cut SVG files keyed by relative name; sides with no openings are omitted.
+/// Stencil cut SVG files; sides with no openings are omitted.
 pub fn stencil_cut_files(
     p: &Project,
     options: &StencilOptions,
-) -> Result<BTreeMap<String, String>, String> {
+) -> Result<Vec<StencilCutFile>, String> {
     p.validate()?;
     validate_stencil_options(options)?;
-    let mut map = BTreeMap::new();
-    for (layer, key) in [
-        (Layer::Front, "stencil-cut-top.svg"),
-        (Layer::Back, "stencil-cut-bottom.svg"),
-    ] {
+    let mut out: Vec<StencilCutFile> = Vec::new();
+    for layer in [Layer::Front, Layer::Back] {
         let rings = stencil_cut_rings(p, layer, options)?;
         if rings.is_empty() {
             continue;
         }
-        map.insert(key.into(), stencil_cut_svg(p, layer, options)?);
+        let name = stencil_cut_relative_name(&options.cut_file_name, layer);
+        if out.iter().any(|f| f.name == name) {
+            return Err(format!(
+                "stencil cut file name {name} is shared by more than one side; put {{side}} in the name"
+            ));
+        }
+        out.push(StencilCutFile {
+            name,
+            side: layer,
+            text: stencil_cut_svg(p, layer, options)?,
+        });
     }
-    Ok(map)
+    Ok(out)
 }
 
 /// Paste Gerbers for export-package `paste_gerbers` (top and bottom, not mirrored).
@@ -634,19 +679,25 @@ mod stencil_tests {
         p.validate()?;
         let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
         assert_eq!(cuts.len(), 2, "both sides with paste each get a drawing");
-        let top = cuts.get("stencil-cut-top.svg").ok_or("top cut file")?;
+        let top = cuts
+            .iter()
+            .find(|c| c.name == "stencil-cut-top.svg")
+            .ok_or("top cut file")?;
         let bottom = cuts
-            .get("stencil-cut-bottom.svg")
+            .iter()
+            .find(|c| c.name == "stencil-cut-bottom.svg")
             .ok_or("bottom cut file")?;
-        assert_eq!(paste_opening_path_count(top)?, 1);
-        assert_eq!(paste_opening_path_count(bottom)?, 1);
+        assert_eq!(paste_opening_path_count(&top.text)?, 1);
+        assert_eq!(paste_opening_path_count(&bottom.text)?, 1);
         assert!(
-            top.contains("viewBox=\"9.4 19.6 1.2 0.8\""),
-            "top drawing keeps top coordinates: {top}"
+            top.text.contains("viewBox=\"9.4 19.6 1.2 0.8\""),
+            "top drawing keeps top coordinates: {}",
+            top.text
         );
         assert!(
-            bottom.contains("viewBox=\"49.4 19.6 1.2 0.8\""),
-            "bottom drawing mirrors the back pad: {bottom}"
+            bottom.text.contains("viewBox=\"49.4 19.6 1.2 0.8\""),
+            "bottom drawing mirrors the back pad: {}",
+            bottom.text
         );
         Ok(())
     }
@@ -656,8 +707,59 @@ mod stencil_tests {
         let p = back_smd_fixture()?;
         let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
         assert_eq!(cuts.len(), 1);
-        assert!(cuts.contains_key("stencil-cut-bottom.svg"));
-        assert!(!cuts.contains_key("stencil-cut-top.svg"));
+        assert_eq!(cuts[0].name, "stencil-cut-bottom.svg");
+        assert_eq!(cuts[0].side, Layer::Back);
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_cut_files_returns_side() -> Result<(), String> {
+        let mut p = Project::default();
+        let at = Point::new(10.0, 20.0);
+        p.board.footprints = vec![
+            smd_footprint(3, 1, at, None),
+            smd_footprint(4, 2, at, Some(Layer::Back)),
+        ];
+        p.components = vec![smd_component(1, "U1"), smd_component(2, "U2")];
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
+        let top = cuts
+            .iter()
+            .find(|c| c.side == Layer::Front)
+            .ok_or("top side cut")?;
+        let bottom = cuts
+            .iter()
+            .find(|c| c.side == Layer::Back)
+            .ok_or("bottom side cut")?;
+        assert_eq!(top.name, "stencil-cut-top.svg");
+        assert_eq!(bottom.name, "stencil-cut-bottom.svg");
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_stencil_cut_names_error() -> Result<(), String> {
+        let mut p = Project::default();
+        let at = Point::new(10.0, 20.0);
+        p.board.footprints = vec![
+            smd_footprint(3, 1, at, None),
+            smd_footprint(4, 2, at, Some(Layer::Back)),
+        ];
+        p.components = vec![smd_component(1, "U1"), smd_component(2, "U2")];
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        let opts = StencilOptions {
+            cut_file_name: "stencil.svg".into(),
+            ..StencilOptions::default()
+        };
+        let err = match stencil_cut_files(&p, &opts) {
+            Err(message) => message,
+            Ok(_) => return Err("expected duplicate stencil cut name error".into()),
+        };
+        assert!(
+            err.contains("stencil.svg") && err.contains("{side}"),
+            "duplicate cut name is reported clearly: {err}"
+        );
         Ok(())
     }
 
@@ -696,6 +798,10 @@ mod stencil_tests {
         assert!(
             files.contains_key("stencil-cut-bottom.svg"),
             "cut files are per side"
+        );
+        assert!(
+            !files.contains_key("stencil-cut-top.svg"),
+            "the LED sample has no top paste openings"
         );
         let manifest = files.get("manifest.json").ok_or("manifest")?;
         assert!(manifest.contains("area_ratio_warnings"));

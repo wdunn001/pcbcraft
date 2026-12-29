@@ -1,7 +1,10 @@
 //! Stage 0 rule checks for publication bundles.
 
+use crate::ScanOutcome;
+use crate::assumptions::scan_assumption_sources;
 use crate::hash::{bundle_root_hash, sha256_hex};
 use crate::manifest::{PublicationManifest, SCHEMA_VERSION};
+use crate::privacy::PrivacyOptions;
 use crate::spdx::{lineage_compatible, spdx_allowed};
 use crate::zip_read::{ZipEntry, entries_map, read_stored_zip};
 use pcbcraft_doc::Project;
@@ -603,6 +606,13 @@ fn check_project_file(m: &PublicationManifest, map: &BTreeMap<String, Vec<u8>>) 
             Ok(project) => {
                 if let Err(e) = project.validate() {
                     reasons.push(format!("{path} project validation: {e}"));
+                }
+                for hit in scan_assumption_sources(&project, &PrivacyOptions::default()) {
+                    if let ScanOutcome::HardFail { rule, detail, .. } = hit {
+                        reasons.push(format!(
+                            "{path} assumption source privacy ({rule}): {detail}"
+                        ));
+                    }
                 }
             }
             Err(e) => reasons.push(format!("{path} is not a valid project: {e}")),

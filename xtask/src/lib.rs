@@ -38,6 +38,7 @@ mod doc_issue_refs;
 mod doc_simulation_decision;
 mod e2e;
 mod guide_check;
+mod guide_reference;
 mod i18n;
 mod lint;
 mod packaging_id;
@@ -74,7 +75,7 @@ pub(crate) const USAGE: &str = "usage: cargo xtask <command>
   tooltips     [--strict] check tooltip text against docs/tooltips.md
   docs         rustdoc with warnings denied
   docs check   documentation standard: paths, trait implementation lists, AGENTS.md, missing-docs ratchet
-  guide-check  user guide: ui directives, shots, prose, links, coverage ratchet
+  guide-check  user guide: ui directives, shots, prose, links, coverage ratchet; --write-reference regenerates reference pages
   deny         cargo-deny licenses, advisories, bans and sources
   msrv         check the workspace with the declared rust-version toolchain
   bless-parity regenerate the reference-project parity goldens

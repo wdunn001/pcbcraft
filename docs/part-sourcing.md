@@ -27,12 +27,19 @@ Mount type is not stored; it comes from the pads.
   A key left out stays; `null` (or an empty string for text) clears it. One undo step.
 - `component.set_supplier`: `{ id, supplier, part_number, url? }` adds or replaces the entry of that supplier
   (name compared ignoring case); a `null` part number removes it.
-- `part.attach_source` (the online part search) also writes the record: manufacturer, MPN, description,
-  lifecycle text and the distributor's number with its product link. It also keeps `stock` (a whole number, 0 to
-  1,000,000,000,000), `retrieved_at` and `checked_at` (seconds since 1970, between 2001 and 2100) when given.
-  Values outside those bounds refuse the whole command. Unset values are not written to the file.
+- `part.attach_source` (the online part search) writes the typed record and matching library records:
+  manufacturer, MPN, description, lifecycle text, datasheet link, and the distributor's number with its product link.
+  It can also set `stock` (a whole number, 0 to 1,000,000,000,000), `retrieved_at` and `checked_at` (seconds since
+  1970, between 2001 and 2100). Values outside those bounds refuse the whole command. Unset values are not written to
+  the file. Older projects that only stored Manufacturer and MPN as free-form properties still load through the
+  migration below.
+- `part.make_orderable`: `{ id, orderable_id }` replaces manufacturer, MPN, datasheet link, supplier numbers and
+  lifecycle in the record with those of the stored orderable part, and clears stock and both dates. The same
+  manufacturer, MPN, datasheet and supplier numbers are also written as free-form properties.
+- `part.make_generic`: `{ id }` clears all of those from the record and removes the matching properties. The
+  description and the ratings stay.
 
-Both commands refuse a bad value and leave the record unchanged.
+These commands refuse a bad value and leave the record unchanged.
 
 ## Old files
 

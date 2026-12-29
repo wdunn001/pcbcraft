@@ -539,7 +539,12 @@ impl App {
                             );
                         }
                     }
-                    let sheet = Self::datasheet_url(c.field(&t!("board.inspector.datasheet")));
+                    let url = c.bom_value(&t!("board.inspector.datasheet"));
+                    let sheet = Self::datasheet_url(if url.is_empty() {
+                        None
+                    } else {
+                        Some(url.as_str())
+                    });
                     form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
                         if ghost_button(
                             ui,

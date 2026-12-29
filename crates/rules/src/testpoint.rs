@@ -60,7 +60,7 @@ pub struct ProbeSite {
     pub kind: &'static str,
 }
 
-/// Nets that appear on the board (pads or vias) and whether each has coverage.
+/// Nets that appear on the board (pads, vias or routed tracks) and whether each has coverage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoverageReport {
     pub settings: ProbeSettings,
@@ -110,6 +110,11 @@ fn collect_board_nets(project: &Project) -> BTreeSet<Id> {
     for via in &project.board.vias {
         if via.net != 0 {
             nets.insert(via.net);
+        }
+    }
+    for track in &project.board.tracks {
+        if track.net != 0 {
+            nets.insert(track.net);
         }
     }
     nets
@@ -268,7 +273,7 @@ pub fn coverage_findings(project: &Project) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_doc::{Footprint, Net, Project, Via};
+    use pcbcraft_doc::{Footprint, Layer, Net, Project, Track, Via};
 
     fn board() -> Project {
         let mut p = Project::default();
@@ -451,6 +456,27 @@ mod tests {
             "{}",
             findings[0].message
         );
+        Ok(())
+    }
+
+    #[test]
+    fn routed_copper_without_a_probe_site_is_uncovered() -> Result<(), String> {
+        let mut p = board();
+        net(&mut p, 2, "SIG");
+        p.board.tracks.push(Track {
+            id: 40,
+            net: 2,
+            start: Point::new(1.0, 1.0),
+            end: Point::new(5.0, 1.0),
+            width: 0.3,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        ask_for_probe_check(&mut p);
+        p.validate()?;
+        let report = coverage_report(&p)?;
+        assert_eq!(report.uncovered, vec![2]);
         Ok(())
     }
 

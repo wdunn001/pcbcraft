@@ -45,13 +45,11 @@ pub fn parse_exchange(text: &str) -> Result<Exchange, String> {
         .find("DATA;")
         .ok_or("the model file has no STEP data section")?;
     let data = &text[data_start + 5..];
-    let end = data
-        .to_ascii_uppercase()
-        .find("ENDSEC;")
-        .unwrap_or(data.len());
+    let end = find_endsec_token(data).unwrap_or(data.len());
     let data = &data[..end];
     let mut entities = Vec::new();
     for record in split_data_records(data)? {
+        let record = strip_block_comments_outside_strings(&record);
         let Some(rest) = entity_record_text(&record) else {
             continue;
         };
@@ -155,7 +153,123 @@ fn split_data_records(data: &str) -> Result<Vec<String>, String> {
         }
         index += 1;
     }
+    if start < bytes.len() {
+        let tail = strip_block_comments_outside_strings(&data_record_without_layout_breaks(
+            &data[start..],
+        ));
+        if !tail.trim().is_empty() {
+            return Err("the model file has a damaged entity record".into());
+        }
+    }
     Ok(records)
+}
+
+/// Start index of an `ENDSEC;` token outside strings and block comments, if any.
+fn find_endsec_token(data: &str) -> Option<usize> {
+    let bytes = data.as_bytes();
+    let mut index = 0usize;
+    let mut in_string = false;
+    let mut in_comment = false;
+    const MARKER: &[u8] = b"ENDSEC";
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_comment {
+            if byte == b'*' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
+                in_comment = false;
+                index += 2;
+                continue;
+            }
+            index += 1;
+            continue;
+        }
+        if in_string {
+            if byte == b'\'' {
+                if index + 1 < bytes.len() && bytes[index + 1] == b'\'' {
+                    index += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'*' {
+            in_comment = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'\'' {
+            in_string = true;
+            index += 1;
+            continue;
+        }
+        if bytes_eq_ascii_ci(bytes, index, MARKER) {
+            let mut tail = index + MARKER.len();
+            tail = skip_step_whitespace(bytes, tail);
+            if tail < bytes.len() && bytes[tail] == b';' {
+                return Some(index);
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn bytes_eq_ascii_ci(bytes: &[u8], index: usize, word: &[u8]) -> bool {
+    if index + word.len() > bytes.len() {
+        return false;
+    }
+    bytes[index..index + word.len()]
+        .iter()
+        .zip(word.iter())
+        .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+/// Removes `/* */` segments that sit outside quoted strings in one DATA record.
+fn strip_block_comments_outside_strings(record: &str) -> String {
+    let bytes = record.as_bytes();
+    let mut out = Vec::with_capacity(record.len());
+    let mut index = 0usize;
+    let mut in_string = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            out.push(byte);
+            if byte == b'\'' {
+                if index + 1 < bytes.len() && bytes[index + 1] == b'\'' {
+                    out.push(b'\'');
+                    index += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'*' {
+            index += 2;
+            while index < bytes.len() {
+                if bytes[index] == b'*' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
+                    index += 2;
+                    break;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        if byte == b'\'' {
+            in_string = true;
+            out.push(b'\'');
+            index += 1;
+            continue;
+        }
+        out.push(byte);
+        index += 1;
+    }
+    match String::from_utf8(out) {
+        Ok(text) => text,
+        Err(_) => record.to_string(),
+    }
 }
 
 fn data_record_without_layout_breaks(record: &str) -> String {
@@ -768,6 +882,18 @@ mod tests {
         body.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
+    fn wrapped_solid_on_one_line(raw: &str) -> String {
+        let compact = "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#137);";
+        raw.replace(
+            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',\n#137\n);",
+            compact,
+        )
+        .replace(
+            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',\r\n#137\r\n);",
+            compact,
+        )
+    }
+
     fn minimal_exchange(records: &str) -> String {
         format!("ISO-10303-21;\nDATA;\n{records}\nENDSEC;\n")
     }
@@ -776,11 +902,7 @@ mod tests {
     fn parse_exchange_joins_records_wrapped_over_three_lines() -> Result<(), String> {
         let raw = read_fixture("wrapped_vendor.step")?;
         let wrapped = parse_exchange(&raw)?;
-        let one_line_raw = raw.replace(
-            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',\n#137\n);",
-            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#137);",
-        );
-        let one_line = parse_exchange(&one_line_raw)?;
+        let one_line = parse_exchange(&wrapped_solid_on_one_line(&raw))?;
         let wrapped_body = wrapped
             .entities
             .iter()
@@ -804,7 +926,7 @@ mod tests {
     #[test]
     fn parse_exchange_keeps_a_semicolon_inside_a_quoted_string() -> Result<(), String> {
         let exchange = parse_exchange(&minimal_exchange(
-            "#1=PRODUCT('semi;colon','semi;colon','',(#2));\n#2=APPLICATION_CONTEXT('core data for mechanical design');",
+            "#1=PRODUCT('semi;\ncolon','semi;colon','',\n(#2))\n;\n#2=APPLICATION_CONTEXT('core data for mechanical design');",
         ))?;
         let body = exchange
             .entities
@@ -813,6 +935,95 @@ mod tests {
             .map(|(_, body)| body.as_str())
             .ok_or("product missing")?;
         assert_eq!(body, "PRODUCT('semi;colon','semi;colon','',(#2))");
+        Ok(())
+    }
+
+    #[test]
+    fn final_record_without_semicolon_returns_error() -> Result<(), String> {
+        match parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('n','n','',(#2));\n#2=APPLICATION_CONTEXT('core')",
+        )) {
+            Err(err) if err.contains("damaged entity record") => Ok(()),
+            Err(err) => Err(format!("unexpected message: {err}")),
+            Ok(_) => Err("a record with no terminator must fail".into()),
+        }
+    }
+
+    #[test]
+    fn endsec_parsed_as_token_not_text_search() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('ENDSEC;','trap','',(#2));\n#2=APPLICATION_CONTEXT('core data for mechanical design');",
+        ))?;
+        assert_eq!(exchange.entities.len(), 2);
+        let context = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 2)
+            .map(|(_, body)| body.as_str())
+            .ok_or("application context missing")?;
+        assert!(
+            context.starts_with("APPLICATION_CONTEXT("),
+            "ENDSEC inside a string must not end the data section: {context}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn comment_between_tokens_stripped_before_parsing() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1 /* between */ = PRODUCT('n','n','',(#2));\n#2=APPLICATION_CONTEXT('core');",
+        ))?;
+        let product = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 1)
+            .map(|(_, body)| body.as_str())
+            .ok_or("product missing")?;
+        assert_eq!(product, "PRODUCT('n','n','',(#2))");
+        Ok(())
+    }
+
+    #[test]
+    fn comparison_test_handles_crlf_line_endings() -> Result<(), String> {
+        let raw_lf = read_fixture("wrapped_vendor.step")?;
+        let raw_crlf = raw_lf.replace("\n", "\r\n");
+        let compact = "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#137);";
+        let collapsed = wrapped_solid_on_one_line(&raw_crlf);
+        assert!(
+            collapsed.contains(compact),
+            "the CRLF helper must collapse the wrapped solid to one line"
+        );
+        assert_ne!(
+            collapsed, raw_crlf,
+            "the CRLF helper must change a multiline wrapped solid"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parse_exchange_keeps_non_ascii_in_product_names() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#2));\n#2=APPLICATION_CONTEXT('core');",
+        ))?;
+        let product = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 1)
+            .map(|(_, body)| body.as_str())
+            .ok_or("product missing")?;
+        assert_eq!(
+            product,
+            "PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#2))"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn comment_after_last_record_before_endsec_is_ignored() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('n','n','',(#2));\n#2=APPLICATION_CONTEXT('core');\n/* end of data */",
+        ))?;
+        assert_eq!(exchange.entities.len(), 2);
         Ok(())
     }
 

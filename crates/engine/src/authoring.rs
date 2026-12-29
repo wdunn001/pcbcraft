@@ -385,6 +385,7 @@ fn land_pattern_params_from_command(a: &GenerateFootprintCommandParams) -> LandP
         } else {
             0.0
         },
+        pad_number: String::new(),
     };
     if params.body_length <= 0.0 && a.body_z > 0.0 {
         params.body_length = a.body_z;

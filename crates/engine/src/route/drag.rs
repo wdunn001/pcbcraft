@@ -8,6 +8,7 @@ use crate::Error;
 use pcbcraft_doc::{Id, Project};
 use pcbcraft_geom::Point;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// How near two endpoints must be to count as the same point of a run.
 ///
@@ -84,6 +85,7 @@ pub(crate) fn run(
     } else {
         (position, fixed)
     };
+    let none_protected = BTreeSet::new();
     let mut out = route_run(
         p,
         next,
@@ -93,6 +95,7 @@ pub(crate) fn run(
         track.width,
         track.layer,
         mode,
+        &none_protected,
     )?;
 
     let mut moved = Vec::new();
@@ -110,7 +113,17 @@ pub(crate) fn run(
         } else {
             (position, far)
         };
-        let laid = route_run(p, next, s, e, piece.net, piece.width, piece.layer, mode)?;
+        let laid = route_run(
+            p,
+            next,
+            s,
+            e,
+            piece.net,
+            piece.width,
+            piece.layer,
+            mode,
+            &none_protected,
+        )?;
         if let Some(ids) = laid.get("ids").and_then(Value::as_array) {
             moved.extend(ids.iter().cloned());
         }

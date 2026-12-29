@@ -1,4 +1,4 @@
-//! Built-in interface rule profiles (TOML) and apply/list/read commands.
+//! Built-in interface rule profiles (TOML) and list, add, remove, read and apply commands.
 //!
 //! Profiles supply net classes, pairs, keepouts and companion parts. Built-in
 //! files ship in the crate; the project library and user config folder can
@@ -17,7 +17,8 @@
 use crate::user_config::UserConfig;
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
-    InterfaceProfileDocument, NetClassSpec, Project, collect_unsupported, companion_plan,
+    INTERFACE_PROFILE_RECORD_KIND, InterfaceProfileDocument, InterfaceProfileEntry, NetClassSpec,
+    Project, collect_unsupported, companion_plan,
 };
 use pcbcraft_io::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
@@ -25,11 +26,12 @@ use pcbcraft_io::{
 use pcbcraft_rules::pair_leg_matches_net;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const MAX_PROFILE_ID: usize = 64;
 const MAX_PATH: usize = 4096;
+const MAX_PROFILE_ADD_TEXT: usize = 1024 * 1024;
 
 /// One compiled-in profile body and its stable id slug.
 pub struct BuiltInProfile {
@@ -420,24 +422,217 @@ fn preview_values(doc: &InterfaceProfileDocument) -> Vec<Value> {
     out
 }
 
-/// Lists built-in profiles with id, name, category and summary for pickers.
-pub fn profile_list() -> Value {
-    let profiles: Vec<Value> = BUILT_INS
-        .iter()
-        .filter_map(|b| {
-            let doc = interface_profile_from_toml(b.toml).ok()?;
-            let bus_name = doc.bus.as_ref().map(|bus| bus.name.as_str());
-            Some(json!({
-                "id": doc.profile.id,
-                "name": doc.profile.name,
-                "category": doc.profile.category,
-                "summary": doc.profile.summary,
-                "schema": doc.schema,
-                "bus_name": bus_name,
-            }))
+fn profile_counts(doc: &InterfaceProfileDocument) -> Value {
+    json!({
+        "signal": doc.signal.len(),
+        "net_class": doc.net_class.len(),
+        "pair": doc.pair.len(),
+        "pair_rule": doc.pair_rule.len(),
+        "rule_area": doc.rule_area.len(),
+        "keepout": doc.keepout.len(),
+        "placement": doc.placement.len(),
+        "companion": doc.companion.len(),
+        "check": doc.check.len(),
+        "value_source": doc.value_source.len(),
+    })
+}
+
+fn profile_list_metadata(doc: &InterfaceProfileDocument) -> (String, String, Option<String>) {
+    let record = doc.record.as_ref();
+    let kind = record
+        .map(|r| r.kind.as_str())
+        .filter(|k| !k.is_empty())
+        .or(doc.profile.kind.as_deref())
+        .unwrap_or(INTERFACE_PROFILE_RECORD_KIND)
+        .to_owned();
+    let source = record
+        .map(|r| r.source.as_str())
+        .filter(|s| !s.is_empty())
+        .or(doc.profile.source.as_deref())
+        .unwrap_or("")
+        .to_owned();
+    let date = record
+        .and_then(|r| r.date.as_deref())
+        .or(doc.profile.date.as_deref())
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned);
+    (kind, source, date)
+}
+
+fn profile_list_row(doc: &InterfaceProfileDocument, origin: &str) -> Value {
+    let (kind, source, date) = profile_list_metadata(doc);
+    let bus_name = doc.bus.as_ref().map(|bus| bus.name.as_str());
+    let mut row = json!({
+        "id": doc.profile.id,
+        "kind": kind,
+        "name": doc.profile.name,
+        "origin": origin,
+        "source": source,
+        "counts": profile_counts(doc),
+        "category": doc.profile.category,
+        "summary": doc.profile.summary,
+        "schema": doc.schema,
+        "bus_name": bus_name,
+    });
+    if let Some(date) = date {
+        row["date"] = json!(date);
+    }
+    row
+}
+
+fn user_profile_entries(config: &UserConfig) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(dir) = user_profiles_dir(config) else {
+        return out;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if validate_profile_id(stem).is_err() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        out.push((stem.to_owned(), text));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Lists built-in, user folder and project library profiles with metadata and counts.
+pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
+    let mut by_id: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for builtin in BUILT_INS {
+        if let Ok(doc) = interface_profile_from_toml(builtin.toml) {
+            by_id.insert(
+                doc.profile.id.clone(),
+                ("builtin".into(), builtin.toml.to_string()),
+            );
+        }
+    }
+    for (id, text) in user_profile_entries(config) {
+        by_id.insert(id, ("user".into(), text));
+    }
+    for entry in &p.library.interface_profiles {
+        by_id.insert(entry.id.clone(), ("project".into(), entry.toml.clone()));
+    }
+    let profiles: Vec<Value> = by_id
+        .into_iter()
+        .filter_map(|(_, (origin, text))| {
+            let doc = interface_profile_from_toml(&text).ok()?;
+            Some(profile_list_row(&doc, &origin))
         })
         .collect();
     json!({"profiles": profiles})
+}
+
+fn profile_is_builtin(id: &str) -> bool {
+    BUILT_INS.iter().any(|b| b.id == id)
+}
+
+fn profile_used_on_design(p: &Project, id: &str) -> bool {
+    p.net_classes
+        .iter()
+        .any(|c| c.profile.as_deref() == Some(id))
+        || p.board
+            .diff_pairs
+            .iter()
+            .any(|d| d.profile.as_deref() == Some(id))
+        || p.board
+            .pair_rules
+            .iter()
+            .any(|r| r.profile.as_deref() == Some(id))
+        || p.board
+            .rule_areas
+            .iter()
+            .any(|a| a.profile.as_deref() == Some(id))
+}
+
+/// JSON parameters for `rules.profile_add`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileAddParams {
+    /// Profile TOML as text.
+    pub toml: String,
+}
+
+/// Adds one interface profile to the project library from TOML text.
+pub fn profile_add(p: &mut Project, params: &Value) -> Result<Value, String> {
+    let a: ProfileAddParams = serde_json::from_value(params.clone())
+        .map_err(|e| format!("profile add parameters: {e}"))?;
+    if a.toml.is_empty() || a.toml.len() > MAX_PROFILE_ADD_TEXT {
+        return Err("profile text must be 1 to 1048576 bytes".into());
+    }
+    let doc = interface_profile_from_toml(&a.toml)?;
+    let id = doc.profile.id.clone();
+    if profile_is_builtin(&id) {
+        return Err("built in collections cannot be added to the project library".into());
+    }
+    if p.library
+        .interface_profiles
+        .iter()
+        .any(|entry| entry.id == id)
+    {
+        return Err("that collection is already in the project library".into());
+    }
+    if p.library.interface_profiles.len() >= 64 {
+        return Err("project library supports at most 64 interface profiles".into());
+    }
+    let entry = InterfaceProfileEntry {
+        id: id.clone(),
+        toml: a.toml,
+    };
+    entry.validate()?;
+    p.library.interface_profiles.push(entry);
+    p.library.validate()?;
+    Ok(json!({"id": id, "origin": "project"}))
+}
+
+/// JSON parameters for `rules.profile_remove`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRemoveParams {
+    /// Project library profile id.
+    pub id: String,
+    /// Set when the design still carries rules from this profile.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Removes one interface profile from the project library.
+pub fn profile_remove(p: &mut Project, params: &Value) -> Result<Value, String> {
+    let a: ProfileRemoveParams = serde_json::from_value(params.clone())
+        .map_err(|e| format!("profile remove parameters: {e}"))?;
+    validate_profile_id(&a.id)?;
+    if profile_is_builtin(&a.id) {
+        return Err("built in collections cannot be removed".into());
+    }
+    let Some(pos) = p
+        .library
+        .interface_profiles
+        .iter()
+        .position(|entry| entry.id == a.id)
+    else {
+        return Err("that collection is not in the project library".into());
+    };
+    if profile_used_on_design(p, &a.id) && !a.confirm {
+        return Err(
+            "this collection is applied on the design; set confirm to remove it from the library"
+                .into(),
+        );
+    }
+    p.library.interface_profiles.remove(pos);
+    p.library.validate()?;
+    Ok(json!({"id": a.id, "removed": true}))
 }
 
 /// A profile given as text, held to the file size limit.

@@ -378,6 +378,9 @@ mod tests {
             position: Point::new(0.0, 0.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.tracks.push(track(21, 1, 2.0));
         assert_eq!(codes(&p, "hole_to_copper_npth"), 1);
@@ -397,6 +400,9 @@ mod tests {
             position: Point::new(0.0, 0.0),
             diameter: 0.8,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         assert_eq!(codes(&p, "min_npth"), 1);
         p.board.holes[0].diameter = 1.0;

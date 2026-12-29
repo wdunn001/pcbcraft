@@ -4,6 +4,8 @@ use super::super::bottom_sheet::SheetTab;
 use super::super::*;
 use super::layers::pcb_app;
 use super::support::*;
+use pcbcraft_assistant::Item;
+use pcbcraft_doc::Id;
 
 /// The window the stories draw in (`frame` uses 1440 by 940).
 const WINDOW_HEIGHT: f32 = 940.0;
@@ -127,6 +129,196 @@ fn a_newcomer_gets_the_dragged_height_back_after_folding_the_sheet() -> Result<(
         (again - dragged).abs() < 1.0,
         "opened again, the sheet is {again} high, not the {dragged} it was dragged to"
     );
+    Ok(())
+}
+
+fn prefs_round_trip(app: &App) -> Result<Preferences, String> {
+    let text = serde_json::to_string(&app.preferences).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn frame_paints(output: &egui::FullOutput, needle: &str) -> bool {
+    output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            text.galley.text().contains(needle)
+        } else {
+            false
+        }
+    })
+}
+
+/// Stale artifacts and a folder unique to `tag` for parallel sheet output stories.
+/// `copper_count` gerber plots are queued before a placement file written last.
+fn sheet_output_run_fixtures(
+    app: &mut App,
+    tag: &str,
+    copper_count: usize,
+) -> Result<(Vec<Id>, String), String> {
+    let folder = std::env::temp_dir().join(format!("pcbcraft-sheet-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    app.make_dir = folder.to_string_lossy().into_owned();
+    for i in 0..copper_count {
+        app.run(
+            "artifact.add",
+            json!({
+                "name": format!("Copper plot {i}"),
+                "kind": "copper_plot",
+                "path": format!("copper-{i}.gbr"),
+                "layers": ["F.Cu"]
+            }),
+        );
+    }
+    app.run(
+        "artifact.add",
+        json!({"name": "Bottom placement", "kind": "placement", "path": "placement.txt", "settings": {"side": "bottom"}}),
+    );
+    app.refresh();
+    let expected = copper_count + 1;
+    let ids: Vec<Id> = app.project.artifacts.iter().map(|a| a.id).collect();
+    if ids.len() != expected {
+        return Err(format!("expected {expected} artifacts, got {}", ids.len()));
+    }
+    let dir = app.make_directory();
+    Ok((ids, dir))
+}
+
+#[test]
+fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Pcb);
+    settle(&ctx, &mut app);
+    tap_id(&ctx, &mut app, "button:Expand")?;
+    tap_id(&ctx, &mut app, "tab:Console")?;
+    settle(&ctx, &mut app);
+    let saved = prefs_round_trip(&app)?;
+    let mut reopened = App::create(shared.clone(), saved, None, None);
+    reopened.refresh();
+    reopened.change_tab(Tab::Pcb);
+    settle(&ctx, &mut reopened);
+    assert!(
+        reopened.region().bottom_open,
+        "an expanded sheet should survive preferences save and reload"
+    );
+    assert_eq!(
+        reopened.region().bottom_tab,
+        "console",
+        "the active tab should survive too"
+    );
+    tap_id(&ctx, &mut reopened, "button:Collapse")?;
+    settle(&ctx, &mut reopened);
+    let saved_collapsed = prefs_round_trip(&reopened)?;
+    let mut again = App::create(shared, saved_collapsed, None, None);
+    again.refresh();
+    again.change_tab(Tab::Pcb);
+    settle(&ctx, &mut again);
+    assert!(
+        !again.region().bottom_open,
+        "collapse choice in layout prefs should survive a new session"
+    );
+    assert_eq!(
+        again.region().bottom_tab,
+        "console",
+        "the tab choice should stay when the sheet is folded"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_output_progress_while_fabrication_files_are_written() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "progress", 5)?;
+    app.begin_sheet_output_run(ids, dir);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        frame_paints(&output, "Writing fabrication files"),
+        "the Output tab names the job on the frame right after the run starts"
+    );
+    assert!(
+        frame_paints(&output, "1 of 6"),
+        "the sheet counts files on that same frame"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cancels_fabrication_output_from_the_sheet() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "cancel", 11)?;
+    app.begin_sheet_output_run(ids, dir.clone());
+    authoring::tests::tap(&ctx, &mut app, "Cancel")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.sheet.output_run.is_none(),
+        "Cancel clears the in-flight job"
+    );
+    assert!(
+        app.message.contains("Stopped"),
+        "the status line says the run stopped: {}",
+        app.message
+    );
+    let placement = std::path::Path::new(&dir).join("placement.txt");
+    assert!(
+        !placement.exists(),
+        "Cancel stops before later files are written"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_assistant_tail_in_the_console_tab() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    app.assistant.transcript.items.push(Item::User {
+        text: "What changed on the board?".into(),
+    });
+    app.assistant.transcript.items.push(Item::Assistant {
+        text: "The pour grew on GND.".into(),
+    });
+    app.open_sheet(SheetTab::Console);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "What changed on the board?")?,
+        "the console shows recent assistant messages"
+    );
+    app.assistant.transcript.items.push(Item::Step {
+        id: 1,
+        title: "Pour".into(),
+        state: pcbcraft_assistant::StepState::Done,
+        ms: 3,
+        result: "ok".into(),
+        commands: vec!["board.pour".into()],
+    });
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text(&ctx, &mut app, "board.pour")?,
+        "commands stay hidden until developer detail is on"
+    );
+    tap_id(&ctx, &mut app, "checkbox:Developer detail")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "board.pour")?,
+        "developer detail shows tool commands"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicks_a_finding_row_and_selects_its_copper() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    app.open_sheet(SheetTab::Findings);
+    app.selected = None;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "GND has disconnected copper islands")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(app.tab, Tab::Pcb, "the finding opens the board");
+    assert!(app.selected.is_some(), "the row picks copper on the canvas");
     Ok(())
 }
 

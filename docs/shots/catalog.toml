@@ -4,6 +4,9 @@
 id = "start-screen"
 
 [[shot]]
+id = "start-tabs"
+
+[[shot]]
 id = "first-parts"
 
 [[shot]]

@@ -1,4 +1,5 @@
 //! Pin tables and pad layouts of the built-in PIC parts, typed from the datasheets.
+use pcbcraft_library::listing::{Category, category_from};
 use pcbcraft_library::{
     FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
     generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
@@ -111,6 +112,20 @@ fn pic16f628a_pins_carry_the_datasheet_names() -> Result<(), String> {
 fn pic18f2550_pins_carry_the_datasheet_names() -> Result<(), String> {
     assert_pinout("pic18f2550", "dip28", PIC18F2550)?;
     assert_pinout("pic18f2550", "soic28", PIC18F2550)
+}
+
+#[test]
+fn pic_keywords_stay_under_the_ic_filter_after_placement() -> Result<(), String> {
+    for (id, package) in [
+        ("pic12f675", "dip8"),
+        ("pic16f628a", "dip18"),
+        ("pic18f2550", "dip28"),
+    ] {
+        let part = make(id, package)?;
+        let text = format!("{} {}", part.symbol.keywords, part.symbol.name);
+        assert_eq!(category_from("", &text), Category::IcMcu, "{id} {package}");
+    }
+    Ok(())
 }
 
 #[test]

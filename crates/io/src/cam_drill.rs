@@ -1077,12 +1077,18 @@ mod tests {
             position: Point::new(20.0, 15.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.holes.push(Hole {
             id: 3,
             position: Point::new(30.0, 20.0),
             diameter: 2.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p
     }
@@ -1202,6 +1208,9 @@ mod tests {
             position: from,
             diameter,
             end: Some(to),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p
     }

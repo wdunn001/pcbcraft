@@ -103,7 +103,10 @@ pub fn toolpath_gap_findings(
                     ),
                     objects: vec![],
                     hint: Some("Move the toolpaths apart or reduce the clearance.".into()),
-                    markers: FindingMarkers::default(),
+                    markers: FindingMarkers {
+                        place_mm: Some([at_x, at_y]),
+                        ..FindingMarkers::default()
+                    },
                 });
                 if result.len() >= 50 {
                     return result;
@@ -138,6 +141,7 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "toolpath_gap");
         assert!(findings[0].message.contains("0.400 mm"));
+        assert_eq!(findings[0].markers.place_mm, Some([5.0, 0.2]));
     }
 
     #[test]

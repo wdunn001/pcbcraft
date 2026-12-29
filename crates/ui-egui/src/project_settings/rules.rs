@@ -9,6 +9,8 @@
 //! - crates/doc/src/fab.rs (`FabRules`, `fab_preset`, `fab_preset_list`)
 //! - crates/engine/src/lib.rs for `rules.preset_apply`
 //! - crates/engine/src/lib.rs for `board.rules.set`
+//! - crates/engine/src/lib.rs for `board.layer_connection.set`
+//! - crates/doc/src/layer_connection.rs
 //! - crates/engine/src/lib.rs for `rules.severity`
 //! - crates/engine/src/lib.rs for `checks.custom_add`
 //! - crates/engine/src/lib.rs for `checks.custom_remove`
@@ -20,13 +22,16 @@ use super::{
     NAME_WIDTH, NUMBER_WIDTH, SELECT_NARROW, SELECT_WIDE, control_width, ghost, mm_spec, note, num,
     secondary,
 };
+use crate::ui_kit::button::{Size, secondary_button};
 use crate::ui_kit::card::card;
 use crate::ui_kit::form_row::{FormWidth, form_row};
 use crate::ui_kit::number_field::NumberSpec;
 use crate::ui_kit::rows::{table_head, table_row};
 use crate::ui_kit::select::select;
 use crate::{App, CUSTOM_MEASURES, custom_measure_line, human_code, theme};
-use pcbcraft_doc::{FabRules, fab_preset, fab_preset_list};
+use pcbcraft_doc::{
+    FabRules, LayerConnection, LayerConnectionMethod, ViaRivet, fab_preset, fab_preset_list,
+};
 use pcbcraft_text::t;
 use serde_json::{Value, json};
 
@@ -147,6 +152,8 @@ impl App {
     /// - Write limits into the project directly.
     pub(super) fn settings_rules(&mut self, ui: &mut egui::Ui) {
         self.settings_preset(ui);
+        ui.add_space(theme::SPACE[1]);
+        self.settings_layer_connection(ui);
         ui.add_space(theme::SPACE[1]);
         let rules = self.project.board.rules.clone().unwrap_or_default();
         let paired = ui.available_width() >= 520.0;
@@ -297,6 +304,240 @@ impl App {
                 self.severity_rows(ui, &STRICTNESS);
             },
         )
+    }
+
+    fn push_layer_connection(&mut self, next: LayerConnection) {
+        if let Ok(body) = serde_json::to_value(&next) {
+            self.settings_run("board.layer_connection.set", body);
+        }
+    }
+
+    /// How vias join the two board sides: plated holes, rivets or soldered wire.
+    fn settings_layer_connection(&mut self, ui: &mut egui::Ui) {
+        let conn = self.project.board.layer_connection.clone();
+        card(
+            ui,
+            &t!("settings.project.layer_connection.title"),
+            Some(&t!("settings.project.layer_connection.caption")),
+            |_| {},
+            |ui| {
+                let methods = [
+                    LayerConnectionMethod::Plated,
+                    LayerConnectionMethod::Rivet,
+                    LayerConnectionMethod::SolderedWire,
+                ];
+                let labels: Vec<String> = methods
+                    .iter()
+                    .map(|m| match m {
+                        LayerConnectionMethod::Plated => {
+                            t!("settings.project.layer_connection.plated")
+                        }
+                        LayerConnectionMethod::Rivet => {
+                            t!("settings.project.layer_connection.rivet")
+                        }
+                        LayerConnectionMethod::SolderedWire => {
+                            t!("settings.project.layer_connection.wire")
+                        }
+                    })
+                    .collect();
+                let options: Vec<&str> = labels.iter().map(String::as_str).collect();
+                let mut at = methods.iter().position(|m| *m == conn.method).unwrap_or(0);
+                let before = at;
+                let name = t!("settings.project.layer_connection.method");
+                form_row(ui, FormWidth::Page, &name, None, None, |ui| {
+                    select(
+                        ui,
+                        "ps-layer-connection-method",
+                        &mut at,
+                        &options,
+                        &name,
+                        &t!("settings.project.layer_connection.method.tip"),
+                        SELECT_WIDE,
+                    );
+                });
+                if at != before {
+                    let mut next = conn.clone();
+                    next.method = methods[at].clone();
+                    if next.method != LayerConnectionMethod::Rivet {
+                        next.rivet.clear();
+                        next.via_rivet = None;
+                        next.rivet_clearance_mm = None;
+                        next.rivet_flare_mm = None;
+                    }
+                    self.push_layer_connection(next);
+                    return;
+                }
+                if conn.method != LayerConnectionMethod::Rivet {
+                    return;
+                }
+                let mut next = conn.clone();
+                let mut names = vec![t!("laser.rivet.none")];
+                names.extend(next.rivet.iter().map(|r| r.name.clone()));
+                let name_opts: Vec<&str> = names.iter().map(String::as_str).collect();
+                let mut pick = next
+                    .via_rivet
+                    .as_ref()
+                    .and_then(|n| name_opts.iter().position(|label| *label == n))
+                    .unwrap_or(0);
+                let pick_before = pick;
+                form_row(
+                    ui,
+                    FormWidth::Page,
+                    &t!("laser.rivet.used"),
+                    None,
+                    None,
+                    |ui| {
+                        select(
+                            ui,
+                            "ps-layer-connection-rivet",
+                            &mut pick,
+                            &name_opts,
+                            &t!("laser.rivet.used"),
+                            &t!("laser.rivet.used.tip"),
+                            SELECT_WIDE,
+                        );
+                    },
+                );
+                if pick != pick_before {
+                    next.via_rivet = (pick > 0).then(|| names[pick].clone());
+                    self.push_layer_connection(next);
+                    return;
+                }
+                let mm = NumberSpec {
+                    unit: "mm",
+                    min: 0.0,
+                    max: 5.0,
+                    step: 0.01,
+                    places: 2,
+                    width: control_width(ui, NUMBER_WIDTH),
+                };
+                let clearance = next.rivet_clearance_mm.unwrap_or(0.05);
+                if let Some(v) = form_row(
+                    ui,
+                    FormWidth::Page,
+                    &t!("settings.project.layer_connection.clearance"),
+                    None,
+                    None,
+                    |ui| {
+                        num(
+                            ui,
+                            "ps-rivet-clearance",
+                            clearance,
+                            &mm,
+                            &t!("settings.project.layer_connection.clearance"),
+                            &t!("settings.project.layer_connection.clearance.tip"),
+                        )
+                    },
+                ) {
+                    next.rivet_clearance_mm = Some(v);
+                    self.push_layer_connection(next);
+                    return;
+                }
+                let flare = next.rivet_flare_mm.unwrap_or(0.3);
+                if let Some(v) = form_row(
+                    ui,
+                    FormWidth::Page,
+                    &t!("settings.project.layer_connection.flare"),
+                    None,
+                    None,
+                    |ui| {
+                        num(
+                            ui,
+                            "ps-rivet-flare",
+                            flare,
+                            &mm,
+                            &t!("settings.project.layer_connection.flare"),
+                            &t!("settings.project.layer_connection.flare.tip"),
+                        )
+                    },
+                ) {
+                    next.rivet_flare_mm = Some(v);
+                    self.push_layer_connection(next);
+                    return;
+                }
+                egui::Grid::new("ps-layer-connection-rivet-grid")
+                    .num_columns(5)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label(t!("laser.rivet.size"));
+                        ui.label(t!("laser.rivet.barrel"));
+                        ui.label(t!("laser.rivet.length"));
+                        ui.label(t!("laser.rivet.head"));
+                        ui.label(t!("laser.rivet.pad"));
+                        ui.end_row();
+                        let rivet_mm = NumberSpec {
+                            unit: "mm",
+                            min: 0.1,
+                            max: 20.0,
+                            step: 0.1,
+                            places: 2,
+                            width: control_width(ui, NUMBER_WIDTH),
+                        };
+                        for i in 0..next.rivet.len() {
+                            let name = next.rivet[i].name.clone();
+                            ui.label(&name);
+                            let tip = t!("laser.rivet.used.tip");
+                            let salt = ("ps-rivet-barrel", name.clone());
+                            if let Some(v) =
+                                num(ui, salt, next.rivet[i].barrel_mm, &rivet_mm, &name, &tip)
+                            {
+                                next.rivet[i].barrel_mm = v;
+                                self.push_layer_connection(next.clone());
+                            }
+                            let salt = ("ps-rivet-length", name.clone());
+                            if let Some(v) =
+                                num(ui, salt, next.rivet[i].length_mm, &rivet_mm, &name, &tip)
+                            {
+                                next.rivet[i].length_mm = v;
+                                self.push_layer_connection(next.clone());
+                            }
+                            let head = next.rivet[i].head_mm.unwrap_or(0.0);
+                            let head_spec = NumberSpec {
+                                unit: "mm",
+                                min: 0.0,
+                                max: 20.0,
+                                step: 0.1,
+                                places: 2,
+                                width: control_width(ui, NUMBER_WIDTH),
+                            };
+                            let salt = ("ps-rivet-head", name.clone());
+                            if let Some(v) = num(ui, salt, head, &head_spec, &name, &tip) {
+                                next.rivet[i].head_mm = (v > 0.0).then_some(v);
+                                self.push_layer_connection(next.clone());
+                            }
+                            let pad = next.rivet[i]
+                                .pad_mm
+                                .unwrap_or(next.rivet[i].barrel_mm * 2.0);
+                            let salt = ("ps-rivet-pad", name.clone());
+                            if let Some(v) = num(ui, salt, pad, &rivet_mm, &name, &tip) {
+                                next.rivet[i].pad_mm = Some(v);
+                                self.push_layer_connection(next.clone());
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if secondary_button(
+                    ui,
+                    None,
+                    &t!("laser.rivet.add"),
+                    &t!("laser.rivet.add.tip"),
+                    Size::Small,
+                    true,
+                )
+                .clicked()
+                {
+                    let number = next.rivet.len() + 1;
+                    next.rivet.push(ViaRivet {
+                        name: format!("rivet {number}"),
+                        barrel_mm: 1.0,
+                        length_mm: 3.0,
+                        head_mm: None,
+                        pad_mm: None,
+                    });
+                    self.push_layer_connection(next);
+                }
+            },
+        );
     }
 
     /// The preset picker and the line saying where the preset's numbers come from.

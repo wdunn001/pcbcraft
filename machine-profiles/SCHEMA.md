@@ -53,7 +53,7 @@ Only the section that matches `kind` may be populated. Other kind sections must 
 
 Table `[laser]` with optional `field_x_mm`, `field_y_mm`, `source_watts`, `wavelength_nm`.
 
-Array of tables `[[laser.rivet]]` (at most 64): the hollow rivet sizes on hand, each with `name`, `barrel_mm` (outer diameter), `length_mm`, optional `head_mm` and optional `pad_mm` (the via pad new vias take; twice the barrel when absent). With a rivet picked, new vias on the design take that pad and the hole as their size unless the net class states one. `via_rivet` in `[laser]` names the one used for vias. The hole drilled is the barrel plus `rivet_clearance_mm` (default 0.05), and the rivet must reach `rivet_flare_mm` (default 0.3) past the board. Both are defaults to adjust.
+Rivet sizes and how vias join the two board sides live on the board design rules, not in a machine profile. Older profiles may still list `[[laser.rivet]]` and `via_rivet`; loading a design moves those onto the board and clears them from project machines.
 
 Array of tables `[[laser.operation]]` (at most 64 rows). `source` is a link to where the values came from, or words for who set them; an operation without it is marked as needing a test grid.
 

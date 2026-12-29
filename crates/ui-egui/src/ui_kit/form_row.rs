@@ -7,6 +7,7 @@
 //! Local rules: the unit goes inside the control; the divider is `line` at 55 percent.
 //!
 //! # Dependencies
+//! - crates/text/src/lib.rs (`active_direction`)
 //! - crates/ui-egui/src/theme.rs
 //! - crates/ui-egui/src/ui_kit/icons.rs
 //! - crates/ui-egui/src/ui_kit/checkbox.rs
@@ -61,6 +62,7 @@ const PAGE_STACK_BELOW: f32 = 360.0;
 /// - The returned value is whatever `control` returns.
 ///
 /// # Dependencies
+/// - crates/text/src/lib.rs (`active_direction`)
 /// - crates/ui-egui/src/theme.rs
 ///
 /// # Do not
@@ -82,54 +84,68 @@ pub fn form_row<R>(
     {
         return stacked_row(ui, label, hint, error, control);
     }
+    let rtl = pcbcraft_text::active_direction() == pcbcraft_text::Direction::Rtl;
+    let label_block = |ui: &mut Ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(width.label_width(), h),
+            Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(Vec2::new(width.label_width(), h));
+                if let Some(hint) = hint {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space(4.0);
+                        ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                        ui.label(fonts::caption(hint).color(t.muted));
+                    });
+                } else {
+                    ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                }
+            },
+        );
+    };
+    let control_w = (total - width.label_width()).max(0.0);
+    let control_block = |ui: &mut Ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(control_w, h),
+            Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_size(Vec2::new(control_w, h));
+                if error.is_none() {
+                    return control(ui);
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space((h - theme::CONTROL_HEIGHT) / 2.0);
+                    let r = control(ui);
+                    if let Some(error) = error {
+                        ui.horizontal(|ui| {
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::splat(ICON_SIZE), Sense::hover());
+                            (icons::ERROR.0)(ui.painter(), r, t.red);
+                            ui.add_space(4.0);
+                            ui.label(fonts::caption(error).color(t.red));
+                        });
+                    }
+                    r
+                })
+                .inner
+            },
+        )
+        .inner
+    };
     let result = ui
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.set_min_height(h);
-            ui.allocate_ui_with_layout(
-                Vec2::new(width.label_width(), h),
-                Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_min_size(Vec2::new(width.label_width(), h));
-                    if let Some(hint) = hint {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(4.0);
-                            ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
-                            ui.label(fonts::caption(hint).color(t.muted));
-                        });
-                    } else {
-                        ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
-                    }
-                },
-            );
-            ui.allocate_ui_with_layout(
-                Vec2::new((total - width.label_width()).max(0.0), h),
-                Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_min_size(Vec2::new((total - width.label_width()).max(0.0), h));
-                    if error.is_none() {
-                        return control(ui);
-                    }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add_space((h - theme::CONTROL_HEIGHT) / 2.0);
-                        let r = control(ui);
-                        if let Some(error) = error {
-                            ui.horizontal(|ui| {
-                                let (r, _) =
-                                    ui.allocate_exact_size(Vec2::splat(ICON_SIZE), Sense::hover());
-                                (icons::ERROR.0)(ui.painter(), r, t.red);
-                                ui.add_space(4.0);
-                                ui.label(fonts::caption(error).color(t.red));
-                            });
-                        }
-                        r
-                    })
-                    .inner
-                },
-            )
-            .inner
+            if rtl {
+                let result = control_block(ui);
+                label_block(ui);
+                result
+            } else {
+                label_block(ui);
+                control_block(ui)
+            }
         })
         .inner;
     let bottom = ui.min_rect().max.y;
@@ -216,17 +232,24 @@ pub fn toggle_row(
     let total = ui.available_width();
     let start = ui.cursor().min;
     let h = width.row_height();
+    let rtl = pcbcraft_text::active_direction() == pcbcraft_text::Direction::Rtl;
     let response = ui
         .allocate_ui_with_layout(
             Vec2::new(total, h),
             Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_size(Vec2::new(total, h));
-                ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    super::checkbox::checkbox(ui, checked, label, tip)
-                })
-                .inner
+                if rtl {
+                    let response = super::checkbox::checkbox(ui, checked, label, tip);
+                    ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                    response
+                } else {
+                    ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        super::checkbox::checkbox(ui, checked, label, tip)
+                    })
+                    .inner
+                }
             },
         )
         .inner;

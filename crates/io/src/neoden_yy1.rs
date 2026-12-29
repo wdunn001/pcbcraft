@@ -764,6 +764,7 @@ mod tests {
             name: "Lean".into(),
             note: None,
             dnp: vec![2],
+            omitted_parts: Default::default(),
             footprints: vec![],
         });
         let mut opts = native();
