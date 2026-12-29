@@ -2769,10 +2769,10 @@ pub(crate) fn related_weakly(env: &Env, r: &Row) -> bool {
         return true;
     }
     if let Some(ids) = &r.run_tracks {
-        if let Some(id) = env.selected {
-            if ids.contains(&id) {
-                return true;
-            }
+        if let Some(id) = env.selected
+            && ids.contains(&id)
+        {
+            return true;
         }
         for id in ids {
             if crate::selection::object_level(sel, rel, *id) == crate::selection::Level::Weak {
