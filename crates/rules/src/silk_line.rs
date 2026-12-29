@@ -13,7 +13,7 @@
 //! Dependencies: `crates/doc/src/lib.rs` (`Project`, `Footprint`, `Component`),
 //! `crates/doc/src/fab.rs` (`FabRules`), `crates/library/src/lib.rs`
 //! (`FootprintDefinition`, `Graphic`).
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Id, Project};
 use pcbcraft_library::Graphic;
 
@@ -88,6 +88,7 @@ pub(crate) fn silk_line_findings(project: &Project) -> Vec<Finding> {
             ),
             objects: vec![f.id],
             hint: Some("Make the silk line thicker or remove it.".into()),
+            markers: FindingMarkers::default(),
         });
     }
     result

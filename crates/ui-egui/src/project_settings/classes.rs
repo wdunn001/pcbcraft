@@ -6,7 +6,13 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`NetClass`, `ClassPairRule`)
-//! - crates/engine/src/lib.rs (`netclass.add`, `netclass.set`, `netclass.clearance`, `netclass.remove`, `netclass.assign`, `rules.class_pair_set`, `rules.class_pair_remove`)
+//! - crates/engine/src/lib.rs for `netclass.add`
+//! - crates/engine/src/lib.rs for `netclass.set`
+//! - crates/engine/src/lib.rs for `netclass.clearance`
+//! - crates/engine/src/lib.rs for `netclass.remove`
+//! - crates/engine/src/lib.rs for `netclass.assign`
+//! - crates/engine/src/lib.rs for `rules.class_pair_set`
+//! - crates/engine/src/lib.rs for `rules.class_pair_remove`
 //!
 //! # Do not
 //! - Offer a pair of one class with itself. The engine refuses it.
@@ -57,7 +63,8 @@ impl App {
     /// - Every number is its own engine command, so each edit is one undo step.
     ///
     /// # Dependencies
-    /// - crates/ui-egui/src/ui_kit/card.rs, chip.rs
+    /// - crates/ui-egui/src/ui_kit/card.rs
+    /// - crates/ui-egui/src/ui_kit/chip.rs
     ///
     /// # Do not
     /// - Hold a copy of a class; read it from the project each frame.
@@ -322,9 +329,10 @@ impl App {
         card(
             ui,
             &t!("settings.project.pairs"),
-            Some(&t!("settings.project.pairs.caption")),
+            None,
             |_| {},
             |ui| {
+                note(ui, t!("settings.project.pairs.caption"));
                 if self.project.class_pairs.is_empty() {
                     note(ui, t!("settings.project.pairs.empty"));
                 }

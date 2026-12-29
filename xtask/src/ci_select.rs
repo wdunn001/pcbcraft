@@ -517,6 +517,7 @@ mod tests {
             "Cargo.lock",
             ".github/workflows/ci.yml",
             ".config/nextest.toml",
+            "xtask/src/lib.rs",
             "xtask/src/main.rs",
             "xtask/data/src/main.rs",
             "crates/doc/src/lib.rs",

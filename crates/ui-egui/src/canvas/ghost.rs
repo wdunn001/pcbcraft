@@ -16,7 +16,9 @@
 //! - crates/ui-egui/src/library.rs (the preview painters)
 //! - crates/ui-egui/src/library_dock.rs (`Card`, cached symbol paths)
 //! - crates/ui-egui/src/canvas/sheet.rs (power symbols)
-//! - crates/ui-egui/src/pad_tool.rs, via_tool.rs, pour_panel.rs (board ghosts)
+//! - crates/ui-egui/src/pad_tool.rs
+//! - crates/ui-egui/src/via_tool.rs
+//! - crates/ui-egui/src/pour_panel.rs
 //!
 //! # Do not
 //! - Copy a painter here; call the one the real item uses.

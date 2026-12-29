@@ -63,6 +63,7 @@ mod snapmaker;
 pub mod source_cache;
 mod summary;
 mod teardrop;
+mod track_follow;
 mod track_round;
 mod tuning;
 pub mod user_config;
@@ -105,6 +106,28 @@ impl From<String> for Error {
         Self::Invalid(s)
     }
 }
+
+static COMPANION_CAD_LAUNCHER_OVERRIDE: std::sync::Mutex<Option<String>> =
+    std::sync::Mutex::new(None);
+
+/// Overrides the companion CAD launcher program for integration tests.
+#[doc(hidden)]
+pub fn set_companion_cad_launcher_override(program: Option<String>) {
+    if let Ok(mut guard) = COMPANION_CAD_LAUNCHER_OVERRIDE.lock() {
+        *guard = program;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn companion_cad_launcher_program() -> String {
+    if let Ok(guard) = COMPANION_CAD_LAUNCHER_OVERRIDE.lock()
+        && let Some(program) = guard.as_deref().filter(|p| !p.is_empty())
+    {
+        return program.to_owned();
+    }
+    std::env::var("PCBCRAFT_COMPANION_CAD").unwrap_or_else(|_| "solidcraft".into())
+}
+
 /// One engine command: the id and its JSON parameters.
 ///
 /// # Rules
@@ -1660,6 +1683,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "board.track_width.set",
+            "Set the default routed track width for nets in no class, in millimetres",
+            schema(
+                json!({"track_width":{"type":"number","exclusiveMinimum":0,"maximum":100}}),
+                &["track_width"],
+            ),
+        ),
+        (
             "board.rules.set",
             "Set the board default copper clearance and recorded fabrication minimums in millimetres",
             schema(
@@ -1726,7 +1757,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "footprint.move",
-            "Move a board footprint; existing routed tracks stay fixed",
+            "Move a board footprint; tracks and vias joined to its pads follow, and locked copper is kept and led to the new place",
             schema(
                 json!({"id":id_schema(),"position":point_schema()}),
                 &["id", "position"],
@@ -1734,7 +1765,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "footprint.rotate",
-            "Set footprint rotation in degrees; existing tracks stay fixed",
+            "Set footprint rotation in degrees; tracks and vias joined to its pads follow",
             schema(
                 json!({"id":id_schema(),"degrees":{"type":"number"}}),
                 &["id", "degrees"],
@@ -2293,9 +2324,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "rules.severity",
-            "Change how one check code reports: error, warning, or off to silence it; null or omitting severity restores its default",
+            "Change how one check code reports: error, warning, info, or off to silence it; null or omitting severity restores its default",
             schema(
-                json!({"code":{"type":"string","description":"check code: unassigned_pin, single_pin_net, pin_conflict, undriven_input, clearance, copper_short, track_on_different_layer_pad, pad_clearance_bound, board_edge, cutout_clearance, track_width, track_length, stub_length, acute_angle, unrouted, missing_footprint, panel_copper_near_score, panel_component_near_score, panel_tab_too_narrow, panel_too_large_for_assembler, panel_missing_fiducials"},"severity":{"type":["string","null"],"enum":["error","warning","off",null]}}),
+                json!({"code":{"type":"string","description":"check code: unassigned_pin, single_pin_net, pin_conflict, undriven_input, clearance, copper_short, track_on_different_layer_pad, pad_clearance_bound, board_edge, cutout_clearance, track_width, track_length, stub_length, acute_angle, unrouted, missing_footprint, panel_copper_near_score, panel_component_near_score, panel_tab_too_narrow, panel_too_large_for_assembler, panel_missing_fiducials"},"severity":{"type":["string","null"],"enum":["error","warning","info","off",null]}}),
                 &["code"],
             ),
         ),
@@ -3450,6 +3481,22 @@ impl Session {
             self.next_id = next;
         }
         Ok(json!({"revision":self.revision,"results":results}))
+    }
+    /// The design as `commands` would leave it, with wiring and copper
+    /// settled, without committing anything: no revision bump, no undo entry.
+    /// A drag draws this while the pointer is held.
+    pub fn preview(&self, commands: &[Command]) -> Result<Project, Error> {
+        let mut candidate = self.project.clone();
+        let mut next = self.next_id;
+        follow::apply(
+            &self.config,
+            &self.project,
+            &mut candidate,
+            &mut next,
+            commands,
+            self.revision,
+        )?;
+        Ok(candidate)
     }
     /// Run one command on a scratch copy and return its result without
     /// committing anything: no revision bump, no undo entry. For read
@@ -4698,13 +4745,27 @@ struct ComponentInPlacementParams {
 struct BoardClearanceParams {
     clearance: f64,
 }
+/// Parameters of `board.track_width.set`: set the default routed width for unclassified nets.
+///
+/// # Rules
+/// - Width is a positive distance in millimetres within the fabrication range.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardTrackWidthParams {
+    track_width: f64,
+}
 /// Move one object by (dx, dy) millimetres: a part, footprint, track, via,
-/// zone, cutout, datum, board text or drawn graphic. Shared by `object.nudge`
+/// zone, cutout, mounting hole, assembly mark, net tie, rule area, datum, board
+/// text, drawn graphic, schematic label or port. Shared by `object.nudge`
 /// and `object.group_translate` so both honour the same lock and range rules.
 ///
 /// # Rules
 /// - A locked object (`Project::is_locked`) is refused, never skipped.
 /// - A result outside the valid coordinate range is refused.
+/// - A junction label must land on a vertex of a drawn wire of its net.
 /// - A board cut-out must still pass `Cutout::check` after the move.
 ///
 /// # Dependencies
@@ -4713,7 +4774,7 @@ struct BoardClearanceParams {
 /// # Do not
 /// - Bound the distance here; the calling command owns that check.
 fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Error> {
-    if p.is_groupable(id) && p.is_locked(id) {
+    if p.is_locked(id) {
         return Err(Error::Invalid("the object is locked".into()));
     }
     let shift = |pt: Point| Point::new(pt.x + dx, pt.y + dy);
@@ -4792,13 +4853,54 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
         *c = moved;
         return Ok(());
     }
-    if let Some(d) = p.board.datums.iter_mut().find(|d| d.id == id) {
-        let position = shift(d.position);
+    if p.board.datums.iter().any(|d| d.id == id) {
+        let linked_hole = p
+            .board
+            .datums
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.hole);
+        if let Some(hole_id) = linked_hole
+            && let Some(h) = p.board.holes.iter_mut().find(|h| h.id == hole_id)
+        {
+            let position = shift(h.position);
+            if !position.valid() {
+                return Err(Error::Invalid("nudged position is out of range".into()));
+            }
+            h.position = position;
+            if let Some(d) = p.board.datums.iter_mut().find(|d| d.id == id) {
+                d.position = position;
+            }
+            return Ok(());
+        }
+        let datum = p
+            .board
+            .datums
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(missing)?;
+        let position = shift(datum.position);
         if !position.valid() {
             return Err(Error::Invalid("nudged position is out of range".into()));
         }
-        d.position = position;
-        d.hole = None;
+        datum.position = position;
+        datum.hole = None;
+        return Ok(());
+    }
+    if let Some(index) = p.labels.iter().position(|l| l.id == id) {
+        let label = &p.labels[index];
+        let position = shift(label.position);
+        if !position.valid() {
+            return Err(Error::Invalid("nudged position is out of range".into()));
+        }
+        if label.kind == "junction"
+            && !pcbcraft_doc::junction_on_wire_vertex(p, label.net, position)
+        {
+            return Err(Error::Invalid(
+                "junction must sit on a vertex of a drawn wire of its net".into(),
+            ));
+        }
+        p.labels[index].position = position;
         return Ok(());
     }
     if let Some(t) = p.board.texts.iter_mut().find(|t| t.id == id) {
@@ -4807,6 +4909,45 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
             return Err(Error::Invalid("nudged position is out of range".into()));
         }
         t.position = position;
+        return Ok(());
+    }
+    let moved = |pt: Point| {
+        let to = shift(pt);
+        if to.valid() {
+            Ok(to)
+        } else {
+            Err(Error::Invalid("nudged position is out of range".into()))
+        }
+    };
+    if let Some(h) = p.board.holes.iter_mut().find(|h| h.id == id) {
+        let (position, end) = (moved(h.position)?, h.end.map(moved).transpose()?);
+        (h.position, h.end) = (position, end);
+        return Ok(());
+    }
+    if let Some(f) = p.board.fiducials.iter_mut().find(|f| f.id == id) {
+        f.position = moved(f.position)?;
+        return Ok(());
+    }
+    if let Some(t) = p.board.netties.iter_mut().find(|t| t.id == id) {
+        t.position = moved(t.position)?;
+        return Ok(());
+    }
+    if let Some(a) = p.board.rule_areas.iter_mut().find(|a| a.id == id) {
+        if a.footprint_ref.is_some() {
+            return Err(Error::Invalid(
+                "the area is attached to a part and moves with it".into(),
+            ));
+        }
+        let corner = moved(Point::new(a.region.x, a.region.y))?;
+        moved(Point::new(
+            a.region.x + a.region.width,
+            a.region.y + a.region.height,
+        ))?;
+        (a.region.x, a.region.y) = (corner.x, corner.y);
+        return Ok(());
+    }
+    if let Some(q) = p.ports.iter_mut().find(|q| q.id == id) {
+        q.position = moved(q.position)?;
         return Ok(());
     }
     Err(missing())
@@ -7059,7 +7200,7 @@ fn bom_group_default() -> bool {
 /// Parameters of `rules.severity`: set or clear the severity override for one check code.
 ///
 /// # Rules
-/// - `code` is 1 to 32 bytes. `severity` is `error`, `warning` or `off` when present.
+/// - `code` is 1 to 32 bytes. `severity` is `error`, `warning`, `info` or `off` when present.
 /// - Omitting `severity` removes the override. At most 64 codes may hold an override.
 ///
 /// # Dependencies
@@ -8231,6 +8372,7 @@ pub fn bom_export(p: &Project, params: &Value) -> Result<Value, Error> {
         variant: a.variant.clone(),
         ids: a.ids.clone(),
         group: a.group,
+        skip_variant_dnp: true,
     };
     if a.ids.len() > 4096 {
         return Err(Error::Invalid(
@@ -10029,15 +10171,12 @@ fn pair_mode() -> route::Mode {
 struct Object {
     id: Id,
 }
-fn default_width() -> f64 {
-    0.35
-}
 /// Track width to use when a command leaves width out: the width of the net's
-/// class, or the standard width for unclassified nets.
+/// class, or the board default for unclassified nets.
 pub(crate) fn class_width(p: &Project, net: Id) -> f64 {
     p.net_class(net)
         .map(|class| class.width)
-        .unwrap_or_else(default_width)
+        .unwrap_or(p.board.track_width)
 }
 fn class_via_size(p: &Project, net: Id) -> Result<(f64, f64), Error> {
     let class = p.net_class(net);
@@ -10135,6 +10274,7 @@ fn command_never_edits(command: &str) -> bool {
         command,
         "library.export"
             | "library.footprint.export_body_step"
+            | "library.companion.open_project"
             | "selection.copy_text"
             | "plugins.export"
             | "plugins.approve"
@@ -11415,7 +11555,7 @@ fn label_style(kind: &str, style: Option<&str>) -> Result<String, Error> {
 /// - The name is 1 to 128 bytes after trimming and holds no control characters.
 ///
 /// # Dependencies
-/// - crates/engine/src/lib.rs (`net.rename` applies the same length bound)
+/// - crates/engine/src/lib.rs for `net.rename` applies the same length bound
 ///
 /// # Do not
 /// - Store the untrimmed text: a stray space would make two labels of one
@@ -12650,6 +12790,7 @@ fn run_command(
         | "board.resize"
         | "board.set_rectangle"
         | "board.clearance.set"
+        | "board.track_width.set"
         | "board.rules.set"
         | "board.fab_limits.set"
         | "footprint.move"
@@ -16681,11 +16822,7 @@ fn run_command_part_7(
                     .map(|tee| tee.at)
                     .or_else(|| a.points.last().copied())
                     .ok_or_else(missing)?;
-                if !p
-                    .drawn_wires
-                    .iter()
-                    .any(|w| w.net == Some(net) && w.points.contains(&at))
-                {
+                if !pcbcraft_doc::junction_on_wire_vertex(p, net, at) {
                     return Err(Error::Invalid(
                         "junction must sit on a vertex of a drawn wire of its net".into(),
                     ));
@@ -16721,6 +16858,28 @@ fn run_command_part_7(
                 .position(|w| w.id == a.id)
                 .ok_or_else(missing)?;
             let wire = &p.drawn_wires[index];
+            if let Some(vertex) = wire
+                .points
+                .iter()
+                .position(|point| point.distance(a.at) < WIRE_ENDPOINT_SNAP)
+            {
+                if vertex == 0 || vertex + 1 == wire.points.len() {
+                    return Err(Error::Invalid(
+                        "split point must lie on the wire, clear of its ends".into(),
+                    ));
+                }
+                let id = allocate(next)?;
+                let net = wire.net;
+                let head = wire.points[..=vertex].to_vec();
+                let tail = wire.points[vertex..].to_vec();
+                p.drawn_wires[index].points = head;
+                p.drawn_wires.push(DrawnWire {
+                    id,
+                    net,
+                    points: tail,
+                });
+                return Ok(json!({"id":id,"kept":a.id}));
+            }
             let segment = (0..wire.points.len() - 1)
                 .find(|i| {
                     let (from, to) = (wire.points[*i], wire.points[*i + 1]);
@@ -17079,7 +17238,7 @@ fn run_command_part_8(
         }
         "object.set_locked" => {
             let a: LockParams = parse(params)?;
-            if !p.is_groupable(a.id) {
+            if !p.is_lockable(a.id) {
                 return Err(missing());
             }
             if let Some(f) = p.board.footprints.iter_mut().find(|f| f.id == a.id) {
@@ -18854,12 +19013,7 @@ fn run_command_part_11(
                     "a private net cannot carry a power or global symbol".into(),
                 ));
             }
-            if a.kind == "junction"
-                && !p
-                    .drawn_wires
-                    .iter()
-                    .any(|w| w.net == Some(net) && w.points.contains(&a.position))
-            {
+            if a.kind == "junction" && !pcbcraft_doc::junction_on_wire_vertex(p, net, a.position) {
                 return Err(Error::Invalid(
                     "junction must sit on a vertex of a drawn wire of its net".into(),
                 ));
@@ -18982,11 +19136,11 @@ fn run_command_part_11(
                 .position(|l| l.id == a.id)
                 .ok_or_else(missing)?;
             let label = &p.labels[index];
+            if p.is_locked(a.id) {
+                return Err(Error::Invalid("the object is locked".into()));
+            }
             if label.kind == "junction"
-                && !p
-                    .drawn_wires
-                    .iter()
-                    .any(|w| w.net == Some(label.net) && w.points.contains(&a.position))
+                && !pcbcraft_doc::junction_on_wire_vertex(p, label.net, a.position)
             {
                 return Err(Error::Invalid(
                     "junction must sit on a vertex of a drawn wire of its net".into(),
@@ -19088,10 +19242,7 @@ fn run_command_part_11(
                 ));
             }
             if kind == "junction"
-                && !p
-                    .drawn_wires
-                    .iter()
-                    .any(|w| w.net == Some(net) && w.points.contains(&p.labels[index].position))
+                && !pcbcraft_doc::junction_on_wire_vertex(p, net, p.labels[index].position)
             {
                 return Err(Error::Invalid(
                     "junction must sit on a vertex of a drawn wire of its net".into(),
@@ -21899,10 +22050,10 @@ fn run_command_part_16(
             }
             if a.severity
                 .as_deref()
-                .is_some_and(|s| !matches!(s, "error" | "warning" | "off"))
+                .is_some_and(|s| !matches!(s, "error" | "warning" | "info" | "off"))
             {
                 return Err(Error::Invalid(
-                    "severity must be error, warning or off".into(),
+                    "severity must be error, warning, info or off".into(),
                 ));
             }
             let set = match &a.severity {
@@ -23994,6 +24145,16 @@ fn run_command_part_20(
             }
             p.board.clearance = a.clearance;
             Ok(json!({"clearance": p.board.clearance}))
+        }
+        "board.track_width.set" => {
+            let a: BoardTrackWidthParams = parse(params)?;
+            if !fab_mm_ok(a.track_width) {
+                return Err(Error::Invalid(
+                    "track width must be between 0.001 and 100 millimetres".into(),
+                ));
+            }
+            p.board.track_width = a.track_width;
+            Ok(json!({"track_width": p.board.track_width}))
         }
         "board.rules.set" => {
             let a: BoardRulesSetParams = parse(params)?;
@@ -30862,6 +31023,71 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn object_nudge_refuses_a_junction_off_its_wire() -> Result<(), Error> {
+        let mut s = Session::default();
+        disable_auto_sync(&mut s);
+        let net = s.execute("net.create", json!({"name":"SDA"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "wire.place",
+            json!({"points":[{"x":20.0,"y":15.0},{"x":30.0,"y":15.0}],"net":net}),
+            None,
+        )?;
+        let junction = s.execute(
+            "label.place",
+            json!({"kind":"junction","net":net,"position":{"x":20.0,"y":15.0}}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let revision = s.revision;
+        assert!(
+            s.execute(
+                "object.nudge",
+                json!({"id":junction,"dx":1.0,"dy":0.0}),
+                None
+            )
+            .is_err(),
+            "a junction must stay on a wire vertex"
+        );
+        assert_eq!(s.revision, revision);
+        assert_eq!(s.project.labels[0].position, Point::new(20.0, 15.0));
+        Ok(())
+    }
+    #[test]
+    fn junction_place_accepts_a_vertex_within_same_spot() -> Result<(), Error> {
+        let mut s = Session::default();
+        disable_auto_sync(&mut s);
+        let net = s.execute("net.create", json!({"name":"SDA"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "wire.place",
+            json!({"points":[{"x":20.0,"y":15.0},{"x":30.0,"y":15.0}],"net":net}),
+            None,
+        )?;
+        s.execute(
+            "label.place",
+            json!({"kind":"junction","net":net,"position":{"x":20.03,"y":15.0}}),
+            None,
+        )?;
+        let revision = s.revision;
+        s.execute(
+            "object.nudge",
+            json!({"id":s.project.labels[0].id,"dx":9.97,"dy":0.0}),
+            None,
+        )?;
+        assert_eq!(s.revision, revision + 1);
+        let at = s.project.labels[0].position;
+        assert!(
+            pcbcraft_doc::junction_on_wire_vertex(&s.project, net, at),
+            "the junction should stay on a wire vertex after nudge, at {at:?}"
+        );
+        assert!(at.distance(Point::new(30.0, 15.0)) < 0.05);
+        Ok(())
+    }
+    #[test]
     fn object_set_locked_blocks_nudge_and_move() -> Result<(), Error> {
         let (mut s, fp, track, _) = group_fixture()?;
         let out =
@@ -30909,6 +31135,51 @@ mod tests {
             s.execute("object.set_locked", json!({"id":9999,"locked":true}), None)
                 .is_err()
         );
+        Ok(())
+    }
+    #[test]
+    fn object_nudge_and_label_move_refuse_non_groupable_locked_objects() -> Result<(), Error> {
+        let mut s = Session::default();
+        let hole = s.execute(
+            "board.hole_place",
+            json!({"position":[20.0,15.0],"diameter":3.2}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let keepout = s.execute(
+            "rules.area_add",
+            json!({"clearance":0.3,"x":10.0,"y":10.0,"width":20.0,"height":15.0,"keepout":true}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let net = s.execute("net.create", json!({"name":"N"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        let label = s.execute(
+            "label.place",
+            json!({"kind":"label","net":net,"position":[30.0,20.0]}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        for id in [hole, keepout, label] {
+            s.execute("object.set_locked", json!({"id":id,"locked":true}), None)?;
+            assert!(
+                s.execute("object.nudge", json!({"id":id,"dx":1.0,"dy":0.0}), None)
+                    .is_err(),
+                "object.nudge refuses locked id {id}"
+            );
+            if id == label {
+                assert!(
+                    s.execute("label.move", json!({"id":id,"position":[31.0,20.0]}), None)
+                        .is_err(),
+                    "label.move refuses a locked net label"
+                );
+            }
+            s.execute("object.set_locked", json!({"id":id,"locked":false}), None)?;
+        }
         Ok(())
     }
     #[test]
@@ -33922,6 +34193,11 @@ mod tests {
         assert!((s.project.board.clearance - 0.25).abs() < 1e-9);
         s.undo()?;
         assert!((s.project.board.clearance - before).abs() < 1e-9);
+        let width_before = s.project.board.track_width;
+        s.execute("board.track_width.set", json!({"track_width": 0.42}), None)?;
+        assert!((s.project.board.track_width - 0.42).abs() < 1e-9);
+        s.undo()?;
+        assert!((s.project.board.track_width - width_before).abs() < 1e-9);
         s.undo()?;
         s.undo()?;
         assert_eq!(
@@ -35957,12 +36233,24 @@ mod tests {
                 .ok_or_else(missing)?["severity"],
             "error"
         );
+        s.execute(
+            "rules.severity",
+            json!({"code":"stub_length","severity":"info"}),
+            None,
+        )?;
+        assert_eq!(
+            s.project.rule_severity("stub_length", "error"),
+            "info",
+            "info is a valid severity override"
+        );
         assert!(s.project.validate().is_ok());
         let text = serde_json::to_string(&s.project).map_err(|e| Error::Invalid(e.to_string()))?;
         let loaded: Project =
             serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))?;
         loaded.validate()?;
         assert_eq!(loaded, s.project);
+        s.undo()?;
+        assert!(!s.project.rule_severity.contains_key("stub_length"));
         s.undo()?;
         assert!(!s.project.rule_severity.contains_key("single_pin_net"));
         let before = s.inspect();

@@ -7,7 +7,8 @@
 //!   Later probe failure leaves only file-drop import ([`online_disabled_message`]).
 //!
 //! # Dependencies
-//! - crates/library/src/open_library.rs, crates/library/src/cad.rs
+//! - crates/library/src/open_library.rs
+//! - crates/library/src/cad.rs
 //! - crates/library/tests/fixtures/open_library/ (recorded answers for tests)
 //!
 //! # Do not

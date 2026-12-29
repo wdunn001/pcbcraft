@@ -378,7 +378,7 @@
       {
         "kind": "svg",
         "format": "stencil_cut",
-        "name": "{project}-stencil.{ext}"
+        "name": "{project}-stencil-{side}.{ext}"
       }
     ]
   }

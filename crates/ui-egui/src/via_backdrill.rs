@@ -21,7 +21,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/engine/src/backdrill.rs `via.set_backdrill`.
-    /// - crates/doc/src/backdrill.rs `BackDrill`, `Project::backdrill_stub`.
+    /// - crates/doc/src/backdrill.rs (`BackDrill`, `Project::backdrill_stub`).
     ///
     /// # Do not
     /// - Edit the model directly; run the command.
@@ -71,7 +71,7 @@ impl App {
                         }
                     })
                     .response
-                    .named("Back-drill start")
+                    .named(&t!("a11y.back_drill_start"))
                     .on_hover_text(if has_hole {
                         t!("via_backdrill.start.tip")
                     } else {
@@ -106,7 +106,7 @@ impl App {
                     }
                 })
                 .response
-                .named("Back-drill must not cut")
+                .named(&t!("a11y.back_drill_must_not_cut"))
                 .on_hover_text(t!("via_backdrill.keep.tip"));
         });
         let (mut stub, mut dia) = (spec.max_stub, spec.diameter);
@@ -120,7 +120,7 @@ impl App {
                         .speed(0.01)
                         .suffix(" mm"),
                 )
-                .named("Back-drill longest stub")
+                .named(&t!("a11y.back_drill_longest_stub"))
                 .on_hover_text(t!("via_backdrill.stub.tip"))
                 .changed();
         });
@@ -133,7 +133,7 @@ impl App {
                         .speed(0.01)
                         .suffix(" mm"),
                 )
-                .named("Back-drill diameter")
+                .named(&t!("a11y.back_drill_diameter"))
                 .on_hover_text(t!("via_backdrill.size.tip"))
                 .changed();
         });

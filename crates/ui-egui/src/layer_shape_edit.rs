@@ -12,8 +12,10 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/layer_shape.rs (`Board::shape_of`, `LayerShape`)
-//! - crates/engine/src/layer_shape.rs (`board.layer_shape_set`, `board.layer_shape_clear`)
-//! - crates/engine/src/outline.rs (`board.outline_set_vertex`, `board.outline_set_arc`)
+//! - crates/engine/src/layer_shape.rs for `board.layer_shape_set`
+//! - crates/engine/src/layer_shape.rs for `board.layer_shape_clear`
+//! - crates/engine/src/outline.rs for `board.outline_set_vertex`
+//! - crates/engine/src/outline.rs for `board.outline_set_arc`
 //! - crates/ui-egui/src/outline_arcs.rs (the handles and drags that call these)
 //!
 //! # Do not

@@ -51,20 +51,14 @@ pub fn parse_exchange(text: &str) -> Result<Exchange, String> {
         .unwrap_or(data.len());
     let data = &data[..end];
     let mut entities = Vec::new();
-    let mut lines = 0usize;
-    for line in data.lines() {
-        lines += 1;
-        if lines > MAX_EXCHANGE_LINES {
-            return Err("the model file has too many lines for a board export".into());
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("/*") {
-            continue;
-        }
-        let Some(rest) = trimmed.strip_prefix('#') else {
+    for record in split_data_records(data)? {
+        let Some(rest) = entity_record_text(&record) else {
             continue;
         };
-        let (id_text, body) = rest
+        let Some(id_and_body) = rest.strip_prefix('#') else {
+            continue;
+        };
+        let (id_text, body) = id_and_body
             .split_once('=')
             .ok_or("the model file has a damaged entity record")?;
         let id: u32 = id_text
@@ -88,6 +82,109 @@ pub fn parse_exchange(text: &str) -> Result<Exchange, String> {
     }
     entities.sort_by_key(|(id, _)| *id);
     Ok(Exchange { entities })
+}
+
+/// Split the DATA section body into semicolon-terminated records. Line breaks
+/// inside a record are layout only and are not kept in the output.
+fn split_data_records(data: &str) -> Result<Vec<String>, String> {
+    let bytes = data.as_bytes();
+    let mut records = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    let mut lines = 0usize;
+    let mut in_string = false;
+    let mut in_comment = false;
+
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_comment {
+            if byte == b'*' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
+                in_comment = false;
+                index += 2;
+                continue;
+            }
+            if byte == b'\n' {
+                lines += 1;
+                if lines > MAX_EXCHANGE_LINES {
+                    return Err("the model file has too many lines for a board export".into());
+                }
+            }
+            index += 1;
+            continue;
+        }
+        if in_string {
+            if byte == b'\n' {
+                lines += 1;
+                if lines > MAX_EXCHANGE_LINES {
+                    return Err("the model file has too many lines for a board export".into());
+                }
+            }
+            if byte == b'\'' {
+                if index + 1 < bytes.len() && bytes[index + 1] == b'\'' {
+                    index += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'\n' {
+            lines += 1;
+            if lines > MAX_EXCHANGE_LINES {
+                return Err("the model file has too many lines for a board export".into());
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'/' && index + 1 < bytes.len() && bytes[index + 1] == b'*' {
+            in_comment = true;
+            index += 2;
+            continue;
+        }
+        if byte == b'\'' {
+            in_string = true;
+            index += 1;
+            continue;
+        }
+        if byte == b';' {
+            records.push(data_record_without_layout_breaks(&data[start..index]));
+            index += 1;
+            start = index;
+            continue;
+        }
+        index += 1;
+    }
+    Ok(records)
+}
+
+fn data_record_without_layout_breaks(record: &str) -> String {
+    let mut out = String::with_capacity(record.len());
+    for ch in record.chars() {
+        if ch != '\n' && ch != '\r' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Leading whitespace and block comments before the `#id` of one DATA record.
+fn entity_record_text(record: &str) -> Option<&str> {
+    let mut rest = record.trim();
+    loop {
+        if rest.is_empty() {
+            return None;
+        }
+        if let Some(tail) = rest.strip_prefix("/*") {
+            let end = tail.find("*/")?;
+            rest = tail[end + 2..].trim_start();
+            continue;
+        }
+        if rest.starts_with('#') {
+            return Some(rest);
+        }
+        return None;
+    }
 }
 
 /// Shift every entity id and in-body `#id` reference by `offset`.
@@ -622,6 +719,58 @@ mod tests {
         std::fs::read_to_string(path).map_err(|_| format!("fixture {name}"))
     }
 
+    fn collapse_step_whitespace(body: &str) -> String {
+        body.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn minimal_exchange(records: &str) -> String {
+        format!("ISO-10303-21;\nDATA;\n{records}\nENDSEC;\n")
+    }
+
+    #[test]
+    fn parse_exchange_joins_records_wrapped_over_three_lines() -> Result<(), String> {
+        let raw = read_fixture("wrapped_vendor.step")?;
+        let wrapped = parse_exchange(&raw)?;
+        let one_line_raw = raw.replace(
+            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',\n#137\n);",
+            "#138=MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#137);",
+        );
+        let one_line = parse_exchange(&one_line_raw)?;
+        let wrapped_body = wrapped
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 138)
+            .map(|(_, body)| body.as_str())
+            .ok_or("wrapped solid missing")?;
+        let one_line_body = one_line
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 138)
+            .map(|(_, body)| body.as_str())
+            .ok_or("one line solid missing")?;
+        assert_eq!(
+            collapse_step_whitespace(wrapped_body),
+            collapse_step_whitespace(one_line_body),
+            "wrapped and one line solids must match"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn parse_exchange_keeps_a_semicolon_inside_a_quoted_string() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('semi;colon','semi;colon','',(#2));\n#2=APPLICATION_CONTEXT('core data for mechanical design');",
+        ))?;
+        let body = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 1)
+            .map(|(_, body)| body.as_str())
+            .ok_or("product missing")?;
+        assert_eq!(body, "PRODUCT('semi;colon','semi;colon','',(#2))");
+        Ok(())
+    }
+
     #[test]
     fn step_merge_renumbers_without_clashing_ids() -> Result<(), String> {
         let exchange = parse_exchange(&read_fixture("box.step")?)?;
@@ -769,6 +918,41 @@ mod tests {
         assert!(
             relation.contains(&format!("#{}", links.shape_representation)),
             "assembly transform must name the vendor representation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn append_body_keeps_a_wrapped_vendor_solid_intact() -> Result<(), String> {
+        let exchange = parse_exchange(&read_fixture("wrapped_vendor.step")?)?;
+        let solid = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 138)
+            .map(|(_, body)| body.as_str())
+            .ok_or("wrapped solid missing")?;
+        assert!(
+            solid.contains("wrapped_vendor_marker"),
+            "the wrapped record must keep the solid name: {solid}"
+        );
+        assert!(
+            solid.contains("#137"),
+            "the wrapped record must keep the shell reference: {solid}"
+        );
+        let mut doc = RecordingWriter {
+            lines: Vec::new(),
+            next: 500,
+        };
+        append_body(&mut doc, exchange, "R2")?;
+        let joined = doc
+            .lines
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("MANIFOLD_SOLID_BREP('wrapped_vendor_marker',#"),
+            "board merge must retain the full wrapped solid record: {joined}"
         );
         Ok(())
     }

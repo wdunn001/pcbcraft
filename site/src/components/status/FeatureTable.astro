@@ -18,17 +18,17 @@ const { features } = Astro.props;
         <th scope="col">Feature</th>
         <th scope="col">Area</th>
         <th scope="col">State</th>
-        <th scope="col">Proof</th>
+        <th scope="col">Maturity</th>
         <th scope="col">Issues</th>
       </tr>
     </thead>
     <tbody>
       {features.map((feature) => (
-        <tr>
+        <tr data-feature-id={feature.id}>
           <th scope="row">{feature.title}</th>
           <td>{feature.area}</td>
           <td><StateBadge state={feature.state} /></td>
-          <td><MaturityBadge value={feature.proof} /></td>
+          <td><MaturityBadge value={feature.maturity} /></td>
           <td>{feature.issues.length === 0 ? 'None linked' : feature.issues.map((n) => `#${n}`).join(', ')}</td>
         </tr>
       ))}

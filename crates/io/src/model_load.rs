@@ -148,8 +148,16 @@ pub fn companion_model_cache_key(
     project_bytes: &[u8],
     cad_part: Option<&str>,
 ) -> ModelCacheKey {
-    let hash = crate::companion_cad::content_sha256_hex(project_bytes);
-    let digest = crate::companion_cad::companion_cache_token(&hash, cad_part);
+    let stub_hash = crate::companion_cad::companion_integrity_hash(project_bytes)
+        .unwrap_or_else(|_| crate::companion_cad::content_sha256_hex(project_bytes));
+    let step_hash = crate::companion_cad::companion_step_sidecar_digest(path, project_bytes)
+        .unwrap_or_else(|_| "no-step".into());
+    let extra_hash = crate::companion_cad::companion_stub_lookup_extra_digest(project_bytes)
+        .unwrap_or_else(|_| String::new());
+    let digest = crate::companion_cad::companion_cache_token(
+        &format!("{stub_hash}::{step_hash}::{extra_hash}"),
+        cad_part,
+    );
     ModelCacheKey {
         path: path.to_string(),
         len: project_bytes.len() as u64,
@@ -201,9 +209,36 @@ pub fn load_model_with_part(
         "gltf" | "glb" => load_gltf(path, bytes),
         "wrl" | "vrml" => crate::vrml_read::read_vrml(bytes),
         "step" | "stp" => crate::step_read::read_step(bytes),
-        "solidcraft" => crate::solidcraft_model::load_solidcraft_model(bytes, cad_part),
+        "solidcraft" => load_solidcraft_path(path, bytes, cad_part),
         "" => err("The model file has no extension, so its format is unknown."),
         other => err(format!("The model format .{other} is not supported.")),
+    }
+}
+
+fn load_solidcraft_path(
+    path: &str,
+    bytes: &[u8],
+    cad_part: Option<&str>,
+) -> Result<LoadedModel, ModelError> {
+    if crate::companion_cad::is_companion_interop_stub(bytes) {
+        return crate::companion_cad::load_companion_stub_model(path, bytes, cad_part, None);
+    }
+    match crate::solidcraft_format::read_solidcraft(bytes) {
+        Ok(_) => crate::solidcraft_model::load_solidcraft_model(bytes, cad_part),
+        Err(message) => err(message),
+    }
+}
+
+/// Cache key for a `.solidcraft` file from its bytes and an optional in-file part.
+pub fn model_cache_key_solidcraft_path(
+    path: &str,
+    bytes: &[u8],
+    cad_part: Option<&str>,
+) -> ModelCacheKey {
+    if crate::companion_cad::is_companion_interop_stub(bytes) {
+        companion_model_cache_key(path, bytes, cad_part)
+    } else {
+        model_cache_key_solidcraft(path, bytes, cad_part)
     }
 }
 

@@ -12,7 +12,7 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Pad::drill_capsule`, `Hole`, `Via`)
 //! - crates/geom/src/lib.rs (`segment_distance`)
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{FabRules, Id, Project};
 use pcbcraft_geom::{Point, segment_distance};
 
@@ -113,6 +113,7 @@ pub(crate) fn drill_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects,
                 hint: None,
+                markers: FindingMarkers::default(),
             });
         }
     }
@@ -187,6 +188,7 @@ pub(crate) fn drill_spacing_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects,
                 hint: None,
+                markers: FindingMarkers::default(),
             });
         }
     }

@@ -1,7 +1,7 @@
 //! The `rules.crosstalk_limits` command: saving, undo and refusals.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs (`rules.crosstalk_limits`)
+//! - crates/engine/src/lib.rs for `rules.crosstalk_limits`
 
 use pcbcraft_engine::Session;
 use serde_json::{Value, json};

@@ -1,6 +1,11 @@
 import type { StatusData, StatusIssue, RoadmapLine, TimelinePoint, CiRun } from './status';
 
 export const STATE_LABELS: Record<string, string>;
+export const MATURITY_LABELS: Record<string, string>;
+export function badgeLabelsForFeature(feature: { state: string; maturity: string }): {
+  state: string;
+  maturity: string;
+};
 export const OWNER_UNTESTED_MARK: string;
 export const NO_RELEASE_NOTICE: string;
 export const STALE_AFTER_DAYS: number;

@@ -1,0 +1,171 @@
+# Manifest for library/common. Checked by tests and cited in attribution.
+tag = "10.0.9"
+commit = "63659d9742145fe38f5a04081971d3ca3944c313"
+
+[[files]]
+path = "LICENSE.md"
+sha256 = "45d2bce75e5a4208f5afb01b8fb2c406e700371c4fe2b5f5cd5c443d46db4d8f"
+
+[[files]]
+path = "symbols/Amplifier_Operational.kicad_symdir/LM2902.kicad_sym"
+sha256 = "d07067b1587475266c94c0692ff632d93c0f885ce54e7c8ce43c07fceb455cf4"
+
+[[files]]
+path = "symbols/Amplifier_Operational.kicad_symdir/LM2904.kicad_sym"
+sha256 = "29ee56ff220ad1a341943f0bc181bae1ba7d1f5b69ed63c5cf64b137ea414abf"
+
+[[files]]
+path = "symbols/Amplifier_Operational.kicad_symdir/LM324.kicad_sym"
+sha256 = "3ec15bc67463da8ddcfee7ae3f744333b08ae87c50497f03182098e6729b0175"
+
+[[files]]
+path = "symbols/Amplifier_Operational.kicad_symdir/LM358.kicad_sym"
+sha256 = "8f1c5305cd5f1b0fa886834aadc33a9c5b87238e5ec1189ab8b68f893683dedc"
+
+[[files]]
+path = "symbols/Comparator.kicad_symdir/LM2903.kicad_sym"
+sha256 = "4bf0f362db42378dffedf55c2e6601626807c774c144b1374a94687a0530d5f6"
+
+[[files]]
+path = "symbols/Comparator.kicad_symdir/LM393.kicad_sym"
+sha256 = "5b65d0aa0fd859771d2558418ed42e6cdec3d065b4c13e3bc149b38d866e3e37"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_01x02.kicad_sym"
+sha256 = "0fa71012f16ff9329d578174b763d6aee9b64f3b5112db4416a0cf5df7491fdc"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_01x03.kicad_sym"
+sha256 = "a003707c4adf3349fe70f8eb7bacdadb306b7f66aef90b1dcec1f0be01f33b0a"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_01x04.kicad_sym"
+sha256 = "6047a81578c35a3eb39e5bb055d85acb20523327c75cf327fa436cb33acbd69b"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_01x06.kicad_sym"
+sha256 = "fb6e672a9de615bc9825439ebde56a262e2e82ab22eec217f6b4dbf2604d950e"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_01x08.kicad_sym"
+sha256 = "f72dd6cae20d581232b86e09036d308a00ba95dc9f9fb8f52b61180ff6b48503"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_02x03_Odd_Even.kicad_sym"
+sha256 = "a03cb0dda91b54170f08e2a132bebfad397fef08be6aa199c72d2df3fdd709ca"
+
+[[files]]
+path = "symbols/Connector_Generic.kicad_symdir/Conn_02x05_Odd_Even.kicad_sym"
+sha256 = "ba0684eb07e4ad6d3e324330579fcb7c1750738ad2892f348845829a2dc8c96c"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/C.kicad_sym"
+sha256 = "533df5a016c224a83701e2e66b767864f39fc44c972a2a4f821987f1fd99573e"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/C_Polarized.kicad_sym"
+sha256 = "e0371fff515df9a22bc5e6d82a2164943da1d389e2ccf0d220ff03d7d77cc87a"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/Crystal.kicad_sym"
+sha256 = "f3e250c89e52deccef0f88cd5f8e19e2aa2a242a9ec2ea2da7f89f84c6f39e55"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/D.kicad_sym"
+sha256 = "9bf9e22fee54e2fcea26a44840ae21c4567ef428be930c507e48d8bd533a9db1"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/D_Schottky.kicad_sym"
+sha256 = "4618d1d395991ad2eecf6d39b27d42b447347fb69aeafcb02d741552bb5dc70f"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/D_Zener.kicad_sym"
+sha256 = "138a686e82ce947e4209933f52e036ed5613027e4b8d3d02c685990ec0fd59fe"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/L.kicad_sym"
+sha256 = "ea666fa611b3d896b47a0d12a8f2975511f696384535d3cc85bd039fb9259042"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/LED.kicad_sym"
+sha256 = "e85b6faf1f41fab98385fbaf44f9cbb87ca7f79c4948d6dba92c73a733db5982"
+
+[[files]]
+path = "symbols/Device.kicad_symdir/R.kicad_sym"
+sha256 = "db1dd3eb60dbcc9e239d107e2d123ee253aefdd841186076e9df39444d4e11c7"
+
+[[files]]
+path = "symbols/Diode.kicad_symdir/1N4001.kicad_sym"
+sha256 = "344b1e29dd03b2df38f31cdd4c44adf4a2623c594d08c5a740f8026d70660d95"
+
+[[files]]
+path = "symbols/Diode.kicad_symdir/1N4007.kicad_sym"
+sha256 = "fcf4d65cc82a85f2b0001dc787e01547e5a6b1fc871db5221127baba94d94a8f"
+
+[[files]]
+path = "symbols/Diode.kicad_symdir/1N4148W.kicad_sym"
+sha256 = "305682d8d0791ad765002dae1248e8d09ffb483a4c7f9eb6edb5ee2df4d7e620"
+
+[[files]]
+path = "symbols/Diode.kicad_symdir/SB120.kicad_sym"
+sha256 = "c90276110eb99eff8d64cbc6a4892872f67447a32c35537222a87f0ff062d1a3"
+
+[[files]]
+path = "symbols/Diode.kicad_symdir/SS14.kicad_sym"
+sha256 = "ec33d5d07426cc2ac44801667dc1fea6666048773931751a179c2ac78522fd3c"
+
+[[files]]
+path = "symbols/Regulator_Linear.kicad_symdir/AMS1117-3.3.kicad_sym"
+sha256 = "d5d0e2a664b0f5a5bfadc07b821cc7796d0592283cff5a39eb7faac79fd25f8b"
+
+[[files]]
+path = "symbols/Regulator_Linear.kicad_symdir/AP1117-15.kicad_sym"
+sha256 = "96e109b8667b858a9bd64177b19f858fc2894b9393fcf04d9ecacf3f0e5c154c"
+
+[[files]]
+path = "symbols/Regulator_Linear.kicad_symdir/L7805.kicad_sym"
+sha256 = "914752c784fe6cec8995789f16ea83c34f0c78cc35cf14583a4eb1b65d9ed499"
+
+[[files]]
+path = "symbols/Switch.kicad_symdir/SW_Push.kicad_sym"
+sha256 = "650beb4ee58eda52928926b1eb0ad8b11dedaacc9ad1334bb4d3a920c38c9814"
+
+[[files]]
+path = "symbols/Timer.kicad_symdir/NE555D.kicad_sym"
+sha256 = "40b6f3455dea99ec9308e5a0eaffc20c41e6affed2e3647c306bda7d92c49242"
+
+[[files]]
+path = "symbols/Timer.kicad_symdir/NE555P.kicad_sym"
+sha256 = "c60a085301cf2afff8041a5ea01ef3600a885f1eff92f6c250f6be973dfb3526"
+
+[[files]]
+path = "symbols/Transistor_BJT.kicad_symdir/MMBT3904.kicad_sym"
+sha256 = "71f89bd19f4a50d4983176933edfa82ea50f10686291c6ef98dd9382317e6ae6"
+
+[[files]]
+path = "symbols/Transistor_BJT.kicad_symdir/MMBT3906.kicad_sym"
+sha256 = "2d672d4bc32b30389f4040909981b7f813859cf9fbf81d4338acfe10b3fc348d"
+
+[[files]]
+path = "symbols/Transistor_BJT.kicad_symdir/Q_NPN_BEC.kicad_sym"
+sha256 = "759b9e634d5feee670543ba94ab905638c0b6ab68e1e7bcb88b1bf06d8274516"
+
+[[files]]
+path = "symbols/Transistor_BJT.kicad_symdir/Q_PNP_BEC.kicad_sym"
+sha256 = "ff789ffd945a968f94a77f5f4f7524d1fbe68d1070a3883eef318c37fd5510f3"
+
+[[files]]
+path = "symbols/Transistor_FET.kicad_symdir/2N7002.kicad_sym"
+sha256 = "12f0895ef64e148ef00c1a7a696b014105081928729db65a5fd50cf84d6fb442"
+
+[[files]]
+path = "symbols/Transistor_FET.kicad_symdir/AO3401A.kicad_sym"
+sha256 = "4364013951113ff79177b2f38b9a4b544ee3dc2d9ce7218a05a849324501a4c4"
+
+[[files]]
+path = "symbols/Transistor_FET.kicad_symdir/Q_NMOS_GSD.kicad_sym"
+sha256 = "00e9d626faf0e7630687d29a091eb4ce05b128e996476b57980d6c873bc411c7"
+
+[[files]]
+path = "symbols/Transistor_FET.kicad_symdir/TP0610T.kicad_sym"
+sha256 = "fefd6d6119f6401e36903d15db2828afd61514052ab749748c8118095199a04e"

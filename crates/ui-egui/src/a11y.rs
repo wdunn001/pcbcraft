@@ -50,16 +50,18 @@ pub(crate) fn name_combo(response: &Response, name: &str) {
         .accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
-/// Give a field a spoken name in one call: `ui.add(field).named("Width")`.
+/// Give a field a spoken name in one call: `ui.add(field).named(&t!("toolbar.width"))`.
 ///
 /// # Rules
 /// - The name is short and says what the field holds, not its value.
 /// - Does nothing while no screen reader is attached.
 ///
 /// # Dependencies
+/// - `crates/text/strings/en.json` holds the English names passed through the `t!` macro.
 /// - `crates/ui-egui/src/e2e/shell.rs` gate counts controls left without a name.
 ///
 /// # Do not
+/// - Pass a string literal; the scan test in this file fails when one appears.
 /// - Use it on a button; buttons use `name_control`.
 pub(crate) trait Named {
     /// Set the accessible name and hand the response back.
@@ -203,5 +205,56 @@ pub(crate) mod audit {
             .iter()
             .find(|(node_id, _)| *node_id == target)
             .and_then(|(_, node)| node.label().map(str::to_owned))
+    }
+}
+
+#[cfg(test)]
+mod named_catalog {
+    use std::path::{Path, PathBuf};
+
+    fn walk_rs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n == "e2e") {
+                    continue;
+                }
+                walk_rs(&path, out)?;
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every `.named(` call must load its text from the catalog so locales can translate it.
+    #[test]
+    fn accessible_names_read_from_the_text_catalog() -> Result<(), String> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk_rs(&root, &mut files)?;
+        let mut bad = Vec::new();
+        for path in files {
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            for (n, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if line.contains(".named(\"") {
+                    bad.push(format!(
+                        "{}:{}: {}",
+                        path.strip_prefix(&root).unwrap_or(&path).display(),
+                        n + 1,
+                        line.trim()
+                    ));
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "pass a catalog key through t!() instead of a string literal: {bad:?}"
+        );
+        Ok(())
     }
 }

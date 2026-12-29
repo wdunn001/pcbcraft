@@ -117,12 +117,17 @@
     "feature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "area", "title", "listed_status", "state", "issues", "merges", "ci", "tests", "missing_tests", "proof", "commands", "mcp_tools"],
+      "required": ["id", "area", "title", "listed_status", "maturity", "platforms", "state", "issues", "merges", "ci", "tests", "missing_tests", "proof", "commands", "mcp_tools"],
       "properties": {
         "id": { "type": "string" },
         "area": { "type": "string" },
         "title": { "type": "string" },
         "listed_status": { "type": "string" },
+        "maturity": { "enum": ["alpha", "beta", "stable"] },
+        "platforms": {
+          "type": "object",
+          "additionalProperties": { "enum": ["tier-1", "tier-2", "tier-3"] }
+        },
         "state": { "$ref": "#/$defs/feature_state" },
         "issues": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
         "merges": { "type": "array", "items": { "$ref": "#/$defs/merge" } },
@@ -159,6 +164,7 @@
         "blocked": { "type": "boolean" },
         "blocked_by": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
         "owner_tested": { "type": "boolean" },
+        "migrated_from": { "type": "integer", "minimum": 1 },
         "milestone": { "type": ["string", "null"] },
         "tags": { "type": "array", "items": { "type": "string" } },
         "merges": { "type": "array", "items": { "$ref": "#/$defs/merge" } }

@@ -969,7 +969,7 @@ pub fn dialog_page(ui: &mut egui::Ui, state: &mut GalleryState) {
     };
     let ctx = ui.ctx().clone();
     let mut tab = state.dialog_tab;
-    let outcome = dialog::show(&ctx, &spec, &mut tab, |ui| {
+    let outcome = dialog::show(&ctx, &spec, &mut tab, |ui, _| {
         let w = NumberSpec {
             unit: "mm",
             min: 0.05,

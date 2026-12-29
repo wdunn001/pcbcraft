@@ -1,7 +1,7 @@
 //! Presence bar: roster of everyone else in the collaborative room.
 //!
 //! # Dependencies
-//! - crates/text/strings/en.json (`shell.presence.*`)
+//! - crates/text/strings/en.json for `shell.presence.*`
 //!
 //! # Do not
 //! - Paint ad-hoc name chips here; keep the shared presence badges.

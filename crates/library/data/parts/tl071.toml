@@ -1,0 +1,132 @@
+schema = 1
+
+[datasheet]
+url = "https://www.ti.com/lit/ds/symlink/tl071.pdf"
+revision = "SLOS080W"
+retrieved = "2026-12-28"
+
+[part]
+id = "tl071"
+manufacturer = "Texas Instruments"
+mpn = "TL071"
+description = "Single JFET-input operational amplifier"
+keywords = "TL071 single op amp"
+dock_category = "ic_analog"
+
+[limits]
+vdd_min = "4.5 V"
+vdd_max = "40 V"
+
+[[package]]
+id = "dip8"
+label = "DIP-8"
+pin_count = 8
+body_length_mm = 10.16
+body_width_mm = 6.35
+pinout = "pin configuration, page 3"
+drawing = "P package drawing, page 81"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "OFFSET N1"
+kind = "passive"
+
+[[package.pin]]
+number = "2"
+name = "IN-"
+kind = "analog"
+
+[[package.pin]]
+number = "3"
+name = "IN+"
+kind = "analog"
+
+[[package.pin]]
+number = "4"
+name = "V-"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "OFFSET N2"
+kind = "passive"
+
+[[package.pin]]
+number = "6"
+name = "OUT"
+kind = "output"
+
+[[package.pin]]
+number = "7"
+name = "V+"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "NC"
+kind = "no_connect"
+
+[[package]]
+id = "soic8"
+label = "SOIC-8"
+pin_count = 8
+body_length_mm = 4.9
+body_width_mm = 3.9
+pinout = "pin configuration, page 3"
+drawing = "D package drawing, page 76"
+
+[package.land]
+style = "dual"
+pitch_mm = 1.27
+span_mm = 5.4
+pad_width_mm = 0.6
+pad_length_mm = 1.55
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "OFFSET N1"
+kind = "passive"
+
+[[package.pin]]
+number = "2"
+name = "IN-"
+kind = "analog"
+
+[[package.pin]]
+number = "3"
+name = "IN+"
+kind = "analog"
+
+[[package.pin]]
+number = "4"
+name = "V-"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "OFFSET N2"
+kind = "passive"
+
+[[package.pin]]
+number = "6"
+name = "OUT"
+kind = "output"
+
+[[package.pin]]
+number = "7"
+name = "V+"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "NC"
+kind = "no_connect"

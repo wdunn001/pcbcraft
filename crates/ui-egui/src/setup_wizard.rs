@@ -170,6 +170,10 @@ impl State {
             params: json!({"clearance": self.default_clearance}),
         });
         commands.push(Command {
+            command: "board.track_width.set".into(),
+            params: json!({"track_width": self.default_width}),
+        });
+        commands.push(Command {
             command: "netclass.add".into(),
             params: json!({
                 "name": "Power",
@@ -431,6 +435,7 @@ impl App {
                                         w.open = false;
                                         self.width = w.width;
                                         self.height = w.height;
+                                        self.track_width = w.default_width;
                                     }
                                     Err(e) => self.message = e,
                                 }
@@ -474,5 +479,32 @@ impl App {
                 .map_or_else(|| t!("setup.wizard.failed"), refusal_text)
         };
         self.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn finish_commands_record_default_track_width_on_the_board() -> Result<(), String> {
+        let state = State {
+            default_width: 0.42,
+            ..Default::default()
+        };
+        let commands = state.finish_commands()?;
+        let sends_track_width = commands.iter().any(|c| {
+            c.command == "board.track_width.set"
+                && c.params
+                    .get("track_width")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|v| (v - 0.42).abs() < 1e-9)
+        });
+        assert!(
+            sends_track_width,
+            "the wizard finish batch should set board track width"
+        );
+        Ok(())
     }
 }

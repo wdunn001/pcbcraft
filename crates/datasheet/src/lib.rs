@@ -8,11 +8,13 @@
 //!
 //! # Dependencies
 //! - crates/datasheet/src/render.rs for page rasterisation
+//! - crates/datasheet/src/browser_cache.rs for the browser index and blob keys
 //!
 //! # Do not
 //! - Pull in egui or the engine; UI lives in `pcbcraft-ui-egui`.
 
 mod bitmap;
+pub mod browser_cache;
 mod document;
 mod error;
 pub mod fixtures;
@@ -30,7 +32,7 @@ pub mod traits;
 
 pub use bitmap::{Bitmap, MAX_SIDE_PX, render_page};
 pub use document::Document;
-pub use error::{LoadError, OpenError, RenderError};
+pub use error::{BrowserCacheError, LoadError, OpenError, PageStoreError, RenderError};
 pub use fixtures::Fixture;
 pub use hayro_backend::{HayroDocument, HayroRenderer};
 pub use layout::{

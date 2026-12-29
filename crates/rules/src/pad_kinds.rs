@@ -23,7 +23,7 @@
 //!
 //! # Do not
 //! - Flag plain pads here; the existing clearance checks own them.
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Footprint, Id, Layer, Pad, Project};
 use pcbcraft_geom::{Point, point_in_polygon, segment_distance};
 use pcbcraft_library::PadKind;
@@ -157,6 +157,7 @@ pub(crate) fn pad_kind_findings(project: &Project) -> Vec<Finding> {
                         ),
                         objects: vec![a.footprint, b.footprint],
                         hint: Some("Move the pads apart or cover the mask between them.".into()),
+                        markers: FindingMarkers::default(),
                     });
                 }
             }
@@ -203,6 +204,7 @@ pub(crate) fn pad_kind_findings(project: &Project) -> Vec<Finding> {
                     ),
                     objects: vec![f.id],
                     hint: Some("Make the notch wider or shallower.".into()),
+                    markers: FindingMarkers::default(),
                 });
             }
         }

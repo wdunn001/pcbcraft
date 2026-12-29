@@ -250,6 +250,32 @@ fn keyed_store() -> Result<Arc<MemoryKeyStore>, String> {
 }
 
 #[test]
+fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String> {
+    const PART: &str = "RC0603FR-0710KL";
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http.clone(), keyed_store()?);
+    for (i, ch) in PART.chars().enumerate() {
+        app.part_search.push(ch);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        if i + 1 >= 2 {
+            let mid = http.searches.lock().map_err(|e| e.to_string())?.len();
+            assert_eq!(
+                mid, 0,
+                "no search goes out while the part number is still being typed"
+            );
+        }
+    }
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.distributors_settled()),
+        "one search finishes after typing stops: {}",
+        app.distributors_state()
+    );
+    let asked = http.searches.lock().map_err(|e| e.to_string())?.len();
+    assert_eq!(asked, 1, "one search is sent for the finished part number");
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_searches_a_part_number_and_sees_a_digikey_result() -> Result<(), String> {
     let http = Arc::new(Recorded::good()?);
     let (ctx, mut app) = dock(http.clone(), keyed_store()?);

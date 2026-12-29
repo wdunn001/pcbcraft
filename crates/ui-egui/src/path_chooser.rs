@@ -13,7 +13,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit (buttons, list rows)
-//! - crates/ui-egui/src/library.rs and authoring.rs (callers: Load library, Save library, Add folder)
+//! - crates/ui-egui/src/library.rs (callers: Load library, Save library)
+//! - crates/ui-egui/src/authoring.rs (caller: Add folder)
 //! - crates/ui-egui/src/file_dialogs.rs (caller: the Previous package picker of the Export dialog)
 //!
 //! # Do not

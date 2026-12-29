@@ -6,7 +6,11 @@
 //! the choice; the palette nudges it to read on the chosen theme.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/ui_kit/card.rs, form_row.rs, segmented.rs, swatch.rs, number_field.rs
+//! - crates/ui-egui/src/ui_kit/card.rs
+//! - crates/ui-egui/src/ui_kit/form_row.rs
+//! - crates/ui-egui/src/ui_kit/segmented.rs
+//! - crates/ui-egui/src/ui_kit/swatch.rs
+//! - crates/ui-egui/src/ui_kit/number_field.rs
 //! - crates/ui-egui/src/minimap.rs (`MapPrefs`)
 //! - crates/ui-egui/src/a11y.rs (`clamp_ui_scale`)
 //!

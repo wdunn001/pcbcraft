@@ -1,0 +1,14 @@
+Title: * fixture
+Date: Mon Dec 28 00:00:00 2026
+Plotname: AC Analysis
+Flags: complex forward
+No. Variables: 2
+No. Points: 2
+Variables:
+	0	frequency	frequency
+	1	v(2)	voltage
+Values:
+0	1.000000000000000e+02,0.000000000000000e+00
+	1.000000000000000e+00,0.000000000000000e+00
+1	1.000000000000000e+03,0.000000000000000e+00
+	7.071067811865476e-01,-7.071067811865476e-01

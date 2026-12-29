@@ -29,6 +29,13 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 const MAX_RETAINED_NODES: usize = 256;
 const MAX_RETAINED_NODE_BYTES: usize = 256 * 1024;
+const MAX_SESSION_ROUTES_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SESSION_ROUTE_NETS: usize = 256;
+const MAX_SESSION_ROUTE_WIRES: usize = 8_192;
+const MAX_SESSION_ROUTE_POINTS: usize = 256;
+const MAX_SESSION_ROUTE_VIAS: usize = 4_096;
+const MAX_SESSION_LAYER_BYTES: usize = 64;
+const MAX_SESSION_VIA_NAME_BYTES: usize = 128;
 
 fn push_retained(retained: &mut Vec<String>, source: &str, node: &Node) {
     if retained.len() >= MAX_RETAINED_NODES {
@@ -69,6 +76,16 @@ fn num(s: &str) -> Result<f64, Error> {
         .map_err(|_| invalid(format!("invalid number {s:?}")))?;
     if !n.is_finite() || n.abs() > 100_000.0 {
         return Err(invalid("number outside finite geometry bounds"));
+    }
+    Ok(n)
+}
+
+fn session_num(s: &str) -> Result<f64, Error> {
+    let n = s
+        .parse::<f64>()
+        .map_err(|_| invalid(format!("invalid number {s:?}")))?;
+    if !n.is_finite() {
+        return Err(invalid("session number is not finite"));
     }
     Ok(n)
 }
@@ -696,6 +713,253 @@ pub fn read_specctra_session(source: &str) -> Result<Vec<SessionNet>, Error> {
         return Err(invalid("a session lists at most 4096 pins"));
     }
     Ok(nets)
+}
+
+/// Read routed wires and vias from a design session file in memory.
+pub fn read_session_routes(source: &[u8]) -> Result<SessionRoutes, Error> {
+    if source.is_empty() || source.len() > MAX_SESSION_ROUTES_BYTES {
+        return Err(Error::Limit("session file size"));
+    }
+    let text =
+        std::str::from_utf8(source).map_err(|_| invalid("session file is not valid utf-8"))?;
+    let limits = sexpr::Limits {
+        bytes: MAX_SESSION_ROUTES_BYTES,
+        nodes: 500_000,
+        depth: 64,
+        atom_bytes: 256 * 1024,
+    };
+    let node = sexpr::parse_limits(text, limits)?;
+    read_session_routes_node(&node)
+}
+
+fn read_session_routes_node(node: &Node) -> Result<SessionRoutes, Error> {
+    if node.name() != "session" {
+        return Err(invalid("expected a design session"));
+    }
+    let routes = node
+        .child("routes")
+        .ok_or_else(|| invalid("session has no routes section"))?;
+    let resolution = routes
+        .child("resolution")
+        .map(parse_session_resolution)
+        .transpose()?
+        .ok_or_else(|| invalid("session routes have no resolution"))?;
+    let mut wires = Vec::new();
+    let mut vias = Vec::new();
+    let network = routes
+        .child("network_out")
+        .ok_or_else(|| invalid("session routes have no network output"))?;
+    let mut net_blocks = 0usize;
+    for child in &network.children {
+        if !node_is_named(child, "net") {
+            continue;
+        }
+        net_blocks += 1;
+        if net_blocks > MAX_SESSION_ROUTE_NETS {
+            return Err(invalid("a session holds at most 256 routed nets"));
+        }
+        let net_name = child.value(1);
+        if net_name.is_empty() || net_name.len() > 128 {
+            return Err(invalid("session net name must be 1 to 128 bytes"));
+        }
+        for item in &child.children {
+            if node_is_named(item, "wire") {
+                let wire = parse_session_wire(item, &resolution, net_name)?;
+                wires.push(wire);
+                if wires.len() > MAX_SESSION_ROUTE_WIRES {
+                    return Err(invalid("a session holds at most 8192 wires"));
+                }
+            } else if node_is_named(item, "via") {
+                let via = parse_session_via(item, &resolution, net_name)?;
+                vias.push(via);
+                if vias.len() > MAX_SESSION_ROUTE_VIAS {
+                    return Err(invalid("a session holds at most 4096 vias"));
+                }
+            }
+        }
+    }
+    Ok(SessionRoutes { wires, vias })
+}
+
+struct SessionResolution {
+    unit: &'static str,
+    value: f64,
+}
+
+fn parse_session_resolution(node: &Node) -> Result<SessionResolution, Error> {
+    let unit = match node.value(1) {
+        "inch" => "inch",
+        "mil" => "mil",
+        "cm" => "cm",
+        "mm" => "mm",
+        "um" => "um",
+        _ => return Err(invalid("resolution unit must be inch, mil, cm, mm or um")),
+    };
+    let value = session_num(node.value(2))?;
+    if value <= 0.0 || value > 1_000_000_000.0 {
+        return Err(invalid("resolution value is out of bounds"));
+    }
+    Ok(SessionResolution { unit, value })
+}
+
+fn session_to_mm(distance: f64, res: &SessionResolution) -> Result<f64, Error> {
+    let factor_nm = match res.unit {
+        "inch" => 25.4e6,
+        "mil" => 25.4e3,
+        "cm" => 1e7,
+        "mm" => 1e6,
+        "um" => 1e3,
+        _ => return Err(invalid("unknown resolution unit")),
+    };
+    let nm = factor_nm * distance / res.value;
+    let mm = nm / 1e6;
+    if !mm.is_finite() || mm.abs() > 100_000.0 {
+        return Err(invalid("coordinate outside geometry bounds"));
+    }
+    Ok(mm)
+}
+
+fn session_point(x: f64, y: f64, res: &SessionResolution) -> Result<Point, Error> {
+    Ok(Point::new(session_to_mm(x, res)?, session_to_mm(y, res)?))
+}
+
+fn node_is_named(node: &Node, name: &str) -> bool {
+    node.name().eq_ignore_ascii_case(name)
+}
+
+fn check_session_name(value: &str, max: usize, what: &str) -> Result<(), Error> {
+    if value.is_empty() || value.len() > max {
+        return Err(invalid(format!("{what} must be 1 to {max} bytes")));
+    }
+    Ok(())
+}
+
+fn push_session_path_point(
+    points: &mut Vec<Point>,
+    x: f64,
+    y: f64,
+    res: &SessionResolution,
+) -> Result<(), Error> {
+    if points.len() >= MAX_SESSION_ROUTE_POINTS {
+        return Err(invalid("a wire lists at most 256 points"));
+    }
+    points.push(session_point(x, y, res)?);
+    Ok(())
+}
+
+fn parse_session_path(
+    path: &Node,
+    res: &SessionResolution,
+) -> Result<(String, f64, Vec<Point>), Error> {
+    if path.child("layer").is_some() {
+        let layer = path.field("layer");
+        check_session_name(layer, MAX_SESSION_LAYER_BYTES, "session layer name")?;
+        let width = session_num(path.field("width"))?;
+        let mut numbers = Vec::new();
+        for child in path.children.iter().skip(1) {
+            if child.atom.is_some()
+                && let Ok(n) = child.atom.as_deref().unwrap_or("").parse::<f64>()
+                && n.is_finite()
+            {
+                numbers.push(n);
+            }
+        }
+        if numbers.len() % 2 != 0 {
+            return Err(invalid("path point list has an odd count"));
+        }
+        let mut points = Vec::new();
+        for pair in numbers.chunks(2) {
+            push_session_path_point(&mut points, pair[0], pair[1], res)?;
+        }
+        return finish_session_path(layer, width, points, res);
+    }
+    let layer = path.value(1);
+    check_session_name(layer, MAX_SESSION_LAYER_BYTES, "session layer name")?;
+    let width = session_num(path.value(2))?;
+    let mut points = Vec::new();
+    let mut idx = 3usize;
+    while idx + 1 < path.children.len() {
+        if path.children[idx].atom.is_none() {
+            idx += 1;
+            continue;
+        }
+        let x = session_num(path.value(idx))?;
+        let y = session_num(path.value(idx + 1))?;
+        push_session_path_point(&mut points, x, y, res)?;
+        idx += 2;
+    }
+    finish_session_path(layer, width, points, res)
+}
+
+fn finish_session_path(
+    layer: &str,
+    width: f64,
+    points: Vec<Point>,
+    res: &SessionResolution,
+) -> Result<(String, f64, Vec<Point>), Error> {
+    if points.len() < 2 {
+        return Err(invalid("a wire path needs at least two points"));
+    }
+    let width_mm = session_to_mm(width, res)?;
+    if width_mm <= 0.0 {
+        return Err(invalid("wire width must be positive"));
+    }
+    Ok((layer.to_owned(), width_mm, points))
+}
+
+fn parse_session_wire(
+    wire: &Node,
+    res: &SessionResolution,
+    net_from_block: &str,
+) -> Result<SessionRouteWire, Error> {
+    let path = wire
+        .children
+        .iter()
+        .find(|c| node_is_named(c, "path") || node_is_named(c, "polyline_path"))
+        .ok_or_else(|| invalid("wire has no path shape"))?;
+    let (layer, width_mm, points) = parse_session_path(path, res)?;
+    let net = {
+        let from_wire = wire.field("net");
+        if from_wire.is_empty() {
+            net_from_block.to_owned()
+        } else if from_wire.len() > 128 {
+            return Err(invalid("session net name must be 1 to 128 bytes"));
+        } else {
+            from_wire.to_owned()
+        }
+    };
+    Ok(SessionRouteWire {
+        net,
+        layer,
+        width_mm,
+        points,
+    })
+}
+
+fn parse_session_via(
+    via: &Node,
+    res: &SessionResolution,
+    net_from_block: &str,
+) -> Result<SessionRouteVia, Error> {
+    let name = via.value(1);
+    check_session_name(name, MAX_SESSION_VIA_NAME_BYTES, "session via name")?;
+    let x = session_num(via.value(2))?;
+    let y = session_num(via.value(3))?;
+    let net = {
+        let from_via = via.field("net");
+        if from_via.is_empty() {
+            net_from_block.to_owned()
+        } else if from_via.len() > 128 {
+            return Err(invalid("session net name must be 1 to 128 bytes"));
+        } else {
+            from_via.to_owned()
+        }
+    };
+    Ok(SessionRouteVia {
+        name: name.to_owned(),
+        net,
+        position: session_point(x, y, res)?,
+    })
 }
 
 /// KiCad expresses chamfers as `(chamfer_ratio r) (chamfer corner...)` on a

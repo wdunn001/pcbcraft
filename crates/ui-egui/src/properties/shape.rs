@@ -10,7 +10,7 @@
 //! engine's reason in the message line and leaves the board as it was.
 //!
 //! # Dependencies
-//! - crates/engine/src/outline.rs (`board.set_shape`)
+//! - crates/engine/src/outline.rs for `board.set_shape`
 //! - crates/ui-egui/src/ui_kit/number_field.rs
 //! - crates/ui-egui/src/ui_kit/button.rs
 //!
@@ -112,7 +112,7 @@ impl App {
     /// - Only the sizes the picked preset uses are shown.
     ///
     /// # Dependencies
-    /// - crates/engine/src/outline.rs (`board.set_shape`)
+    /// - crates/engine/src/outline.rs for `board.set_shape`
     ///
     /// # Do not
     /// - Keep the draft in the document.

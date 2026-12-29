@@ -96,8 +96,8 @@ fn holds_a_key(text: &str) -> bool {
 /// - The desktop app uses `DiskFiles`; the browser build and the tests use `MemoryFiles`.
 ///
 /// # Implementations
-/// - crates/engine/src/source_cache.rs `DiskFiles` (this module): files in the app's cache folder, desktop only.
-/// - crates/engine/src/source_cache.rs `MemoryFiles` (this module): a map in memory, for the browser build and tests.
+/// - crates/engine/src/source_cache.rs (`DiskFiles`): files in the app's cache folder, desktop only
+/// - crates/engine/src/source_cache.rs (`MemoryFiles`): in-memory map for the browser build and tests
 ///
 /// # Do not
 /// - Call `std::fs` for answers anywhere else: the browser build has no disk.

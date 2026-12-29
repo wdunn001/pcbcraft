@@ -515,6 +515,38 @@ mod tests {
         Ok(s)
     }
 
+    /// Two series resistors between VCC and REF, with sim.model set and no GND or 0 net.
+    fn resistors_without_ground() -> Result<Session, Error> {
+        let mut s = Session::default();
+        for name in ["A", "VCC", "MID", "REF"] {
+            s.execute("net.create", json!({"name": name}), None)?;
+        }
+        for (reference, x) in [("R1", 5.0), ("R2", 10.0)] {
+            s.execute(
+                "component.add",
+                json!({"kind":"resistor","reference":reference,"value":"1k","position":{"x":x,"y":0.0}}),
+                None,
+            )?;
+        }
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"VCC","pins":[{"reference":"R1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"R1","pin":"2"},{"reference":"R2","pin":"1"}]},
+                {"name":"REF","pins":[{"reference":"R2","pin":"2"}]},
+            ]}),
+            None,
+        )?;
+        for reference in ["R1", "R2"] {
+            s.execute(
+                "component.field",
+                json!({"reference":reference,"key":"sim.model","value":"R"}),
+                None,
+            )?;
+        }
+        Ok(s)
+    }
+
     fn volts_of(out: &Value, index: usize) -> Result<f64, Error> {
         out["result"]["probes"][index]["volts"]
             .as_f64()
@@ -664,8 +696,7 @@ mod tests {
 
     #[test]
     fn reading_without_a_ground_says_why_and_invents_no_number() -> Result<(), Error> {
-        let mut s = Session::default();
-        s.execute("net.create", json!({"name": "A"}), None)?;
+        let mut s = resistors_without_ground()?;
         let a = net(&s, "A")?;
         s.execute("probe.add", json!({"net": a}), None)?;
         let out = s.execute("probe.read", json!({}), None)?;
@@ -913,8 +944,7 @@ mod tests {
 
     #[test]
     fn with_no_source_every_probe_is_unchecked_and_says_why() -> Result<(), Error> {
-        let mut s = Session::default();
-        s.execute("net.create", json!({"name": "A"}), None)?;
+        let mut s = resistors_without_ground()?;
         let a = net(&s, "A")?;
         s.execute(
             "probe.add",

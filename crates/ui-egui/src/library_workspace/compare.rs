@@ -114,6 +114,7 @@ impl Compare3dSlots {
         bg: egui::Color32,
         muted: egui::Color32,
         size: egui::Vec2,
+        design_dir: Option<&std::path::Path>,
     ) {
         let part_key = part_key.to_owned();
         let rev = self.prepare(&part_key, footprint_key, span_ratio, config);
@@ -124,7 +125,7 @@ impl Compare3dSlots {
             selected: None,
             bg,
             muted,
-            design_dir: None,
+            design_dir,
             message: None,
         };
         board3d::viewport(view, ui, &mut env, size);
@@ -270,6 +271,9 @@ impl App {
                             let config = self.user_config();
                             let bg = self.surface();
                             let part_key = card.key();
+                            let design_dir = std::path::Path::new(&self.path)
+                                .parent()
+                                .map(std::path::Path::to_path_buf);
                             self.libws.compare_3d.paint_matched_viewport(
                                 &part_key,
                                 &fp_key,
@@ -280,6 +284,7 @@ impl App {
                                 bg,
                                 t.muted,
                                 egui::vec2(col.available_width(), model_h),
+                                design_dir.as_deref(),
                             );
                         } else {
                             col.label(

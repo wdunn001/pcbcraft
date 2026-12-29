@@ -5,7 +5,11 @@
 //! the number format are kept in `Preferences` for new projects; each project keeps its own.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/ui_kit/card.rs, form_row.rs, segmented.rs, select.rs, number_field.rs
+//! - crates/ui-egui/src/ui_kit/card.rs
+//! - crates/ui-egui/src/ui_kit/form_row.rs
+//! - crates/ui-egui/src/ui_kit/segmented.rs
+//! - crates/ui-egui/src/ui_kit/select.rs
+//! - crates/ui-egui/src/ui_kit/number_field.rs
 //! - crates/text/src/lib.rs (`shipped_languages`)
 //!
 //! # Do not

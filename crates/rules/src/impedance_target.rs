@@ -4,7 +4,7 @@
 //! `pcbcraft_geom::impedance`, with dielectric height and Dk from stackup rows
 //! when recorded, otherwise the board defaults.
 
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{DiffPair, Id, Layer, LayerRecord, Project, Track};
 use pcbcraft_geom::impedance as imp;
 
@@ -198,7 +198,7 @@ pub(super) fn pair_for_net(project: &Project, net: Id) -> Option<&DiffPair> {
         .find(|d| d.net_p == net || d.net_n == net)
 }
 
-fn outside_band(computed: f64, target: f64, tolerance_pct: f64) -> bool {
+pub(super) fn outside_band(computed: f64, target: f64, tolerance_pct: f64) -> bool {
     let band = target * tolerance_pct / 100.0;
     computed < target - band - 1e-9 || computed > target + band + 1e-9
 }
@@ -289,6 +289,7 @@ pub(crate) fn impedance_target_findings(project: &Project) -> Vec<Finding> {
             message: finding_message(project, track.net, track, computed, target, &sample),
             objects: vec![track.id],
             hint,
+            markers: FindingMarkers::default(),
         });
     }
     out

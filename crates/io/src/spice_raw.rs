@@ -1,0 +1,410 @@
+//! SPICE simulator raw result files: read plot metadata and trace columns from bytes.
+//!
+//! # Rules
+//! - The header follows the published rawfile layout: `Plotname`, `Flags`, counts,
+//!   `Variables`, then `Values:` (ASCII) or `Binary:` (little endian `f64` payload).
+//! - One call reads the first plot only. Complex plots store `re,im` in ASCII and
+//!   pairs of doubles in binary.
+//! - `MAX_RAW_BYTES`, `MAX_HEADER_LINES`, `MAX_VARIABLES` and `MAX_POINTS` bound input.
+//!
+//! # Dependencies
+//! - crates/sim/src/wave.rs (`MAX_SAMPLES`)
+//!
+//! # Do not
+//! - Do not read the filesystem here; the caller passes bytes.
+use std::str::FromStr;
+
+/// Largest raw file this reader accepts.
+pub const MAX_RAW_BYTES: usize = 64 * 1024 * 1024;
+/// Most header lines before the data section.
+pub const MAX_HEADER_LINES: usize = 4096;
+/// Most variables per plot.
+pub const MAX_VARIABLES: usize = 4096;
+/// Most points per variable column.
+pub const MAX_POINTS: usize = pcbcraft_sim::MAX_SAMPLES;
+
+/// One variable row from the `Variables:` table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpiceRawVariable {
+    /// Index in the rawfile table.
+    pub index: u32,
+    /// Trace name, for example `v(out)`.
+    pub name: String,
+    /// Type word from the file, for example `voltage` or `time`.
+    pub kind: String,
+}
+
+/// One sample in a trace column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SpiceRawSample {
+    /// A real-valued sample.
+    Real(f64),
+    /// A complex sample in rectangular form.
+    Complex {
+        /// Real component.
+        re: f64,
+        /// Imaginary component.
+        im: f64,
+    },
+}
+
+/// One plot: name, complexity, variables, and column data.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpiceRawPlot {
+    /// The `Plotname:` field.
+    pub plot_name: String,
+    /// True when the `Flags:` line names `complex`.
+    pub complex: bool,
+    /// Variable definitions in index order.
+    pub variables: Vec<SpiceRawVariable>,
+    /// One column per variable; each column has `point_count()` rows.
+    pub columns: Vec<Vec<SpiceRawSample>>,
+}
+
+impl SpiceRawPlot {
+    /// Returns the number of points in every column.
+    pub fn point_count(&self) -> usize {
+        self.columns.first().map_or(0, Vec::len)
+    }
+
+    /// Returns the column for `name`, when the plot defines it.
+    pub fn column(&self, name: &str) -> Option<&[SpiceRawSample]> {
+        let index = self.variables.iter().position(|v| v.name == name)?;
+        self.columns.get(index).map(Vec::as_slice)
+    }
+}
+
+/// Reads the first plot from SPICE raw result bytes.
+///
+/// # Rules
+/// - Refuses empty input, non text headers, counts above limits, and short data.
+pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
+    if bytes.is_empty() {
+        return Err("the raw file is empty".to_string());
+    }
+    if bytes.len() > MAX_RAW_BYTES {
+        return Err(format!(
+            "the raw file is {len} bytes, above the {MAX_RAW_BYTES} byte limit",
+            len = bytes.len()
+        ));
+    }
+    let (header_text, payload) = split_header(bytes)?;
+    parse_plot(header_text, payload)
+}
+
+fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
+    let needle = b"\nBinary:\n";
+    if let Some(at) = find_subslice(bytes, needle) {
+        let header = std::str::from_utf8(&bytes[..at])
+            .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
+            .to_string();
+        let start = at + needle.len();
+        if start > bytes.len() {
+            return Err("the raw file ends inside the Binary marker".to_string());
+        }
+        return Ok((header, &bytes[start..]));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
+    Ok((text.to_string(), &[]))
+}
+
+fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
+    let mut plot_name = String::new();
+    let mut complex = false;
+    let mut var_count: Option<usize> = None;
+    let mut point_count: Option<usize> = None;
+    let mut variables: Vec<SpiceRawVariable> = Vec::new();
+    let mut mode = HeaderMode::Preamble;
+    let mut header_lines = 0usize;
+    let mut values_block: Option<String> = None;
+
+    for line in header_text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        if matches!(mode, HeaderMode::Preamble | HeaderMode::Variables) {
+            header_lines = header_lines.saturating_add(1);
+            if header_lines > MAX_HEADER_LINES {
+                return Err(format!(
+                    "the raw header has more than {MAX_HEADER_LINES} lines"
+                ));
+            }
+        }
+        if let Some(rest) = line.strip_prefix("Values:") {
+            let mut block = String::new();
+            if !rest.is_empty() {
+                block.push_str(rest.trim_start());
+            }
+            values_block = Some(block);
+            mode = HeaderMode::ValuesTail;
+            continue;
+        }
+        match mode {
+            HeaderMode::Preamble => {
+                if let Some(rest) = line.strip_prefix("Plotname:") {
+                    plot_name = rest.trim().to_string();
+                } else if let Some(rest) = line.strip_prefix("Flags:") {
+                    complex = rest
+                        .split_whitespace()
+                        .any(|w| w.eq_ignore_ascii_case("complex"));
+                } else if let Some(rest) = line.strip_prefix("No. Variables:") {
+                    var_count = Some(parse_usize(rest, "No. Variables")?);
+                } else if let Some(rest) = line.strip_prefix("No. Points:") {
+                    point_count = Some(parse_usize(rest, "No. Points")?);
+                } else if line == "Variables:" {
+                    mode = HeaderMode::Variables;
+                }
+            }
+            HeaderMode::Variables => {
+                if line.starts_with("Binary:") {
+                    return Err("Binary must start the payload section".to_string());
+                }
+                variables.push(parse_variable_line(line)?);
+            }
+            HeaderMode::ValuesTail => {
+                let block = values_block.get_or_insert_with(String::new);
+                if !block.is_empty() {
+                    block.push('\n');
+                }
+                block.push_str(line);
+            }
+        }
+    }
+
+    let n_vars = var_count.ok_or("the raw file names no variable count".to_string())?;
+    let n_points = point_count.ok_or("the raw file names no point count".to_string())?;
+    check_counts(n_vars, n_points)?;
+    if variables.len() != n_vars {
+        return Err(format!(
+            "the raw file names {n_vars} variables but lists {}",
+            variables.len()
+        ));
+    }
+    if plot_name.is_empty() {
+        return Err("the raw file has no plot name".to_string());
+    }
+
+    let value_size = if complex { 16 } else { 8 };
+    let need_bytes = n_points
+        .checked_mul(n_vars)
+        .and_then(|p| p.checked_mul(value_size))
+        .ok_or("the raw point and variable counts overflow".to_string())?;
+
+    let columns = if let Some(text) = values_block {
+        if !binary.is_empty() {
+            return Err("the raw file has both Values text and a Binary payload".to_string());
+        }
+        read_ascii_values(&text, n_vars, n_points, complex)?
+    } else if !binary.is_empty() {
+        if binary.len() != need_bytes {
+            return Err(format!(
+                "the raw binary payload is {} bytes but needs {need_bytes}",
+                binary.len()
+            ));
+        }
+        read_binary_columns(binary, n_vars, n_points, complex)?
+    } else {
+        return Err("the raw file has no Values or Binary data".to_string());
+    };
+
+    Ok(SpiceRawPlot {
+        plot_name,
+        complex,
+        variables,
+        columns,
+    })
+}
+
+enum HeaderMode {
+    Preamble,
+    Variables,
+    ValuesTail,
+}
+
+fn parse_usize(text: &str, field: &str) -> Result<usize, String> {
+    let n = text
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("{field} is not an integer"))?;
+    Ok(n)
+}
+
+fn check_counts(n_vars: usize, n_points: usize) -> Result<(), String> {
+    if n_vars == 0 {
+        return Err("the raw file names zero variables".to_string());
+    }
+    if n_points == 0 {
+        return Err("the raw file names zero points".to_string());
+    }
+    if n_vars > MAX_VARIABLES {
+        return Err(format!(
+            "the raw file names {n_vars} variables, above the {MAX_VARIABLES} limit"
+        ));
+    }
+    if n_points > MAX_POINTS {
+        return Err(format!(
+            "the raw file names {n_points} points, above the {MAX_POINTS} limit"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
+    let trimmed = line.trim();
+    let mut parts = trimmed.split_whitespace();
+    let index = parts
+        .next()
+        .ok_or("a variable line is empty".to_string())?
+        .parse::<u32>()
+        .map_err(|_| "a variable index is not an integer".to_string())?;
+    let name = parts
+        .next()
+        .ok_or("a variable line has no name".to_string())?
+        .to_string();
+    let kind = parts.next().unwrap_or("").to_string();
+    Ok(SpiceRawVariable { index, name, kind })
+}
+
+fn read_ascii_values(
+    text: &str,
+    n_vars: usize,
+    n_points: usize,
+    complex: bool,
+) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let mut columns = vec![Vec::with_capacity(n_points); n_vars];
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    for point in 0..n_points {
+        let first = lines
+            .next()
+            .ok_or("the Values section ends before every point is read".to_string())?;
+        let mut tokens = TokenLine::new(first);
+        let index = tokens.next_usize("point index")?;
+        if index != point {
+            return Err(format!(
+                "Values point {point} expected index {point} but read {index}"
+            ));
+        }
+        columns[0].push(parse_sample_token(
+            tokens.next_token("first value")?,
+            complex,
+        )?);
+        for (col, column) in columns.iter_mut().enumerate().take(n_vars).skip(1) {
+            let follow = lines
+                .next()
+                .ok_or(format!("Values point {point} is missing variable {col}"))?;
+            let mut follow_tokens = TokenLine::new(follow);
+            column.push(parse_sample_token(
+                follow_tokens.next_token("value")?,
+                complex,
+            )?);
+        }
+    }
+    if lines.next().is_some() {
+        return Err("the Values section has more points than the header names".to_string());
+    }
+    Ok(columns)
+}
+
+struct TokenLine<'a> {
+    rest: &'a str,
+}
+
+impl<'a> TokenLine<'a> {
+    fn new(line: &'a str) -> Self {
+        Self {
+            rest: line.trim_start(),
+        }
+    }
+
+    fn next_token(&mut self, field: &str) -> Result<&'a str, String> {
+        if self.rest.is_empty() {
+            return Err(format!("Values line has no {field}"));
+        }
+        if self.rest.starts_with('\t') || self.rest.starts_with(' ') {
+            self.rest = self.rest.trim_start();
+        }
+        let (token, tail) = match self.rest.find(|c: char| c.is_whitespace()) {
+            Some(i) => (&self.rest[..i], self.rest[i..].trim_start()),
+            None => (self.rest, ""),
+        };
+        if token.is_empty() {
+            return Err(format!("Values line has no {field}"));
+        }
+        self.rest = tail;
+        Ok(token)
+    }
+
+    fn next_usize(&mut self, field: &str) -> Result<usize, String> {
+        let token = self.next_token(field)?;
+        token
+            .parse::<usize>()
+            .map_err(|_| format!("{field} is not an integer"))
+    }
+}
+
+fn parse_sample_token(token: &str, complex: bool) -> Result<SpiceRawSample, String> {
+    if complex {
+        let (re, im) = token
+            .split_once(',')
+            .ok_or("a complex value needs re,im".to_string())?;
+        let re = parse_f64(re)?;
+        let im = parse_f64(im)?;
+        Ok(SpiceRawSample::Complex { re, im })
+    } else {
+        Ok(SpiceRawSample::Real(parse_f64(token)?))
+    }
+}
+
+fn parse_f64(text: &str) -> Result<f64, String> {
+    let v = f64::from_str(text.trim()).map_err(|_| format!("{text} is not a finite number"))?;
+    if !v.is_finite() {
+        return Err(format!("{text} is not a finite number"));
+    }
+    Ok(v)
+}
+
+fn read_binary_columns(
+    bytes: &[u8],
+    n_vars: usize,
+    n_points: usize,
+    complex: bool,
+) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let mut columns = vec![Vec::with_capacity(n_points); n_vars];
+    let mut offset = 0usize;
+    for _point in 0..n_points {
+        for column in columns.iter_mut().take(n_vars) {
+            if complex {
+                let re = read_f64_le(bytes, &mut offset)?;
+                let im = read_f64_le(bytes, &mut offset)?;
+                column.push(SpiceRawSample::Complex { re, im });
+            } else {
+                column.push(SpiceRawSample::Real(read_f64_le(bytes, &mut offset)?));
+            }
+        }
+    }
+    if offset != bytes.len() {
+        return Err("the raw binary payload has trailing bytes".to_string());
+    }
+    Ok(columns)
+}
+
+fn read_f64_le(bytes: &[u8], offset: &mut usize) -> Result<f64, String> {
+    if *offset + 8 > bytes.len() {
+        return Err("the raw binary payload ends before every value is read".to_string());
+    }
+    let chunk: [u8; 8] = bytes[*offset..*offset + 8]
+        .try_into()
+        .map_err(|_| "binary value read failed".to_string())?;
+    *offset += 8;
+    let v = f64::from_le_bytes(chunk);
+    if !v.is_finite() {
+        return Err("a binary value is not finite".to_string());
+    }
+    Ok(v)
+}

@@ -16,7 +16,7 @@
 //! `crates/doc/src/fab.rs` (`FabRules`), `crates/geom/src/lib.rs`
 //! (`segment_distance`), `crates/rules/src/lib.rs` (`copper`, `Finding`).
 
-use super::{Finding, copper};
+use super::{Finding, FindingMarkers, copper};
 use pcbcraft_doc::{Id, Project, board_vscore_segments};
 use pcbcraft_geom::segment_distance;
 use std::collections::BTreeMap;
@@ -73,6 +73,7 @@ pub(crate) fn vscore_edge_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![id],
                 hint: Some("Move the copper away from the score line.".into()),
+                markers: FindingMarkers::default(),
             });
         }
     }

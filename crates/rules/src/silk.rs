@@ -12,7 +12,7 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`BoardText`, `ArtLayer`, `Pad`)
 //! - crates/doc/src/fab.rs (`FabRules`)
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{ArtKind, ArtShape, Id, Layer, Pad, Project};
 use pcbcraft_geom::{Point, point_in_polygon, segment_distance};
 
@@ -208,6 +208,7 @@ pub(crate) fn silk_findings(project: &Project) -> Vec<Finding> {
                     ),
                     objects: vec![ink.id, f.id],
                     hint: None,
+                    markers: FindingMarkers::default(),
                 });
             } else if nearest + 1e-9 < limit {
                 result.push(Finding {
@@ -219,6 +220,7 @@ pub(crate) fn silk_findings(project: &Project) -> Vec<Finding> {
                     ),
                     objects: vec![ink.id, f.id],
             hint: None,
+            markers: FindingMarkers::default(),
         });
             }
         }

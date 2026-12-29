@@ -479,7 +479,9 @@ fn protocol_name(p: Protocol) -> String {
 /// - Every row writes the preference the moment it changes.
 ///
 /// # Dependencies
-/// - crates/ui-egui/src/ui_kit/form_row.rs, segmented.rs, number_field.rs
+/// - crates/ui-egui/src/ui_kit/form_row.rs
+/// - crates/ui-egui/src/ui_kit/segmented.rs
+/// - crates/ui-egui/src/ui_kit/number_field.rs
 ///
 /// # Do not
 /// - Hide a row when the tab is off; the rest of the card stays reachable.
@@ -624,7 +626,8 @@ pub(crate) fn behaviour_card(app: &mut App, ui: &mut egui::Ui) {
 /// - The chosen preset's note sits under the preset list when it is not empty.
 ///
 /// # Dependencies
-/// - crates/ui-egui/src/ui_kit/form_row.rs, select.rs
+/// - crates/ui-egui/src/ui_kit/form_row.rs
+/// - crates/ui-egui/src/ui_kit/select.rs
 ///
 /// # Do not
 /// - Show a typed key in clear text.

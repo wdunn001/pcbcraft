@@ -58,11 +58,21 @@ pub fn solidcraft_cache_token(bytes: &[u8], cad_part: Option<&str>) -> String {
 
 /// True when metadata marks a PCBCraft footprint-body export (pad-plane frame).
 pub fn solidcraft_is_footprint_export(design: &SolidcraftDesign) -> bool {
-    design
+    let Some(meta) = design
         .metadata
         .get(PCBCRAFT_METADATA_KEY)
         .and_then(Value::as_object)
-        .and_then(|m| m.get("frame"))
+    else {
+        return false;
+    };
+    if meta
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|k| k == "footprint_body")
+    {
+        return true;
+    }
+    meta.get("frame")
         .and_then(Value::as_str)
         .is_some_and(|f| f == "footprint_pad_plane")
 }
@@ -580,6 +590,25 @@ mod tests {
         let named =
             load_solidcraft_model(text.as_bytes(), Some("stale")).map_err(|e| e.to_string())?;
         assert_eq!(whole, named, "an export loads whole whatever the part says");
+        Ok(())
+    }
+
+    #[test]
+    fn footprint_body_kind_ignores_the_export_slug_part_name() -> Check {
+        let mut design = two_body_part();
+        design.metadata.insert(
+            PCBCRAFT_METADATA_KEY.into(),
+            json!({"kind": "footprint_body", "body_id": "body-1"}),
+        );
+        assert!(solidcraft_is_footprint_export(&design));
+        let text = write_solidcraft_json(&design)?;
+        let slug =
+            load_solidcraft_model(text.as_bytes(), Some("pkg_slug")).map_err(|e| e.to_string())?;
+        let whole = load_solidcraft_model(text.as_bytes(), None).map_err(|e| e.to_string())?;
+        assert_eq!(
+            whole, slug,
+            "a saved companion body loads whole using the export slug"
+        );
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 use super::ComplianceFinding;
 use super::list_load::load_bundled_list;
 use super::ruleset::{ComplianceRuleSet, ComplianceRuleSpec};
+use crate::FindingMarkers;
 use pcbcraft_doc::{Component, DeclarationStatus, PartRole, Project, date_le, valid_date};
 
 pub const EVAL_DAY: &str = "2026-06-15";
@@ -300,6 +301,7 @@ fn push_finding(
         citation: rule.citation.clone(),
         objects: vec![component.id],
         manufacturer: component_manufacturer(component).map(str::to_owned),
+        markers: FindingMarkers::default(),
     });
 }
 

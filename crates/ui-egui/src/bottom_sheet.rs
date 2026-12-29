@@ -16,6 +16,7 @@
 
 use super::finding_set::{Counts, FindingSet, Loudness, Row};
 use super::*;
+use pcbcraft_rules::is_signal_integrity;
 
 /// What a row of a finding's right-click menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,7 @@ pub(crate) enum SeverityFilter {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetState {
     pub(crate) filter: SeverityFilter,
+    pub(crate) group: si_findings::FindingsGroup,
 }
 
 impl App {
@@ -304,6 +306,32 @@ impl App {
         }
     }
 
+    /// The check family the Findings tab lists.
+    fn sheet_group_select(&mut self, ui: &mut egui::Ui, width: f32) {
+        let options = [
+            si_findings::FindingsGroup::All,
+            si_findings::FindingsGroup::SignalIntegrity,
+        ];
+        let labels: Vec<String> = options.iter().map(|g| App::si_group_label(*g)).collect();
+        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let mut idx = options
+            .iter()
+            .position(|g| *g == self.sheet.group)
+            .unwrap_or(0);
+        crate::ui_kit::select::select(
+            ui,
+            "sheet-group",
+            &mut idx,
+            &names,
+            &t!("sheet.group.name"),
+            &t!("sheet.group.tip"),
+            width,
+        );
+        if let Some(g) = options.get(idx) {
+            self.sheet.group = *g;
+        }
+    }
+
     fn filter_label(f: SeverityFilter) -> String {
         match f {
             SeverityFilter::All => t!("sheet.filter_all"),
@@ -316,7 +344,14 @@ impl App {
     fn sheet_findings(&mut self, ui: &mut egui::Ui, findings: &FindingSet) {
         let filter = self.sheet.filter;
         self.checks_view(ui);
-        let rows: Vec<Row> = findings.visible(filter).cloned().collect();
+        // In the body: the header row has no room for it on a narrow window.
+        ui.horizontal_wrapped(|ui| self.sheet_group_select(ui, 140.0));
+        self.si_group_kinds_line(ui);
+        let rows: Vec<Row> = findings
+            .visible(filter)
+            .filter(|r| self.sheet.group.allows(&r.code))
+            .cloned()
+            .collect();
         if findings.counts().total() == 0 {
             empty_state(ui, EMPTY_CHECKS, self.muted());
             ui.label(
@@ -605,6 +640,10 @@ impl App {
             }
             return;
         }
+        // A finding with no net to focus (a zone, say) is shown like any other.
+        if is_signal_integrity(&row.code) && self.focus_signal_integrity_finding(row) {
+            return;
+        }
         if let Some(id) = row.objects.first().copied() {
             self.change_tab(if row.key == "erc" || row.key == "peripheral" {
                 Tab::Schematic
@@ -612,6 +651,9 @@ impl App {
                 Tab::Pcb
             });
             self.select(Some(id));
+            if let Some(net) = self.net_for_finding_object(id) {
+                self.highlight_net = Some(net);
+            }
         }
     }
 

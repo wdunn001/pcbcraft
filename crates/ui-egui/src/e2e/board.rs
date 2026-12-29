@@ -1170,6 +1170,32 @@ fn a_newcomer_right_clicks_a_part_and_opens_its_properties() -> Result<(), Strin
 }
 
 #[test]
+fn a_newcomer_keeps_the_toolbar_width_after_an_edit() -> Result<(), String> {
+    let (mut app, _) = routed_wire_app()?;
+    app.refresh();
+    let net = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| t.net)
+        .ok_or("routing should leave a wire")?;
+    let default = app.project.board.track_width;
+    app.track_width = 0.6;
+    app.run(
+        "track.add",
+        json!({"net": net, "start": [1.0, 1.0], "end": [2.0, 1.0], "width": 0.25, "layer": "F.Cu"}),
+    );
+    app.refresh();
+    assert!(
+        (app.track_width - 0.6).abs() < 1e-9,
+        "the toolbar width should stay at 0.6 after an edit, not reset to the board default ({default}): {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_right_clicks_a_wire_and_changes_its_width() -> Result<(), String> {
     let (mut app, middle) = routed_wire_app()?;
     let ctx = egui::Context::default();
@@ -2007,6 +2033,102 @@ fn a_newcomer_drags_a_selection_box_into_the_margin_and_the_view_follows() -> Re
     assert_eq!(
         app.pcb.center, settled,
         "the view stops scrolling once the button is released"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_holds_space_and_drags_to_pan_the_layout_view() -> Result<(), String> {
+    let mut app = sample_board_app();
+    let ctx = egui::Context::default();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.tool_call(
+        "track.route",
+        json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let footprints_before: Vec<_> = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .map(|f| (f.id, f.position, f.rotation))
+        .collect();
+    let tracks_before: Vec<_> = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .map(|t| (t.id, t.start, t.end, t.arc))
+        .collect();
+    assert!(
+        !tracks_before.is_empty(),
+        "the layout needs routed copper to check that pan does not edit tracks: {}",
+        app.message
+    );
+    let on_part = app
+        .project
+        .board
+        .footprints
+        .first()
+        .map(|f| f.position)
+        .ok_or_else(|| {
+            format!(
+                "the sample should place parts on the board: {}",
+                app.message
+            )
+        })?;
+    let from = pcb_screen(&app, on_part);
+    let to = from + Vec2::new(120.0, 60.0);
+    let before = app.pcb.center;
+
+    drag_on_canvas(&ctx, &mut app, from, to, true);
+    let after = app.pcb.center;
+    assert!(
+        (after.x - before.x).abs() > 1.0 || (after.y - before.y).abs() > 1.0,
+        "dragging with Space held moves the layout view: {before:?} to {after:?}"
+    );
+    assert_eq!(
+        app.project.board.footprints.len(),
+        footprints_before.len(),
+        "the pan adds no part"
+    );
+    assert_eq!(
+        app.project.board.tracks.len(),
+        tracks_before.len(),
+        "the pan adds no track"
+    );
+    for (id, position, rotation) in footprints_before {
+        let f = app
+            .project
+            .footprint(id)
+            .ok_or_else(|| format!("footprint {id} should still be on the board"))?;
+        assert_eq!(f.position, position, "the pan moves no part");
+        assert_eq!(f.rotation, rotation, "the pan rotates no part");
+    }
+    for (id, start, end, arc) in tracks_before {
+        let after = app
+            .project
+            .board
+            .tracks
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| (t.start, t.end, t.arc));
+        assert_eq!(
+            after,
+            Some((start, end, arc)),
+            "the pan moves no track with id {id}"
+        );
+    }
+
+    let before = app.pcb.center;
+    drag_on_canvas(&ctx, &mut app, from, to, false);
+    let after = app.pcb.center;
+    assert!(
+        (after.x - before.x).abs() < 0.01 && (after.y - before.y).abs() < 0.01,
+        "a plain drag leaves the layout view where it is: {before:?} to {after:?}"
     );
     Ok(())
 }

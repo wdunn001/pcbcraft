@@ -10,12 +10,10 @@
 //! - Vias are included on the layers they connect through.
 //!
 //! # Dependencies
-//! - crates/doc/src/lib.rs ArtShape, BoardText, CopperZone, Fiducial, Footprint, Id, Layer, Project, Track, Via
+//! - crates/doc/src/lib.rs ArtShape, BoardText, Fiducial, Footprint, Id, Layer, Project, Track, Via
 //! - crates/geom/src/lib.rs Point
 //! - crates/library/src/lib.rs Graphic
-use pcbcraft_doc::{
-    ArtShape, BoardText, CopperZone, Fiducial, Footprint, Id, Layer, Project, Track, Via,
-};
+use pcbcraft_doc::{ArtShape, BoardText, Fiducial, Footprint, Id, Layer, Project, Track, Via};
 use pcbcraft_geom::Point;
 use pcbcraft_library::Graphic;
 
@@ -47,6 +45,9 @@ pub enum ShapePolarity {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Polygon(Vec<Point>, ShapePolarity),
+    /// Outer ring first, then holes; raster export fills with even-odd so a hole
+    /// does not clear copper from another pour drawn earlier on the layer.
+    EvenOddRegion(Vec<Vec<Point>>),
     Disk(Point, f64, ShapePolarity),
     Stroke(Vec<Point>, f64, bool, ShapePolarity),
 }
@@ -163,19 +164,24 @@ fn footprint_pad_outline(f: &Footprint, pad: &pcbcraft_doc::Pad) -> Vec<Point> {
         .collect()
 }
 
-fn push_zone(shapes: &mut Vec<Shape>, zone: &CopperZone, p: &Project) {
-    if !zone.filled {
-        return;
-    }
-    let outline: Vec<Point> = zone
-        .outline
-        .iter()
-        .map(|pt| fabrication_point(p, *pt))
-        .collect();
-    shapes.push(Shape::Polygon(outline, ShapePolarity::Positive));
-    for cut in &zone.cutouts {
-        let ring: Vec<Point> = cut.iter().map(|pt| fabrication_point(p, *pt)).collect();
-        shapes.push(Shape::Polygon(ring, ShapePolarity::Negative));
+fn push_pour_pieces(shapes: &mut Vec<Shape>, pieces: &[pcbcraft_geom::poly::Piece], p: &Project) {
+    for piece in pieces {
+        let rings: Vec<Vec<Point>> = piece
+            .iter()
+            .map(|ring| {
+                ring.iter()
+                    .map(|q| fabrication_point(p, Point::new(q.x, q.y)))
+                    .collect()
+            })
+            .collect();
+        if rings.len() == 1 {
+            shapes.push(Shape::Polygon(
+                rings.into_iter().next().unwrap_or_default(),
+                ShapePolarity::Positive,
+            ));
+        } else {
+            shapes.push(Shape::EvenOddRegion(rings));
+        }
     }
 }
 
@@ -449,9 +455,15 @@ pub fn layer_shapes(p: &Project, layer: FabLayer) -> Result<LayerShapes, String>
         FabLayer::CopperTop | FabLayer::CopperBottom => {
             let top = matches!(layer, FabLayer::CopperTop);
             let copper = if top { Layer::Front } else { Layer::Back };
+            let mut pour_pieces = Vec::new();
             for z in p.board.zones.iter().filter(|z| z.layer == copper) {
-                push_zone(&mut out.shapes, z, p);
+                if !z.filled {
+                    continue;
+                }
+                pour_pieces.extend(pcbcraft_doc::zone_fill(p, z)?.pieces);
             }
+            crate::gerber_pour::order_containers_first(&mut pour_pieces);
+            push_pour_pieces(&mut out.shapes, &pour_pieces, p);
             for t in p.board.tracks.iter().filter(|t| t.layer == copper) {
                 push_track(&mut out.shapes, t, p);
             }
@@ -672,8 +684,10 @@ pub fn copper_shape_counts(p: &Project, top: bool) -> Result<(usize, usize), Str
         .iter()
         .filter(|z| z.layer == copper && z.filled)
     {
-        let _ = z;
-        regions += 1;
+        let fill = pcbcraft_doc::zone_fill(p, z)?;
+        for piece in &fill.pieces {
+            regions += piece.len();
+        }
     }
     for v in &p.board.vias {
         let _ = v;
@@ -790,7 +804,7 @@ mod tests {
             name: "GND".into(),
             ..Default::default()
         });
-        project.board.zones.push(CopperZone {
+        project.board.zones.push(pcbcraft_doc::CopperZone {
             id: 5,
             net: 8,
             layer: Layer::Front,

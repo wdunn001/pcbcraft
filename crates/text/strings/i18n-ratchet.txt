@@ -5,7 +5,7 @@
 # no source refers to). A count above this file fails; a count below it fails too, so lower
 # the number in the same change. Never raise one. Missing keys: #924. Literals and
 # concatenation: #925.
-literals | arrange.rs | 18
+literals | arrange.rs | 14
 literals | assistant/cards.rs | 0
 literals | authoring.rs | 7
 literals | datums.rs | 26

@@ -524,7 +524,7 @@ fn old_tracker_numbers_resolve_to_fork_issues() {
 }
 
 #[test]
-fn feature_state_is_the_least_advanced_issue() {
+fn feature_state_is_least_advanced_issue() {
     let doc = make(&snapshot());
     assert_eq!(feature(&doc, "Span-aware pours")["state"], "built");
     assert_eq!(feature(&doc, "Planned dialog")["state"], "in-progress");
@@ -949,4 +949,94 @@ fn a_next_link_to_another_host_is_refused() {
     let (got, calls) = read_cursor_list(2, "https://example.com/");
     assert!(got.is_err_and(|e| e.contains("another host")));
     assert_eq!(calls, 1);
+}
+
+fn check_doc(yaml: &str, doc: &Value) -> Result<Vec<String>, String> {
+    check_feature_rules(yaml, doc)
+}
+
+#[test]
+fn missing_issue_fails_with_feature_id() {
+    let doc = make(&snapshot());
+    let yaml = format!(
+        "{}\n- area: test\n  id: missing-link\n  name: Missing link\n  summary: x\n  status: browser\n  issues: [99999]\n  evidence: [command:layer.record]\n",
+        load("features.yaml")
+    );
+    assert!(check_doc(&yaml, &doc).is_err_and(|err| {
+        err.contains("feature `missing-link` lists issue #99999 missing from snapshot")
+    }));
+}
+
+#[test]
+fn beta_needs_owner_tested() {
+    let doc = make(&snapshot());
+    let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `beta-item` is beta but issue #642 is not owner-tested")
+    }));
+}
+
+#[test]
+fn beta_issue_evidence_must_resolve() {
+    let doc = make(&snapshot());
+    let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#99999]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `beta-evidence` lists 1 issues that match no issue")
+    }));
+}
+
+#[test]
+fn beta_follows_an_old_number_to_the_issue_generate_links() {
+    let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#798]\n";
+    let want = "feature `beta-old` is beta but issue #642 is not owner-tested";
+    // 798 is only the old number of 642.
+    let doc = make(&snapshot());
+    let found = check_doc(yaml, &doc);
+    assert!(
+        found.as_ref().is_err_and(|err| err == want),
+        "old number: {found:?}"
+    );
+    // 798 is also another current issue; the old number still wins.
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({"number": 798, "title": "Another", "url": "https://example.com/798",
+            "state": "open", "tags_line": "**Tags:** `status:open`", "migrated_from": null, "depends_line": ""}));
+    }
+    let doc = make(&snap);
+    assert_eq!(issue(&doc, 798)["number"], 798);
+    let listed = yaml.replace("issues: []", "issues: [798]");
+    for yaml in [yaml, listed.as_str()] {
+        let found = check_doc(yaml, &doc);
+        assert!(
+            found.as_ref().is_err_and(|err| err == want),
+            "shared number: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn stable_needs_a_release() {
+    let doc = make(&snapshot());
+    let yaml = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  maturity: stable\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `layout-layer-record` is stable but state is built")
+    }));
+}
+
+#[test]
+fn unlisted_built_issue_warns() {
+    let doc = json!({
+        "issues": [
+            {"number": 42, "state": "built", "owner_tested": true, "tags": []}
+        ],
+        "features": [{"id": "demo", "issues": [], "state": "unlinked"}]
+    });
+    let yaml = "- area: test\n  name: Demo\n  summary: x\n  status: browser\n  evidence: [command:layer.record]\n";
+    let warnings = check_doc(yaml, &doc).unwrap_or_default();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("built issue #42 is not listed by any feature")),
+        "{warnings:?}"
+    );
 }

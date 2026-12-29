@@ -123,6 +123,11 @@ pub fn expand_instance(
             }
         }
     }
+    for label in &project.labels {
+        if project.schematic_label_page(label) == template && !port_nets.contains(&label.net) {
+            local_nets.insert(label.net);
+        }
+    }
     for net in local_nets {
         if net_map.contains_key(&net) {
             continue;

@@ -1,9 +1,15 @@
-//! Nets that share a name are one net: the merge that runs when a design opens.
+//! Named nets join across pages unless a net is private.
 //!
-//! A label placed with a typed name joins the net of that name (see
-//! `label.place`). A design written before that rule, or by another tool, can
-//! hold several nets with one name; this module folds them into the first one
-//! and reports what it did, as one undo step.
+//! A label placed with a typed name joins the public net of that name on any
+//! page, or the private net on the same page only (see `label.place`). When a
+//! design opens, `Project::merge_same_name_nets` folds repeated public names
+//! into the first and leaves private nets apart, as one undo step after load.
+//!
+//! # Dependencies
+//! - crates/doc/src/net_merge.rs (`Project::merge_same_name_nets`)
+//!
+//! # Do not
+//! - Fold private nets into a public net of the same name on open.
 
 use super::*;
 

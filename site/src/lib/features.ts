@@ -2,10 +2,11 @@
 // runs on every build, so a feature without evidence stops the build here.
 import raw from '../data/features.yaml?raw';
 import { fileURLToPath } from 'node:url';
-import { AREAS, STATUSES, parseFeatures } from './features-core.js';
+import { AREAS, STATUSES, featureId, parseFeatures } from './features-core.js';
 
 export type StatusId = keyof typeof STATUSES;
 export interface Feature {
+  id?: string;
   area: string;
   name: string;
   summary: string;
@@ -13,6 +14,8 @@ export interface Feature {
   key?: boolean;
   evidence: string[];
 }
+
+export { featureId };
 export interface Area {
   id: string;
   label: string;

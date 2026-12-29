@@ -31,8 +31,21 @@ mod material;
 mod net_members;
 mod net_merge;
 mod power_port;
+mod schematic_connections;
+mod schematic_wiring;
 mod wire_follow;
+mod wire_repair;
 pub use net_merge::NetMerge;
+pub use schematic_wiring::{SchematicWiringBreak, schematic_wiring_breaks};
+pub use wire_repair::WiringRepair;
+/// True when `at` sits on a vertex of a drawn wire of `net`, where a junction
+/// dot may be.
+pub fn junction_on_wire_vertex(project: &Project, net: Id, at: Point) -> bool {
+    project
+        .drawn_wires
+        .iter()
+        .any(|w| w.net == Some(net) && w.points.iter().any(|q| q.distance(at) < 0.05))
+}
 mod corner;
 mod cutout;
 mod net_properties;
@@ -3785,6 +3798,9 @@ fn board_finish() -> String {
 fn board_er() -> f64 {
     4.4
 }
+fn board_default_track_width() -> f64 {
+    0.35
+}
 fn board_origin() -> Point {
     Point::default()
 }
@@ -3867,6 +3883,7 @@ impl Default for Board {
             height: 40.0,
             thickness: 1.6,
             clearance: 0.2,
+            track_width: board_default_track_width(),
             rules: None,
             finish: board_finish(),
             er: board_er(),
@@ -4026,6 +4043,9 @@ pub struct Board {
     pub thickness: f64,
     /// Default copper clearance in millimetres.
     pub clearance: f64,
+    /// Default routed track width for nets in no class, in millimetres.
+    #[serde(default = "board_default_track_width")]
+    pub track_width: f64,
     /// Recorded fabrication minimums and preset metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<FabRules>,
@@ -4524,7 +4544,7 @@ pub fn valid_parameter_value(value: f64) -> bool {
 ///
 /// # Dependencies
 /// - crates/rules/src/decoupling.rs (reads the rule)
-/// - crates/engine/src/lib.rs (writes the rule via `rules.decoupling_set`)
+/// - crates/engine/src/lib.rs for writes the rule via `rules.decoupling_set`
 ///
 /// # Do not
 /// - Store per-part overrides here; part rules belong on the component rule record.
@@ -5770,6 +5790,16 @@ impl Project {
             || self.board.datums.iter().any(|d| d.id == id)
             || self.board.texts.iter().any(|t| t.id == id)
     }
+    /// True when `id` names an object `object.set_locked` may target.
+    pub fn is_lockable(&self, id: Id) -> bool {
+        self.is_groupable(id)
+            || self.board.holes.iter().any(|h| h.id == id)
+            || self.board.fiducials.iter().any(|f| f.id == id)
+            || self.board.netties.iter().any(|t| t.id == id)
+            || self.board.rule_areas.iter().any(|a| a.id == id)
+            || self.labels.iter().any(|l| l.id == id)
+            || self.ports.iter().any(|q| q.id == id)
+    }
     /// True when the object is locked: a footprint by its own flag, any other
     /// kind by an entry in `locked_objects`.
     pub fn is_locked(&self, id: Id) -> bool {
@@ -5791,18 +5821,21 @@ impl Project {
         {
             return;
         }
-        let alive = |p: &Project, id: Id| p.is_groupable(id);
+        let groupable = |p: &Project, id: Id| p.is_groupable(id);
         let groups = std::mem::take(&mut self.object_groups);
         self.object_groups = groups
             .into_iter()
             .map(|mut g| {
-                g.members.retain(|id| alive(self, *id));
+                g.members.retain(|id| groupable(self, *id));
                 g
             })
             .filter(|g| g.members.len() >= 2)
             .collect();
         let locked = std::mem::take(&mut self.locked_objects);
-        self.locked_objects = locked.into_iter().filter(|id| alive(self, *id)).collect();
+        self.locked_objects = locked
+            .into_iter()
+            .filter(|id| self.is_lockable(*id))
+            .collect();
         self.prune_constraints();
     }
     /// The copper span of a via as (upper, lower) layers; an unset end is the
@@ -6351,10 +6384,10 @@ impl Project {
             .any(|pair| pair.net_p == net || pair.net_n == net)
     }
     /// Severity a check code should report at: the project override when it
-    /// names one of the two real levels, otherwise the check's own default.
+    /// names a real level, otherwise the check's own default.
     pub fn rule_severity(&self, code: &str, default: &str) -> String {
         match self.rule_severity.get(code).map(String::as_str) {
-            Some("error") | Some("warning") => self.rule_severity[code].clone(),
+            Some("error") | Some("warning") | Some("info") => self.rule_severity[code].clone(),
             _ => default.to_string(),
         }
     }
@@ -7266,7 +7299,7 @@ impl Project {
         for (code, severity) in &self.rule_severity {
             if code.is_empty()
                 || code.len() > 32
-                || !matches!(severity.as_str(), "error" | "warning" | "off")
+                || !matches!(severity.as_str(), "error" | "warning" | "info" | "off")
             {
                 return Err("invalid severity override".into());
             }
@@ -7551,12 +7584,7 @@ impl Project {
             if !l.rotation.is_finite() || l.rotation.abs() > 360_000.0 {
                 return Err("invalid label rotation".into());
             }
-            if l.kind == "junction"
-                && !self
-                    .drawn_wires
-                    .iter()
-                    .any(|w| w.net == Some(l.net) && w.points.contains(&l.position))
-            {
+            if l.kind == "junction" && !junction_on_wire_vertex(self, l.net, l.position) {
                 return Err("junction must sit on a vertex of a drawn wire of its net".into());
             }
         }

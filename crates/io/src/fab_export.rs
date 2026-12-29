@@ -39,7 +39,7 @@ pub fn via_mask_opening(v: &Via, board: &Board) -> bool {
 /// - `top` picks the face; the top face uses `Via::effective_covering`, the bottom face `Via::effective_covering_bottom`.
 ///
 /// # Dependencies
-/// - `crates/doc/src/lib.rs` `Via`, `Board`.
+/// - `crates/doc/src/lib.rs` (`Via`, `Board`).
 ///
 /// # Do not
 /// - Test whether the span reaches the face here; the caller knows the layer it plots.
@@ -663,7 +663,7 @@ fn drill_tolerance(p: &Project) -> Option<f64> {
 /// - A tool with no attribute writes no `TD` line.
 ///
 /// # Dependencies
-/// - `crates/io/src/fab_export.rs` `DrillHit`, `drill_tolerance`.
+/// - `crates/io/src/fab_export.rs` (`DrillHit`, `drill_tolerance`).
 ///
 /// # Do not
 /// - Write a comment line for the protection; the attribute carries it.

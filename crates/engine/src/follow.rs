@@ -5,20 +5,27 @@
 //! - A wire or label added with a `sheet` parameter is recorded on that page.
 //! - A command that replaces or imports a design is not followed; ids may be
 //!   reused there.
+//! - Deletes in a row are settled together, so a part and its wire can be
+//!   deleted in one batch.
+//! - `wire.set_point`, `wire.add_point` and `wire.split` cut back a netted end
+//!   that would sit in empty space.
+//! - `net.connect` and netlist import label any pin left without a visible join.
 //!
 //! # Dependencies
 //! - crates/doc/src/wire_follow.rs (`Project::follow_moved_pins`)
+//! - crates/doc/src/wire_repair.rs (`Project::repair_schematic_wiring`)
+//! - crates/engine/src/track_follow.rs (board copper after moves)
 //! - crates/engine/src/lib.rs (`run`, `Session::batch`)
 //! - crates/engine/src/dry_run.rs (previews through the same pass)
 //!
 //! # Do not
 //! - Run edits through `run` in a loop elsewhere; wires would be left behind.
 
-use super::{Command, Error, Id, Project, allocate, run, user_config};
-use serde_json::Value;
+use super::{Command, Error, Id, Project, allocate, run, track_follow, user_config};
+use pcbcraft_doc::WiringRepair;
+use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-
 /// True for a command whose neighbours in a batch belong to the same move.
 fn moves(command: &str) -> bool {
     matches!(
@@ -26,6 +33,7 @@ fn moves(command: &str) -> bool {
         "component.move"
             | "component.rotate"
             | "component.mirror"
+            | "footprint.move"
             | "object.nudge"
             | "object.group_translate"
             | "object.snap"
@@ -62,7 +70,72 @@ fn named_page(p: &Project, command: &Command) -> Result<Option<Id>, Error> {
     Ok(Some(page))
 }
 
-/// Run `commands` in order on `candidate`, which starts equal to `original`.
+/// How the wiring is repaired after `command`, when it needs to be.
+fn repair_of(command: &str, before: &Project, after: &Project) -> Option<WiringRepair> {
+    match command {
+        "object.delete" | "wire.remove_point" | "wire.set_point" | "wire.add_point"
+        | "wire.split" => Some(WiringRepair::Deleted),
+        "net.connect"
+        | "netlist.import"
+        | "netlist.import_session"
+        | "selection.paste"
+        | "object.duplicate"
+        | "schematic.import_sheet"
+        | "schematic.import_design_block"
+        | "schematic.instance_add" => Some(WiringRepair::Added),
+        "net.disconnect" => Some(WiringRepair::Deleted),
+        _ => after
+            .components
+            .iter()
+            .any(|c| {
+                before
+                    .component(c.id)
+                    .is_some_and(|was| was.sheet != c.sheet)
+            })
+            .then_some(WiringRepair::Added),
+    }
+}
+
+/// True while the next command belongs to the same move or delete batch.
+fn defer_wiring_settle(name: &str, following: Option<&str>) -> bool {
+    following.is_some_and(|after| {
+        (moves(name) && moves(after)) || (name == "object.delete" && after == name)
+    })
+}
+
+/// Record the page of the wires and labels this command added.
+fn record_new(p: &mut Project, params: &Value, known: &BTreeSet<Id>) -> Result<(), Error> {
+    if p.sheets.is_empty() {
+        return Ok(());
+    }
+    let added: Vec<Id> = drawn(p).difference(known).copied().collect();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let page_of_part = |v: Option<&Value>| {
+        let id = v?.get("component")?.as_u64()?;
+        p.component(id).map(|c| c.sheet)
+    };
+    let page_of_wire = |v: Option<&Value>| {
+        let id = v?.as_u64()?;
+        p.schematic_pages.get(&id).copied()
+    };
+    let page = match params.get("sheet").and_then(Value::as_u64) {
+        Some(page) if page == 0 || p.sheets.iter().any(|s| s.id == page) => Some(page),
+        Some(_) => return Err(Error::Invalid("the page does not exist".into())),
+        None => page_of_part(params.get("pins").and_then(|v| v.get(0)))
+            .or_else(|| page_of_part(params.get("pin")))
+            .or_else(|| page_of_wire(params.pointer("/tee/wire")))
+            .or_else(|| page_of_wire(params.get("id"))),
+    };
+    if let Some(page) = page {
+        for id in added {
+            p.schematic_pages.insert(id, page);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     config: &user_config::UserConfig,
     original: &Project,
@@ -74,9 +147,11 @@ pub(super) fn apply(
     let mut results = vec![];
     // The design the wiring was last settled against.
     let mut base = Cow::Borrowed(original);
+    let mut copper = track_follow::Follow::start(candidate);
     for (at, command) in commands.iter().enumerate() {
         let page = named_page(candidate, command)?;
         let known = page.map(|_| drawn(candidate));
+        let known_before = drawn(candidate);
         let name = command.command.as_str();
         results.push(run(
             config,
@@ -93,16 +168,32 @@ pub(super) fn apply(
             }
         }
         candidate.prune_object_refs();
+        record_new(candidate, &command.params, &known_before)?;
         let following = commands.get(at + 1).map(|c| c.command.as_str());
-        if !(moves(name) && following.is_some_and(moves)) {
+        if !defer_wiring_settle(name, following) {
             if !name.starts_with("project.") && !name.contains("import") {
                 candidate
                     .follow_moved_pins(&base, || allocate(next).map_err(|e| e.to_string()))
                     .map_err(Error::Invalid)?;
             }
+            if !name.starts_with("project.")
+                && let Some(repair) = repair_of(name, &base, candidate)
+            {
+                candidate
+                    .repair_schematic_wiring(&base, repair, || {
+                        allocate(next).map_err(|e| e.to_string())
+                    })
+                    .map_err(Error::Invalid)?;
+            }
             if following.is_some() {
                 base = Cow::Owned(candidate.clone());
             }
+        }
+        let left = copper.after(candidate, next, name, following)?;
+        if !left.is_empty()
+            && let Some(Value::Object(result)) = results.last_mut()
+        {
+            result.insert("unfollowed".into(), json!(left));
         }
         candidate.validate()?;
     }
@@ -595,6 +686,376 @@ mod tests {
                 "wire ends should stay distinct from the pins they do not use"
             );
         }
+        Ok(())
+    }
+
+    fn breaks(s: &Session) -> usize {
+        pcbcraft_doc::schematic_wiring_breaks(&s.project).len()
+    }
+
+    fn net_on(s: &Session, id: Id, number: &str) -> Option<Id> {
+        s.project.pin(&pin_of(id, number)).and_then(|p| p.net)
+    }
+
+    #[test]
+    fn deleting_a_part_or_symbol_or_wire_leaves_nothing_loose() -> Result<(), Error> {
+        for victim in ["part", "symbol", "wire"] {
+            let mut s = Session::default();
+            let (r, wire, at) = wired(&mut s)?;
+            let symbol = s.project.labels.first().ok_or_else(missing)?.id;
+            assert_eq!(breaks(&s), 0, "{victim}");
+            let was = net_on(&s, r, "1");
+            assert!(was.is_some(), "{victim}");
+            let id = match victim {
+                "part" => r,
+                "symbol" => symbol,
+                _ => wire,
+            };
+            run(&mut s, "object.delete", json!({"id":id}))?;
+            assert_eq!(breaks(&s), 0, "{victim}");
+            match victim {
+                // The wire had only the deleted thing to stand on.
+                "part" => assert!(s.project.drawn_wires.is_empty()),
+                "wire" => assert_eq!(net_on(&s, r, "1"), None),
+                _ => {
+                    assert!(s.project.drawn_wires.is_empty());
+                    assert_eq!(net_on(&s, r, "1"), None);
+                }
+            }
+            s.undo()?;
+            assert_eq!(net_on(&s, r, "1"), was, "{victim} undo");
+            assert!(
+                joins(&points(&s, wire)?, pin_at(&s, r, "1")?, at),
+                "{victim}"
+            );
+            assert_eq!(breaks(&s), 0, "{victim} undo");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_a_part_and_its_wire_in_one_batch_works() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        s.batch(
+            &[r, wire].map(|id| Command {
+                command: "object.delete".into(),
+                params: json!({"id":id}),
+            }),
+            None,
+        )?;
+        assert!(s.project.drawn_wires.is_empty());
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_duplicate_or_paste_shows_what_it_is_connected_to() -> Result<(), Error> {
+        for command in ["object.duplicate", "selection.paste"] {
+            let mut s = Session::default();
+            let (r, _, _) = wired(&mut s)?;
+            if command == "object.duplicate" {
+                run(
+                    &mut s,
+                    command,
+                    json!({"ids":[r],"offset":{"x":30.0,"y":30.0}}),
+                )?;
+            } else {
+                let copied = run(&mut s, "selection.copy_text", json!({"ids":[r]}))?;
+                run(
+                    &mut s,
+                    command,
+                    json!({"text":copied["text"],"offset":{"x":30.0,"y":30.0}}),
+                )?;
+            }
+            assert_eq!(s.project.components.len(), 2, "{command}");
+            assert_eq!(breaks(&s), 0, "{command}");
+            let copy = s.project.components.last().ok_or_else(missing)?.id;
+            assert_eq!(net_on(&s, copy, "1"), net_on(&s, r, "1"), "{command}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn moving_a_part_to_another_page_leaves_both_pages_sound() -> Result<(), Error> {
+        let mut s = Session::default();
+        let page = id_of(&run(&mut s, "schematic.new_sheet", json!({"name":"Two"}))?)?;
+        let (r, _, _) = wired(&mut s)?;
+        run(
+            &mut s,
+            "schematic.move_component",
+            json!({"id":r,"sheet":page}),
+        )?;
+        assert_eq!(breaks(&s), 0, "{:?}", s.project.drawn_wires);
+        assert!(net_on(&s, r, "1").is_some());
+        Ok(())
+    }
+
+    /// Every netted pin as reference, pin number and net name.
+    fn netted(s: &Session) -> Vec<(String, String, String)> {
+        let p = &s.project;
+        p.components
+            .iter()
+            .flat_map(|c| {
+                c.pins.iter().filter_map(move |pin| {
+                    let net = p.net_name(pin.net?);
+                    Some((c.reference.clone(), pin.number.clone(), net.to_owned()))
+                })
+            })
+            .collect()
+    }
+
+    fn scratch(name: &str) -> String {
+        std::env::temp_dir()
+            .join(format!("pcbcraft-follow-{}-{name}", std::process::id()))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn an_imported_design_block_arrives_with_its_wiring_sound() -> Result<(), Error> {
+        let mut source = Session::default();
+        let page = id_of(&run(
+            &mut source,
+            "schematic.new_sheet",
+            json!({"name":"Two"}),
+        )?)?;
+        let r = part(&mut source, 20.0, 20.0, page)?;
+        let pin = pin_at(&source, r, "1")?;
+        let at = Point::new(pin.x - 10.0, pin.y - 10.0);
+        let net = id_of(&run(&mut source, "net.create", json!({"name":"SIG"}))?)?;
+        run(
+            &mut source,
+            "label.place",
+            json!({"kind":"label","net":net,"position":at,"sheet":page}),
+        )?;
+        run(
+            &mut source,
+            "wire.place",
+            json!({"points":[pin, Point::new(at.x, pin.y), at],
+                   "pins":[pin_of(r, "1")],"net":net,"sheet":page}),
+        )?;
+        // Pin 2 carries a net that nothing on the page draws.
+        let other = id_of(&run(&mut source, "net.create", json!({"name":"OUT"}))?)?;
+        run(
+            &mut source,
+            "net.connect",
+            json!({"net":other,"pins":[pin_of(r, "2")]}),
+        )?;
+        let path = scratch("block.zip");
+        run(
+            &mut source,
+            "schematic.export_design_block",
+            json!({"sheet":page,"path":path}),
+        )?;
+        let mut s = Session::default();
+        run(
+            &mut s,
+            "schematic.import_design_block",
+            json!({"path":path,"parent":0,"entry":{"x":100.0,"y":0.0},"name":"a"}),
+        )?;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(breaks(&s), 0);
+        // The template part and its placed copy keep both connections.
+        let nets = netted(&s);
+        assert_eq!(nets.len(), 4, "{nets:?}");
+        for (_, number, name) in &nets {
+            let wanted = if number == "1" { "SIG" } else { "OUT" };
+            assert!(name.starts_with(wanted), "{nets:?}");
+        }
+        s.undo()?;
+        assert!(s.project.components.is_empty());
+        assert!(s.project.labels.is_empty());
+        assert!(s.project.drawn_wires.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn an_imported_sheet_leaves_the_wiring_sound() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, _, _) = wired(&mut s)?;
+        let was = netted(&s);
+        let path = scratch("sheet.json");
+        std::fs::write(
+            &path,
+            r#"{"components":[{"kind":"resistor","reference":"R9","position":{"x":10,"y":20}}],
+                "ports":[{"name":"VIN","position":{"x":0,"y":0},"net":"3V3"}]}"#,
+        )
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+        run(
+            &mut s,
+            "schematic.import_sheet",
+            json!({"path":path,"name":"in"}),
+        )?;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(netted(&s), was);
+        s.undo()?;
+        assert_eq!(s.project.components.len(), 1);
+        assert_eq!(netted(&s), was);
+        assert_eq!(s.project.components.first().map(|c| c.id), Some(r));
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn removing_the_end_of_a_wire_releases_its_pin() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        run(&mut s, "wire.remove_point", json!({"id":wire,"index":0}))?;
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(net_on(&s, r, "1"), None);
+        s.undo()?;
+        assert!(net_on(&s, r, "1").is_some());
+        assert_eq!(breaks(&s), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn moving_a_wire_end_into_empty_space_leaves_nothing_loose() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (r, wire, _) = wired(&mut s)?;
+        let last = points(&s, wire)?.len() - 1;
+        run(
+            &mut s,
+            "wire.set_point",
+            json!({"id":wire,"index":last,"position":{"x":99.0,"y":99.0}}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        assert!(s.project.drawn_wires.is_empty());
+        assert_eq!(net_on(&s, r, "1"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn adding_a_wire_vertex_in_empty_space_is_cut_back() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (_, wire, _) = wired(&mut s)?;
+        let len = points(&s, wire)?.len();
+        run(
+            &mut s,
+            "wire.add_point",
+            json!({"id":wire,"index":len,"position":{"x":99.0,"y":99.0}}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(s.project.drawn_wires.len(), 1);
+        assert_eq!(points(&s, wire)?.len(), len);
+        Ok(())
+    }
+
+    #[test]
+    fn splitting_a_sound_wire_stays_sound() -> Result<(), Error> {
+        let mut s = Session::default();
+        let (_, wire, _) = wired(&mut s)?;
+        let bend = points(&s, wire)?[1];
+        run(&mut s, "wire.split", json!({"id":wire,"at":bend}))?;
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(s.project.drawn_wires.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn net_connect_without_drawing_adds_a_visible_join() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r = part(&mut s, 20.0, 20.0, 0)?;
+        let net = id_of(&run(&mut s, "net.create", json!({"name":"SIG"}))?)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(r, "2")]}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        assert_eq!(net_on(&s, r, "2"), Some(net));
+        Ok(())
+    }
+
+    #[test]
+    fn netlist_import_without_drawing_adds_a_visible_join() -> Result<(), Error> {
+        let mut s = Session::default();
+        let a = part(&mut s, 20.0, 20.0, 0)?;
+        let b = part(&mut s, 60.0, 20.0, 0)?;
+        let refs: Vec<String> = [a, b]
+            .iter()
+            .filter_map(|id| s.project.component(*id).map(|c| c.reference.clone()))
+            .collect();
+        run(
+            &mut s,
+            "netlist.import",
+            json!({"nets":[{"name":"PWR","pins":[
+                {"reference":refs.first(),"pin":"1"},
+                {"reference":refs.last(),"pin":"1"}
+            ]}]}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        assert!(net_on(&s, a, "1").is_some());
+        assert_eq!(net_on(&s, a, "1"), net_on(&s, b, "1"));
+        s.undo()?;
+        assert!(s.project.labels.is_empty(), "one undo takes the labels too");
+        Ok(())
+    }
+
+    #[test]
+    fn symbol_refresh_keeps_attached_wiring_sound() -> Result<(), Error> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        fn fixture(name: &str) -> String {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../library/tests/fixtures")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        }
+        let folder = std::env::temp_dir().join(format!(
+            "pcbcraft-follow-refresh-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&folder).map_err(|e| Error::Invalid(e.to_string()))?;
+        let file = folder.join("amps.kicad_sym");
+        std::fs::copy(fixture("lm358.kicad_sym"), &file)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut s = Session::default();
+        let lib = "amps";
+        let lib_path = folder.to_string_lossy().to_string();
+        run(&mut s, "library.link", json!({"name":lib,"path":lib_path}))?;
+        let sym_path = format!("{lib}/amps.kicad_sym");
+        let chip = id_of(&run(
+            &mut s,
+            "component.place_library",
+            json!({"path":sym_path.clone(),"symbol":"LM358","position":{"x":20.0,"y":40.0}}),
+        )?)?;
+        let pin = pin_at(&s, chip, "1")?;
+        let at = Point::new(pin.x - 10.0, pin.y);
+        let (_, net) = port(&mut s, "3V3", at)?;
+        run(
+            &mut s,
+            "net.connect",
+            json!({"net":net,"pins":[pin_of(chip, "1")]}),
+        )?;
+        run(
+            &mut s,
+            "wire.place",
+            json!({"points":[pin, at],"pins":[pin_of(chip, "1")],"net":net}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        let text = std::fs::read_to_string(&file).map_err(|e| Error::Invalid(e.to_string()))?;
+        std::fs::write(&file, text.replace("(xy 5.08 0)", "(xy 6.08 0)"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        run(
+            &mut s,
+            "symbol.refresh",
+            json!({"path":sym_path,"symbol":"LM358"}),
+        )?;
+        assert_eq!(breaks(&s), 0);
+        let pin_after = pin_at(&s, chip, "1")?;
+        assert!(s.project.drawn_wires.iter().any(|w| {
+            w.net == Some(net)
+                && [w.points.first(), w.points.last()]
+                    .into_iter()
+                    .flatten()
+                    .any(|q| q.distance(pin_after) < 0.05)
+        }));
+        let _ = std::fs::remove_dir_all(&folder);
         Ok(())
     }
 }

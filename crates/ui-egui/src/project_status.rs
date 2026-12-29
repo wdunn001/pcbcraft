@@ -42,7 +42,7 @@ fn leaf(path: &str) -> String {
 /// - Paths show as file or folder names the person typed or chose.
 ///
 /// # Dependencies
-/// - crates/text/strings/en.json (the `status.done.*` sentences)
+/// - crates/text/strings/en.json for the `status.done.*` sentences
 ///
 /// # Do not
 /// - Return the command name or an id.

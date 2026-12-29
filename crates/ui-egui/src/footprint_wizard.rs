@@ -149,7 +149,7 @@ impl App {
                                     .on_hover_text("Package family to build the pads for.");
                             }
                         })
-                        .response.named("Package family")
+                        .response.named(&t!("a11y.package_family"))
                         .on_hover_text("Package family to build the pads for.");
                 });
                 ui.horizontal(|ui| {
@@ -166,7 +166,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("Name");
                     ui.add(crate::targets::text_field(&mut w.name))
-                        .named("Footprint name")
+                        .named(&t!("a11y.footprint_name"))
                         .on_hover_text("Name the footprint will have in the project library.");
                 });
                 if !matches!(w.family, "chip_2terminal" | "sod") {
@@ -276,5 +276,37 @@ impl App {
         if close {
             self.library.editor.wizard.open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn smd_pads_overlap(def: &FootprintDefinition) -> bool {
+        if def.pads.len() < 2 {
+            return false;
+        }
+        let a = &def.pads[0];
+        let b = &def.pads[1];
+        let gap = (b.position.x - a.position.x).abs() - a.size.x / 2.0 - b.size.x / 2.0;
+        gap < 0.0
+    }
+
+    #[test]
+    fn sod_from_wizard_defaults_keeps_the_two_pads_separate() -> Result<(), String> {
+        let wizard = Wizard {
+            family: "sod",
+            density: 'B',
+            name: "SOD_generated".into(),
+            body_length: 3.2,
+            body_width: 1.6,
+            ..Wizard::default()
+        };
+        let def = wizard.build()?;
+        if smd_pads_overlap(&def) {
+            return Err("SOD footprint wizard pads overlap".into());
+        }
+        Ok(())
     }
 }

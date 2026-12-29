@@ -9,7 +9,8 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`NetClass`)
-//! - crates/engine/src/lib.rs (`netclass.add`, `netclass.remove`)
+//! - crates/engine/src/lib.rs for `netclass.add`
+//! - crates/engine/src/lib.rs for `netclass.remove`
 //! - crates/ui-egui/src/project_settings/mod.rs (`open_project_settings`, `TAB_CLASSES`)
 //! - crates/ui-egui/src/ui_kit/rows.rs (`table_head`, `table_row`)
 //! - crates/ui-egui/src/ui_kit/card.rs (`card_flush`)

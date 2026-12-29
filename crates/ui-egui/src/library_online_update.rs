@@ -5,7 +5,8 @@
 //! - One listing per library folder, through the source cache; checks do not run while offline.
 //!
 //! # Dependencies
-//! - crates/engine/src/online.rs (`library.online_status`, `library.import_online`)
+//! - crates/engine/src/online.rs for `library.online_status`
+//! - crates/engine/src/online.rs for `library.import_online`
 //! - crates/library/src/online_update.rs
 //! - crates/ui-egui/src/library_dock.rs (`spawn_read`)
 //! - crates/ui-egui/src/ui_kit/dialog.rs
@@ -415,7 +416,7 @@ impl App {
         let symbol = prompt.symbol_name.clone();
         let footprint = prompt.footprint_name.clone();
         let mut tab = 0usize;
-        let outcome = dialog::show(ctx, &spec, &mut tab, |ui| {
+        let outcome = dialog::show(ctx, &spec, &mut tab, |ui, _| {
             ui.label(crate::fonts::text(crate::fonts::Role::Body, body));
         });
         if outcome == Outcome::Open {

@@ -269,7 +269,7 @@ impl App {
     }
 
     /// The picked corner or side, when it belongs to the edited shape.
-    fn picked_part(&self) -> Option<(EditedShape, CutoutHandle)> {
+    pub(crate) fn picked_part(&self) -> Option<(EditedShape, CutoutHandle)> {
         let shape = self.edited_shape()?;
         let (id, handle) = self.cutout_ui.picked?;
         let fits = match handle {
@@ -593,7 +593,10 @@ impl App {
             let grabbed = press.unwrap_or(pos);
             let hit = self
                 .edited_shape()
-                .and_then(|s| part_at(&s, grabbed, zoom).map(|h| (s.id, h)));
+                .and_then(|s| part_at(&s, grabbed, zoom).map(|h| (s.id, h)))
+                // A locked shape is not reshaped: the press goes on to the
+                // move gesture, which says why it stays.
+                .filter(|(id, _)| !self.project.is_locked(*id));
             if let Some((id, handle)) = hit {
                 self.edit.press = None;
                 self.cutout_ui.picked = Some((id, handle));
@@ -704,11 +707,11 @@ impl App {
                         3,
                     ))
                     .on_hover_text(t!("shape.side.offset.tip"))
-                    .named("Side offset");
+                    .named(&t!("a11y.side_offset"));
                     if ui
                         .button(t!("shape.side.move"))
                         .on_hover_text(t!("shape.side.move.tip"))
-                        .named("Move side")
+                        .named(&t!("shape.side.move"))
                         .clicked()
                         && let Some(delta) =
                             pcbcraft_doc::side_offset(&shape.points, side, self.cutout_ui.offset)
@@ -784,7 +787,7 @@ impl App {
                     3,
                 ))
                 .on_hover_text(t!("cutout.circle.tip"))
-                .named("Cutout circle radius");
+                .named(&t!("a11y.cutout_circle_radius"));
             });
         }
         if self.cutout_ui.kind == CutoutKind::Polygon {
@@ -793,7 +796,7 @@ impl App {
                 ui.label(t!("cutout.sides"));
                 ui.add(egui::DragValue::new(&mut sides).range(3..=60))
                     .on_hover_text(t!("cutout.sides.tip"))
-                    .named("Cutout sides");
+                    .named(&t!("a11y.cutout_sides"));
             });
             self.cutout_ui.sides = sides;
         }

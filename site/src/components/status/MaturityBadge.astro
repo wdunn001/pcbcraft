@@ -11,9 +11,10 @@ const proof = value in PROOF_LABELS ? PROOF_LABELS[value as ProofId] : null;
 const maturity = value in MATURITY_LABELS ? MATURITY_LABELS[value as MaturityId] : null;
 const label = maturity ?? proof ?? value;
 const tone = value === 'tested' || value === 'stable' || value === 'beta' ? 'mask' : 'muted';
+const kind = maturity ? 'Maturity' : 'Proof';
 ---
 
-<span class={`pill tone-${tone}`} title={`Proof: ${label}`}>{label}</span>
+<span class={`pill tone-${tone}`} title={`${kind}: ${label}`}>{label}</span>
 
 <style>
   .pill {

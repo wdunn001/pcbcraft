@@ -19,7 +19,7 @@ const MAX_PINS: usize = 50_000;
 /// - Refuses when the pin count exceeds `MAX_PINS`.
 ///
 /// # Dependencies
-/// - crates/doc/src/lib.rs `Project`, component pins and nets.
+/// - crates/doc/src/lib.rs `Project` component pins and nets
 ///
 /// # Do not
 /// - Include unassigned pins or board-only data; schematic connectivity only.

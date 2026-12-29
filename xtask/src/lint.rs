@@ -243,6 +243,20 @@ pub fn releasing_guide(root: &Path) -> Result<(), String> {
     if !contributing_text.contains("docs/releasing.md") {
         problems.push("CONTRIBUTING.md does not mention docs/releasing.md".into());
     }
+    if guide_text.contains("Write release notes mentally") {
+        problems.push(
+            "docs/releasing.md still tells maintainers to write release notes mentally".into(),
+        );
+    }
+    if !guide_text.contains("commit subjects") {
+        problems
+            .push("docs/releasing.md does not say release notes come from commit subjects".into());
+    }
+    if !guide_text.contains("draft release") {
+        problems.push(
+            "docs/releasing.md does not say to edit release notes on the draft release".into(),
+        );
+    }
     if problems.is_empty() {
         println!("releasing-guide: docs match release.yml job list");
         Ok(())

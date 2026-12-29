@@ -19,7 +19,9 @@
 //! - crates/ui-egui/src/bottom_sheet.rs (hosts the tab)
 //! - crates/ui-egui/src/ui_kit/button.rs (header buttons)
 //! - crates/ui-egui/src/parts_table_layout.rs (`layout_cells` for the Layout columns)
-//! - crates/engine/src/lib.rs (`components.update`, `component.set_sourcing`, `components.table.export`)
+//! - crates/engine/src/lib.rs for `components.update`
+//! - crates/engine/src/lib.rs for `component.set_sourcing`
+//! - crates/engine/src/lib.rs for `components.table.export`
 //! - crates/io/src/bom_sheet.rs (`bom_sheet_rows` gives the grouping the bill uses)
 //!
 //! # Do not
@@ -307,6 +309,7 @@ impl App {
             variant: None,
             ids: rows.iter().map(|r| r.id).collect(),
             group: true,
+            skip_variant_dnp: true,
         };
         let Ok(groups) = pcbcraft_io::bom_sheet_rows(&self.project, &params) else {
             return rows.to_vec();
@@ -342,7 +345,7 @@ impl App {
     /// - Grouped mode writes the merged rows and a Quantity column.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs (`components.table.export`)
+    /// - crates/engine/src/lib.rs for `components.table.export`
     ///
     /// # Do not
     /// - Write the file here; the caller does.

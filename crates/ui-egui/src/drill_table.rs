@@ -5,7 +5,7 @@
 //! - The table is read only; it changes when the design does.
 //!
 //! # Dependencies
-//! - `crates/io/src/drill_table.rs` `drill_table`, `DrillRow`.
+//! - `crates/io/src/drill_table.rs` (`drill_table`, `DrillRow`).
 //! - `crates/text/strings/en.json` keys under `drill_table.`.
 //!
 //! # Do not

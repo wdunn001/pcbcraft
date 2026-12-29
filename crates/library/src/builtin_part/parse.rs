@@ -1,0 +1,238 @@
+//! Deserialize and validate cited built-in part TOML.
+//!
+//! # Rules
+//! - `schema` must be 1.
+//! - Datasheet `url` and `revision` are required.
+//! - Each package must list every pin on that variant.
+//!
+//! # Dependencies
+//! - crates/library/src/pin_kind.rs (`PinKind`)
+use crate::pin_kind::PinKind;
+use serde::Deserialize;
+
+/// Top-level cited part file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartFile {
+    /// File format version; must be 1.
+    pub schema: u32,
+    /// Datasheet citation required on every cited part.
+    pub datasheet: DatasheetProvenance,
+    /// Identity and catalog fields for the family.
+    pub part: PartMeta,
+    /// Optional electrical limits when cited in the datasheet.
+    #[serde(default)]
+    pub limits: PartLimitsToml,
+    /// Package variants, each with its own pin list.
+    pub package: Vec<PackageVariant>,
+}
+
+/// Datasheet citation on the part.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatasheetProvenance {
+    /// Public datasheet URL for the part family.
+    pub url: String,
+    /// Datasheet revision or document id string.
+    pub revision: String,
+    /// ISO date when the file was retrieved for citation.
+    pub retrieved: String,
+}
+
+/// Identity row for the part family.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartMeta {
+    /// Stable id shared with the catalog and filenames.
+    pub id: String,
+    /// Manufacturer name shown in the library.
+    pub manufacturer: String,
+    /// Manufacturer part number for the family.
+    pub mpn: String,
+    /// Short description for search.
+    #[serde(default)]
+    pub description: String,
+    /// Extra search keywords from the cited file.
+    #[serde(default)]
+    pub keywords: String,
+    /// Library dock kind filter (`ic_mcu`, `ic_regulator`, and similar).
+    #[serde(default = "default_dock_category")]
+    pub dock_category: String,
+}
+
+fn default_dock_category() -> String {
+    "ic_mcu".into()
+}
+
+/// Optional cited electrical limits (strings stay empty when unknown).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartLimitsToml {
+    /// Minimum supply voltage when cited.
+    #[serde(default)]
+    pub vdd_min: String,
+    /// Maximum supply voltage when cited.
+    #[serde(default)]
+    pub vdd_max: String,
+    /// Minimum input high level when cited.
+    #[serde(default)]
+    pub vih_min: String,
+    /// Maximum input low level when cited.
+    #[serde(default)]
+    pub vil_max: String,
+}
+
+/// One package choice with its own pin list.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageVariant {
+    /// Stable id for this variant within the part file.
+    pub id: String,
+    /// Label shown when picking a package.
+    pub label: String,
+    /// Number of pins on this package.
+    pub pin_count: u32,
+    /// Nominal body length for the land pattern calculator.
+    pub body_length_mm: f64,
+    /// Nominal body width for the land pattern calculator.
+    pub body_width_mm: f64,
+    /// Datasheet figure or table and page the pin list was read from.
+    pub pinout: String,
+    /// Datasheet package drawing and page the dimensions were read from.
+    pub drawing: String,
+    /// Pad arrangement and sizes.
+    pub land: LandPattern,
+    /// Pin names and kinds for this variant only.
+    pub pin: Vec<PackagePin>,
+}
+
+/// Pad arrangement, seen from the top of the made board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandStyle {
+    /// Through-hole, two rows, numbered counterclockwise from top left.
+    Dip,
+    /// Surface mount, two rows, numbered counterclockwise from top left.
+    Dual,
+    /// Surface mount, four sides, pin 1 at the top of the left side.
+    Quad,
+    /// Through-hole, one row, numbered left to right.
+    Single,
+    /// Three leads on the left and the tab (pad 4) on the right.
+    Sot223,
+    /// Three leads on the left, two on the right; pin 4 sits across from pin 3.
+    Sot25,
+}
+
+/// Where the pad sizes come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandBasis {
+    /// The maker's recommended land pattern.
+    Maker,
+    /// Computed from the maker's lead dimensions; the datasheet gives no land pattern.
+    Derived,
+}
+
+/// Pad sizes and spacing in millimetres.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandPattern {
+    /// Pad arrangement.
+    pub style: LandStyle,
+    /// Distance between neighbouring pads.
+    pub pitch_mm: f64,
+    /// Centre to centre distance of opposite pad rows; zero for one row.
+    #[serde(default)]
+    pub span_mm: f64,
+    /// Pad size along the pin row (the pad diameter for through-hole).
+    pub pad_width_mm: f64,
+    /// Pad size away from the body; surface mount only.
+    #[serde(default)]
+    pub pad_length_mm: f64,
+    /// Hole diameter for through-hole pads.
+    #[serde(default)]
+    pub drill_mm: f64,
+    /// Tab pad size along the row.
+    #[serde(default)]
+    pub tab_width_mm: f64,
+    /// Tab pad size away from the body.
+    #[serde(default)]
+    pub tab_length_mm: f64,
+    /// Where the pad sizes come from.
+    pub basis: LandBasis,
+}
+
+/// One pin on a package variant.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackagePin {
+    /// Pad number matching the generated footprint.
+    pub number: String,
+    /// Pin name placed on the symbol.
+    pub name: String,
+    /// Electrical kind used when filling symbol pin types.
+    pub kind: PinKind,
+}
+
+fn bad(message: impl Into<String>) -> String {
+    message.into()
+}
+
+/// Parse TOML and run structural validation.
+pub fn parse_part_file(text: &str) -> Result<PartFile, String> {
+    let file: PartFile = toml::from_str(text).map_err(|e| bad(format!("part file TOML: {e}")))?;
+    validate_part_file(&file)?;
+    Ok(file)
+}
+
+/// Refuse invalid or incomplete cited part files.
+pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
+    if file.schema != 1 {
+        return Err(bad("part file schema must be 1"));
+    }
+    if file.datasheet.url.trim().is_empty() {
+        return Err(bad("part file needs a datasheet url"));
+    }
+    if file.datasheet.revision.trim().is_empty() {
+        return Err(bad("part file needs a datasheet revision"));
+    }
+    if file.part.id.is_empty() || file.part.mpn.is_empty() || file.part.manufacturer.is_empty() {
+        return Err(bad("part needs id, manufacturer and mpn"));
+    }
+    if file.package.is_empty() {
+        return Err(bad("part needs at least one package"));
+    }
+    for pkg in &file.package {
+        if pkg.id.is_empty() || pkg.label.is_empty() {
+            return Err(bad("package needs id and label"));
+        }
+        if pkg.pinout.trim().is_empty() || pkg.drawing.trim().is_empty() {
+            return Err(bad(format!(
+                "package {} needs its pinout and drawing citations",
+                pkg.id
+            )));
+        }
+        if pkg.pin.len() != pkg.pin_count as usize {
+            return Err(bad(format!(
+                "package {} lists {} pins but pin_count is {}",
+                pkg.id,
+                pkg.pin.len(),
+                pkg.pin_count
+            )));
+        }
+        let mut numbers = std::collections::BTreeSet::new();
+        for p in &pkg.pin {
+            if p.number.trim().is_empty() {
+                return Err(bad(format!("package {} has a pin with no number", pkg.id)));
+            }
+            if !numbers.insert(p.number.clone()) {
+                return Err(bad(format!(
+                    "package {} repeats pin number {}",
+                    pkg.id, p.number
+                )));
+            }
+        }
+    }
+    Ok(())
+}

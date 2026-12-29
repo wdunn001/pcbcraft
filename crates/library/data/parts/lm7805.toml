@@ -1,0 +1,45 @@
+schema = 1
+
+[datasheet]
+url = "https://www.ti.com/lit/ds/symlink/lm340.pdf"
+revision = "SNOSBT0L"
+retrieved = "2026-12-26"
+
+[part]
+id = "lm7805"
+manufacturer = "Texas Instruments"
+mpn = "LM7805"
+description = "Fixed 5 V linear voltage regulator"
+keywords = "7805 linear regulator fixed"
+dock_category = "ic_regulator"
+
+[[package]]
+id = "to220"
+label = "TO-220"
+pin_count = 3
+body_length_mm = 10.16
+body_width_mm = 4.7
+pinout = "NDE package pin functions, page 3"
+drawing = "NDE0003B, page 28"
+
+[package.land]
+style = "single"
+pitch_mm = 2.54
+pad_width_mm = 1.7
+drill_mm = 1.2
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "INPUT"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "OUTPUT"
+kind = "power_out"

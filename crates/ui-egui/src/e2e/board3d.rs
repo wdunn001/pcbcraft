@@ -973,19 +973,14 @@ fn a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view() -> Result<(), S
 #[test]
 fn a_newcomer_reads_under_the_3d_view_what_could_not_be_cut() -> Result<(), String> {
     let (ctx, mut app, _) = open_3d()?;
-    let (x, y) = (
-        app.project.board.width / 2.0,
-        app.project.board.height / 2.0,
+    let y = app.project.board.height / 2.0;
+    assert!(
+        app.tool_call(
+            "board.hole_place",
+            json!({ "position": { "x": 0.5, "y": y }, "diameter": 3.2 }),
+        ),
+        "the hole is drilled"
     );
-    for dx in [0.0, 1.0] {
-        assert!(
-            app.tool_call(
-                "board.hole_place",
-                json!({ "position": { "x": x + dx, "y": y }, "diameter": 3.2 }),
-            ),
-            "the hole is drilled"
-        );
-    }
     assert!(
         paints_text(&ctx, &mut app, "were not cut")?,
         "the line under the board says a hole was left out"

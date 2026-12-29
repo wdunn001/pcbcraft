@@ -11,7 +11,7 @@
 //! - crates/rules/src/lib.rs
 mod drag;
 mod shove;
-mod walk;
+pub(crate) mod walk;
 
 use super::{PadRef, pad};
 use crate::Error;
@@ -211,7 +211,7 @@ pub(crate) fn bounds(p: &Project) -> (Point, Point) {
 /// - A circle or a convex path is one hull.
 /// - A concave path splits into triangles; each triangle is one hull so the hole
 ///   interior is blocked without growing past the shape's convex hull.
-pub(super) fn cutout_hulls(cut: &Cutout, keep: f64) -> Vec<Vec<Point>> {
+pub(crate) fn cutout_hulls(cut: &Cutout, keep: f64) -> Vec<Vec<Point>> {
     if let Some((center, radius)) = cut.as_circle() {
         return vec![octagon(&[center], radius + keep)];
     }

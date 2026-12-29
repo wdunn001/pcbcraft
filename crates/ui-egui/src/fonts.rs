@@ -193,7 +193,9 @@ pub fn definitions() -> FontDefinitions {
 /// - Regular weight only.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/assets/fonts/NotoSansJP-Regular.otf` and `NotoSansSC-Regular.otf` ship with `OFL-NotoSansCJK.txt`.
+/// - crates/ui-egui/assets/fonts/NotoSansJP-Regular.otf
+/// - crates/ui-egui/assets/fonts/NotoSansSC-Regular.otf
+/// - crates/ui-egui/assets/fonts/OFL-NotoSansCJK.txt
 ///
 /// # Do not
 /// - Do not add a system-font lookup here; a later issue may add one.

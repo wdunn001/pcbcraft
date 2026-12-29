@@ -48,7 +48,7 @@ A skipped job does not fail it.
 | Stage | Job | Command | What it enforces |
 | --- | --- | --- | --- |
 | 0 | Changes | a shell step, then on pull requests `cargo xtask ci-select` | Decides which of the other jobs run and which tests (see below) |
-| 1 | Lint | `cargo update --workspace --locked`, then `cargo xtask lint` (add `--json` for a per-step result array), then on pull requests `cargo xtask changeset require` | No committed conflict markers, a current `Cargo.lock`, every workflow file parses and every `needs:` names a job, the CI/CD pipeline contract (`ci-contract`, issue #41), rustfmt, workspace lint policy, crate dependency layers, the documentation standard (`docs check`), the text catalog (`strings check`), and tooltip text (`tooltips --strict` over the UI crate and the catalog; exemptions in `crates/ui-egui/tooltip-exemptions.txt`). Then the change file rule (see below) |
+| 1 | Lint | `cargo update --workspace --locked`, then `cargo xtask lint` (add `--json` for a per-step result array), then on pull requests `cargo xtask changeset require` | No committed conflict markers, a current `Cargo.lock`, every workflow file parses and every `needs:` names a job, the CI/CD pipeline contract (`ci-contract`, issue #41), rustfmt, workspace lint policy, crate dependency layers, the documentation standard (`docs check`), the English user guide (`guide-check`), the text catalog (`strings check`), and tooltip text (`tooltips --strict` over the UI crate and the catalog; exemptions in `crates/ui-egui/tooltip-exemptions.txt`). Then the change file rule (see below) |
 | 1 | Clippy | `cargo xtask clippy` | Clippy with `-D warnings` on all targets |
 | 1 | Licenses and advisories | `cargo xtask deny` | `deny.toml`: licence allow list, RustSec advisories, yanked crates, unknown sources. On pull requests only when dependencies, the policy or `ci.yml` change |
 | 2 | Unit tests | `cargo xtask test --without-stories` | The tests of this run with cargo-nextest (profile `ci`, JUnit report uploaded) except the `ui-egui` stories, which the E2E job runs; doctests, and the standalone `examples/datasheet-spike` harness (issue #368) |
@@ -272,7 +272,8 @@ matches by prefix). The current list is the first run's backlog, tracked in
 - **No lint opt-outs.** `cargo xtask lint` fails on any `allow` or `expect` attribute that names `unsafe_code` or one of `unwrap_used`, `expect_used`, `panic`, `unimplemented`, `todo` or `unreachable`. Only `crates/clock` may opt out of the clock ban in `clippy.toml`. Every crate inherits the workspace lints.
 - **Fonts.** Text that sits on the drawing asks `role_font` in `crates/ui-egui/src/canvas/text_style.rs` for its font, or `font_mm` when the designer sized it. No painter picks a fixed point size for drawing text.
 - **Strings.** User facing text lives in `crates/text/strings/en.json`. `cargo xtask strings check` runs in the Lint job. It rejects duplicate keys and a translation that changes a placeholder or has no English key.
-- **Docs check.** `cargo xtask docs check` runs in the Lint job (rules in [doc-standard.md](doc-standard.md)). A `# Dependencies` list in a module header names repo-root paths that exist. A module with no dependencies has no such section.
+- **Docs check.** `cargo xtask docs check` runs in the Lint job (rules in [doc-standard.md](doc-standard.md)). A `# Dependencies` list in a module header names repo-root paths that exist. A module with no dependencies has no such section. The WCAG map in [accessibility-wcag.md](accessibility-wcag.md) must list 55 Level A and AA rows, every Gap row must link an issue, and 1.4.12 must stay Accepted limitation.
+- **Guide check.** `cargo xtask guide-check` runs in the Lint job after docs check. It reads `docs/guide/en/` (directives, shots, prose, links) and enforces the `[guide_coverage]` ratchet in `xtask/doc-ratchet.toml`.
 
 ## Status data (`cargo xtask status-data`)
 
@@ -300,7 +301,8 @@ lines. The tracker is `wdunn001/pcbcraft`.
   runs `cargo xtask status-data --refresh` before the site build.
 - The Site job on a pull request runs `cargo xtask status-data --check` against a file
   built from the recorded fixture, so the pull request does not need the network.
-  `--check` validates `site/src/data/status.schema.json` and the `features.yaml` joins.
+  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, missing
+  linked issues, maturity and `claim: available` rules, and warns on built issues no feature lists.
 - Each refresh writes a job summary: counted requests, `x-ratelimit-remaining`, warning
   count, and the stale flag.
 - Merge evidence comes from `git log --first-parent` of the checkout. Issue numbers

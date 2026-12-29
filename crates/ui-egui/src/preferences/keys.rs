@@ -9,7 +9,9 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/keymap.rs (`rebindable_actions`, `Keymap`)
-//! - crates/ui-egui/src/ui_kit/table.rs, segmented.rs, card.rs
+//! - crates/ui-egui/src/ui_kit/table.rs
+//! - crates/ui-egui/src/ui_kit/segmented.rs
+//! - crates/ui-egui/src/ui_kit/card.rs
 //! - crates/ui-egui/src/modifier_ui.rs (`keys_card`)
 //!
 //! # Do not

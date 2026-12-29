@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Draw with `board3d::viewport` over a one-part project from the footprint.
-//! - Edit offset, rotation and scale with `library.footprint.set_model`.
+//! - Edit offset, rotation and scale with `library.footprint.set_model_transform`.
 //! - A project-library footprint can be edited here. A read-only library footprint stays read-only unless `allow_library_footprint_edits` is on.
 //! - Keep the transform on reimport.
 //!
@@ -195,6 +195,20 @@ impl App {
             json!({
                 "name": name, "path": model.path,
                 "offset": model.offset, "scale": model.scale, "rotate": model.rotate,
+                "body_id": model.body_id, "cad_part": model.cad_part,
+            }),
+        );
+    }
+
+    /// Update offset, scale and rotation without replacing the model path or clearing embedded geometry.
+    fn library_set_model_transform(&mut self, name: &str, model: &Model3D) {
+        self.run(
+            "library.footprint.set_model_transform",
+            json!({
+                "name": name,
+                "offset": model.offset,
+                "scale": model.scale,
+                "rotate": model.rotate,
             }),
         );
     }
@@ -202,7 +216,7 @@ impl App {
     /// The 3D model page.
     pub(super) fn library_model_page(&mut self, ui: &mut egui::Ui, card: &Card) {
         let t = theme::tokens(ui.ctx());
-        let Some((def, editable)) = self.library_model_footprint(card) else {
+        let Some((mut def, editable)) = self.library_model_footprint(card) else {
             ui.label(fonts::text(fonts::Role::Body, t!("libws.model.no_footprint")).color(t.muted));
             return;
         };
@@ -226,7 +240,7 @@ impl App {
             self.model_viewport_card(&mut cols[0], &def);
             let ui = &mut cols[1];
             ui.spacing_mut().item_spacing.y = theme::SPACE[3];
-            self.model_file_card(ui, &def, editable, &mut model);
+            self.model_file_card(ui, &mut def, editable, &mut model);
             self.model_alignment_card(ui, &def, editable, &mut model);
             self.model_overlay_card(ui, &def);
         });
@@ -283,13 +297,14 @@ impl App {
                         self.libws.model_view.fit();
                     }
                 });
+                let design_dir = std::path::Path::new(&self.path).parent();
                 let mut env = board3d::Env {
                     project: &self.libws.model_project,
                     revision: self.libws.model_rev,
                     selected: None,
                     bg: self.surface(),
                     muted: t.muted,
-                    design_dir: None,
+                    design_dir,
                     message: None,
                 };
                 if let Some(why) = self.libws.model_view.build_error() {
@@ -307,9 +322,10 @@ impl App {
                     Some(pcbcraft_io::ModelStatus::Failed(why)) => Some(why.clone()),
                     _ => None,
                 };
-                match pcbcraft_io::board_mesh(
+                match pcbcraft_io::board_mesh_with_dir(
                     &self.libws.model_project,
                     pcbcraft_io::MeshLayers::default(),
+                    design_dir,
                 ) {
                     Ok(mesh) => {
                         let (low, high) = mesh.bounds().unwrap_or(([0.0; 3], [0.0; 3]));
@@ -340,15 +356,25 @@ impl App {
     fn model_file_card(
         &mut self,
         ui: &mut egui::Ui,
-        def: &FootprintDefinition,
+        def: &mut FootprintDefinition,
         editable: bool,
         model: &mut Option<Model3D>,
     ) {
         let t = theme::tokens(ui.ctx());
-        let key = ui.id().with("library-model-path");
-        let mut path: String = ui
-            .data_mut(|d| d.get_temp(key))
-            .unwrap_or_else(|| model.as_ref().map(|m| m.path.clone()).unwrap_or_default());
+        let bound_path = model.as_ref().map(|m| m.path.clone()).unwrap_or_default();
+        let key = ui.id().with(("library-model-path", bound_path.as_str()));
+        let sync_key = ui
+            .id()
+            .with(("library-model-path-sync", bound_path.as_str()));
+        let synced_rev = ui
+            .data_mut(|d| d.get_temp::<u64>(sync_key))
+            .unwrap_or_default();
+        let mut path = if synced_rev != self.libws.model_rev {
+            bound_path.clone()
+        } else {
+            ui.data_mut(|d| d.get_temp::<String>(key))
+                .unwrap_or_else(|| bound_path.clone())
+        };
         card(
             ui,
             &t!("libws.model.file"),
@@ -381,25 +407,84 @@ impl App {
                     .clicked()
                     {
                         let trimmed = path.trim().to_owned();
-                        let same_path = model.as_ref().is_some_and(|m| m.path == trimmed);
-                        let next = Model3D {
-                            path: trimmed,
-                            offset: model.as_ref().map_or([0.0; 3], |m| m.offset),
-                            scale: model.as_ref().map_or([1.0; 3], |m| m.scale),
-                            rotate: model.as_ref().map_or([0.0; 3], |m| m.rotate),
-                            raw_source: String::new(),
-                            body_id: Default::default(),
-                            cad_part: if same_path {
+                        let design_dir = std::path::Path::new(&self.path).parent();
+                        let resolved = pcbcraft_io::resolve_model_path(
+                            &self.project,
+                            &trimmed,
+                            None,
+                            design_dir,
+                        );
+                        let same_path = model
+                            .as_ref()
+                            .is_some_and(|m| m.path == trimmed || m.path == resolved);
+                        let read_stub = |file_path: &str| {
+                            pcbcraft_io::read_companion_project_file(file_path)
+                                .ok()
+                                .and_then(|b| pcbcraft_io::parse_stub(&b).ok())
+                        };
+                        if pcbcraft_io::is_companion_project_path(&trimmed) {
+                            let body_id = if same_path {
+                                model
+                                    .as_ref()
+                                    .and_then(|m| m.body_id.clone().filter(|id| !id.is_empty()))
+                                    .or_else(|| {
+                                        read_stub(&resolved)
+                                            .and_then(|s| s.body_id.filter(|id| !id.is_empty()))
+                                    })
+                                    .unwrap_or_else(|| format!("{}-body", def.name))
+                            } else {
+                                read_stub(&resolved)
+                                    .and_then(|s| s.body_id)
+                                    .filter(|id| !id.is_empty())
+                                    .unwrap_or_else(|| format!("{}-body", def.name))
+                            };
+                            let cad_part = if same_path {
                                 model.as_ref().and_then(|m| m.cad_part.clone())
                             } else {
-                                Default::default()
-                            },
-                            embedded: Default::default(),
-                        };
-                        self.library_set_model(&def.name, &next);
+                                read_stub(&resolved).and_then(|s| s.cad_part)
+                            };
+                            let (offset, scale, rotate) = if same_path {
+                                (
+                                    model.as_ref().map_or([0.0; 3], |m| m.offset),
+                                    model.as_ref().map_or([1.0; 3], |m| m.scale),
+                                    model.as_ref().map_or([0.0; 3], |m| m.rotate),
+                                )
+                            } else {
+                                ([0.0; 3], [1.0; 3], [0.0; 3])
+                            };
+                            self.run(
+                                "library.footprint.link_companion_cad",
+                                json!({
+                                    "name": def.name,
+                                    "path": trimmed,
+                                    "body_id": body_id,
+                                    "cad_part": cad_part,
+                                    "offset": offset,
+                                    "scale": scale,
+                                    "rotate": rotate,
+                                }),
+                            );
+                        } else {
+                            let next = Model3D {
+                                path: trimmed,
+                                offset: model.as_ref().map_or([0.0; 3], |m| m.offset),
+                                scale: model.as_ref().map_or([1.0; 3], |m| m.scale),
+                                rotate: model.as_ref().map_or([0.0; 3], |m| m.rotate),
+                                raw_source: String::new(),
+                                body_id: Default::default(),
+                                cad_part: if same_path {
+                                    model.as_ref().and_then(|m| m.cad_part.clone())
+                                } else {
+                                    Default::default()
+                                },
+                                embedded: Default::default(),
+                            };
+                            self.library_set_model(&def.name, &next);
+                        }
                         self.libws.model_rev += 1;
                     }
-                    if let Some(m) = model.as_ref().cloned()
+                    if let Some(m) = model.as_ref()
+                        && !pcbcraft_io::is_companion_project_path(&m.path)
                         && ghost_button(
                             ui,
                             None,
@@ -410,7 +495,8 @@ impl App {
                         )
                         .clicked()
                     {
-                        self.library_set_model(&def.name, &m);
+                        let refreshed = m.clone();
+                        self.library_set_model(&def.name, &refreshed);
                         self.libws.model_rev += 1;
                     }
                     if model.is_some()
@@ -428,6 +514,19 @@ impl App {
                         path.clear();
                     }
                 });
+                ui.horizontal(|ui| {
+                    let footprint_name = def.name.clone();
+                    crate::model_transform::companion_cad_actions(
+                        ui,
+                        self,
+                        &footprint_name,
+                        def,
+                        editable,
+                    );
+                    if let Some(live) = def.model.clone() {
+                        *model = Some(live);
+                    }
+                });
                 if !editable {
                     ui.label(fonts::caption(t!("libws.model.read_only")).color(t.muted));
                     let mut allow = self.project.library.allow_library_footprint_edits;
@@ -443,7 +542,10 @@ impl App {
                 }
             },
         );
-        ui.data_mut(|d| d.insert_temp(key, path));
+        ui.data_mut(|d| {
+            d.insert_temp(key, path);
+            d.insert_temp(sync_key, self.libws.model_rev);
+        });
     }
 
     fn model_alignment_card(
@@ -500,7 +602,6 @@ impl App {
                     );
                     return;
                 };
-                let before = m.clone();
                 let mm = NumberSpec {
                     unit: "mm",
                     step: 0.1,
@@ -524,6 +625,7 @@ impl App {
                     ..Default::default()
                 };
                 ui.add_enabled_ui(editable, |ui| {
+                    let before = m.clone();
                     for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
                         form_row(
                             ui,
@@ -562,7 +664,8 @@ impl App {
                             },
                         );
                     }
-                    let mut percent = m.scale[0] * 100.0;
+                    let mut percent = m.scale[0].abs() * 100.0;
+                    let before_percent = percent;
                     form_row(
                         ui,
                         FormWidth::Aside,
@@ -580,11 +683,18 @@ impl App {
                             );
                         },
                     );
-                    m.scale = [percent / 100.0; 3];
+                    // A response reports every keystroke as changed; only a committed value may
+                    // add an undo step.
+                    if percent != before_percent {
+                        let magnitude = (percent / 100.0).abs();
+                        m.scale = m
+                            .scale
+                            .map(|s| if s < 0.0 { -magnitude } else { magnitude });
+                    }
+                    if *m != before {
+                        next = Some(m.clone());
+                    }
                 });
-                if *m != before {
-                    next = Some(m.clone());
-                }
             },
         );
         if reset && let Some(m) = model.as_ref() {
@@ -619,7 +729,7 @@ impl App {
             }
         }
         if let Some(m) = next {
-            self.library_set_model(&def.name, &m);
+            self.library_set_model_transform(&def.name, &m);
         }
     }
 

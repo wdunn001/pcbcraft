@@ -100,7 +100,7 @@ impl Project {
     /// - Layers are the union of track layers, zone layers and via spans.
     ///
     /// # Dependencies
-    /// - `crates/doc/src/lib.rs` for `via_span_layers` and `layer_name`.
+    /// - crates/doc/src/lib.rs for `via_span_layers` and `layer_name`
     ///
     /// # Do not
     /// - Store the answer; callers query again after an edit.

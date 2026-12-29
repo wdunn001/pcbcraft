@@ -18,10 +18,28 @@ enum Entry {
     Failed(String),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+struct SolidcraftKeyHint {
+    len: u64,
+    mtime_nanos: Option<u128>,
+    step_mtime_nanos: Option<u128>,
+    step_len: Option<u64>,
+    sidecar_path: Option<std::path::PathBuf>,
+    sidecar_recheck_paths: Vec<std::path::PathBuf>,
+    /// When false, the stub is a native design and STEP neighbours are ignored for the hint.
+    tracks_step_sidecar: bool,
+    /// After a read, no STEP file was beside this interop stub; recheck with cheap stats only.
+    sidecar_absent: bool,
+    key: ModelCacheKey,
+}
+
 #[derive(Default)]
 struct Shared {
     entries: Mutex<HashMap<ModelCacheKey, Entry>>,
     generation: AtomicU64,
+    #[cfg(not(target_arch = "wasm32"))]
+    solidcraft_hints: Mutex<HashMap<String, SolidcraftKeyHint>>,
     /// Paths already copied to the app status line.
     reported_failures: Mutex<HashSet<String>>,
     /// Failures waiting for the UI to read.
@@ -153,7 +171,20 @@ impl ModelCache {
             self.note_failure(path, &reason);
             return ModelLookup::Failed(reason);
         };
-        let key = model_cache_key_with_part(path, meta.len(), meta.modified().ok(), cad_part);
+        let mtime = meta.modified().ok();
+        let mtime_nanos = mtime
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos());
+        let is_solidcraft = path
+            .rsplit('.')
+            .next()
+            .is_some_and(|e| e.eq_ignore_ascii_case("solidcraft"));
+        let hint_key = format!("{}::{}", path, cad_part.unwrap_or(""));
+        let key = if is_solidcraft {
+            self.solidcraft_lookup_key(path, &meta, mtime, mtime_nanos, cad_part, &hint_key)
+        } else {
+            model_cache_key_with_part(path, meta.len(), mtime, cad_part)
+        };
         let Ok(mut entries) = self.shared.entries.lock() else {
             return ModelLookup::Failed("The model cache is unavailable.".into());
         };
@@ -185,6 +216,101 @@ impl ModelCache {
     pub fn lookup(&self, path: &str, cad_part: Option<&str>) -> ModelLookup {
         let _ = (path, cad_part);
         ModelLookup::Failed("Model files cannot be used in the browser yet.".into())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn solidcraft_lookup_key(
+        &self,
+        path: &str,
+        meta: &std::fs::Metadata,
+        mtime: Option<std::time::SystemTime>,
+        mtime_nanos: Option<u128>,
+        cad_part: Option<&str>,
+        hint_key: &str,
+    ) -> ModelCacheKey {
+        if let Ok(hints) = self.shared.solidcraft_hints.lock()
+            && let Some(h) = hints.get(hint_key)
+            && h.len == meta.len()
+            && h.mtime_nanos == mtime_nanos
+        {
+            let step_ok = if !h.tracks_step_sidecar {
+                true
+            } else {
+                match (&h.sidecar_path, h.step_mtime_nanos, h.step_len) {
+                    (Some(sidecar), Some(step_mtime), Some(step_len)) => std::fs::metadata(sidecar)
+                        .ok()
+                        .and_then(|meta| {
+                            let len = meta.len();
+                            let mtime = meta.modified().ok().and_then(|t| {
+                                t.duration_since(std::time::UNIX_EPOCH)
+                                    .ok()
+                                    .map(|d| d.as_nanos())
+                            });
+                            mtime.map(|m| (m, len))
+                        })
+                        .is_some_and(|(m, l)| m == step_mtime && l == step_len),
+                    _ if h.sidecar_absent => {
+                        let paths = if h.sidecar_recheck_paths.is_empty() {
+                            crate::companion_cad::companion_default_step_sidecar_paths(
+                                std::path::Path::new(path),
+                            )
+                        } else {
+                            h.sidecar_recheck_paths.clone()
+                        };
+                        paths.iter().all(|candidate| !candidate.is_file())
+                    }
+                    _ => false,
+                }
+            };
+            if step_ok {
+                return h.key.clone();
+            }
+        }
+        let fallback = model_cache_key_with_part(path, meta.len(), mtime, cad_part);
+        if meta.len() as usize > crate::model_load::MAX_MODEL_BYTES {
+            return fallback;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            return fallback;
+        };
+        if bytes.len() > crate::model_load::MAX_MODEL_BYTES {
+            return fallback;
+        }
+        let interop = crate::companion_cad::is_companion_interop_stub(&bytes);
+        let key = if interop {
+            crate::model_load::model_cache_key_solidcraft_path(path, &bytes, cad_part)
+        } else {
+            crate::model_load::model_cache_key_solidcraft(path, &bytes, cad_part)
+        };
+        let step_path = interop
+            .then(|| crate::companion_cad::companion_step_sidecar_path(path, &bytes))
+            .flatten();
+        let sidecar_recheck_paths = if interop {
+            crate::companion_cad::companion_step_sidecar_recheck_paths(path, &bytes)
+        } else {
+            Vec::new()
+        };
+        let step_hint = interop
+            .then(|| crate::companion_cad::companion_step_sidecar_file_stat(path, &bytes))
+            .flatten();
+        let sidecar_absent = interop && step_hint.is_none();
+        if let Ok(mut hints) = self.shared.solidcraft_hints.lock() {
+            hints.insert(
+                hint_key.to_string(),
+                SolidcraftKeyHint {
+                    len: meta.len(),
+                    mtime_nanos,
+                    step_mtime_nanos: step_hint.map(|s| s.0),
+                    step_len: step_hint.map(|s| s.1),
+                    sidecar_path: step_path,
+                    sidecar_recheck_paths,
+                    tracks_step_sidecar: interop,
+                    sidecar_absent,
+                    key: key.clone(),
+                },
+            );
+        }
+        key
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -133,6 +133,9 @@
     "vendor-handoff.md": "Describes an optional module that has no user guide yet."
   },
   "excludedPatterns": {
-    "adr-*.md": "Decision records for work that has not shipped. They are not published until the feature ships."
+    "adr-*.md": "Decision records for work that has not shipped. They are not published until the feature ships.",
+    "guide/en/*/*.md": "Repository English guide pages for guide-check. The site guide is separate until this tree is published.",
+    "guide/en/*.toml": "The English guide index for guide-check. It is not a Starlight page until the tree is published.",
+    "shots/*.toml": "Shot id catalog for guide-check in CI. It is not synced to the website docs section."
   }
 }

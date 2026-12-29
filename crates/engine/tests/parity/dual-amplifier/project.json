@@ -1052,6 +1052,7 @@
     "height": 40.0,
     "thickness": 1.6,
     "clearance": 0.2,
+    "track_width": 0.35,
     "finish": "HASL",
     "er": 4.4,
     "drill_origin": {

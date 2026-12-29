@@ -5,6 +5,7 @@ use pcbcraft_library::mcu_record::{McuPin, function_instance};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Finding;
+use crate::FindingMarkers;
 
 fn net_name(project: &Project, net: Option<Id>) -> Option<String> {
     net.and_then(|id| {
@@ -65,6 +66,7 @@ fn push(
         message,
         objects,
         hint: None,
+        markers: FindingMarkers::default(),
     });
 }
 

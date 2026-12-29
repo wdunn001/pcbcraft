@@ -93,6 +93,15 @@ impl Session {
         })
     }
 
+    /// Merge the newest `count` undo steps into one, for a move too large for
+    /// one batch. Keeps the project from before the first of them.
+    pub fn squash_last_undo(&mut self, count: usize) {
+        let extra = count
+            .saturating_sub(1)
+            .min(self.undo.len().saturating_sub(1));
+        self.undo.truncate(self.undo.len() - extra);
+    }
+
     /// How many undo steps exist now.
     pub fn history_len(&self) -> usize {
         self.undo.len()

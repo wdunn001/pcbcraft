@@ -399,7 +399,7 @@ impl App {
                     }
                 })
                 .response
-                .named("Via net")
+                .named(&t!("a11y.via_net"))
                 .on_hover_text(t!("via_tool.net.tip"));
         });
         let allowed: Vec<(u8, u8)> = self
@@ -434,7 +434,7 @@ impl App {
                     }
                 })
                 .response
-                .named("Via type")
+                .named(&t!("via_tool.type"))
                 .on_hover_text(t!("via_tool.type.tip"));
         });
         let name = |i: u8| {
@@ -467,7 +467,7 @@ impl App {
                         }
                     })
                     .response
-                    .named("Via layers")
+                    .named(&t!("a11y.via_layers"))
                     .on_hover_text(t!("via_tool.span.tip"));
                 if let Some(s) = pick {
                     self.via_tool.span = (s != (0, last)).then_some(s);
@@ -492,7 +492,7 @@ impl App {
                     3,
                 ))
                 .on_hover_text(t!("via_tool.size.tip"))
-                .named("Via size");
+                .named(&t!("a11y.via_size"));
             if r.changed() {
                 self.via_tool.diameter = Some(diameter);
                 if drill >= diameter {
@@ -511,7 +511,7 @@ impl App {
                     3,
                 ))
                 .on_hover_text(t!("via_tool.drill.tip"))
-                .named("Via drill");
+                .named(&t!("analyze.classes.props_via_drill"));
             if r.changed() {
                 self.via_tool.drill = Some(drill);
             }

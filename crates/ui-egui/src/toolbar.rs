@@ -8,7 +8,9 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/theme.rs
-//! - crates/ui-egui/src/ui_kit/segmented.rs, button.rs, checkbox.rs
+//! - crates/ui-egui/src/ui_kit/segmented.rs
+//! - crates/ui-egui/src/ui_kit/button.rs
+//! - crates/ui-egui/src/ui_kit/checkbox.rs
 //! - crates/ui-egui/src/icons.rs (tool icons)
 //!
 //! # Do not
@@ -693,7 +695,7 @@ impl App {
     ///   plain sentence and changes nothing.
     ///
     /// # Dependencies
-    /// - crates/engine/src/layout.rs (`layout.place_polish`)
+    /// - crates/engine/src/layout.rs for `layout.place_polish`
     fn arrange_parts(&mut self) {
         let result = self.run_and_keep("layout.place_polish", json!({}));
         if let Some(text) = result.get("message").and_then(Value::as_str) {
@@ -899,7 +901,7 @@ impl App {
                         .suffix(format!(" {}", t!("unit.mm"))),
                     3,
                 ))
-                .named("Width")
+                .named(&t!("toolbar.width"))
                 .on_hover_text(t!("toolbar.width.tip"));
                 ui.label(fonts::caption(t!("toolbar.width")).color(t.muted))
                     .on_hover_text(t!("toolbar.width.tip"));

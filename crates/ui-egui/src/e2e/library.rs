@@ -886,7 +886,7 @@ fn a_newcomer_makes_a_qfn_from_its_datasheet_numbers() -> Result<(), String> {
     );
     assert!(
         pin("13")?.position.y.abs() > pin("1")?.position.x.abs(),
-        "a 6 by 7 mm body should put the top row farther out on y than pin 1 is on x"
+        "a 6 by 7 mm body should put the row holding pin 13 farther out on y than pin 1 is on x"
     );
     Ok(())
 }
@@ -999,7 +999,7 @@ fn a_newcomer_sees_why_impossible_numbers_cannot_make_a_footprint() -> Result<()
 fn a_newcomer_makes_a_chamfered_pad_and_then_a_custom_pad() -> Result<(), String> {
     let (shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(&ctx, &mut app, "Pad 1 · thru_hole")?;
+    authoring::tests::tap(&ctx, &mut app, "Pad 1 · Plated through-hole")?;
     authoring::tests::tap(&ctx, &mut app, "circle")?;
     authoring::tests::tap(&ctx, &mut app, "Chamfered")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -1336,7 +1336,7 @@ fn a_newcomer_lays_out_a_footprint_with_pads_and_a_drawing() -> Result<(), Strin
         app.library.editor.tool == LibraryTool::Pad,
         "Pad arms the pad tool"
     );
-    tap_id(&ctx, &mut app, "button:Pad # · thru_hole")?;
+    tap_id(&ctx, &mut app, "button:Pad # · Plated through-hole")?;
     tap_id(&ctx, &mut app, "button:Line")?;
     tap_id(&ctx, &mut app, "button:Graphic #")?;
     let shapes = match &app.library.editor.draft {

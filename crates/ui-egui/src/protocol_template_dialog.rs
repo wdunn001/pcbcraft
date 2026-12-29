@@ -776,10 +776,14 @@ impl App {
             .as_ref()
             .is_some_and(pairs_blocked);
         let mut tab = 0usize;
-        let (outcome, extra) =
-            dialog::show_with_extra(ctx, &spec, &mut tab, Some((&add.0, &add.1)), false, |ui| {
-                self.protocol_template_body(ui, blocked)
-            });
+        let (outcome, extra) = dialog::show_with_extra(
+            ctx,
+            &spec,
+            &mut tab,
+            Some((&add.0, &add.1)),
+            false,
+            |ui, _| self.protocol_template_body(ui, blocked),
+        );
         if extra {
             self.add_missing_protocol_parts();
         }

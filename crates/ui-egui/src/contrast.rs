@@ -412,8 +412,8 @@ mod tests {
     /// - Text roles need 4.5:1, borders, bars and focus rings need 3:1.
     ///
     /// # Dependencies
-    /// - crates/ui-egui/src/theme.rs owns the roles and `composite`.
-    /// - crates/ui-egui/src/ui_kit/button.rs owns the hovered and pressed copper.
+    /// - crates/ui-egui/src/theme.rs owns the roles and `composite`
+    /// - crates/ui-egui/src/ui_kit/button.rs owns the hovered and pressed copper helpers
     ///
     /// # Do not
     /// - Add a pair for `line` or `scrim`; both are decorative by design.
@@ -492,7 +492,7 @@ mod tests {
     /// - Each case names the pair it expects to fail.
     ///
     /// # Dependencies
-    /// - crates/ui-egui/src/theme.rs supplies `Tokens::DARK` and `Tokens::LIGHT`.
+    /// - crates/ui-egui/src/theme.rs supplies `Tokens::DARK` and `Tokens::LIGHT`
     ///
     /// # Do not
     /// - Soften a case here to let a changed palette through.

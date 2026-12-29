@@ -12,7 +12,7 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Footprint`, `Project`)
 //! - crates/library/src/lib.rs (`Graphic`)
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Footprint, Id, Layer, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_library::Graphic;
@@ -359,6 +359,7 @@ pub(crate) fn courtyard_findings(project: &Project) -> Vec<Finding> {
             message,
             objects: vec![a_id, b_id],
             hint: None,
+            markers: FindingMarkers::default(),
         });
     }
     result

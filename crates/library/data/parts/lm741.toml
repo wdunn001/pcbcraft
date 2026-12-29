@@ -1,0 +1,75 @@
+schema = 1
+
+[datasheet]
+url = "https://www.ti.com/lit/ds/symlink/lm741.pdf"
+revision = "SNOSC25D"
+retrieved = "2026-12-28"
+
+[part]
+id = "lm741"
+manufacturer = "Texas Instruments"
+mpn = "LM741"
+description = "General-purpose operational amplifier"
+keywords = "741 single op amp"
+dock_category = "ic_analog"
+
+[limits]
+vdd_min = "20 V"
+vdd_max = "44 V"
+
+[[package]]
+id = "dip8"
+label = "DIP-8"
+pin_count = 8
+body_length_mm = 10.16
+body_width_mm = 6.35
+pinout = "pin configuration, page 3"
+drawing = "P package drawing, page 16"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "OFFSET N1"
+kind = "passive"
+
+[[package.pin]]
+number = "2"
+name = "IN-"
+kind = "analog"
+
+[[package.pin]]
+number = "3"
+name = "IN+"
+kind = "analog"
+
+[[package.pin]]
+number = "4"
+name = "V-"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "OFFSET N2"
+kind = "passive"
+
+[[package.pin]]
+number = "6"
+name = "OUT"
+kind = "output"
+
+[[package.pin]]
+number = "7"
+name = "V+"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "NC"
+kind = "no_connect"

@@ -420,7 +420,8 @@ impl App {
     /// - Adding a file and opening a folder live in the tool bar, not here.
     ///
     /// # Dependencies
-    /// - crates/ui-egui/src/ui_kit/rows.rs, button.rs
+    /// - crates/ui-egui/src/ui_kit/rows.rs
+    /// - crates/ui-egui/src/ui_kit/button.rs
     ///
     /// # Do not
     /// - Show the Layers tree here.

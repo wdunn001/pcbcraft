@@ -50,7 +50,12 @@
           "name": "every_theme_meets_contrast_minimums"
         }
       ],
-      "title": "Contrast and target size"
+      "title": "Contrast and target size",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -74,7 +79,12 @@
           "name": "a_newcomer_switches_view_with_the_keyboard_only"
         }
       ],
-      "title": "Keyboard use"
+      "title": "Keyboard use",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -94,7 +104,12 @@
           "name": "every_interactive_control_has_an_accessible_name"
         }
       ],
-      "title": "Names for every control"
+      "title": "Names for every control",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     }
   ],
   "roadmap": [

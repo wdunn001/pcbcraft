@@ -124,7 +124,7 @@ impl App {
                     }
                 })
                 .response
-                .named("Via protection")
+                .named(&t!("via_protection.title"))
                 .on_hover_text(t!("via_protection.both.tip"));
         });
         ui.add_space(6.0);

@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Read-only: `sim.dc` never changes the project or revision.
-//! - Components need a `sim.model` field (`R`, `V`, `I`, `ignore`; `C` and `L` are open at DC).
+//! - Components need a `sim.model` field (`R`, `V`, `I`, `C`, `L`, `ignore`; `C` is open and `L` is a short at DC).
 //! - Values come from `sim.value` when set, otherwise from `value`.
 //! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
 //!
@@ -14,17 +14,14 @@
 //! # Do not
 //! - Do not run an external program or touch the UI.
 use super::*;
-use pcbcraft_io::sim_pins;
-use pcbcraft_sim::{Element, Netlist, parse_value, solve_dc};
+use pcbcraft_io::build_schematic_netlist;
+use pcbcraft_sim::{Element, solve_dc};
 use std::collections::BTreeMap;
-
-const MAX_NETS: usize = pcbcraft_sim::MAX_NODES;
-const MAX_ELEMENTS: usize = pcbcraft_sim::MAX_ELEMENTS;
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "sim.dc",
-        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C and L are open at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Returns node voltages by net name and current through each stamped element. Read only",
+        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C is open and L is a short at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Returns node voltages by net name and current through each stamped element. Read only",
         input_schema: schema(json!({}), &[]),
     }]
 }
@@ -39,7 +36,7 @@ fn sim_dc(p: &Project, params: &Value) -> Result<Value, Error> {
             "sim.dc takes no parameters; set sim.model and sim.value on the parts instead".into(),
         ));
     }
-    let netlist = build_netlist(p).map_err(Error::Invalid)?;
+    let netlist = build_schematic_netlist(p).map_err(Error::Invalid)?;
     let ground = netlist.ground;
     let solution = solve_dc(&netlist.net).map_err(Error::Invalid)?;
     let mut nets: Vec<Value> = vec![];
@@ -117,7 +114,7 @@ pub(super) struct DcVolts {
 
 /// Solve the design at DC and return each net's voltage, or the plain reason it cannot be solved.
 pub(super) fn solve_volts(p: &Project) -> Result<DcVolts, String> {
-    let netlist = build_netlist(p)?;
+    let netlist = build_schematic_netlist(p)?;
     let solution = solve_dc(&netlist.net)?;
     let mut volts = BTreeMap::new();
     for (id, node) in &netlist.node_by_net {
@@ -144,239 +141,6 @@ fn r9(v: f64) -> f64 {
     (v * 1e9).round() / 1e9
 }
 
-struct NodeInfo {
-    index: usize,
-    name: String,
-}
-
-struct BuiltNetlist {
-    net: Netlist,
-    ground: Id,
-    ground_name: String,
-    node_by_net: BTreeMap<Id, NodeInfo>,
-}
-
-struct GroundChoice {
-    id: Id,
-    name: String,
-}
-
-fn build_netlist(p: &Project) -> Result<BuiltNetlist, String> {
-    let ground = pick_ground(p)?;
-    let mut node_by_net: BTreeMap<Id, NodeInfo> = BTreeMap::new();
-    node_by_net.insert(
-        ground.id,
-        NodeInfo {
-            index: 0,
-            name: ground.name.clone(),
-        },
-    );
-    let mut pending: Vec<(Id, String)> = vec![];
-    for comp in &p.components {
-        let Some(model) = comp.field("sim.model") else {
-            continue;
-        };
-        let model = model.trim();
-        if model.is_empty()
-            || model.eq_ignore_ascii_case("ignore")
-            || model.eq_ignore_ascii_case("D")
-        {
-            continue;
-        }
-        if model.eq_ignore_ascii_case("C") || model.eq_ignore_ascii_case("L") {
-            continue;
-        }
-        if !matches!(model.to_ascii_uppercase().as_str(), "R" | "V" | "I") {
-            return Err(format!(
-                "{} has sim.model \"{model}\", which must be R, V, I, C, L, D or ignore",
-                comp.reference
-            ));
-        }
-        let (first, second) = sim_pins(comp)?;
-        for pin in comp
-            .pins
-            .iter()
-            .filter(|p| p.number == first || p.number == second)
-        {
-            let Some(net) = pin.net else {
-                return Err(format!(
-                    "{} pin {} is not on a net",
-                    comp.reference, pin.number
-                ));
-            };
-            if net == ground.id {
-                continue;
-            }
-            if !node_by_net.contains_key(&net) {
-                let name = p
-                    .nets
-                    .iter()
-                    .find(|n| n.id == net)
-                    .map(|n| n.name.clone())
-                    .ok_or_else(|| {
-                        format!("{} pin {} is on an unknown net", comp.reference, pin.number)
-                    })?;
-                pending.push((net, name));
-            }
-        }
-    }
-    pending.sort_by_key(|a| a.0);
-    for (net, name) in pending {
-        if node_by_net.contains_key(&net) {
-            continue;
-        }
-        let index = node_by_net.len();
-        if index >= MAX_NETS {
-            return Err(format!(
-                "the circuit has more than {MAX_NETS} nodes including ground; simplify the schematic"
-            ));
-        }
-        node_by_net.insert(net, NodeInfo { index, name });
-    }
-    let node_count = node_by_net.len();
-    let mut net = Netlist::new(node_count)?;
-    let mut stamped = 0usize;
-    for comp in &p.components {
-        let Some(model) = comp.field("sim.model") else {
-            continue;
-        };
-        let upper = model.trim().to_ascii_uppercase();
-        if upper.is_empty() || upper == "IGNORE" || upper == "D" || upper == "C" || upper == "L" {
-            continue;
-        }
-        let value_text = comp
-            .field("sim.value")
-            .or_else(|| Some(comp.value.as_str()).filter(|v| !v.is_empty()))
-            .ok_or_else(|| format!("{} needs a value for sim.model {upper}", comp.reference))?;
-        let value = parse_value(value_text).map_err(|e| format!("{}: {e}", comp.reference))?;
-        let (first, second) = sim_pins(comp)?;
-        let node_a = node_index(p, &node_by_net, ground.id, comp, &first)?;
-        let node_b = node_index(p, &node_by_net, ground.id, comp, &second)?;
-        let element = match upper.as_str() {
-            "R" => Element::Resistor {
-                name: comp.reference.clone(),
-                a: node_a,
-                b: node_b,
-                ohms: value,
-            },
-            "V" => Element::VoltageSource {
-                name: comp.reference.clone(),
-                plus: node_a,
-                minus: node_b,
-                volts: value,
-            },
-            "I" => Element::CurrentSource {
-                name: comp.reference.clone(),
-                from: node_a,
-                to: node_b,
-                amps: value,
-            },
-            _ => continue,
-        };
-        net.add(element)?;
-        stamped += 1;
-        if stamped > MAX_ELEMENTS {
-            return Err(format!(
-                "the circuit has more than {MAX_ELEMENTS} simulation elements"
-            ));
-        }
-    }
-    if stamped == 0 {
-        return Err(
-            "no parts have sim.model set to R, V or I; mark the divider or source parts first"
-                .into(),
-        );
-    }
-    Ok(BuiltNetlist {
-        net,
-        ground: ground.id,
-        ground_name: ground.name,
-        node_by_net,
-    })
-}
-
-fn pick_ground(p: &Project) -> Result<GroundChoice, String> {
-    let mut named: Option<GroundChoice> = None;
-    for comp in &p.components {
-        let Some(net_name) = comp.field("sim.ground") else {
-            continue;
-        };
-        let net_name = net_name.trim();
-        if net_name.is_empty() {
-            return Err(format!("{} has an empty sim.ground field", comp.reference));
-        }
-        let Some(net) = p.nets.iter().find(|n| n.name == net_name) else {
-            return Err(format!(
-                "{} sim.ground names \"{net_name}\", which is not a net in this design",
-                comp.reference
-            ));
-        };
-        let choice = GroundChoice {
-            id: net.id,
-            name: net.name.clone(),
-        };
-        if let Some(prev) = &named {
-            if prev.id != choice.id {
-                return Err(format!(
-                    "sim.ground points to {} on one part and {} on another; pick one ground net",
-                    prev.name, choice.name
-                ));
-            }
-        } else {
-            named = Some(choice);
-        }
-    }
-    if let Some(choice) = named {
-        return Ok(choice);
-    }
-    for label in ["GND", "0"] {
-        if let Some(net) = p.nets.iter().find(|n| n.name == label) {
-            return Ok(GroundChoice {
-                id: net.id,
-                name: net.name.clone(),
-            });
-        }
-    }
-    Err("no ground net: name one net GND or 0, or set sim.ground on a part".into())
-}
-
-fn node_index(
-    p: &Project,
-    map: &BTreeMap<Id, NodeInfo>,
-    ground: Id,
-    comp: &Component,
-    pin: &str,
-) -> Result<usize, String> {
-    let pin = comp
-        .pins
-        .iter()
-        .find(|q| q.number == pin)
-        .ok_or_else(|| format!("{} has no pin {pin}", comp.reference))?;
-    let Some(net) = pin.net else {
-        return Err(format!(
-            "{} pin {} is not on a net",
-            comp.reference, pin.number
-        ));
-    };
-    if net == ground {
-        return Ok(0);
-    }
-    map.get(&net).map(|n| n.index).ok_or_else(|| {
-        p.nets
-            .iter()
-            .find(|n| n.id == net)
-            .map(|n| {
-                format!(
-                    "net {} is not in the solved circuit; connect it to a stamped part",
-                    n.name
-                )
-            })
-            .unwrap_or_else(|| {
-                format!("{} pin {} is on an unknown net", comp.reference, pin.number)
-            })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +148,57 @@ mod tests {
 
     fn missing() -> Error {
         Error::Invalid("missing field".into())
+    }
+
+    fn stamp(s: &mut Session, reference: &str, model: &str, value: &str) -> Result<(), Error> {
+        s.execute(
+            "component.field",
+            json!({"reference":reference,"key":"sim.model","value":model}),
+            None,
+        )?;
+        if !value.is_empty() {
+            s.execute(
+                "component.field",
+                json!({"reference":reference,"key":"sim.value","value":value}),
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn inductor_series_fixture() -> Result<Session, Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"1m","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"L1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"L1","pin":"2"},{"reference":"R1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "L1", "L", "1m")?;
+        stamp(&mut s, "R1", "R", "")?;
+        Ok(s)
     }
 
     #[test]
@@ -417,18 +232,12 @@ mod tests {
             None,
         )?;
         for (reference, model, value) in [("V1", "V", "10"), ("R1", "R", "1k"), ("R2", "R", "1k")] {
-            s.execute(
-                "component.field",
-                json!({"reference":reference,"key":"sim.model","value":model}),
-                None,
+            stamp(
+                &mut s,
+                reference,
+                model,
+                if model == "V" { value } else { "" },
             )?;
-            if model == "V" {
-                s.execute(
-                    "component.field",
-                    json!({"reference":reference,"key":"sim.value","value":value}),
-                    None,
-                )?;
-            }
         }
         let revision = s.revision;
         let out = s.execute("sim.dc", json!({}), None)?;
@@ -441,6 +250,79 @@ mod tests {
         let volts = mid["volts"].as_f64().ok_or_else(missing)?;
         if (volts - 5.0).abs() > 1e-9 {
             return Err(Error::Invalid(format!("MID was {volts} V, wanted 5 V")));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_capacitor_on_a_floating_net_does_not_break_dc_solve() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute("net.create", json!({"name":"FLOAT"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R2","value":"1k","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"capacitor","reference":"C1","value":"100n","position":{"x":15.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R2","pin":"2"},{"reference":"C1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"R1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"R1","pin":"2"},{"reference":"R2","pin":"1"}]},
+                {"name":"FLOAT","pins":[{"reference":"C1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        for (reference, model, value) in [
+            ("V1", "V", "10"),
+            ("R1", "R", "1k"),
+            ("R2", "R", "1k"),
+            ("C1", "C", "100n"),
+        ] {
+            stamp(
+                &mut s,
+                reference,
+                model,
+                if model == "V" || model == "C" {
+                    value
+                } else {
+                    ""
+                },
+            )?;
+        }
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let nets = out["result"]["nets"].as_array().ok_or_else(missing)?;
+        let mid = nets
+            .iter()
+            .find(|n| n["name"] == "MID")
+            .ok_or_else(missing)?;
+        let volts = mid["volts"].as_f64().ok_or_else(missing)?;
+        if (volts - 5.0).abs() > 1e-9 {
+            return Err(Error::Invalid(format!("MID was {volts} V, wanted 5 V")));
+        }
+        let spice = pcbcraft_io::spice_netlist(&s.project).map_err(Error::Invalid)?;
+        if spice.contains("C1") {
+            return Err(Error::Invalid(
+                "floating capacitor must not appear in the DC netlist export".into(),
+            ));
         }
         Ok(())
     }
@@ -499,6 +381,189 @@ mod tests {
                 .map(|e| e.to_string())
                 .unwrap_or_default();
             assert!(why.contains("sim.pins"), "{bad}: {why}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_inductor_is_a_short_at_dc() -> Result<(), Error> {
+        let mut s = inductor_series_fixture()?;
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let elements = out["result"]["elements"].as_array().ok_or_else(missing)?;
+        let l1 = elements
+            .iter()
+            .find(|e| e["name"] == "L1")
+            .ok_or_else(missing)?;
+        let amps = l1["amps"].as_f64().ok_or_else(missing)?;
+        if (amps - 0.01).abs() > 1e-9 {
+            return Err(Error::Invalid(format!("L1 was {amps} A, wanted 10 mA")));
+        }
+        let nets = out["result"]["nets"].as_array().ok_or_else(missing)?;
+        let vcc = nets
+            .iter()
+            .find(|n| n["name"] == "VCC")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        let mid = nets
+            .iter()
+            .find(|n| n["name"] == "MID")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        if (vcc - mid).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "0 V across L1 wanted equal VCC and MID, got {vcc} and {mid}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_inductor_across_a_source_is_refused_by_name() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"1m","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"L1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"L1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "L1", "L", "1m")?;
+        let why = s
+            .execute("sim.dc", json!({}), None)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        if !why.contains("V1") || !why.contains("L1") || !why.contains("loop") {
+            return Err(Error::Invalid(format!(
+                "wanted V1 and L1 named in a loop error, got: {why}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn two_inductors_in_parallel_are_refused_by_name() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"1m","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L2","value":"1m","position":{"x":15.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"L1","pin":"2"},{"reference":"L2","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"R1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"R1","pin":"2"},{"reference":"L1","pin":"1"},{"reference":"L2","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "R1", "R", "")?;
+        stamp(&mut s, "L1", "L", "1m")?;
+        stamp(&mut s, "L2", "L", "1m")?;
+        let why = s
+            .execute("sim.dc", json!({}), None)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        if !why.contains("L1") || !why.contains("L2") || !why.contains("loop") {
+            return Err(Error::Invalid(format!(
+                "wanted L1 and L2 named in a loop error, got: {why}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_probe_reads_through_an_inductor() -> Result<(), Error> {
+        let mut s = inductor_series_fixture()?;
+        let mid = s
+            .project
+            .nets
+            .iter()
+            .find(|n| n.name == "MID")
+            .map(|n| n.id)
+            .ok_or_else(missing)?;
+        let vcc = s
+            .project
+            .nets
+            .iter()
+            .find(|n| n.name == "VCC")
+            .map(|n| n.id)
+            .ok_or_else(missing)?;
+        s.execute("probe.add", json!({"net": mid}), None)?;
+        s.execute("probe.add", json!({"net": vcc}), None)?;
+        let out = s.execute("probe.read", json!({}), None)?;
+        assert_eq!(out["result"]["solved"], true);
+        let probes = out["result"]["probes"].as_array().ok_or_else(missing)?;
+        let mut volts = [0.0; 2];
+        for (index, probe) in probes.iter().enumerate().take(2) {
+            volts[index] = probe["volts"].as_f64().ok_or_else(missing)?;
+        }
+        if (volts[0] - volts[1]).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "both sides of L1 wanted the same voltage, got {} and {}",
+                volts[0], volts[1]
+            )));
+        }
+        if (volts[0] - 10.0).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "wanted 10 V after the short inductor, got {}",
+                volts[0]
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn export_and_sim_dc_share_one_builder() -> Result<(), Error> {
+        let mut s = inductor_series_fixture()?;
+        let built = pcbcraft_io::build_schematic_netlist(&s.project).map_err(Error::Invalid)?;
+        let spice = pcbcraft_io::spice_netlist(&s.project).map_err(Error::Invalid)?;
+        if !spice.contains("L1") {
+            return Err(Error::Invalid("export omitted the inductor".into()));
+        }
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let elements = out["result"]["elements"].as_array().ok_or_else(missing)?;
+        let names: Vec<&str> = elements.iter().filter_map(|e| e["name"].as_str()).collect();
+        let built_names: Vec<&str> = built.net.elements().iter().map(|e| e.name()).collect();
+        if names != built_names {
+            return Err(Error::Invalid(format!(
+                "sim.dc names {names:?}, netlist builder names {built_names:?}"
+            )));
         }
         Ok(())
     }

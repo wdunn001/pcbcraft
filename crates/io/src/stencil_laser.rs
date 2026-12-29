@@ -317,7 +317,7 @@ mod tests {
             reduction_pct: 10.0,
             ..StencilOptions::default()
         };
-        let svg = stencil_cut_svg(&project, &options)?;
+        let svg = stencil_cut_svg(&project, pcbcraft_doc::Layer::Front, &options)?;
         let openings = svg
             .split("<g id=\"paste-openings\"")
             .nth(1)

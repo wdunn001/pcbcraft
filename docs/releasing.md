@@ -9,7 +9,7 @@ listed in [ci.md](ci.md); this page is the job order and checklist.
 
 1. Bump the workspace `version` in `Cargo.toml` on `main` and merge it with a green **CI result** on that commit.
 2. Choose a tag `vX.Y.Z` or `vX.Y.Z-rc.1` that matches that version (the `verify` job rejects a mismatch).
-3. Write release notes mentally: the draft job fills notes from commit subjects since the previous tag.
+3. The `draft` job generates release notes from commit subjects since the previous tag. Read and edit them on the draft release before you publish.
 
 ## Start the build
 

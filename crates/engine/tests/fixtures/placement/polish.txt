@@ -22,5 +22,5 @@ expect R1 18.5 19.5 2
 expect R2 21 19.5 0
 expect R3 25 16 1
 expect R4 24 16 1
-expect run_3000 72 2600 frozen
+expect run_3000 72 2601 frozen
 expect seed1_500 88

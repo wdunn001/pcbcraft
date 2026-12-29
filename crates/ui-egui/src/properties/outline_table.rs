@@ -13,7 +13,7 @@
 //! reverts next frame. The table is capped at 64 rows with a plain note.
 //!
 //! # Dependencies
-//! - crates/engine/src/outline.rs (`board.outline_set_vertex`)
+//! - crates/engine/src/outline.rs for `board.outline_set_vertex`
 //! - crates/ui-egui/src/ui_kit/number_field.rs
 //! - crates/doc/src/outline.rs (`segment_arc`)
 //!
@@ -67,7 +67,7 @@ impl App {
     ///   next frame.
     ///
     /// # Dependencies
-    /// - crates/engine/src/outline.rs (`board.outline_set_vertex`)
+    /// - crates/engine/src/outline.rs for `board.outline_set_vertex`
     ///
     /// # Do not
     /// - Add or delete vertices here.

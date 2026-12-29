@@ -820,4 +820,376 @@ mod tests {
         assert_eq!(diff.changes.len(), 1);
         assert!(diff.changes[0].summary.contains("re-pinned"));
     }
+
+    #[test]
+    fn text_and_json_summaries_list_field_changes_in_stable_order() -> Result<(), String> {
+        let old = minimal_project();
+        let mut new = minimal_project();
+        new.components[0].value = "2k2".into();
+        let diff = project_diff(&old, &new);
+        let text = diff.to_text();
+        assert!(
+            text.contains("changed 10 component R1 value: 1k -> 2k2"),
+            "{text}"
+        );
+        let json = diff.to_json();
+        assert_eq!(json.get("count").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(json.get("truncated").and_then(|v| v.as_bool()), Some(false));
+        let changes = json
+            .get("changes")
+            .and_then(|v| v.as_array())
+            .ok_or("changes array")?;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            changes[0].get("field").and_then(|v| v.as_str()),
+            Some("value")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adding_and_removing_a_net_lists_both_kinds() {
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.nets.push(Net {
+            id: 5,
+            name: "OLD".into(),
+            ..Default::default()
+        });
+        new.nets.push(Net {
+            id: 6,
+            name: "NEW".into(),
+            ..Default::default()
+        });
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.kind == "removed" && c.summary.contains("OLD"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.kind == "added" && c.summary.contains("NEW"))
+        );
+    }
+
+    #[test]
+    fn track_geometry_net_width_and_layer_each_record_a_change() {
+        use pcbcraft_doc::{Layer, Track};
+        use std::collections::BTreeSet;
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        let track = Track {
+            id: 40,
+            net: 1,
+            start: Point::new(1.0, 2.0),
+            end: Point::new(3.0, 2.0),
+            width: 0.2,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        };
+        old.board.tracks.push(track.clone());
+        let mut moved = track.clone();
+        moved.end = Point::new(5.0, 2.0);
+        moved.net = 2;
+        moved.width = 0.4;
+        moved.layer = Layer::Back;
+        new.board.tracks.push(moved);
+        for net in [(1, "A"), (2, "B")] {
+            old.nets.push(Net {
+                id: net.0,
+                name: net.1.into(),
+                ..Default::default()
+            });
+            new.nets.push(Net {
+                id: net.0,
+                name: net.1.into(),
+                ..Default::default()
+            });
+        }
+        let diff = project_diff(&old, &new);
+        let fields: BTreeSet<_> = diff
+            .changes
+            .iter()
+            .filter_map(|c| c.field.as_deref())
+            .collect();
+        assert!(fields.contains("segment"));
+        assert!(fields.contains("net"));
+        assert!(fields.contains("width"));
+        assert!(fields.contains("layer"));
+    }
+
+    #[test]
+    fn via_position_and_net_changes_are_reported() {
+        use pcbcraft_doc::{Net, Via};
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.board.vias.push(Via {
+            id: 50,
+            net: 1,
+            position: Point::new(4.0, 4.0),
+            diameter: 0.6,
+            drill: 0.3,
+            preserved: Default::default(),
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        new.board.vias.push(Via {
+            id: 50,
+            net: 2,
+            position: Point::new(6.0, 4.0),
+            diameter: 0.6,
+            drill: 0.3,
+            preserved: Default::default(),
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        for net in [(1, "A"), (2, "B")] {
+            old.nets.push(Net {
+                id: net.0,
+                name: net.1.into(),
+                ..Default::default()
+            });
+            new.nets.push(Net {
+                id: net.0,
+                name: net.1.into(),
+                ..Default::default()
+            });
+        }
+        let diff = project_diff(&old, &new);
+        assert_eq!(diff.changes.len(), 2);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("position"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("net"))
+        );
+    }
+
+    #[test]
+    fn board_clearance_and_size_changes_surface_as_scalar_deltas() {
+        let old = minimal_project();
+        let mut new = minimal_project();
+        new.board.clearance = old.board.clearance + 0.05;
+        new.board.width = old.board.width + 1.0;
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("clearance"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("outline"))
+        );
+    }
+
+    #[test]
+    fn net_class_and_custom_check_edits_are_listed() {
+        use pcbcraft_doc::{CustomCheck, NetClass};
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.net_classes.push(NetClass {
+            id: 70,
+            name: "fast".into(),
+            clearance: 0.15,
+            width: 0.25,
+            min_width: None,
+            max_width: None,
+            target_length: None,
+            length_tolerance: None,
+            max_length: None,
+            max_stub: None,
+            max_vias: None,
+            via_diameter: None,
+            via_drill: None,
+            backdrill: None,
+            pair_width: None,
+            pair_gap: None,
+            target_impedance: None,
+            nets: vec![],
+            profile: None,
+            impedance_target: None,
+            impedance_tolerance_pct: None,
+            line_structure: None,
+            reference_layers: vec![],
+            current: None,
+            temperature_rise: None,
+            working_voltage: None,
+            insulation: None,
+            return_path_rule: None,
+            fast: false,
+            rise_time: None,
+            min_radius: None,
+            corner_radius: None,
+        });
+        new.net_classes.push(NetClass {
+            id: 70,
+            name: "slow".into(),
+            clearance: 0.2,
+            width: 0.25,
+            min_width: None,
+            max_width: None,
+            target_length: None,
+            length_tolerance: None,
+            max_length: None,
+            max_stub: None,
+            max_vias: None,
+            via_diameter: None,
+            via_drill: None,
+            backdrill: None,
+            pair_width: None,
+            pair_gap: None,
+            target_impedance: None,
+            nets: vec![],
+            profile: None,
+            impedance_target: None,
+            impedance_tolerance_pct: None,
+            line_structure: None,
+            reference_layers: vec![],
+            current: None,
+            temperature_rise: None,
+            working_voltage: None,
+            insulation: None,
+            return_path_rule: None,
+            fast: false,
+            rise_time: None,
+            min_radius: None,
+            corner_radius: None,
+        });
+        old.custom_checks.push(CustomCheck {
+            id: 80,
+            name: "width".into(),
+            measure: "track width below".into(),
+            limit: 0.1,
+            severity: "warning".into(),
+        });
+        new.custom_checks.push(CustomCheck {
+            id: 80,
+            name: "width".into(),
+            measure: "track width below".into(),
+            limit: 0.12,
+            severity: "warning".into(),
+        });
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.summary.contains("net class") && c.field.as_deref() == Some("name"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.summary.contains("custom check"))
+        );
+    }
+
+    #[test]
+    fn rule_override_maps_and_schematic_adds_are_counted() {
+        use pcbcraft_doc::{Graphic, Label, NoConnectFlag, PinRef, Wire};
+        let old = minimal_project();
+        let mut new = minimal_project();
+        new.rule_severity.insert("clearance".into(), "error".into());
+        new.rule_exclusions
+            .insert("testpoint_coverage".into(), vec![1]);
+        new.wires.push(Wire {
+            id: 90,
+            net: 1,
+            from: PinRef {
+                component: 10,
+                pin: "1".into(),
+                unit: None,
+            },
+            to: PinRef {
+                component: 10,
+                pin: "1".into(),
+                unit: None,
+            },
+        });
+        new.labels.push(Label {
+            id: 91,
+            kind: "label".into(),
+            net: 1,
+            position: Point::default(),
+            rotation: 0.0,
+            text: "LBL".into(),
+            style: String::new(),
+        });
+        new.graphics.push(Graphic {
+            id: 92,
+            layer: "schematic".into(),
+            shape: "line".into(),
+            points: vec![Point::default(), Point::new(1.0, 0.0)],
+            width: 0.1,
+            text: String::new(),
+            sublayer: String::new(),
+            color: String::new(),
+        });
+        new.no_connects.push(NoConnectFlag {
+            id: 93,
+            pin: PinRef {
+                component: 10,
+                pin: "1".into(),
+                unit: None,
+            },
+        });
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("rule_severity"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.kind == "added" && c.object == 90)
+        );
+        assert!(diff.changes.iter().any(|c| c.object == 91));
+        assert!(diff.changes.iter().any(|c| c.object == 92));
+        assert!(diff.changes.iter().any(|c| c.object == 93));
+    }
+
+    #[test]
+    fn footprint_lock_and_pad_net_changes_are_reported() {
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.board.footprints[0].locked = Some(false);
+        new.board.footprints[0].locked = Some(true);
+        old.nets.push(Net {
+            id: 7,
+            name: "N7".into(),
+            ..Default::default()
+        });
+        new.nets.push(Net {
+            id: 8,
+            name: "N8".into(),
+            ..Default::default()
+        });
+        old.board.footprints[0].pads[0].net = Some(7);
+        new.board.footprints[0].pads[0].net = Some(8);
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("locked"))
+        );
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("pad_net"))
+        );
+    }
 }

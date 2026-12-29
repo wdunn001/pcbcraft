@@ -1,0 +1,56 @@
+schema = 1
+
+[datasheet]
+url = "https://www.ti.com/lit/ds/symlink/lm1117.pdf"
+revision = "SNOS412Q"
+retrieved = "2026-12-26"
+
+[part]
+id = "lm1117-33"
+manufacturer = "Texas Instruments"
+mpn = "LM1117-3.3"
+description = "Fixed 3.3 V low-dropout linear regulator"
+keywords = "1117 LDO 3.3 V linear regulator"
+dock_category = "ic_regulator"
+
+[limits]
+vdd_max = "15 V"
+
+[[package]]
+id = "sot223"
+label = "SOT-223"
+pin_count = 4
+body_length_mm = 6.5
+body_width_mm = 3.5
+pinout = "Figure 6-1 and Table 6-1, page 3"
+drawing = "DCY0004A outline and board layout 4214843/C"
+
+[package.land]
+style = "sot223"
+pitch_mm = 2.3
+span_mm = 5.8
+pad_width_mm = 0.95
+pad_length_mm = 2.15
+tab_width_mm = 3.25
+tab_length_mm = 2.15
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "ADJ/GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "VOUT"
+kind = "power_out"
+
+[[package.pin]]
+number = "3"
+name = "VIN"
+kind = "power_in"
+
+[[package.pin]]
+number = "4"
+name = "VOUT"
+kind = "passive"

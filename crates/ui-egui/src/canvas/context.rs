@@ -43,6 +43,8 @@ pub(crate) enum CanvasAct {
     ExportBomSelection,
     ToggleBomExclude,
     AddPad,
+    /// Pick one stacked object from the "Select what is here" submenu.
+    PickItem(Id),
     Align(&'static str),
 }
 
@@ -327,6 +329,34 @@ impl App {
             self.tool.kind(),
             crate::tool_modifiers::Platform::of(ctx),
         );
+        if let Some(at) = self.edit.menu_at {
+            let zoom = if self.tab == Tab::Pcb {
+                self.pcb.zoom
+            } else {
+                self.schematic.zoom
+            };
+            let here = self.items_under(at, zoom);
+            if here.len() > 1 {
+                let rows: Vec<Entry<CanvasAct>> = here
+                    .iter()
+                    .map(|id| {
+                        Item::new(
+                            CanvasAct::PickItem(*id),
+                            self.item_name(*id),
+                            t!("item.pick.tip"),
+                        )
+                        .checked(self.selected == Some(*id))
+                        .into()
+                    })
+                    .collect();
+                menu = menu.group([Entry::submenu(
+                    t!("item.here"),
+                    t!("item.here.tip"),
+                    Some(glyph::LAYERS),
+                    rows,
+                )]);
+            }
+        }
         menu.footer(hint, t!("modifier.menu.tip")).entries()
     }
 
@@ -440,6 +470,12 @@ impl App {
                 }
             }
             (CanvasAct::ClearSelection, _) => self.select(None),
+            (CanvasAct::PickItem(id), _) => {
+                self.select(Some(id));
+                if let Some(at) = self.edit.menu_at {
+                    self.note_stack_click(at);
+                }
+            }
             (CanvasAct::Copy, _) => {
                 self.copy_selection(ctx);
             }

@@ -20,7 +20,6 @@ fn movable(fx: &Fixture) -> Vec<usize> {
 // ---------------------------------------------------------------- slice 1122-a
 
 #[test]
-#[ignore = "built in slice-1122-a, #421"]
 fn the_first_ten_moves_for_seed_zero_are_pinned() -> Result<(), String> {
     let fx = Fixture::load("polish")?;
     let (mov, s) = (movable(&fx), PlacementSettings::default());
@@ -73,7 +72,6 @@ fn the_first_ten_moves_for_seed_zero_are_pinned() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in slice-1122-a, #421"]
 fn moves_never_name_a_fixed_cell_swaps_pair_equal_sizes_and_an_empty_list_gives_none()
 -> Result<(), String> {
     let mut fx = Fixture::load("polish")?;
@@ -102,7 +100,6 @@ fn moves_never_name_a_fixed_cell_swaps_pair_equal_sizes_and_an_empty_list_gives_
 }
 
 #[test]
-#[ignore = "built in slice-1122-a, #421"]
 fn apply_then_undo_restores_the_model_and_a_fixed_cell_is_refused() -> Result<(), String> {
     let mut fx = Fixture::load("polish")?;
     let (mov, s) = (movable(&fx), PlacementSettings::default());
@@ -286,7 +283,6 @@ fn run_polish_model(
 }
 
 #[test]
-#[ignore = "built in slice-1122-d, #421"]
 fn seed_zero_with_five_hundred_moves_matches_the_pinned_run() -> Result<(), String> {
     let (fx, out) = run_polish_model(0, 500, 20)?;
     let letters: String = out
@@ -340,7 +336,6 @@ fn seed_zero_with_five_hundred_moves_matches_the_pinned_run() -> Result<(), Stri
 }
 
 #[test]
-#[ignore = "built in slice-1122-d, #421"]
 fn a_long_run_freezes_early_and_ends_no_worse_than_it_started() -> Result<(), String> {
     let (fx, out) = run_polish_model(0, 3000, 0)?;
     let w = fx.words("run_3000")?;
@@ -355,7 +350,18 @@ fn a_long_run_freezes_early_and_ends_no_worse_than_it_started() -> Result<(), St
 }
 
 #[test]
-#[ignore = "built in slice-1122-d, #421"]
+fn polish_is_deterministic_for_a_seed() -> Result<(), String> {
+    let (a, out_a) = run_polish_model(3, 400, 5)?;
+    let (b, out_b) = run_polish_model(3, 400, 5)?;
+    assert_eq!(
+        format!("{:?}{:?}", a.model, out_a),
+        format!("{:?}{:?}", b.model, out_b),
+        "same seed, same bytes"
+    );
+    Ok(())
+}
+
+#[test]
 fn one_seed_is_deterministic_fixed_parts_stay_and_the_budget_bounds_the_loop() -> Result<(), String>
 {
     let (a, out_a) = run_polish_model(3, 400, 5)?;
@@ -389,7 +395,6 @@ fn one_seed_is_deterministic_fixed_parts_stay_and_the_budget_bounds_the_loop() -
 }
 
 #[test]
-#[ignore = "built in slice-1122-d, #421"]
 fn a_model_with_nothing_movable_stops_at_once_and_too_many_parts_are_refused() -> Result<(), String>
 {
     let mut fixed = Fixture::parse("cell F 5 5 1 1 fixed\n")?;
@@ -454,9 +459,9 @@ fn board(s: &mut Session) -> Result<Vec<u64>, Error> {
         })
         .collect();
     for (id, x, y) in [
-        (fps[0], 5.0, 20.0),
-        (fps[1], 50.0, 5.0),
-        (fps[2], 50.0, 35.0),
+        (fps[1], 14.0, 14.0),
+        (fps[2], 14.0, 28.0),
+        (fps[0], 44.0, 21.0),
     ] {
         s.execute(
             "footprint.move",
@@ -473,7 +478,23 @@ fn board(s: &mut Session) -> Result<Vec<u64>, Error> {
 }
 
 #[test]
-#[ignore = "built in slice-1122-e, #421"]
+fn polish_improves_wirelength_on_a_fixture() -> Result<(), String> {
+    let (fx, out) = run_polish_model(0, 500, 0)?;
+    if out.hpwl_after >= out.hpwl_before {
+        return Err(format!(
+            "wire did not shrink on the polish fixture: {} to {}",
+            out.hpwl_before, out.hpwl_after
+        ));
+    }
+    near(
+        "best cost on the fixture",
+        out.cost_after,
+        fx.words("run_500")?[0].parse().map_err(|_| "num")?,
+        1e-9,
+    )
+}
+
+#[test]
 fn the_polish_pass_adds_no_error_keeps_locked_parts_and_is_one_undo_step() -> Result<(), Error> {
     let mut s = Session::default();
     let fps = board(&mut s)?;
@@ -500,14 +521,14 @@ fn the_polish_pass_adds_no_error_keeps_locked_parts_and_is_one_undo_step() -> Re
     let params = json!({"scope":{"layers":["F.Cu"]},"seed":0,"moves":500});
     let dry = s.dry_run(
         &[Command {
-            command: "layout.polish".into(),
+            command: "layout.place_polish".into(),
             params: params.clone(),
         }],
         None,
     )?;
     assert_eq!(dry.results.len(), 1);
     assert_eq!(pos(&s), before, "a preview changes nothing");
-    s.execute("layout.polish", params, None)?;
+    s.execute("layout.place_polish", params, None)?;
     let after = pos(&s);
     let (j_before, j_after) = (
         before.iter().find(|p| p.0 == fps[0]),
@@ -528,7 +549,7 @@ fn the_polish_pass_adds_no_error_keeps_locked_parts_and_is_one_undo_step() -> Re
         "one undo restores every position and rotation"
     );
     assert!(
-        s.execute("layout.polish", json!({"scope":{}}), None)
+        s.execute("layout.place_polish", json!({"scope":{}}), None)
             .is_err(),
         "an empty scope is refused"
     );

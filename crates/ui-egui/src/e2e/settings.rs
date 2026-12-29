@@ -152,12 +152,16 @@ fn a_newcomer_types_a_comma_decimal_into_the_impedance_panel_in_german() -> Resu
     );
     app.impedance_ui.tune_tolerance = 1.0;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    type_into(&ctx, &mut app, "spinbutton:Allowed miss", "0,2")?;
+    let allowed_miss_spin = format!(
+        "spinbutton:{}",
+        pcbcraft_text::lookup("a11y.allowed_miss", &[])
+    );
+    type_into(&ctx, &mut app, &allowed_miss_spin, "0,2")?;
     assert!(
         (app.impedance_ui.tune_tolerance - 0.2).abs() < 1e-9,
         "typing 0,2 stores 0.2"
     );
-    type_into(&ctx, &mut app, "spinbutton:Allowed miss", "abc")?;
+    type_into(&ctx, &mut app, &allowed_miss_spin, "abc")?;
     assert!(
         (app.impedance_ui.tune_tolerance - 0.2).abs() < 1e-9,
         "abc leaves the last good value"
@@ -700,6 +704,40 @@ fn a_newcomer_opens_the_design_setup_wizard_from_settings() -> Result<(), String
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     tap_id(&ctx, &mut app, "button:Open design setup wizard")?;
     assert!(app.setup_wizard.open, "the wizard opens: {}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_turns_single_keys_off_and_a_question_mark_binding_stays_quiet() -> Result<(), String>
+{
+    let mut app = fresh();
+    let ctx = egui::Context::default();
+    let chord = crate::keymap::KeyChord {
+        key: egui::Key::Questionmark,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
+    app.preferences
+        .active_keymap_mut()
+        .set_binding(crate::keymap::KeyAction::WireTool, chord)
+        .map_err(|err| format!("rebind wire to question mark: {err}"))?;
+    app.preferences.single_key_shortcuts = false;
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let press = egui::Event::Key {
+        key: egui::Key::Questionmark,
+        physical_key: Some(egui::Key::Questionmark),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&ctx, &mut app, vec![press], egui::Modifiers::NONE);
+    assert!(
+        matches!(app.tool, Tool::Select),
+        "pressing ? with single-key shortcuts off leaves Select active: {:?}",
+        app.tool
+    );
     Ok(())
 }
 

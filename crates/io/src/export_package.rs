@@ -13,7 +13,7 @@
 //! # Do not
 //! - Add a writer id without a row in [`CONTENT_FORMATS`] and a branch in `render_content`.
 //! - Read the wall clock or the file system while building.
-use crate::package::{PackageEntry, package_manifest, package_zip};
+use crate::package::{PACKAGE_CREATION_DATE, PackageEntry, package_manifest, package_zip};
 use pcbcraft_doc::{PackageContent, PackageDef, Project, check_template};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -429,6 +429,16 @@ fn package_bom_dnp(options: &BTreeMap<String, String>) -> Result<crate::BomDnp, 
     }
 }
 
+fn package_plain_bom_dnp(options: &BTreeMap<String, String>) -> Result<crate::BomDnp, String> {
+    match options.get("dnp").map(String::as_str) {
+        None | Some("exclude") => Ok(crate::BomDnp::Exclude),
+        Some("list") => {
+            Err("dnp: list is not supported for the plain bill flavour; use grouped flavour".into())
+        }
+        Some(other) => Err(format!("unknown dnp option: {other}")),
+    }
+}
+
 fn render_content(
     p: &Project,
     c: &PackageContent,
@@ -518,15 +528,30 @@ fn render_content(
             }
             Ok(out)
         }
-        "stencil_cut" => one(
-            "svg",
-            crate::stencil_cut_svg(p, &crate::StencilOptions::default())?,
-        ),
+        "stencil_cut" => {
+            let mut out = Vec::new();
+            for (file, text) in crate::stencil_cut_files(p, &crate::StencilOptions::default())? {
+                let side = if file.contains("top") {
+                    "top"
+                } else {
+                    "bottom"
+                };
+                out.push(text_entry(
+                    name(Some(side), None, Some("svg"))?,
+                    &c.kind,
+                    text,
+                ));
+            }
+            Ok(out)
+        }
         "bom_csv" if c.options.get("flavour").is_some_and(|v| v == "grouped") => one(
             "csv",
             crate::bom_artifact_csv(p, &[], variant, package_bom_dnp(&c.options)?)?,
         ),
-        "bom_csv" => one("csv", crate::bom_csv(p, &[], variant)?),
+        "bom_csv" => one(
+            "csv",
+            crate::bom_csv_with_dnp(p, &[], variant, package_plain_bom_dnp(&c.options)?)?,
+        ),
         "bom_xlsx" => Ok(vec![PackageEntry {
             name: name(None, None, Some("xlsx"))?,
             kind: c.kind.clone(),
@@ -609,7 +634,7 @@ pub struct PackageOutput {
 /// - Same design, same record, same variant: same bytes.
 ///
 /// # Dependencies
-/// - crates/io/src/package.rs for the archive and manifest.
+/// - crates/io/src/package.rs for the archive manifest
 ///
 /// # Do not
 /// - Write to disk; the engine command does that.
@@ -668,7 +693,7 @@ pub fn build_package_with_previous(
         )
     });
     let gerbers = if needs_gerbers {
-        crate::gerber_files(p)?
+        crate::gerber_files_at(p, PACKAGE_CREATION_DATE)?
     } else {
         BTreeMap::new()
     };
@@ -971,7 +996,7 @@ mod tests {
 
     #[test]
     fn bom_package_entries_honour_dnp_option() -> Result<(), String> {
-        use pcbcraft_doc::{Component, Pin, Variant};
+        use pcbcraft_doc::{Component, PackageContent, Pin, Variant};
         use pcbcraft_geom::Point;
         let mut p = Project {
             name: "TestBoard".into(),
@@ -1034,6 +1059,12 @@ mod tests {
             .find(|d| d.id == "assembly_workbook")
             .cloned()
             .ok_or("missing")?;
+        def.files.push(PackageContent {
+            kind: "bom".into(),
+            format: "bom_csv".into(),
+            name: "{project}-bom-plain-{rev}.{ext}".into(),
+            options: std::collections::BTreeMap::from([("flavour".into(), "plain".into())]),
+        });
         for f in &mut def.files {
             f.options.insert("dnp".into(), "exclude".into());
         }
@@ -1048,6 +1079,63 @@ mod tests {
         assert!(!text.contains("DNP"));
         assert!(!text.contains("R2"));
         assert!(text.contains("R1"));
+        let (_, plain) = out
+            .files
+            .iter()
+            .find(|(n, _)| n.ends_with("-bom-plain-A.csv"))
+            .ok_or("no plain list was rendered")?;
+        let plain_text = String::from_utf8_lossy(plain);
+        assert!(!plain_text.contains("R2"));
+        assert!(plain_text.contains("R1"));
+
+        let mut def_plain_default = bundled_packages()
+            .iter()
+            .find(|d| d.id == "assembly_workbook")
+            .cloned()
+            .ok_or("missing")?;
+        def_plain_default.files = vec![PackageContent {
+            kind: "bom".into(),
+            format: "bom_csv".into(),
+            name: "{project}-bom-plain-{rev}.{ext}".into(),
+            options: std::collections::BTreeMap::from([("flavour".into(), "plain".into())]),
+        }];
+        let out_plain_default = build_package(&p, &def_plain_default, Some("Build A"))?;
+        let (_, plain_default) = out_plain_default
+            .files
+            .iter()
+            .find(|(n, _)| n.ends_with("-bom-plain-A.csv"))
+            .ok_or("no plain list was rendered")?;
+        let plain_default_text = String::from_utf8_lossy(plain_default);
+        assert!(!plain_default_text.contains("R2"));
+        assert!(plain_default_text.contains("R1"));
+
+        let mut def_list = bundled_packages()
+            .iter()
+            .find(|d| d.id == "assembly_workbook")
+            .cloned()
+            .ok_or("missing")?;
+        def_list.files = vec![PackageContent {
+            kind: "bom".into(),
+            format: "bom_csv".into(),
+            name: "{project}-bom-plain-{rev}.{ext}".into(),
+            options: std::collections::BTreeMap::from([
+                ("flavour".into(), "plain".into()),
+                ("dnp".into(), "list".into()),
+            ]),
+        }];
+        match build_package(&p, &def_list, Some("Build A")) {
+            Ok(_) => return Err("dnp: list on plain bill flavour should be refused".into()),
+            Err(msg) => {
+                assert!(
+                    msg.contains("plain"),
+                    "refusal should name the flavour: {msg}"
+                );
+                assert!(
+                    msg.contains("list"),
+                    "refusal should name the option: {msg}"
+                );
+            }
+        }
         Ok(())
     }
 }

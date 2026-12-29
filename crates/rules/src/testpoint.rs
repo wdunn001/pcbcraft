@@ -5,6 +5,7 @@ use pcbcraft_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Finding;
+use crate::FindingMarkers;
 
 /// Default minimum probe contact diameter when the project names no parameter.
 pub const DEFAULT_PROBE_MIN_PAD_MM: f64 = 0.8;
@@ -259,6 +260,7 @@ pub fn coverage_findings(project: &Project) -> Vec<Finding> {
             ),
             objects: vec![net],
             hint: None,
+            markers: FindingMarkers::default(),
         })
         .collect()
 }

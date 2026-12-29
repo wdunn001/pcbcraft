@@ -11,7 +11,9 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/shape_preview.rs (`paint_shape`, `view_of`, `extent_size`)
-//! - crates/ui-egui/src/ui_kit/card.rs, button.rs, rows.rs
+//! - crates/ui-egui/src/ui_kit/card.rs
+//! - crates/ui-egui/src/ui_kit/button.rs
+//! - crates/ui-egui/src/ui_kit/rows.rs
 //! - crates/ui-egui/src/files_home.rs (state, commands)
 //!
 //! # Do not

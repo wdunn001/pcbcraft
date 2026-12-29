@@ -9,7 +9,7 @@
 //! - crates/io/data/packages.json (bundled packages)
 //! - crates/io/src/export_package.rs (templates, writer table, builder)
 //! - crates/doc/src/package_def.rs (`PackageDef` records)
-//! - crates/engine/src/artifacts.rs (`command_is_read_only` lists `package.list`)
+//! - crates/engine/src/artifacts.rs for `command_is_read_only` lists `package.list`
 //! # Do not
 //! - Render files here; call `build_package`.
 use super::*;
@@ -120,7 +120,7 @@ fn listing(def: &PackageDef, source: &str) -> Result<Value, Error> {
 /// - `package.export` refuses to run read-only (it writes files).
 ///
 /// # Dependencies
-/// - crates/io/src/export_package.rs for every decision about names and writers.
+/// - crates/io/src/export_package.rs for every decision about names and writers
 ///
 /// # Do not
 /// - Write a file before the whole package has been built.

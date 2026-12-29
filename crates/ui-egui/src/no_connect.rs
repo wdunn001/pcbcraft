@@ -10,7 +10,8 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (PinRef, NoConnectFlag)
-//! - crates/engine/src/lib.rs (pin.no_connect, object.delete)
+//! - crates/engine/src/lib.rs for pin.no_connect
+//! - crates/engine/src/lib.rs for object.delete
 //!
 //! # Do not
 //! - Paint here; this is logic only, called from canvas and menu paths.

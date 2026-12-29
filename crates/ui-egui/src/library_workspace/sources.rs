@@ -21,7 +21,10 @@
 //! - crates/ui-egui/src/library.rs (`Browser::request`, `Browser::poll`)
 //! - crates/ui-egui/src/preferences/libraries.rs (`store_library_source_prefs`)
 //! - crates/ui-egui/src/library_dock.rs (`Dock::hide_*`)
-//! - crates/ui-egui/src/ui_kit/table.rs, checkbox.rs, card.rs, button.rs
+//! - crates/ui-egui/src/ui_kit/table.rs
+//! - crates/ui-egui/src/ui_kit/checkbox.rs
+//! - crates/ui-egui/src/ui_kit/card.rs
+//! - crates/ui-egui/src/ui_kit/button.rs
 //!
 //! # Do not
 //! - Add a row that no part list reads; a switch must change what the list shows.

@@ -1,9 +1,14 @@
 ---
-// Download: where to get PCBCraft. Links go to the GitHub Releases page and the source tree.
-// Rules: copy follows docs/ci.md and README.md; nothing here names a file that a release does not
-// attach. The browser build is the app deployed under demo/, linked here, not an Astro page.
+// Download: where to get PCBCraft. Links use releases/latest/download/ and names the release workflow attaches.
+// Rules: copy follows docs/ci.md; names come from site/src/lib/release-downloads.js; unsigned wording matches ci.md.
+// Do not: link tagged-only assets; the browser build is under demo/, not an Astro page.
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { REPO_URL, url } from '../../lib/site';
+import {
+  CHECKSUMS_ASSET,
+  DOWNLOAD_GROUPS,
+  latestDownloadUrl,
+} from '../../lib/release-downloads.js';
 ---
 
 <MarketingLayout title="Download" description="Get PCBCraft from GitHub Releases, build it from source, or run it in the browser.">
@@ -11,16 +16,34 @@ import { REPO_URL, url } from '../../lib/site';
     <div class="wrap">
       <p class="eyebrow">Download</p>
       <h1>Get PCBCraft</h1>
-      <p class="lede">Take a build from GitHub Releases, build it from source with Rust, or try the browser build first.</p>
+      <p class="lede">
+        Stable builds use permanent file names on the latest release. Nightly pre-releases use separate names and
+        never replace these links.
+      </p>
     </div>
   </section>
   <section class="wrap cols">
+    {DOWNLOAD_GROUPS.map((group) => (
+      <div class="card">
+        <h2>{group.title}</h2>
+        <ul class="assets">
+          {group.items.map((item) => (
+            <li>
+              <a href={latestDownloadUrl(item.name, REPO_URL)} rel="noopener">{item.label}</a>
+              <code>{item.name}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
     <div class="card">
-      <h2>Releases</h2>
-      <p>Tagged releases attach the desktop packages for Linux, Windows and macOS, the web build, the source archives and a checksum file. Nightly builds are published as GitHub pre-releases; they never replace the latest tagged release.</p>
+      <h2>Checksums</h2>
+      <p>
+        Each release ships <code>{CHECKSUMS_ASSET}</code> beside the packages. Compare your download before you run it.
+      </p>
       <p class="btns">
-        <a class="btn primary" href={`${REPO_URL}/releases/latest`} rel="noopener">Latest release</a>
-        <a class="btn ghost" href={`${REPO_URL}/releases`} rel="noopener">All releases and pre-releases</a>
+        <a class="btn primary" href={latestDownloadUrl(CHECKSUMS_ASSET, REPO_URL)} rel="noopener">Download checksums</a>
+        <a class="btn ghost" href={`${REPO_URL}/releases/latest`} rel="noopener">Latest release page</a>
       </p>
     </div>
     <div class="card">
@@ -38,7 +61,12 @@ cargo run -p pcbcraft -- --sample</code></pre>
     </div>
   </section>
   <section class="wrap note">
-    <p>Code is MIT OR Apache-2.0. Each release lists its checksums in <code>SHA256SUMS</code>. See the <a href={url('license/')}>license page</a> for the PCBCraft name and logo.</p>
+    <p>
+      Release builds are unsigned until signing certificates are configured in CI, as
+      <a href={url('docs/contributing/ci/')}>documented for contributors</a>. Platforms may warn on first launch.
+      Verify downloads against <code>{CHECKSUMS_ASSET}</code>.
+    </p>
+    <p>Code is MIT OR Apache-2.0. See the <a href={url('license/')}>license page</a> for the PCBCraft name and logo.</p>
   </section>
 </MarketingLayout>
 
@@ -59,6 +87,23 @@ cargo run -p pcbcraft -- --sample</code></pre>
   }
   .card h2 {
     margin-top: 0;
+  }
+  .assets {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.75rem;
+  }
+  .assets a {
+    font-weight: 600;
+  }
+  .assets code {
+    display: block;
+    margin-top: 0.15rem;
+    color: var(--pc-muted);
+    font-size: 0.8rem;
+    word-break: break-all;
   }
   .btns {
     display: flex;

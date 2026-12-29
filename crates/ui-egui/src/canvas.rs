@@ -16,7 +16,6 @@
 use super::*;
 use egui::{Pos2, Sense};
 use pcbcraft_doc::{Component, Id, Layer, PinRef, Project};
-use pcbcraft_geom::point_segment;
 use text_style::{TextRole, font_mm, role_font};
 
 #[cfg(test)]
@@ -76,6 +75,7 @@ pub(crate) mod gestures;
 pub(crate) mod ghost;
 mod layer_shapes;
 mod layout_art;
+mod pick;
 
 /// Side of the ruler strips at the canvas top and left, shared with the floating
 /// view controls so they sit inside the margin the rulers leave.
@@ -847,9 +847,10 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
+        let mut space_pan_cursor = None;
         if space_pan && response.contains_pointer() {
             let dragging = ui.input(|i| i.pointer.primary_down());
-            ui.ctx().set_cursor_icon(if dragging {
+            space_pan_cursor = Some(if dragging {
                 egui::CursorIcon::Grabbing
             } else {
                 egui::CursorIcon::Grab
@@ -871,6 +872,9 @@ impl App {
         let cursor = response.hover_pos().map(|p| camera.world(p, rect));
         self.cursor = cursor;
         self.gesture_frame(ui, held, response.hovered(), cursor, camera.zoom);
+        if let Some(icon) = space_pan_cursor {
+            ui.ctx().set_cursor_icon(icon);
+        }
         if let Some(released) = response.dnd_release_payload::<Value>() {
             let world = response
                 .hover_pos()
@@ -882,23 +886,10 @@ impl App {
                 self.place_dropped_library(&released, world);
             }
         }
-        let mut visible = self.project.clone();
+        let mut visible = self.drag_view().unwrap_or_else(|| self.project.clone());
         let mut page_parts = Vec::new();
         if self.tab == Tab::Schematic && self.schematic_page() == 0 {
             page_parts = crate::page_part::apply_main_view(&mut visible, &self.main_open);
-        }
-        if let Some((id, pos)) = self.drag {
-            if let Some(c) = visible.components.iter_mut().find(|c| c.id == id) {
-                if self.selected_unit == 1 {
-                    c.position = pos;
-                } else if let Some(unit) = c.units.iter_mut().find(|u| u.unit == self.selected_unit)
-                {
-                    unit.position = pos;
-                }
-            }
-            if let Some(f) = visible.board.footprints.iter_mut().find(|f| f.id == id) {
-                f.position = pos;
-            }
         }
         self.press_preview(&mut visible);
         let focus = if self.tab == Tab::Pcb {
@@ -945,6 +936,7 @@ impl App {
             self.paint_board(&painter, rect, camera, &visible);
         }
         self.paint_edit_overlay(&painter, rect, camera);
+        self.paint_si_finding_overlay(&painter, rect, camera);
         if matches!(self.tab, Tab::Schematic | Tab::Pcb) {
             self.probe_badges(ui, rect, camera);
         }
@@ -1299,6 +1291,7 @@ impl App {
         {
             self.schematic_double_click(pos, camera.zoom, held);
         }
+        self.keyboard_menu(ui, rect, camera, cursor);
         self.rename_prompt(ui.ctx());
         self.wire_place_prompt(ui.ctx());
         self.bus_name_prompt(ui.ctx());
@@ -1781,77 +1774,9 @@ impl App {
                         Some(_) => None,
                     }
                 })
+                .or_else(|| self.sheet_graphic_at(pos, zoom))
         } else {
-            if let Some(f) = self
-                .project
-                .board
-                .footprints
-                .iter()
-                .filter(|f| self.part_shown(f))
-                .find(|f| {
-                    let local = f.unplace(pos);
-                    let points = f.drawing_points(&self.project);
-                    let margin = 8.0 / zoom as f64;
-                    let min = points
-                        .iter()
-                        .fold(Point::new(f64::INFINITY, f64::INFINITY), |m, p| {
-                            Point::new(m.x.min(p.x), m.y.min(p.y))
-                        });
-                    let max = points
-                        .iter()
-                        .fold(Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY), |m, p| {
-                            Point::new(m.x.max(p.x), m.y.max(p.y))
-                        });
-                    local.x >= min.x - margin
-                        && local.x <= max.x + margin
-                        && local.y >= min.y - margin
-                        && local.y <= max.y + margin
-                })
-            {
-                return Some(f.id);
-            }
-            if let Some(c) = self
-                .project
-                .board
-                .cutouts
-                .iter()
-                .filter(|_| self.board_edge_shown())
-                .find(|c| c.edge_distance(pos) * (zoom as f64) < 10.0)
-            {
-                return Some(c.id);
-            }
-            // A mounting hole is picked inside its drill, ahead of any pour over it.
-            if let Some(h) = self
-                .project
-                .board
-                .holes
-                .iter()
-                .filter(|_| self.drills_shown())
-                .find(|h| (h.position.distance(pos) - h.diameter / 2.0) * (zoom as f64) < 10.0)
-            {
-                return Some(h.id);
-            }
-            if let Some(z) = self
-                .project
-                .board
-                .zones
-                .iter()
-                .filter(|z| {
-                    self.layer_part_shown(z.layer, crate::layer_visibility::SubLayer::Zones)
-                })
-                .find(|z| polygon_contains(&z.outline, pos))
-            {
-                return Some(z.id);
-            }
-            self.project
-                .board
-                .tracks
-                .iter()
-                .filter(|t| {
-                    self.layer_part_shown(t.layer, crate::layer_visibility::SubLayer::Tracks)
-                })
-                .find(|t| point_segment(pos, t.start, t.end) * (zoom as f64) < 8.0)
-                .map(|t| t.id)
+            self.board_items_at(pos, zoom).into_iter().next()
         }
     }
     pub(super) fn select_hover(&mut self) {
@@ -1966,6 +1891,9 @@ impl App {
     /// width; curved wires are checked along their bow too. Wires on a locked
     /// Layers tree row are skipped.
     pub(super) fn pick_track(&self, pos: Point, zoom: f32) -> Option<Id> {
+        // Same reach as `board_items_at` tracks in `canvas/pick.rs`.
+        const REACH: f64 = 8.0;
+        let near = |d: f64| d * (zoom as f64) < REACH;
         let mut best: Option<(f64, Id)> = None;
         for track in &self.project.board.tracks {
             if !self.id_allowed(track.id) || !self.pcb_object_shown(track.id) {
@@ -1977,7 +1905,7 @@ impl App {
                     .min(segment_distance(pos, track.start, mid))
                     .min(segment_distance(pos, mid, track.end));
             }
-            if reach * (zoom as f64) < 6.0 && best.is_none_or(|(known, _)| reach < known) {
+            if near(reach - track.width / 2.0) && best.is_none_or(|(known, _)| reach < known) {
                 best = Some((reach, track.id));
             }
         }
@@ -2089,16 +2017,15 @@ impl App {
         {
             return CanvasMenuKind::Pin(pin);
         }
-        if self.tab == Tab::Pcb {
-            if let Some((id, pad)) = self.pick_pad(pos, zoom) {
-                return CanvasMenuKind::Pad(id, pad);
-            } else if let Some(id) = self.pick_via(pos, zoom) {
-                return CanvasMenuKind::Object(id);
-            } else if let Some(id) = self.pick_track(pos, zoom) {
+        if self.tab == Tab::Pcb
+            && let Some((id, pad)) = self.pick_pad(pos, zoom)
+        {
+            return CanvasMenuKind::Pad(id, pad);
+        }
+        if let Some(id) = self.items_under(pos, zoom).into_iter().next() {
+            if self.project.board.tracks.iter().any(|t| t.id == id) {
                 return CanvasMenuKind::Track(id);
             }
-        }
-        if let Some(id) = self.pick_object(pos, zoom) {
             return CanvasMenuKind::Object(id);
         }
         CanvasMenuKind::Empty
@@ -2148,7 +2075,11 @@ impl App {
     pub(super) fn canvas_click(&mut self, pos: Point, zoom: f32) {
         match self.tool.clone() {
             Tool::Select => {
+                if self.cycle_under(pos, zoom) {
+                    return;
+                }
                 self.select_at(pos, zoom);
+                self.note_stack_click(pos);
                 // A click on a pin or pad starts a wire or a track straight
                 // away; no tool button has to be armed first.
                 if self.tab == Tab::Schematic
@@ -2171,6 +2102,7 @@ impl App {
                         self.track_width = track.width;
                     }
                     self.message = t!("board.canvas_click.wire_picked_change_its_width");
+                    self.note_stack_click(pos);
                 }
             }
             Tool::Measure => self.measure_click(pos, zoom),
@@ -2193,7 +2125,15 @@ impl App {
                 self.run("component.place_custom", params)
             }
             Tool::Move => {
-                if let Some(id) = self.selected {
+                if let Some(id) = self.selected
+                    && self.project.footprint(id).is_none()
+                    && self.project.component(id).is_none()
+                {
+                    if let Some(from) = self.drag_origin(id) {
+                        let to = snap(pos);
+                        self.nudge_item(id, to.x - from.x, to.y - from.y);
+                    }
+                } else if let Some(id) = self.selected {
                     let mut params = json!({"id":id,"position":self.item_to_page(id, snap(pos))});
                     if self.project.component(id).is_some() {
                         params["unit"] = json!(self.selected_unit);
@@ -3260,6 +3200,7 @@ impl App {
         }
         self.draw_user_layers(painter, rect, camera, p);
         self.paint_board_graphics(painter, rect, camera, p);
+        self.paint_rule_areas(painter, rect, camera, p);
         if self.board_edge_shown() {
             self.paint_board_dimensions(painter, rect, camera, p);
         }

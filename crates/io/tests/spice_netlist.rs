@@ -43,10 +43,7 @@ fn numbers_are_written_without_scale_letters() -> Result<(), String> {
         (-2.5e-12, "-2.5e-12"),
         (1e100, "1e+100"),
     ] {
-        let got = spice_number(value);
-        if got != want {
-            return Err(format!("{value} written as {got}"));
-        }
+        assert_eq!(spice_number(value), want, "{value}");
     }
     Ok(())
 }

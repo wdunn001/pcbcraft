@@ -501,6 +501,89 @@ pub(crate) fn replay_frame(
     output
 }
 
+/// Grab and Grabbing cursors from a Space-held canvas drag story.
+pub(crate) struct SpacePanCursors {
+    pub hover: egui::CursorIcon,
+    pub drag: egui::CursorIcon,
+}
+
+/// Drag the primary button from `from` to `to` over the canvas.
+///
+/// With `space` true, also records the cursor while Space is held over the canvas
+/// and while the drag is in progress.
+pub(crate) fn drag_on_canvas(
+    ctx: &egui::Context,
+    app: &mut App,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    space: bool,
+) -> Option<SpacePanCursors> {
+    let key = |pressed: bool| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: Some(egui::Key::Space),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut cursors = None;
+    if space {
+        frame(ctx, app, vec![key(true)], egui::Modifiers::NONE);
+        let out = frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(from)],
+            egui::Modifiers::NONE,
+        );
+        cursors = Some(SpacePanCursors {
+            hover: out.platform_output.cursor_icon,
+            drag: egui::CursorIcon::Default,
+        });
+    }
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(from)],
+        egui::Modifiers::NONE,
+    );
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(from), button(from, true)],
+        egui::Modifiers::NONE,
+    );
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        let out = frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(at)],
+            egui::Modifiers::NONE,
+        );
+        if let Some(probe) = cursors.as_mut()
+            && step == 3
+        {
+            probe.drag = out.platform_output.cursor_icon;
+        }
+    }
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(to), button(to, false)],
+        egui::Modifiers::NONE,
+    );
+    if space {
+        frame(ctx, app, vec![key(false)], egui::Modifiers::NONE);
+    }
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    cursors
+}
+
 /// Interactive nodes from the AccessKit tree the frame published.
 ///
 /// Why: name gates read `platform_output.accesskit_update` after

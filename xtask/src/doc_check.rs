@@ -13,6 +13,8 @@
 //! - xtask/doc-ratchet.toml
 //! - xtask/src/doc_hitl_serial_usb.rs
 //! - xtask/src/doc_issue_refs.rs
+//! - xtask/src/wcag_doc.rs
+//! - xtask/src/lib.rs
 //! - xtask/src/main.rs
 //!
 //! # Do not
@@ -125,6 +127,7 @@ fn sections(block: &Block) -> Vec<Section> {
 /// The path token of a list item: up to the first space or `(`, without backticks or anchor.
 fn item_path(item: &str) -> String {
     let token: String = item
+        .trim()
         .trim_start_matches('`')
         .chars()
         .take_while(|c| !c.is_whitespace() && *c != '(')
@@ -133,25 +136,170 @@ fn item_path(item: &str) -> String {
     token.split('#').next().unwrap_or("").to_string()
 }
 
+/// True when `token` names a file named in a dependency or implementations list.
+fn pathish_list_token(token: &str) -> bool {
+    let t = token.trim();
+    !t.is_empty() && Path::new(t).extension().is_some()
+}
+
+/// True when `token` is a repo-root file or directory path on a dependency line.
+fn dependency_path_token(token: &str) -> bool {
+    let t = token.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if Path::new(t).extension().is_some() {
+        return true;
+    }
+    t.contains('/')
+}
+
+/// Splits a list item on commas and ` and ` not inside parentheses.
+fn depth_zero_clauses(item: &str) -> Vec<String> {
+    let mut depth = 0i32;
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut byte_i = 0usize;
+    while byte_i < item.len() {
+        if depth == 0 && item[byte_i..].starts_with(" and ") {
+            parts.push(current.clone());
+            current.clear();
+            byte_i += 5;
+            continue;
+        }
+        let Some(ch) = item[byte_i..].chars().next() else {
+            break;
+        };
+        let ch_len = ch.len_utf8();
+        match ch {
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            ',' if depth == 0 => {
+                parts.push(current.clone());
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+        byte_i += ch_len;
+    }
+    parts.push(current);
+    parts
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// File paths named inside `(...)` on a dependency list item, for example `also a.rs, b.rs`.
+fn parenthetical_path_tokens(item: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut inner = String::new();
+    for c in item.chars() {
+        match c {
+            '(' => {
+                if depth == 0 {
+                    inner.clear();
+                } else {
+                    inner.push(c);
+                }
+                depth += 1;
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    for fragment in inner.split(',') {
+                        for word in fragment.split_whitespace() {
+                            let word = word.trim_end_matches(',');
+                            if pathish_list_token(word) {
+                                out.push(word.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    inner.clear();
+                } else {
+                    inner.push(c);
+                }
+            }
+            _ if depth > 0 => inner.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// One whitespace token from a dependency list item, without backticks or trailing punctuation.
+fn list_item_word_token(word: &str) -> String {
+    word.trim_matches('`')
+        .trim_matches(|c: char| c == '(' || c == ')' || c == ',')
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// File paths in `item` that contain `/` and a file extension, anywhere in the line.
+fn slash_file_path_tokens(item: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in item.split_whitespace() {
+        let token = list_item_word_token(word);
+        if token.contains('/') && Path::new(&token).extension().is_some() {
+            out.push(token);
+        }
+    }
+    out
+}
+
+/// True when the item names more than one path on one line.
+fn item_lists_multiple_paths(item: &str) -> bool {
+    let mut path_count = 0usize;
+    for clause in depth_zero_clauses(item) {
+        let p = item_path(&clause);
+        if dependency_path_token(&p) {
+            path_count += 1;
+        }
+    }
+    path_count += parenthetical_path_tokens(item).len();
+    path_count = path_count.max(slash_file_path_tokens(item).len());
+    path_count > 1
+}
+
+fn push_path_existence_error(
+    errors: &mut Vec<String>,
+    file: &str,
+    line: usize,
+    path: &str,
+    exists: &dyn Fn(&str) -> bool,
+) {
+    if !path.contains('/') && Path::new(path).extension().is_none() {
+        errors.push(format!(
+            "{file}:{line}: `{path}` is not a repo-root relative path"
+        ));
+    } else if !exists(path) {
+        errors.push(format!("{file}:{line}: path does not exist: {path}"));
+    }
+}
+
 /// Check (a): `Contract:` paths and `# Dependencies` and `# Implementations` items exist.
 fn check_paths(file: &str, blocks: &[Block], exists: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut test = |line: usize, path: &str| {
-        if !path.contains('/') && Path::new(path).extension().is_none() {
-            errors.push(format!(
-                "{file}:{line}: `{path}` is not a repo-root relative path"
-            ));
-        } else if !exists(path) {
-            errors.push(format!("{file}:{line}: path does not exist: {path}"));
-        }
-    };
     for block in blocks {
         for (offset, text) in block.lines.iter().enumerate() {
             if let Some(rest) = text.trim().strip_prefix("Contract:") {
                 let token = rest.split_whitespace().next().unwrap_or("");
-                test(
+                push_path_existence_error(
+                    &mut errors,
+                    file,
                     block.start + offset,
                     token.trim_matches('`').trim_end_matches(','),
+                    exists,
                 );
             }
         }
@@ -159,7 +307,19 @@ fn check_paths(file: &str, blocks: &[Block], exists: &dyn Fn(&str) -> bool) -> V
             if section.name == "Dependencies" || section.name == "Implementations" {
                 for (line, item) in section.items {
                     if item != "none yet" {
-                        test(line, &item_path(&item));
+                        if item_lists_multiple_paths(&item) {
+                            errors.push(format!(
+                                "{file}:{line}: use one path per line; split the list item"
+                            ));
+                        } else {
+                            push_path_existence_error(
+                                &mut errors,
+                                file,
+                                line,
+                                &item_path(&item),
+                                exists,
+                            );
+                        }
                     }
                 }
             }
@@ -462,6 +622,7 @@ impl Ratchet {
         let mut section = String::new();
         let mut missing_docs = BTreeMap::new();
         let mut pending = BTreeSet::new();
+        let mut guide_unmentioned = false;
         for (i, line) in text.lines().enumerate() {
             let t = line.trim();
             if t.is_empty() || t.starts_with('#') {
@@ -487,8 +648,21 @@ impl Ratchet {
                         pending.insert(key);
                     }
                 }
+                "guide_coverage" => {
+                    if key == "unmentioned" {
+                        guide_unmentioned = true;
+                    }
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| format!("{RATCHET_FILE}:{}: not a number: {value}", i + 1))?;
+                }
                 _ => return Err(format!("{RATCHET_FILE}:{}: unknown section", i + 1)),
             }
+        }
+        if !guide_unmentioned {
+            return Err(format!(
+                "{RATCHET_FILE}: [guide_coverage] needs unmentioned = <number>"
+            ));
         }
         Ok(Ratchet {
             lines: text.lines().map(str::to_string).collect(),
@@ -758,6 +932,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Err(message) = crate::doc_issue_refs::check(&root) {
         errors.push(message);
     }
+    if let Err(message) = crate::wcag_doc::check(&root) {
+        errors.push(message);
+    }
     if let Err(message) = crate::doc_hitl_serial_usb::check(&root) {
         errors.push(message);
     }
@@ -887,6 +1064,115 @@ mod tests {
         );
         let text = fx("|//! # Dependencies\n|//! - Cargo.toml\n");
         assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&["Cargo.toml"])).is_empty());
+    }
+
+    #[test]
+    fn a_second_path_on_a_dependency_line_is_reported() {
+        let text =
+            fx("|//!\n|//! # Dependencies\n|//! - crates/a/src/one.rs, crates/a/src/two.rs\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs", "crates/a/src/two.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn prose_after_one_path_is_accepted() {
+        let text = fx("|//! # Dependencies\n|//! - crates/a/src/lib.rs#item and more\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/lib.rs"]),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn a_missing_second_path_on_one_line_is_not_skipped() {
+        let text = fx("|//! # Dependencies\n|//! - crates/a/src/one.rs, crates/a/src/gone.rs\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn a_bare_rs_name_after_and_on_a_dependency_line_is_reported() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/library.rs and authoring.rs (callers)\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&[
+                "crates/ui-egui/src/library.rs",
+                "crates/ui-egui/src/authoring.rs",
+            ]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn paths_inside_parentheses_on_a_dependency_line_are_reported() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/ui_kit/section.rs (also form_row.rs, button.rs)\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&[
+                "crates/ui-egui/src/ui_kit/section.rs",
+                "crates/ui-egui/src/ui_kit/form_row.rs",
+                "crates/ui-egui/src/ui_kit/button.rs",
+            ]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn two_directory_paths_joined_with_and_on_a_dependency_line_are_reported() {
+        let text =
+            fx("|//!\n|//! # Dependencies\n|//! - crates/doc (model) and crates/library (pads)\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/doc", "crates/library"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn a_second_slash_path_in_prose_on_a_dependency_line_is_reported() {
+        let text =
+            fx("|//! # Dependencies\n|//! - crates/a/src/one.rs with crates/a/src/gone.rs\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
     }
 
     #[test]
@@ -1187,7 +1473,7 @@ Contract layer example with crates/a/src/digikey.rs in a fenced block only.
 
     #[test]
     fn ratchet_file_round_trips() -> Result<(), String> {
-        let text = "# Missing-docs warnings per crate.\n[missing_docs]\npcbcraft-geom = 29\npcbcraft-doc = 169\n\n# Pending.\n[pending_traits]\nSecrets = true\n";
+        let text = "# Missing-docs warnings per crate.\n[missing_docs]\npcbcraft-geom = 29\npcbcraft-doc = 169\n\n[guide_coverage]\nunmentioned = 0\n\n# Pending.\n[pending_traits]\nSecrets = true\n";
         let mut ratchet = Ratchet::parse(text)?;
         assert_eq!(ratchet.render(), text);
         assert_eq!(ratchet.missing_docs.get("pcbcraft-doc"), Some(&169));

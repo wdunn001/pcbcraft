@@ -418,6 +418,158 @@ fn a_newcomer_reads_the_showcase_findings() -> Result<(), String> {
     Ok(())
 }
 
+fn decoupling_distance_findings(app: &App) -> usize {
+    app.checks
+        .get("drc")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|f| f.get("code").and_then(Value::as_str) == Some("decoupling_distance"))
+        .count()
+}
+
+/// A newcomer tightens the decoupling limit on a net class and sees the
+/// distance finding appear, then undoes the edit and sees it clear.
+#[test]
+fn a_newcomer_changes_the_decoupling_limit_and_sees_the_findings_change() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    {
+        let mut s = shared.lock().map_err(|e| e.to_string())?;
+        s.project.auto_sync = false;
+        fn exec(
+            s: &mut pcbcraft_engine::Session,
+            command: &str,
+            params: Value,
+        ) -> Result<Value, String> {
+            s.execute(command, params, None).map_err(|e| e.to_string())
+        }
+        let id = |v: &Value| -> Result<u64, String> {
+            v["result"]["id"]
+                .as_u64()
+                .ok_or_else(|| "command returned no id".into())
+        };
+        let u1 = id(&exec(
+            &mut s,
+            "component.add",
+            json!({"kind":"resistor","reference":"U1","value":"MCU","position":{"x":10,"y":10}}),
+        )?)?;
+        let c1 = id(&exec(
+            &mut s,
+            "component.add",
+            json!({"kind":"capacitor","reference":"C1","value":"100n","position":{"x":40,"y":10}}),
+        )?)?;
+        let vcc = id(&exec(&mut s, "net.create", json!({"name":"VCC"}))?)?;
+        let gnd = id(&exec(&mut s, "net.create", json!({"name":"GND"}))?)?;
+        for (net, a, ap, b, bp) in [(vcc, u1, "1", c1, "1"), (gnd, c1, "2", u1, "2")] {
+            exec(
+                &mut s,
+                "wire.connect",
+                json!({"net":net,"from":{"component":a,"pin":ap},"to":{"component":b,"pin":bp}}),
+            )?;
+        }
+        for c in s.project.components.iter_mut().filter(|c| c.id == u1) {
+            for p in c.pins.iter_mut().filter(|p| p.number == "1") {
+                p.electrical_type = "power_in".into();
+            }
+        }
+        exec(&mut s, "board.sync", json!({}))?;
+        exec(
+            &mut s,
+            "rules.decoupling_set",
+            json!({"max_distance_mm": 50.0}),
+        )?;
+        let fp_u1 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == u1)
+            .map(|f| f.id)
+            .ok_or("U1 has no footprint")?;
+        let fp_c1 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == c1)
+            .map(|f| f.id)
+            .ok_or("C1 has no footprint")?;
+        exec(
+            &mut s,
+            "footprint.move",
+            json!({"id":fp_u1,"position":{"x":40.0,"y":40.0}}),
+        )?;
+        let u1_at = s
+            .project
+            .footprint(fp_u1)
+            .and_then(|f| f.pad_position("1"))
+            .ok_or("U1 supply pad moved")?;
+        let c1_fp = s.project.footprint(fp_c1).ok_or("C1 footprint")?;
+        let c1_pad = c1_fp.pad_position("1").ok_or("C1 supply pad")?;
+        let c1_pos = c1_fp.position;
+        let target_y = u1_at.y - 5.0;
+        exec(
+            &mut s,
+            "footprint.move",
+            json!({
+                "id":fp_c1,
+                "position":{
+                    "x":c1_pos.x + u1_at.x - c1_pad.x,
+                    "y":c1_pos.y + target_y - c1_pad.y,
+                }
+            }),
+        )?;
+        exec(
+            &mut s,
+            "track.add",
+            json!({
+                "net":vcc,
+                "start":{"x":u1_at.x,"y":u1_at.y},
+                "end":{"x":u1_at.x,"y":target_y},
+                "width":0.2
+            }),
+        )?;
+        let class = id(&exec(
+            &mut s,
+            "netclass.add",
+            json!({"name":"Supply","clearance":0.2,"width":0.3}),
+        )?)?;
+        exec(&mut s, "netclass.assign", json!({"net":vcc,"class":class}))?;
+    }
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    assert_eq!(
+        decoupling_distance_findings(&app),
+        0,
+        "a loose project limit leaves a 5 mm path clean"
+    );
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Decoupling distance limit")?,
+        "the class editor shows the decoupling limit"
+    );
+    type_into(&ctx, &mut app, "spinbutton:Decoupling distance limit", "3")?;
+    app.refresh();
+    assert_eq!(
+        decoupling_distance_findings(&app),
+        1,
+        "tightening the class limit reports the far capacitor: {}",
+        app.message
+    );
+    app.tool_call("undo", json!({}));
+    app.refresh();
+    assert_eq!(
+        decoupling_distance_findings(&app),
+        0,
+        "one undo restores the loose project default: {}",
+        app.message
+    );
+    Ok(())
+}
+
 /// A newcomer turns the practice resistor into a chip that draws power, gives
 /// it a bypass capacitor, then deletes the capacitor and reads the new finding
 /// on the Checks sheet. The finding names the pin and the value to add.

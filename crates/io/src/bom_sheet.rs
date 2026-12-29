@@ -6,7 +6,7 @@ const MAX_PROPERTIES: usize = 16;
 const MAX_PARTS: usize = 4096;
 
 /// Parameters for listing or printing a bill of materials.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct BomSheetParams {
     pub fields: Vec<String>,
     pub variant: Option<String>,
@@ -14,6 +14,20 @@ pub struct BomSheetParams {
     pub ids: Vec<Id>,
     /// False prints one row per part instead of one row per kind of part.
     pub group: bool,
+    /// When true, parts the variant marks DNP are skipped.
+    pub skip_variant_dnp: bool,
+}
+
+impl Default for BomSheetParams {
+    fn default() -> Self {
+        Self {
+            fields: Vec::new(),
+            variant: None,
+            ids: Vec::new(),
+            group: false,
+            skip_variant_dnp: true,
+        }
+    }
 }
 
 /// One grouped or ungrouped bill row.
@@ -55,7 +69,7 @@ pub fn bom_sheet_rows(p: &Project, params: &BomSheetParams) -> Result<Vec<BomShe
     for c in &p.components {
         if !c.in_bom()
             || (!params.ids.is_empty() && !params.ids.contains(&c.id))
-            || variant.is_some_and(|v| v.dnp.contains(&c.id))
+            || (params.skip_variant_dnp && variant.is_some_and(|v| v.dnp.contains(&c.id)))
         {
             continue;
         }

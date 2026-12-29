@@ -13,6 +13,8 @@ pub(super) const MAX_SELECTED: usize = 64;
 const MEASURE_SNAP: f64 = 10.0;
 /// How far each repeated paste steps away from the copied objects, in mm.
 const PASTE_STEP: f64 = 5.0;
+/// One arrow-key nudge step on the design grid, in mm.
+const NUDGE_STEP: f64 = 0.5;
 
 /// Everything the editing gestures remember between frames.
 #[derive(Default)]
@@ -49,6 +51,9 @@ pub(super) struct EditState {
     pub live: crate::tool_modifiers::ActionSet,
     /// The status hint for the hovered target and held keys.
     pub hint: String,
+    /// Where the last plain canvas click landed and what it selected; a click
+    /// there again goes deeper only while that same object stays selected.
+    pub last_click: Option<(Point, Id)>,
     /// The rename-a-net prompt, open after a double-click on a net label.
     pub rename: Option<crate::canvas::gestures::Rename>,
     /// The net name or power symbol the armed Label or Power tool will place.
@@ -152,7 +157,13 @@ impl App {
                 .labels
                 .iter()
                 .find(|l| l.id == id)
-                .map(|l| around(l.position, 1.5));
+                .map(|l| around(l.position, 1.5))
+                .or_else(|| {
+                    p.ports
+                        .iter()
+                        .find(|q| q.id == id)
+                        .map(|q| around(q.position, 1.5))
+                });
         }
         if let Some(f) = p.footprint(id) {
             return Some(around(f.position, reach_of(&f.drawing_points(p))));
@@ -178,6 +189,22 @@ impl App {
         if let Some(t) = b.texts.iter().find(|t| t.id == id) {
             return Some(around(t.position, t.size.max(1.0)));
         }
+        if let Some(f) = b.fiducials.iter().find(|f| f.id == id) {
+            return Some(around(f.position, f.diameter / 2.0));
+        }
+        if let Some(t) = b.netties.iter().find(|t| t.id == id) {
+            return Some(around(t.position, t.diameter));
+        }
+        if let Some(d) = b.datums.iter().find(|d| d.id == id) {
+            return Some(around(p.datum_position(d), 0.5));
+        }
+        if let Some(a) = b.rule_areas.iter().find(|a| a.id == id) {
+            let r = &a.region;
+            return Some((
+                Point::new(r.x, r.y),
+                Point::new(r.x + r.width, r.y + r.height),
+            ));
+        }
         p.graphics
             .iter()
             .find(|g| g.id == id && g.layer == "board")
@@ -197,6 +224,7 @@ impl App {
             candidates.extend(p.components.iter().map(|c| c.id));
             candidates.extend(p.graphics.iter().map(|g| g.id));
             candidates.extend(p.labels.iter().map(|l| l.id));
+            candidates.extend(p.ports.iter().map(|q| q.id));
         } else {
             let board = &p.board;
             candidates.extend(board.footprints.iter().map(|f| f.id));
@@ -206,6 +234,10 @@ impl App {
             candidates.extend(board.cutouts.iter().map(|c| c.id));
             candidates.extend(board.holes.iter().map(|h| h.id));
             candidates.extend(board.texts.iter().map(|t| t.id));
+            candidates.extend(board.fiducials.iter().map(|f| f.id));
+            candidates.extend(board.netties.iter().map(|t| t.id));
+            candidates.extend(board.datums.iter().map(|d| d.id));
+            candidates.extend(board.rule_areas.iter().map(|a| a.id));
             candidates.extend(
                 p.graphics
                     .iter()
@@ -315,13 +347,196 @@ impl App {
         self.selection_message();
     }
 
-    /// Where a part sits before a drag moves it.
+    /// Where an object sits before a drag moves it: the point the drag
+    /// carries, snapped as the pointer goes.
     pub(super) fn drag_origin(&self, id: Id) -> Option<Point> {
         let view = self.sheet_view();
         let p: &Project = &view;
+        let b = &p.board;
         p.component(id)
             .and_then(|c| c.unit_placement(self.selected_unit).map(|p| p.0))
             .or_else(|| p.footprint(id).map(|f| f.position))
+            .or_else(|| b.holes.iter().find(|h| h.id == id).map(|h| h.position))
+            .or_else(|| b.cutouts.iter().find(|c| c.id == id).map(|c| c.center()))
+            .or_else(|| b.fiducials.iter().find(|f| f.id == id).map(|f| f.position))
+            .or_else(|| b.netties.iter().find(|t| t.id == id).map(|t| t.position))
+            .or_else(|| {
+                b.datums
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| p.datum_position(d))
+            })
+            .or_else(|| b.vias.iter().find(|v| v.id == id).map(|v| v.position))
+            .or_else(|| b.texts.iter().find(|t| t.id == id).map(|t| t.position))
+            .or_else(|| {
+                b.zones
+                    .iter()
+                    .find(|z| z.id == id)
+                    .and_then(|z| z.outline.first().copied())
+            })
+            .or_else(|| {
+                b.rule_areas
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| Point::new(a.region.x, a.region.y))
+            })
+            .or_else(|| {
+                p.graphics
+                    .iter()
+                    .find(|g| g.id == id)
+                    .and_then(|g| g.points.first().copied())
+            })
+            .or_else(|| p.ports.iter().find(|q| q.id == id).map(|q| q.position))
+    }
+
+    /// `ids` with the rest of any drawing group they belong to, so the lines
+    /// and the figure of a dimension move as one.
+    fn with_group_members(&self, ids: Vec<Id>) -> Vec<Id> {
+        let mut all: Vec<Id> = vec![];
+        for id in ids {
+            let group = self
+                .project
+                .graphic_groups
+                .iter()
+                .find(|g| g.graphics.contains(&id));
+            for member in group.map_or_else(|| vec![id], |g| g.graphics.clone()) {
+                if !all.contains(&member) {
+                    all.push(member);
+                }
+            }
+        }
+        all
+    }
+
+    /// Engine command that moves `id` by (dx, dy), matching pointer release on
+    /// the same kind (labels and power symbols use their move commands).
+    fn move_by_delta(&self, id: Id, dx: f64, dy: f64) -> (&'static str, serde_json::Value) {
+        if let Some(c) = self.project.component(id) {
+            let to = Point::new(c.position.x + dx, c.position.y + dy);
+            return ("component.move", json!({"id":id,"position":to}));
+        }
+        if let Some(label) = self.project.labels.iter().find(|l| l.id == id) {
+            let to =
+                self.item_to_page(id, Point::new(label.position.x + dx, label.position.y + dy));
+            if label.kind == "power" {
+                return ("power_port.move", json!({"id":id,"position":to}));
+            }
+            return ("label.move", json!({"id":id,"position":to}));
+        }
+        ("object.nudge", json!({"id":id,"dx":dx,"dy":dy}))
+    }
+
+    /// Move one object that is not a part by (dx, dy). A refusal, such as a
+    /// lock, is shown with its reason.
+    pub(super) fn nudge_item(&mut self, id: Id, dx: f64, dy: f64) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        if self.with_group_members(vec![id]).len() > 1 {
+            self.move_selection(dx, dy);
+        } else {
+            let (command, params) = self.move_by_delta(id, dx, dy);
+            self.run(command, params);
+        }
+    }
+
+    /// True for a drawn schematic wire: it follows the parts it is joined to
+    /// and is not nudged with a selection.
+    fn follows_selection(&self, id: Id) -> bool {
+        self.tab == Tab::Schematic && self.project.drawn_wires.iter().any(|w| w.id == id)
+    }
+
+    /// The commands that slide the selection by (dx, dy), and why any member
+    /// was left out, such as a lock.
+    fn selection_moves(&self, dx: f64, dy: f64) -> (Vec<pcbcraft_engine::Command>, Option<String>) {
+        let Ok(session) = self.session.lock() else {
+            return (vec![], None);
+        };
+        let ids = self.with_group_members(self.selection());
+        // A part checked alone does not settle schematic wiring, so it may be
+        // refused although it only moves with the rest of the selection.
+        let schematic_group = ids.len() > 1 && self.tab == Tab::Schematic;
+        let mut commands = Vec::new();
+        let mut refused: Option<String> = None;
+        for id in ids {
+            if self.follows_selection(id) {
+                continue;
+            }
+            let (command, params) = self.move_by_delta(id, dx, dy);
+            let locked = self.project.is_lockable(id) && self.project.is_locked(id);
+            if !locked && schematic_group && self.project.component(id).is_some() {
+                commands.push(pcbcraft_engine::Command {
+                    command: command.into(),
+                    params,
+                });
+                continue;
+            }
+            match session.peek(command, params.clone()) {
+                Ok(_) => commands.push(pcbcraft_engine::Command {
+                    command: command.into(),
+                    params,
+                }),
+                Err(err) if refused.is_none() => refused = Some(err.to_string()),
+                Err(_) => {}
+            }
+        }
+        (commands, refused)
+    }
+
+    /// The commands a drag of `id` to `at` runs when the pointer lets go.
+    fn drag_moves(&self, id: Id, at: Point) -> Vec<pcbcraft_engine::Command> {
+        let origin = self.drag_origin(id);
+        let part = self.project.footprint(id).is_some() || self.project.component(id).is_some();
+        if let Some(origin) = origin {
+            let (dx, dy) = (at.x - origin.x, at.y - origin.y);
+            if self.selection().len() > 1 || self.with_group_members(vec![id]).len() > 1 {
+                return self.selection_moves(dx, dy).0;
+            }
+            if !part {
+                let (command, params) = self.move_by_delta(id, dx, dy);
+                return vec![pcbcraft_engine::Command {
+                    command: command.into(),
+                    params,
+                }];
+            }
+        }
+        let mut params = json!({"id":id,"position":self.item_to_page(id, at)});
+        if self.project.component(id).is_some() {
+            params["unit"] = json!(self.selected_unit);
+        }
+        let command = if self.project.footprint(id).is_some() {
+            "footprint.move"
+        } else {
+            "component.move"
+        };
+        vec![pcbcraft_engine::Command {
+            command: command.into(),
+            params,
+        }]
+    }
+
+    /// The design as the drag in progress would leave it: every picked object
+    /// moved, with the wires and tracks that follow. None when nothing has
+    /// moved yet.
+    pub(super) fn drag_view(&mut self) -> Option<Project> {
+        let (id, at) = self.drag?;
+        if self.drag_origin(id) == Some(at) {
+            return None;
+        }
+        if let Some((revision, was_id, was_at, view)) = &self.drag_cache
+            && (*revision, *was_id, *was_at) == (self.revision, id, at)
+        {
+            return Some(view.clone());
+        }
+        let commands = self.drag_moves(id, at);
+        if commands.is_empty() {
+            return None;
+        }
+        let session = self.session.lock().ok()?;
+        let view = session.preview(&commands).ok()?;
+        drop(session);
+        self.drag_cache = Some((self.revision, id, at, view.clone()));
+        Some(view)
     }
 
     /// Slide every selected object by the same distance.
@@ -329,54 +544,88 @@ impl App {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let ids = self.selection();
-        let moved = ids.len();
-        // Symbols picked together move as one edit, so the wiring between them
-        // follows once. A picked wire follows the parts it is joined to.
-        let mut parts = vec![];
-        for id in ids {
-            if let Some(c) = self.project.component(id) {
-                let to = Point::new(c.position.x + dx, c.position.y + dy);
-                parts.push(pcbcraft_engine::Command {
-                    command: "component.move".into(),
-                    params: json!({"id":id,"position":to}),
-                });
-            } else if !(self.tab == Tab::Schematic
-                && self.project.drawn_wires.iter().any(|w| w.id == id))
-            {
-                self.run("object.nudge", json!({"id":id,"dx":dx,"dy":dy}));
+        let following = self
+            .selection()
+            .into_iter()
+            .filter(|id| self.follows_selection(*id))
+            .count();
+        let (commands, refused) = self.selection_moves(dx, dy);
+        if commands.is_empty() {
+            if let Some(reason) = refused {
+                self.message = reason;
             }
-        }
-        self.move_parts_together(parts);
-        self.message = t!(
-            "status.move_selection.moved_moved_objects_together",
-            moved = moved
-        );
-    }
-
-    /// Run several part moves as one batch, so one undo step and one wiring pass.
-    fn move_parts_together(&mut self, parts: Vec<pcbcraft_engine::Command>) {
-        if parts
-            .iter()
-            .any(|c| self.main_refuses(&c.command, &c.params))
-        {
             return;
         }
-        for batch in parts.chunks(128) {
-            let done = self
-                .session
-                .lock()
-                .map_err(|_| t!("dialogs.run.session_unavailable"))
-                .and_then(|mut s| {
-                    let revision = s.revision;
-                    s.batch(batch, Some(revision)).map_err(|e| e.to_string())
-                });
-            if let Err(e) = done {
-                self.message = e;
-                break;
-            }
-            self.refresh();
+        let moved = commands.len() + following;
+        // One batch holds at most 128 commands; the batches undo as one step.
+        let mut steps = 0;
+        let all = commands.chunks(128).all(|some| {
+            let done = self.run_together(some);
+            steps += usize::from(done);
+            done
+        });
+        if steps > 1
+            && let Ok(mut session) = self.session.lock()
+        {
+            session.squash_last_undo(steps);
         }
+        if !all {
+            return;
+        }
+        let asked = self.with_group_members(self.selection()).len();
+        if asked > moved {
+            self.message = t!(
+                "status.move_selection.moved_left_stayed",
+                moved = moved,
+                stayed = asked - moved,
+                reason = refused.as_deref().unwrap_or("")
+            );
+        } else {
+            self.message = t!(
+                "status.move_selection.moved_moved_objects_together",
+                moved = moved
+            );
+        }
+    }
+
+    /// Move the selection one grid step with an arrow key when the canvas has focus.
+    fn nudge_selection_arrow(&mut self, dx: f64, dy: f64) {
+        if !matches!(self.tab, Tab::Schematic | Tab::Pcb) || self.minimap.key_held {
+            return;
+        }
+        if matches!(self.tab, Tab::Pcb) && self.key_cursor.is_some() {
+            return;
+        }
+        // A picked corner or side of a shape takes the arrows itself.
+        if self.picked_part().is_some() {
+            return;
+        }
+        if matches!(self.tab, Tab::Pcb) && matches!(self.tool, Tool::Route(_)) {
+            return;
+        }
+        if self.selection().is_empty() {
+            self.select_hover();
+        }
+        if self.selection().is_empty() {
+            return;
+        }
+        self.move_selection(dx, dy);
+    }
+
+    pub(super) fn nudge_selection_left(&mut self) {
+        self.nudge_selection_arrow(-NUDGE_STEP, 0.0);
+    }
+
+    pub(super) fn nudge_selection_right(&mut self) {
+        self.nudge_selection_arrow(NUDGE_STEP, 0.0);
+    }
+
+    pub(super) fn nudge_selection_up(&mut self) {
+        self.nudge_selection_arrow(0.0, NUDGE_STEP);
+    }
+
+    pub(super) fn nudge_selection_down(&mut self) {
+        self.nudge_selection_arrow(0.0, -NUDGE_STEP);
     }
 
     /// Clears a wire-lit net when those wires are about to be deleted.

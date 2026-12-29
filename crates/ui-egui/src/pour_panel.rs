@@ -116,7 +116,7 @@ pub(crate) struct PourState {
 /// - `name_of` turns the id of a starved footprint into words.
 ///
 /// # Dependencies
-/// - `crates/engine/src/lib.rs` (`zone.fill` result keys)
+/// - `crates/engine/src/lib.rs` for `zone.fill` result keys
 ///
 /// # Do not
 /// - Read the project here; the function stays pure so tests can feed it.
@@ -207,7 +207,8 @@ impl App {
     ///   status line and leaves the zone unchanged.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` (`zone.pour`, `zone.fill`)
+    /// - `crates/engine/src/lib.rs` for `zone.pour`
+    /// - `crates/engine/src/lib.rs` for `zone.fill`
     ///
     /// # Do not
     /// - Send a command per field: Apply is the single undo step.

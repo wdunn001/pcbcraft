@@ -181,15 +181,17 @@ impl App {
         }
     }
 
-    /// A plain click on a label selects it. Returns true when it did.
+    /// A plain click on a net label or junction selects it. Returns true when it did.
     pub(crate) fn select_label_hit(&mut self, hit: &canvas::gestures::Hit) -> bool {
-        if matches!(self.tool, Tool::Select)
-            && let canvas::gestures::Hit::NetLabel(id) = hit
-        {
-            self.select(Some(*id));
-            return true;
+        if !matches!(self.tool, Tool::Select) {
+            return false;
         }
-        false
+        let id = match hit {
+            canvas::gestures::Hit::NetLabel(id) | canvas::gestures::Hit::Junction(id) => *id,
+            _ => return false,
+        };
+        self.select(Some(id));
+        true
     }
 
     /// The Properties section of a selected net label or power symbol: the
@@ -202,7 +204,7 @@ impl App {
     /// - Junctions and bus labels get no section.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs (`label.set`)
+    /// - crates/engine/src/lib.rs for `label.set`
     ///
     /// # Do not
     /// - Run a command while typing; only on commit.

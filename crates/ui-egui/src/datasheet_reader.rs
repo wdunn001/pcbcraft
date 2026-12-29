@@ -5,7 +5,7 @@ use egui::{Color32, Context, Rect, TextureHandle, TextureOptions, Ui, Vec2};
 use image::RgbaImage;
 use pcbcraft_datasheet::{
     HayroDocument, HayroRenderer, MAX_TEXTURE_SIDE, PAGE_GAP_PX, PageDocument, PageRenderer,
-    RenderRequest, TileRect, load_bytes, page_height_px, page_offsets, page_width_px,
+    RenderRequest, TileRect, gate, load_bytes, page_height_px, page_offsets, page_width_px,
     scroll_height, tile_grid, visible_pages,
 };
 use pcbcraft_text::t;
@@ -32,6 +32,8 @@ pub struct State {
     source: String,
     status: String,
     error: String,
+    /// Set when a remote fetch is blocked; drawn as a clickable link.
+    link_out_url: Option<String>,
     document: Option<Arc<HayroDocument>>,
     load_rx: Option<Receiver<Result<Arc<HayroDocument>, String>>>,
     scale: f32,
@@ -45,6 +47,10 @@ pub struct State {
     /// Test hook: bytes loader replaces HTTP for e2e.
     #[cfg(test)]
     pub test_loader: Option<TestLoader>,
+    /// True in the browser build: remote links use cache or a link-out message.
+    pub browser: bool,
+    /// True when the open document was loaded from page storage for this http(s) source.
+    saved_in_page_storage: bool,
 }
 
 impl Default for State {
@@ -54,6 +60,7 @@ impl Default for State {
             source: String::new(),
             status: String::new(),
             error: String::new(),
+            link_out_url: None,
             document: None,
             load_rx: None,
             scale: 1.25,
@@ -66,15 +73,103 @@ impl Default for State {
             render_rx: Vec::new(),
             #[cfg(test)]
             test_loader: None,
+            browser: cfg!(target_arch = "wasm32"),
+            saved_in_page_storage: false,
         }
     }
 }
 
 impl State {
+    #[cfg(test)]
+    pub(crate) fn link_out_url(&self) -> Option<&str> {
+        self.link_out_url.as_deref()
+    }
+
+    /// Web datasheet URL to attach when the user drops a PDF while link-out is showing.
+    pub(crate) fn http_source_for_cache_attach(&self) -> Option<&str> {
+        if !self.browser || !self.open {
+            return None;
+        }
+        if self.document.is_some() || !self.error.is_empty() {
+            return None;
+        }
+        self.link_out_url.as_deref()
+    }
+
+    /// Show a dropped PDF in the library reader when it could not be cached.
+    pub(crate) fn open_attached_bytes(&mut self, source: &str, bytes: &[u8]) -> Result<(), String> {
+        gate::validate_pdf_bytes(bytes)?;
+        self.open = true;
+        self.source = source.to_owned();
+        self.saved_in_page_storage = false;
+        self.error.clear();
+        self.link_out_url = None;
+        self.status.clear();
+        self.document = None;
+        self.textures.clear();
+        self.lru.clear();
+        self.inflight.clear();
+        self.render_rx.clear();
+        self.load_rx = None;
+        self.jump_draft = "1".into();
+        self.pending_scroll_y = Some(0.0);
+        let doc = HayroRenderer.open(bytes).map_err(|e| e.to_string())?;
+        self.document = Some(Arc::new(doc));
+        self.status = t!("library.datasheet_reader.ready");
+        Ok(())
+    }
+
+    /// True while a PDF document is loaded in the library reader.
+    #[cfg(test)]
+    pub(crate) fn has_document(&self) -> bool {
+        self.document.is_some()
+    }
+
+    /// Drop the saved copy for this http(s) link and show link-out again.
+    pub(crate) fn clear_saved_browser_copy(&mut self) -> Result<(), String> {
+        let url = self.source.clone();
+        if gate::http_url(Some(url.as_str())).is_none() {
+            return Ok(());
+        }
+        crate::browser::remove_by_url(&url)
+            .map_err(|e| crate::browser::browser_cache_message(&e))?;
+        self.document = None;
+        self.load_rx = None;
+        self.textures.clear();
+        self.lru.clear();
+        self.inflight.clear();
+        self.render_rx.clear();
+        self.status.clear();
+        self.error.clear();
+        self.saved_in_page_storage = false;
+        self.link_out_url = Some(url);
+        Ok(())
+    }
+
+    fn shows_cached_browser_copy(&mut self) -> bool {
+        if !(self.browser
+            && self.saved_in_page_storage
+            && self.document.is_some()
+            && self.link_out_url.is_none()
+            && gate::http_url(Some(self.source.as_str())).is_some())
+        {
+            return false;
+        }
+        match crate::browser::url_cache_entry_present(&self.source) {
+            Ok(true) => true,
+            Ok(false) | Err(_) => {
+                self.saved_in_page_storage = false;
+                false
+            }
+        }
+    }
+
     pub fn open_source(&mut self, ctx: &Context, source: String) {
         self.open = true;
         self.source = source.clone();
+        self.saved_in_page_storage = false;
         self.error.clear();
+        self.link_out_url = None;
         self.status = t!("library.datasheet_reader.loading");
         self.document = None;
         self.textures.clear();
@@ -97,39 +192,54 @@ impl State {
             let doc = HayroRenderer.open(&bytes).map_err(|e| e.to_string())?;
             Ok(Arc::new(doc))
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (tx, rx) = channel();
-            self.load_rx = Some(rx);
-            let ctx = ctx.clone();
-            let _ = std::thread::Builder::new()
-                .name("pcbcraft-datasheet-load".into())
-                .spawn(move || {
-                    let result = load();
-                    let _ = tx.send(result);
-                    ctx.request_repaint();
-                });
+        if !self.browser {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let (tx, rx) = channel();
+                self.load_rx = Some(rx);
+                let ctx = ctx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("pcbcraft-datasheet-load".into())
+                    .spawn(move || {
+                        let result = load();
+                        let _ = tx.send(result);
+                        ctx.request_repaint();
+                    });
+            }
+            return;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let is_remote = source.starts_with("http://") || source.starts_with("https://");
-            if is_remote {
-                // Remote URLs are often blocked by CORS on the web build.
-                // Show a link the person can click to open in their browser.
-                self.open = false;
-                self.status.clear();
-                self.error = format!(
-                    "Remote datasheets cannot be read in the browser. Open it here: {}",
-                    source
-                );
-            } else {
-                match load() {
+        let is_remote = gate::is_http_scheme(&source);
+        if is_remote {
+            self.open = true;
+            self.status.clear();
+            match crate::browser::load_by_url(&source) {
+                Ok(Some(bytes)) => match HayroRenderer.open(&bytes) {
                     Ok(doc) => {
-                        self.document = Some(doc);
+                        self.document = Some(Arc::new(doc));
+                        self.saved_in_page_storage = true;
                         self.status = t!("library.datasheet_reader.ready");
+                        self.error.clear();
                     }
-                    Err(e) => self.error = e,
+                    Err(_) => {
+                        self.link_out_url = Some(source.clone());
+                        self.error.clear();
+                    }
+                },
+                Ok(None) => {
+                    self.link_out_url = Some(source.clone());
                 }
+                Err(_) => {
+                    self.link_out_url = Some(source.clone());
+                    self.error.clear();
+                }
+            }
+        } else {
+            match load() {
+                Ok(doc) => {
+                    self.document = Some(doc);
+                    self.status = t!("library.datasheet_reader.ready");
+                }
+                Err(e) => self.error = e,
             }
         }
     }
@@ -141,7 +251,9 @@ impl State {
         self.textures.clear();
         self.lru.clear();
         self.error.clear();
+        self.link_out_url = None;
         self.status.clear();
+        self.saved_in_page_storage = false;
     }
 
     fn poll_load(&mut self) {
@@ -327,7 +439,8 @@ impl State {
     pub fn ui(&mut self, ui: &mut Ui, accent: Color32, muted: Color32, library_mode: &mut u8) {
         self.poll_load();
         self.poll_renders(ui.ctx());
-        ui.horizontal(|ui| {
+        // Wrapped, so the last buttons stay on screen in a narrow centre panel.
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button(t!("library.datasheet_reader.close"))
                 .on_hover_text(t!("library.datasheet_reader.close.tip"))
@@ -382,15 +495,66 @@ impl State {
                 )
                 .on_hover_text(t!("library.datasheet_reader.of_pages.tip"));
             }
+            if self.shows_cached_browser_copy()
+                && ui
+                    .button(t!("library.datasheet_reader.forget_cache"))
+                    .on_hover_text(t!("library.datasheet_reader.forget_cache.tip"))
+                    .clicked()
+                && let Err(e) = self.clear_saved_browser_copy()
+            {
+                self.error = e;
+                self.status.clear();
+            }
         });
-        if !self.source.is_empty() {
-            ui.label(crate::fonts::caption(&self.source).color(muted))
-                .on_hover_text(t!("library.datasheet_reader.source.tip"));
+        if !self.source.is_empty()
+            && self.link_out_url.is_none()
+            && (self.document.is_some() || !self.browser)
+        {
+            if self.browser && gate::http_url(Some(self.source.as_str())).is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    let link = ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&self.source)
+                                .underline()
+                                .color(ui.visuals().hyperlink_color),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if link
+                        .on_hover_text(t!("library.datasheet_reader.source.tip"))
+                        .clicked()
+                    {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(self.source.clone()));
+                    }
+                });
+            } else {
+                ui.label(crate::fonts::caption(&self.source).color(muted))
+                    .on_hover_text(t!("library.datasheet_reader.source.tip"));
+            }
         }
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
-        if !self.error.is_empty() {
+        if let Some(url) = &self.link_out_url {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t!("library.datasheet_reader.link_out.lead"));
+                let link = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(url)
+                            .underline()
+                            .color(ui.visuals().hyperlink_color),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if link
+                    .on_hover_text(t!("library.datasheet_reader.link_out.tip"))
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+                }
+            });
+        } else if !self.error.is_empty() {
             ui.colored_label(Color32::from_rgb(200, 80, 80), &self.error);
         }
         let Some(doc) = self.document.clone() else {

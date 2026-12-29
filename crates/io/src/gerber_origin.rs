@@ -12,7 +12,7 @@
 //! - A zero origin returns the text unchanged, byte for byte.
 //!
 //! # Dependencies
-//! - crates/io/src/gerber.rs coordinate (the 4.6 fixed-point rounding)
+//! - crates/io/src/gerber.rs coordinate for the 4.6 fixed-point rounding
 //! - crates/io/src/gerber_fidelity.rs gerber_md5_hex (the MD5 digest)
 //! - crates/io/src/lib.rs gerber_files_core (the only caller)
 //!

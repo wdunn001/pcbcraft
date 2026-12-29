@@ -10,7 +10,8 @@
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md sections 2 and 4
-//! - crates/sim/src/check.rs, crates/sim/src/net.rs
+//! - crates/sim/src/check.rs
+//! - crates/sim/src/net.rs
 //! - crates/sim/src/source.rs
 //!
 //! # Do not

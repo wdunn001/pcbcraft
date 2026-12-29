@@ -8,13 +8,28 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  MATURITY_LABELS,
   NO_RELEASE_NOTICE,
   OWNER_UNTESTED_MARK,
   STALE_AFTER_DAYS,
   STATE_LABELS,
 } from '../data/status-definitions.ts';
 
-export { NO_RELEASE_NOTICE, OWNER_UNTESTED_MARK, STALE_AFTER_DAYS, STATE_LABELS };
+export {
+  MATURITY_LABELS,
+  NO_RELEASE_NOTICE,
+  OWNER_UNTESTED_MARK,
+  STALE_AFTER_DAYS,
+  STATE_LABELS,
+};
+
+/** State and maturity pill text for one feature row from the snapshot. */
+export function badgeLabelsForFeature(feature) {
+  return {
+    state: STATE_LABELS[feature.state] ?? feature.state,
+    maturity: MATURITY_LABELS[feature.maturity] ?? feature.maturity,
+  };
+}
 
 const DATA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 

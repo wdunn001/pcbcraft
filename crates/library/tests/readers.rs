@@ -1,4 +1,4 @@
-use pcbcraft_library::{Graphic, SymbolPin, read_footprint, read_symbols};
+use pcbcraft_library::{Graphic, SymbolPin, read_footprint, read_session_routes, read_symbols};
 
 #[test]
 fn real_device_symbols_preserve_pin_types_and_graphics() -> Result<(), Box<dyn std::error::Error>> {
@@ -510,5 +510,86 @@ fn read_footprint_stores_unknown_nodes_for_lossless_export()
     let footprint = read_footprint(source)?;
     assert_eq!(footprint.retained.len(), 1);
     assert!(footprint.retained[0].contains("legacy_marker"));
+    Ok(())
+}
+
+#[test]
+fn a_session_gives_its_wires_and_vias() -> Result<(), Box<dyn std::error::Error>> {
+    let session = r#"(session
+        (routes
+            (resolution um 1000)
+            (network_out
+                (net GND
+                    (wire (path TOP 250000 1000000 2000000 5000000 4000000))
+                    (via Via1 2500000 2000000)
+                )
+                (net SIG
+                    (wire (path BOTTOM 250000 3000000 1000000 7000000 5000000))
+                )
+            )
+        )
+    )"#;
+    let routes = read_session_routes(session.as_bytes())?;
+    assert_eq!(routes.wires.len(), 2);
+    assert_eq!(routes.vias.len(), 1);
+    assert_eq!(routes.wires[0].net, "GND");
+    assert_eq!(routes.wires[0].layer, "TOP");
+    assert!((routes.wires[0].width_mm - 0.25).abs() < 1e-9);
+    assert_eq!(routes.wires[0].points.len(), 2);
+    assert!((routes.wires[0].points[0].x - 1.0).abs() < 1e-9);
+    assert!((routes.wires[0].points[0].y - 2.0).abs() < 1e-9);
+    assert!((routes.wires[0].points[1].x - 5.0).abs() < 1e-9);
+    assert!((routes.wires[0].points[1].y - 4.0).abs() < 1e-9);
+    assert_eq!(routes.wires[1].net, "SIG");
+    assert_eq!(routes.wires[1].layer, "BOTTOM");
+    assert!((routes.wires[1].points[0].x - 3.0).abs() < 1e-9);
+    assert!((routes.wires[1].points[1].y - 5.0).abs() < 1e-9);
+    assert_eq!(routes.vias[0].name, "Via1");
+    assert_eq!(routes.vias[0].net, "GND");
+    assert!((routes.vias[0].position.x - 2.5).abs() < 1e-9);
+    assert!((routes.vias[0].position.y - 2.0).abs() < 1e-9);
+    Ok(())
+}
+
+#[test]
+fn a_broken_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    assert!(
+        read_session_routes("(board X)".as_bytes()).is_err(),
+        "only session files are accepted"
+    );
+    assert!(
+        read_session_routes("(session (parser (string_quote \"))))".as_bytes()).is_err(),
+        "truncated input is refused"
+    );
+    assert!(
+        read_session_routes("(session (routes (resolution um 1000)))".as_bytes()).is_err(),
+        "a session without network output is refused"
+    );
+    assert!(
+        read_session_routes("(session (net_map_out (net (name GND))))".as_bytes()).is_err(),
+        "a net map without routes is refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_oversized_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let many = (0..257)
+        .map(|i| format!("(net N{i} (wire (path TOP 250000 0 0 1000000 0)))"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let session = format!("(session (routes (resolution um 1000) (network_out {many})))");
+    assert!(
+        read_session_routes(session.as_bytes()).is_err(),
+        "more than 256 routed nets are refused"
+    );
+    let pad = " ".repeat(4 * 1024 * 1024);
+    let too_large = format!(
+        "(session {pad} (routes (resolution um 1000) (network_out (net GND (wire (path TOP 250000 0 0 1000000 0))))))"
+    );
+    assert!(
+        read_session_routes(too_large.as_bytes()).is_err(),
+        "files over the size bound are refused"
+    );
     Ok(())
 }

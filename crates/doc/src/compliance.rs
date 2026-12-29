@@ -8,9 +8,9 @@
 //!   synthetic declarations only when no explicit declaration exists for that regime.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Component` and `Project`.
-//! - `crates/engine/src/lib.rs` for `component.set_compliance`, `manufacturer.set`,
-//!   `project.compliance.set`, `compliance.check` and `compliance.finding.mute`.
+//! - crates/doc/src/lib.rs for `Component` and `Project`
+//! - `crates/engine/src/lib.rs` for (`component.set_compliance`, `manufacturer.set`,
+//!   `project.compliance.set`, `compliance.check` and `compliance.finding.mute`).
 //! - `crates/rules/src/compliance/` for bundled rule set evaluation.
 
 use crate::{Component, Project, Sourcing};

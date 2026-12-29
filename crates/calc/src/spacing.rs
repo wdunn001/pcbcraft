@@ -94,7 +94,7 @@ pub struct ConductorSpacingOut {
 ///   above 500 V use spacing = voltage times the column's slope.
 /// - Table values are the standard's own, reproduced by three sources.
 /// # Dependencies
-/// - `crates/calc/src/lib.rs` for `SPACING_ROWS`, `SPACING_SLOPES`, `column`, `crate::num`.
+/// - `crates/calc/src/lib.rs` for (`SPACING_ROWS`, `SPACING_SLOPES`, `column`, `crate::num`).
 /// # Do not
 /// - Treat this as a safety answer; mains and touchable circuits use
 ///   [`creepage_clearance_iec60664`].

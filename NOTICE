@@ -19,6 +19,11 @@ with the KiCad design-output exception. Original library license and provenance:
 crates/library/tests/fixtures/LICENSE-kicad-libraries.md and docs/kicad-libraries.md.
 Embedded library artwork in original sample circuits uses that design exception.
 
+The library/common/ symbol pack (tag 10.0.9, commit 63659d9742145fe38f5a04081971d3ca3944c313)
+is CC-BY-SA 4.0 with the KiCad design-output exception, not under the MIT OR Apache-2.0
+project licence. See library/common/LICENSE.md, library/common/manifest.toml and
+ATTRIBUTION.md.
+
 Circuit simulation engine
 PCBCraft includes the dune engine (https://github.com/milkway/dune), with a change that lets a
 transient pause and resume. It contains the BSIM3v3.3.0 and BSIM4 4.8.3 MOSFET models.

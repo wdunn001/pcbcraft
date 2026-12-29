@@ -59,7 +59,7 @@ impl App {
                     .range(1.0..=1000.0)
                     .speed(0.5)
                     .suffix(" ohm"), 2
-            )).named("Target impedance")
+            )).named(&t!("settings.project.classes.impedance_target"))
             .on_hover_text(
                 "The impedance this connection should have, for example 50 ohm for a radio line. The suggestion below is worked out for it.",
             );
@@ -146,7 +146,7 @@ impl App {
             .sum()
     }
 
-    fn tune_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
+    pub(crate) fn tune_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
         ui.add_space(12.0);
         ui.label(
             egui::RichText::new("TUNE LENGTH")
@@ -171,7 +171,7 @@ impl App {
                     .suffix(" mm"),
                 3,
             ))
-            .named("Tuning target")
+            .named(&t!("a11y.tuning_target"))
             .on_hover_text(
                 "Target length for the whole connection, from 0.1 to 10000 millimetres, so it matches its partners.",
             );
@@ -184,7 +184,7 @@ impl App {
                     .speed(0.01)
                     .suffix(" mm"), 3
             ))
-            .named("Allowed miss")
+            .named(&t!("a11y.allowed_miss"))
             .on_hover_text("Set how far the tuned result may land from the target, so tuning stops sooner. From 0.01 to 10 millimetres.");
         });
         ui.checkbox(&mut self.impedance_ui.tune_rounded, "Rounded bends")

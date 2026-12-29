@@ -329,8 +329,96 @@ pub fn dxf_import_outline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_doc::Cutout;
-    use std::f64::consts::FRAC_1_SQRT_2;
+    use crate::{DxfEntity, DxfShape};
+    use pcbcraft_doc::{Cutout, Project};
+    use std::f64::consts::{FRAC_1_SQRT_2, PI};
+
+    #[test]
+    fn default_board_outline_is_a_closed_rectangle() {
+        let p = Project::default();
+        let segs = segments(&p);
+        assert_eq!(segs.len(), 4);
+        assert!(segs.iter().all(|s| matches!(s, EdgeSegment::Line { .. })));
+    }
+
+    #[test]
+    fn gerber_body_writes_arc_commands_for_rounded_corners() -> Result<(), String> {
+        let mut p = Project::default();
+        p.board.width = 40.0;
+        p.board.height = 30.0;
+        p.board.outline = Some(vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 20.0),
+            Point::new(30.0, 30.0),
+            Point::new(0.0, 30.0),
+        ]);
+        let mid = Point::new(
+            30.0 + 10.0 * (PI / 4.0).cos(),
+            20.0 + 10.0 * (PI / 4.0).sin(),
+        );
+        p.board.outline_arcs = vec![None, None, Some(mid), None, None];
+        let (body, ops) = gerber_body(1.0, &p)?;
+        assert!(ops >= 4, "outline must draw every edge");
+        assert!(body.contains("G75*"), "rounded outline uses I/J arcs");
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_reads_a_closed_edge_polyline() -> Result<(), String> {
+        let entities = vec![DxfEntity {
+            layer: "Edge".into(),
+            shape: DxfShape::Polyline {
+                points: vec![
+                    Point::new(0.0, 0.0),
+                    Point::new(10.0, 0.0),
+                    Point::new(10.0, 8.0),
+                    Point::new(0.0, 8.0),
+                ],
+                closed: true,
+            },
+        }];
+        let imported = dxf_import_outline(&entities)?.ok_or("closed polyline should import")?;
+        assert!(matches!(imported.0, DxfOutlineSource::Polyline(0)));
+        assert_eq!(imported.1.len(), 4);
+        assert!(imported.2.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_chains_edge_lines_into_one_loop() -> Result<(), String> {
+        let line = |a: Point, b: Point| DxfEntity {
+            layer: "Edge".into(),
+            shape: DxfShape::Line { start: a, end: b },
+        };
+        let entities = vec![
+            line(Point::new(0.0, 0.0), Point::new(12.0, 0.0)),
+            line(Point::new(12.0, 0.0), Point::new(12.0, 9.0)),
+            line(Point::new(12.0, 9.0), Point::new(0.0, 9.0)),
+            line(Point::new(0.0, 9.0), Point::new(0.0, 0.0)),
+        ];
+        let imported = dxf_import_outline(&entities)?.ok_or("four edge lines should chain")?;
+        assert_eq!(imported.0, DxfOutlineSource::Chained);
+        assert_eq!(imported.1.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_rejects_duplicate_outline_vertices() {
+        let entities = vec![DxfEntity {
+            layer: "Edge".into(),
+            shape: DxfShape::Polyline {
+                points: vec![
+                    Point::new(0.0, 0.0),
+                    Point::new(5.0, 0.0),
+                    Point::new(5.0, 0.0),
+                    Point::new(0.0, 5.0),
+                ],
+                closed: true,
+            },
+        }];
+        assert!(dxf_import_outline(&entities).is_err());
+    }
 
     #[test]
     fn a_path_cutout_keeps_true_arcs_in_edge_segments() -> Result<(), String> {

@@ -255,7 +255,7 @@ const MAX_SKEW_MEANDERS: usize = 32;
 /// - Handlers return Result<Value, Error> and validate inputs before mutating.
 /// # Dependencies
 /// - crates/engine/src/lib.rs (Project, Id, Value, Error)
-/// - crates/doc/src/lib.rs (length group state in Project.board)
+/// - crates/doc/src/lib.rs for length group state in Project.board
 /// # Do not
 /// - Do not add or remove match arms without updating commands().
 /// - Do not mutate the project on error.
@@ -648,7 +648,7 @@ fn group_report(p: &Project, params: &Value) -> Result<Value, Error> {
 /// - Groups with fewer than two nets after the change are discarded.
 /// # Dependencies
 /// - crates/engine/src/lib.rs (Project, Id)
-/// - crates/doc/src/lib.rs (Project.board.length_groups)
+/// - crates/doc/src/lib.rs for Project.board.length_groups
 /// # Do not
 /// - Do not call this for transient routing changes that preserve net identity.
 pub(super) fn forget_net(p: &mut Project, net: Id, replacement: Option<Id>) {

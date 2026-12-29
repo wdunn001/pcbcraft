@@ -263,6 +263,17 @@ fn draw_shape(img: &mut GrayImage, shape: &Shape, opts: &RasterOptions, p: &Proj
                 .collect();
             fill_polygon_grey(img, &pts, ink(*pol));
         }
+        Shape::EvenOddRegion(rings) => {
+            let rings_px: Vec<Vec<Point>> = rings
+                .iter()
+                .map(|ring| {
+                    ring.iter()
+                        .map(|fab| fab_to_px(*fab, opts, img.width(), opts.mirror))
+                        .collect()
+                })
+                .collect();
+            fill_even_odd_grey(img, &rings_px, ink(ShapePolarity::Positive));
+        }
         Shape::Disk(center, r, pol) => {
             let c = fab_to_px(*center, opts, img.width(), opts.mirror);
             let r_px = r * f64::from(opts.dpi) / 25.4;
@@ -409,6 +420,56 @@ fn line_grey(image: &mut GrayImage, a: Point, b: Point, r: f64, color: u8) {
         for y in top..=bottom {
             let pt = Point::new(x as f64 + 0.5, y as f64 + 0.5);
             if pcbcraft_geom::point_segment(pt, a, b) <= radius {
+                image.put_pixel(x, y, Luma([color]));
+            }
+        }
+    }
+}
+
+fn fill_even_odd_grey(image: &mut GrayImage, rings: &[Vec<Point>], color: u8) {
+    if rings.iter().all(|ring| ring.len() < 3) {
+        return;
+    }
+    let w = image.width();
+    let h = image.height();
+    let top = rings
+        .iter()
+        .flat_map(|ring| ring.iter())
+        .map(|p| p.y)
+        .fold(f64::INFINITY, f64::min)
+        .max(0.0) as u32;
+    let bottom = rings
+        .iter()
+        .flat_map(|ring| ring.iter())
+        .map(|p| p.y)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .min(f64::from(h.saturating_sub(1))) as u32;
+    for y in top..=bottom {
+        let row = f64::from(y) + 0.5;
+        let mut crossings: Vec<f64> = vec![];
+        for points in rings {
+            if points.len() < 3 {
+                continue;
+            }
+            for (index, a) in points.iter().enumerate() {
+                let b = points[(index + 1) % points.len()];
+                let a = *a;
+                if (a.y > row) != (b.y > row) {
+                    let dx = b.x - a.x;
+                    if dx.abs() > 1e-12 || a.y != b.y {
+                        crossings.push(a.x + (row - a.y) * dx / (b.y - a.y));
+                    }
+                }
+            }
+        }
+        crossings.sort_by(f64::total_cmp);
+        for pair in crossings.chunks(2) {
+            if pair.len() < 2 {
+                continue;
+            }
+            let left = pair[0].max(0.0) as u32;
+            let right = pair[1].min(f64::from(w.saturating_sub(1))) as u32;
+            for x in left..=right {
                 image.put_pixel(x, y, Luma([color]));
             }
         }
@@ -584,7 +645,8 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
     let w = p.board.width + 2.0 * opts.margin_mm;
     let h = p.board.height + 2.0 * opts.margin_mm;
     let mut out = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\">\n"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"0 0 {w} {h}\">\n\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"white\"/>\n"
     );
     let tx = |fab: Point| {
         let x = fab.x + opts.margin_mm;
@@ -596,7 +658,7 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
     };
     for shape in &collected.shapes {
         match shape {
-            Shape::Polygon(points, _) => {
+            Shape::Polygon(points, pol) => {
                 if points.len() >= 2 {
                     let d: String = points
                         .iter()
@@ -610,14 +672,74 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
                         })
                         .collect::<Vec<_>>()
                         .join(" ");
+                    let fill = if *pol == ShapePolarity::Positive {
+                        "black"
+                    } else {
+                        "white"
+                    };
                     out.push_str(&format!(
-                        "<path d=\"{d} Z\" fill=\"black\" stroke=\"none\"/>\n"
+                        "<path d=\"{d} Z\" fill=\"{fill}\" stroke=\"none\"/>\n"
                     ));
                 }
             }
-            Shape::Disk(center, r, _) => {
+            Shape::EvenOddRegion(rings) => {
+                let mut d = String::new();
+                for points in rings {
+                    if points.len() < 2 {
+                        continue;
+                    }
+                    let sub: String = points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, pt)| {
+                            if i == 0 {
+                                format!("M {} {}", tx(*pt), pt.y + opts.margin_mm)
+                            } else {
+                                format!("L {} {}", tx(*pt), pt.y + opts.margin_mm)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if d.is_empty() {
+                        d = format!("{sub} Z");
+                    } else {
+                        d.push_str(&format!(" {sub} Z"));
+                    }
+                }
+                if !d.is_empty() {
+                    out.push_str(&format!(
+                        "<path d=\"{d}\" fill=\"black\" fill-rule=\"evenodd\" stroke=\"none\"/>\n"
+                    ));
+                }
+                for points in rings.iter().skip(1) {
+                    if points.len() < 2 {
+                        continue;
+                    }
+                    let hole: String = points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, pt)| {
+                            if i == 0 {
+                                format!("M {} {}", tx(*pt), pt.y + opts.margin_mm)
+                            } else {
+                                format!("L {} {}", tx(*pt), pt.y + opts.margin_mm)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    out.push_str(&format!(
+                        "<path d=\"{hole} Z\" fill=\"white\" stroke=\"none\"/>\n"
+                    ));
+                }
+            }
+            Shape::Disk(center, r, pol) => {
+                let fill = if *pol == ShapePolarity::Positive {
+                    "black"
+                } else {
+                    "white"
+                };
                 out.push_str(&format!(
-                    "<circle cx=\"{}\" cy=\"{}\" r=\"{r}\" fill=\"black\"/>\n",
+                    "<circle cx=\"{}\" cy=\"{}\" r=\"{r}\" fill=\"{fill}\"/>\n",
                     tx(*center),
                     center.y + opts.margin_mm
                 ));
@@ -682,7 +804,7 @@ pub fn raster_job_pngs(p: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
 mod tests {
     use super::*;
     use crate::layers::FabLayer;
-    use pcbcraft_doc::{Footprint, Pad, Project};
+    use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, zone_fill};
 
     fn pad_project(diameter_mm: f64) -> Result<Project, String> {
         let mut p = Project::default();
@@ -1033,6 +1155,219 @@ mod tests {
             !profile.contains("<circle"),
             "profile layer omits pad disks"
         );
+        Ok(())
+    }
+
+    fn pixel_at_board(img: &GrayImage, p: &Project, opts: &RasterOptions, at: Point) -> u8 {
+        let fab = fabrication_point(p, at);
+        let x = mm_to_px(fab.x, opts.dpi, opts.margin_mm).round() as u32;
+        let y = mm_to_px(fab.y, opts.dpi, opts.margin_mm).round() as u32;
+        img.get_pixel(
+            x.min(img.width().saturating_sub(1)),
+            y.min(img.height().saturating_sub(1)),
+        )
+        .0[0]
+    }
+
+    fn pour_with_foreign_track() -> Result<Project, String> {
+        let mut p = Project::default();
+        p.board.width = 40.0;
+        p.board.height = 30.0;
+        p.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: 2,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        p.board.zones.push(CopperZone {
+            id: 10,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(0.0, 0.0),
+                Point::new(40.0, 0.0),
+                Point::new(40.0, 30.0),
+                Point::new(0.0, 30.0),
+                Point::new(0.0, 0.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: None,
+        });
+        p.board.tracks.push(Track {
+            id: 30,
+            net: 2,
+            start: Point::new(5.0, 15.0),
+            end: Point::new(35.0, 15.0),
+            width: 0.5,
+            layer: Layer::Front,
+            arc: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
+        p.validate()?;
+        Ok(p)
+    }
+
+    #[test]
+    fn a_poured_zone_rasterises_with_its_clearance_gap() -> Result<(), String> {
+        let p = pour_with_foreign_track()?;
+        let fill = zone_fill(&p, &p.board.zones[0])?;
+        let void_beside_track = Point::new(12.0, 14.65);
+        assert!(
+            !fill.contains(void_beside_track),
+            "the pour leaves a clearance void beside the foreign track"
+        );
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        assert!(
+            pixel_at_board(&img, &p, &opts, void_beside_track) >= 128,
+            "the clearance gap shows as white pixels"
+        );
+        assert!(
+            pixel_at_board(&img, &p, &opts, Point::new(20.0, 15.0)) < 128,
+            "the foreign track stays visible as black pixels"
+        );
+        let svg = raster_svg(&p, &opts)?;
+        assert!(
+            svg.lines()
+                .any(|line| { line.starts_with("<path") && line.contains("fill=\"white\"") }),
+            "SVG clearance voids use white filled paths, not only the sheet background"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_zone_inside_a_larger_zones_cutout_still_rasterises_when_listed_first() -> Result<(), String>
+    {
+        let mut p = Project::default();
+        p.board.width = 40.0;
+        p.board.height = 30.0;
+        p.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        let cutout = vec![
+            Point::new(15.0, 10.0),
+            Point::new(25.0, 10.0),
+            Point::new(25.0, 20.0),
+            Point::new(15.0, 20.0),
+            Point::new(15.0, 10.0),
+        ];
+        p.board.zones.push(CopperZone {
+            id: 10,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(16.0, 11.0),
+                Point::new(24.0, 11.0),
+                Point::new(24.0, 19.0),
+                Point::new(16.0, 19.0),
+                Point::new(16.0, 11.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: None,
+        });
+        p.board.zones.push(CopperZone {
+            id: 11,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(0.0, 0.0),
+                Point::new(40.0, 0.0),
+                Point::new(40.0, 30.0),
+                Point::new(0.0, 30.0),
+                Point::new(0.0, 0.0),
+            ],
+            cutouts: vec![cutout],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: None,
+        });
+        p.validate()?;
+        let inside_cutout = Point::new(20.0, 15.0);
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        assert!(
+            pixel_at_board(&img, &p, &opts, inside_cutout) < 128,
+            "the inner zone stays visible after the host cutout is cleared"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_poured_zone_keeps_a_copper_island_inside_a_hole() -> Result<(), String> {
+        let mut p = pour_with_foreign_track()?;
+        p.board.zones[0].outline = vec![
+            Point::new(1.0, 1.0),
+            Point::new(39.0, 1.0),
+            Point::new(39.0, 29.0),
+            Point::new(1.0, 29.0),
+            Point::new(1.0, 1.0),
+        ];
+        p.board.tracks.push(Track {
+            id: 31,
+            net: 2,
+            start: Point::new(33.0, 0.0),
+            end: Point::new(33.0, 30.0),
+            width: 1.0,
+            layer: Layer::Front,
+            arc: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
+        p.board.zones[0].pour = Some(pcbcraft_doc::ZonePour {
+            islands: pcbcraft_doc::ZoneIslands::Keep,
+            ..Default::default()
+        });
+        p.validate()?;
+        let fill = zone_fill(&p, &p.board.zones[0])?;
+        let island = Point::new(36.0, 15.0);
+        assert!(fill.contains(island), "the island stays part of the pour");
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        assert!(
+            pixel_at_board(&img, &p, &opts, island) < 128,
+            "the island renders as copper"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_copper_layer_without_a_zone_uses_only_pad_shapes() -> Result<(), String> {
+        let p = pad_project(10.0)?;
+        let collected = layer_shapes(&p, FabLayer::CopperTop)?;
+        let polys = collected
+            .shapes
+            .iter()
+            .filter(|s| matches!(s, Shape::Polygon(_, _)))
+            .count();
+        assert_eq!(polys, 1, "one pad polygon and no pour regions");
+        let raster_a = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
+        let raster_b = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
+        assert_eq!(raster_a.width, raster_b.width);
+        match (raster_a.pixels, raster_b.pixels) {
+            (RasterPixels::Grey(a), RasterPixels::Grey(b)) => assert_eq!(a.as_raw(), b.as_raw()),
+            _ => return Err("expected grey".into()),
+        }
         Ok(())
     }
 

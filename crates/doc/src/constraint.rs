@@ -22,7 +22,7 @@
 //!
 //! # Dependencies
 //! - crates/geom/src/lib.rs Point type for all position calculations.
-//! - crates/doc/src/lib.rs Project type and Id type.
+//! - crates/doc/src/lib.rs for `Project` and `Id`
 
 use crate::Id;
 use pcbcraft_geom::Point;

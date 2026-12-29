@@ -6,7 +6,10 @@
 //! - Every control has a catalog tooltip. The Sourcing section lives in `sourcing_panel.rs`.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/ui_kit/section.rs, form_row.rs, number_field.rs, segmented.rs
+//! - crates/ui-egui/src/ui_kit/section.rs
+//! - crates/ui-egui/src/ui_kit/form_row.rs
+//! - crates/ui-egui/src/ui_kit/number_field.rs
+//! - crates/ui-egui/src/ui_kit/segmented.rs
 //! - crates/ui-egui/src/lib.rs (`run`, `duplicate_selection`, `delete_selection`)
 //!
 //! # Do not
@@ -187,7 +190,7 @@ impl App {
                                 }
                             })
                             .response
-                            .named("Part unit");
+                            .named(&t!("a11y.part_unit"));
                     });
                     if before != self.selected_unit {
                         self.load_properties();
@@ -385,6 +388,19 @@ impl App {
                     }
                 }
                 if on_board {
+                    let component_id = footprint.as_ref().map(|f| f.component).unwrap_or(id);
+                    if secondary_button(
+                        ui,
+                        None,
+                        &t!("board.inspector.place_by_rule"),
+                        &t!("board.inspector.place_by_rule.tip"),
+                        Size::Small,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.place_satellite_by_rule(component_id);
+                    }
                     let bottom = footprint
                         .as_ref()
                         .is_some_and(|f| f.board_side() == pcbcraft_doc::Layer::Back);
@@ -730,6 +746,81 @@ impl App {
                 self.fiducials_section(ui);
                 self.via_spans_section(ui);
             });
+    }
+
+    /// Suggest and apply the best anchor-and-satellite placement for the chosen part.
+    ///
+    /// # Rules
+    /// - Runs `layout.rules_for` and `layout.place_suggest` read-only, then one
+    ///   `layout.place_apply` as a single undo step.
+    /// - Refusals from the engine are shown in the status line and change nothing.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/layout.rs for `layout.rules_for`
+    /// - crates/engine/src/layout.rs for `layout.place_suggest`
+    /// - crates/engine/src/layout.rs for `layout.place_apply`
+    fn place_satellite_by_rule(&mut self, component: u64) {
+        let revision = self.revision;
+        let (rule, reference, position) = {
+            let Ok(session) = self.session.lock() else {
+                self.message = t!("dialogs.run.session_unavailable");
+                return;
+            };
+            let rules = match session.query(
+                "layout.rules_for",
+                json!({"component": component}),
+                Some(revision),
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.message = e.to_string();
+                    return;
+                }
+            };
+            let rule = rules
+                .pointer("/result/rule")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let mut suggest = json!({"satellite": component, "rule": rule});
+            if let Some(anchor) = rules.pointer("/result/anchor").and_then(Value::as_u64) {
+                suggest["anchor"] = json!(anchor);
+            }
+            let suggestion = match session.query("layout.place_suggest", suggest, Some(revision)) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.message = e.to_string();
+                    return;
+                }
+            };
+            let Some(best) = suggestion
+                .pointer("/result/candidates")
+                .and_then(Value::as_array)
+                .and_then(|c| c.first())
+            else {
+                self.message = t!("board.inspector.place_by_rule.none");
+                return;
+            };
+            let reference = rules
+                .pointer("/result/reference")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let position = best["position"].clone();
+            (rule, reference, position)
+        };
+        let before = self.revision;
+        self.run(
+            "layout.place_apply",
+            json!({"component": component, "position": position}),
+        );
+        if self.revision != before {
+            self.message = t!(
+                "board.inspector.place_by_rule.done",
+                reference = reference,
+                rule = rule
+            );
+        }
     }
 
     /// Net properties shown when a net is selected in the Layers tree.

@@ -5,7 +5,7 @@
 //! do not have to copy a number from the finding to every track."
 //!
 //! # Dependencies
-//! - crates/engine/src/tuning.rs (`impedance.apply_width`)
+//! - crates/engine/src/tuning.rs for `impedance.apply_width`
 //! - crates/rules/src/impedance_target.rs (the `impedance_target` finding)
 //!
 //! # Do not

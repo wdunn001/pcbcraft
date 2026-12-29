@@ -91,7 +91,7 @@ fn xtask_commands(text: &str) -> BTreeSet<String> {
                     commands.insert(name);
                 }
             }
-            tail = if rest.is_empty() { "" } else { &rest[1..] };
+            tail = rest;
         }
     }
     commands
@@ -191,5 +191,20 @@ mod tests {
         assert!(draft_tag_release(bad).is_err());
         let good = "gh release create v1 --draft --verify-tag\n";
         assert!(draft_tag_release(good).is_ok());
+    }
+
+    #[test]
+    fn a_multi_byte_character_after_the_command_is_scanned() {
+        let text = "note cargo xtask \u{00a3} padding cargo xtask lint\n";
+        let commands = xtask_commands(text);
+        assert!(commands.contains("lint"), "{commands:?}");
+    }
+
+    #[test]
+    fn changeset_subcommands_are_still_recognized() {
+        let text = "run: cargo xtask changeset require\nrun: cargo xtask changeset check\n";
+        let commands = xtask_commands(text);
+        assert!(commands.contains("changeset require"));
+        assert!(commands.contains("changeset check"));
     }
 }

@@ -945,6 +945,37 @@ mod tests {
     }
 
     #[test]
+    fn place_by_rule_and_mixed_line_keys_ship_in_de_es_and_fr() {
+        let keys = [
+            "board.inspector.place_by_rule",
+            "board.inspector.place_by_rule.tip",
+            "board.inspector.place_by_rule.none",
+            "board.inspector.place_by_rule.done",
+            "mixed_line.net_sentence",
+            "library.collection_browser.choose_an_entry_to_preview.tip",
+        ];
+        let english = Catalog::english();
+        for (tag, body) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
+            let locale = Catalog::english().with_language(tag, body);
+            for key in keys {
+                locale.get(key);
+            }
+            let missing = locale.missing_keys();
+            for key in keys {
+                assert!(
+                    !missing.iter().any(|m| m == key),
+                    "{tag}.txt should define {key}"
+                );
+                assert_eq!(
+                    placeholders(&english.get(key)),
+                    placeholders(&locale.get(key)),
+                    "{tag} keeps placeholders for {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn missing_key_falls_back_to_english_and_is_reported_once() {
         let french = Catalog::english().with_language("fr", FIXTURE);
         assert_eq!(french.get("menu.file.new"), "New");

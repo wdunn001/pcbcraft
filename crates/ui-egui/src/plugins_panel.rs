@@ -5,7 +5,9 @@
 //! - Export stays disabled until the chosen plugin is approved at its current hash.
 //!
 //! # Dependencies
-//! - crates/engine/src/plugins.rs (`plugins.list`, `plugins.approve`, `plugins.export`)
+//! - crates/engine/src/plugins.rs for `plugins.list`
+//! - crates/engine/src/plugins.rs for `plugins.approve`
+//! - crates/engine/src/plugins.rs for `plugins.export`
 //! - crates/ui-egui/src/workspace.rs (Manufacture left aside)
 //!
 //! # Do not
@@ -20,6 +22,11 @@ pub(crate) struct State {
     pub last_json: Value,
 }
 
+struct PluginExportTemplate {
+    id: String,
+    description: String,
+}
+
 struct PluginRow {
     id: String,
     name: String,
@@ -27,7 +34,7 @@ struct PluginRow {
     license: String,
     hash: String,
     approved: bool,
-    template_id: Option<String>,
+    export_templates: Vec<PluginExportTemplate>,
 }
 
 enum PluginAction {
@@ -59,13 +66,25 @@ impl App {
             .iter()
             .filter_map(|plugin| {
                 let id = plugin.get("id")?.as_str()?.to_owned();
-                let template_id = plugin
+                let export_templates = plugin
                     .get("export_templates")
                     .and_then(Value::as_array)
-                    .and_then(|a| a.first())
-                    .and_then(|t| t.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
+                    .map(|templates| {
+                        templates
+                            .iter()
+                            .filter_map(|t| {
+                                Some(PluginExportTemplate {
+                                    id: t.get("id")?.as_str()?.to_owned(),
+                                    description: t
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 Some(PluginRow {
                     name: plugin
                         .get("name")
@@ -89,7 +108,7 @@ impl App {
                         .to_owned(),
                     approved: plugin.get("approved").and_then(Value::as_bool) == Some(true),
                     id,
-                    template_id,
+                    export_templates,
                 })
             })
             .collect()
@@ -186,27 +205,33 @@ impl App {
                             {
                                 action = Some(PluginAction::Approve(row.id.clone()));
                             }
-                            let Some(template_id) = row.template_id.as_deref() else {
-                                continue;
-                            };
-                            let export_enabled = row.approved;
-                            let export_tip = if export_enabled {
-                                t!("plugins.panel.export.tip")
-                            } else {
-                                t!("plugins.panel.export_blocked.tip")
-                            };
-                            if ui
-                                .add_enabled(
-                                    export_enabled,
-                                    egui::Button::new(t!("plugins.panel.export")),
-                                )
-                                .on_hover_text(export_tip)
-                                .clicked()
-                            {
-                                action = Some(PluginAction::Export {
-                                    id: row.id.clone(),
-                                    template_id: template_id.to_owned(),
-                                });
+                            let single_template = row.export_templates.len() == 1;
+                            for template in &row.export_templates {
+                                let export_enabled = row.approved;
+                                let export_tip = if export_enabled {
+                                    if template.description.is_empty() {
+                                        t!("plugins.panel.export.tip")
+                                    } else {
+                                        template.description.clone()
+                                    }
+                                } else {
+                                    t!("plugins.panel.export_blocked.tip")
+                                };
+                                let label = if single_template {
+                                    t!("plugins.panel.export")
+                                } else {
+                                    template.id.clone()
+                                };
+                                if ui
+                                    .add_enabled(export_enabled, egui::Button::new(label))
+                                    .on_hover_text(export_tip)
+                                    .clicked()
+                                {
+                                    action = Some(PluginAction::Export {
+                                        id: row.id.clone(),
+                                        template_id: template.id.clone(),
+                                    });
+                                }
                             }
                         }
                     });

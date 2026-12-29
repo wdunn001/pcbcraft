@@ -35,6 +35,8 @@ pub(crate) struct Row {
     pub(crate) footprint: Option<String>,
     /// A plain way to fix the finding, when the check provides one.
     pub(crate) hint: String,
+    /// Optional board geometry for signal-integrity overlays.
+    pub(crate) markers: pcbcraft_rules::FindingMarkers,
 }
 
 /// Errors, warnings and notes in a set or in what a filter shows of it.
@@ -113,6 +115,10 @@ impl FindingSet {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_owned(),
+                    markers: f
+                        .get("markers")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok())
+                        .unwrap_or_default(),
                 });
             }
         }
@@ -129,6 +135,7 @@ impl FindingSet {
                 },
                 footprint: Some(f.footprint.clone()),
                 hint: f.hint.clone(),
+                markers: pcbcraft_rules::FindingMarkers::default(),
             });
         }
         rows.sort_by_key(|r| r.loudness);

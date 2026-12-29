@@ -36,7 +36,12 @@
           "name": "every_theme_meets_contrast_minimums"
         }
       ],
-      "title": "Contrast and target size"
+      "title": "Contrast and target size",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -60,7 +65,12 @@
           "name": "a_newcomer_switches_view_with_the_keyboard_only"
         }
       ],
-      "title": "Keyboard use"
+      "title": "Keyboard use",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -80,7 +90,12 @@
           "name": "every_interactive_control_has_an_accessible_name"
         }
       ],
-      "title": "Names for every control"
+      "title": "Names for every control",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -100,7 +115,12 @@
           "name": "reduced_motion_survives_a_preferences_round_trip"
         }
       ],
-      "title": "Reduced motion"
+      "title": "Reduced motion",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -124,7 +144,12 @@
           "name": "an_unchanged_message_is_not_announced_twice"
         }
       ],
-      "title": "Screen reader announcements"
+      "title": "Screen reader announcements",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "access",
@@ -144,7 +169,12 @@
           "name": "a_newcomer_switches_the_app_to_their_language"
         }
       ],
-      "title": "Your language"
+      "title": "Your language",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "assistant",
@@ -168,7 +198,12 @@
           "name": "a_newcomer_opens_the_assistant_and_is_told_how_to_connect_a_model"
         }
       ],
-      "title": "Assistant panel"
+      "title": "Assistant panel",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "assistant",
@@ -187,7 +222,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Batches, preview and undo"
+      "title": "Batches, preview and undo",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "assistant",
@@ -202,7 +242,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Command line"
+      "title": "Command line",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "assistant",
@@ -222,7 +267,12 @@
           "name": "a_newcomer_adds_a_local_model_server_and_tests_it"
         }
       ],
-      "title": "Local model servers"
+      "title": "Local model servers",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "assistant",
@@ -239,7 +289,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "MCP server"
+      "title": "MCP server",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "assistant",
@@ -263,7 +318,12 @@
           "name": "a_newcomer_denies_a_change_and_the_design_stays_as_it_was"
         }
       ],
-      "title": "You approve every change"
+      "title": "You approve every change",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "browser",
@@ -280,7 +340,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Project archive"
+      "title": "Project archive",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "browser",
@@ -295,7 +360,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Runs in a browser tab"
+      "title": "Runs in a browser tab",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "browser",
@@ -312,7 +382,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Sample design"
+      "title": "Sample design",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -334,7 +409,12 @@
           "name": "a_newcomer_adds_assembly_marks_for_the_build_camera"
         }
       ],
-      "title": "Assembly marks"
+      "title": "Assembly marks",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -356,7 +436,12 @@
           "name": "a_newcomer_describes_a_build_that_leaves_a_part_off"
         }
       ],
-      "title": "Assembly variants"
+      "title": "Assembly variants",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -374,7 +459,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Copper zones"
+      "title": "Copper zones",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -396,7 +486,12 @@
           "name": "a_newcomer_routes_a_pair_in_one_drag"
         }
       ],
-      "title": "Differential pairs"
+      "title": "Differential pairs",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -414,7 +509,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Edge connectors and castellated pads"
+      "title": "Edge connectors and castellated pads",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -431,7 +531,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Length tuning"
+      "title": "Length tuning",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -453,7 +558,12 @@
           "name": "a_newcomer_plans_a_panel_of_board_copies"
         }
       ],
-      "title": "Panel planning"
+      "title": "Panel planning",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -470,7 +580,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Round cutouts"
+      "title": "Round cutouts",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -487,7 +602,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Routing with 45-degree steps"
+      "title": "Routing with 45-degree steps",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -504,7 +624,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Step and repeat"
+      "title": "Step and repeat",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -521,7 +646,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Teardrops"
+      "title": "Teardrops",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "layout",
@@ -538,7 +668,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Via stitching"
+      "title": "Via stitching",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -555,7 +690,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Bulk footprint assignment"
+      "title": "Bulk footprint assignment",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -572,7 +712,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Compare two parts"
+      "title": "Compare two parts",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "libraries",
@@ -589,7 +734,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Courtyards"
+      "title": "Courtyards",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -606,7 +756,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Footprint generator"
+      "title": "Footprint generator",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -624,7 +779,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Import library files"
+      "title": "Import library files",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "libraries",
@@ -646,7 +806,12 @@
           "name": "a_newcomer_searches_for_a_part_and_it_is_ready_to_place"
         }
       ],
-      "title": "Part search"
+      "title": "Part search",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "libraries",
@@ -663,7 +828,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Part sources"
+      "title": "Part sources",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -681,7 +851,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Part sourcing fields"
+      "title": "Part sourcing fields",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "libraries",
@@ -699,7 +874,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Symbol and footprint editors"
+      "title": "Symbol and footprint editors",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "machines",
@@ -717,7 +897,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Import and export a profile"
+      "title": "Import and export a profile",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "machines",
@@ -736,7 +921,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Import drawings and images"
+      "title": "Import drawings and images",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "machines",
@@ -753,7 +943,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Laser job export"
+      "title": "Laser job export",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "machines",
@@ -770,7 +965,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Machine profiles"
+      "title": "Machine profiles",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "machines",
@@ -787,7 +987,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Pick and place file"
+      "title": "Pick and place file",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -804,7 +1009,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Bill of materials"
+      "title": "Bill of materials",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -822,7 +1032,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Drill chart and pad table"
+      "title": "Drill chart and pad table",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "outputs",
@@ -841,7 +1056,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Exchange files"
+      "title": "Exchange files",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -858,7 +1078,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Fabrication bundle"
+      "title": "Fabrication bundle",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -875,7 +1100,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Gerber and drill files"
+      "title": "Gerber and drill files",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -893,7 +1123,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Netlist"
+      "title": "Netlist",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -910,7 +1145,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Output jobs"
+      "title": "Output jobs",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "outputs",
@@ -928,7 +1168,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "PDF and DXF drawings"
+      "title": "PDF and DXF drawings",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "rules",
@@ -945,7 +1190,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Board statistics"
+      "title": "Board statistics",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -964,7 +1214,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Electrical and design rule checks"
+      "title": "Electrical and design rule checks",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -981,7 +1236,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Fabrication presets"
+      "title": "Fabrication presets",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -998,7 +1258,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Impedance calculator"
+      "title": "Impedance calculator",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -1021,7 +1286,12 @@
           "name": "a_newcomer_silences_a_check_around_a_spot"
         }
       ],
-      "title": "Quiet a check"
+      "title": "Quiet a check",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -1041,7 +1311,12 @@
           "name": "a_newcomer_adds_a_rule_set_and_tunes_its_numbers"
         }
       ],
-      "title": "Rule sets"
+      "title": "Rule sets",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "rules",
@@ -1063,7 +1338,12 @@
           "name": "a_newcomer_writes_their_own_check"
         }
       ],
-      "title": "Your own checks"
+      "title": "Your own checks",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1080,7 +1360,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Code 39 barcodes"
+      "title": "Code 39 barcodes",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1098,7 +1383,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Labels and no-connect flags"
+      "title": "Labels and no-connect flags",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1115,7 +1405,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Net chain walk"
+      "title": "Net chain walk",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1133,7 +1428,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Pages and hierarchy ports"
+      "title": "Pages and hierarchy ports",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1150,7 +1450,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Parts table on the sheet"
+      "title": "Parts table on the sheet",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "schematic",
@@ -1168,7 +1473,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Wires and buses"
+      "title": "Wires and buses",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "view3d",
@@ -1188,7 +1498,12 @@
           "name": "a_newcomer_opens_the_3d_view_and_sees_the_parts"
         }
       ],
-      "title": "3D view"
+      "title": "3D view",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "view3d",
@@ -1206,7 +1521,12 @@
       "proof": "no-test",
       "state": "unlinked",
       "tests": [],
-      "title": "Board mesh and STEP file"
+      "title": "Board mesh and STEP file",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-3"
+      }
     },
     {
       "area": "view3d",
@@ -1228,7 +1548,12 @@
           "name": "a_newcomer_clicks_a_part_in_3d_and_sees_its_properties"
         }
       ],
-      "title": "Pick a part in 3D"
+      "title": "Pick a part in 3D",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     },
     {
       "area": "view3d",
@@ -1248,7 +1573,12 @@
           "name": "a_newcomer_turns_the_board_around_in_3d"
         }
       ],
-      "title": "Turn the board around"
+      "title": "Turn the board around",
+      "maturity": "alpha",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-2"
+      }
     }
   ],
   "generated_at": "2026-10-29T23:00:00Z",
@@ -2251,7 +2581,7 @@
       "milestone": "M2",
       "scope": "subset",
       "state": "unlinked",
-      "text": "Interactive 45° routing, obstacle avoidance, shove and track dragging (#282) (#282 subset on fork main; the drag interface remains open)"
+      "text": "Interactive 45\u00b0 routing, obstacle avoidance, shove and track dragging (#282) (#282 subset on fork main; the drag interface remains open)"
     },
     {
       "checked": true,

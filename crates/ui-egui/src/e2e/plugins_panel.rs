@@ -25,6 +25,47 @@ fn isolated_registry() -> Result<(tempfile::TempDir, PathBuf), String> {
     Ok((dir, registry))
 }
 
+fn isolated_registry_two_templates() -> Result<(tempfile::TempDir, PathBuf), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let registry = dir.path().join("registry");
+    let plugin_dir = registry.join("example-pin-map");
+    std::fs::create_dir_all(plugin_dir.join("templates")).map_err(|e| e.to_string())?;
+    let fixture = fixtures_root().join("example-pin-map");
+    std::fs::copy(
+        fixture.join("templates/pin-map.tsv.toml"),
+        plugin_dir.join("templates/pin-map.tsv.toml"),
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        plugin_dir.join("templates/pin-map.csv.toml"),
+        "schema = 1\nkind = \"pin_map\"\nescape = \"csv\"\nheader = \"net,reference,pin\\n\"\nrow = \"{net},{reference},{pin}\\n\"\nsort = \"net_then_reference\"\n",
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        r#"schema = 1
+id = "example-pin-map"
+name = "Example pin map export"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+
+[[export_templates]]
+id = "pin-map-tsv"
+path = "templates/pin-map.tsv.toml"
+description = "Tab-separated pin map for tooling"
+output_name = "pin-map.tsv"
+
+[[export_templates]]
+id = "pin-map-csv"
+path = "templates/pin-map.csv.toml"
+description = "Comma-separated pin map for spreadsheets"
+output_name = "pin-map.csv"
+"#,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok((dir, registry))
+}
+
 fn wired_project() -> Project {
     let mut p = Project::default();
     p.nets.push(Net {
@@ -119,6 +160,48 @@ fn a_newcomer_approves_a_plugin_before_exporting_its_template() -> Result<(), St
         out_dir.path().join("pin-map.tsv").exists(),
         "after approval the template file is written: {}",
         app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let out_dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    app.make_dir = out_dir.path().to_string_lossy().into_owned();
+    let (_registry_dir, registry) = isolated_registry_two_templates()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "pin-map-csv")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        out_dir.path().join("pin-map.csv").exists(),
+        "the second template output is written: {}",
+        app.message
+    );
+    assert!(
+        !out_dir.path().join("pin-map.tsv").exists(),
+        "the first template file must not be written when only the second is exported"
     );
     Ok(())
 }

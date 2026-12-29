@@ -1,0 +1,20 @@
+Title: * fixture
+Date: Mon Dec 28 00:00:00 2026
+Plotname: Transient Analysis
+Flags: real forward
+No. Variables: 3
+No. Points: 3
+Variables:
+	0	time	time
+	1	v(2)	voltage
+	2	i(v1)	current
+Values:
+0	0.000000000000000e+00
+	0.000000000000000e+00
+	5.000000000000000e-03
+1	1.000000000000000e-06
+	1.650000000000000e+00
+	3.350000000000000e-03
+2	2.000000000000000e-06
+	2.720000000000000e+00
+	2.280000000000000e-03

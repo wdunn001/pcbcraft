@@ -1,0 +1,332 @@
+schema = 1
+
+[datasheet]
+url = "https://ww1.microchip.com/downloads/en/DeviceDoc/39632E.pdf"
+revision = "DS39632E"
+retrieved = "2026-12-26"
+
+[part]
+id = "pic18f2550"
+manufacturer = "Microchip"
+mpn = "PIC18F2550"
+description = "8-bit USB Flash microcontroller, 28 pins"
+keywords = "PIC18 USB"
+dock_category = "ic_mcu"
+
+[limits]
+vdd_min = "4.2 V"
+vdd_max = "5.5 V"
+
+[[package]]
+id = "dip28"
+label = "SPDIP-28"
+pin_count = 28
+body_length_mm = 34.67
+body_width_mm = 7.24
+pinout = "28-pin PDIP, SOIC pin diagram, page 4"
+drawing = "C04-070B, page 411"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "MCLR/VPP/RE3"
+kind = "input"
+
+[[package.pin]]
+number = "2"
+name = "RA0/AN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "RA1/AN1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "RA2/AN2/VREF-/CVREF"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "RA3/AN3/VREF+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "RA4/T0CKI/C1OUT/RCV"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "RA5/AN4/SS/HLVDIN/C2OUT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "9"
+name = "OSC1/CLKI"
+kind = "input"
+
+[[package.pin]]
+number = "10"
+name = "OSC2/CLKO/RA6"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "RC0/T1OSO/T13CKI"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "RC1/T1OSI/CCP2/UOE"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "RC2/CCP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "VUSB"
+kind = "power_in"
+
+[[package.pin]]
+number = "15"
+name = "RC4/D-/VM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "RC5/D+/VP"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "RC6/TX/CK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "RC7/RX/DT/SDO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "19"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "20"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "21"
+name = "RB0/AN12/INT0/FLT0/SDI/SDA"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "22"
+name = "RB1/AN10/INT1/SCK/SCL"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "23"
+name = "RB2/AN8/INT2/VMO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "RB3/AN9/CCP2/VPO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "RB4/AN11/KBI0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "RB5/KBI1/PGM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "RB6/KBI2/PGC"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "RB7/KBI3/PGD"
+kind = "bidirectional"
+
+[[package]]
+id = "soic28"
+label = "SOIC-28"
+pin_count = 28
+body_length_mm = 17.9
+body_width_mm = 7.5
+pinout = "28-pin PDIP, SOIC pin diagram, page 4"
+drawing = "C04-052B, page 412"
+
+[package.land]
+style = "dual"
+pitch_mm = 1.27
+span_mm = 9.33
+pad_width_mm = 0.6
+pad_length_mm = 1.67
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "MCLR/VPP/RE3"
+kind = "input"
+
+[[package.pin]]
+number = "2"
+name = "RA0/AN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "RA1/AN1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "RA2/AN2/VREF-/CVREF"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "RA3/AN3/VREF+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "RA4/T0CKI/C1OUT/RCV"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "RA5/AN4/SS/HLVDIN/C2OUT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "9"
+name = "OSC1/CLKI"
+kind = "input"
+
+[[package.pin]]
+number = "10"
+name = "OSC2/CLKO/RA6"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "RC0/T1OSO/T13CKI"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "RC1/T1OSI/CCP2/UOE"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "RC2/CCP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "VUSB"
+kind = "power_in"
+
+[[package.pin]]
+number = "15"
+name = "RC4/D-/VM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "RC5/D+/VP"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "RC6/TX/CK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "RC7/RX/DT/SDO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "19"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "20"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "21"
+name = "RB0/AN12/INT0/FLT0/SDI/SDA"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "22"
+name = "RB1/AN10/INT1/SCK/SCL"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "23"
+name = "RB2/AN8/INT2/VMO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "RB3/AN9/CCP2/VPO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "RB4/AN11/KBI0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "RB5/KBI1/PGM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "RB6/KBI2/PGC"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "RB7/KBI3/PGD"
+kind = "bidirectional"

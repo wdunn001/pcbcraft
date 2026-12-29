@@ -1,6 +1,7 @@
 //! Differential-pair impedance target checks from edge-coupled microstrip estimates.
 use crate::Finding;
-use pcbcraft_doc::{Id, Layer, Project};
+use crate::FindingMarkers;
+use pcbcraft_doc::{DiffPair, Id, Layer, Project};
 use pcbcraft_geom::impedance as imp;
 use std::collections::BTreeMap;
 
@@ -49,6 +50,14 @@ fn outside_tolerance(estimated: f64, target: f64, tolerance: f64) -> bool {
     (estimated - target).abs() > band + 1e-6
 }
 
+/// Routed width and differential impedance the check judges `pair` by.
+pub(super) fn estimate(project: &Project, pair: &DiffPair) -> Option<(f64, f64)> {
+    let layer = dominant_layer(project, pair.net_p, pair.net_n)?;
+    let width = routed_width_on_layer(project, pair.net_p, pair.net_n, layer)?;
+    let ohms = estimate_diff_ohm(project, width, pair.gap, layer)?;
+    Some((width, ohms))
+}
+
 pub fn findings(project: &Project) -> Vec<Finding> {
     let mut result = Vec::new();
     for pair in &project.board.diff_pairs {
@@ -83,6 +92,7 @@ pub fn findings(project: &Project) -> Vec<Finding> {
             ),
             objects: vec![pair.net_p, pair.net_n],
             hint: None,
+            markers: FindingMarkers::default(),
         });
     }
     result

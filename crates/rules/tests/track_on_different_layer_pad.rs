@@ -7,7 +7,8 @@
 //!
 //! # Dependencies
 //! - crates/rules/src/lib.rs (`drc`, the `track_on_different_layer_pad` finding)
-//! - crates/doc (the project model) and crates/library (footprint pad geometry)
+//! - crates/doc (the project model)
+//! - crates/library (footprint pad geometry)
 //!
 //! # Do not
 //! - Weaken an assertion to make a board pass; fix the check instead.

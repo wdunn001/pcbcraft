@@ -1782,10 +1782,30 @@ fn a_newcomer_tunes_both_side_docks_from_appearance() -> Result<(), String> {
         &typed_left.to_string(),
     )?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let after_type_left = crate::aside::loaded_panel_width(&ctx, crate::aside::LEFT_ASIDE_ID)
+        .ok_or("the drawing left aside should have a saved width after typing")?;
+    assert!(
+        (after_type_left - typed_left as f32).abs() < 1.0,
+        "typing the left width should persist: wanted {typed_left}, got {after_type_left}"
+    );
+
     authoring::tests::tap(&ctx, &mut app, "Wider left")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let after_wider_left = crate::aside::loaded_panel_width(&ctx, crate::aside::LEFT_ASIDE_ID)
+        .ok_or("the drawing left aside should have a saved width after Wider left")?;
+    assert!(
+        after_wider_left >= after_type_left + crate::aside::DOCK_WIDTH_STEP - 1.0,
+        "Wider left should grow the dock: {after_type_left} to {after_wider_left}"
+    );
+
     authoring::tests::tap(&ctx, &mut app, "Narrower left")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let after_narrow_left = crate::aside::loaded_panel_width(&ctx, crate::aside::LEFT_ASIDE_ID)
+        .ok_or("the drawing left aside should have a saved width after Narrower left")?;
+    assert!(
+        after_narrow_left <= after_wider_left - crate::aside::DOCK_WIDTH_STEP + 1.0,
+        "Narrower left should shrink the dock: {after_wider_left} to {after_narrow_left}"
+    );
 
     app.prefs_ui.open = false;
     for _ in 0..5 {
@@ -2116,12 +2136,95 @@ fn a_newcomer_switches_view_with_the_keyboard_only() -> Result<(), String> {
 /// Known unnamed controls, as a count per role: `role | count | #issue | reason`.
 const EXEMPTIONS: &str = include_str!("accessible-name-exemptions.txt");
 
-/// Every screen a person can reach without typing: the start page, each tab,
-/// and both pages of the lower right dock. Returns one line per unnamed
-/// interactive control in the form the exemption file uses (without the
-/// issue and reason), and fails if a screen exposes no controls at all.
-fn unnamed_controls() -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
+fn prepare_library_collections(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    TALL_SCREEN.with(|tall| tall.set(true));
+    app.change_tab(Tab::Library);
+    app.libws.page = library_workspace::Page::Collections;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+fn footprint_editor_with_expanded_pad(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    prepare_library_collections(ctx, app)?;
+    tap_id(ctx, app, "button:New footprint")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(ctx, app, "Pad 1 · Plated through-hole")?;
+    Ok(())
+}
+
+fn footprint_generate_wizard(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    prepare_library_collections(ctx, app)?;
+    authoring::tests::tap(ctx, app, "Generate footprint")?;
+    Ok(())
+}
+
+fn layout_with_selected_datum_screen(_ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    app.change_tab(Tab::Pcb);
+    let revision = app.revision;
+    app.run(
+        "board.hole_place",
+        json!({"position":{"x":20.0,"y":15.0},"diameter":3.2}),
+    );
+    if app.revision == revision {
+        return Err(format!("board.hole_place: {}", app.message));
+    }
+    let hole_id = app
+        .project
+        .board
+        .holes
+        .first()
+        .map(|hole| hole.id)
+        .ok_or_else(|| "board.hole_place left no hole".to_owned())?;
+    let revision = app.revision;
+    app.run("board.datum_add", json!({"name":"MH1","hole":hole_id}));
+    if app.revision == revision {
+        return Err(format!("board.datum_add: {}", app.message));
+    }
+    let datum_id = app
+        .project
+        .board
+        .datums
+        .first()
+        .map(|datum| datum.id)
+        .ok_or_else(|| "board.datum_add left no datum".to_owned())?;
+    app.select(Some(datum_id));
+    Ok(())
+}
+
+fn push_named_walk_screen(
+    nodes: &mut Vec<(u64, egui::accesskit::Role, String)>,
+    label: &str,
+    prepare: impl FnOnce(&egui::Context, &mut App) -> Result<(), String>,
+) -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    prepare(&ctx, &mut app)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let screen_nodes = accesskit_nodes(&out);
+    if screen_nodes.is_empty() {
+        return Err(format!("{label} exposes no controls to a screen reader"));
+    }
+    nodes.extend(screen_nodes);
+    TALL_SCREEN.with(|tall| tall.set(false));
+    Ok(())
+}
+
+/// Every screen a person can reach without typing: each main tab, the start
+/// page, the library footprint editor and wizard, and a selected layout datum.
+///
+/// Why: combo boxes in those screens were already named but never drawn in the
+/// walk, so a regression would not fail CI.
+///
+/// # Rules
+/// - Each screen gets two frames; an empty node list is an error.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/e2e/support.rs (`practice_app`, `frame`, `accesskit_nodes`)
+///
+/// # Do not
+/// - Add a screen that only appears after typing in a text field.
+fn named_walk_nodes() -> Result<Vec<(u64, egui::accesskit::Role, String)>, String> {
+    let mut nodes = Vec::new();
     for lower in [0u8, 1u8] {
         for tab in [
             Tab::Files,
@@ -2136,22 +2239,47 @@ fn unnamed_controls() -> Result<Vec<String>, String> {
             app.change_tab(tab);
             frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
             let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-            let nodes = super::support::accesskit_nodes(&out);
-            if nodes.is_empty() {
+            let screen_nodes = accesskit_nodes(&out);
+            if screen_nodes.is_empty() {
                 return Err(format!("{tab:?} exposes no controls to a screen reader"));
             }
-            for (id, role, name) in nodes {
-                if name.is_empty() {
-                    found.push(format!("{id} | {role:?}"));
-                }
-            }
+            nodes.extend(screen_nodes);
         }
     }
     let (ctx, mut app) = practice_app();
     app.home_open = true;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (id, role, name) in super::support::accesskit_nodes(&out) {
+    let screen_nodes = accesskit_nodes(&out);
+    if screen_nodes.is_empty() {
+        return Err("the start page exposes no controls to a screen reader".to_owned());
+    }
+    nodes.extend(screen_nodes);
+    push_named_walk_screen(
+        &mut nodes,
+        "footprint editor",
+        footprint_editor_with_expanded_pad,
+    )?;
+    push_named_walk_screen(
+        &mut nodes,
+        "generate footprint wizard",
+        footprint_generate_wizard,
+    )?;
+    push_named_walk_screen(
+        &mut nodes,
+        "selected datum",
+        layout_with_selected_datum_screen,
+    )?;
+    Ok(nodes)
+}
+
+/// Every screen a person can reach without typing: the start page, each tab,
+/// and both pages of the lower right dock. Returns one line per unnamed
+/// interactive control in the form the exemption file uses (without the
+/// issue and reason), and fails if a screen exposes no controls at all.
+fn unnamed_controls() -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for (id, role, name) in named_walk_nodes()? {
         if name.is_empty() {
             found.push(format!("{id} | {role:?}"));
         }
@@ -2227,7 +2355,7 @@ fn every_interactive_accesskit_node_has_a_name_on_each_tab() -> Result<(), Strin
     assert_named_accesskit_nodes(&out)?;
 
     let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
-    authoring::tests::tap(&ctx, &mut app, "Pad 1 · thru_hole")?;
+    authoring::tests::tap(&ctx, &mut app, "Pad 1 · Plated through-hole")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_named_accesskit_nodes(&out)?;
@@ -2291,43 +2419,13 @@ fn the_exemption_file_has_no_entry_for_a_control_that_is_now_named() -> Result<(
 /// - A screen that exposes no nodes at all is an error, not an empty list.
 ///
 /// # Dependencies
-/// - crates/ui-egui/src/a11y.rs supplies the audited node list.
-/// - crates/ui-egui/src/e2e/support.rs drives the two frames per screen.
+/// - crates/ui-egui/src/e2e/shell.rs (`named_walk_nodes`)
 ///
 /// # Do not
 /// - Add a screen that only appears after typing.
 fn reachable_names() -> Result<Vec<String>, String> {
     let mut found = Vec::new();
-    for lower in [0u8, 1u8] {
-        for tab in [
-            Tab::Files,
-            Tab::Schematic,
-            Tab::Pcb,
-            Tab::Board3d,
-            Tab::Rules,
-            Tab::Settings,
-        ] {
-            let (ctx, mut app) = practice_app();
-            app.preferences.aside_lower_tab = lower;
-            app.change_tab(tab);
-            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-            let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-            let nodes = super::support::accesskit_nodes(&out);
-            if nodes.is_empty() {
-                return Err(format!("{tab:?} exposes no controls to a screen reader"));
-            }
-            for (_, _, name) in nodes {
-                if !name.is_empty() {
-                    found.push(name);
-                }
-            }
-        }
-    }
-    let (ctx, mut app) = practice_app();
-    app.home_open = true;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for (_, _, name) in super::support::accesskit_nodes(&out) {
+    for (_, _, name) in named_walk_nodes()? {
         if !name.is_empty() {
             found.push(name);
         }
@@ -2361,8 +2459,16 @@ fn a_newcomer_hears_a_plain_name_for_every_control() -> Result<(), String> {
         "a control has no accessible name; name it with a11y::name_control or label it, \
          and only as a last resort give it a line in accessible-name-exemptions.txt: {unnamed:?}"
     );
+    let names = reachable_names()?;
+    for needle in ["Pad type", "Package family", "Follow hole"] {
+        assert!(
+            names.iter().any(|name| name == needle),
+            "the accessible name walk should reach {needle}; got names that include only what \
+             the main tabs expose"
+        );
+    }
     let mut developer = Vec::new();
-    for name in reachable_names()? {
+    for name in names {
         if let Some(why) = crate::ui_kit::gates::developer_wording(&name) {
             developer.push(format!("{name} ({why})"));
         }

@@ -1,7 +1,8 @@
 //! Story: a newcomer reads how sure an impedance number is (issue 647).
 //!
 //! # Dependencies
-//! - crates/engine/src/tuning.rs (`net.impedance` and `impedance.calc`)
+//! - crates/engine/src/tuning.rs for `net.impedance`
+//! - crates/engine/src/tuning.rs for `impedance.calc`
 //! - crates/geom/src/impedance.rs (uncertainty constants)
 
 use pcbcraft_engine::{Error, Session};

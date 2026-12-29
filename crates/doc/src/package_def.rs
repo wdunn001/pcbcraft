@@ -52,7 +52,7 @@ pub struct PackageContent {
 /// - Ids are lower case letters, digits and underscores.
 ///
 /// # Dependencies
-/// - crates/io/src/export_package.rs expands the templates and writes it.
+/// - crates/io/src/export_package.rs expands the templates and writes it
 ///
 /// # Do not
 /// - Store a path or a host name; the destination is chosen when it runs.

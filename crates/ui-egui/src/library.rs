@@ -367,7 +367,7 @@ impl App {
                 })
                 .response
                 .on_hover_text(t!("library.collection_browser.library_source.tip"))
-                .named("Library source");
+                .named(&t!("a11y.library_source"));
             if !self.library.path.is_empty() {
                 ui.label(t!(
                     "library.collection_browser.chosen_collection",
@@ -384,7 +384,9 @@ impl App {
                             .desired_width(360.0),
                     )
                     .on_hover_text(t!("library.collection_browser.search_names.tip"))
-                    .named("Search names, descriptions, keywords");
+                    .named(&t!(
+                        "library.collection_browser.search_names_descriptions_keywords"
+                    ));
                 if ui
                     .button(t!("library.collection_browser.search"))
                     .on_hover_text(t!("library.collection_browser.search.tip"))
@@ -430,7 +432,7 @@ impl App {
             if results.get("scan_truncated").and_then(Value::as_bool)==Some(true) {left.label(t!("library.collection_browser.directory_scan_reached_its_limit"));}
             let listed: Vec<Value> = results.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
             let shown: Vec<&Value> = listed.iter().filter(|item| entry_matches(item, &filter)).collect();
-            let response = left.add(crate::targets::text_field(&mut self.library.filter).hint_text(t!("library.collection_browser.filter_shown_results")).desired_width(240.0)).named("Filter shown results");
+            let response = left.add(crate::targets::text_field(&mut self.library.filter).hint_text(t!("library.collection_browser.filter_shown_results")).desired_width(240.0)).named(&t!("library.collection_browser.filter_shown_results"));
             let response = response.on_hover_text(t!("library.collection_browser.narrow_the_list_below_as.tip"));
             if left.button(t!("library.collection_browser.clear_filter")).on_hover_text(t!("library.collection_browser.clear_filter.tip")).clicked() || response.double_clicked() {self.library.filter.clear();}
             if !filter.is_empty() {left.label(t!("library.collection_browser.len_of_len2_listed_entries", len = shown.len(), len2 = listed.len()));}
@@ -457,7 +459,7 @@ impl App {
                         right.heading(&def.name);right.label(&def.description);
                         if right.add_enabled(preview.get("source_truncated").and_then(Value::as_bool)!=Some(true),egui::Button::new(t!("library.collection_browser.edit_a_copy"))).clicked() {let mut copy=def.clone();copy.name.push_str("_custom");self.library.editor.notice=Some(format!("Edited copy of {} from {}. KiCad-derived data credits the KiCad community contributors; custom sources retain their original license. Official collections: https://gitlab.com/kicad/libraries/kicad-symbols and https://gitlab.com/kicad/libraries/kicad-footprints.\n{}",def.name,path,include_str!("../../library/tests/fixtures/LICENSE-kicad-libraries.md")));self.library.editor.draft=Some(super::authoring::Draft::Footprint(copy));self.library_show_editor();}
                         self.library_preview(right,None,Some(&def));
-                        let name=def.name.clone();crate::model_transform::footprint_model_transform_panel(right, self, &name, &mut def);
+                        let name=def.name.clone();crate::model_transform::footprint_model_transform_panel(right, self, &name, &mut def, false);
                         right.label(t!("library.collection_browser.len_pads_len2_graphics", len = def.pads.len(), len2 = def.graphics.len()));
                         let supported=pcbcraft_doc::validate_footprint_support(&def);
                         if let Err(e)=&supported {right.label(e);}

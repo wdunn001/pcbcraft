@@ -59,7 +59,7 @@ fn fnv1a(text: &str) -> u32 {
 /// The table from the wire name the model uses to the MCP name the host runs.
 ///
 /// # Dependencies
-/// - `crates/assistant/src/api.rs` builds it in `ApiBackend::start` and reads it in `Worker::turn`.
+/// - crates/assistant/src/api.rs builds it in `ApiBackend::start` and reads it in `Worker::turn`
 ///
 /// # Do not
 /// - Add names by hand; the table comes from the tool list only.

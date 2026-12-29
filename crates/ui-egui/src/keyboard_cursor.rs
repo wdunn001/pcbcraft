@@ -1,8 +1,8 @@
-//! Grid-step keyboard cursor on the board tab: move, click, route and nudge parts.
+//! Grid-step keyboard cursor on the board tab: move, click and route.
 //!
 //! # Rules
 //! - Enter calls `canvas_click` at the cursor so route tools reuse the pointer path.
-//! - Arrow keys nudge the selected footprint only when the keyboard cursor is off.
+//! - Arrow keys move the keyboard cursor when it is on; selection nudge uses the keymap.
 //! - Keys act only while the board surface owns the keyboard (see `layout_board_owns_keyboard`).
 //! - Keys are ignored while a text field holds focus; the caller checks that first.
 //! - `K` and `L` follow the single-key shortcuts preference.
@@ -22,7 +22,7 @@ use pcbcraft_doc::Layer;
 const GRID: f64 = 0.5;
 
 impl App {
-    /// Handle board-only keys for the keyboard cursor and footprint nudge.
+    /// Handle board-only keys for the keyboard cursor.
     pub(super) fn keyboard_cursor_input(&mut self, ctx: &egui::Context) {
         if !matches!(self.tab, Tab::Pcb) {
             return;
@@ -148,20 +148,7 @@ impl App {
         if self.key_cursor.is_some() {
             return Some(KeyStep::Move(dx, dy));
         }
-        // A part never moves while a route is being drawn.
-        if !matches!(self.tool, Tool::Route(_)) && self.selected_footprint_for_nudge().is_some() {
-            return Some(KeyStep::Move(dx, dy));
-        }
         None
-    }
-
-    fn selected_footprint_for_nudge(&self) -> Option<Id> {
-        let id = self.selected?;
-        let fp = self.project.footprint(id)?;
-        if fp.locked == Some(true) {
-            return None;
-        }
-        Some(id)
     }
 
     /// Turn the keyboard cursor on or off.
@@ -182,34 +169,16 @@ impl App {
         snap(self.pcb.center)
     }
 
-    /// Move the keyboard cursor by whole grid steps, or nudge the selection.
+    /// Move the keyboard cursor by whole grid steps.
     pub(crate) fn keyboard_cursor_move(&mut self, dx_steps: i32, dy_steps: i32) {
-        if self.key_cursor.is_some() {
-            let Some(at) = self.key_cursor else {
-                return;
-            };
-            let next = snap(Point::new(
-                at.x + dx_steps as f64 * GRID,
-                at.y + dy_steps as f64 * GRID,
-            ));
-            self.key_cursor = Some(next);
-            return;
-        }
-        self.nudge_selected_footprint(dx_steps as f64 * GRID, dy_steps as f64 * GRID);
-    }
-
-    fn nudge_selected_footprint(&mut self, dx: f64, dy: f64) {
-        let Some(id) = self.selected_footprint_for_nudge() else {
+        let Some(at) = self.key_cursor else {
             return;
         };
-        let Some(fp) = self.project.footprint(id) else {
-            return;
-        };
-        let at = snap(Point::new(fp.position.x + dx, fp.position.y + dy));
-        self.run(
-            "footprint.move",
-            json!({"id": id, "position": {"x": at.x, "y": at.y}}),
-        );
+        let next = snap(Point::new(
+            at.x + dx_steps as f64 * GRID,
+            at.y + dy_steps as f64 * GRID,
+        ));
+        self.key_cursor = Some(next);
     }
 
     fn toggle_keyboard_route_layer(&mut self) {

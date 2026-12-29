@@ -32,6 +32,17 @@ h1#_top::before {
   overflow-wrap: anywhere;
   overflow-x: visible;
 }
+/* Starlight lays markdown tables out as scrollable blocks; long tool lists wrap instead. */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  overflow-x: visible;
+}
+.sl-markdown-content th,
+.sl-markdown-content td {
+  overflow-wrap: anywhere;
+}
 :focus-visible {
   outline: 3px solid var(--pc-gold);
   outline-offset: 2px;

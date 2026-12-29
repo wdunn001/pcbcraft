@@ -277,30 +277,45 @@ fn bounds_of_rings(rings: &[Vec<Point>]) -> (Point, Point) {
     (min, max)
 }
 
-pub fn stencil_cut_svg(p: &Project, options: &StencilOptions) -> Result<String, String> {
+fn stencil_cut_rings(
+    p: &Project,
+    layer: Layer,
+    options: &StencilOptions,
+) -> Result<Vec<Vec<Point>>, String> {
     p.validate()?;
     validate_stencil_options(options)?;
     let center_x = board_center_x(p);
     let mut rings: Vec<Vec<Point>> = Vec::new();
-    for layer in [Layer::Front, Layer::Back] {
-        for fp in &p.board.footprints {
-            let margin = paste_margin(p, fp);
-            for pad in &fp.pads {
-                if !pad_on_layer(fp, pad, layer) {
-                    continue;
+    for fp in &p.board.footprints {
+        let margin = paste_margin(p, fp);
+        for pad in &fp.pads {
+            if !pad_on_layer(fp, pad, layer) {
+                continue;
+            }
+            let openings = opening_rings(fp, pad, margin, options.reduction_pct, options.kerf_mm)
+                .ok_or_else(|| "a paste opening is out of range".to_string())?;
+            for mut ring in openings {
+                if layer == Layer::Back {
+                    mirror_ring_x(&mut ring, center_x);
                 }
-                let openings =
-                    opening_rings(fp, pad, margin, options.reduction_pct, options.kerf_mm)
-                        .ok_or_else(|| "a paste opening is out of range".to_string())?;
-                for mut ring in openings {
-                    if layer == Layer::Back {
-                        mirror_ring_x(&mut ring, center_x);
-                    }
-                    rings.push(ring);
-                }
+                rings.push(ring);
             }
         }
     }
+    Ok(rings)
+}
+
+/// Laser cut SVG for paste openings on one board face.
+///
+/// # Rules
+/// - Back openings are mirrored about the board centre like a bottom stencil.
+/// - An empty side still yields a minimal SVG; package writers skip empty sides.
+pub fn stencil_cut_svg(
+    p: &Project,
+    layer: Layer,
+    options: &StencilOptions,
+) -> Result<String, String> {
+    let rings = stencil_cut_rings(p, layer, options)?;
     let (min, max) = bounds_of_rings(&rings);
     let width = (max.x - min.x).max(0.001);
     let height = (max.y - min.y).max(0.001);
@@ -358,8 +373,10 @@ pub fn stencil_files(
     );
     let mut names = vec!["paste-top.gbr".to_string(), "paste-bottom.gbr".to_string()];
     if options.cut_file {
-        map.insert("stencil-cut.svg".into(), stencil_cut_svg(p, options)?);
-        names.push("stencil-cut.svg".into());
+        for (file, text) in stencil_cut_files(p, options)? {
+            names.push(file.clone());
+            map.insert(file, text);
+        }
     }
     let warnings = area_ratio_warnings(p, options)?;
     let manifest = stencil_manifest_text(
@@ -368,6 +385,27 @@ pub fn stencil_files(
         &warnings,
     )?;
     map.insert("manifest.json".into(), manifest);
+    Ok(map)
+}
+
+/// Stencil cut SVG files keyed by relative name; sides with no openings are omitted.
+pub fn stencil_cut_files(
+    p: &Project,
+    options: &StencilOptions,
+) -> Result<BTreeMap<String, String>, String> {
+    p.validate()?;
+    validate_stencil_options(options)?;
+    let mut map = BTreeMap::new();
+    for (layer, key) in [
+        (Layer::Front, "stencil-cut-top.svg"),
+        (Layer::Back, "stencil-cut-bottom.svg"),
+    ] {
+        let rings = stencil_cut_rings(p, layer, options)?;
+        if rings.is_empty() {
+            continue;
+        }
+        map.insert(key.into(), stencil_cut_svg(p, layer, options)?);
+    }
     Ok(map)
 }
 
@@ -467,13 +505,13 @@ mod stencil_tests {
         let fp = p.board.footprints.first_mut().ok_or("no footprint")?;
         fp.side = None;
         fp.rotation = 90.0;
-        let svg = stencil_cut_svg(&p, &StencilOptions::default())?;
+        let svg = stencil_cut_svg(&p, Layer::Front, &StencilOptions::default())?;
         assert!(svg.contains("viewBox=\"29.6 17.4 0.8 1.2\""), "{svg}");
         let kerfed = StencilOptions {
             kerf_mm: 0.2,
             ..StencilOptions::default()
         };
-        let svg = stencil_cut_svg(&p, &kerfed)?;
+        let svg = stencil_cut_svg(&p, Layer::Front, &kerfed)?;
         assert!(svg.contains("viewBox=\"29.7 17.5 0.6 1\""), "{svg}");
         Ok(())
     }
@@ -503,11 +541,123 @@ mod stencil_tests {
         let mut p = back_smd_fixture()?;
         // Off the centre line of the 60 mm board, so the mirror moves the pad.
         p.board.footprints[0].position = Point::new(10.0, 20.0);
-        let svg = stencil_cut_svg(&p, &StencilOptions::default())?;
+        let svg = stencil_cut_svg(&p, Layer::Back, &StencilOptions::default())?;
         assert!(
             svg.contains("viewBox=\"49.4 19.6 1.2 0.8\""),
             "bottom pad appears mirrored in cut view: {svg}"
         );
+        Ok(())
+    }
+
+    fn smd_footprint(
+        footprint_id: u64,
+        component_id: u64,
+        position: Point,
+        side: Option<Layer>,
+    ) -> Footprint {
+        let pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            diameter: 0.8,
+            offset: Point::default(),
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::default(),
+                rotation: 0.0,
+                size: Point::new(1.2, 0.8),
+                layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+            castellated: Default::default(),
+            net: Default::default(),
+        };
+        Footprint {
+            id: footprint_id,
+            component: component_id,
+            position,
+            rotation: 0.0,
+            pads: vec![pad],
+            side,
+            ..Default::default()
+        }
+    }
+
+    fn smd_component(id: u64, reference: &str) -> pcbcraft_doc::Component {
+        pcbcraft_doc::Component {
+            id,
+            reference: reference.into(),
+            value: "part".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        }
+    }
+
+    fn paste_opening_path_count(svg: &str) -> Result<usize, String> {
+        let openings = svg
+            .split("<g id=\"paste-openings\"")
+            .nth(1)
+            .and_then(|chunk| chunk.split("</g>").next())
+            .ok_or("paste openings group missing")?;
+        Ok(openings.matches("<path ").count())
+    }
+
+    #[test]
+    fn stencil_cut_files_hold_one_side_per_drawing() -> Result<(), String> {
+        let mut p = Project::default();
+        // Same x so the bottom mirror differs from the top viewBox (not x=50, which mirrors to match).
+        let at = Point::new(10.0, 20.0);
+        p.board.footprints = vec![
+            smd_footprint(3, 1, at, None),
+            smd_footprint(4, 2, at, Some(Layer::Back)),
+        ];
+        p.components = vec![smd_component(1, "U1"), smd_component(2, "U2")];
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+        let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
+        assert_eq!(cuts.len(), 2, "both sides with paste each get a drawing");
+        let top = cuts.get("stencil-cut-top.svg").ok_or("top cut file")?;
+        let bottom = cuts
+            .get("stencil-cut-bottom.svg")
+            .ok_or("bottom cut file")?;
+        assert_eq!(paste_opening_path_count(top)?, 1);
+        assert_eq!(paste_opening_path_count(bottom)?, 1);
+        assert!(
+            top.contains("viewBox=\"9.4 19.6 1.2 0.8\""),
+            "top drawing keeps top coordinates: {top}"
+        );
+        assert!(
+            bottom.contains("viewBox=\"49.4 19.6 1.2 0.8\""),
+            "bottom drawing mirrors the back pad: {bottom}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_cut_files_omit_sides_with_no_openings() -> Result<(), String> {
+        let p = back_smd_fixture()?;
+        let cuts = stencil_cut_files(&p, &StencilOptions::default())?;
+        assert_eq!(cuts.len(), 1);
+        assert!(cuts.contains_key("stencil-cut-bottom.svg"));
+        assert!(!cuts.contains_key("stencil-cut-top.svg"));
         Ok(())
     }
 
@@ -522,19 +672,31 @@ mod stencil_tests {
         let manifest = files.get("manifest.json").ok_or("manifest")?;
         assert!(manifest.contains("area_ratio_warnings"));
         assert!(files.contains_key("paste-top.gbr"));
-        assert!(files.contains_key("stencil-cut.svg"));
+        assert!(files.contains_key("stencil-cut-bottom.svg"));
         Ok(())
     }
 
     #[test]
     fn stencil_package_writes_paste_and_cut_for_sample_led_board() -> Result<(), String> {
         let json = include_str!("../tests/fixtures/sample_led_panel_base.json");
-        let p: Project = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut p: Project = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        // The LED sample is through-hole only; add one back SMD so cut export has a side to write.
+        p.board.footprints.push(smd_footprint(
+            15,
+            16,
+            Point::new(30.0, 20.0),
+            Some(Layer::Back),
+        ));
+        p.components.push(smd_component(16, "U4"));
+        crate::test_support::embed_pad_geometry(&mut p);
         p.validate()?;
         let files = stencil_files(&p, &StencilOptions::default())?;
         assert!(files.contains_key("paste-top.gbr"));
         assert!(files.contains_key("paste-bottom.gbr"));
-        assert!(files.contains_key("stencil-cut.svg"));
+        assert!(
+            files.contains_key("stencil-cut-bottom.svg"),
+            "cut files are per side"
+        );
         let manifest = files.get("manifest.json").ok_or("manifest")?;
         assert!(manifest.contains("area_ratio_warnings"));
         Ok(())

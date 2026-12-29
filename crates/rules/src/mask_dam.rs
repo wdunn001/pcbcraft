@@ -19,8 +19,8 @@
 //!
 //! # Do not
 //! - Flag pairs where one pad is exposed or notched; mask_web owns them.
-use super::Finding;
 use super::pad_kinds::{openings, ring_gap};
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Layer, Project};
 
 /// `mask_dam` findings for plain pad pairs with too-thin mask bridges.
@@ -68,6 +68,7 @@ pub(crate) fn mask_dam_findings(project: &Project) -> Vec<Finding> {
                         ),
                         objects: vec![a.footprint, b.footprint],
                         hint: Some("Move the pads apart, or ask the maker for a thinner mask bridge.".into()),
+                        markers: FindingMarkers::default(),
                     });
                 }
             }

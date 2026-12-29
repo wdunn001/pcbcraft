@@ -8,11 +8,13 @@
 //! # Dependencies
 //! - crates/doc/src/machine_profile.rs (`MachineProfile`)
 //! - crates/ui-egui/src/library_workspace/machines.rs (the library list)
-//! - crates/engine/src/lib.rs (`machine.install`, `machine.set`, `machine.remove`)
+//! - crates/engine/src/lib.rs for `machine.install`
+//! - crates/engine/src/lib.rs for `machine.set`
+//! - crates/engine/src/lib.rs for `machine.remove`
 //!
 //! # Do not
 //! - Invent machines; the list is whatever the machine library holds.
-use super::{SELECT_WIDE, TEXT_WIDTH, ghost, mm_spec, note, num};
+use super::{SELECT_WIDE, TEXT_WIDTH, control_width, ghost, mm_spec, note, num};
 use crate::ui_kit::button::{self, Size};
 use crate::ui_kit::card::card_flush;
 use crate::ui_kit::empty_state::empty_state;
@@ -87,22 +89,20 @@ impl App {
         let mut remove: Option<String> = None;
         let mut edit: Option<String> = None;
         let profiles = self.project.machine_profiles.clone();
-        card_flush(
-            ui,
-            &t!("settings.project.machines.title"),
-            None,
-            |ui| {
-                let labels: Vec<&str> = list.iter().map(|(_, n)| n.as_str()).collect();
-                if labels.is_empty() {
-                    return;
-                }
-                let id = list[pick.get()].0.clone();
-                let taken = taken_ids.contains(&id);
-                let tip = if taken {
-                    t!("settings.project.machines.add.disabled_tip")
-                } else {
-                    t!("settings.project.machines.add.tip")
-                };
+        let library_pick_in_body = ui.available_width() < 480.0;
+        let draw_library_pick = |ui: &mut egui::Ui, stack: bool| {
+            let labels: Vec<&str> = list.iter().map(|(_, n)| n.as_str()).collect();
+            if labels.is_empty() {
+                return;
+            }
+            let id = list[pick.get()].0.clone();
+            let taken = taken_ids.contains(&id);
+            let tip = if taken {
+                t!("settings.project.machines.add.disabled_tip")
+            } else {
+                t!("settings.project.machines.add.tip")
+            };
+            let pick_row = |ui: &mut egui::Ui| {
                 if button::secondary_button(
                     ui,
                     Some(icons::PLUS),
@@ -123,11 +123,30 @@ impl App {
                     &labels,
                     &t!("settings.project.machines.pick"),
                     &t!("settings.project.machines.pick.tip"),
-                    SELECT_WIDE,
+                    control_width(ui, SELECT_WIDE),
                 );
                 pick.set(at);
+            };
+            if stack {
+                ui.vertical(pick_row);
+            } else {
+                pick_row(ui);
+            }
+        };
+        card_flush(
+            ui,
+            &t!("settings.project.machines.title"),
+            None,
+            |ui| {
+                if !library_pick_in_body {
+                    draw_library_pick(ui, false);
+                }
             },
             |ui| {
+                if library_pick_in_body {
+                    draw_library_pick(ui, true);
+                    ui.add_space(theme::SPACE[2]);
+                }
                 if profiles.is_empty() {
                     ui.add_space(theme::SPACE[4]);
                     if empty_state(
@@ -236,7 +255,7 @@ impl App {
                 ui,
                 ("machine-name", &id),
                 &profile.name,
-                TEXT_WIDTH,
+                control_width(ui, TEXT_WIDTH),
                 &name,
                 &t!("settings.project.machines.name.tip"),
             )
@@ -251,7 +270,7 @@ impl App {
                 ui,
                 ("machine-notes", &id),
                 &profile.notes,
-                TEXT_WIDTH,
+                control_width(ui, TEXT_WIDTH),
                 &name,
                 &t!("settings.project.machines.notes.tip"),
             )

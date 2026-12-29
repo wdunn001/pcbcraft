@@ -11,9 +11,16 @@
 //! # Dependencies
 //! - crates/engine/src/scope.rs
 //! - crates/engine/src/wirelength.rs
+//! - crates/engine/src/layout/layout_placement.rs
 //! - crates/rules/src/lib.rs
 //! - crates/doc/src/lib.rs
+mod layout_placement;
+
 use super::{CommandSpec, Error, schema};
+
+fn parse_params<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, Error> {
+    super::parse(params)
+}
 use crate::scope::{self, Scope};
 use crate::wirelength;
 use pcbcraft_doc::{Footprint, Id, Project};
@@ -31,7 +38,7 @@ pub const MAX_CANDIDATES: usize = 16;
 
 /// True for the layout read commands.
 pub(super) fn handles(command: &str) -> bool {
-    command == "layout.report" || command == "layout.place_suggest"
+    command == "layout.report" || command == "layout.place_suggest" || command == "layout.rules_for"
 }
 
 /// True for layout commands that mutate the design.
@@ -47,8 +54,18 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             input_schema: schema(json!({"scope": scope::schema()}), &["scope"]),
         },
         CommandSpec {
+            id: "layout.rules_for",
+            description: "Read which anchor-and-satellite placement rule applies to a placed component, with the anchor part and distance limit when one exists. Changes nothing",
+            input_schema: schema(
+                json!({
+                    "component": {"type": "integer", "description": "placed component id to inspect"}
+                }),
+                &["component"],
+            ),
+        },
+        CommandSpec {
             id: "layout.place_suggest",
-            description: "Rule-driven placement candidates for a satellite part near an anchor part. For decoupling capacitors, returns positions within the decoupling distance of the anchor's power pin, scored by proximity. Changes nothing; returns a score table for the caller to choose from",
+            description: "Rule-driven placement candidates for a satellite part near an anchor part. For decoupling capacitors, returns positions within the decoupling distance of the anchor's power pin, scored by wirelength. Changes nothing; returns a score table for the caller to choose from",
             input_schema: schema(
                 json!({
                     "satellite": {"type": "integer", "description": "component id to place"},
@@ -95,7 +112,8 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, E
             let scope = Scope::from_value(p, params.get("scope").unwrap_or(&Value::Null))?;
             report(p, &scope)
         }
-        "layout.place_suggest" => place_suggest(p, params),
+        "layout.rules_for" => layout_placement::rules_for(p, params),
+        "layout.place_suggest" => layout_placement::suggest(p, params),
         _ => Err(Error::Invalid(format!("unknown layout command: {command}"))),
     }
 }
@@ -360,133 +378,6 @@ fn report(p: &Project, scope: &Scope) -> Result<Value, Error> {
         "off_board": off_board,
         "overlaps": overlapping,
     }))
-}
-
-/// Placement candidates for a satellite part near an anchor part.
-///
-/// # Rules
-/// - For decoupling capacitors, finds the anchor's power pin and returns
-///   positions within the decoupling distance, scored by proximity.
-/// - Returns an empty list when no valid position exists within the rule distance.
-/// - Never moves the part; the caller must call `layout.place_apply` separately.
-///
-/// # Dependencies
-/// - crates/doc/src/lib.rs `DecouplingRule` supplies the distance limit.
-///
-/// # Do not
-/// - Change the project state.
-/// - Return more than `MAX_CANDIDATES` positions.
-fn place_suggest(p: &Project, params: &Value) -> Result<Value, Error> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Params {
-        satellite: Id,
-        anchor: Option<Id>,
-        rule: Option<String>,
-    }
-    let a: Params = super::parse(params)?;
-    let rule = a.rule.as_deref().unwrap_or("decoupling");
-
-    // Validate satellite exists and is placed.
-    let sat_component = p
-        .component(a.satellite)
-        .ok_or_else(|| Error::Invalid(format!("no component with id {}", a.satellite)))?;
-    if !p
-        .board
-        .footprints
-        .iter()
-        .any(|f| f.component == a.satellite)
-    {
-        return Err(Error::Invalid(format!(
-            "component {} is not placed on the board",
-            sat_component.reference
-        )));
-    }
-
-    // For decoupling, find the anchor IC and its power pin.
-    if rule == "decoupling" {
-        let anchor_id = match a.anchor {
-            Some(id) => id,
-            None => {
-                return Err(Error::Invalid(
-                    "anchor component id is required for decoupling placement".into(),
-                ));
-            }
-        };
-        let anchor_component = p
-            .component(anchor_id)
-            .ok_or_else(|| Error::Invalid(format!("no component with id {}", anchor_id)))?;
-        let anchor_fp = p
-            .board
-            .footprints
-            .iter()
-            .find(|f| f.component == anchor_id)
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "component {} is not placed on the board",
-                    anchor_component.reference
-                ))
-            })?;
-
-        // Find the power pin of the anchor.
-        let power_pin = anchor_component
-            .pins
-            .iter()
-            .find(|pin| pin.electrical_type == "power_in")
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "component {} has no power_in pin for decoupling placement",
-                    anchor_component.reference
-                ))
-            })?;
-
-        // Get the world position of the power pin pad.
-        let pin_point = anchor_fp.pad_position(&power_pin.number).ok_or_else(|| {
-            Error::Invalid(format!(
-                "pin {} of {} is not placed",
-                power_pin.number, anchor_component.reference
-            ))
-        })?;
-
-        // Generate candidate positions around the power pin within the decoupling distance.
-        let max_dist = p.decoupling.max_distance_mm;
-        let mut candidates = vec![];
-        // Try 8 directions around the pin.
-        let angles = [0.0_f64, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
-        for angle in angles {
-            let rad = angle.to_radians();
-            let dx = max_dist * rad.cos();
-            let dy = max_dist * rad.sin();
-            let candidate_pos = Point::new(pin_point.x + dx, pin_point.y + dy);
-            // Score: 0 is perfect (at the pin), 1 is at the max distance.
-            let score = r(candidate_pos.distance(pin_point) / max_dist);
-            candidates.push(json!({
-                "position": {"x": r(candidate_pos.x), "y": r(candidate_pos.y)},
-                "score": score,
-                "distance_mm": r(candidate_pos.distance(pin_point)),
-            }));
-        }
-        // Sort by score (ascending).
-        candidates.sort_by(|a, b| {
-            let sa = a["score"].as_f64().unwrap_or(1.0);
-            let sb = b["score"].as_f64().unwrap_or(1.0);
-            sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        candidates.truncate(MAX_CANDIDATES);
-
-        Ok(json!({
-            "satellite": {"id": a.satellite, "reference": sat_component.reference},
-            "anchor": {"id": anchor_id, "reference": anchor_component.reference, "pin": power_pin.number},
-            "rule": "decoupling",
-            "max_distance_mm": max_dist,
-            "candidates": candidates,
-        }))
-    } else {
-        Err(Error::Invalid(format!(
-            "placement rule '{}' is not implemented yet",
-            rule
-        )))
-    }
 }
 
 /// Apply a placement suggestion to a component.

@@ -30,6 +30,18 @@ export const STATUSES = {
 };
 
 const EVIDENCE = /^(command|mcp|test|issue|file):(\S.*)$/;
+
+/** Lower-case slug for a feature id. Matches `feature_id` in xtask status-data. */
+export function featureId(entry) {
+  if (typeof entry?.id === 'string' && entry.id.trim()) return entry.id.trim();
+  const text = `${entry.area ?? ''} ${entry.name ?? ''}`;
+  let out = '';
+  for (const c of text) {
+    if (/[a-z0-9]/i.test(c)) out += c.toLowerCase();
+    else if (!out.endsWith('-') && out.length > 0) out += '-';
+  }
+  return out.replace(/-+$/, '');
+}
 const BANNED = /\b(kicad|altium|eagle|easyeda|orcad|allegro|librepcb|diptrace|proteus|autodesk|fusion 360)\b/i;
 
 /** All Rust source text under crates/ and apps/, or null outside a full checkout. */

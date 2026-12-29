@@ -24,6 +24,7 @@
 use crate::{
     App, Tab, file_dialogs::DialogState, files_home::Page, fonts, library_drop, t, theme, ui_kit,
 };
+use pcbcraft_datasheet::{HayroRenderer, PageRenderer, gate};
 use pcbcraft_io::OpenKind;
 use pcbcraft_io::formats::{FormatSpec, Run};
 use serde_json::json;
@@ -203,6 +204,7 @@ impl App {
             }
         }
         if self.host.takes_bytes() {
+            self.webfs_strip_dropped_pdfs(ctx);
             self.webfs_drop_frame(ctx);
         }
         if self.webfs.until.is_some_and(|until| now < until) {
@@ -218,6 +220,30 @@ impl App {
             Ok(pcbcraft_io::OpenKind::Project(baseline)) => self.compare_with(&baseline),
             Ok(_) => self.message = t!("webfs.not_a_design", name = name),
             Err(e) => self.message = t!("webfs.open_failed", name = name, reason = e),
+        }
+    }
+
+    /// Pull PDF drops out of egui's list so the library aside does not also claim them.
+    fn webfs_strip_dropped_pdfs(&mut self, ctx: &egui::Context) {
+        if self.import_window_open() {
+            return;
+        }
+        let dropped = ctx.input_mut(|i| {
+            let mut taken = Vec::new();
+            i.raw.dropped_files.retain(|file| {
+                let name = library_drop::dropped_file_name(file);
+                if name.to_ascii_lowercase().ends_with(".pdf") {
+                    taken.push(file.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            taken
+        });
+        let inbox = Arc::clone(&self.webfs.dropped_inbox);
+        for file in dropped {
+            library_drop::read(file, Arc::clone(&inbox), ctx.clone());
         }
     }
 
@@ -257,6 +283,9 @@ impl App {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());
             for file in dropped {
                 let name = library_drop::dropped_file_name(&file);
+                if name.to_ascii_lowercase().ends_with(".pdf") {
+                    continue;
+                }
                 if library_active && library_drop::is_library_file(&name) {
                     continue;
                 }
@@ -330,6 +359,55 @@ impl App {
     /// Open a design or PDF from bytes, the one path the picker and drag and drop share.
     pub(crate) fn webfs_open_bytes(&mut self, name: &str, bytes: &[u8], ctx: &egui::Context) {
         if name.to_ascii_lowercase().ends_with(".pdf") {
+            let attach_url = if self.host.takes_bytes() && self.library_link_out_on_screen() {
+                self.datasheet
+                    .http_source_for_cache_attach()
+                    .map(str::to_owned)
+            } else {
+                None
+            };
+            if let Some(url) = attach_url {
+                if let Err(reason) = gate::validate_pdf_bytes(bytes) {
+                    self.message = t!("webfs.open_failed", name = name, reason = reason);
+                    return;
+                }
+                match HayroRenderer.open(bytes) {
+                    Ok(_) => {
+                        self.open_library_collections();
+                        self.library.editor.mode = 1;
+                        let recovery_chars = serde_json::to_string(&self.project)
+                            .map(|text| text.len())
+                            .unwrap_or(0);
+                        match crate::browser::store_pdf(
+                            bytes.to_vec(),
+                            Some(url.as_str()),
+                            recovery_chars,
+                        ) {
+                            Ok(()) => {
+                                self.datasheet.open_source(ctx, url);
+                                self.message = t!("webfs.datasheet_attached");
+                            }
+                            Err(err) => {
+                                let reason = crate::browser::browser_cache_message(&err);
+                                if let Err(e) = self.datasheet.open_attached_bytes(&url, bytes) {
+                                    self.message = t!("webfs.open_failed", name = name, reason = e);
+                                } else {
+                                    self.message =
+                                        t!("webfs.datasheet_open_not_saved", reason = reason);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.message = t!("webfs.open_failed", name = name, reason = e.to_string());
+                    }
+                }
+                return;
+            }
+            if let Err(reason) = gate::validate_pdf_bytes(bytes) {
+                self.message = t!("webfs.open_failed", name = name, reason = reason);
+                return;
+            }
             let failure = self
                 .datasheet_pane
                 .open_bytes(name.to_owned(), bytes.to_vec(), ctx);

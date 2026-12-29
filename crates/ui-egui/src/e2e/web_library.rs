@@ -12,15 +12,37 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 type Asked = Arc<Mutex<Vec<HttpRequest>>>;
+type KeywordQueries = Arc<Mutex<Vec<String>>>;
 
-struct Page(Asked);
+struct Page {
+    asked: Asked,
+    keywords: KeywordQueries,
+}
 
 /// Contract: crates/library/src/web_http.rs
 impl HttpDispatch for Page {
     fn start(&self, request: &HttpRequest) {
-        if let Ok(mut asked) = self.0.lock() {
+        if let Ok(mut asked) = self.asked.lock() {
             asked.push(request.clone());
         }
+        if request.url.ends_with("/search/keyword") {
+            record_keyword_query(&self.keywords, &request.body);
+        }
+    }
+}
+
+fn record_keyword_query(keywords: &KeywordQueries, body: &[u8]) {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    let Some(query) = value.get("Keywords").and_then(serde_json::Value::as_str) else {
+        return;
+    };
+    if let Ok(mut seen) = keywords.lock() {
+        seen.push(query.to_owned());
     }
 }
 
@@ -36,6 +58,7 @@ struct Web {
     app: App,
     route: Arc<WebHttp>,
     asked: Asked,
+    keywords: KeywordQueries,
     sent: Vec<String>,
     /// What the recorded Mouser search answers.
     mouser: &'static str,
@@ -45,8 +68,12 @@ fn web(store: Arc<MemoryKeyStore>) -> Web {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let offline = Arc::new(AtomicBool::new(false));
     let asked = Asked::default();
+    let keywords = KeywordQueries::default();
     let route = Arc::new(WebHttp::new(
-        Box::new(Page(asked.clone())),
+        Box::new(Page {
+            asked: asked.clone(),
+            keywords: keywords.clone(),
+        }),
         WEB_HOSTS,
         offline.clone(),
     ));
@@ -68,6 +95,7 @@ fn web(store: Arc<MemoryKeyStore>) -> Web {
         app,
         route,
         asked,
+        keywords,
         sent: Vec::new(),
         mouser: include_str!("../../../library/tests/fixtures/sources/mouser_search.json"),
     }
@@ -84,24 +112,7 @@ impl Web {
     fn shows(&mut self, needle: &str) -> Result<bool, String> {
         let started = pcbcraft_clock::instant_now();
         loop {
-            let asked: Vec<HttpRequest> = self
-                .asked
-                .lock()
-                .map(|mut a| std::mem::take(&mut *a))
-                .unwrap_or_default();
-            for request in asked {
-                let body = if request.url.ends_with("/oauth2/token") {
-                    include_str!("../../../library/tests/fixtures/sources/digikey_token.json")
-                } else if request.url.ends_with("/search/keyword") {
-                    include_str!("../../../library/tests/fixtures/sources/digikey_search.json")
-                } else if request.url.starts_with("https://api.mouser.com/") {
-                    self.mouser
-                } else {
-                    return Err(format!("not recorded: {}", request.url));
-                };
-                self.sent.push(request.url.clone());
-                self.route.answer(&request, Ok(response(200, body)));
-            }
+            self.answer_pending()?;
             if paints_text_tall(&self.ctx, &mut self.app, needle)? {
                 return Ok(true);
             }
@@ -121,6 +132,59 @@ impl Web {
             text,
         )?;
         self.frames(4);
+        Ok(())
+    }
+
+    fn keyword_queries(&self) -> Result<Vec<String>, String> {
+        self.keywords
+            .lock()
+            .map(|q| q.clone())
+            .map_err(|e| e.to_string())
+    }
+
+    fn reply(&mut self, request: &HttpRequest) -> Result<(), String> {
+        let body = if request.url.ends_with("/oauth2/token") {
+            include_str!("../../../library/tests/fixtures/sources/digikey_token.json")
+        } else if request.url.ends_with("/search/keyword") {
+            include_str!("../../../library/tests/fixtures/sources/digikey_search.json")
+        } else if request.url.starts_with("https://api.mouser.com/") {
+            self.mouser
+        } else {
+            return Err(format!("not recorded: {}", request.url));
+        };
+        self.sent.push(request.url.clone());
+        self.route.answer(request, Ok(response(200, body)));
+        Ok(())
+    }
+
+    /// Answer the pending browser requests that match `pick`.
+    fn answer_matching(&mut self, pick: impl Fn(&HttpRequest) -> bool) -> Result<(), String> {
+        let asked: Vec<HttpRequest> = self
+            .asked
+            .lock()
+            .map(|mut a| std::mem::take(&mut *a))
+            .map_err(|e| e.to_string())?;
+        let mut keep = Vec::new();
+        for request in asked {
+            if pick(&request) {
+                self.reply(&request)?;
+            } else {
+                keep.push(request);
+            }
+        }
+        let mut slot = self.asked.lock().map_err(|e| e.to_string())?;
+        slot.extend(keep);
+        Ok(())
+    }
+
+    /// Play back every request the page was asked for so far, like the browser would.
+    fn answer_pending(&mut self) -> Result<(), String> {
+        self.answer_matching(|_| true)
+    }
+
+    fn push_search_char(&mut self, ch: char) -> Result<(), String> {
+        self.app.part_search.push(ch);
+        frame(&self.ctx, &mut self.app, vec![], egui::Modifiers::NONE);
         Ok(())
     }
 }
@@ -191,6 +255,66 @@ fn a_newcomer_on_the_web_opens_the_digikey_key_card_when_wanted() -> Result<(), 
     assert!(
         paints_text_tall(&web.ctx, &mut web.app, steps)?,
         "a click on the title opens the card"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_the_web_waits_while_typing_after_a_partial_search() -> Result<(), String> {
+    const PREFIX: &str = "RC";
+    const FINISHED: &str = "RC0603FR";
+    let mut web = web(stored(&[
+        (keys::DIGIKEY_CLIENT_ID, "fake-id"),
+        (keys::DIGIKEY_CLIENT_SECRET, "fake-secret"),
+    ])?);
+    web.frames(4);
+    for ch in PREFIX.chars() {
+        web.push_search_char(ch)?;
+    }
+    let asked = web.asked.clone();
+    assert!(
+        waits_until(&web.ctx, &mut web.app, |_| {
+            asked
+                .lock()
+                .ok()
+                .is_some_and(|pending| pending.iter().any(|r| r.url.ends_with("/oauth2/token")))
+        }),
+        "Digi-Key signs in before it searches"
+    );
+    web.answer_matching(|r| r.url.ends_with("/oauth2/token"))?;
+    let keywords = web.keywords.clone();
+    assert!(
+        waits_until(&web.ctx, &mut web.app, |_| {
+            keywords
+                .lock()
+                .ok()
+                .is_some_and(|q| q.iter().any(|s| s == PREFIX))
+        }),
+        "the prefix keyword search is dispatched after the pause"
+    );
+    for (i, ch) in "0603FR".chars().enumerate() {
+        web.push_search_char(ch)?;
+        if i == 2 {
+            web.answer_matching(|r| r.url.ends_with("/search/keyword"))?;
+            web.frames(4);
+            assert!(
+                !paints_text_tall(&web.ctx, &mut web.app, "Waiting for the reply.")?,
+                "a stale partial answer does not leave the dock on a wait note"
+            );
+        }
+        let queries = web.keyword_queries()?;
+        assert_eq!(
+            queries,
+            vec![PREFIX.to_owned()],
+            "no keyword search goes out for a half-typed part number"
+        );
+    }
+    web.frames(30);
+    let queries = web.keyword_queries()?;
+    assert_eq!(
+        queries,
+        vec![PREFIX.to_owned(), FINISHED.to_owned()],
+        "only the prefix and the finished part number were searched"
     );
     Ok(())
 }

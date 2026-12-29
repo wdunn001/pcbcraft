@@ -188,51 +188,60 @@ impl Clock for ClockProxy {
     }
 }
 
+/// Reads a JSON value that may be absent or `null` and substitutes `T::default()`.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 struct SearchResponse {
     #[serde(default, rename = "SearchResults")]
     search_results: Option<PartsWrapper>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Errors: Vec<ErrorJson>,
 }
 
 #[derive(Deserialize)]
 struct ErrorJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     ResourceKey: String,
 }
 
 #[derive(Default, Deserialize)]
 struct PartsWrapper {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Parts: Vec<PartJson>,
 }
 
 #[derive(Deserialize)]
 struct PartJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     ManufacturerPartNumber: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Manufacturer: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Availability: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     DataSheetUrl: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     ProductDetailUrl: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     PriceBreaks: Vec<PriceJson>,
 }
 
 #[derive(Deserialize)]
 struct PriceJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Quantity: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Price: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     Currency: String,
 }
 
@@ -305,4 +314,92 @@ fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts_from_json(body: &str) -> Result<Vec<PartResult>, String> {
+        let parsed: SearchResponse =
+            serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+        Ok(parsed
+            .search_results
+            .unwrap_or_default()
+            .Parts
+            .into_iter()
+            .filter_map(|p| part_from_part(p, 0))
+            .collect())
+    }
+
+    #[test]
+    fn null_text_fields_parse_as_empty() -> Result<(), String> {
+        let body = r#"{
+            "SearchResults": {
+                "Parts": [
+                    {
+                        "ManufacturerPartNumber": null,
+                        "Manufacturer": "Vishay",
+                        "Description": null,
+                        "Availability": "10 In Stock",
+                        "DataSheetUrl": null,
+                        "ProductDetailUrl": "https://example.invalid/p/1",
+                        "PriceBreaks": []
+                    },
+                    {
+                        "ManufacturerPartNumber": "GOOD-MPN",
+                        "Manufacturer": null,
+                        "Description": "still listed",
+                        "Availability": null,
+                        "DataSheetUrl": "",
+                        "ProductDetailUrl": null,
+                        "PriceBreaks": [
+                            {"Quantity": 1, "Price": "$1.00", "Currency": null}
+                        ]
+                    }
+                ]
+            },
+            "Errors": null
+        }"#;
+        let parts = parts_from_json(body)?;
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mpn, "GOOD-MPN");
+        assert!(parts[0].manufacturer.is_empty());
+        assert_eq!(parts[0].description, "still listed");
+        assert_eq!(parts[0].stock, 0);
+        assert_eq!(parts[0].price_breaks.len(), 1);
+        assert_eq!(parts[0].price_breaks[0].currency, "USD");
+        Ok(())
+    }
+
+    #[test]
+    fn a_null_part_list_gives_no_results() -> Result<(), String> {
+        let body = r#"{"SearchResults": {"Parts": null}, "Errors": []}"#;
+        let parts = parts_from_json(body)?;
+        assert!(parts.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_null_price_list_gives_a_part_without_prices() -> Result<(), String> {
+        let body = r#"{
+            "SearchResults": {
+                "Parts": [{
+                    "ManufacturerPartNumber": "ONLY-MPN",
+                    "Manufacturer": "Acme",
+                    "Description": "part",
+                    "Availability": "5 In Stock",
+                    "DataSheetUrl": "",
+                    "ProductDetailUrl": "",
+                    "PriceBreaks": null
+                }]
+            }
+        }"#;
+        let parts = parts_from_json(body)?;
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mpn, "ONLY-MPN");
+        assert!(parts[0].price_breaks.is_empty());
+        assert_eq!(parts[0].stock, 5);
+        Ok(())
+    }
 }

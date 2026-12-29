@@ -12,7 +12,7 @@
 //! # Dependencies
 //! - crates/library/src/datasheet_extract/ (`DatasheetExtractBundle`, `DatasheetSourceRecord`)
 //! - crates/ui-egui/src/datasheet/pane.rs (`Pane::show_source`)
-//! - crates/text/strings/en.json (`libws.ds.value*`)
+//! - crates/text/strings/en.json for `libws.ds.value*`
 //!
 //! # Do not
 //! - Invent a page or a rectangle for a value that carries none.

@@ -1,7 +1,7 @@
 //! Schematic netlist for simulation export and optional DC readouts in SI CSV.
 //!
 //! # Rules
-//! - Parts need `sim.model` (`R`, `V`, `I`; `C`, `L`, `D`, and `ignore` are skipped at DC).
+//! - Parts need `sim.model` (`R`, `V`, `I`, `C`, `L`; `L` is stamped as a short at DC; `C` is open at DC and omitted from the netlist; `D` and `ignore` are skipped).
 //! - Values come from `sim.value` when set, otherwise from `value`.
 //! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
 //! - Ground is the net named in `sim.ground`, or a net named `GND` or `0`.
@@ -103,13 +103,14 @@ pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> 
         if model.is_empty()
             || model.eq_ignore_ascii_case("ignore")
             || model.eq_ignore_ascii_case("D")
+            || model.eq_ignore_ascii_case("C")
         {
             continue;
         }
-        if model.eq_ignore_ascii_case("C") || model.eq_ignore_ascii_case("L") {
-            continue;
-        }
-        if !matches!(model.to_ascii_uppercase().as_str(), "R" | "V" | "I") {
+        if !matches!(
+            model.to_ascii_uppercase().as_str(),
+            "R" | "V" | "I" | "C" | "L"
+        ) {
             return Err(format!(
                 "{} has sim.model \"{model}\", which must be R, V, I, C, L, D or ignore",
                 comp.reference
@@ -164,7 +165,7 @@ pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> 
             continue;
         };
         let upper = model.trim().to_ascii_uppercase();
-        if upper.is_empty() || upper == "IGNORE" || upper == "D" || upper == "C" || upper == "L" {
+        if upper.is_empty() || upper == "IGNORE" || upper == "D" || upper == "C" {
             continue;
         }
         let value_text = comp
@@ -193,6 +194,12 @@ pub fn build_schematic_netlist(p: &Project) -> Result<SchematicNetlist, String> 
                 from: node_a,
                 to: node_b,
                 amps: value,
+            },
+            "L" => Element::Inductor {
+                name: comp.reference.clone(),
+                a: node_a,
+                b: node_b,
+                henries: value,
             },
             _ => continue,
         };

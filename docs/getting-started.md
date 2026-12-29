@@ -73,8 +73,8 @@ app and `--connect` on `pcbcraft-cli mcp`. Bind loopback only.
 5. Open **Checks**. Save `.pcbcraft`.
 
 Limits you will hit on this path: the router does not avoid obstacles; inspect
-clearance findings. Footprint moves do not drag copper. Wire crossings do not
-join logical nets.
+clearance findings. Tracks and vias joined to a pad follow when you move its
+footprint, in one undo step. Wire crossings do not join logical nets.
 
 `examples/dual-amplifier.pcbcraft` is a larger native sample (multi-unit op-amp,
 edited DIP8, front and back copper).

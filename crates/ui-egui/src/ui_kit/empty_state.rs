@@ -53,8 +53,8 @@ pub fn empty_state(
         ));
         (icon.0)(ui.painter(), r, t.muted);
         ui.add_space(theme::SPACE[1]);
-        ui.label(fonts::strong(title).color(t.text));
-        ui.label(fonts::text(fonts::Role::Body, message).color(t.muted));
+        ui.add(egui::Label::new(fonts::strong(title).color(t.text)).wrap());
+        ui.add(egui::Label::new(fonts::text(fonts::Role::Body, message).color(t.muted)).wrap());
         ui.add_space(theme::SPACE[1]);
         button::secondary_button(ui, None, button, tip, Size::Normal, true)
     })

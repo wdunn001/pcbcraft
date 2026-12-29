@@ -433,6 +433,7 @@ impl CadFile {
 /// - Add a network method to the default implementations.
 /// - Put keys or account data in a reference or provenance.
 /// # Implementations
+/// - crates/library/src/common.rs
 /// - crates/library/src/open_library.rs
 pub trait CadSource: Send + Sync {
     /// Short stable identifier used in cache keys and notices.

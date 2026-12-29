@@ -200,6 +200,7 @@ fn footer_plan(
 /// Show a modal dialog for one frame and report what happened.
 /// # Rules
 /// - `tab` is the selected tab index when `dialog.tabs` is not empty.
+/// - The body callback receives that index after the tab row updates, so its page matches the active tab on the same frame.
 /// - The body scrolls. Its height is bounded by 80 percent of the window.
 /// - Escape returns `Cancel` unless a popup is open. Enter returns `Primary` unless a text box is being typed in.
 /// - Clicks outside the dialog do nothing.
@@ -212,7 +213,7 @@ pub fn show(
     ctx: &Context,
     dialog: &Dialog<'_>,
     tab: &mut usize,
-    body: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui, usize),
 ) -> Outcome {
     show_with_extra(ctx, dialog, tab, None, false, body).0
 }
@@ -239,7 +240,7 @@ pub fn show_with_extra(
     tab: &mut usize,
     extra: Option<(&str, &str)>,
     suppress_shortcuts: bool,
-    body: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui, usize),
 ) -> (Outcome, bool) {
     let t = theme::tokens(ctx);
     let mut outcome = Outcome::Open;
@@ -343,7 +344,7 @@ pub fn show_with_extra(
                         .show(ui, |ui| {
                             ui.set_width(dialog.width - 2.0 * f32::from(BODY_PADDING));
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                            body(ui);
+                            body(ui, *tab);
                         });
                 });
             // Footer: optional extra left; note left of or above the action buttons.
@@ -524,7 +525,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                outcome = show(ui.ctx(), &spec, tab, |ui| {
+                outcome = show(ui.ctx(), &spec, tab, |ui, _| {
                     ui.label("Body");
                 });
             },
@@ -579,7 +580,7 @@ mod tests {
         };
         let mut draw = |outcome: &mut Outcome| {
             frame(&ctx, vec![], |ui| {
-                *outcome = show_with_extra(ui.ctx(), &spec, &mut tab, None, true, |ui| {
+                *outcome = show_with_extra(ui.ctx(), &spec, &mut tab, None, true, |ui, _| {
                     ui.label("Body");
                 })
                 .0;
@@ -590,7 +591,7 @@ mod tests {
         assert_eq!(outcome, Outcome::Open);
         outcome = Outcome::Open;
         frame(&ctx, key(Key::Enter), |ui| {
-            outcome = show_with_extra(ui.ctx(), &spec, &mut tab, None, true, |ui| {
+            outcome = show_with_extra(ui.ctx(), &spec, &mut tab, None, true, |ui, _| {
                 ui.label("Body");
             })
             .0;
@@ -617,7 +618,7 @@ mod tests {
         };
         let extra = Some(("Reset to defaults", "Reset the tab"));
         let mut draw = |ui: &mut Ui, suppress: bool| {
-            show_with_extra(ui.ctx(), &spec, &mut tab, extra, suppress, |ui| {
+            show_with_extra(ui.ctx(), &spec, &mut tab, extra, suppress, |ui, _| {
                 ui.label("Body");
             })
         };
@@ -673,7 +674,7 @@ mod tests {
         };
         let extra = Some(("Reset to defaults", "Reset the tab"));
         let mut draw = |ui: &mut Ui, suppress: bool| {
-            show_with_extra(ui.ctx(), &spec, &mut tab, extra, suppress, |ui| {
+            show_with_extra(ui.ctx(), &spec, &mut tab, extra, suppress, |ui, _| {
                 ui.label("Body");
             })
         };
@@ -729,7 +730,7 @@ mod tests {
             primary: ("Done", "Close"),
         };
         let mut draw = |ui: &mut Ui, suppress: bool| {
-            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui| {
+            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui, _| {
                 ui.label("Body");
             })
             .0
@@ -784,7 +785,7 @@ mod tests {
             primary: ("Done", "Close"),
         };
         let mut draw = |ui: &mut Ui, suppress: bool| {
-            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui| {
+            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui, _| {
                 ui.label("Body");
             })
             .0
@@ -839,7 +840,7 @@ mod tests {
             primary: ("Save", "Save"),
         };
         let mut draw = |ui: &mut Ui, suppress: bool| {
-            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui| {
+            show_with_extra(ui.ctx(), &spec, &mut tab, None, suppress, |ui, _| {
                 ui.label("Body");
             })
             .0
@@ -941,7 +942,7 @@ mod tests {
         };
         let extra = Some(("Reset to defaults", "Reset the tab"));
         frame(&ctx, vec![], |ui| {
-            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, extra, false, |ui| {
+            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, extra, false, |ui, _| {
                 ui.label("Body");
             });
         });
@@ -990,7 +991,7 @@ mod tests {
         };
         let extra = Some(("Reset to defaults", "Reset the tab"));
         frame(&ctx, vec![], |ui| {
-            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, extra, false, |ui| {
+            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, extra, false, |ui, _| {
                 ui.label("Body");
             });
         });
@@ -1038,7 +1039,7 @@ mod tests {
             primary: ("Save", "Save project settings"),
         };
         frame(&ctx, vec![], |ui| {
-            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, None, false, |ui| {
+            let _ = show_with_extra(ui.ctx(), &spec, &mut tab, None, false, |ui, _| {
                 ui.label("Body");
             });
         });

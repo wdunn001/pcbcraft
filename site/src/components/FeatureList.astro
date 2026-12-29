@@ -3,7 +3,8 @@
 // per-area pages. Each <li> carries data attributes the filter script reads.
 // Rules: proof is shown for every item; the evidence string is the claim's source.
 import StatusChip from './StatusChip.astro';
-import type { Feature } from '../lib/features';
+import StatusBadge from './status/StatusBadge.astro';
+import { featureId, type Feature } from '../lib/features';
 interface Props { items: Feature[] }
 const { items } = Astro.props;
 const proof = (e: string) => {
@@ -18,7 +19,10 @@ const proof = (e: string) => {
       <li class="feat" data-area={f.area} data-status={f.status} data-search={`${f.name} ${f.summary} ${f.evidence.join(' ')}`.toLowerCase()}>
         <div class="head">
           <h3>{f.name}</h3>
-          <StatusChip status={f.status} />
+          <div class="marks">
+            <StatusBadge id={featureId(f)} />
+            <StatusChip status={f.status} />
+          </div>
         </div>
         <p>{f.summary}</p>
         <p class="proof mono">
@@ -57,6 +61,12 @@ const proof = (e: string) => {
     align-items: flex-start;
     justify-content: space-between;
     gap: 0.5rem 0.75rem;
+  }
+  .marks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.5rem;
   }
   h3 {
     margin: 0 !important;

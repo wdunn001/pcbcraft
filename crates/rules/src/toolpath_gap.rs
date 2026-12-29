@@ -21,7 +21,7 @@
 //!   applies the project severity there.
 //! - Report segments from the same path_id; they are not a gap issue.
 
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_geom::segment_distance;
 
 /// Reference to one segment of a toolpath.
@@ -73,6 +73,7 @@ pub fn toolpath_gap_findings(
             ),
             objects: vec![],
             hint: Some("Split the toolpath into smaller batches.".into()),
+            markers: FindingMarkers::default(),
         }];
     }
 
@@ -102,6 +103,7 @@ pub fn toolpath_gap_findings(
                     ),
                     objects: vec![],
                     hint: Some("Move the toolpaths apart or reduce the clearance.".into()),
+                    markers: FindingMarkers::default(),
                 });
                 if result.len() >= 50 {
                     return result;

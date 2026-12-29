@@ -435,7 +435,8 @@ fn clean(s: &str) -> String {
 /// - Validates the flavour first; the caller validates the design.
 ///
 /// # Dependencies
-/// - crates/io/src/neoden_yy1.rs uses it for coordinates and rotation.
+/// - crates/io/src/neoden_yy1.rs uses it for coordinates
+/// - crates/io/src/placement_flavour.rs `flavour_rotation` applies the rotation policy
 ///
 /// # Do not
 /// - Format a number here; the caller rounds for its own file.

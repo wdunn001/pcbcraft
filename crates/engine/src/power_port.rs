@@ -44,6 +44,9 @@ pub(super) fn run(p: &mut Project, command: &str, params: &Value) -> Option<Resu
 
 fn move_port(p: &mut Project, params: &Value) -> Result<Value, Error> {
     let a: PowerPortMoveParams = parse(params)?;
+    if p.is_locked(a.id) {
+        return Err(Error::Invalid("the object is locked".into()));
+    }
     let bare = p
         .move_power_port(a.id, a.position)
         .map_err(Error::Invalid)?;

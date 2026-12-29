@@ -8,7 +8,7 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (Project, Footprint, Layer)
 //! - crates/ui-egui/src/parts_table.rs (calls layout_cells for each row)
-//! - crates/text/strings/en.json (parts_table.side_*)
+//! - crates/text/strings/en.json for parts_table.side_*
 //!
 //! # Do not
 //! - Write footprints from here; the grid only reads them.

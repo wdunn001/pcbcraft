@@ -1,17 +1,17 @@
-//! Keeps `USAGE` and workflow steps aligned with the dispatcher in `main.rs`.
+//! Keeps `USAGE` and workflow steps aligned with the dispatcher in `lib.rs`.
 //!
 //! # Rules
 //! - `DISPATCHED` is the set of first-argument names `run` accepts.
 //! - `docs` with a second argument `check` is one command, not `check` on its own.
 //!
 //! # Dependencies
-//! - xtask/src/main.rs
+//! - xtask/src/lib.rs
 //!
 //! # Do not
 //! - List a name in `USAGE` that is missing from `DISPATCHED`.
 //! - Let `DISPATCHED` drift from the `match action` arms in `run`.
 
-/// First-argument names handled by `run` in `main.rs`.
+/// First-argument names handled by `run` in `lib.rs`.
 pub const DISPATCHED: &[&str] = &[
     "a11y",
     "bench",
@@ -28,6 +28,7 @@ pub const DISPATCHED: &[&str] = &[
     "docs",
     "e2e",
     "fmt",
+    "guide-check",
     "help",
     "--help",
     "-h",
@@ -170,11 +171,11 @@ fn command_names_from_match_arm(line: &str) -> Vec<String> {
 pub fn dispatched_from_main_rs(source: &str) -> Result<Vec<String>, String> {
     let run_idx = source
         .find("fn run() -> Result<(), String>")
-        .ok_or_else(|| "xtask/src/main.rs: missing fn run".to_string())?;
+        .ok_or_else(|| "xtask/src/lib.rs: missing fn run".to_string())?;
     let match_needle = "match action {";
     let match_rel = source[run_idx..]
         .find(match_needle)
-        .ok_or_else(|| "xtask/src/main.rs: missing match action in run".to_string())?;
+        .ok_or_else(|| "xtask/src/lib.rs: missing match action in run".to_string())?;
     let brace_idx = run_idx + match_rel + match_needle.len() - 1;
     let body = source[brace_idx..].chars();
     let mut depth = 0usize;
@@ -193,7 +194,7 @@ pub fn dispatched_from_main_rs(source: &str) -> Result<Vec<String>, String> {
         }
     }
     if end == 0 {
-        return Err("xtask/src/main.rs: unclosed match action in run".to_string());
+        return Err("xtask/src/lib.rs: unclosed match action in run".to_string());
     }
     let block = &source[brace_idx + 1..brace_idx + end];
     let mut names = Vec::new();
@@ -208,7 +209,7 @@ pub fn dispatched_from_main_rs(source: &str) -> Result<Vec<String>, String> {
         }
     }
     if names.is_empty() {
-        return Err("xtask/src/main.rs: no dispatch arms in run".to_string());
+        return Err("xtask/src/lib.rs: no dispatch arms in run".to_string());
     }
     Ok(names)
 }
@@ -261,11 +262,11 @@ mod tests {
     }
 
     #[test]
-    fn dispatched_matches_run_in_main_rs() -> Result<(), String> {
+    fn dispatched_matches_run_in_lib_rs() -> Result<(), String> {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let main_rs =
-            std::fs::read_to_string(manifest.join("src/main.rs")).map_err(|e| e.to_string())?;
-        verify_dispatched_matches_main(&main_rs)?;
+        let lib_rs =
+            std::fs::read_to_string(manifest.join("src/lib.rs")).map_err(|e| e.to_string())?;
+        verify_dispatched_matches_main(&lib_rs)?;
         Ok(())
     }
 

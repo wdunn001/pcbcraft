@@ -4,6 +4,7 @@ use pcbcraft_geom::impedance as imp;
 use pcbcraft_geom::{Point, segment_distance};
 
 use crate::Finding;
+use crate::FindingMarkers;
 
 const DEFAULT_COPPER_MM: f64 = 0.035;
 /// Edge spacing at or below this multiple of the pair gap counts as coupled.
@@ -128,6 +129,7 @@ pub(crate) fn pair_property_findings(project: &Project, pair: &DiffPair) -> Vec<
                 ),
                 objects: vec![pair.net_p, pair.net_n],
                 hint: None,
+                markers: FindingMarkers::default(),
             });
         }
     }
@@ -143,6 +145,7 @@ pub(crate) fn pair_property_findings(project: &Project, pair: &DiffPair) -> Vec<
                 ),
                 objects: vec![pair.net_p, pair.net_n],
                 hint: None,
+                markers: FindingMarkers::default(),
             });
         }
     }
@@ -158,6 +161,7 @@ pub(crate) fn pair_property_findings(project: &Project, pair: &DiffPair) -> Vec<
                 ),
                 objects: vec![pair.net_p, pair.net_n],
                 hint: None,
+                markers: FindingMarkers::default(),
             });
         }
     }

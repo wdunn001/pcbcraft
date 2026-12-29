@@ -423,6 +423,23 @@ fn shape_svg_mm(shape: &Shape, p: &Project, bleed: f64) -> Result<String, String
                 coords.join(" ")
             ))
         }
+        Shape::EvenOddRegion(rings) => {
+            let mut out = String::new();
+            for points in rings {
+                if points.len() < 3 {
+                    continue;
+                }
+                let coords: Vec<String> = points
+                    .iter()
+                    .map(|pt| format!("{:.4},{:.4}", pt.x + bleed, pt.y + bleed))
+                    .collect();
+                out.push_str(&format!(
+                    "<polygon fill=\"none\" stroke=\"black\" stroke-width=\"0.05\" points=\"{}\"/>\n",
+                    coords.join(" ")
+                ));
+            }
+            Ok(out)
+        }
     }
 }
 

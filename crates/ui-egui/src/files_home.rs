@@ -211,7 +211,7 @@ impl App {
     /// True when the project has no file of its own yet: it was never saved
     /// and its path is still the placeholder name, so Save has to ask where.
     /// A path the person chose (a command-line file, a typed name) is written to directly.
-    fn project_never_saved(&self) -> bool {
+    pub(crate) fn project_never_saved(&self) -> bool {
         self.saved_revision.is_none()
             && self.path == DEFAULT_PROJECT_PATH
             && !Path::new(&self.path).exists()
@@ -344,6 +344,7 @@ impl App {
             return false;
         }
         self.path = path.clone();
+        self.si_focus = None;
         if self.tool_call("open", json!({"path": path})) {
             self.select(None);
             self.files_home.error.clear();
@@ -359,6 +360,7 @@ impl App {
     fn files_close_now(&mut self) {
         self.tool_call("new_design", json!({}));
         self.select(None);
+        self.si_focus = None;
         self.path = DEFAULT_PROJECT_PATH.into();
         self.saved_revision = None;
         self.files_home.page = Page::Home;
@@ -1087,7 +1089,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/engine/src/net_names.rs (`NetMerge` is the shape of each entry)
-    /// - crates/text/strings/en.json (`schematic.merge.notice`)
+    /// - crates/text/strings/en.json for `schematic.merge.notice`
     ///
     /// # Do not
     /// - Merge anything here: the engine already did, as one undo step.

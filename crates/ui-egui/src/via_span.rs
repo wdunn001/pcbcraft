@@ -83,7 +83,7 @@ impl App {
                         }
                     }
                 })
-                .response.named("Start layer")
+                .response.named(&t!("a11y.start_layer"))
                 .on_hover_text(
                     "The upper layer this via starts on. Through reaches both outer layers; blind ends on one outer layer; buried stays inside; micro is a shallow laser blind. Only layers the board allows are listed.",
                 );
@@ -99,7 +99,7 @@ impl App {
                         }
                     }
                 })
-                .response.named("End layer")
+                .response.named(&t!("a11y.end_layer"))
                 .on_hover_text(
                     "The lower copper layer this via touches. Only ends that fit the start layer are listed.",
                 );
@@ -174,7 +174,7 @@ impl App {
                         }
                     })
                     .response
-                    .named("New span start layer")
+                    .named(&t!("a11y.new_span_start_layer"))
                     .on_hover_text("Upper layer of the new span.");
                 ui.label("to");
                 egui::ComboBox::from_id_salt("via_span_add_to")
@@ -185,7 +185,7 @@ impl App {
                         }
                     })
                     .response
-                    .named("New span end layer")
+                    .named(&t!("a11y.new_span_end_layer"))
                     .on_hover_text("Lower layer of the new span.");
             });
             ui.data_mut(|d| d.insert_temp(key, (x, y)));

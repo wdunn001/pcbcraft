@@ -152,7 +152,7 @@ impl Project {
     /// - Reads the via's own coverings, else the board default.
     ///
     /// # Dependencies
-    /// - crates/doc/src/lib.rs `Project::via_span`, `Project::copper_layer_count`.
+    /// - crates/doc/src/lib.rs (`Project::via_span`, `Project::copper_layer_count`).
     ///
     /// # Do not
     /// - Cache the result; the span can change under it.

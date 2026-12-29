@@ -1,7 +1,8 @@
 ---
 // Home page card for one area: pad dot in the layer colour, up to four key points, link to
 // the area page. Rules: points come from features.yaml entries flagged `key`.
-import { keyPoints, type Area } from '../lib/features';
+import StatusBadge from './status/StatusBadge.astro';
+import { featureId, keyPoints, type Area } from '../lib/features';
 import { url } from '../lib/site';
 interface Props { area: Area }
 const { area } = Astro.props;
@@ -11,7 +12,12 @@ const points = keyPoints(area.id);
 <article class={`card t-${area.tone}`}>
   <p class="tag"><span class="pad"></span>{area.label}</p>
   <ul>
-    {points.map((p) => <li><span>{p.name}</span></li>)}
+    {points.map((p) => (
+      <li>
+        <span>{p.name}</span>
+        <StatusBadge id={featureId(p)} />
+      </li>
+    ))}
   </ul>
   <a class="more" href={url(`features/${area.id}/`)}>
     All {area.label.toLowerCase()} features<span class="sr-only"> (opens the feature page)</span> <span aria-hidden="true">→</span>
@@ -42,7 +48,9 @@ const points = keyPoints(area.id);
   }
   li {
     display: flex;
-    gap: 0.7rem;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.7rem;
     padding: 0.38rem 0;
     color: var(--pc-text);
     border-top: 1px solid var(--pc-line);

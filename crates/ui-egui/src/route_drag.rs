@@ -378,7 +378,7 @@ impl App {
 /// so the box is disabled, and says why, while 90 degree corners are selected.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/lib.rs` for `Preferences::route_shove` and `chamfer_corners`.
+/// - crates/ui-egui/src/lib.rs `Preferences` `route_shove` and `chamfer_corners`
 ///
 /// # Do not
 /// - Add a second place that edits `route_shove`.

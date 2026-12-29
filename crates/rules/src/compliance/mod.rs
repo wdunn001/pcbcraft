@@ -36,6 +36,7 @@ pub use responsible_sourcing::RESPONSIBLE_SOURCING_RULE_SET;
 pub use ruleset::{ComplianceRuleSet, ComplianceRuleSpec, bundled_export_and_trade, load_rule_set};
 pub use us_government::US_GOVERNMENT_NDAA_RULE_SET;
 
+use crate::FindingMarkers;
 use pcbcraft_doc::{Component, Declaration, DeclarationStatus, Project, date_le, valid_date};
 use serde::Serialize;
 
@@ -55,6 +56,8 @@ pub struct ComplianceFinding {
     pub objects: Vec<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manufacturer: Option<String>,
+    #[serde(default, skip_serializing_if = "FindingMarkers::is_empty")]
+    pub markers: FindingMarkers,
 }
 
 /// A finding that reports a failure to load a rule set.
@@ -74,6 +77,7 @@ pub(crate) fn load_failure(
         citation: "PCBCraft bundled compliance data".into(),
         objects: vec![],
         manufacturer: None,
+        markers: FindingMarkers::default(),
     }
 }
 
@@ -106,6 +110,7 @@ pub fn compliance_check(project: &Project) -> Vec<ComplianceFinding> {
                 citation: "PCBCraft compliance engine".into(),
                 objects: vec![],
                 manufacturer: None,
+                markers: FindingMarkers::default(),
             }),
         }
     }
@@ -187,6 +192,7 @@ pub(crate) fn push_unverified(
         citation: rule.citation.clone(),
         objects: vec![component_id],
         manufacturer: None,
+        markers: FindingMarkers::default(),
     });
 }
 
@@ -211,6 +217,7 @@ pub(crate) fn push_stale(
         citation: rule.citation.clone(),
         objects: vec![component_id],
         manufacturer: None,
+        markers: FindingMarkers::default(),
     });
 }
 
@@ -232,6 +239,7 @@ pub(crate) fn push_hit(
         citation: rule.citation.clone(),
         objects: vec![component_id],
         manufacturer: None,
+        markers: FindingMarkers::default(),
     });
 }
 
@@ -251,5 +259,6 @@ pub(crate) fn push_board_hit(
         citation: rule.citation.clone(),
         objects: vec![],
         manufacturer: None,
+        markers: FindingMarkers::default(),
     });
 }

@@ -18,7 +18,7 @@
 //! - crates/ui-egui/src/ui_kit/button.rs (`secondary_button`)
 //! - crates/ui-egui/src/ui_kit/card.rs (`card`)
 //! - crates/ui-egui/src/theme.rs (`Tokens`, `SPACE`)
-//! - crates/text/strings/en.json (`libws.ds.*`)
+//! - crates/text/strings/en.json for `libws.ds.*`
 //!
 //! # Do not
 //! - Download, read or cache a PDF from a frame.

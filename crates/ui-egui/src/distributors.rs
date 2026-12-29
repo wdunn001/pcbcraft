@@ -57,6 +57,8 @@ use std::sync::{Arc, Mutex};
 const SHORT_WAIT_SECS: u64 = 2;
 /// How often the window looks again while a route that cannot wait has requests out.
 const POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// Seconds the typed part search must sit still before distributors are asked.
+const SEARCH_DEBOUNCE_SECS: f64 = 0.4;
 /// A key test's answer while the route has not replied.
 const NOT_YET: &str = "not yet";
 
@@ -259,6 +261,12 @@ pub(super) struct Distributors {
     dirty: bool,
     asked: Option<Asked>,
     answer: Option<Answer>,
+    /// Last trimmed `part_search` seen by the dock search.
+    search_wanted: String,
+    /// `egui` time when `search_wanted` last changed.
+    search_changed_at: f64,
+    /// Set when a partial answer for the current query must be asked again without waiting.
+    search_retry: bool,
     /// One per entry of `VENDORS`.
     cards: Vec<Card>,
 }
@@ -365,6 +373,9 @@ impl App {
         }
         d.asked = None;
         d.answer = None;
+        d.search_wanted.clear();
+        d.search_changed_at = 0.0;
+        d.search_retry = false;
         self.distributors_expire();
     }
 
@@ -412,10 +423,12 @@ impl App {
     /// # Rules
     /// - Nothing is drawn when the host gave no key store.
     /// - No search runs with no key, offline, or for a query shorter than two letters.
+    /// - A new search waits until the query has been still for [`SEARCH_DEBOUNCE_SECS`].
     pub(super) fn distributor_parts(&mut self, ui: &mut egui::Ui) -> Vec<(PartResult, String)> {
         let Some((http, _)) = self.distributors.access.clone() else {
             return Vec::new();
         };
+        let now = ui.input(|i| i.time);
         self.distributors_refresh();
         for (index, vendor) in VENDORS.iter().enumerate() {
             if http.reaches(vendor.host) {
@@ -447,10 +460,19 @@ impl App {
         if query.chars().count() < 2 {
             return Vec::new();
         }
+        if self.distributors.search_wanted != query {
+            self.distributors.search_wanted = query.clone();
+            self.distributors.search_changed_at = now;
+            self.distributors.search_retry = false;
+        }
         if let Some(asked) = self.distributors.asked.take() {
             match asked.rx.try_recv() {
                 // Part of the answer is still on its way; ask again when it is in.
-                Ok(Ok(done)) if done["partial"] == true => {}
+                Ok(Ok(done)) if done["partial"] == true => {
+                    if asked.query == query {
+                        self.distributors.search_retry = true;
+                    }
+                }
                 Ok(done) => {
                     self.distributors.answer = Some(answer_of(asked.query, asked.offline, done));
                 }
@@ -474,25 +496,34 @@ impl App {
             // The switch moved while a search ran; its answer is for the other mode.
             self.distributors.asked = None;
         }
+        let debounce_ready = self.distributors.search_retry
+            || now - self.distributors.search_changed_at >= SEARCH_DEBOUNCE_SECS;
         if !answered && self.distributors.asked.is_none() && http.waiting() == 0 {
-            let sources = self.distributors.sources.clone();
-            let cache = self.distributors.cache.clone();
-            let asked = query.clone();
-            let route = http.clone();
-            let rx = library_dock::spawn_read(ui.ctx(), move || {
-                Ok(search_all(
-                    route.as_ref(),
-                    &sources,
-                    &cache,
-                    &asked,
+            if debounce_ready {
+                self.distributors.search_retry = false;
+                let sources = self.distributors.sources.clone();
+                let cache = self.distributors.cache.clone();
+                let asked = query.clone();
+                let route = http.clone();
+                let rx = library_dock::spawn_read(ui.ctx(), move || {
+                    Ok(search_all(
+                        route.as_ref(),
+                        &sources,
+                        &cache,
+                        &asked,
+                        offline,
+                    ))
+                });
+                self.distributors.asked = Some(Asked {
+                    query: query.clone(),
                     offline,
-                ))
-            });
-            self.distributors.asked = Some(Asked {
-                query: query.clone(),
-                offline,
-                rx,
-            });
+                    rx,
+                });
+            } else {
+                let remain = SEARCH_DEBOUNCE_SECS - (now - self.distributors.search_changed_at);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(remain));
+            }
         }
         let unfinished = !http.blocks() && !answered;
         if self.distributors.asked.is_some() || unfinished {

@@ -16,7 +16,7 @@
 //! - When a reference pour cannot be computed, the check refuses once with a plain message.
 //!
 //! Dependencies: `pcbcraft_doc::zone_fill`, `super::inside`, stackup rows on the board.
-use super::{Finding, inside};
+use super::{Finding, FindingMarkers, inside};
 use pcbcraft_doc::{Id, Layer, Project, Track};
 use pcbcraft_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,6 +95,7 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                     ),
                     objects: vec![*zone_id],
                     hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
+                    markers: FindingMarkers::default(),
                 });
                 return findings;
             }
@@ -128,6 +129,7 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                     ),
                     objects: vec![track.id],
                     hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
+                    markers: FindingMarkers::default(),
                 });
                 return findings;
             }
@@ -156,6 +158,7 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![track.id],
                 hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
+                markers: gap_marker(at),
             });
         }
         let rule = project
@@ -180,6 +183,7 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![track.id],
                 hint: Some("Join the pour pieces under the track, or keep the track over one of them.".into()),
+                markers: FindingMarkers::default(),
             });
         }
         if rule == Some("same_net_plane") && !reported_plane.contains(&track.net) {
@@ -209,6 +213,7 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                         ),
                         objects: vec![track.id],
                         hint: Some("Keep every track of this net over pour of one ground net.".into()),
+                        markers: gap_marker(point),
                     });
                     break;
                 }
@@ -241,6 +246,12 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![via.id],
                 hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
+                markers: stitch_suggestion(project, via.position, &ground, project.stitch_distance_mm)
+                    .map(|p| FindingMarkers {
+                        stitch_mm: Some([p.x, p.y]),
+                        ..FindingMarkers::default()
+                    })
+                    .unwrap_or_default(),
             });
         }
     }
@@ -394,6 +405,44 @@ fn has_stitch_near(project: &Project, at: Point, ground: &BTreeSet<Id>, radius: 
         .vias
         .iter()
         .any(|v| ground.contains(&v.net) && v.position.distance(at) <= radius + 1e-9)
+}
+
+fn gap_marker(at: Point) -> FindingMarkers {
+    FindingMarkers {
+        gap_mm: Some([at.x, at.y]),
+        ..FindingMarkers::default()
+    }
+}
+
+/// A point on the board where a ground via would satisfy the stitching distance.
+fn stitch_suggestion(
+    project: &Project,
+    at: Point,
+    ground: &BTreeSet<Id>,
+    radius: f64,
+) -> Option<Point> {
+    let mut nearest: Option<(f64, Point)> = None;
+    for via in &project.board.vias {
+        if !ground.contains(&via.net) {
+            continue;
+        }
+        let d = via.position.distance(at);
+        if d <= radius + 1e-9 {
+            return None;
+        }
+        if nearest.is_none_or(|(best, _)| d < best) {
+            nearest = Some((d, via.position));
+        }
+    }
+    let (_, target) = nearest?;
+    let dx = target.x - at.x;
+    let dy = target.y - at.y;
+    let len = dx.hypot(dy);
+    if len < 1e-9 {
+        return Some(at);
+    }
+    let step = radius.min(len);
+    Some(Point::new(at.x + dx / len * step, at.y + dy / len * step))
 }
 
 #[cfg(test)]

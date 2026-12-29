@@ -2,7 +2,7 @@
 use crate::model_compact::{cache_entry_name, decode_compact, encode_compact, source_digest};
 use crate::model_load::{
     LOADER_VERSION, LoadedModel, MAX_MODEL_BYTES, ModelError, load_model_with_part,
-    model_cache_key_solidcraft,
+    model_cache_key_solidcraft_path,
 };
 use crate::step_read::STEP_TOLERANCE_MM;
 use std::fs;
@@ -74,13 +74,23 @@ impl ImportCache {
         Self { root: None }
     }
 
-    /// Digest that names a cache entry: the file bytes alone for a whole file,
-    /// the bytes plus the part name when one part of the file is wanted.
+    fn is_solidcraft_path(path: &str) -> bool {
+        path.rsplit('.')
+            .next()
+            .is_some_and(|e| e.eq_ignore_ascii_case("solidcraft"))
+    }
+
+    /// Digest that names a cache entry: source bytes for plain files,
+    /// stub plus STEP sidecar content for companion projects.
     fn entry_digest(path: &str, source: &[u8], cad_part: Option<&str>) -> String {
+        if Self::is_solidcraft_path(path) {
+            let key = model_cache_key_solidcraft_path(path, source, cad_part);
+            return source_digest(key.content_digest.unwrap_or_default().as_bytes());
+        }
         match cad_part.filter(|p| !p.is_empty()) {
             None => source_digest(source),
             Some(part) => {
-                let key = model_cache_key_solidcraft(path, source, Some(part));
+                let key = model_cache_key_solidcraft_path(path, source, Some(part));
                 source_digest(key.content_digest.unwrap_or_default().as_bytes())
             }
         }
@@ -165,7 +175,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_load::load_model;
+    use crate::model_load::{load_model, load_model_with_part, model_cache_key_solidcraft_path};
 
     #[test]
     fn second_load_hits_the_disk_cache() -> Result<(), String> {
@@ -189,6 +199,128 @@ mod tests {
         assert_eq!(first, second);
         let mtime2 = path.metadata().map_err(|e| e.to_string())?.modified().ok();
         assert_eq!(mtime, mtime2, "a cache hit must not rewrite the file");
+        Ok(())
+    }
+
+    #[test]
+    fn solidcraft_cache_misses_when_step_sidecar_changes() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cache = ImportCache::open(dir.path().to_path_buf());
+        let def = pcbcraft_library::FootprintDefinition {
+            name: "T".into(),
+            pads: vec![pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: pcbcraft_geom::Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: pcbcraft_geom::Point::new(1.0, 1.0),
+                layers: vec!["F.Cu".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        def.validate().map_err(|e| e.to_string())?;
+        let (_proj, _step) =
+            crate::companion_cad::write_footprint_body(&def, dir.path(), "pkg", "body", 1.0)
+                .map_err(|e| e.to_string())?;
+        let stub_path = dir.path().join("pkg.solidcraft");
+        let stub = std::fs::read(&stub_path).map_err(|e| e.to_string())?;
+        let path = stub_path.to_str().ok_or("path")?;
+        let first_digest = {
+            let key = model_cache_key_solidcraft_path(path, &stub, None);
+            source_digest(key.content_digest.unwrap_or_default().as_bytes())
+        };
+        let first = cache
+            .load_or_convert_part(path, &stub, None)
+            .map_err(|e| e.0)?;
+        let step_path = dir.path().join("pkg.step");
+        std::fs::write(
+            &step_path,
+            include_bytes!("../tests/fixtures/offset_box.step"),
+        )
+        .map_err(|e| e.to_string())?;
+        let second_digest = {
+            let key = model_cache_key_solidcraft_path(path, &stub, None);
+            source_digest(key.content_digest.unwrap_or_default().as_bytes())
+        };
+        assert_ne!(
+            first_digest, second_digest,
+            "STEP edits change the companion disk-cache key"
+        );
+        let second = cache
+            .load_or_convert_part(path, &stub, None)
+            .map_err(|e| e.0)?;
+        let direct = load_model_with_part(path, &stub, None).map_err(|e| e.0)?;
+        assert_eq!(second, direct, "second load matches an uncached read");
+        assert_ne!(
+            first.positions, second.positions,
+            "a different STEP sidecar changes parsed geometry"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn solidcraft_cache_misses_when_stub_gains_parametric_features() -> Result<(), String> {
+        use serde_json::{Value, json};
+
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cache = ImportCache::open(dir.path().to_path_buf());
+        let def = pcbcraft_library::FootprintDefinition {
+            name: "T".into(),
+            pads: vec![pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: pcbcraft_geom::Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: pcbcraft_geom::Point::new(1.0, 1.0),
+                layers: vec!["F.Cu".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        def.validate().map_err(|e| e.to_string())?;
+        let (_proj, _step) =
+            crate::companion_cad::write_footprint_body(&def, dir.path(), "pkg", "body", 1.0)
+                .map_err(|e| e.to_string())?;
+        let stub_path = dir.path().join("pkg.solidcraft");
+        let stub = std::fs::read(&stub_path).map_err(|e| e.to_string())?;
+        let path = stub_path.to_str().ok_or("path")?;
+        let _first = cache
+            .load_or_convert_part(path, &stub, None)
+            .map_err(|e| e.0)?;
+        let mut value: Value = serde_json::from_slice(&stub).map_err(|e| e.to_string())?;
+        value
+            .as_object_mut()
+            .ok_or("object")?
+            .insert("features".into(), json!([{"id": 1, "type": "sketch"}]));
+        let edited = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        std::fs::write(&stub_path, &edited).map_err(|e| e.to_string())?;
+        let first_digest = {
+            let key = model_cache_key_solidcraft_path(path, &stub, None);
+            source_digest(key.content_digest.unwrap_or_default().as_bytes())
+        };
+        let second_digest = {
+            let key = model_cache_key_solidcraft_path(path, &edited, None);
+            source_digest(key.content_digest.unwrap_or_default().as_bytes())
+        };
+        assert_ne!(
+            first_digest, second_digest,
+            "parametric-only CAD saves change the disk-cache key"
+        );
+        match cache.load_or_convert_part(path, &edited, None) {
+            Err(message) => {
+                let text = message.0;
+                assert!(
+                    text.contains("no display geometry"),
+                    "parametric-only stub must not return a cached mesh: {text}"
+                );
+            }
+            Ok(_) => {
+                return Err("expected refusal when only parametric features were added".into());
+            }
+        }
         Ok(())
     }
 

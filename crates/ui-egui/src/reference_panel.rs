@@ -85,7 +85,7 @@ impl App {
                 .hint_text("PNG file path")
                 .desired_width(180.0),
         )
-        .named("PNG file path")
+        .named(&t!("a11y.png_file_path"))
         .on_hover_text("The path of a PNG picture on this computer, up to 4096 pixels on a side.");
         if ui
             .button("Attach PNG")
@@ -133,7 +133,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Opacity");
                 let resp = ui
-                    .add(egui::DragValue::new(&mut edit[0]).range(0.0..=1.0).speed(0.01)).named("Picture opacity")
+                    .add(egui::DragValue::new(&mut edit[0]).range(0.0..=1.0).speed(0.01)).named(&t!("a11y.picture_opacity"))
                     .on_hover_text("How strongly the picture shows through, from 0 (hidden) to 1 (solid).");
                 commit |= resp.drag_stopped() || resp.lost_focus();
                 ui.label("Size");
@@ -143,7 +143,7 @@ impl App {
                             .range(0.001..=100.0)
                             .speed(0.005)
                             .suffix(" mm/px"),
-                    ).named("Picture size")
+                    ).named(&t!("a11y.picture_size"))
                     .on_hover_text("Set how many millimetres one picture pixel covers; larger makes the picture bigger. From 0.001 to 100 millimetres per pixel.");
                 commit |= resp.drag_stopped() || resp.lost_focus();
             });
@@ -315,7 +315,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Threshold");
                 ui.add(egui::DragValue::new(&mut form.threshold).range(0..=255))
-                    .named("Threshold")
+                    .named(&t!("a11y.threshold"))
                     .on_hover_text(
                         "Pixels darker than this count as ink, from 0 to 255. Raise it to catch lighter greys.",
                     );
@@ -326,7 +326,7 @@ impl App {
                         .speed(0.01)
                         .suffix(" mm"),
                 )
-                .named("Smoothing")
+                .named(&t!("a11y.smoothing"))
                 .on_hover_text("Round off pixel steps; larger gives fewer, straighter corners. From 0 to 10 millimetres.");
             });
             if ui

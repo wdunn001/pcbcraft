@@ -170,7 +170,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/doc/src/lib.rs (ArtKind and the user layer list)
-    /// - crates/text/strings/en.json (the `draw.purpose.*` strings)
+    /// - crates/text/strings/en.json for the `draw.purpose.*` strings
     ///
     /// # Do not
     /// - Edit the project here.
@@ -347,8 +347,8 @@ impl App {
     ///   draws nothing.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` commands `track.add`, `zone.place`, `graphic.add`,
-    ///   `text.place` and `board.set_outline`.
+    /// - `crates/engine/src/lib.rs` commands (`track.add`, `zone.place`, `graphic.add`,
+    ///   `text.place` and `board.set_outline`).
     ///
     /// # Do not
     /// - Edit `self.project` here.

@@ -9,7 +9,8 @@
 //! command `board.layer_dotted_set`.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs (`board.layer_kind_set`, `board.layer_dotted_set`)
+//! - crates/engine/src/lib.rs for `board.layer_kind_set`
+//! - crates/engine/src/lib.rs for `board.layer_dotted_set`
 //! - crates/ui-egui/src/ui_kit/segmented.rs
 //! - crates/ui-egui/src/ui_kit/checkbox.rs
 //!
@@ -71,7 +72,8 @@ impl App {
     /// - Dotted flag uses a checkbox bound to the engine command.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs (`board.layer_kind_set`, `board.layer_dotted_set`)
+    /// - crates/engine/src/lib.rs for `board.layer_kind_set`
+    /// - crates/engine/src/lib.rs for `board.layer_dotted_set`
     ///
     /// # Do not
     /// - Call engine commands while the user is still editing.

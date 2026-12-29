@@ -8,7 +8,9 @@
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`LayerRecord`)
 //! - crates/doc/src/material.rs (`MATERIALS`)
-//! - crates/engine/src/lib.rs (`board.set_layer_record`, `board.stackup_add_pair`, `board.stackup_remove_layer`)
+//! - crates/engine/src/lib.rs for `board.set_layer_record`
+//! - crates/engine/src/lib.rs for `board.stackup_add_pair`
+//! - crates/engine/src/lib.rs for `board.stackup_remove_layer`
 //! # Do not
 //! - Compute outline vertices here. The engine owns the geometry.
 use super::{NUMBER_WIDTH, SELECT_WIDE, SELECT_WIDTH, mm_spec, note, num, secondary};

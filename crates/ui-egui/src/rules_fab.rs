@@ -1,6 +1,7 @@
 //! Fabrication limits in the Rules tab: the maker preset picker, one field
-//! per limit, the per-class via and pair numbers, and the class-to-class gap
-//! table. Every value is shown with a muted word saying where it came from.
+//! per limit, the per-class decoupling distance, via and pair numbers, and the
+//! class-to-class gap table. Every value is shown with a muted word saying
+//! where it came from.
 //!
 //! # Rules
 //! - Every change goes through an engine command; this file holds no rule data.
@@ -10,6 +11,7 @@
 //! # Dependencies
 //! - crates/doc/src/fab.rs
 //! - crates/engine/src/lib.rs#rules.preset_apply
+//! - crates/engine/src/lib.rs#rules.decoupling_set
 //! - crates/text/strings/en.json
 
 use super::*;
@@ -26,6 +28,8 @@ enum Kind {
     Ratio,
     /// Millimetres, 0 to 0.5 (plating allowance).
     Plating,
+    /// Decoupling pad-to-pad limit, 0.1 to 50 mm.
+    DecouplingDistance,
 }
 
 impl Kind {
@@ -35,6 +39,7 @@ impl Kind {
             Kind::MmSmall => (0.001, 10.0),
             Kind::Ratio => (1.0, 50.0),
             Kind::Plating => (0.0, 0.5),
+            Kind::DecouplingDistance => (0.1, 50.0),
         }
     }
     fn unit(self) -> &'static str {
@@ -242,6 +247,48 @@ fn commit_field(
     None
 }
 
+/// A millimetre field for the class decoupling limit. It always shows a
+/// number: the class limit when set, otherwise the project default.
+fn commit_decoupling_limit(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    tip: &str,
+    shown_mm: f64,
+    stored_mm: Option<f64>,
+) -> Option<f64> {
+    let key = ui.id().with(salt);
+    let draft: Option<f64> = ui.data(|d| d.get_temp(key));
+    let mut v = draft.unwrap_or(shown_mm);
+    let kind = Kind::DecouplingDistance;
+    let (low, high) = kind.range();
+    let unit = kind.unit();
+    let field_w = ui.available_width().clamp(40.0, 160.0);
+    let response = ui
+        .add_sized(
+            egui::vec2(field_w, ui.spacing().interact_size.y),
+            egui::DragValue::new(&mut v)
+                .speed(0.01)
+                .range(0.0..=high)
+                .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
+                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+        )
+        .on_hover_text(tip);
+    name_field(&response, name);
+    if response.changed() {
+        ui.data_mut(|d| d.insert_temp(key, v));
+    }
+    if (response.drag_stopped() || response.lost_focus())
+        && ui.data(|d| d.get_temp::<f64>(key)).is_some()
+    {
+        ui.data_mut(|d| d.remove_temp::<f64>(key));
+        if v >= low && v <= high && stored_mm.is_none_or(|c| (c - v).abs() > 1e-9) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 impl App {
     /// Preset picker, source line and one field per fabrication limit.
     ///
@@ -346,6 +393,63 @@ impl App {
             }
         }
         ui.add_space(8.0);
+    }
+
+    /// The decoupling distance limit for one net class.
+    ///
+    /// # Rules
+    /// - Shows the project default when the class has no limit of its own.
+    /// - Each edit runs `rules.decoupling_set` once, so one undo takes it back.
+    ///
+    /// # Do not
+    /// - Change `suggested_value` here; that stays a project-wide setting.
+    pub(crate) fn class_decoupling_limit(
+        &mut self,
+        ui: &mut egui::Ui,
+        class: &pcbcraft_doc::NetClass,
+    ) {
+        let project_mm = self.project.decoupling.max_distance_mm;
+        let class_mm = self.project.decoupling.class_max_mm.get(&class.id).copied();
+        let shown_mm = class_mm.unwrap_or(project_mm);
+        let label = pcbcraft_text::lookup("rules.fab.decoupling_limit", &[]);
+        let tip = pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[]);
+        let muted = self.muted();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(&label);
+            if let Some(v) = commit_decoupling_limit(
+                ui,
+                (class.id, "decoupling_limit"),
+                &label,
+                &tip,
+                shown_mm,
+                class_mm,
+            ) {
+                self.run(
+                    "rules.decoupling_set",
+                    json!({"class": class.id, "max_distance_mm": v}),
+                );
+            }
+            let origin = if class_mm.is_some() {
+                t!("rules.fab.origin.class")
+            } else {
+                t!(
+                    "rules.fab.decoupling_limit.origin_project",
+                    mm = format!("{project_mm:.3}")
+                )
+            };
+            ui.label(crate::fonts::caption(origin).color(muted));
+            if class_mm.is_some()
+                && ui
+                    .tap_button(t!("rules.fab.decoupling_limit.clear"))
+                    .on_hover_text(t!("rules.fab.decoupling_limit.clear.tip"))
+                    .clicked()
+            {
+                self.run(
+                    "rules.decoupling_set",
+                    json!({"class": class.id, "max_distance_mm": null}),
+                );
+            }
+        });
     }
 
     /// Via and pair numbers for one class, each with its origin word.

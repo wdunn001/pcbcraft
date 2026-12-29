@@ -14,7 +14,7 @@
 //!   plus or minus `MAX_PROBE_VOLTS`, and the minimum is not above the maximum.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` for `Project`, `PinRef`, `Id`.
+//! - `crates/doc/src/lib.rs` for (`Project`, `PinRef`, `Id`).
 //!
 //! # Do not
 //! - Store a measured value here; the expected range is what a person wants, not what was read.

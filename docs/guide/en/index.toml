@@ -1,0 +1,17 @@
+# English guide table of contents. Section ids match the folders under docs/guide/en/.
+
+[start]
+title = "Start here"
+pages = ["install-and-open.md"]
+
+[howto]
+title = "How-to guides"
+pages = ["files.md", "edit.md"]
+
+[reference]
+title = "Reference"
+pages = []
+
+[concepts]
+title = "Concepts"
+pages = []

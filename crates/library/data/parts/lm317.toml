@@ -1,0 +1,45 @@
+schema = 1
+
+[datasheet]
+url = "https://www.ti.com/lit/ds/symlink/lm317.pdf"
+revision = "SLVS044Z"
+retrieved = "2026-12-26"
+
+[part]
+id = "lm317"
+manufacturer = "Texas Instruments"
+mpn = "LM317"
+description = "Adjustable linear voltage regulator"
+keywords = "LM317 adjustable linear regulator"
+dock_category = "ic_regulator"
+
+[[package]]
+id = "to220"
+label = "TO-220"
+pin_count = 3
+body_length_mm = 10.16
+body_width_mm = 4.7
+pinout = "Figure 5-2, KCS or KCT package, page 5"
+drawing = "KCS0003B outline and board layout 4222214/B"
+
+[package.land]
+style = "single"
+pitch_mm = 2.54
+pad_width_mm = 1.7
+drill_mm = 1.2
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "ADJUST"
+kind = "input"
+
+[[package.pin]]
+number = "2"
+name = "OUTPUT"
+kind = "power_out"
+
+[[package.pin]]
+number = "3"
+name = "INPUT"
+kind = "power_in"

@@ -558,7 +558,7 @@ pub fn lint_stage_includes_tooltips_strict(source: &str) -> Result<(), String> {
     if source.contains(NEEDLE) {
         Ok(())
     } else {
-        Err("xtask/src/main.rs lint_stage must run tooltips with --strict".into())
+        Err("xtask/src/lib.rs lint_stage must run tooltips with --strict".into())
     }
 }
 
@@ -670,8 +670,8 @@ mod tests {
 
     #[test]
     fn lint_stage_runs_tooltips_with_strict_flag() -> Result<(), String> {
-        let main_rs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/main.rs");
-        let source = std::fs::read_to_string(&main_rs).map_err(|e| e.to_string())?;
+        let lib_rs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
+        let source = std::fs::read_to_string(&lib_rs).map_err(|e| e.to_string())?;
         lint_stage_includes_tooltips_strict(&source)
     }
 

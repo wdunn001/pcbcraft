@@ -48,6 +48,8 @@ impl FormWidth {
 /// Below this row width an aside row stacks its label over its control, so the
 /// control keeps the whole width instead of what the 104 point label column leaves.
 const STACK_BELOW: f32 = 260.0;
+/// Below this row width a page or dialog row stacks the same way.
+const PAGE_STACK_BELOW: f32 = 360.0;
 
 /// Draw a form row: `label`, an optional `hint`, the control from `control`, and an
 /// optional `error` below it.
@@ -75,7 +77,9 @@ pub fn form_row<R>(
     let total = ui.available_width();
     let start = ui.cursor().min;
     let h = width.row_height();
-    if width == FormWidth::Aside && total < STACK_BELOW {
+    if (width == FormWidth::Aside && total < STACK_BELOW)
+        || (width == FormWidth::Page && total < PAGE_STACK_BELOW)
+    {
         return stacked_row(ui, label, hint, error, control);
     }
     let result = ui
@@ -268,6 +272,24 @@ mod tests {
             );
             assert!(y_span >= h && y_span < h + 4.0, "{width:?}: y {y_span}");
         }
+    }
+
+    /// A page row stacks when the dialog body is narrower than the label column plus a control.
+    #[test]
+    fn page_rows_stack_in_a_narrow_dialog_body() {
+        let ctx = context(true);
+        let mut control_x = 0.0;
+        frame(&ctx, vec![], |ui| {
+            ui.set_width(300.0);
+            form_row(ui, FormWidth::Page, "Clearance", None, None, |ui| {
+                control_x = ui.cursor().min.x;
+                ui.label("v");
+            });
+        });
+        assert!(
+            control_x < 4.0,
+            "control should sit under the label at {control_x}"
+        );
     }
 
     /// A hint and an error make the row taller than the minimum.

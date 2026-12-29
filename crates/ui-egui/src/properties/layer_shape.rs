@@ -11,7 +11,7 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/layer_shape_edit.rs (descriptions and shape commands)
-//! - crates/engine/src/lib.rs (`board.set_rectangle`)
+//! - crates/engine/src/lib.rs for `board.set_rectangle`
 //! - crates/ui-egui/src/file_dialogs.rs (the import window)
 //!
 //! # Do not

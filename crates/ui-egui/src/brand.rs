@@ -92,7 +92,8 @@ pub fn window_icon() -> Option<egui::IconData> {
 /// - The alt text is the catalog name `brand.mark`.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.json` keys `brand.mark` and `brand.mark.tip`.
+/// - crates/text/strings/en.json for `brand.mark`
+/// - crates/text/strings/en.json for `brand.mark.tip`
 ///
 /// # Do not
 /// - Make the image clickable here; the app bar wraps it in its own button.
@@ -138,7 +139,8 @@ pub(crate) fn mark(ui: &mut egui::Ui, size: f32) {
 /// - Closes from its title button or the Close button; both clear `open`.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.json` keys under `about.` and `app.`.
+/// - crates/text/strings/en.json for about window strings
+/// - crates/text/strings/en.json for app name strings
 ///
 /// # Do not
 /// - Add controls without a catalog tooltip.

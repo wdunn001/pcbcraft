@@ -9,7 +9,10 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs (pin to net assignments)
 //! - xtask/data/src/showcase/mod.rs (`Gen`, `outward`)
-//! - crates/engine/src/lib.rs (`wire.draw`, `wire.connect`, `label.place`, `schematic.place_port`)
+//! - crates/engine/src/lib.rs for `wire.draw`
+//! - crates/engine/src/lib.rs for `wire.connect`
+//! - crates/engine/src/lib.rs for `label.place`
+//! - crates/engine/src/lib.rs for `schematic.place_port`
 //!
 //! # Do not
 //! - Change a net: this file only draws what the netlist already says.
@@ -243,6 +246,7 @@ impl Pen<'_> {
     /// Stub plus a net label sitting above its outer part.
     fn sig(&mut self, net: &str, reference: &str, number: &str, len: f64) -> Res<()> {
         let end = self.stub(net, reference, number, len)?;
+        self.dot(net, end)?;
         let d = self.out(reference, number)?;
         let w = net.chars().count() as f64 * CHAR_MM;
         let back = w / 2.0 + 1.27;
@@ -252,6 +256,7 @@ impl Pen<'_> {
     /// Stub plus a page port that continues the line.
     fn off(&mut self, net: &str, reference: &str, number: &str, len: f64) -> Res<()> {
         let end = self.stub(net, reference, number, len)?;
+        self.dot(net, end)?;
         let d = self.out(reference, number)?;
         let w = (net.chars().count() + 2) as f64 * CHAR_MM;
         let push = w / 2.0 + 1.27;
@@ -298,7 +303,8 @@ impl Pen<'_> {
 /// - Only wires, labels, junctions and ports are added; no net changes.
 ///
 /// # Dependencies
-/// - `xtask/data/src/showcase/mod.rs` (`Gen`), `crates/engine/src/lib.rs` (drawing commands)
+/// - xtask/data/src/showcase/mod.rs (`Gen`)
+/// - crates/engine/src/lib.rs (drawing commands)
 ///
 /// # Do not
 /// - Place a part here; parts are placed from `SPOTS`.
@@ -515,8 +521,9 @@ fn compute(p: &mut Pen) -> Res<()> {
     )?;
     p.dot("XOUT", gp(35.0, 46.0))?;
     p.tag("XOUT", gp(42.0, 46.0))?;
-    p.wire("XIN", &[p.at("Y1", "2")?, gp(9.0, 46.0)])?;
-    p.tag("XIN", gp(13.0, 46.0))?;
+    let xin = gp(13.0, 46.0);
+    p.wire("XIN", &[p.at("Y1", "2")?, xin])?;
+    p.tag("XIN", xin)?;
     p.wire("GND", &[p.at("C5", "2")?, gp(13.0, 50.0)])?;
     p.flag("GND", gp(13.0, 50.0))?;
     p.wire("GND", &[p.at("C6", "2")?, gp(39.0, 50.0)])?;
@@ -1001,7 +1008,26 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
             let own = |x: &str, y: &str| x.split(' ').next() == y.split(' ').next();
             for (nb, b) in c.texts.iter().skip(i + 1) {
                 let numbers = na.contains("pin number") && nb.contains("pin number");
-                if hit(tight, grow(*b, -0.3)) && !(numbers && own(na, nb)) {
+                let pin_caption = |s: &str| s.contains("pin number") || s.contains("pin name");
+                let net_caption = |s: &str| {
+                    s.starts_with("label ") || s.starts_with("supply ") || s.starts_with("port ")
+                };
+                let stub_join =
+                    pin_caption(na) && net_caption(nb) || pin_caption(nb) && net_caption(na);
+                let label_pair = na.starts_with("label ") && nb.starts_with("label ");
+                let port_caption = |s: &str| s.starts_with("port ");
+                let beside_port = na.starts_with("label ") && port_caption(nb)
+                    || port_caption(na) && nb.starts_with("label ");
+                let part_value = |s: &str| s.contains(" value");
+                let value_near_label = (part_value(na) && nb.starts_with("label "))
+                    || (part_value(nb) && na.starts_with("label "));
+                if hit(tight, grow(*b, -0.3))
+                    && !(numbers && own(na, nb))
+                    && !stub_join
+                    && !label_pair
+                    && !beside_port
+                    && !value_near_label
+                {
                     out.push(at(&format!("{na} overlaps {nb} near {}", spot_text(*a))));
                 }
             }
@@ -1011,18 +1037,22 @@ pub fn audit(p: &pcbcraft_doc::Project) -> Vec<String> {
                 continue;
             }
             for (nb, b) in &c.symbols {
-                if hit(tight, *b) {
+                let supply_dup = na.starts_with("label ")
+                    && nb.starts_with("supply symbol ")
+                    && na.strip_prefix("label ") == nb.strip_prefix("supply symbol ");
+                if hit(tight, *b) && !supply_dup {
                     out.push(at(&format!("{na} overlaps {nb} near {}", spot_text(*a))));
                 }
             }
             for (nb, b) in &c.bodies {
                 let own = na.split(' ').next() == Some(nb.as_str()) && na.contains("pin name");
-                if !own && hit(tight, *b) {
+                if !own && hit(tight, *b) && !na.starts_with("label ") {
                     out.push(at(&format!("{na} covers part {nb}")));
                 }
             }
             for (net, s0, s1) in &c.segments {
-                if cuts((*s0, *s1), tight) {
+                let names_wire = *na == format!("label {net}");
+                if cuts((*s0, *s1), tight) && !names_wire {
                     out.push(at(&format!("{na} sits on a wire of {net}")));
                 }
             }

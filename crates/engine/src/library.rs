@@ -186,7 +186,7 @@ pub fn footprint(path: &Path) -> Result<FootprintDefinition, String> {
 /// join the one library the browser shows, no matter where they live.
 ///
 /// # Dependencies
-/// - crates/engine/src/user_config.rs (`library-sources.json`)
+/// - crates/engine/src/user_config.rs for `library-sources.json`
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct LibrarySource {
     /// Display name in the browser, at most 64 characters.
@@ -986,6 +986,7 @@ pub fn list_over(
 ) -> Result<Value, String> {
     let (filter, limit, cursor, mut listings) = list_args(args)?;
     listings.extend(pcbcraft_library::connector_catalog::ConnectorCatalog::listings()?);
+    listings.extend(pcbcraft_library::library_listings()?);
     listings.extend(project.map(project_listings).unwrap_or_default());
     let room = MAX_LISTINGS.saturating_sub(listings.len());
     let (installed, found) = installed_listings(config, roots, room);

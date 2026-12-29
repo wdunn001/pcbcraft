@@ -128,6 +128,7 @@ pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
 pub fn read_project(text: &str) -> Result<Project, String> {
     let mut project = parse_project(text)?;
     project.adopt_legacy_page_titles();
+    project.record_schematic_pages();
     project.validate()?;
     Ok(project)
 }

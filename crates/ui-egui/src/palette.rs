@@ -50,7 +50,8 @@ pub(crate) struct CanvasColours {
 /// - `accent` is already adjusted to read on `panel`, `surface` and `hover`.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/contrast.rs` reads all fields; `crates/ui-egui/src/lib.rs` `App::style` applies them.
+/// - `crates/ui-egui/src/contrast.rs` reads all fields.
+/// - `crates/ui-egui/src/lib.rs` `App::style` applies them.
 ///
 /// # Do not
 /// - Build one by hand outside `palette` and tests.
@@ -172,7 +173,8 @@ fn build(dark: bool, accent: [u8; 3]) -> ThemeColours {
 /// - Pure and constant-time.
 ///
 /// # Dependencies
-/// - `crates/ui-egui/src/canvas.rs` painters; `crates/ui-egui/src/contrast.rs` tests.
+/// - `crates/ui-egui/src/canvas.rs` painters.
+/// - `crates/ui-egui/src/contrast.rs` tests.
 ///
 /// # Do not
 /// - Read preferences here.

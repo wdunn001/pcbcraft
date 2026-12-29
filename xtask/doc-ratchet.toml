@@ -4,12 +4,12 @@
 pcbcraft-platform = 0
 pcbcraft-geom = 0
 pcbcraft-sim = 0
-pcbcraft-doc = 335
+pcbcraft-doc = 333
 pcbcraft-library = 748
 pcbcraft-datasheet = 30
-pcbcraft-rules = 87
+pcbcraft-rules = 85
 pcbcraft-plugin = 20
-pcbcraft-io = 341
+pcbcraft-io = 308
 pcbcraft-engine = 54
 pcbcraft-mcp = 0
 pcbcraft-ui-egui = 0
@@ -22,6 +22,9 @@ pcbcraft-publication = 116
 
 # Traits and registries that do not have a contract block yet.
 # The doc pass for each one deletes its line.
+[guide_coverage]
+unmentioned = 128
+
 [pending_traits]
 KeyStore = true
 FilePicker = true

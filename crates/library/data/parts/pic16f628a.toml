@@ -1,0 +1,232 @@
+schema = 1
+
+[datasheet]
+url = "https://ww1.microchip.com/downloads/en/DeviceDoc/40044F.pdf"
+revision = "DS40044F"
+retrieved = "2026-12-26"
+
+[part]
+id = "pic16f628a"
+manufacturer = "Microchip"
+mpn = "PIC16F628A"
+description = "8-bit Flash microcontroller, 18 pins"
+keywords = "PIC16"
+dock_category = "ic_mcu"
+
+[limits]
+vdd_min = "2.0 V"
+vdd_max = "5.5 V"
+
+[[package]]
+id = "dip18"
+label = "PDIP-18"
+pin_count = 18
+body_length_mm = 22.86
+body_width_mm = 6.35
+pinout = "PDIP, SOIC pin diagram, page 2"
+drawing = "C04-007B, page 162"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "RA2/AN2/VREF"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "RA3/AN3/CMP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "RA4/T0CKI/CMP2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "RA5/MCLR/VPP"
+kind = "input"
+
+[[package.pin]]
+number = "5"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "6"
+name = "RB0/INT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "RB1/RX/DT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "RB2/TX/CK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "RB3/CCP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "RB4/PGM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "RB5"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "RB6/T1OSO/T1CKI/PGC"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "RB7/T1OSI/PGD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "15"
+name = "RA6/OSC2/CLKOUT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "RA7/OSC1/CLKIN"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "RA0/AN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "RA1/AN1"
+kind = "bidirectional"
+
+[[package]]
+id = "soic18"
+label = "SOIC-18"
+pin_count = 18
+body_length_mm = 11.55
+body_width_mm = 7.5
+pinout = "PDIP, SOIC pin diagram, page 2"
+drawing = "C04-051B, page 163"
+
+[package.land]
+style = "dual"
+pitch_mm = 1.27
+span_mm = 9.33
+pad_width_mm = 0.6
+pad_length_mm = 1.67
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "RA2/AN2/VREF"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "RA3/AN3/CMP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "RA4/T0CKI/CMP2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "RA5/MCLR/VPP"
+kind = "input"
+
+[[package.pin]]
+number = "5"
+name = "VSS"
+kind = "power_in"
+
+[[package.pin]]
+number = "6"
+name = "RB0/INT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "RB1/RX/DT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "RB2/TX/CK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "RB3/CCP1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "RB4/PGM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "RB5"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "RB6/T1OSO/T1CKI/PGC"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "RB7/T1OSI/PGD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "15"
+name = "RA6/OSC2/CLKOUT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "RA7/OSC1/CLKIN"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "RA0/AN0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "18"
+name = "RA1/AN1"
+kind = "bidirectional"

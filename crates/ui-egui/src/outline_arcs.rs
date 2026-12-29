@@ -406,11 +406,11 @@ impl App {
                     3,
                 ))
                 .on_hover_text(t!("shape.side.offset.tip"))
-                .named("Side offset");
+                .named(&t!("a11y.side_offset"));
                 if ui
                     .button(t!("shape.side.move"))
                     .on_hover_text(t!("shape.side.move.tip"))
-                    .named("Move side")
+                    .named(&t!("shape.side.move"))
                     .clicked()
                     && let Some(delta) =
                         pcbcraft_doc::side_offset(&points, seg, self.outline_ui.offset)
@@ -439,7 +439,7 @@ impl App {
                             .suffix(format!(" {}", t!("unit.mm"))),
                         3,
                     ))
-                    .named("Board edge corner radius")
+                    .named(&t!("a11y.board_edge_corner_radius"))
                     .on_hover_text(t!("board.outline.radius.tip"));
                 });
                 ui.horizontal(|ui| {

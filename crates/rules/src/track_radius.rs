@@ -8,7 +8,7 @@
 //! - One finding per track id; severity follows `track_radius`.
 //!
 //! Dependencies: `NetClass::min_radius`, `Track::curve` in `crates/doc`.
-use super::Finding;
+use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Project, Track};
 
 fn track_radius_finding(
@@ -31,6 +31,7 @@ fn track_radius_finding(
         ),
         objects: vec![track.id],
         hint: None,
+        markers: FindingMarkers::default(),
     }
 }
 

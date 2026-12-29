@@ -6,7 +6,7 @@
 //!
 //! # Rules
 //! - HTTPS only, to a host on the route's list, with no user info or port in the address.
-//! - A request already out is not sent again.
+//! - A request already out is not sent again until it replies or hits [`REQUEST_LIMIT`].
 //! - A good reply is kept for [`KEEP_GOOD`], any other for [`KEEP_FAILED`], so a caller
 //!   that needs several calls in a row finds the earlier ones answered.
 //! - Kept requests hold the person's key. They live in memory only and are never logged.
@@ -28,6 +28,10 @@ pub const WEB_HOSTS: &[&str] = &["api.digikey.com", "api.mouser.com"];
 pub const KEEP_GOOD: Duration = Duration::from_secs(60);
 /// How long a failed or refused reply is kept.
 pub const KEEP_FAILED: Duration = Duration::from_secs(10);
+/// How long to wait for the first byte of a reply before counting it as failed.
+pub const REQUEST_LIMIT: Duration = Duration::from_secs(30);
+/// Plain error when no reply arrives within [`REQUEST_LIMIT`].
+pub const REQUEST_TIMEOUT_MSG: &str = "The distributor did not answer in time.";
 /// Requests remembered at most.
 const MAX_KEPT: usize = 32;
 
@@ -48,15 +52,28 @@ type Reply = Result<HttpResponse, HttpError>;
 
 struct Kept {
     request: HttpRequest,
+    started: Instant,
     reply: Option<(Reply, Instant)>,
 }
 
 impl Kept {
-    fn expired(&self) -> bool {
-        self.reply.as_ref().is_some_and(|(reply, at)| {
-            let good = reply.as_ref().is_ok_and(|r| (200..300).contains(&r.status));
-            at.elapsed() > if good { KEEP_GOOD } else { KEEP_FAILED }
-        })
+    fn expired(&self, pending_limit: Duration, keep_failed: Duration) -> bool {
+        match &self.reply {
+            None => self.started.elapsed() > pending_limit,
+            Some((reply, at)) => {
+                let good = reply.as_ref().is_ok_and(|r| (200..300).contains(&r.status));
+                at.elapsed() > if good { KEEP_GOOD } else { keep_failed }
+            }
+        }
+    }
+
+    fn settle_pending(&mut self, pending_limit: Duration) {
+        if self.reply.is_none() && self.started.elapsed() > pending_limit {
+            self.reply = Some((
+                Err(HttpError::Failed(REQUEST_TIMEOUT_MSG.into())),
+                pcbcraft_clock::instant_now(),
+            ));
+        }
     }
 }
 
@@ -68,6 +85,8 @@ pub struct WebHttp {
     dispatch: Box<dyn HttpDispatch>,
     hosts: Vec<String>,
     offline: Arc<AtomicBool>,
+    pending_limit: Duration,
+    keep_failed: Duration,
     pending_served: AtomicU64,
     kept: Mutex<Vec<Kept>>,
 }
@@ -75,10 +94,23 @@ pub struct WebHttp {
 impl WebHttp {
     /// A route that asks `dispatch` for requests to `hosts`.
     pub fn new(dispatch: Box<dyn HttpDispatch>, hosts: &[&str], offline: Arc<AtomicBool>) -> Self {
+        Self::with_limits(dispatch, hosts, offline, REQUEST_LIMIT, KEEP_FAILED)
+    }
+
+    /// Like [`Self::new`] with custom wait and failure cache times. Tests use short limits.
+    pub fn with_limits(
+        dispatch: Box<dyn HttpDispatch>,
+        hosts: &[&str],
+        offline: Arc<AtomicBool>,
+        pending_limit: Duration,
+        keep_failed: Duration,
+    ) -> Self {
         Self {
             dispatch,
             hosts: hosts.iter().map(|h| (*h).to_ascii_lowercase()).collect(),
             offline,
+            pending_limit,
+            keep_failed,
             pending_served: AtomicU64::new(0),
             kept: Mutex::new(Vec::new()),
         }
@@ -86,11 +118,21 @@ impl WebHttp {
 
     /// Record the browser's reply to a request it was asked to start.
     pub fn answer(&self, request: &HttpRequest, reply: Result<HttpResponse, HttpError>) {
-        if let Ok(mut kept) = self.kept.lock()
-            && let Some(entry) = kept.iter_mut().find(|k| k.request == *request)
-        {
-            entry.reply = Some((reply, pcbcraft_clock::instant_now()));
+        if let Ok(mut kept) = self.kept.lock() {
+            self.refresh_kept(&mut kept);
+            if let Some(entry) = kept.iter_mut().find(|k| k.request == *request)
+                && entry.reply.is_none()
+            {
+                entry.reply = Some((reply, pcbcraft_clock::instant_now()));
+            }
         }
+    }
+
+    fn refresh_kept(&self, kept: &mut Vec<Kept>) {
+        for entry in kept.iter_mut() {
+            entry.settle_pending(self.pending_limit);
+        }
+        kept.retain(|k| !k.expired(self.pending_limit, self.keep_failed));
     }
 
     fn check(&self, url: &str) -> Result<(), HttpError> {
@@ -118,7 +160,7 @@ impl HttpClient for WebHttp {
                 .kept
                 .lock()
                 .map_err(|_| HttpError::Failed("The browser route is busy.".into()))?;
-            kept.retain(|k| !k.expired());
+            self.refresh_kept(&mut kept);
             match kept.iter().find(|k| k.request == *request) {
                 Some(Kept {
                     reply: Some((reply, _)),
@@ -133,6 +175,7 @@ impl HttpClient for WebHttp {
                     }
                     kept.push(Kept {
                         request: request.clone(),
+                        started: pcbcraft_clock::instant_now(),
                         reply: None,
                     });
                     true
@@ -157,7 +200,10 @@ impl HttpClient for WebHttp {
     fn waiting(&self) -> usize {
         self.kept
             .lock()
-            .map(|kept| kept.iter().filter(|k| k.reply.is_none()).count())
+            .map(|mut kept| {
+                self.refresh_kept(&mut kept);
+                kept.iter().filter(|k| k.reply.is_none()).count()
+            })
             .unwrap_or(0)
     }
 

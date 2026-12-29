@@ -15,16 +15,19 @@ import {
   STATE_LABELS,
 } from '../../data/status-definitions.ts';
 import {
+  badgeLabelsForFeature,
   isStale,
   loadStatusData,
   ownerUntestedMark,
   releaseNotice,
   timelinePoints,
 } from '../../lib/status-core.js';
+import { featureId, parseFeatures } from '../../lib/features-core.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..', '..', '..');
 const builtPage = join(siteRoot, 'dist', 'status', 'index.html');
+const builtFeatures = join(siteRoot, 'dist', 'features', 'index.html');
 const fixtureJson = join(here, 'timeline.fixture.json');
 
 function readBuilt(path: string) {
@@ -129,6 +132,36 @@ describe('timeline_table_matches_chart_points', () => {
       }
     } finally {
       rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('badge_matches_status_page', () => {
+  it('shows the same state and maturity as the status table', () => {
+    const statusHtml = readBuilt(builtPage);
+    const featuresHtml = readBuilt(builtFeatures);
+    const data = loadStatusData();
+    // The committed snapshot can be older than the list: CD refreshes it before a build.
+    // An entry that left the list since then has no card to compare.
+    const listed = new Set(
+      parseFeatures(readFileSync(join(siteRoot, 'src', 'data', 'features.yaml'), 'utf8')).map(featureId),
+    );
+    const shared = data.features.filter((feature) => listed.has(feature.id));
+    assert.ok(shared.length > 0, 'status.json and features.yaml share no feature');
+    for (const feature of shared) {
+      const { state, maturity } = badgeLabelsForFeature(feature);
+      const row = statusHtml.match(
+        new RegExp(`<tr\\b[^>]*data-feature-id="${feature.id}"[\\s\\S]*?</tr>`),
+      );
+      assert.ok(row, `status table is missing feature ${feature.id}`);
+      assert.ok(row[0].includes(state), `status row for ${feature.id} is missing ${state}`);
+      assert.ok(row[0].includes(maturity), `status row for ${feature.id} is missing ${maturity}`);
+      const badge = featuresHtml.match(
+        new RegExp(`data-feature-id="${feature.id}"[\\s\\S]*?</span>\\s*</span>`),
+      );
+      assert.ok(badge, `features page is missing StatusBadge for ${feature.id}`);
+      assert.ok(badge[0].includes(state), `badge for ${feature.id} is missing ${state}`);
+      assert.ok(badge[0].includes(maturity), `badge for ${feature.id} is missing ${maturity}`);
     }
   });
 });

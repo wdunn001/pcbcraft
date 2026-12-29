@@ -603,7 +603,7 @@ pub fn generate(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, Str
 /// - Writes each file atomically and creates parent folders.
 ///
 /// # Dependencies
-/// - `crates/io/src/lib.rs` `atomic_write`, which refuses on WASM.
+/// - crates/io/src/lib.rs `atomic_write` refuses on WASM
 ///
 /// # Do not
 /// - Record staleness here; the engine does that in the same undo step.

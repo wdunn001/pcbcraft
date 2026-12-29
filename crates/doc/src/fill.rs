@@ -601,8 +601,8 @@ impl Keepout {
 ///   test of both.
 ///
 /// # Dependencies
-/// - `crates/doc/src/fill.rs` (`items`) builds the list; `crates/doc/src/lib.rs`
-///   (`Project::via_span_layers`) decides which vias reach the layer.
+/// - `crates/doc/src/fill.rs` (`items`) builds the list.
+/// - `crates/doc/src/lib.rs` (`Project::via_span_layers`) decides which vias reach the layer.
 ///
 /// # Do not
 /// - Use this to edit the board; it reports, it never changes the document.
@@ -844,7 +844,7 @@ pub fn pad_exports_on_layer(
 ///   constant is the second layer, not the bottom.
 ///
 /// # Dependencies
-/// - `crates/doc/src/lib.rs` for `Footprint::board_side` and `Project::copper_layer_count`.
+/// - crates/doc/src/lib.rs for `Footprint::board_side` and `Project::copper_layer_count`
 fn pad_reaches(project: &Project, footprint: &Footprint, pad: &Pad, layer: Layer) -> bool {
     let through = match pad.geometry.as_ref() {
         None => false,

@@ -533,11 +533,15 @@ fn s<'a>(v: &'a Value, key: &str) -> &'a str {
 /// Entry of the feature list.
 #[derive(Debug, Default, Clone)]
 pub struct FeatureEntry {
+    pub id: String,
     pub area: String,
     pub name: String,
     pub status: String,
+    pub maturity: String,
+    pub claim: String,
     pub evidence: Vec<String>,
     pub issues: Vec<u64>,
+    pub platforms: BTreeMap<String, String>,
 }
 
 /// Parses the flat `features.yaml` layout: `- area: x` starts an entry, two-space
@@ -572,9 +576,16 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             continue;
         };
         match key.trim() {
+            "id" => entry.id = unquote(value),
             "area" => entry.area = unquote(value),
-            "name" => entry.name = unquote(value),
+            "name" | "title" => {
+                if entry.name.is_empty() {
+                    entry.name = unquote(value);
+                }
+            }
             "status" => entry.status = unquote(value),
+            "maturity" => entry.maturity = unquote(value),
+            "claim" => entry.claim = unquote(value),
             "evidence" => entry.evidence = list(value),
             "issues" => {
                 entry.issues = list(value)
@@ -582,10 +593,72 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
                     .filter_map(|v| v.trim_start_matches('#').parse().ok())
                     .collect()
             }
+            "platforms" => {
+                for item in list(value) {
+                    if let Some((platform, tier)) = item.split_once(':') {
+                        entry
+                            .platforms
+                            .insert(platform.trim().to_string(), tier.trim().to_string());
+                    }
+                }
+            }
             _ => {}
         }
     }
     out
+}
+
+/// Stable id for a feature entry: explicit `id` or a slug of area and name.
+pub fn feature_id(entry: &FeatureEntry) -> String {
+    if !entry.id.is_empty() {
+        return entry.id.clone();
+    }
+    slug(&format!("{} {}", entry.area, entry.name))
+}
+
+/// Issue numbers that join a feature to tracker state: explicit `issues:` plus `issue:` evidence
+/// when the entry sets no explicit list.
+fn listed_issue_numbers(entry: &FeatureEntry) -> Vec<u64> {
+    let mut ids = entry.issues.clone();
+    if ids.is_empty() {
+        for e in &entry.evidence {
+            if let Some(("issue", v)) = e.split_once(':') {
+                ids.extend(all_refs(v));
+            }
+        }
+    }
+    ids
+}
+
+/// Default platform tiers for a marketing status mark when the entry sets none.
+fn default_platforms(status: &str) -> Value {
+    let (desktop, browser) = match status {
+        "browser" => ("tier-1", "tier-2"),
+        "desktop" => ("tier-1", "tier-3"),
+        _ => ("tier-1", "tier-3"),
+    };
+    json!({ "desktop": desktop, "browser": browser })
+}
+
+/// True when an issue row carries `kind:epic`.
+fn is_epic_issue(issue: &Value) -> bool {
+    issue
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("kind:epic")))
+}
+
+/// Ranks delivery states for comparisons. Lower is less advanced.
+fn state_rank(name: &str) -> u8 {
+    match name {
+        "planned" => 0,
+        "ready" => 1,
+        "in-progress" => 2,
+        "awaiting-test" => 3,
+        "built" => 4,
+        "released" => 5,
+        _ => 0,
+    }
 }
 
 /// Lower-case ASCII slug used as a feature id.
@@ -899,13 +972,18 @@ pub fn generate(
         let blocked_by: Vec<u64> = blocked_by.into_iter().filter(|b| *b != number).collect();
         *counts.entry(state.name()).or_default() += 1;
         state_of_issue.insert(number, state);
-        issues_out.push(json!({
+        let mut row = json!({
             "number": number, "title": s(issue, "title"), "url": s(issue, "url"),
             "state": state.name(), "blocked": tags.blocked(), "blocked_by": blocked_by,
             "owner_tested": !tags.owner_untested(),
             "milestone": tags.milestone.clone().map(Value::from).unwrap_or(Value::Null),
             "tags": tags.all, "merges": merges.iter().map(Merge::to_json).collect::<Vec<_>>(),
-        }));
+        });
+        // `check_feature_rules` reads this to resolve references as this function does.
+        if let Some(old) = issue["migrated_from"].as_u64() {
+            row["migrated_from"] = old.into();
+        }
+        issues_out.push(row);
     }
     if !no_tags.is_empty() {
         let shown: Vec<String> = no_tags.iter().take(10).map(|n| format!("#{n}")).collect();
@@ -926,24 +1004,37 @@ pub fn generate(
     }
 
     // Features.
+    let issue_row =
+        |n: u64| -> Option<&Value> { issues_out.iter().find(|i| i["number"].as_u64() == Some(n)) };
     let least = |ns: &[u64]| -> Option<State> {
         ns.iter()
             .filter_map(|n| state_of_issue.get(n))
             .min()
             .copied()
     };
+    let least_non_epic = |ns: &[u64]| -> Option<State> {
+        let linked: Vec<u64> = ns
+            .iter()
+            .copied()
+            .filter(|n| issue_row(*n).is_none_or(|row| !is_epic_issue(row)))
+            .collect();
+        if linked.is_empty() {
+            None
+        } else {
+            least(&linked)
+        }
+    };
     let mut features_out: Vec<Value> = Vec::new();
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
     let (mut tested, mut untested) = (0u64, 0u64);
     for entry in parse_features(features_yaml) {
-        let mut ids = entry.issues.clone();
+        let ids = listed_issue_numbers(&entry);
         let (mut commands, mut mcp, mut wanted) = (Vec::new(), Vec::new(), Vec::new());
         for e in &entry.evidence {
             match e.split_once(':') {
                 Some(("command", v)) => commands.push(v.to_string()),
                 Some(("mcp", v)) => mcp.push(v.to_string()),
                 Some(("test", v)) => wanted.push(v.to_string()),
-                Some(("issue", v)) => ids.extend(all_refs(v)),
                 _ => {}
             }
         }
@@ -951,7 +1042,7 @@ pub fn generate(
         if missed > 0 {
             warnings.push(format!(
                 "feature `{}` lists {missed} issues that match no issue",
-                entry.name
+                feature_id(&entry)
             ));
         }
         let mut merges: BTreeMap<u64, Merge> = BTreeMap::new();
@@ -983,7 +1074,7 @@ pub fn generate(
         } else {
             tested += 1
         }
-        let mut id = slug(&format!("{} {}", entry.area, entry.name));
+        let mut id = feature_id(&entry);
         if !seen_ids.insert(id.clone()) {
             warnings.push(format!(
                 "feature id `{id}` is listed twice; the later entry got a suffix"
@@ -991,9 +1082,21 @@ pub fn generate(
             id = format!("{id}-2");
             seen_ids.insert(id.clone());
         }
+        let maturity = if entry.maturity.is_empty() {
+            "alpha".to_string()
+        } else {
+            entry.maturity.clone()
+        };
+        let platforms = if entry.platforms.is_empty() {
+            default_platforms(&entry.status)
+        } else {
+            json!(entry.platforms)
+        };
         features_out.push(json!({
             "id": id, "area": entry.area, "title": entry.name, "listed_status": entry.status,
-            "state": least(&issue_numbers).map(State::name).unwrap_or("unlinked"),
+            "maturity": maturity,
+            "platforms": platforms,
+            "state": least_non_epic(&issue_numbers).map(State::name).unwrap_or("unlinked"),
             "issues": issue_numbers, "merges": merges.values().map(Merge::to_json).collect::<Vec<_>>(),
             "ci": ci.unwrap_or(Value::Null), "tests": found, "missing_tests": missing,
             "proof": proof, "commands": commands, "mcp_tools": mcp,
@@ -1524,14 +1627,135 @@ fn check_joins(root: &Path, doc: &Value) -> Result<(), String> {
             missing.push(entry.name);
         }
     }
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
+    if !missing.is_empty() {
+        return Err(format!(
             "status data is missing features.yaml joins: {}",
             missing.join(", ")
-        ))
+        ));
     }
+    for line in check_feature_rules(&yaml, doc)? {
+        eprintln!("warning: {line}");
+    }
+    Ok(())
+}
+
+/// Build-time rules for the features list and the generated status document.
+///
+/// # Rules
+/// - Issue references resolve like [`generate`], including old-tracker numbers from `migrated_from`.
+/// - `claim: available` needs delivery state built or released.
+/// - `maturity: beta` needs at least one linked non-epic issue; each must be built or released with `owner_tested`.
+/// - `maturity: stable` needs feature state `released`.
+/// - A built issue that no feature lists prints one warning line and does not fail.
+pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<String>, String> {
+    let mut resolver = Resolver {
+        migrated: HashMap::new(),
+        known: BTreeSet::new(),
+        ambiguous: BTreeSet::new(),
+    };
+    for issue in doc["issues"].as_array().into_iter().flatten() {
+        let n = issue["number"].as_u64().unwrap_or(0);
+        resolver.known.insert(n);
+        if let Some(old) = issue["migrated_from"].as_u64() {
+            resolver.migrated.insert(old, n);
+        }
+    }
+    let by_id: BTreeMap<String, &Value> = doc["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["id"].as_str().map(|id| (id.to_string(), f)))
+        .collect();
+    let issue_row = |n: u64| -> Option<&Value> {
+        doc["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| i["number"].as_u64() == Some(n))
+    };
+    let mut errors = Vec::new();
+    for entry in parse_features(features_yaml) {
+        let id = feature_id(&entry);
+        for number in &entry.issues {
+            if resolver.resolve(*number).is_none() {
+                errors.push(format!(
+                    "feature `{id}` lists issue #{number} missing from snapshot"
+                ));
+            }
+        }
+        let state = by_id
+            .get(&id)
+            .and_then(|f| f["state"].as_str())
+            .unwrap_or("unlinked");
+        if entry.claim == "available" && state_rank(state) < state_rank("built") {
+            errors.push(format!(
+                "feature `{id}` claims available but state is {state}"
+            ));
+        }
+        if entry.maturity == "beta" {
+            let ids = listed_issue_numbers(&entry);
+            let (resolved, missed) = resolver.resolve_all(&ids);
+            if missed > 0 {
+                errors.push(format!(
+                    "feature `{id}` lists {missed} issues that match no issue"
+                ));
+            }
+            let linked: Vec<u64> = resolved
+                .into_iter()
+                .filter(|n| issue_row(*n).is_none_or(|row| !is_epic_issue(row)))
+                .collect();
+            if linked.is_empty() && missed == 0 {
+                errors.push(format!(
+                    "feature `{id}` is beta but lists no linked non-epic issues"
+                ));
+            }
+            for number in linked {
+                let Some(row) = issue_row(number) else {
+                    errors.push(format!(
+                        "feature `{id}` lists issue #{number} missing from snapshot"
+                    ));
+                    continue;
+                };
+                let state = row["state"].as_str().unwrap_or("");
+                let owner_ok = row["owner_tested"].as_bool() == Some(true)
+                    && state_rank(state) >= state_rank("built");
+                if !owner_ok {
+                    errors.push(format!(
+                        "feature `{id}` is beta but issue #{number} is not owner-tested"
+                    ));
+                }
+            }
+        }
+        if entry.maturity == "stable" && state != "released" {
+            errors.push(format!(
+                "feature `{id}` is stable but state is {state}, not released"
+            ));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    let mut warnings = Vec::new();
+    let mut listed_by_feature = BTreeSet::new();
+    for feature in doc["features"].as_array().into_iter().flatten() {
+        for n in feature["issues"].as_array().into_iter().flatten() {
+            if let Some(num) = n.as_u64() {
+                listed_by_feature.insert(num);
+            }
+        }
+    }
+    for issue in doc["issues"].as_array().into_iter().flatten() {
+        let Some(number) = issue["number"].as_u64() else {
+            continue;
+        };
+        let state = issue["state"].as_str().unwrap_or("");
+        if state == "built" && !listed_by_feature.contains(&number) {
+            warnings.push(format!(
+                "built issue #{number} is not listed by any feature"
+            ));
+        }
+    }
+    Ok(warnings)
 }
 
 fn write_job_summary(stats: &RequestStats, warnings: usize, stale: bool) {
@@ -1618,7 +1842,7 @@ fn apply_git_evidence(root: &Path, snap: &mut Value) -> Result<(), String> {
 /// - `--no-network` refuses `--refresh` and reads git plus the cached snapshot.
 /// - A snapshot with no CI runs proves nothing; no test fixture stands in for them.
 /// - A second failure in a row on a snapshot older than 7 days exits non-zero.
-/// - `--check FILE` validates the schema and the `features.yaml` joins.
+/// - `--check FILE` validates the schema, the `features.yaml` joins, and [`check_feature_rules`].
 pub fn run(args: &[String], root: &Path) -> Result<(), String> {
     run_with_client(args, root, &mut CurlApi)
 }

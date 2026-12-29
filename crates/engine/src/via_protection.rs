@@ -8,8 +8,8 @@
 //! - A command that names an unknown via, or more than 1000 vias, changes nothing.
 //!
 //! # Dependencies
-//! - `crates/doc/src/lib.rs` `Via::covering`, `Via::covering_bottom`, `ViaCovering`.
-//! - `crates/engine/src/lib.rs` `CommandSpec`, `schema`, `parse`.
+//! - `crates/doc/src/lib.rs` (`Via::covering`, `Via::covering_bottom`, `ViaCovering`).
+//! - `crates/engine/src/lib.rs` (`CommandSpec`, `schema`, `parse`).
 //!
 //! # Do not
 //! - Mutate before every named via has been checked.

@@ -157,6 +157,37 @@ fn a_newcomer_adds_to_a_selection_with_shift() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_toggles_the_second_canvas_item_with_ctrl_click() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (first, second) = two_parts(&app)?;
+    {
+        let target = centre_of(&app, first)?;
+        click(&ctx, &mut app, target, Modifiers::NONE);
+    }
+    assert_eq!(app.selection(), vec![first], "a plain click picks one part");
+    {
+        let target = centre_of(&app, second)?;
+        click(&ctx, &mut app, target, CTRL);
+    }
+    let picked = app.selection();
+    assert!(
+        picked.contains(&first) && picked.contains(&second),
+        "Ctrl+click adds the second part to the selection: {picked:?} ({})",
+        app.message
+    );
+    {
+        let target = centre_of(&app, second)?;
+        click(&ctx, &mut app, target, CTRL);
+    }
+    assert_eq!(
+        app.selection(),
+        vec![first],
+        "Ctrl+click on the second part again takes it out of the selection"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_routes_at_45_degrees_by_holding_shift() -> Result<(), String> {
     let (mut app, ctx) = sample(Tab::Pcb);
     // This person turned 45 degree corners off, so routes use right angles.

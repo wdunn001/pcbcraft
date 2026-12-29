@@ -45,6 +45,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
 }
 
 /// The checked parameters of one call.
+#[derive(Debug)]
 struct TranParams {
     t_end: f64,
     step: f64,
@@ -147,11 +148,11 @@ mod tests {
             ("speed", json!({"t_end": 1e-3, "step": 1e-5, "speed": 2})),
         ];
         for (field, params) in table {
-            match parse(&params) {
-                Err(why) if why.contains(field) => {}
-                Err(why) => return Err(format!("{field}: {why}")),
-                Ok(_) => return Err(format!("{params} was accepted")),
-            }
+            let outcome = parse(&params);
+            assert!(
+                matches!(outcome, Err(ref why) if why.contains(field)),
+                "{field}: got {outcome:?}"
+            );
         }
         Ok(())
     }
