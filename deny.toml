@@ -8,9 +8,11 @@ all-features = true
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-    # zbus: only fixed in 6.9.0, which our dependencies cannot use yet. A local
-    # bus peer can cut the app off from the bus. Remove with issue 1119.
+    # zbus / zvariant: keyring 3.6.3 still pulls zbus 4.4.0, which has no patched
+    # release. The egui stack uses zbus 5.19.2+ in Cargo.lock. Remove with issue 1119.
     "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
 
 [licenses]
