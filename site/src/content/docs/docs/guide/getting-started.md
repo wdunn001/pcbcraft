@@ -1,65 +1,44 @@
 ---
-title: Getting started
-description: Open the sample circuit, find your way around the window and see the same design on the schematic and the board.
+title: "Install and open"
+description: "PCBCraft draws a schematic, lays out a board and writes the files to make it."
 sidebar:
   order: 1
+# generated: docs/guide/en/start/getting-started.md
 ---
 
-This page opens the small sample circuit. It has a 5 V input, a 330 ohm resistor and an LED. You will look at the window and move between the schematic and the board.
+PCBCraft draws a schematic, lays out a board and writes the files to make it.
 
-## Before you start
+## Use it in a browser
 
-You need a clone of the repository and Rust installed. The app runs on your computer and needs no account.
+1. Open [the browser version](https://pcbcraft.net/demo/).
+2. Wait for the app to load. The first visit takes longest.
 
-## Open the sample
+The browser needs WebGPU or WebGL 2. A recent Chrome or Edge works.
 
-1. Run the sample from the root of the clone.
+The browser keeps your edits until its storage is cleared. **File** then **Save** downloads the design file.
 
-   ```sh
-   cargo run -p pcbcraft -- --sample
-   ```
+## Install the desktop app
 
-2. Wait for the window to open. The schematic comes first.
+Test builds for Linux, macOS and Windows are on [the releases page](https://github.com/wdunn001/pcbcraft/releases). They are marked as pre-releases.
 
-   ![The PCBCraft window on the Schematic tab. The sample circuit shows a 5 V connector J1, a resistor R1 and an LED D1 joined by green wires.](../../../../assets/guide/start-schematic.png)
+## Run from source
 
-   The sheet title says LED indicator. J1 feeds R1, and R1 feeds D1.
+You need a copy of the repository and Rust 1.95 or newer. Run this from its folder.
 
-If you run the app without `--sample`, the Start screen opens first. Pick **Worked example** for this circuit, or **Showcase board** for a finished four-layer board.
+```sh
+cargo run -p pcbcraft -- --sample
+```
 
-## Read the top of the window
+## The start screen
 
-1. Look at the menus at the top left: File, Edit, View and Help.
-2. Look at the row below them. The tabs are Files, Schematic, Layout, Analyze, Manufacture and Library.
-3. Click **Layout** to see the board.
+Click PCBCraft in the top left corner to open the start screen.
 
-   ![The top of the window. The menus are File, Edit, View and Help. The tabs are Files, Schematic, Layout, Analyze, Manufacture and Library, and Schematic is selected.](../../../../assets/guide/start-tabs.png)
+![The start screen with tiles to start a new design, run the setup wizard, open the examples or open a file.](../../../../assets/guide/start-screen.png)
 
-The board is 60 by 40 mm and holds the same three parts. Dashed lines join the pads that must be connected. No copper is drawn yet. Use **Schematic** to go back.
+- **New design** begins an empty board.
+- **Design setup wizard** asks for size, layers and rules first.
+- **Worked example** is a small LED circuit.
+- **Showcase board** is a finished board.
+- **Open a design file…** opens a design you saved.
 
-## Read the left panel
-
-1. Click the **Layers** tab at the top of the left panel.
-2. Find the groups **Symbols**, **Parts** and **Nets**.
-3. Open **Parts** to see J1, R1 and D1. Open **Nets** to see GND, LED and VCC.
-
-   ![The Layers tree for the schematic. Symbols and Title block are listed with counts. Parts lists J1, R1 and D1. Nets lists GND, LED and VCC.](../../../../assets/guide/start-tree.png)
-
-Click a row to select that item on the drawing. The next pages show what each row can do.
-
-## What you should see
-
-- The window title bar reads PCBCraft and the Schematic tab is selected.
-- The status strip at the bottom shows the error and warning counts and the zoom.
-- Layout shows a green board with three parts.
-
-## Next
-
-- [The Layers tree](../layers-tree/)
-- [Place parts from the Library](../place-parts/)
-- [Draw on the schematic](../draw-schematic/)
-- [Update the board from the schematic](../update-board-from-schematic/)
-- [Route the board](../route-board/)
-- [Checks and findings](../checks/)
-- [Save your design](../saving/)
-- [Copper and drill plot files](../plot-files/)
+Next: [make your first board](../first-board/).

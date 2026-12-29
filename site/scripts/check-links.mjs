@@ -1,6 +1,6 @@
 // Link gate over the built site. Context: reads every dist/**/*.html, takes each href and src
 // that starts with the configured base (SITE_BASE, default /) and checks the target
-// file exists in dist/. Also fails on root-absolute links that skip the base.
+// file exists in dist/, and that a `#anchor` names an id on that page. Also fails on root-absolute links that skip the base.
 // Run: `SITE_BASE=/ node scripts/check-links.mjs` after `npm run build`.
 // Test: `download_names_match_release_assets` (node --test scripts/check-links.mjs).
 // Do not: follow external links (no network in CI for this check).
@@ -53,12 +53,42 @@ export function runLinkGate() {
       if (!ok) problems.push(`${file}: ${link} not found in dist`);
     }
   }
+  const anchors = anchorProblems([...walk(dist)]);
+  checked += anchors.checked;
+  problems.push(...anchors.problems);
   if (problems.length) {
     console.error(problems.join('\n'));
     process.exit(1);
   }
   console.log(`links ok: ${checked} internal references, base ${base}`);
 }
+
+/** Every `#anchor` link to a built page, relative or under the base, names an id on that page. */
+export function anchorProblems(files, readPage = (f) => readFileSync(f, 'utf8'), exists = existsSync) {
+  const problems = [];
+  let checked = 0;
+  for (const file of files) {
+    for (const m of readPage(file).matchAll(/\shref="([^"?]*)#([^"]+)"/g)) {
+      const [, link, hash] = m;
+      if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(link) || hash === '_top') continue;
+      let target = !link ? file : link.startsWith('/') ? join(dist, link.slice(base.length)) : resolve(dirname(file), link);
+      if (!target.endsWith('.html')) target = join(target, 'index.html');
+      if (!exists(target)) continue;
+      checked++;
+      const id = decodeURIComponent(hash);
+      if (!readPage(target).includes(`id="${id}"`)) problems.push(`${file}: ${link}#${id} has no such anchor`);
+    }
+  }
+  return { problems, checked };
+}
+
+test('a_link_to_a_missing_anchor_fails', () => {
+  const page = join(dist, 'a', 'index.html');
+  const html = '<h2 id="here">x</h2><a href="#here">ok</a><a href="#gone">bad</a>';
+  const result = anchorProblems([page], () => html, () => true);
+  assert.equal(result.checked, 2);
+  assert.equal(result.problems.length, 1);
+});
 
 test('download_names_match_release_assets', () => {
   const releaseYml = readFileSync(join(repoRoot, '.github/workflows/release.yml'), 'utf8');
