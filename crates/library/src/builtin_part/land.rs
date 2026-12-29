@@ -24,7 +24,11 @@ const MARK_GAP: f64 = 0.45;
 /// Fabrication rectangle axes after [`upright`], matching `leaded.rs`.
 fn outline_body(style: LandStyle, length: f64, width: f64) -> (f64, f64) {
     match style {
-        LandStyle::Dip | LandStyle::Dual | LandStyle::Sot223 | LandStyle::Sot25 => (width, length),
+        LandStyle::Dip
+        | LandStyle::Dual
+        | LandStyle::Sot223
+        | LandStyle::Sot25
+        | LandStyle::CornerQuad => (width, length),
         _ => (length, width),
     }
 }
@@ -72,12 +76,18 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
     let through = matches!(land.style, LandStyle::Dip | LandStyle::Single);
     let positive = |v: f64| v.is_finite() && v > 0.0;
     let size_ok = positive(pitch) && positive(wide);
+    let corner_quad = land.style == LandStyle::CornerQuad;
     let kind_ok = if through {
         positive(land.drill_mm) && land.drill_mm < wide
     } else {
         positive(long)
     };
-    if !size_ok || !kind_ok || (land.style != LandStyle::Single && !positive(off)) {
+    let span_ok = if land.style == LandStyle::Single || corner_quad {
+        corner_quad && positive(pitch) && positive(off)
+    } else {
+        positive(off)
+    };
+    if !size_ok || !kind_ok || !span_ok {
         return Err(format!("package {} has an incomplete land pattern", pkg.id));
     }
     // Position of slot `i` in a row of `n` pads centred on zero.
@@ -151,6 +161,17 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
             pads.push(smd(5, -pitch, off, wide, long));
             pads = upright(pads);
         }
+        LandStyle::CornerQuad => {
+            if count != 4 {
+                return wrong_count();
+            }
+            let hx = pitch / 2.0;
+            let hy = off / 2.0;
+            pads.push(smd(1, -hx, -hy, wide, long));
+            pads.push(smd(2, -hx, hy, wide, long));
+            pads.push(smd(3, hx, hy, wide, long));
+            pads.push(smd(4, hx, -hy, wide, long));
+        }
     }
     Ok(pads)
 }
@@ -166,7 +187,7 @@ fn mark_pin_one(footprint: &mut FootprintDefinition, style: LandStyle, body_l: f
             let size = first.size;
             Point::new(at.x - size.x / 2.0 - MARK_GAP, at.y)
         }
-        LandStyle::Dip | LandStyle::Dual => {
+        LandStyle::Dip | LandStyle::Dual | LandStyle::CornerQuad => {
             let top = (first.position.y - first.size.y / 2.0).min(-body_w / 2.0);
             Point::new(-(body_l / 2.0 + MARK_GAP), top - MARK_GAP)
         }

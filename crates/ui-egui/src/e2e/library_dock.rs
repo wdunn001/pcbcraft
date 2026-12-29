@@ -613,6 +613,38 @@ fn a_newcomer_places_a_dual_op_amp_from_the_builtin_catalog() -> Result<(), Stri
 }
 
 #[test]
+fn a_newcomer_places_an_addressable_led_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(Tab::Library, "WS2812B", "button:WS####B, Worldsemi")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Package")?,
+        "the LED opens its package choices"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one part is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(
+        placed.value, "WS2812B",
+        "the part carries the maker part number"
+    );
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name.contains("WS2812B")),
+        "its footprint joined the project library"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_fixed_regulator_from_the_builtin_catalog() -> Result<(), String> {
     let (ctx, mut app) =
         builtin_part_open(Tab::Library, "LM7805", "button:LM#, Texas Instruments")?;

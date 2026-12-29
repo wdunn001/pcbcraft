@@ -1,4 +1,4 @@
-//! Cited built-in part rows in the Library dock (PIC, regulators, op amps and comparators).
+//! Cited built-in part rows in the Library dock (PIC, regulators, op amps, LEDs and comparators).
 //!
 //! # Rules
 //! - Rows come from embedded TOML under `crates/library/data/parts/`.
@@ -65,6 +65,7 @@ pub(crate) fn builtin_part_rows(query: &str) -> Vec<BuiltinPartRow> {
         let family = match entry.dock_category.as_str() {
             "ic_regulator" => "regulator ldo linear voltage",
             "ic_analog" => "op amp operational amplifier comparator analog",
+            "led" => "led addressable rgb ws2812",
             _ => "microcontroller mcu pic",
         };
         let hay = format!(

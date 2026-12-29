@@ -75,6 +75,7 @@ fn part_listing(row: BuiltinPartListing) -> PartListing {
     let (category, source_category) = match row.dock_category.as_str() {
         "ic_regulator" => (Category::IcRegulator, "regulator"),
         "ic_analog" => (Category::IcAnalog, "analog"),
+        "led" => (Category::Led, "led"),
         _ => (Category::IcMcu, "microcontroller"),
     };
     PartListing {

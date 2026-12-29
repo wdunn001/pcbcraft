@@ -41,6 +41,8 @@ pub const BUILT_INS: &[BuiltinPart] = &[
     part!("tl074", "tl074.toml"),
     part!("lm393", "lm393.toml"),
     part!("lm311", "lm311.toml"),
+    part!("ws2812b", "ws2812b.toml"),
+    part!("ws2812d-f5", "ws2812d-f5.toml"),
 ];
 
 /// Ids of embedded cited parts, in catalog order.
@@ -63,6 +65,8 @@ pub fn builtin_ids() -> &'static [&'static str] {
         "tl074",
         "lm393",
         "lm311",
+        "ws2812b",
+        "ws2812d-f5",
     ]
 }
 
