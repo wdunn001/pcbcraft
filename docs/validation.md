@@ -96,6 +96,18 @@ pcbcraft-engine --test m6_artifact_goldens` or `cargo xtask bless-parity`.
 
 Gerber and drill output have no goldens yet: the writer is being fixed in #351.
 
+### Example files
+
+`crates/engine/tests/examples_current.rs` covers every file under `examples/`.
+A saved design or library collection must hold the fields a save writes today,
+report only the findings listed in the test, and export. A new file must be
+added to the test.
+
+After a format or writer change, run `cargo xtask showcase` for the two showcase
+files, then `PCBCRAFT_BLESS=1 cargo test -p pcbcraft-engine --test
+examples_current` for the other saved designs and the library collection.
+Command scripts are edited by hand.
+
 ## Limits
 
 Validation dates do not auto-update on every merge. Treat green fork Actions on

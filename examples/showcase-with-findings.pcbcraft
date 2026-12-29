@@ -1,4 +1,94 @@
 {
+  "artifacts": [
+    {
+      "id": 1083,
+      "job": "Fabrication",
+      "kind": "drill_map",
+      "name": "Fabrication drill_chart",
+      "path": "board-drill-tools.csv",
+      "settings": {}
+    },
+    {
+      "id": 1084,
+      "job": "Fabrication",
+      "kind": "package",
+      "name": "Fabrication gerbers",
+      "path": "gerber/",
+      "settings": {}
+    },
+    {
+      "id": 1085,
+      "job": "Fabrication",
+      "kind": "package",
+      "name": "Fabrication ipc356",
+      "path": "test.brd",
+      "settings": {}
+    },
+    {
+      "id": 1086,
+      "job": "Fabrication",
+      "kind": "package",
+      "name": "Fabrication stackup",
+      "path": "board-stackup.txt",
+      "settings": {}
+    },
+    {
+      "id": 1087,
+      "job": "Assembly",
+      "kind": "bom",
+      "name": "Assembly bom",
+      "path": "bom.csv",
+      "settings": {}
+    },
+    {
+      "id": 1088,
+      "job": "Assembly",
+      "kind": "package",
+      "name": "Assembly netlist",
+      "path": "pcb-netlist.net",
+      "settings": {}
+    },
+    {
+      "id": 1089,
+      "job": "Assembly",
+      "kind": "placement",
+      "name": "Assembly placement",
+      "path": "placement.txt",
+      "settings": {}
+    },
+    {
+      "id": 1090,
+      "job": "Documents",
+      "kind": "package",
+      "name": "Documents pdf",
+      "path": "board.pdf",
+      "settings": {}
+    },
+    {
+      "id": 1091,
+      "job": "Documents",
+      "kind": "package",
+      "name": "Documents report",
+      "path": "board-report.txt",
+      "settings": {}
+    },
+    {
+      "id": 1092,
+      "job": "Documents",
+      "kind": "package",
+      "name": "Documents stats",
+      "path": "board-stats.csv",
+      "settings": {}
+    },
+    {
+      "id": 1093,
+      "job": "Documents",
+      "kind": "package",
+      "name": "Documents svg",
+      "path": "board.svg",
+      "settings": {}
+    }
+  ],
   "auto_sync": true,
   "board": {
     "clearance": 0.15,
@@ -7094,7 +7184,7 @@
         "text": "Rev A  CC BY-SA 4.0"
       },
       {
-        "id": 1083,
+        "id": 1094,
         "layer": "F.Cu",
         "position": {
           "x": 3.0,

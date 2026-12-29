@@ -70,7 +70,7 @@ app and `--connect` on `pcbcraft-cli mcp`. Bind loopback only.
    one; conflicting nets are refused.
 3. **Sync to PCB** builds footprints for parts that have an assignment.
 4. Press **X**, click two same-net pads. The track is orthogonal pad-to-pad.
-5. Open **Checks**. Save `.pcbcraft`.
+5. Open the **Findings** sheet (View > **Checks**). Save `.pcbcraft`.
 
 Limits you will hit on this path: the router does not avoid obstacles; inspect
 clearance findings. Tracks and vias joined to a pad follow when you move its

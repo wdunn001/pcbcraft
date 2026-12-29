@@ -236,6 +236,19 @@ fn footprint_models_are_recorded_and_bounded() -> Result<(), Box<dyn std::error:
         .is_err(),
         "a zero model scale is rejected"
     );
+    let mirrored = read_footprint(
+        "(footprint M (at 0 0 0) (layer F.Cu) (model \"a.wrl\" (scale (xyz -1 1 1)))\
+         (pad 1 smd circle (at 0 0) (size 1 1) (layers F.Cu)))",
+    )?;
+    assert_eq!(
+        mirrored
+            .model
+            .as_ref()
+            .ok_or("mirrored model missing")?
+            .scale,
+        [-1.0, 1.0, 1.0],
+        "a negative model scale is accepted for mirroring"
+    );
     assert!(
         read_footprint("(footprint M (at 0 0 0) (layer F.Cu) (model \"\"))").is_err(),
         "an empty model path is rejected"
