@@ -8,6 +8,8 @@ use pcbcraft_library::generate_inductor;
 use pcbcraft_library::generate_passive;
 use pcbcraft_library::passive_series::{ESeries, PassiveKind};
 
+const PASSIVE_CHIP: &str = "icon:library-chip-omega";
+
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -33,7 +35,7 @@ fn press(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
 }
 
 fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), String> {
-    tap_id(ctx, app, "icon:library-chip-omega")?;
+    tap_id(ctx, app, PASSIVE_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
@@ -133,8 +135,7 @@ fn a_newcomer_places_a_100_nanofarad_capacitor_on_the_board_in_one_undo_step() -
 fn a_newcomer_opens_the_resistor_form_after_the_inductor_when_both_match_generator()
 -> Result<(), String> {
     let (ctx, mut app) = dock();
-    let chip = format!("button:{}", super::audit::fold_label(PASSIVE_CHIP));
-    tap_id(&ctx, &mut app, &chip)?;
+    tap_id(&ctx, &mut app, PASSIVE_CHIP)?;
     let steady = waits_until(&ctx, &mut app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
