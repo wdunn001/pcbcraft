@@ -23,6 +23,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | tool-wire | Tool strip | both | wire |
 | tool-noconnect | Tool strip | both | no-connect |
 | tool-line | Tool strip | both | line |
+| tool-draw | Tool strip | both | shapes |
 | tool-box | Tool strip | both | box |
 | tool-circle | Tool strip | both | circle |
 | tool-arc | Tool strip | both | arc |
