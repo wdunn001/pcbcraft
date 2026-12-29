@@ -18,7 +18,7 @@
 //! # Limits
 //! - Neighbour avoidance uses pad courtyards and measured labels, not library silk or board text.
 //! - Pad and neighbour courtyard checks use a fixed-size spatial grid; placed labels are scanned linearly per candidate.
-//! - `sparse_thousand_part_label_layout_stays_within_budget` guards layout time on a thousand sparse parts with pads.
+//! - `sparse_thousand_part_label_layout_stays_within_budget` guards placement time and the number of text measurements on a thousand sparse parts with pads.
 //! - Courtyard obstacles use axis-aligned pad bounds; a neighbour that fully encloses this part's courtyard is ignored so labels on parts inside a large outline still paint.
 //! - Rotation and partial overlap with a neighbour courtyard can still hide labels.
 //! - Placed labels block later candidates on every mount side.
@@ -1844,12 +1844,12 @@ mod tests {
     #[test]
     fn sparse_thousand_part_label_layout_stays_within_budget() -> Result<(), String> {
         use std::time::Duration;
-        let ctx = test_fonts();
         let zoom = 10.0;
         let gap = edge_gap_px(zoom);
         const COLS: i32 = 40;
         const ROWS: i32 = 25;
         const PITCH_PX: f32 = 200.0;
+        const LIMIT_MS: u64 = 200;
         let mut drafts = Vec::with_capacity((COLS * ROWS) as usize);
         let mut footprint_pads = Vec::with_capacity((COLS * ROWS) as usize);
         for row in 0..ROWS {
@@ -1870,8 +1870,18 @@ mod tests {
                 footprint_pads.push((id, SIDE, vec![pad_rect(centre_pad)]));
             }
         }
+        // Boxes of a fixed size per character: shaping a thousand strings costs far more than
+        // placing them, and would hide the placement time this test guards. The number of
+        // measurements guards the text cost, and does not depend on the machine.
+        let mut measured = 0usize;
+        let mut measure = |body: &str, slot: LabelSlot, _role: TextRole| {
+            measured += 1;
+            slot.align
+                .anchor_size(slot.at, Vec2::new(6.0 * body.len() as f32, 11.0))
+                .expand(LABEL_CLEARANCE_PAD_PX)
+        };
         let started = pcbcraft_clock::instant_now();
-        let plans = layout(&ctx, &drafts, &footprint_pads, &[], zoom);
+        let plans = layout_part_labels(&drafts, &footprint_pads, &[], &mut measure);
         let elapsed = started.elapsed();
         assert_eq!(plans.len(), 1_000, "every footprint gets a label plan");
         for (draft, plan) in drafts.iter().zip(&plans) {
@@ -1885,8 +1895,13 @@ mod tests {
             );
         }
         assert!(
-            elapsed < Duration::from_millis(500),
-            "1000 sparse part labels with pads laid out in {elapsed:?}"
+            measured <= 4 * drafts.len(),
+            "a label at its natural anchor is measured twice, not more: {measured} for {} parts",
+            drafts.len()
+        );
+        assert!(
+            elapsed < Duration::from_millis(LIMIT_MS),
+            "1000 sparse part labels with pads placed in {elapsed:?}"
         );
         Ok(())
     }

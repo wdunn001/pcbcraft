@@ -8,6 +8,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/theme.rs
 //! - crates/ui-egui/examples/ui_kit_gallery.rs
+//! - crates/ui-egui/src/e2e/ui_kit_tabs.rs (gallery proofs)
 //!
 //! # Do not
 //! - Add a component here that the kit does not export.
@@ -1089,7 +1090,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut GalleryState) {
 mod tests {
     use super::*;
     use crate::a11y::audit;
-    use crate::theme;
+    use crate::theme::{self, FOCUS_STROKE};
 
     /// Run every gallery page once, with the accessibility tree on, and return
     /// the interactive nodes as (role, name).
@@ -1139,5 +1140,196 @@ mod tests {
                 assert!(!name.is_empty(), "{role:?} has no accessible name");
             }
         }
+    }
+
+    /// The buttons gallery page paints every state column in light and dark themes.
+    ///
+    /// Why: issue #305 acceptance needs visual proof of every widget state without a
+    /// hand-run screenshot; headless text and fill checks stand in for the PNG capture.
+    #[test]
+    fn the_buttons_gallery_paints_every_state_in_both_themes() -> Result<(), String> {
+        let need = [
+            "REST",
+            "HOVER",
+            "ACTIVE",
+            "DISABLED",
+            "FOCUS",
+            "Primary",
+            "Secondary",
+            "Ghost",
+            "Chips and badges",
+        ];
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            let mut state = GalleryState::new(dark);
+            theme::apply(&ctx, &state.tokens);
+            crate::fonts::install(&ctx);
+            state.page = Page::Buttons;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1280.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| buttons(ui, &state),
+            );
+            out.textures_delta.clear();
+            let joined = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            for word in need {
+                if !joined.contains(word) {
+                    return Err(format!("buttons gallery dark={dark} missing label {word}"));
+                }
+            }
+            let t = state.tokens;
+            let fills: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.is_opaque() => Some(r.fill),
+                    _ => None,
+                })
+                .collect();
+            for (label, fill) in [
+                ("rest", t.copper),
+                ("hover", button::brighten(t.copper)),
+                ("active", button::darken(t.copper)),
+            ] {
+                if !fills.contains(&fill) {
+                    return Err(format!(
+                        "buttons gallery dark={dark} should paint primary {label} fill"
+                    ));
+                }
+            }
+            let all_fills: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill != egui::Color32::TRANSPARENT => Some(r.fill),
+                    _ => None,
+                })
+                .collect();
+            let faded_disabled = Tokens::faded(t.copper, 0.45);
+            if !all_fills.contains(&faded_disabled) {
+                return Err(format!(
+                    "buttons gallery dark={dark} should paint faded disabled primary"
+                ));
+            }
+            let ink = t.text;
+            let has_focus_ring = out.shapes.iter().any(|s| {
+                let egui::Shape::Rect(r) = &s.shape else {
+                    return false;
+                };
+                r.stroke.width == FOCUS_STROKE
+                    && r.stroke.color == ink
+                    && r.fill == egui::Color32::TRANSPARENT
+            });
+            if !has_focus_ring {
+                return Err(format!(
+                    "buttons gallery dark={dark} should paint a focus ring on the focus column"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The rows page paints list, tree and finding rows plus form rows, number fields and select.
+    ///
+    /// # Rules
+    /// - Every text below is painted by one widget only, and matched whole, so taking
+    ///   any widget off the page fails the test.
+    #[test]
+    fn the_rows_gallery_paints_every_row_and_field_widget() -> Result<(), String> {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut state = GalleryState::new(dark);
+            state.page = Page::Rows;
+            theme::apply(&ctx, &state.tokens);
+            crate::fonts::install(&ctx);
+            let t = state.tokens;
+            let mut draw = || {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            Vec2::new(1400.0, 900.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| show(ui, &mut state),
+                );
+                out.textures_delta.clear();
+                out
+            };
+            // The first frame only settles the layout.
+            draw();
+            let out = draw();
+            for (widget, needle) in [
+                ("select", "Resistor 1206"),
+                ("number field", "44.00"),
+                ("number field", "0.25"),
+                ("tree row", "Pads"),
+                ("tree row", "Bottom silkscreen"),
+                ("list row", "5V input"),
+                ("list row", "Green LED"),
+                ("finding row", "VCC is not fully routed"),
+                ("finding row button", "Show"),
+                ("form row", "Track width"),
+            ] {
+                let painted = out.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == needle),
+                );
+                if !painted {
+                    return Err(format!(
+                        "the rows page (dark={dark}) is missing the {widget} text: {needle}"
+                    ));
+                }
+            }
+            let footprint_combo = out
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .is_some_and(|u| {
+                    u.nodes.iter().any(|(_, n)| {
+                        n.role() == egui::accesskit::Role::ComboBox
+                            && n.label() == Some("Footprint")
+                    })
+                });
+            if !footprint_combo {
+                return Err(format!(
+                    "the rows page (dark={dark}) is missing the Footprint select"
+                ));
+            }
+            let count = |want: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+                out.shapes
+                    .iter()
+                    .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if want(r)))
+                    .count()
+            };
+            // One selected tree row, one selected list row and one selected finding row.
+            let bars = count(&|r| r.fill == t.copper && (r.rect.width() - 3.0).abs() < 0.6);
+            if bars < 3 {
+                return Err(format!(
+                    "the rows page (dark={dark}) should paint three copper selection bars, saw {bars}"
+                ));
+            }
+            let tints = count(&|r| r.fill == t.copper_tint);
+            if tints < 3 {
+                return Err(format!(
+                    "the rows page (dark={dark}) should paint three copper row tints, saw {tints}"
+                ));
+            }
+        }
+        Ok(())
     }
 }

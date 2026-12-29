@@ -490,6 +490,7 @@ impl App {
     ///
     /// # Dependencies
     /// - crates/engine/src/artifacts.rs (`artifact_is_stale`)
+    /// - crates/ui-egui/src/bottom_sheet.rs (`begin_sheet_output_run`)
     /// - crates/ui-egui/src/lib.rs (`make_directory`)
     pub(super) fn generate_fabrication_files(&mut self) {
         if self.project.artifacts.is_empty() {
@@ -513,19 +514,7 @@ impl App {
             self.message = t!("status.write_make_files.that_folder_could_not_be");
             return;
         }
-        let made = targets.len();
-        for id in targets {
-            let revision = self.revision;
-            self.run(
-                "artifact.export",
-                serde_json::json!({"id": id, "directory": &directory}),
-            );
-            // Stop at the first failure so its message stays on screen.
-            if self.revision == revision {
-                return;
-            }
-        }
-        self.message = t!("menu.file.generate_fabrication.done", count = made);
+        self.begin_sheet_output_run(targets, directory);
     }
 
     /// Properties of an artifact record: what it is, which layers it comes

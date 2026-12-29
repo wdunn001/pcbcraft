@@ -23,7 +23,10 @@
 /// # Do not
 /// - Add a tool that only changes the in-memory design.
 pub(crate) fn needs_desktop(tool: &str) -> bool {
-    matches!(tool, "export")
+    matches!(
+        tool,
+        "export" | "schematic.export_design_block" | "schematic.import_design_block"
+    )
 }
 
 /// The status line shown when a disk action is refused in the browser.

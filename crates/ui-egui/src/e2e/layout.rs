@@ -1231,6 +1231,160 @@ fn a_newcomer_lets_the_app_place_a_decoupling_capacitor_next_to_its_pin() -> Res
     Ok(())
 }
 
+fn shorten_routes_session() -> Result<(pcbcraft_engine::Session, u64, u64), String> {
+    let mut s = pcbcraft_engine::Session::default();
+    s.project.auto_sync = false;
+    s.execute("board.resize", json!({"width":60,"height":40}), None)
+        .map_err(|e| e.to_string())?;
+    let id = |v: serde_json::Value| -> Result<u64, String> {
+        v["result"]["id"].as_u64().ok_or_else(|| "no id".to_owned())
+    };
+    let n_long = s
+        .execute("net.create", json!({"name":"N_LONG"}), None)
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    let n_block = s
+        .execute("net.create", json!({"name":"N_BLOCK"}), None)
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    let mut add = |reference: &str, net: u64| -> Result<u64, String> {
+        let v = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":reference,"position":{"x":10,"y":10}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let part = id(v)?;
+        s.execute(
+            "net.connect",
+            json!({"net":net,"pins":[{"component":part,"pin":"1"},{"component":part,"pin":"2"}]}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(part)
+    };
+    add("R1", n_long)?;
+    add("R2", n_block)?;
+    let r3 = s
+        .execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R3","position":{"x":30,"y":26}}),
+            None,
+        )
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    s.execute(
+        "net.connect",
+        json!({"net":n_block,"pins":[{"component":r3,"pin":"1"},{"component":r3,"pin":"2"}]}),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    s.execute("board.sync", json!({}), None)
+        .map_err(|e| e.to_string())?;
+    for f in s.project.board.footprints.iter_mut() {
+        f.position = pcbcraft_geom::Point::new(0.0, 0.0);
+        let reference = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.id == f.component)
+            .map(|c| c.reference.clone())
+            .unwrap_or_default();
+        for pad in &mut f.pads {
+            match reference.as_str() {
+                "R1" if pad.number == "1" => pad.offset = pcbcraft_geom::Point::new(8.0, -20.0),
+                "R1" if pad.number == "2" => pad.offset = pcbcraft_geom::Point::new(52.0, -20.0),
+                "R2" if pad.number == "1" => {
+                    pad.offset = pcbcraft_geom::Point::new(30.0, -14.0);
+                    pad.diameter = 2.5;
+                }
+                "R2" if pad.number == "2" => {
+                    pad.offset = pcbcraft_geom::Point::new(30.0, -26.0);
+                    pad.diameter = 2.5;
+                }
+                "R3" if pad.number == "1" => pad.offset = pcbcraft_geom::Point::new(42.0, -20.0),
+                "R3" if pad.number == "2" => pad.offset = pcbcraft_geom::Point::new(48.0, -20.0),
+                _ => {}
+            }
+        }
+    }
+    // A long way round drawn by hand, so there is always a detour to remove.
+    for (from, to) in [
+        ((8.0, 20.0), (8.0, 34.0)),
+        ((8.0, 34.0), (52.0, 34.0)),
+        ((52.0, 34.0), (52.0, 20.0)),
+    ] {
+        s.execute(
+            "track.add",
+            json!({
+                "net":n_long,
+                "start":{"x":from.0,"y":from.1},
+                "end":{"x":to.0,"y":to.1},
+                "width":0.25
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let long_net_track = s
+        .project
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.net == n_long)
+        .map(|t| t.id)
+        .ok_or_else(|| "expected a track on the long net".to_owned())?;
+    Ok((s, long_net_track, n_long))
+}
+
+#[test]
+fn a_newcomer_shortens_selected_tracks() -> Result<(), String> {
+    let (session, track, n_long) = shorten_routes_session()?;
+    let before_len: f64 = session
+        .project
+        .board
+        .tracks
+        .iter()
+        .map(|t| t.length())
+        .sum();
+    let shared = pcbcraft_mcp::shared(session);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Pcb);
+    app.selected = Some(track);
+    let ctx = egui::Context::default();
+    tap_strip(&ctx, &mut app, "icon:tool-shorten-routes")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.refresh();
+    let after_len: f64 = app.project.board.tracks.iter().map(|t| t.length()).sum();
+    assert!(
+        after_len + 0.5 < before_len,
+        "shorten routes should reduce total length: {after_len} vs {before_len}: {}",
+        app.message
+    );
+    assert!(
+        pcbcraft_rules::airwires(&app.project)
+            .iter()
+            .all(|w| w.net != n_long),
+        "the long net must stay connected after shorten: {}",
+        app.message
+    );
+    assert!(
+        app.tool_call("undo", json!({})),
+        "one undo is available: {}",
+        app.message
+    );
+    app.refresh();
+    let undone_len: f64 = app.project.board.tracks.iter().map(|t| t.length()).sum();
+    assert!(
+        (undone_len - before_len).abs() < 0.01,
+        "undo should restore the previous route length: {undone_len} vs {before_len}: {}",
+        app.message
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String> {
     let (session, ids) = arrange_session()?;
@@ -1575,6 +1729,269 @@ fn a_newcomer_nudges_a_part_after_clicking_the_board_with_two_arrows() -> Result
         app.project.footprint(10).map(|f| f.position),
         held,
         "arrows must not move a part while routing"
+    );
+    Ok(())
+}
+
+fn aside_center_x(ctx: &egui::Context, id: &str) -> Result<f32, String> {
+    let rect = egui::containers::panel::PanelState::load(ctx, egui::Id::new(id))
+        .ok_or_else(|| format!("panel {id} never appeared"))?
+        .outer_rect;
+    Ok(rect.center().x)
+}
+
+fn menubar_marker_x(output: &egui::FullOutput, markers: &[&str]) -> Result<Vec<f32>, String> {
+    let mut found: Vec<(String, f32)> = Vec::new();
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let word = text.galley.text();
+            if markers.iter().any(|m| word.contains(m)) {
+                found.push((word.to_string(), text.pos.x));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found.dedup_by(|a, b| (a.1 - b.1).abs() < 2.0 && a.0 == b.0);
+    let xs: Vec<f32> = markers
+        .iter()
+        .filter_map(|want| {
+            found
+                .iter()
+                .find(|(word, _)| word.contains(want))
+                .map(|(_, x)| *x)
+        })
+        .collect();
+    if xs.len() < 2 {
+        return Err(format!(
+            "expected menubar markers {markers:?}, saw {found:?}"
+        ));
+    }
+    Ok(xs)
+}
+
+fn workbench_tab_x(
+    output: &egui::FullOutput,
+    labels: &[&str],
+) -> Result<Vec<(String, f32)>, String> {
+    let mut seen = Vec::new();
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let word = text.galley.text().to_string();
+            if labels.contains(&word.as_str()) {
+                seen.push((word, text.pos.x));
+            }
+        }
+    }
+    seen.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if seen.len() < labels.len() {
+        return Err(format!("wanted tab labels {labels:?}, saw {seen:?}"));
+    }
+    Ok(seen)
+}
+
+#[test]
+fn a_newcomer_picks_the_pseudo_right_to_left_language_and_the_docks_flip() -> Result<(), String> {
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        );
+    }
+    let ltr_library = aside_center_x(&ctx, "left-aside-library")?;
+    let ltr_inspector = aside_center_x(&ctx, "inspector")?;
+    assert!(
+        ltr_library < ltr_inspector,
+        "in English the library dock sits left of the inspector: {ltr_library} vs {ltr_inspector}"
+    );
+    let ltr_tabs = workbench_tab_x(
+        &frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        ),
+        &[
+            "Files",
+            "Schematic",
+            "Layout",
+            "Analyze",
+            "Manufacture",
+            "Library",
+        ],
+    )?;
+    let ltr_file = ltr_tabs
+        .iter()
+        .find(|(w, _)| w == "Files")
+        .map(|(_, x)| *x)
+        .ok_or("Files tab missing")?;
+    let ltr_library_tab = ltr_tabs
+        .iter()
+        .find(|(w, _)| w == "Library")
+        .map(|(_, x)| *x)
+        .ok_or("Library tab missing")?;
+    assert!(
+        ltr_file < ltr_library_tab,
+        "in English the Files tab is left of Library: {ltr_tabs:?}"
+    );
+    let ltr_menu = menubar_marker_x(
+        &frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        ),
+        &["File", "Help"],
+    )?;
+    assert!(
+        ltr_menu[0] < ltr_menu[1],
+        "in English File sits left of Help on the menu bar: {ltr_menu:?}"
+    );
+
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+    for _ in 0..4 {
+        frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        );
+    }
+    let rtl_library = aside_center_x(&ctx, "left-aside-library")?;
+    let rtl_inspector = aside_center_x(&ctx, "inspector")?;
+    assert!(
+        rtl_library > rtl_inspector,
+        "in pseudo RTL the library dock sits right of the inspector: {rtl_library} vs {rtl_inspector}"
+    );
+    let rtl_tabs = workbench_tab_x(
+        &frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        ),
+        &[
+            "Files",
+            "Schematic",
+            "Layout",
+            "Analyze",
+            "Manufacture",
+            "Library",
+        ],
+    )?;
+    let rtl_file = rtl_tabs
+        .iter()
+        .find(|(w, _)| w == "Files")
+        .map(|(_, x)| *x)
+        .ok_or("Files tab missing after RTL")?;
+    let rtl_library_tab = rtl_tabs
+        .iter()
+        .find(|(w, _)| w == "Library")
+        .map(|(_, x)| *x)
+        .ok_or("Library tab missing after RTL")?;
+    assert!(
+        rtl_file > rtl_library_tab,
+        "in pseudo RTL the Files tab is right of Library: {rtl_tabs:?}"
+    );
+    let rtl_menu = menubar_marker_x(
+        &frame_at(
+            &ctx,
+            &mut app,
+            Vec2::new(1280.0, 900.0),
+            vec![],
+            egui::Modifiers::NONE,
+        ),
+        &["eliF", "pleH"],
+    )?;
+    assert!(
+        rtl_menu[0] > rtl_menu[1],
+        "in pseudo RTL the File menu sits right of Help: {rtl_menu:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_board_and_schematic_canvases_keep_their_orientation_in_rtl() -> Result<(), String> {
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    let size = Vec2::new(1280.0, 900.0);
+
+    let rel = |app: &App, world: pcbcraft_geom::Point| -> Result<(f32, f32), String> {
+        let rect = app.canvas_rect;
+        let spot = app.pcb.screen(world, rect);
+        Ok((spot.x - rect.left(), spot.y - rect.top()))
+    };
+
+    app.change_tab(Tab::Pcb);
+    for _ in 0..4 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let board_world = app
+        .project
+        .footprint(10)
+        .map(|f| f.position)
+        .ok_or("sample board should include footprint 10")?;
+    let board_ltr = rel(&app, board_world)?;
+
+    app.change_tab(Tab::Schematic);
+    for _ in 0..4 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let sch_world = app
+        .sheet_view()
+        .components
+        .first()
+        .ok_or("sample schematic should include a part")?
+        .position;
+    let sch_ltr = {
+        let rect = app.canvas_rect;
+        let spot = app.schematic.screen(sch_world, rect);
+        (spot.x - rect.left(), spot.y - rect.top())
+    };
+
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+
+    app.change_tab(Tab::Pcb);
+    for _ in 0..4 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let board_rtl = rel(&app, board_world)?;
+    assert!(
+        (board_rtl.0 - board_ltr.0).abs() < 1.0 && (board_rtl.1 - board_ltr.1).abs() < 1.0,
+        "board point keeps the same place inside the canvas: LTR {board_ltr:?} RTL {board_rtl:?}"
+    );
+
+    app.change_tab(Tab::Schematic);
+    for _ in 0..4 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let sch_rtl = {
+        let rect = app.canvas_rect;
+        let spot = app.schematic.screen(sch_world, rect);
+        (spot.x - rect.left(), spot.y - rect.top())
+    };
+    assert!(
+        (sch_rtl.0 - sch_ltr.0).abs() < 1.0 && (sch_rtl.1 - sch_ltr.1).abs() < 1.0,
+        "schematic point keeps the same place inside the canvas: LTR {sch_ltr:?} RTL {sch_rtl:?}"
     );
     Ok(())
 }

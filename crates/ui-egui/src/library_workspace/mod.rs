@@ -419,8 +419,9 @@ impl App {
             f.rohs = c.sourcing.rohs;
             f.reach = c.sourcing.reach;
             f.moisture = c.sourcing.moisture_level;
-            if let Some(url) = c.field("Datasheet") {
-                f.datasheet = Some(url.to_owned());
+            let datasheet = c.bom_value("Datasheet");
+            if !datasheet.is_empty() {
+                f.datasheet = Some(datasheet);
             }
         }
         let mpn = f.mpn.clone();

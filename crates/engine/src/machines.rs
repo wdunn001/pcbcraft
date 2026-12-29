@@ -21,7 +21,7 @@
 //! - Write a project copy back into the library without being asked (`machine.library_save`).
 use crate::user_config::UserConfig;
 use crate::{Error, parse, upsert_machine_profile};
-use pcbcraft_doc::{MachineOrigin, MachineProfile, Project, ReflowProfile};
+use pcbcraft_doc::{LayerConnection, MachineOrigin, MachineProfile, Project, ReflowProfile};
 use pcbcraft_io::CopyState;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -257,6 +257,9 @@ pub(crate) fn add(
     } else {
         return Err(Error::Invalid("machine.add needs a source".into()));
     };
+    if profile.kind == "laser_galvo" {
+        LayerConnection::strip_laser_section(&mut profile.laser);
+    }
     profile.origin = MachineOrigin::Project;
     profile.validate().map_err(Error::Invalid)?;
     let id = profile.id.clone();

@@ -92,6 +92,8 @@ pub struct State {
     camera: Camera,
     needs_fit: bool,
     hint_banner: Option<String>,
+    /// When false the Manufacture centre hides the plot viewer card.
+    pub(crate) show_preview: bool,
 }
 
 impl Default for State {
@@ -110,6 +112,7 @@ impl Default for State {
             },
             needs_fit: true,
             hint_banner: None,
+            show_preview: true,
         }
     }
 }

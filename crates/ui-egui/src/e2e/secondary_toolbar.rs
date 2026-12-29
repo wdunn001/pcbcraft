@@ -1,0 +1,445 @@
+//! Stories for the secondary tool bar under the tab nav on each work area.
+use super::super::*;
+use super::layers::pcb_app;
+use super::support::*;
+use crate::selection::Selection;
+use crate::theme::{self, BAR_HEIGHT};
+use egui::accesskit::Role;
+
+fn sample_app() -> (egui::Context, App) {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    (ctx, app)
+}
+
+fn tool_bar_rect(ctx: &egui::Context) -> Result<egui::Rect, String> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new("tool-bar"))
+        .map(|s| s.outer_rect)
+        .ok_or_else(|| "the secondary tool bar panel is missing".to_string())
+}
+
+fn paints_on_tool_strip(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<bool, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            text.pos.y < TOOL_BAR_BOTTOM && text.galley.text().contains(needle)
+        } else {
+            false
+        }
+    }))
+}
+
+/// Every line of text painted this frame, for failure messages.
+fn painted(ctx: &egui::Context, app: &mut App) -> String {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// True when a tool bar control with `label` is painted and can be pressed.
+fn toolbar_control_enabled(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+) -> Result<bool, String> {
+    if !paints_on_tool_strip(ctx, app, label)? {
+        return Err(format!(
+            "{label} is not on the tool bar: {}",
+            painted(ctx, app)
+        ));
+    }
+    let label = super::audit::fold_label(label);
+    Ok(super::audit::controls(ctx, app).into_iter().any(|c| {
+        c.enabled
+            && c.id
+                .as_deref()
+                .is_some_and(|id| id.split_once(':').is_some_and(|(_, name)| name == label))
+    }))
+}
+
+fn toolbar_control_names(ctx: &egui::Context, app: &mut App) -> Result<Vec<String>, String> {
+    let bar = tool_bar_rect(ctx)?;
+    let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let Some(update) = &out.platform_output.accesskit_update else {
+        return Err("no accessibility tree for the tool bar".to_string());
+    };
+    let mut names = Vec::new();
+    for (_, node) in &update.nodes {
+        if !crate::a11y::audit::needs_name(node.role()) {
+            continue;
+        }
+        let Some(b) = node.bounds() else {
+            continue;
+        };
+        let center_y = ((b.y0 + b.y1) / 2.0) as f32;
+        if center_y < bar.top() || center_y > bar.bottom() {
+            continue;
+        }
+        if let Some(name) = node.label()
+            && !name.trim().is_empty()
+        {
+            names.push(name.trim().to_owned());
+        }
+    }
+    Ok(names)
+}
+
+#[test]
+fn schematic_tab_shows_correct_tools() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for label in [
+        "Select",
+        "Move",
+        "Wire",
+        "No connect",
+        "Draw",
+        "Text",
+        "Add",
+        "Measure",
+    ] {
+        assert!(
+            paints_on_tool_strip(&ctx, &mut app, label)?,
+            "the Schematic tool bar shows {label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn layout_tab_shows_correct_tools() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for label in ["Select", "Move", "Route", "Via", "Keepout"] {
+        assert!(
+            paints_on_tool_strip(&ctx, &mut app, label)?,
+            "the Layout tool bar shows {label}"
+        );
+    }
+    assert!(
+        on_screen(&ctx, &mut app, "icon:tool-box"),
+        "the Layout strip keeps shape tools on the row"
+    );
+    // The tools that do not fit fold into More, where Measure can still be picked.
+    tap_strip(&ctx, &mut app, "icon:tool-measure")?;
+    assert!(
+        matches!(app.tool, Tool::Measure),
+        "Measure arms from the Layout tool bar or its More menu"
+    );
+    Ok(())
+}
+
+#[test]
+fn files_tab_shows_correct_tools() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Files);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for label in ["New", "Open", "Save", "Import", "Export"] {
+        assert!(
+            paints_on_tool_strip(&ctx, &mut app, label)?,
+            "the Files tool bar shows {label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn three_d_tab_shows_correct_tools() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Board3d);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let names = toolbar_control_names(&ctx, &mut app)?;
+    for want in [
+        t!("workspace.turn.tip"),
+        t!("board.board3d.top_view.tip"),
+        t!("workspace.front.tip"),
+        t!("workspace.side.tip"),
+        t!("board.board3d.reset_view.tip"),
+    ] {
+        assert!(
+            names.contains(&want),
+            "the 3D tool bar has a button named {want}: {names:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A practice design on the Manufacture tab with one copper plot record, writing to a
+/// folder of its own.
+fn manufacture_app(
+    name: &str,
+) -> Result<(egui::Context, App, std::path::PathBuf, Selection), String> {
+    let folder = std::env::temp_dir().join(format!("pcbcraft-mfg-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let (ctx, mut app) = pcb_app();
+    app.make_dir = folder.to_string_lossy().into_owned();
+    app.run(
+        "artifact.add",
+        json!({"name": "Top copper plot", "kind": "copper_plot", "path": "pcb-F.Cu.gbr", "layers": ["F.Cu"]}),
+    );
+    app.refresh();
+    let copper = copper_plot(&app)?;
+    app.change_tab(Tab::PlotFiles);
+    Ok((ctx, app, folder, copper))
+}
+
+/// The selection value of the copper plot record.
+fn copper_plot(app: &App) -> Result<Selection, String> {
+    app.project
+        .artifacts
+        .iter()
+        .find(|a| a.kind == "copper_plot")
+        .map(|a| Selection::Artifact(crate::artifact_rows::rest_of(a)))
+        .ok_or_else(|| format!("the copper plot record should exist: {}", app.message))
+}
+
+#[test]
+fn a_newcomer_runs_and_exports_an_output_and_it_stays_picked() -> Result<(), String> {
+    let (ctx, mut app, folder, want) = manufacture_app("export")?;
+    app.select_subject(want.clone());
+    for label in ["Export", "Run"] {
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(
+            toolbar_control_enabled(&ctx, &mut app, label)?,
+            "{label} is on while an output is picked: {}",
+            app.message
+        );
+        tap_strip(&ctx, &mut app, &format!("button:{label}"))?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        assert!(
+            std::fs::read_dir(&folder).is_ok_and(|mut files| files.next().is_some()),
+            "{label} writes the file into the make folder: {}",
+            app.message
+        );
+        assert_eq!(
+            app.subject, want,
+            "{label} leaves the same output picked: {}",
+            app.message
+        );
+        assert!(
+            toolbar_control_enabled(&ctx, &mut app, label)?,
+            "{label} can be pressed again straight away: {}",
+            app.message
+        );
+    }
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_generates_all_files_and_keeps_the_picked_output() -> Result<(), String> {
+    let (ctx, mut app, folder, want) = manufacture_app("all")?;
+    app.select_subject(want.clone());
+    tap_strip(&ctx, &mut app, "button:Generate all")?;
+    // One frame writes the file; the next would pick up a changed selection.
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.sheet.output_run.is_none(),
+        "the run is over once its only file is written: {}",
+        app.message
+    );
+    assert!(
+        std::fs::read_dir(&folder).is_ok_and(|mut files| files.next().is_some()),
+        "Generate all writes into the make folder: {}",
+        app.message
+    );
+    assert_eq!(
+        app.subject, want,
+        "Generate all leaves the picked output alone: {}",
+        app.message
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_an_output_and_can_export_it_straight_away() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    assert!(
+        copper_plot(&app).is_err(),
+        "the practice design starts without a copper plot"
+    );
+    app.change_tab(Tab::PlotFiles);
+    tap_strip(&ctx, &mut app, "button:Add output")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let added = copper_plot(&app)?;
+    assert_eq!(
+        app.subject, added,
+        "the new output is the picked one: {}",
+        app.message
+    );
+    for label in ["Run", "Export"] {
+        assert!(
+            toolbar_control_enabled(&ctx, &mut app, label)?,
+            "{label} is on straight after adding an output: {}",
+            app.message
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_hides_the_preview_and_opens_the_machines_from_the_tool_bar() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::PlotFiles);
+    for shown in [false, true] {
+        tap_strip(&ctx, &mut app, "checkbox:Preview")?;
+        assert_eq!(
+            app.plot_viewer.show_preview, shown,
+            "pressing Preview flips the preview card"
+        );
+    }
+    tap_strip(&ctx, &mut app, "button:Machine picker")?;
+    assert_eq!(
+        app.region().left_tab,
+        "machines",
+        "Machine picker shows the Machines list in the left aside"
+    );
+    Ok(())
+}
+
+#[test]
+fn manufacture_tab_shows_correct_tools() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::PlotFiles);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for label in [
+        "Generate all",
+        "Add output",
+        "Panelize",
+        "Machine picker",
+        "Run",
+        "Export",
+        "Preview",
+    ] {
+        assert!(
+            paints_on_tool_strip(&ctx, &mut app, label)?,
+            "the Manufacture tool bar shows {label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn active_tool_has_copper_styling() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Pcb);
+    tap_strip(&ctx, &mut app, "icon:tool-route")?;
+    let tint = theme::tokens(&ctx).copper_tint;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let painted = output.shapes.iter().any(|shape| {
+        if let egui::Shape::Rect(rect) = &shape.shape {
+            rect.rect.center().y < TOOL_BAR_BOTTOM && rect.fill == tint && rect.rect.width() > 24.0
+        } else {
+            false
+        }
+    });
+    assert!(
+        painted,
+        "the armed Route tool wears the copper tint on the strip"
+    );
+    Ok(())
+}
+
+#[test]
+fn keyboard_shortcuts_still_work() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    key(&ctx, &mut app, egui::Key::V);
+    assert!(
+        matches!(app.tool, Tool::Via),
+        "V still arms Via from the keyboard"
+    );
+    key(&ctx, &mut app, egui::Key::X);
+    assert!(
+        matches!(app.tool, Tool::Route(_)),
+        "X still arms Route from the keyboard"
+    );
+    key(&ctx, &mut app, egui::Key::Escape);
+    assert!(
+        matches!(app.tool, Tool::Select),
+        "Escape still returns to Select"
+    );
+    Ok(())
+}
+
+#[test]
+fn toolbar_buttons_have_accessible_names() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::PlotFiles);
+    app.run(
+        "artifact.add",
+        json!({"name": "Top copper plot", "kind": "copper_plot", "path": "pcb-F.Cu.gbr", "layers": ["F.Cu"]}),
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let names = toolbar_control_names(&ctx, &mut app)?;
+    for want in [
+        "Generate all",
+        "Add output",
+        "Panelize",
+        "Machine picker",
+        "Run",
+        "Export",
+        "Preview",
+    ] {
+        assert!(
+            names.iter().any(|n| n == want),
+            "{want} is named for screen readers: {names:?}"
+        );
+    }
+    let unnamed: usize = {
+        let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .map(|u| {
+                u.nodes
+                    .iter()
+                    .filter(|(_, n)| {
+                        n.role() == Role::Button
+                            && n.label().unwrap_or_default().trim().is_empty()
+                            && n.bounds()
+                                .is_some_and(|b| (((b.y0 + b.y1) / 2.0) as f32) < TOOL_BAR_BOTTOM)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    assert_eq!(
+        unnamed, 0,
+        "no unnamed buttons sit on the Manufacture tool bar"
+    );
+    Ok(())
+}
+
+#[test]
+fn secondary_toolbar_is_forty_pixels_high() -> Result<(), String> {
+    let (ctx, mut app) = sample_app();
+    for tab in [Tab::Schematic, Tab::PlotFiles] {
+        app.change_tab(tab);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let bar = tool_bar_rect(&ctx)?;
+        assert!(
+            (bar.height() - BAR_HEIGHT).abs() < 0.5,
+            "the {tab:?} tool bar is {} px high, expected {BAR_HEIGHT}",
+            bar.height()
+        );
+    }
+    Ok(())
+}

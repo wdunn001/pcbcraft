@@ -398,32 +398,46 @@ struct AvlFacts {
 }
 
 fn component_manufacturer(c: &Component) -> &str {
-    c.field("Manufacturer").unwrap_or("")
+    c.manufacturer()
 }
 
 fn component_mpn(c: &Component) -> &str {
-    c.field("MPN").unwrap_or("")
+    c.mpn()
 }
 
 fn component_description(c: &Component) -> &str {
-    c.field("Description").unwrap_or("")
+    c.description()
 }
 
 fn component_moisture(c: &Component) -> Option<u8> {
-    c.field("Moisture level")
-        .and_then(|s| s.trim().parse::<u8>().ok())
+    c.sourcing
+        .moisture_level
+        .or_else(|| {
+            c.field("Moisture level")
+                .and_then(|s| s.trim().parse::<u8>().ok())
+        })
         .filter(|m| (1..=6).contains(m))
 }
 
 fn supplier_part_numbers(c: &Component) -> Vec<(String, String)> {
     let mut out = Vec::new();
+    for sp in &c.sourcing.suppliers {
+        let number = sp.part_number.trim();
+        if number.is_empty() {
+            continue;
+        }
+        out.push((sp.supplier.clone(), number.to_string()));
+    }
     for f in &c.fields {
         let key = f.key.trim();
         let value = f.value.trim();
         if value.is_empty() {
             continue;
         }
-        if let Some(name) = supplier_field_name(key) {
+        // Loading a project copies these fields into the typed suppliers and keeps the originals.
+        if let Some(name) = supplier_field_name(key)
+            && c.sourcing.supplier_number(&name).is_none()
+        {
             out.push((name, value.to_string()));
         }
     }

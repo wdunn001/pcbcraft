@@ -14,6 +14,9 @@
 use crate::net::Netlist;
 use crate::solve::Solution;
 
+/// A running advance asks whether to stop at least once in this many of its longest steps.
+pub const CANCEL_CHECK_STEPS: u32 = 16;
+
 /// Why a simulation was refused or failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SimError {
@@ -42,6 +45,9 @@ pub enum SimError {
     /// The engine could not solve the circuit.
     #[error("the simulation could not be solved: {0}")]
     Engine(String),
+    /// A cancel request stopped the run before the asked time.
+    #[error("the run was cancelled")]
+    Cancelled,
 }
 
 /// One accepted time point of a transient run.
@@ -85,7 +91,25 @@ pub trait Transient {
     ///
     /// # Rules
     /// - Times closer together than a ten thousandth of the step may be one time point.
-    fn advance_to(&mut self, ps: u64) -> Result<(), SimError>;
+    fn advance_to(&mut self, ps: u64) -> Result<(), SimError> {
+        self.advance_to_unless(ps, &mut || false)
+    }
+
+    /// Runs until `ps`, or until `should_stop` answers true.
+    ///
+    /// # Rules
+    /// - `should_stop` is asked before the run moves and then at least every
+    ///   [`CANCEL_CHECK_STEPS`] steps of the longest length.
+    /// - A stopped run answers [`SimError::Cancelled`] now and to every later advance or
+    ///   source change. What it reached stays readable.
+    fn advance_to_unless(
+        &mut self,
+        ps: u64,
+        should_stop: &mut dyn FnMut() -> bool,
+    ) -> Result<(), SimError>;
+
+    /// Cancels the run between advances, as a true `should_stop` does during one.
+    fn cancel(&mut self);
 
     /// Holds the source called `name` at `level` volts or amps from the time reached.
     fn set_source(&mut self, name: &str, level: f64) -> Result<(), SimError>;

@@ -25,6 +25,6 @@ Drilling and cutting at this wavelength: glass epoxy tends to char and leave con
 
 ## Vias and rivets
 
-The preset picks the M0.9x2.5 rivet. While a design carries this laser, new vias take a 0.95 mm drill and a 1.8 mm pad unless the net class states a size. With several galvo lasers on one design, sizing uses the first profile on the design that picks a rivet. The 1.8 mm pad is provisional, chosen to leave room to solder until the head is measured. Vias placed before are not resized, and other fabrication processes keep their own default.
+The laser does not plate holes. In project settings, Design rules, pick how the two sides connect: plated holes (usual fab), hollow rivets or soldered wire. For rivets, list the sizes you have, pick one, and set clearance and flare length. New vias take that drill and pad unless a net class states a size. Vias placed before are not resized.
 
-The laser does not plate holes. Pick the hollow rivet you use on the machine page and vias are drilled for it. The hole is the barrel plus a clearance (0.05 mm unless you change it) and the barrel must reach 0.3 mm past the board to be flared; both are defaults to adjust. Enter the head diameter once you have measured it, so pads and spacing are checked. Plated component holes need the lead soldered on both sides.
+The laser export drills each via at the rivet hole size when the design uses rivets, and the notes list rivet fit checks. Enter the head diameter once you have measured it. Plated component holes need the lead soldered on both sides.

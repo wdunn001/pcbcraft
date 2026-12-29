@@ -299,6 +299,16 @@ impl App {
         if self.layer_is_lit(layer) { 1.0 } else { 0.22 }
     }
 
+    /// Base canvas colour for copper on `layer` before net spotlighting.
+    pub(crate) fn copper_layer_base(&self, layer: Layer) -> Color32 {
+        if layer.index() == 0 {
+            return self.art().top_copper;
+        }
+        let colours = self.colours();
+        let last = self.project.copper_layer_count().saturating_sub(1);
+        crate::palette::copper_layer_colour(colours.dark, layer.index(), last)
+    }
+
     /// Brightness of a drawn machine layer: full when focused or when nothing is focused,
     /// faint otherwise. Copper focus is handled by lit_alpha, not here.
     pub(crate) fn art_alpha(&self, name: &str) -> f32 {

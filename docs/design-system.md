@@ -75,6 +75,7 @@ Contrast: all text pairs are checked at AA. Copper text on its own tint is check
 | board edge | #E6BE5A | #7A5A00 |
 | top copper | #E8834A | #C2571A |
 | bottom copper | #4FA3E0 | #1F6FB5 |
+| inner copper (first of four fixed slots, stack order) | #4FCB8C | #14663F |
 | silkscreen | #EDEBDD | #2A2A24 |
 | courtyard | #B58AE0 | #8A52B8 |
 | ratsnest | #E8F0EB at 70 percent | #3A4A42 |

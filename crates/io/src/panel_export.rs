@@ -120,6 +120,9 @@ fn add_tooling_holes(board: &mut Board, layout: &PanelLayout, next_id: &mut u64)
             position: Point::new(x, y),
             diameter: TOOLING_DIAMETER,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
     }
 }
@@ -151,6 +154,9 @@ fn add_mouse_bite_holes(
                 position: Point::new(x, y),
                 diameter: MOUSE_BITE_DIAMETER,
                 end: None,
+                screw_head_diameter: None,
+                washer_diameter: None,
+                standoff_diameter: None,
             });
             y += step;
         }
@@ -172,6 +178,9 @@ fn add_mouse_bite_holes(
                 position: Point::new(x, y),
                 diameter: MOUSE_BITE_DIAMETER,
                 end: None,
+                screw_head_diameter: None,
+                washer_diameter: None,
+                standoff_diameter: None,
             });
             x += step;
         }

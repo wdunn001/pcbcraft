@@ -32,6 +32,12 @@ The board can be any shape.
 - {{ui:board.tool_strip.mounting_hole}}: set the size on the right, then click the board.
 - {{ui:board.tool_strip.cutout}}: pick a shape on the right, then click to cut it out of the board.
 - {{ui:board.tool_strip.keepout}}: drag a rectangle to keep new tracks out of it.
+- {{ui:board.tool_strip.pad}}: click the board to add a copper pad for a test point or contact.
+- {{ui:board.tool_strip.assembly_mark}}: click a clear corner to add a bare copper disc for the placement camera.
+
+## Draw on your own layers
+
+Use {{ui:board.tool_strip.line}}, {{ui:board.tool_strip.box}}, {{ui:board.tool_strip.circle}} and {{ui:board.tool_strip.outline}} to draw shapes on a user layer.
 
 ## Route copper
 

@@ -46,6 +46,8 @@ pub const CONTROL_HEIGHT: f32 = 28.0;
 pub const CONTROL_HEIGHT_SMALL: f32 = 24.0;
 /// Height of a large control.
 pub const CONTROL_HEIGHT_LARGE: f32 = 32.0;
+/// Height of the menu bar with brand mark and menus.
+pub const MENU_BAR_HEIGHT: f32 = 32.0;
 /// Height of the tab nav, aside tabs and the tool bar.
 pub const BAR_HEIGHT: f32 = 40.0;
 /// Height of a bottom-sheet tab row and of a panel header.

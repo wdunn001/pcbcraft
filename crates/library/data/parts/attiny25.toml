@@ -1,0 +1,128 @@
+schema = 1
+
+[datasheet]
+url = "https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-2586-AVR-8-bit-Microcontroller-ATtiny25-ATtiny45-ATtiny85_Datasheet.pdf"
+revision = "2586Q-AVR-08/2013"
+retrieved = "2026-12-26"
+
+[part]
+id = "attiny25"
+manufacturer = "Microchip Technology"
+mpn = "ATtiny25"
+description = "8-bit AVR microcontroller, 2 KB flash"
+keywords = "AVR ATtiny"
+dock_category = "ic_mcu"
+
+[[package]]
+id = "dip8"
+label = "PDIP-8"
+pin_count = 8
+body_length_mm = 9.27
+body_width_mm = 6.35
+pinout = "Figure 1-1, PDIP/SOIC/TSSOP, page 2"
+drawing = "8P3 rev. B, page 207"
+
+[package.land]
+style = "dip"
+pitch_mm = 2.54
+span_mm = 7.62
+pad_width_mm = 1.6
+drill_mm = 0.8
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "PB5/PCINT5/~RESET/ADC0/dW"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "PB1/MISO/DO/AIN1/OC0B/OC1A/PCINT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "PB2/SCK/USCK/SCL/ADC1/T0/INT0/PCINT2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "VCC"
+kind = "power_in"
+
+[[package]]
+id = "soic8_208"
+label = "SOIC-8 (208 mil)"
+pin_count = 8
+body_length_mm = 5.24
+body_width_mm = 5.29
+pinout = "Figure 1-1, PDIP/SOIC/TSSOP, page 2"
+drawing = "8S2 rev. F, page 208"
+
+[package.land]
+style = "dual"
+pitch_mm = 1.27
+span_mm = 7.43
+pad_width_mm = 0.6
+pad_length_mm = 1.53
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "PB5/PCINT5/~RESET/ADC0/dW"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "2"
+name = "PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "3"
+name = "PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "PB1/MISO/DO/AIN1/OC0B/OC1A/PCINT1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "PB2/SCK/USCK/SCL/ADC1/T0/INT0/PCINT2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "VCC"
+kind = "power_in"

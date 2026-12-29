@@ -23,14 +23,137 @@ use pcbcraft_library::{
     GeneratedLedTvs, LED_PACKAGES, LedTvsKind, POLAR_PINOUTS, PolarPinout, SYMMETRIC_PINOUT,
     TVS_PACKAGES, TvsTopology, generate_led, generate_tvs, offered_pinouts, pinout_by_id,
 };
+use serde_json::json;
 
 const LED_TVS_SEARCH: [(LedTvsKind, &[&str]); 2] = [
-    (LedTvsKind::Led, &["led", "light"]),
-    (LedTvsKind::Tvs, &["tvs", "esd", "transil", "suppressor"]),
+    (LedTvsKind::Led, &["led", "light", "diode", "generator"]),
+    (
+        LedTvsKind::Tvs,
+        &[
+            "tvs",
+            "tv",
+            "esd",
+            "transil",
+            "suppressor",
+            "diode",
+            "generator",
+        ],
+    ),
 ];
 
-const LED_COLOURS: [&str; 5] = ["Red", "Green", "Blue", "Amber", "White"];
+const LED_COLOUR_IDS: [&str; 5] = ["red", "green", "blue", "amber", "white"];
 const TVS_VOLTAGES: [f64; 8] = [3.3, 5.0, 12.0, 15.0, 24.0, 33.0, 48.0, 54.0];
+
+fn token_has_word(token: &str, word: &str) -> bool {
+    if token == word {
+        return true;
+    }
+    if word.len() > 1
+        && token.len() == word.len() + 1
+        && token.ends_with('s')
+        && let Some(stem) = token.strip_suffix('s')
+        && stem == word
+    {
+        return true;
+    }
+    let mut start = 0;
+    while let Some(at) = token[start..].find(word) {
+        let at = start + at;
+        let before = at == 0 || !token.as_bytes()[at - 1].is_ascii_alphanumeric();
+        let after_at = at + word.len();
+        let after = after_at >= token.len() || !token.as_bytes()[after_at].is_ascii_alphanumeric();
+        if before && after {
+            return true;
+        }
+        start = at + 1;
+    }
+    false
+}
+
+fn any_token_matches_words(query: &str, words: &[&str]) -> bool {
+    for token in query.split_whitespace() {
+        if words.iter().any(|word| token_has_word(token, word)) {
+            return true;
+        }
+    }
+    words.iter().any(|word| token_has_word(query, word))
+}
+
+fn led_query_matches(query: &str, words: &[&str]) -> bool {
+    query.is_empty()
+        || any_token_matches_words(query, words)
+        || "generator".contains(query)
+        || query.contains("generator")
+}
+
+fn tvs_query_matches(query: &str, words: &[&str]) -> bool {
+    query.is_empty() || words.iter().any(|w| w.contains(query) || query.contains(w))
+}
+
+/// Cards a search keeps for LED and TVS generators.
+pub(crate) fn led_tvs_cards(query: &str) -> Vec<LedTvsKind> {
+    let q = query.trim().to_lowercase();
+    let mut out = Vec::new();
+    for (kind, words) in LED_TVS_SEARCH {
+        let keep = match kind {
+            LedTvsKind::Led => led_query_matches(&q, words),
+            LedTvsKind::Tvs => tvs_query_matches(&q, words),
+        };
+        if keep {
+            out.push(kind);
+        }
+    }
+    out
+}
+
+pub(crate) fn colour_label(id: &str) -> String {
+    match id {
+        "red" => t!("library.dock.led_tvs.colour.red"),
+        "green" => t!("library.dock.led_tvs.colour.green"),
+        "blue" => t!("library.dock.led_tvs.colour.blue"),
+        "amber" => t!("library.dock.led_tvs.colour.amber"),
+        "white" => t!("library.dock.led_tvs.colour.white"),
+        other => other.to_owned(),
+    }
+}
+
+fn pinout_label(pinout: &PolarPinout) -> String {
+    if pinout.id == SYMMETRIC_PINOUT.id {
+        t!("library.dock.led_tvs.pinout.symmetric")
+    } else if pinout.cathode_pad == "2" {
+        t!("library.dock.led_tvs.pinout.cathode_pad_2")
+    } else {
+        t!("library.dock.led_tvs.pinout.cathode_pad_1")
+    }
+}
+
+fn pinout_tip(pinout: &PolarPinout) -> String {
+    if pinout.id == SYMMETRIC_PINOUT.id {
+        t!("library.dock.led_tvs.pinout.symmetric.tip")
+    } else if pinout.cathode_pad == "2" {
+        t!("library.dock.led_tvs.pinout.cathode_pad_2.tip")
+    } else {
+        t!("library.dock.led_tvs.pinout.cathode_pad_1.tip")
+    }
+}
+
+fn standoff_chip_text(v: f64) -> String {
+    let mut s = format!("{v:.2}");
+    while s.contains('.') && (s.ends_with('0') || s.ends_with('.')) {
+        s.pop();
+    }
+    format!("{s} V")
+}
+
+fn pin_map_text(pinout: &PolarPinout) -> String {
+    t!(
+        "library.dock.led_tvs.pin_map",
+        pin1 = pinout.pin1_name,
+        pad1 = "1",
+        pin2 = pinout.pin2_name,
+        pad2 = "2"
+    )
+}
 
 /// State for the open LED or TVS generator card.
 pub(crate) struct LedTvsState {
@@ -48,7 +171,7 @@ impl Default for LedTvsState {
     fn default() -> Self {
         Self {
             open: None,
-            colour: "Green",
+            colour: "green",
             package_led: "0603",
             package_tvs: "SOD-323",
             pinout_led: POLAR_PINOUTS[0].id,
@@ -57,42 +180,6 @@ impl Default for LedTvsState {
             topology: TvsTopology::OneWay,
         }
     }
-}
-
-/// Cards a search keeps for LED and TVS generators.
-pub(crate) fn led_tvs_cards(query: &str) -> Vec<LedTvsKind> {
-    let q = query.trim().to_lowercase();
-    let mut out = Vec::new();
-    for (kind, words) in LED_TVS_SEARCH {
-        if q.is_empty()
-            || words
-                .iter()
-                .any(|w| w.contains(q.as_str()) || q.contains(w))
-        {
-            out.push(kind);
-        }
-    }
-    out
-}
-
-fn pinout_label(pinout: &PolarPinout) -> String {
-    if pinout.id == SYMMETRIC_PINOUT.id {
-        t!("library.dock.led_tvs.pinout.symmetric")
-    } else if pinout.cathode_pad == "2" {
-        t!("library.dock.led_tvs.pinout.cathode_pad_2")
-    } else {
-        t!("library.dock.led_tvs.pinout.cathode_pad_1")
-    }
-}
-
-fn pin_map_text(pinout: &PolarPinout) -> String {
-    t!(
-        "library.dock.led_tvs.pin_map",
-        pin1 = pinout.pin1_name,
-        pad1 = "1",
-        pin2 = pinout.pin2_name,
-        pad2 = "2"
-    )
 }
 
 impl LedTvsState {
@@ -130,7 +217,12 @@ impl LedTvsState {
     pub(crate) fn make(&self, kind: LedTvsKind) -> Result<GeneratedLedTvs, String> {
         let pinout = self.pinout(kind);
         match kind {
-            LedTvsKind::Led => generate_led(self.colour, self.package_led, pinout.id),
+            LedTvsKind::Led => generate_led(
+                &colour_label(self.colour),
+                self.colour,
+                self.package_led,
+                pinout.id,
+            ),
             LedTvsKind::Tvs => {
                 generate_tvs(self.standoff_v, self.topology, self.package_tvs, pinout.id)
             }
@@ -185,10 +277,11 @@ impl App {
                 LedTvsKind::Led => {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(fonts::caption(t!("library.dock.led_tvs.colour")).color(muted));
-                        for c in LED_COLOURS {
-                            let tip = t!("library.dock.led_tvs.colour.tip", colour = c);
-                            if chip(ui, c, &tip, state.colour == c) {
-                                state.colour = c;
+                        for id in LED_COLOUR_IDS {
+                            let label = colour_label(id);
+                            let tip = t!("library.dock.led_tvs.colour.tip", colour = label);
+                            if chip(ui, &label, &tip, state.colour == id) {
+                                state.colour = id;
                             }
                         }
                     });
@@ -220,7 +313,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(fonts::caption(t!("library.dock.led_tvs.standoff")).color(muted));
                         for v in TVS_VOLTAGES {
-                            let text = format!("{v} V");
+                            let text = standoff_chip_text(v);
                             let tip = t!("library.dock.led_tvs.standoff.tip", volts = text);
                             let on = (state.standoff_v - v).abs() < 1e-9;
                             if chip(ui, &text, &tip, on) {
@@ -251,12 +344,13 @@ impl App {
                     };
                     for pinout in offered_pinouts(kind, topology) {
                         let name = pinout_label(pinout);
+                        let tip = pinout_tip(pinout);
                         let id = pinout.id;
                         let on = match kind {
                             LedTvsKind::Led => state.pinout_led == id,
                             LedTvsKind::Tvs => state.pinout_tvs == id,
                         };
-                        if chip(ui, &name, &name, on) {
+                        if chip(ui, &name, &tip, on) {
                             match kind {
                                 LedTvsKind::Led => state.pinout_led = id,
                                 LedTvsKind::Tvs => state.pinout_tvs = id,
@@ -307,12 +401,12 @@ impl App {
         if button::primary_button(ui, None, &label, &tip, Size::Normal, ready).clicked()
             && let Ok(part) = made
         {
-            self.dock_led_tvs_place(kind, part, target);
+            self.dock_led_tvs_place(part, target);
         }
         ui.add_space(6.0);
     }
 
-    fn dock_led_tvs_place(&mut self, kind: LedTvsKind, part: GeneratedLedTvs, target: &str) {
+    fn dock_led_tvs_place(&mut self, part: GeneratedLedTvs, target: &str) {
         let at = crate::canvas::snap(if target == "board" {
             self.pcb.center
         } else {
@@ -320,19 +414,19 @@ impl App {
         });
         let sheet = self.dock_sheet(target);
         let params = crate::library_dock::with_sheet(
-            serde_json::json!({
+            json!({
                 "target": target,
                 "position": at,
                 "symbol": part.symbol,
                 "footprint": part.footprint,
                 "notice": t!("library.dock.led_tvs.notice", name = part.generic_name),
                 "value": part.value,
+                "parameters": part.parameters,
             }),
             sheet,
         );
         self.run("part.place", params);
         self.dock_after_place(target);
-        let _ = kind;
     }
 }
 
@@ -347,6 +441,7 @@ mod tests {
         assert_eq!(state.open_for_test(), Some(LedTvsKind::Led));
         let part = state.make(LedTvsKind::Led)?;
         assert!(part.generic_name.contains("GEN-LED"));
+        assert_eq!(part.parameters.get("colour"), Some(&"green".to_string()));
         Ok(())
     }
 
@@ -364,5 +459,25 @@ mod tests {
         assert_eq!(led_tvs_cards("").len(), 2);
         assert_eq!(led_tvs_cards("led"), vec![LedTvsKind::Led]);
         assert_eq!(led_tvs_cards("tvs"), vec![LedTvsKind::Tvs]);
+        assert_eq!(
+            led_tvs_cards("diode"),
+            vec![LedTvsKind::Led, LedTvsKind::Tvs]
+        );
+        assert_eq!(led_tvs_cards("generator").len(), 2);
+        assert_eq!(led_tvs_cards("tv"), vec![LedTvsKind::Tvs]);
+        assert_eq!(led_tvs_cards("leds"), vec![LedTvsKind::Led]);
+        assert_eq!(led_tvs_cards("lights"), vec![LedTvsKind::Led]);
+        assert_eq!(led_tvs_cards("handled led"), vec![LedTvsKind::Led]);
+        assert!(led_tvs_cards("handled").is_empty());
+        assert!(led_tvs_cards("colored").is_empty());
+    }
+
+    #[test]
+    fn pinout_tip_does_not_repeat_its_label() {
+        for pinout in offered_pinouts(LedTvsKind::Led, TvsTopology::OneWay) {
+            let label = pinout_label(pinout);
+            let tip = pinout_tip(pinout);
+            assert_ne!(label, tip, "{}", pinout.id);
+        }
     }
 }

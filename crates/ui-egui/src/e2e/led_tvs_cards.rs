@@ -43,7 +43,7 @@ fn a_newcomer_makes_a_green_led_from_its_card_and_places_it_on_the_schematic() -
 {
     let (ctx, mut app) = dock();
     open_card(&ctx, &mut app, "LED generator")?;
-    let made = generate_led("Green", "0603", "cathode_pad_2")?;
+    let made = generate_led("Green", "green", "0603", "cathode_pad_2")?;
     assert!(
         paints_text_tall(
             &ctx,
@@ -63,10 +63,23 @@ fn a_newcomer_makes_a_green_led_from_its_card_and_places_it_on_the_schematic() -
 }
 
 #[test]
-fn a_newcomer_opens_the_tvs_generator_card_and_reads_what_it_makes() -> Result<(), String> {
+fn a_newcomer_configures_the_tvs_card_with_its_chips_and_places_it() -> Result<(), String> {
     let (ctx, mut app) = dock();
     open_card(&ctx, &mut app, "TVS generator")?;
-    let made = generate_tvs(5.0, TvsTopology::OneWay, "SOD-323", "cathode_pad_2")?;
+    tap_id(
+        &ctx,
+        &mut app,
+        &format!("button:{}", super::audit::fold_label("3.3 V")),
+    )?;
+    tap_id(&ctx, &mut app, "button:SMA")?;
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "Button Cathode on pad 1",
+        egui::Modifiers::NONE,
+    )?;
+    settle(&ctx, &mut app);
+    let made = generate_tvs(3.3, TvsTopology::OneWay, "SMA", "cathode_pad_1")?;
     assert!(
         paints_text_tall(
             &ctx,
@@ -75,6 +88,22 @@ fn a_newcomer_opens_the_tvs_generator_card_and_reads_what_it_makes() -> Result<(
         )?,
         "the form shows the generic name and standoff rating"
     );
+    assert!(
+        made.value.starts_with("3.3 "),
+        "standoff text was {}",
+        made.value
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    let package = placed
+        .fields
+        .iter()
+        .find(|f| f.key == "package")
+        .ok_or("package field missing")?;
+    assert_eq!(package.value, "SMA");
     assert_eq!(app.dock.led_tvs.open_for_test(), Some(LedTvsKind::Tvs));
     Ok(())
 }

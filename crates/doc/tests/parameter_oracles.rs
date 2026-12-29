@@ -82,6 +82,9 @@ fn validate_parameters_rejects_a_missing_parameter_or_duplicate_binding() -> T {
         position: Point::default(),
         diameter: 1.0,
         end: None,
+        screw_head_diameter: None,
+        washer_diameter: None,
+        standoff_diameter: None,
     });
     p.bindings.push(Binding {
         object: 7,

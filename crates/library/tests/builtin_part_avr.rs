@@ -1,7 +1,7 @@
 //! Pin tables and pad layouts of the built-in AVR parts, typed from the datasheets.
 use pcbcraft_library::{
-    FootprintPad, GeneratedBuiltinPart, auto_fill, generate_builtin_part, load_builtin,
-    validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, auto_fill, builtin_ids, generate_builtin_part,
+    load_builtin, parse_part_file, validate_pin_pad_map,
 };
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
@@ -48,6 +48,11 @@ fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Resul
     Ok(())
 }
 
+// 2586Q-AVR-08/2013, figure 1-1, page 2 (ATtiny25/45/85).
+const ATTINY25: &str = "PB5/PCINT5/~RESET/ADC0/dW PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3 \
+    PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2 GND PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0 \
+    PB1/MISO/DO/AIN1/OC0B/OC1A/PCINT1 PB2/SCK/USCK/SCL/ADC1/T0/INT0/PCINT2 VCC";
+
 // 2586Q-AVR-08/2013, figure 1-1, page 2.
 const ATTINY85: &str = "PB5/PCINT5/~RESET/ADC0/dW PB3/PCINT3/XTAL1/CLKI/~OC1B/ADC3 \
     PB4/PCINT4/XTAL2/CLKO/OC1B/ADC2 GND PB0/MOSI/DI/SDA/AIN0/OC0A/~OC1A/AREF/PCINT0 \
@@ -70,9 +75,21 @@ const ATMEGA328P_TQFP: &str = "PD3/PCINT19/OC2B/INT1 PD4/PCINT20/XCK/T0 GND VCC 
     PC5/ADC5/SCL/PCINT13 PC6/PCINT14/~RESET PD0/PCINT16/RXD PD1/PCINT17/TXD PD2/PCINT18/INT0";
 
 #[test]
+fn attiny25_pins_carry_the_datasheet_names() -> Result<(), String> {
+    assert_pinout("attiny25", "dip8", ATTINY25)?;
+    assert_pinout("attiny25", "soic8_208", ATTINY25)
+}
+
+#[test]
 fn attiny85_pins_carry_the_datasheet_names() -> Result<(), String> {
     assert_pinout("attiny85", "dip8", ATTINY85)?;
     assert_pinout("attiny85", "soic8_208", ATTINY85)
+}
+
+#[test]
+fn atmega168pa_pins_carry_the_datasheet_names_per_package() -> Result<(), String> {
+    assert_pinout("atmega168pa", "dip28", ATMEGA328P_DIP)?;
+    assert_pinout("atmega168pa", "tqfp32", ATMEGA328P_TQFP)
 }
 
 #[test]
@@ -99,4 +116,31 @@ fn attiny85_soic_is_the_wide_body_the_maker_ships() -> Result<(), String> {
     let part = make("attiny85", "soic8_208")?;
     assert_at(&part, "1", -3.715, -1.905)?;
     assert_at(&part, "8", 3.715, -1.905)
+}
+
+#[test]
+fn an_avr_part_file_without_a_datasheet_url_is_refused() -> Result<(), String> {
+    let text = include_str!("../data/parts/attiny25.toml").replace(
+        "url = \"https://ww1.microchip.com/downloads/en/DeviceDoc/Atmel-2586-AVR-8-bit-Microcontroller-ATtiny25-ATtiny45-ATtiny85_Datasheet.pdf\"",
+        "url = \"\"",
+    );
+    let Err(said) = parse_part_file(&text) else {
+        return Err("empty datasheet url must be refused".into());
+    };
+    assert!(said.contains("datasheet url"), "message names url");
+    Ok(())
+}
+
+#[test]
+fn embedded_avr_catalog_lists_four_microcontrollers() -> Result<(), String> {
+    const AVR_PARTS: &[&str] = &["attiny25", "attiny85", "atmega168pa", "atmega328p"];
+    let ids: Vec<_> = builtin_ids().to_vec();
+    for part in AVR_PARTS {
+        assert!(ids.contains(part), "catalog lists {part}");
+    }
+    for id in AVR_PARTS {
+        let file = load_builtin(id)?;
+        assert_eq!(file.part.dock_category, "ic_mcu", "{id} dock category");
+    }
+    Ok(())
 }

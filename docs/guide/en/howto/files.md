@@ -42,4 +42,19 @@ Choose {{ui:menu.file}}, then {{ui:library.project_library.export}}.
 3. Click {{ui:menu.file.compare.show_report}} to list every change.
 4. Click {{ui:menu.file.compare.stop}} to clear the marks.
 
-Added parts show in green and changed parts in amber. Removed items appear only in the report.
+Added parts show in green and changed parts in amber. Removed items appear only in the text report.
+
+## Take results out
+
+- {{ui:menu.file.copy_picture}} copies a PNG picture you can paste into a document.
+- It draws the schematic when you are on the {{ui:docks.workbench_tabs.schematic}} tab, and the board otherwise.
+- {{ui:menu.file.generate_fabrication}} makes every out of date fabrication output again.
+- It stays grey until you add outputs on the {{ui:docks.workbench_tabs.manufacture}} tab.
+- {{ui:menu.file.project_settings}} opens the settings that travel with this design.
+
+## Design blocks
+
+- {{ui:menu.file.design_block_save}} writes one template schematic page and the library it needs to a portable archive file.
+- {{ui:menu.file.design_block_insert}} loads a design block as a template page and places the first copy on the schematic.
+
+![The window with the worked example and its tabs along the top.](shot:start-tabs)

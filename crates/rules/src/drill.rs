@@ -376,6 +376,9 @@ mod tests {
             position: Point::new(1.0, 1.0),
             diameter: 1.0,
             end: Some(Point::new(5.0, 1.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let f = overlaps(&p);
         assert_eq!(f.len(), 1);

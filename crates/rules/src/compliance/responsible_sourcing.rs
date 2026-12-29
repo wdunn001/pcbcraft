@@ -85,11 +85,9 @@ fn manufacturers_on_bom(project: &Project) -> BTreeSet<String> {
         if !component.in_bom() {
             continue;
         }
-        if let Some(name) = component.field("Manufacturer") {
-            let trimmed = name.trim();
-            if !trimmed.is_empty() {
-                names.insert(trimmed.to_string());
-            }
+        let trimmed = component.manufacturer().trim();
+        if !trimmed.is_empty() {
+            names.insert(trimmed.to_string());
         }
     }
     names
@@ -100,7 +98,7 @@ fn manufacturer_needs_emrt(project: &Project, manufacturer: &str) -> bool {
         if !component.in_bom() {
             continue;
         }
-        if component.field("Manufacturer") != Some(manufacturer) {
+        if component.manufacturer() != manufacturer {
             continue;
         }
         if component.compliance.role == Some(PartRole::Battery) {

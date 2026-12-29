@@ -14,7 +14,7 @@
 
 use crate::check::check;
 use crate::net::{Element, Netlist};
-use crate::simulator::{Point, SimError, Simulator, Transient};
+use crate::simulator::{CANCEL_CHECK_STEPS, Point, SimError, Simulator, Transient};
 use crate::solve::{Solution, SourceCurrent};
 use crate::source::SourceWave;
 use crate::tran::{MAX_STEPS, plan};
@@ -106,11 +106,13 @@ impl Simulator for Dune {
             session,
             nodes: (0..net.nodes()).map(|n| n.to_string()).collect(),
             sources,
+            slice: step * (f64::from(CANCEL_CHECK_STEPS) - SLICE_TRIM),
             end_ps,
             asked_ps: 0,
             points: Vec::new(),
             stored: 0,
             too_long: false,
+            cancelled: false,
         }))
     }
 }
@@ -215,6 +217,10 @@ fn engine_wave(wave: &SourceWave, edge: f64) -> (Option<f64>, Option<Wave>) {
     (None, Some(wave))
 }
 
+/// How much shorter than [`CANCEL_CHECK_STEPS`] steps a slice is, in steps. The engine splits its
+/// last step in two when a pause is a whole step away; a pause just short of it costs no step.
+const SLICE_TRIM: f64 = 1e-3;
+
 /// A transient of the dune engine.
 struct Run {
     session: TranSession,
@@ -222,6 +228,8 @@ struct Run {
     nodes: Vec<String>,
     /// Each source's name in the netlist and in the engine.
     sources: Vec<(String, String)>,
+    /// Seconds run between two questions whether to stop.
+    slice: f64,
     end_ps: u64,
     /// The latest time asked for.
     asked_ps: u64,
@@ -229,6 +237,7 @@ struct Run {
     /// Points accepted over the whole run, taken or not.
     stored: usize,
     too_long: bool,
+    cancelled: bool,
 }
 
 /// Contract: crates/sim/src/simulator.rs
@@ -237,7 +246,14 @@ impl Transient for Run {
         (self.session.time() / PICO).round() as u64
     }
 
-    fn advance_to(&mut self, ps: u64) -> Result<(), SimError> {
+    fn advance_to_unless(
+        &mut self,
+        ps: u64,
+        should_stop: &mut dyn FnMut() -> bool,
+    ) -> Result<(), SimError> {
+        if self.cancelled {
+            return Err(SimError::Cancelled);
+        }
         if self.too_long {
             return Err(SimError::TooLong);
         }
@@ -248,25 +264,31 @@ impl Transient for Run {
                 end: self.end_ps,
             });
         }
-        self.session.advance_to(ps as f64 * PICO).map_err(failed)?;
-        self.asked_ps = ps;
-        let nets: Vec<&str> = self.nodes.iter().map(String::as_str).collect();
-        let rows = self.session.take_points(&nets);
-        self.stored = self.stored.saturating_add(rows.len());
-        if self.stored > MAX_STEPS + 1 || self.stored.saturating_mul(self.nodes.len()) > MAX_SAMPLES
-        {
-            self.too_long = true;
-            return Err(SimError::TooLong);
+        let target = ps as f64 * PICO;
+        loop {
+            if should_stop() {
+                self.cancelled = true;
+                return Err(SimError::Cancelled);
+            }
+            let next = self.session.time() + self.slice;
+            if next >= target {
+                break;
+            }
+            self.advance_slice(next)?;
         }
-        self.points
-            .extend(rows.into_iter().map(|(seconds, node_volts)| Point {
-                seconds,
-                node_volts,
-            }));
+        self.advance_slice(target)?;
+        self.asked_ps = ps;
         Ok(())
     }
 
+    fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
     fn set_source(&mut self, name: &str, level: f64) -> Result<(), SimError> {
+        if self.cancelled {
+            return Err(SimError::Cancelled);
+        }
         if !level.is_finite() {
             return Err(SimError::Level(name.to_string()));
         }
@@ -285,5 +307,26 @@ impl Transient for Run {
 
     fn take_points(&mut self) -> Vec<Point> {
         std::mem::take(&mut self.points)
+    }
+}
+
+impl Run {
+    /// Runs the engine to `seconds` and keeps the points it accepted.
+    fn advance_slice(&mut self, seconds: f64) -> Result<(), SimError> {
+        self.session.advance_to(seconds).map_err(failed)?;
+        let nets: Vec<&str> = self.nodes.iter().map(String::as_str).collect();
+        let rows = self.session.take_points(&nets);
+        self.stored = self.stored.saturating_add(rows.len());
+        if self.stored > MAX_STEPS + 1 || self.stored.saturating_mul(self.nodes.len()) > MAX_SAMPLES
+        {
+            self.too_long = true;
+            return Err(SimError::TooLong);
+        }
+        self.points
+            .extend(rows.into_iter().map(|(seconds, node_volts)| Point {
+                seconds,
+                node_volts,
+            }));
+        Ok(())
     }
 }

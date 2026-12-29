@@ -328,12 +328,18 @@ fn snapmaker_drill_three_tool_sizes_yields_three_files_each_with_header_and_boun
         position: Point::new(20.0, 15.0),
         diameter: 1.0,
         end: None,
+        screw_head_diameter: None,
+        washer_diameter: None,
+        standoff_diameter: None,
     });
     p.board.holes.push(Hole {
         id: 3,
         position: Point::new(30.0, 20.0),
         diameter: 2.0,
         end: None,
+        screw_head_diameter: None,
+        washer_diameter: None,
+        standoff_diameter: None,
     });
     let options = DrillOptions {
         tools: vec![drill_tool(1, 0.3), drill_tool(2, 1.0), drill_tool(3, 2.0)],

@@ -54,6 +54,7 @@ enum Act {
     Measure,
     Probe,
     Arrange,
+    ShortenRoutes,
     CleanupTracks,
     OpenArray,
     RoundCorners,
@@ -417,6 +418,15 @@ impl App {
                 false,
             );
             push(
+                "tool-shorten-routes",
+                "route",
+                t!("toolbar.shorten_routes"),
+                t!("toolbar.shorten_routes.tip"),
+                false,
+                Act::ShortenRoutes,
+                false,
+            );
+            push(
                 "tool-cleanup",
                 "trash",
                 t!("menu.edit.cleanup"),
@@ -748,6 +758,7 @@ impl App {
                 self.tool = Tool::Probe;
             }
             Act::Arrange => self.arrange_parts(),
+            Act::ShortenRoutes => self.shorten_selected_routes(),
             Act::CleanupTracks => self.cleanup_tracks(),
             Act::OpenArray => self.open_array_dialog(),
             Act::RoundCorners => self.open_round_corners_dialog(),
@@ -776,6 +787,38 @@ impl App {
         self.refresh();
     }
 
+    /// Replace the selected tracks with a shorter path between the same ends.
+    ///
+    /// # Rules
+    /// - Layout tab only; needs at least one selected track.
+    /// - One engine command, one undo step.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/route_auto.rs for `route.improve`
+    fn shorten_selected_routes(&mut self) {
+        let tracks: Vec<Id> = self
+            .selection()
+            .into_iter()
+            .filter(|id| self.project.board.tracks.iter().any(|t| t.id == *id))
+            .collect();
+        if tracks.is_empty() {
+            self.message = t!("status.shorten_routes.need_selection");
+            return;
+        }
+        let before: f64 = self.project.board.tracks.iter().map(|t| t.length()).sum();
+        let result = self.run_and_keep("route.improve", json!({"tracks": tracks}));
+        if result.is_null() {
+            return;
+        }
+        let after: f64 = self.project.board.tracks.iter().map(|t| t.length()).sum();
+        self.message = t!(
+            "status.shorten_routes.done",
+            before = format!("{before:.2}"),
+            after = format!("{after:.2}")
+        );
+        self.refresh();
+    }
+
     /// The tool bar: tools that fit, then "More" for the rest, then the options.
     ///
     /// # Rules
@@ -790,7 +833,10 @@ impl App {
             return;
         }
         let t = theme::tokens(ui.ctx());
-        let items = self.toolbar_items();
+        let mut items = self.toolbar_items();
+        if self.shell_rtl {
+            items.reverse();
+        }
         let pcb = self.tab == Tab::Pcb;
         // Width the right-hand options take; the tools get the rest.
         let keepout_on = pcb && matches!(self.tool, Tool::Keepout);
@@ -962,7 +1008,7 @@ impl App {
     /// The right-hand options: Keepout toggles while that tool is active, Corners
     /// and Width while Route is active.
     fn toolbar_options(&mut self, ui: &mut egui::Ui, t: &Tokens) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(shell_layout::end_aligned_layout(self.shell_rtl), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.add_space(16.0);
             if matches!(self.tool, Tool::Route(_)) {

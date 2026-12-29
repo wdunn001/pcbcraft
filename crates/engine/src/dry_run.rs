@@ -86,6 +86,7 @@ impl Session {
             &mut next,
             commands,
             self.revision.saturating_add(1),
+            super::SessionActor::Default,
         )?;
         Ok(DryRun {
             results,

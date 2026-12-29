@@ -722,30 +722,14 @@ pub struct MachineBasedOn {
 }
 
 impl crate::Project {
-    /// Pad diameter and drill new vias take when the design carries a laser
-    /// that joins its sides with a picked rivet. A net class overrides each.
+    /// Pad diameter and drill new vias take when the board joins layers with a
+    /// picked rivet. A net class overrides each.
     ///
     /// # Rules
-    /// - Without such a machine this is `None` and other processes keep their
-    ///   own defaults.
+    /// - Without rivets on the design this is `None` and other processes keep
+    ///   their own defaults.
     pub fn rivet_via_size(&self) -> Option<(f64, f64)> {
-        let laser = self
-            .machine_profiles
-            .iter()
-            .find(|m| m.kind == "laser_galvo" && m.laser.via_rivet.is_some())
-            .map(|m| &m.laser)?;
-        let rivet = laser
-            .rivet
-            .iter()
-            .find(|r| Some(&r.name) == laser.via_rivet.as_ref())?;
-        let drill = rivet.barrel_mm
-            + laser
-                .rivet_clearance_mm
-                .unwrap_or(DEFAULT_RIVET_CLEARANCE_MM);
-        // 0.9 + 0.05 is not 0.95 in binary; a drill size is a round number.
-        let drill = (drill * 10_000.0).round() / 10_000.0;
-        let diameter = rivet.pad_mm.unwrap_or(rivet.barrel_mm * 2.0);
-        Some((diameter.max(drill + 0.1), drill))
+        self.board.layer_connection.rivet_via_size()
     }
 }
 

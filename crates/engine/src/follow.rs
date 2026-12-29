@@ -21,7 +21,9 @@
 //! # Do not
 //! - Run edits through `run` in a loop elsewhere; wires would be left behind.
 
-use super::{Command, Error, Id, Project, allocate, run, track_follow, user_config};
+use super::{
+    Command, CommandDispatch, Error, Id, Project, allocate, run, track_follow, user_config,
+};
 use pcbcraft_doc::WiringRepair;
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -143,6 +145,7 @@ pub(super) fn apply(
     next: &mut Id,
     commands: &[Command],
     revision: u64,
+    actor: super::SessionActor,
 ) -> Result<Vec<Value>, Error> {
     let mut results = vec![];
     // The design the wiring was last settled against.
@@ -153,15 +156,15 @@ pub(super) fn apply(
         let known = page.map(|_| drawn(candidate));
         let known_before = drawn(candidate);
         let name = command.command.as_str();
-        results.push(run(
+        let mut dispatch = CommandDispatch {
             config,
-            candidate,
+            p: candidate,
             next,
-            name,
-            &command.params,
-            revision,
-            true,
-        )?);
+            record_revision: revision,
+            mutating: true,
+            actor,
+        };
+        results.push(run(&mut dispatch, name, &command.params)?);
         if let Some((page, known)) = page.zip(known) {
             for id in drawn(candidate).difference(&known) {
                 candidate.schematic_pages.insert(*id, page);

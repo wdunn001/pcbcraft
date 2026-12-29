@@ -19,11 +19,12 @@ use egui::Color32;
 impl App {
     /// The colour of copper layer `key` on the canvas.
     pub(crate) fn shape_layer_colour(&self, key: &str) -> Color32 {
-        let c = self.colours();
         match self.project.board.resolve_copper_index(key) {
-            Ok(0) => c.canvas.front,
-            Ok(i) if i + 1 >= self.project.board.copper_count() => c.canvas.back,
-            _ => c.canvas.front.gamma_multiply(0.6),
+            Ok(i) => match pcbcraft_doc::Layer::from_index(i) {
+                Ok(layer) => self.copper_layer_base(layer),
+                Err(_) => self.colours().canvas.front,
+            },
+            Err(_) => self.colours().canvas.front,
         }
     }
 

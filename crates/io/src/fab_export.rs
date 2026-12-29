@@ -1354,6 +1354,9 @@ mod fab_export_tests {
             position: Point::new(12.0, 5.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.validate()?;
         let counts = drill_tool_counts(&p)?;

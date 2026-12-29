@@ -83,6 +83,7 @@ shot export-gerber
 
 scene window
 open sample
+shot start-tabs
 shot window
 click File
 click Open recent

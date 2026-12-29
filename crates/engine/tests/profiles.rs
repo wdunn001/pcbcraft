@@ -1,6 +1,28 @@
 use pcbcraft_engine::{Command, Error, Session, user_config::UserConfig};
+use pcbcraft_io::{interface_profile_from_toml, interface_profile_to_toml};
 use serde_json::json;
 use std::path::PathBuf;
+
+const LAB_TEST_PROFILE: &str = r#"
+schema = 1
+
+[profile]
+id = "lab-test-bus"
+name = "Lab test bus"
+category = "test"
+summary = "Minimal schema 1 profile for library command tests."
+
+[record]
+version = "1"
+date = "2026-01-15"
+source = "unit test fixture"
+
+[[net_class]]
+name = "Lab"
+clearance = 0.2
+width = 0.2
+patterns = ["LAB_*"]
+"#;
 
 fn missing() -> Error {
     Error::Invalid("missing field".into())
@@ -557,6 +579,142 @@ fn profile_apply_usb2_adds_usb_class_companions_and_pair() -> Result<(), Error> 
     assert_eq!(s.project.net_classes[0].name, "USB");
     assert_eq!(s.project.board.diff_pairs.len(), 1);
     assert_eq!(s.project.board.diff_pairs[0].target_impedance, Some(90.0));
+    Ok(())
+}
+
+#[test]
+fn an_added_collection_is_listed_with_its_origin() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": LAB_TEST_PROFILE}), None)?;
+    let out = s.execute("rules.profile_list", json!({}), None)?;
+    let row = out["result"]["profiles"]
+        .as_array()
+        .ok_or_else(missing)?
+        .iter()
+        .find(|p| p["id"] == "lab-test-bus")
+        .ok_or_else(missing)?;
+    assert_eq!(row["origin"].as_str(), Some("project"));
+    assert_eq!(row["kind"].as_str(), Some("interface_profile"));
+    assert_eq!(row["source"].as_str(), Some("unit test fixture"));
+    assert_eq!(row["date"].as_str(), Some("2026-01-15"));
+    assert_eq!(row["counts"]["net_class"].as_u64(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_built_in_collection_cannot_be_removed() -> Result<(), Error> {
+    let mut s = Session::default();
+    let err = match s.execute("rules.profile_remove", json!({"id": "usb2"}), None) {
+        Ok(_) => return Err(Error::Invalid("usb2 remove should fail".into())),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("built in"),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_a_used_collection_without_confirm_is_refused() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": LAB_TEST_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"LAB_CLK"}), None)?;
+    s.execute("rules.profile_apply", json!({"id":"lab-test-bus"}), None)?;
+    let err = match s.execute("rules.profile_remove", json!({"id":"lab-test-bus"}), None) {
+        Ok(_) => return Err(Error::Invalid("remove without confirm should fail".into())),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("confirm"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(s.project.library.interface_profiles.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn removing_a_used_collection_keeps_the_applied_rules() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": LAB_TEST_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"LAB_CLK"}), None)?;
+    s.execute("rules.profile_apply", json!({"id":"lab-test-bus"}), None)?;
+    assert_eq!(s.project.net_classes.len(), 1);
+    s.execute(
+        "rules.profile_remove",
+        json!({"id":"lab-test-bus","confirm":true}),
+        None,
+    )?;
+    assert!(
+        s.project
+            .library
+            .interface_profiles
+            .iter()
+            .all(|e| e.id != "lab-test-bus")
+    );
+    assert_eq!(s.project.net_classes.len(), 1);
+    assert!(
+        s.project.net_classes[0]
+            .profile
+            .as_deref()
+            .is_some_and(|p| p == "lab-test-bus")
+    );
+    Ok(())
+}
+
+#[test]
+fn adding_a_builtin_collection_is_refused() -> Result<(), Error> {
+    let mut s = Session::default();
+    let text = include_str!("../profiles/usb2.toml");
+    let err = match s.execute("rules.profile_add", json!({"toml": text}), None) {
+        Ok(_) => return Err(Error::Invalid("builtin add should fail".into())),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("built in"),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn adding_a_duplicate_collection_is_refused() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": LAB_TEST_PROFILE}), None)?;
+    let err = match s.execute("rules.profile_add", json!({"toml": LAB_TEST_PROFILE}), None) {
+        Ok(_) => return Err(Error::Invalid("duplicate add should fail".into())),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("already"),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bad_file_changes_nothing() -> Result<(), Error> {
+    let mut s = Session::default();
+    let before = s.project.library.interface_profiles.clone();
+    let bad = "not valid toml [[[";
+    let err = match s.execute("rules.profile_add", json!({"toml": bad}), None) {
+        Ok(_) => return Err(Error::Invalid("bad profile should fail".into())),
+        Err(e) => e,
+    };
+    assert!(!err.to_string().is_empty());
+    assert_eq!(s.project.library.interface_profiles, before);
+    Ok(())
+}
+
+#[test]
+fn profile_record_fields_round_trip_through_toml() -> Result<(), Error> {
+    let doc = interface_profile_from_toml(LAB_TEST_PROFILE).map_err(Error::Invalid)?;
+    let record = doc.record.as_ref().ok_or_else(missing)?;
+    assert_eq!(record.version.as_deref(), Some("1"));
+    assert_eq!(record.date.as_deref(), Some("2026-01-15"));
+    let text = interface_profile_to_toml(&doc).map_err(Error::Invalid)?;
+    let again = interface_profile_from_toml(&text).map_err(Error::Invalid)?;
+    assert_eq!(again.record, doc.record);
     Ok(())
 }
 

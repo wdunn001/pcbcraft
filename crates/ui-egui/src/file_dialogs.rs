@@ -1509,6 +1509,22 @@ fn detail(
         ui.add_space(8.0);
         gerber_preview(ui, d, f, project);
     }
+    if f.id == "bring_up" && d.mode == Mode::Export {
+        ui.add_space(8.0);
+        let findings = pcbcraft_rules::testpoint::coverage_findings(project);
+        if findings.is_empty() {
+            ui.label(crate::fonts::caption(t!("export.bring_up.all_ok")).color(muted));
+        } else {
+            ui.label(egui::RichText::new(t!("export.bring_up.gaps")).strong())
+                .on_hover_text(t!("export.bring_up.gaps.tip"));
+            for row in &findings {
+                ui.add(
+                    egui::Label::new(crate::fonts::text(crate::fonts::Role::Body, &row.message))
+                        .wrap(),
+                );
+            }
+        }
+    }
     if !(narrow && d.mode == Mode::Export) {
         file_dialog_primary_button(ui, d, bom_in_browser, go);
     }

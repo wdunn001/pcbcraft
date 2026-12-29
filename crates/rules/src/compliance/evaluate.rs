@@ -202,11 +202,16 @@ fn classification_report(
         } else {
             rule.field.as_str()
         };
-        let Some(value) = component
-            .field(field)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+        let value = if field.eq_ignore_ascii_case("Manufacturer") {
+            super::component_manufacturer(component).map(|s| s.to_owned())
+        } else {
+            component
+                .field(field)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_owned())
+        };
+        let Some(value) = value else {
             push_unverified(
                 out,
                 rule,
@@ -259,13 +264,6 @@ fn snake_case_role(role: PartRole) -> String {
     role.token().to_owned()
 }
 
-fn component_manufacturer(component: &Component) -> Option<&str> {
-    component
-        .field("Manufacturer")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
 fn message_or_default(text: &str, default: &str) -> String {
     if text.is_empty() {
         default.to_owned()
@@ -300,7 +298,7 @@ fn push_finding(
         evidence: format!("Part {}: {evidence}", component.reference),
         citation: rule.citation.clone(),
         objects: vec![component.id],
-        manufacturer: component_manufacturer(component).map(str::to_owned),
+        manufacturer: super::component_manufacturer(component).map(str::to_owned),
         markers: FindingMarkers::default(),
     });
 }

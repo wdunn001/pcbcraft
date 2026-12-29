@@ -24,6 +24,7 @@ mod drawing_frame;
 mod export_trade;
 mod fab;
 mod interface_profile;
+mod layer_connection;
 mod layer_names;
 mod layer_shape;
 mod machine_profile;
@@ -52,6 +53,7 @@ mod net_properties;
 mod outline;
 pub use constraint::{Constraint, ConstraintKind, ConstraintValue, MAX_CONSTRAINTS, driven_target};
 pub use corner::{chamfer_leg_of, chamfered_outline, default_corner_leg};
+mod assumption;
 mod package_def;
 mod panel;
 mod placement_machine;
@@ -60,6 +62,11 @@ mod sourcing;
 mod track_shape;
 mod vendor_handoff;
 mod via_protection;
+pub use assumption::{
+    AssumptionAuthor, AssumptionField, AssumptionObject, AssumptionRecord, AssumptionState,
+    MAX_ASSUMPTION_NOTE, MAX_ASSUMPTION_SOURCE, MAX_ASSUMPTION_VALUE,
+    MAX_ASSUMPTION_VERIFIED_VALUE, MAX_ASSUMPTIONS, field_value, validate_object_field,
+};
 pub use compliance::{
     Compliance, ComplianceFindingMute, ComplianceOrgRole, ComplianceProjectSettings,
     CountryOfOrigin, Declaration, DeclarationSource, DeclarationSourceKind, DeclarationStatus,
@@ -85,6 +92,7 @@ pub use drawing_frame::{
 pub use export_trade::{ExportTradeSettings, MAX_HTS_PREFIX, MAX_TARIFF_ROWS, TariffExposureRow};
 pub use fab::{ClassPairRule, FAB_PRESET_NAMES, FabPreset, FabRules, fab_preset, fab_preset_list};
 pub use interface_profile::*;
+pub use layer_connection::{LayerConnection, LayerConnectionMethod};
 pub use layer_names::LayerNaming;
 pub use layer_shape::{LayerRef, LayerShape, rectangle_outline};
 pub use machine_profile::*;
@@ -3129,6 +3137,15 @@ pub struct Hole {
     /// `position`. Absent for a round drill, so old designs keep loading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<Point>,
+    /// Screw head diameter in millimetres for clearance under the head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screw_head_diameter: Option<f64>,
+    /// Washer outer diameter in millimetres for clearance under the washer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub washer_diameter: Option<f64>,
+    /// Standoff shoulder diameter in millimetres for clearance under the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standoff_diameter: Option<f64>,
 }
 impl Hole {
     /// The near centre of the drill: the circle centre for a round hole, or
@@ -3158,10 +3175,31 @@ impl Hole {
     pub fn length(&self) -> f64 {
         self.position.distance(self.finish()) + self.diameter
     }
+    /// Builds a round hole with no mounting hardware diameters set.
+    pub fn round(id: Id, position: Point, diameter: f64) -> Self {
+        Self {
+            id,
+            position,
+            diameter,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        }
+    }
     /// Longest span a slot may cover between its two centres, in millimetres.
     pub const MAX_SPAN: f64 = 50.0;
+    fn hardware_diameter_ok(v: Option<f64>) -> bool {
+        v.is_none_or(|d| d.is_finite() && (0.001..=100.0).contains(&d))
+    }
     fn valid(&self) -> bool {
         if !self.position.valid() || !(0.05..=25.0).contains(&self.diameter) {
+            return false;
+        }
+        if !Self::hardware_diameter_ok(self.screw_head_diameter)
+            || !Self::hardware_diameter_ok(self.washer_diameter)
+            || !Self::hardware_diameter_ok(self.standoff_diameter)
+        {
             return false;
         }
         match self.end {
@@ -3885,6 +3923,7 @@ impl Default for Board {
             clearance: 0.2,
             track_width: board_default_track_width(),
             rules: None,
+            layer_connection: LayerConnection::default(),
             finish: board_finish(),
             er: board_er(),
             drill_origin: board_origin(),
@@ -4049,6 +4088,9 @@ pub struct Board {
     /// Recorded fabrication minimums and preset metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<FabRules>,
+    /// How vias join the two board sides (plated, rivet or soldered wire).
+    #[serde(default, skip_serializing_if = "LayerConnection::is_empty")]
+    pub layer_connection: LayerConnection,
     /// Surface finish applied to exposed copper, for example HASL or ENIG.
     #[serde(default = "board_finish")]
     pub finish: String,
@@ -4276,6 +4318,9 @@ impl ObjectGroup {
 }
 /// An assembly variant of the design: a named alternate build in which a
 /// chosen set of components is marked do not populate.
+///
+/// # Rules
+/// - `omitted_parts` keys must appear in `dnp` and pass `OmittedPartRecord::valid`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Variant {
     /// Variant name, unique within the project.
@@ -4286,6 +4331,9 @@ pub struct Variant {
     /// Ids of components this variant leaves unpopulated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dnp: Vec<Id>,
+    /// Why each unpopulated part is left off and what to try instead.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub omitted_parts: BTreeMap<Id, pcbcraft_library::OmittedPartRecord>,
     /// Components this variant populates with a different package, ordered by
     /// component id. A variant bill of materials skips unpopulated parts and
     /// prints these swaps in place of the footprints the design places.
@@ -4298,6 +4346,11 @@ impl Variant {
             && self.name.len() <= 64
             && self.note.as_ref().is_none_or(|n| n.len() <= 256)
             && self.dnp.len() <= 2048
+            && self.omitted_parts.len() <= 2048
+            && self
+                .omitted_parts
+                .iter()
+                .all(|(id, rec)| self.dnp.contains(id) && rec.valid())
             && self.footprints.len() <= 512
             && self.footprints.iter().all(|o| {
                 !o.footprint.trim().is_empty() && o.footprint.len() <= 128 && o.component != 0
@@ -4775,6 +4828,9 @@ pub struct Project {
     /// Checks the designer wrote themselves, in the order they were made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_checks: Vec<CustomCheck>,
+    /// Assumed values and choices with their source, one record per object and field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<AssumptionRecord>,
     /// Virtual probes on nets or pins, read from the DC simulation, ordered by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub probes: Vec<Probe>,
@@ -5223,6 +5279,7 @@ impl Default for Project {
             package_runs: vec![],
             panel: PanelSettings::default(),
             custom_checks: vec![],
+            assumptions: vec![],
             probes: vec![],
             pin_matrix: BTreeMap::new(),
             files: vec![],
@@ -5815,6 +5872,7 @@ impl Project {
     /// engine command so deletes never leave dangling ids.
     pub fn prune_object_refs(&mut self) {
         self.prune_probes();
+        self.prune_assumptions();
         if self.object_groups.is_empty()
             && self.locked_objects.is_empty()
             && self.constraints.is_empty()
@@ -6690,6 +6748,7 @@ impl Project {
         self.validate_manufacturers()?;
         self.compliance_settings.validate()?;
         self.validate_compliance_mutes()?;
+        self.validate_assumptions()?;
         self.validate_probes()?;
         if self
             .components
@@ -6994,6 +7053,7 @@ impl Project {
         if self.board.rules.as_ref().is_some_and(|r| !r.valid()) {
             return Err("fabrication rules carry invalid minimums".into());
         }
+        self.board.layer_connection.validate()?;
         if self.board.pair_rules.len() > 64 {
             return Err("a board carries at most 64 net pair clearance rules".into());
         }
@@ -9624,6 +9684,26 @@ mod art_tests {
     }
 
     #[test]
+    fn mounting_hardware_fields_default_and_round_trip() -> Result<(), String> {
+        let hole = Hole::round(11, Point::new(5.0, 5.0), 3.2);
+        let mut with_hardware = hole.clone();
+        with_hardware.screw_head_diameter = Some(8.0);
+        with_hardware.washer_diameter = Some(12.0);
+        with_hardware.standoff_diameter = Some(15.0);
+        let json = serde_json::to_value(&with_hardware).map_err(|e| e.to_string())?;
+        let back: Hole = serde_json::from_value(json).map_err(|e| e.to_string())?;
+        assert_eq!(back, with_hardware);
+        let plain: Hole = serde_json::from_value(serde_json::json!({
+            "id": 12,
+            "position": {"x": 1.0, "y": 2.0},
+            "diameter": 2.5
+        }))
+        .map_err(|e| e.to_string())?;
+        assert!(plain.screw_head_diameter.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn old_projects_with_round_holes_still_load() -> Result<(), String> {
         let hole: Hole = serde_json::from_value(
             serde_json::json!({"id":7,"position":{"x":3.0,"y":4.0},"diameter":3.2}),
@@ -9647,6 +9727,9 @@ mod art_tests {
             position: Point::new(10.0, 5.0),
             diameter: 1.0,
             end: Some(Point::new(14.0, 5.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         };
         assert!(hole.is_slot());
         assert_eq!(hole.center(), Point::new(12.0, 5.0));
@@ -9662,6 +9745,9 @@ mod art_tests {
             position: Point::new(0.2, 5.0),
             diameter: 1.0,
             end: Some(Point::new(5.0, 5.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         assert!(
             p.validate()

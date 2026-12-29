@@ -1313,6 +1313,55 @@ fn a_newcomer_sees_where_the_last_page_ends() -> Result<(), String> {
     Ok(())
 }
 
+/// Stroke colour of one board track as the Layout canvas paints it.
+fn track_stroke_colour(
+    ctx: &egui::Context,
+    app: &mut App,
+    track: &pcbcraft_doc::Track,
+) -> Result<egui::Color32, String> {
+    // Paint first: the frame may fit the view again, and the ends are looked up in that view.
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let at = |p: pcbcraft_geom::Point| app.pcb.screen(p, app.canvas_rect);
+    let (from, to) = (at(track.start), at(track.end));
+    let near = |a: egui::Pos2, b: egui::Pos2| a.distance(b) < 1.0;
+    let matches = |a: egui::Pos2, b: egui::Pos2| {
+        (near(a, from) && near(b, to)) || (near(a, to) && near(b, from))
+    };
+    let mut found = None;
+    fn walk(
+        shape: &egui::Shape,
+        matches: &dyn Fn(egui::Pos2, egui::Pos2) -> bool,
+        out: &mut Option<egui::Color32>,
+    ) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, matches, out)),
+            egui::Shape::LineSegment { stroke, points } if matches(points[0], points[1]) => {
+                *out = Some(stroke.color);
+            }
+            egui::Shape::Path(path) if path.points.len() >= 2 => {
+                let first = path.points[0];
+                let last = path.points[path.points.len() - 1];
+                if matches(first, last)
+                    && let egui::epaint::ColorMode::Solid(c) = path.stroke.color
+                {
+                    *out = Some(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &matches, &mut found);
+    }
+    found.ok_or_else(|| {
+        format!(
+            "no painted stroke for track on copper layer {} at y={}",
+            track.layer.index() + 1,
+            track.start.y
+        )
+    })
+}
+
 /// Colours of every straight line the frame paints.
 fn line_colours(ctx: &egui::Context, app: &mut App) -> Vec<egui::Color32> {
     let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
@@ -1348,6 +1397,115 @@ fn dot_colours(ctx: &egui::Context, app: &mut App) -> Vec<egui::Color32> {
         .collect();
     colours.sort_by_key(|c| c.to_array());
     colours
+}
+
+/// Empty board on the Layout tab, used to read copper colours without sample routing.
+fn empty_layout_app() -> Result<(egui::Context, App), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("new_design", json!({}));
+    app.run(
+        "board.set_rectangle",
+        json!({"width": 72.0, "height": 60.0}),
+    );
+    app.change_tab(Tab::Pcb);
+    app.needs_fit = true;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+#[test]
+fn each_copper_layer_track_is_painted_in_the_colour_the_canvas_uses() -> Result<(), String> {
+    let (ctx, mut app) = empty_layout_app()?;
+    app.highlight_net = None;
+    for _ in 0..2 {
+        app.run("board.stackup_add_pair", json!({"after": "F.Cu"}));
+        app.refresh();
+    }
+    let count = app.project.copper_layer_count();
+    if count != 6 {
+        return Err(format!(
+            "six copper layers are needed to read every index, got {count}: {}",
+            app.message
+        ));
+    }
+    app.run("net.create", json!({"name": "SIG"}));
+    app.refresh();
+    let net = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "SIG")
+        .map(|n| n.id)
+        .ok_or("net.create should add SIG")?;
+    let inner_colours = if app.colours().dark {
+        crate::palette::INNER_COPPER_DARK
+    } else {
+        crate::palette::INNER_COPPER_LIGHT
+    };
+    let mut painted = Vec::new();
+    for i in 0..count {
+        let layer = pcbcraft_doc::Layer::from_index(i)?;
+        // The stackup name: a bare layer 1 is written as B.Cu, which is the bottom here.
+        let layer_key = app.project.layer_key(layer);
+        let y = 10.0 + f64::from(i) * 5.0;
+        app.run(
+            "track.add",
+            json!({
+                "net": net,
+                "start": {"x": 10.0, "y": y},
+                "end": {"x": 50.0, "y": y},
+                "width": 0.4,
+                "layer": layer_key
+            }),
+        );
+        app.refresh();
+        // A new track is selected and painted in the accent colour; let it go.
+        app.select(None);
+        let track = app
+            .project
+            .board
+            .tracks
+            .last()
+            .cloned()
+            .ok_or("track.add should leave a track")?;
+        assert_eq!(
+            track.layer, layer,
+            "the track lands on the copper layer it was drawn on: {}",
+            app.message
+        );
+        let stroke = track_stroke_colour(&ctx, &mut app, &track)?;
+        let strength = app.stack.copper_alpha(layer) * app.lit_alpha(layer);
+        // Read from the theme and the palette table, not from the lookup under test.
+        let base = if i == 0 {
+            app.art().top_copper
+        } else if i + 1 == count {
+            app.colours().canvas.back
+        } else {
+            inner_colours[usize::from(i) - 1]
+        };
+        assert_eq!(
+            stroke,
+            base.linear_multiply(strength),
+            "the track on copper layer {} is painted in that layer's colour",
+            layer.index() + 1
+        );
+        painted.push(stroke);
+    }
+    for (a, ca) in painted.iter().enumerate() {
+        for (b, cb) in painted.iter().enumerate().skip(a + 1) {
+            assert_ne!(
+                ca,
+                cb,
+                "tracks on copper layers {} and {} share a colour",
+                a + 1,
+                b + 1
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The sample board with one signal routed on both copper faces and a via

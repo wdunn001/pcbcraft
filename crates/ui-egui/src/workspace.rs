@@ -309,7 +309,9 @@ impl Workspace for ManufactureWorkspace {
     fn id(&self) -> &'static str {
         "manufacture"
     }
-    fn toolbar(&self, _app: &mut App, _ui: &mut egui::Ui) {}
+    fn toolbar(&self, app: &mut App, ui: &mut egui::Ui) {
+        app.manufacture_toolbar(ui);
+    }
     fn left_tabs(&self) -> &'static [RegionTab] {
         &MANUFACTURE_TABS
     }
@@ -344,14 +346,16 @@ impl Workspace for ManufactureWorkspace {
                     muted: app.muted(),
                     accent: app.accent(),
                 };
-                plot_viewer::ui(
-                    &mut app.plot_viewer,
-                    ui,
-                    theme,
-                    &app.catalog,
-                    &mut app.message,
-                    app.make_dir.trim(),
-                );
+                if app.plot_viewer.show_preview {
+                    plot_viewer::ui(
+                        &mut app.plot_viewer,
+                        ui,
+                        theme,
+                        &app.catalog,
+                        &mut app.message,
+                        app.make_dir.trim(),
+                    );
+                }
             });
         });
     }
@@ -454,14 +458,20 @@ impl App {
     /// The full-width tool bar under the tab nav, for the workspaces that have one.
     ///
     /// # Rules
-    /// - Files, Library, Schematic and Layout have one; Manufacture has no tool bar and gets no panel.
+    /// - Every work area tab has one row. Pages such as Settings have none and get no panel.
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/toolbar.rs
     pub(crate) fn toolbar_panel(&mut self, ui: &mut egui::Ui) {
         if !matches!(
             self.tab,
-            Tab::Files | Tab::Library | Tab::Analyze | Tab::Schematic | Tab::Pcb | Tab::Board3d
+            Tab::Files
+                | Tab::Library
+                | Tab::Analyze
+                | Tab::Schematic
+                | Tab::Pcb
+                | Tab::Board3d
+                | Tab::PlotFiles
         ) {
             return;
         }

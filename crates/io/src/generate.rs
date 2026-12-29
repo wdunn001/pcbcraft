@@ -82,6 +82,7 @@ pub fn migrate_loaded_project(project: &mut Project) -> Result<(), String> {
     // Files from before component kinds were stored carry "library"; give
     // each part the kind its symbol and footprint imply.
     project.migrate_component_kinds();
+    project.migrate_layer_connection_from_machines();
     Ok(())
 }
 
@@ -1185,6 +1186,7 @@ mod generate_tests {
             name: "Build A".into(),
             note: None,
             dnp: vec![3],
+            omitted_parts: Default::default(),
             footprints: vec![],
         });
         project.validate()?;
@@ -1556,6 +1558,9 @@ mod generate_tests {
             position: pcbcraft_geom::Point::new(20.0, 20.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let artifact = Artifact {
@@ -1613,6 +1618,9 @@ mod generate_tests {
             position: pcbcraft_geom::Point::new(20.0, 20.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let artifact = Artifact {
@@ -1817,12 +1825,18 @@ mod generate_tests {
             position: pcbcraft_geom::Point::new(20.0, 15.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.holes.push(pcbcraft_doc::Hole {
             id: 3,
             position: pcbcraft_geom::Point::new(30.0, 20.0),
             diameter: 2.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         let mut profile = crate::machine_profile::builtin_machine_profile(SNAPMAKER_A350T)?;
         profile.mill.tool = vec![

@@ -102,12 +102,7 @@ pub fn thru_part(id: Id, x: f64, y: f64, drill: f64) -> Footprint {
 
 /// A mounting hole.
 pub fn hole(id: Id, x: f64, y: f64, diameter: f64) -> Hole {
-    Hole {
-        id,
-        position: Point::new(x, y),
-        diameter,
-        end: None,
-    }
+    Hole::round(id, Point::new(x, y), diameter)
 }
 
 /// The board the golden files were made from: four copper layers; through

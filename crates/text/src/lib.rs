@@ -821,6 +821,14 @@ pub fn active_number_tag() -> String {
     })
 }
 
+/// The reading direction of the active catalog, or left to right when none is active.
+pub fn active_direction() -> Direction {
+    ACTIVE.with(|slot| match slot.borrow().as_ref() {
+        Some(catalog) => catalog.direction(),
+        None => Direction::Ltr,
+    })
+}
+
 /// Look up `key` in the active catalog (English when none is active).
 pub fn lookup(key: &str, args: &[(&str, &str)]) -> String {
     ACTIVE.with(|slot| match slot.borrow().as_ref() {
