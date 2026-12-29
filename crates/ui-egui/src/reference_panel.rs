@@ -69,11 +69,7 @@ impl App {
     pub(crate) fn reference_image_section(&mut self, ui: &mut egui::Ui) {
         let key = egui::Id::new("reference-image-form");
         let mut form: Form = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
-        ui.label(
-            egui::RichText::new("REFERENCE IMAGE")
-                .size(10.0)
-                .color(self.muted()),
-        );
+        ui.label(crate::fonts::section_caption("REFERENCE IMAGE").color(self.muted()));
         field_help(
             ui,
             "Show a picture under the board to copy from, such as a logo. It is only for tracing and never goes into any output file.",
@@ -203,11 +199,7 @@ impl App {
         }
         if let Some(reference) = form.reference {
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("TRACE TO LAYER")
-                    .size(10.0)
-                    .color(self.muted()),
-            );
+            ui.label(crate::fonts::section_caption("TRACE TO LAYER").color(self.muted()));
             field_help(
                 ui,
                 "Turns the dark parts of the picture into editable outlines on a board layer.",

@@ -212,9 +212,8 @@ fn start_tile(
         job.halign = egui::Align::Center;
         ui.painter().layout_job(job)
     };
-    let mut title_font = egui::TextStyle::Button.resolve(ui.style());
-    title_font.size = 16.0;
-    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let title_font = crate::fonts::Role::Title.font();
+    let small_font = crate::fonts::Role::Caption.font();
     let title_color = ui.visuals().widgets.inactive.fg_stroke.color;
     let title_galley = centred(title, title_font, title_color);
     let desc_galley = description.map(|d| centred(d, small_font, muted));
@@ -254,11 +253,7 @@ fn start_tile(
 
 /// Render the empty-state line for catalog key `key` in the small muted style.
 fn empty_state(ui: &mut egui::Ui, key: &str, muted: egui::Color32) {
-    ui.label(
-        egui::RichText::new(pcbcraft_text::lookup(key, &[]))
-            .small()
-            .color(muted),
-    );
+    ui.label(crate::fonts::caption(pcbcraft_text::lookup(key, &[])).color(muted));
 }
 
 /// Help copy shown under the inspector's editable fields. Each line names
@@ -274,8 +269,7 @@ const FIELD_HELP_CUTOUT: &str = "field_help.cutout";
 /// Show the help line for catalog key `key` under an inspector field.
 fn field_help(ui: &mut egui::Ui, key: &str, muted: egui::Color32) {
     ui.label(
-        egui::RichText::new(pcbcraft_text::lookup(key, &[]))
-            .small()
+        crate::fonts::caption(pcbcraft_text::lookup(key, &[]))
             .color(muted)
             .weak(),
     );
@@ -2049,14 +2043,13 @@ impl App {
                     egui::Frame::group(ui.style())
                         .inner_margin(10.0)
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new(what).strong());
+                            ui.label(crate::fonts::strong(what));
                             ui.label(
-                                egui::RichText::new(format!(
+                                crate::fonts::caption(format!(
                                     "saved {} · revision {}",
                                     Self::ago(entry.saved_at),
                                     entry.revision
                                 ))
-                                .small()
                                 .color(muted),
                             );
                             ui.horizontal(|ui| {
@@ -3351,20 +3344,20 @@ impl App {
     /// - Write stackup fields on `project` without an engine command.
     fn stackup_section(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            egui::RichText::new(t!("board.stackup_section.board_stackup"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("board.stackup_section.board_stackup"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("board.stackup_section.the_physical_board_copper_core"))
-                .small()
+            crate::fonts::caption(t!("board.stackup_section.the_physical_board_copper_core"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("board.stackup_section.start_from_a_shape"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("board.stackup_section.start_from_a_shape"))
                 .color(self.muted()),
         );
+
         ui.horizontal_wrapped(|ui| {
             const PRESETS: [StackShape; 3] = [
                 (
@@ -3420,8 +3413,7 @@ impl App {
         });
         if self.project.board.layer_records.is_empty() {
             ui.label(
-                egui::RichText::new(t!("board.stackup_section.nothing_recorded_yet_this_board"))
-                    .small()
+                crate::fonts::caption(t!("board.stackup_section.nothing_recorded_yet_this_board"))
                     .color(self.muted()),
             );
         }
@@ -3432,7 +3424,7 @@ impl App {
                 .is_some_and(|(name, _, _)| *name == record.name);
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&record.name).strong());
+                    ui.label(crate::fonts::strong(&record.name));
                     ui.label(t!(
                         "board.stackup_section.v0_thickness_mm",
                         v0 = role_label(&record.kind),
@@ -3519,11 +3511,10 @@ impl App {
                 .map(|r| r.thickness)
                 .sum();
             ui.label(
-                egui::RichText::new(t!(
+                crate::fonts::caption(t!(
                     "board.stackup_section.recorded_layers_add_up_to",
                     total = format!("{:.3}", total)
                 ))
-                .small()
                 .color(self.muted()),
             );
         }
@@ -3677,16 +3668,16 @@ impl App {
     /// - crates/ui-egui/src/properties.rs
     fn holes_section(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            egui::RichText::new(t!("board.holes_section.mounting_holes"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("board.holes_section.mounting_holes"))
                 .color(self.muted()),
         );
+
         if self.project.board.holes.is_empty() {
             ui.label(
-                egui::RichText::new(t!("board.holes_section.no_drilled_holes_yet_press"))
-                    .small()
+                crate::fonts::caption(t!("board.holes_section.no_drilled_holes_yet_press"))
                     .color(self.muted()),
             );
+
             return;
         }
         for hole in self.project.board.holes.clone() {
@@ -3770,16 +3761,16 @@ impl App {
     /// - crates/ui-egui/src/properties.rs
     fn fiducials_section(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            egui::RichText::new(t!("board.fiducials_section.assembly_marks"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("board.fiducials_section.assembly_marks"))
                 .color(self.muted()),
         );
+
         if self.project.board.fiducials.is_empty() {
             ui.label(
-                egui::RichText::new(t!("board.fiducials_section.no_assembly_marks_yet_press"))
-                    .small()
+                crate::fonts::caption(t!("board.fiducials_section.no_assembly_marks_yet_press"))
                     .color(self.muted()),
             );
+
             return;
         }
         for fid in self.project.board.fiducials.clone() {
@@ -4223,9 +4214,6 @@ impl App {
     const APP_BAR_HEIGHT: f32 = 34.0;
     /// Left edge shared by the tab row, the tool strip and the page content.
     const PAGE_GUTTER: f32 = 28.0;
-    /// The type scale: page title, section title, body, caption.
-    const BODY: f32 = 14.0;
-    const CAPTION: f32 = 12.0;
     /// Top app bar: brand control, File, Edit, View and Help menus, optional presence.
     fn header(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("app-bar")
@@ -4233,10 +4221,8 @@ impl App {
             .frame(Self::dock_frame(ui.style()))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let label = egui::RichText::new(t!("app.name"))
-                        .size(15.0)
-                        .strong()
-                        .color(self.ink());
+                    let label = crate::fonts::strong(t!("app.name")).color(self.ink());
+
                     let button = match brand::image(ui.ctx(), 20.0) {
                         Some(mark) => egui::Button::image_and_text(mark, label),
                         None => egui::Button::new(label),
@@ -4361,16 +4347,14 @@ impl App {
                             brand::mark(ui, 96.0);
                             ui.add_space(12.0);
                             ui.label(
-                                egui::RichText::new(t!("dialogs.start_home.welcome_to_pcbcraft"))
-                                    .size(30.0)
-                                    .strong()
+                                crate::fonts::display(t!("dialogs.start_home.welcome_to_pcbcraft"))
                                     .color(self.accent()),
                             );
                             ui.label(
-                                egui::RichText::new(t!(
-                                    "dialogs.start_home.draw_a_circuit_place_the"
-                                ))
-                                .size(14.0)
+                                crate::fonts::text(
+                                    crate::fonts::Role::Body,
+                                    t!("dialogs.start_home.draw_a_circuit_place_the"),
+                                )
                                 .color(self.muted()),
                             );
                             ui.add_space(24.0);
@@ -4450,25 +4434,20 @@ impl App {
                                     ui.set_width(inner_w);
                                     ui.vertical_centered(|ui| {
                                         ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(t!(
-                                                    "dialogs.start_home.open_a_design_file"
-                                                ))
-                                                .size(16.0)
-                                                .strong(),
-                                            )
+                                            egui::Label::new(crate::fonts::title(t!(
+                                                "dialogs.start_home.open_a_design_file"
+                                            )))
                                             .wrap(),
                                         );
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(if self.browser
+                                                crate::fonts::caption(if self.browser
                                                     && self.host.takes_bytes()
                                                 {
                                                     t!("dialogs.start_home.pick_a_file_in_browser")
                                                 } else {
                                                     t!("dialogs.start_home.type_a_path_or_pick")
                                                 })
-                                                .small()
                                                 .color(muted),
                                             )
                                             .wrap(),
@@ -4529,11 +4508,7 @@ impl App {
                             );
                             if cloud::available(self) {
                                 ui.add_space(18.0);
-                                ui.label(
-                                    egui::RichText::new(t!("cloud.section_title"))
-                                        .size(14.0)
-                                        .strong(),
-                                );
+                                ui.label(crate::fonts::strong(t!("cloud.section_title")));
                                 if self.cloud_browse {
                                     cloud::open_page(self, ui);
                                 } else if ui
@@ -4547,17 +4522,13 @@ impl App {
                             }
                             if !self.browser && !self.recent_designs.is_empty() {
                                 ui.add_space(18.0);
-                                ui.label(
-                                    egui::RichText::new(t!(
-                                        "dialogs.start_home.open_one_you_worked_on"
-                                    ))
-                                    .size(14.0)
-                                    .strong(),
-                                );
+                                ui.label(crate::fonts::strong(t!(
+                                    "dialogs.start_home.open_one_you_worked_on"
+                                )));
                                 for design in self.recent_designs.clone() {
                                     if ui
                                         .add(
-                                            egui::Button::new(egui::RichText::new(&design).small())
+                                            egui::Button::new(crate::fonts::caption(&design))
                                                 .min_size(egui::vec2(300.0, 28.0)),
                                         )
                                         .on_hover_text(t!(
@@ -4574,12 +4545,12 @@ impl App {
                             }
                             ui.add_space(14.0);
                             ui.label(
-                                egui::RichText::new(t!(
+                                crate::fonts::caption(t!(
                                     "dialogs.start_home.press_escape_or_click_pcbcraft"
                                 ))
-                                .small()
                                 .color(self.muted()),
                             );
+
                             ui.add_space(24.0);
                         });
                     });
@@ -5085,11 +5056,8 @@ impl App {
             }
             let tours = ui.menu_button(t!("menu.help.tours"), |ui| {
                 if self.browser {
-                    ui.label(
-                        egui::RichText::new(t!("menu.help.tours.browser_note"))
-                            .small()
-                            .color(self.muted()),
-                    );
+                    ui.label(crate::fonts::caption(t!("menu.help.tours.browser_note")).color(self.muted()));
+
                     ui.separator();
                 }
                 for row in self.tour.menu_rows(&self.preferences.tour_progress) {
@@ -5144,8 +5112,7 @@ impl App {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
             ui.label(
-                egui::RichText::new(t!("app.version", version = env!("CARGO_PKG_VERSION")))
-                    .small()
+                crate::fonts::caption(t!("app.version", version = env!("CARGO_PKG_VERSION")))
                     .color(self.muted()),
             )
             .on_hover_text(t!("app.version.tip"));
@@ -5438,12 +5405,11 @@ impl App {
                 if let Some((_, plan)) = self.renumber_plan.clone() {
                     for (from, to) in plan.iter().take(12) {
                         ui.label(
-                            egui::RichText::new(t!(
+                            crate::fonts::caption(t!(
                                 "library.browser.from_to",
                                 from = from,
                                 to = to
                             ))
-                            .small()
                             .color(self.muted()),
                         );
                     }
@@ -5529,13 +5495,12 @@ impl App {
             let total: f64 = lengths.values().map(|(length, _)| *length).sum();
             let routed = lengths.len();
             ui.label(
-                egui::RichText::new(t!(
+                crate::fonts::caption(t!(
                     "schematic.nets_tab.total_mm_of_copper_routed",
                     total = format!("{:.1}", total),
                     routed = routed,
                     len = self.project.nets.len()
                 ))
-                .small()
                 .color(self.muted()),
             )
             .on_hover_text(t!("schematic.nets_tab.total_mm_of_copper_routed.tip"));
@@ -5594,8 +5559,7 @@ impl App {
                     }
                     if net.private {
                         ui.label(
-                            egui::RichText::new(t!("schematic.nets_tab.private_badge"))
-                                .small()
+                            crate::fonts::caption(t!("schematic.nets_tab.private_badge"))
                                 .color(self.muted()),
                         )
                         .on_hover_text(t!("schematic.nets_tab.private_badge.tip"));
@@ -5622,19 +5586,17 @@ impl App {
                     }
                     if let Some((length, vias)) = lengths.get(&net.id) {
                         ui.label(
-                            egui::RichText::new(t!(
+                            crate::fonts::caption(t!(
                                 "schematic.nets_tab.length_mm_vias_vias",
                                 length = format!("{:.1}", length),
                                 vias = vias
                             ))
-                            .small()
                             .color(self.muted()),
                         )
                         .on_hover_text(t!("schematic.nets_tab.length_mm_vias_vias.tip"));
                     } else {
                         ui.label(
-                            egui::RichText::new(t!("schematic.nets_tab.not_routed_yet"))
-                                .small()
+                            crate::fonts::caption(t!("schematic.nets_tab.not_routed_yet"))
                                 .color(self.muted()),
                         )
                         .on_hover_text(t!("schematic.nets_tab.not_routed_yet.tip"));
@@ -5676,10 +5638,9 @@ impl App {
                 ui.indent(("net-pins", net.id), |ui| {
                     if members.is_empty() {
                         ui.label(
-                            egui::RichText::new(t!(
+                            crate::fonts::caption(t!(
                                 "schematic.nets_tab.no_pins_on_this_connection"
                             ))
-                            .size(10.0)
                             .color(self.muted()),
                         );
                     } else {
@@ -5739,9 +5700,10 @@ impl App {
                     });
                     if spares.is_empty() {
                         ui.label(
-                            egui::RichText::new(t!("schematic.nets_tab.every_pin_in_this_design"))
-                                .size(10.0)
-                                .color(self.muted()),
+                            crate::fonts::caption(t!(
+                                "schematic.nets_tab.every_pin_in_this_design"
+                            ))
+                            .color(self.muted()),
                         );
                     }
                 });
@@ -5760,7 +5722,7 @@ impl App {
                 &self.catalog,
                 "schematic.nets_tab.spotlighting_name_on_the_board",
                 &[("name", net.name.as_str())],
-                move |text| egui::RichText::new(text).size(10.0).color(accent),
+                move |text| crate::fonts::caption(text).color(accent),
             );
         }
     }
@@ -5956,7 +5918,7 @@ impl App {
 
     /// Everything that used to crowd the right-hand aside: how the app looks
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading(t!("settings.settings_tab.settings"));
+        ui.label(crate::fonts::title(t!("settings.settings_tab.settings")));
         self.stackup_section(ui);
         if ui
             .button(t!("setup.wizard.open"))
@@ -5967,10 +5929,10 @@ impl App {
         }
         ui.add_space(16.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.schematic_and_board"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.schematic_and_board"))
                 .color(self.muted()),
         );
+
         let mut sync_on = self.project.auto_sync;
         if ui
             .checkbox(&mut sync_on, t!("settings.settings_tab.auto_sync"))
@@ -5982,17 +5944,16 @@ impl App {
         }
         ui.add_space(16.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.routing"))
-                .size(10.0)
-                .color(self.muted()),
+            crate::fonts::section_caption(t!("settings.settings_tab.routing")).color(self.muted()),
         );
+
         route_drag::shove_checkbox(self, ui);
         ui.add_space(16.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.board_geometry"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.board_geometry"))
                 .color(self.muted()),
         );
+
         field_help(ui, FIELD_HELP_BOARD, self.muted());
         ui.horizontal(|ui| {
             ui.label(t!("settings.settings_tab.w"));
@@ -6028,15 +5989,15 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.cut_out_hole"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.cut_out_hole"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.a_round_hole_anywhere_inside"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.a_round_hole_anywhere_inside"))
                 .color(self.muted()),
         );
+
         ui.horizontal(|ui| {
             ui.label(t!("settings.settings_tab.x"));
             ui.add(crate::number_entry::localized_active(
@@ -6081,15 +6042,15 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.copper_pour"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.copper_pour"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.a_solid_rectangle_of_copper"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.a_solid_rectangle_of_copper"))
                 .color(self.muted()),
         );
+
         if !self.project.nets.is_empty() && !self.project.nets.iter().any(|n| n.id == self.pour_net)
         {
             self.pour_net = self.project.nets[0].id;
@@ -6179,15 +6140,15 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.board_labels"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.board_labels"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.words_printed_on_the_board"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.words_printed_on_the_board"))
                 .color(self.muted()),
         );
+
         ui.horizontal(|ui| {
             ui.add(
                 crate::targets::text_field(&mut self.label_text)
@@ -6263,10 +6224,10 @@ impl App {
             .collect();
         if !labels.is_empty() {
             ui.label(
-                egui::RichText::new(t!("settings.settings_tab.words_on_the_board"))
-                    .small()
+                crate::fonts::caption(t!("settings.settings_tab.words_on_the_board"))
                     .color(self.muted()),
             );
+
             for (id, text, front) in labels {
                 ui.horizontal(|ui| {
                     ui.label(t!(
@@ -6286,18 +6247,17 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.board_edge"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.board_edge"))
                 .color(self.muted()),
         );
+
         let corners = self.project.board.outline.as_ref().map_or(0, |o| o.len());
         if corners >= 3 {
             ui.label(
-                egui::RichText::new(t!(
+                crate::fonts::caption(t!(
                     "settings.settings_tab.a_free_shape_with_corners",
                     corners = corners
                 ))
-                .small()
                 .color(self.muted()),
             );
             if ui
@@ -6369,10 +6329,9 @@ impl App {
         self.reference_image_section(ui);
         ui.add_space(12.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.checks"))
-                .size(10.0)
-                .color(self.muted()),
+            crate::fonts::section_caption(t!("settings.settings_tab.checks")).color(self.muted()),
         );
+
         let erc = self
             .checks
             .get("erc")
@@ -6397,21 +6356,21 @@ impl App {
             self.open_sheet(bottom_sheet::SheetTab::Findings);
         }
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.initial_checks_full_erc_drc"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.initial_checks_full_erc_drc"))
                 .color(self.muted()),
         );
+
         ui.add_space(12.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.make_files"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.make_files"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.plain_files_for_the_board"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.plain_files_for_the_board"))
                 .color(self.muted()),
         );
+
         ui.add(
             crate::targets::text_field(&mut self.make_dir)
                 .hint_text(t!("settings.settings_tab.folder_for_the_files_blank"))
@@ -6474,15 +6433,15 @@ impl App {
         }
         ui.add_space(6.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.board_drawings"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.board_drawings"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.flat_drawings_and_3d_models"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.flat_drawings_and_3d_models"))
                 .color(self.muted()),
         );
+
         if ui
             .button(t!("settings.settings_tab.3d_model_step"))
             .on_hover_text(t!("settings.settings_tab.3d_model_step.tip"))
@@ -6533,15 +6492,15 @@ impl App {
         }
         ui.add_space(6.0);
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.panel_plan"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("settings.settings_tab.panel_plan"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("settings.settings_tab.see_how_your_board_would"))
-                .small()
+            crate::fonts::caption(t!("settings.settings_tab.see_how_your_board_would"))
                 .color(self.muted()),
         );
+
         ui.checkbox(
             &mut self.panel_enabled,
             t!("settings.settings_tab.panel_enabled"),
@@ -6680,13 +6639,12 @@ impl App {
             let width = plan.get("width").and_then(Value::as_f64).unwrap_or(0.0);
             let height = plan.get("height").and_then(Value::as_f64).unwrap_or(0.0);
             ui.label(
-                egui::RichText::new(t!(
+                crate::fonts::caption(t!(
                     "settings.settings_tab.copies_copies_panel_width_height",
                     copies = copies,
                     width = format!("{:.1}", width),
                     height = format!("{:.1}", height)
                 ))
-                .small()
                 .color(self.muted()),
             )
             .on_hover_text(t!(
@@ -6694,10 +6652,9 @@ impl App {
             ));
         }
         ui.label(
-            egui::RichText::new(t!(
+            crate::fonts::caption(t!(
                 "settings.settings_tab.writing_these_files_changes_nothing"
             ))
-            .small()
             .color(self.muted()),
         );
     }
@@ -6716,16 +6673,15 @@ impl App {
             self.rule_draft = None;
         }
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.design_rules_travel_with_the"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.design_rules_travel_with_the"))
                 .color(self.muted()),
         );
+
         if let Some(rules) = self.project.board.rules.as_ref() {
             ui.label(
-                egui::RichText::new(t!("rules.fab.minimums.heading"))
-                    .size(10.0)
-                    .color(self.muted()),
+                crate::fonts::section_caption(t!("rules.fab.minimums.heading")).color(self.muted()),
             );
+
             if let Some(name) = rules.preset.as_deref() {
                 ui.label(format!("Preset: {name}"))
                     .on_hover_text(t!("rules.fab.minimums.preset.tip"));
@@ -6769,7 +6725,7 @@ impl App {
             let editing = self.rule_draft.is_some_and(|(id, _, _)| id == class.id);
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&class.name).strong());
+                    ui.label(crate::fonts::strong(&class.name));
                     ui.label(t!("rules.rules_tab.len_nets", len = class.nets.len()))
                         .on_hover_text(t!("rules.rules_tab.len_nets.tip"));
                     self.profile_mark(ui, class.profile.as_deref());
@@ -6843,12 +6799,11 @@ impl App {
                     self.class_decoupling_limit(ui, &class);
                     self.class_fab_fields(ui, &class);
                     ui.label(
-                        egui::RichText::new(t!(
+                        crate::fonts::caption(t!(
                             "rules.rules_tab.gap_clearance_mm_wire_width",
                             clearance = format!("{:.3}", class.clearance),
                             width = format!("{:.3}", class.width)
                         ))
-                        .small()
                         .color(self.muted()),
                     );
                     let taken: Vec<pcbcraft_doc::Id> = self
@@ -6905,10 +6860,9 @@ impl App {
                     self.class_pick = if pick.is_empty() { None } else { Some(pick) };
                     if free.is_empty() && class.nets.is_empty() {
                         ui.label(
-                            egui::RichText::new(t!(
+                            crate::fonts::caption(t!(
                                 "rules.rules_tab.every_connection_already_follows_a"
                             ))
-                            .small()
                             .color(self.muted()),
                         );
                     }
@@ -6939,22 +6893,20 @@ impl App {
         }
         if self.project.net_classes.is_empty() {
             ui.label(
-                egui::RichText::new(t!("rules.rules_tab.no_rule_sets_yet_the"))
-                    .small()
+                crate::fonts::caption(t!("rules.rules_tab.no_rule_sets_yet_the"))
                     .color(self.muted()),
             );
         }
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.teardrops"))
-                .size(10.0)
-                .color(self.muted()),
+            crate::fonts::section_caption(t!("rules.rules_tab.teardrops")).color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.stem_shaped_copper_where_wires"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.stem_shaped_copper_where_wires"))
                 .color(self.muted()),
         );
+
         ui.horizontal_wrapped(|ui| {
             ui.add(crate::number_entry::localized_active(
                 egui::DragValue::new(&mut self.teardrop_depth)
@@ -6982,30 +6934,27 @@ impl App {
         });
         ui.add_space(12.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.checks_you_write"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("rules.rules_tab.checks_you_write"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.rules_only_you_know_about"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.rules_only_you_know_about"))
                 .color(self.muted()),
         );
+
         for c in self.project.custom_checks.clone() {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(t!(
-                        "rules.rules_tab.name_v1_v2",
-                        name = c.name,
-                        v1 = custom_measure_line(&c.measure, c.limit),
-                        v2 = if c.severity == "error" {
-                            "must fix"
-                        } else {
-                            "a nudge"
-                        }
-                    ))
-                    .small(),
-                )
+                ui.label(crate::fonts::caption(t!(
+                    "rules.rules_tab.name_v1_v2",
+                    name = c.name,
+                    v1 = custom_measure_line(&c.measure, c.limit),
+                    v2 = if c.severity == "error" {
+                        "must fix"
+                    } else {
+                        "a nudge"
+                    }
+                )))
                 .on_hover_text(t!("rules.rules_tab.name_v1_v2.tip"));
                 if ui
                     .tap_button(t!("rules.rules_tab.remove_this_check"))
@@ -7096,15 +7045,15 @@ impl App {
         }
         ui.add_space(12.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.how_strict_to_be"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("rules.rules_tab.how_strict_to_be"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.choose_what_each_automatic_check"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.choose_what_each_automatic_check"))
                 .color(self.muted()),
         );
+
         for code in [
             "unassigned_pin",
             "single_pin_net",
@@ -7119,7 +7068,7 @@ impl App {
             let current = self.project.rule_severity(code, "warning");
             let nice = code.replace('_', " ");
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(&nice).small().strong());
+                ui.label(crate::fonts::strong(&nice));
                 for level in ["error", "warning", "off"] {
                     let tip = match level {
                         "error" => {
@@ -7147,15 +7096,15 @@ impl App {
         }
         ui.add_space(10.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.pair_clearances"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("rules.rules_tab.pair_clearances"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.extra_room_between_two_connections"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.extra_room_between_two_connections"))
                 .color(self.muted()),
         );
+
         let nets: Vec<(Id, String)> = self
             .project
             .nets
@@ -7237,10 +7186,10 @@ impl App {
             .collect();
         if !pairs.is_empty() {
             ui.label(
-                egui::RichText::new(t!("rules.rules_tab.spacing_rules_you_have_set"))
-                    .small()
+                crate::fonts::caption(t!("rules.rules_tab.spacing_rules_you_have_set"))
                     .color(self.muted()),
             );
+
             for (a, b, clearance) in pairs {
                 ui.horizontal(|ui| {
                     ui.label(t!(
@@ -7264,15 +7213,15 @@ impl App {
         }
         ui.add_space(10.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.differential_pairs"))
-                .size(10.0)
+            crate::fonts::section_caption(t!("rules.rules_tab.differential_pairs"))
                 .color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.two_connections_that_should_run"))
-                .small()
+            crate::fonts::caption(t!("rules.rules_tab.two_connections_that_should_run"))
                 .color(self.muted()),
         );
+
         if nets.len() >= 2 {
             if !nets.iter().any(|(id, _)| *id == self.dp_p) {
                 self.dp_p = nets[0].0;
@@ -7347,10 +7296,10 @@ impl App {
         let pairs = self.project.board.diff_pairs.clone();
         if !pairs.is_empty() {
             ui.label(
-                egui::RichText::new(t!("rules.rules_tab.pairs_you_have_declared"))
-                    .small()
+                crate::fonts::caption(t!("rules.rules_tab.pairs_you_have_declared"))
                     .color(self.muted()),
             );
+
             for pair in pairs {
                 let (id, name, p, n, gap) = (pair.id, pair.name, pair.net_p, pair.net_n, pair.gap);
                 ui.horizontal_wrapped(|ui| {
@@ -7374,15 +7323,13 @@ impl App {
         }
         ui.add_space(10.0);
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.board_areas"))
-                .size(10.0)
-                .color(self.muted()),
+            crate::fonts::section_caption(t!("rules.rules_tab.board_areas")).color(self.muted()),
         );
+
         ui.label(
-            egui::RichText::new(t!("rules.rules_tab.a_corner_of_the_board"))
-                .small()
-                .color(self.muted()),
+            crate::fonts::caption(t!("rules.rules_tab.a_corner_of_the_board")).color(self.muted()),
         );
+
         ui.horizontal(|ui| {
             ui.label(t!("rules.rules_tab.corner"));
             ui.add(crate::number_entry::localized_active(
@@ -7498,10 +7445,10 @@ impl App {
             .collect();
         if !areas.is_empty() {
             ui.label(
-                egui::RichText::new(t!("rules.rules_tab.stricter_areas_on_the_board"))
-                    .small()
+                crate::fonts::caption(t!("rules.rules_tab.stricter_areas_on_the_board"))
                     .color(self.muted()),
             );
+
             for (id, name, clearance, max_height, is_keepout) in areas {
                 ui.horizontal(|ui| {
                     if is_keepout {
@@ -7550,10 +7497,10 @@ impl App {
             self.swap_pick = None;
         }
         ui.label(
-            egui::RichText::new(t!("docks.builds_tab.one_design_several_builds_each"))
-                .small()
+            crate::fonts::caption(t!("docks.builds_tab.one_design_several_builds_each"))
                 .color(self.muted()),
         );
+
         if ui
             .button(t!("docks.builds_tab.new_build"))
             .on_hover_text(t!("docks.builds_tab.new_build.tip"))
@@ -7573,7 +7520,7 @@ impl App {
                 .is_some_and(|(name, _)| *name == variant.name);
             ui.group(|ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&variant.name).strong());
+                    ui.label(crate::fonts::strong(&variant.name));
                     ui.label(t!("docks.builds_tab.len_left_off", len = variant.dnp.len())).on_hover_text(
                         t!("docks.builds_tab.len_left_off.tip"),
                     );
@@ -7608,7 +7555,7 @@ impl App {
                     && !editing
                 {
                     ui.label(
-                        egui::RichText::new(note).small().color(self.muted()),
+                        crate::fonts::caption(note).color(self.muted()),
                     );
                 }
                 if editing {
@@ -7731,11 +7678,8 @@ impl App {
                         Some(pick)
                     };
                     if free.is_empty() {
-                        ui.label(
-                            egui::RichText::new(t!("docks.builds_tab.every_part_in_this_design"))
-                                .small()
-                                .color(self.muted()),
-                        );
+                        ui.label(crate::fonts::caption(t!("docks.builds_tab.every_part_in_this_design")).color(self.muted()));
+
                     }
                     for swap in &variant.footprints {
                         let Some(reference) = self
@@ -7830,8 +7774,7 @@ impl App {
         }
         if self.project.variants.is_empty() {
             ui.label(
-                egui::RichText::new(t!("docks.builds_tab.no_extra_builds_this_board"))
-                    .small()
+                crate::fonts::caption(t!("docks.builds_tab.no_extra_builds_this_board"))
                     .color(self.muted()),
             );
         }
@@ -8346,7 +8289,9 @@ impl App {
                         egui::Frame::NONE
                             .inner_margin(egui::Margin::ZERO)
                             .show(ui, |ui| {
-                                ui.heading(t!("board.inspector.nothing_selected"));
+                                ui.label(crate::fonts::title(t!(
+                                    "board.inspector.nothing_selected"
+                                )));
                                 ui.label(t!("board.inspector.select_an_item_on_the"));
                             });
                     }
@@ -8502,11 +8447,7 @@ impl App {
                         .collect();
                     ui.set_width(ui.available_width());
                     let row_w = ui.available_width();
-                    ui.label(
-                        egui::RichText::new(t!("board.footer.search"))
-                            .small()
-                            .color(self.accent()),
-                    );
+                    ui.label(crate::fonts::caption(t!("board.footer.search")).color(self.accent()));
                     let search = ui
                         .add(
                             crate::targets::text_field(&mut self.command_query)
@@ -8519,9 +8460,7 @@ impl App {
                         self.command_focus = false;
                     }
                     ui.label(
-                        egui::RichText::new(t!("board.footer.parameters"))
-                            .small()
-                            .color(self.accent()),
+                        crate::fonts::caption(t!("board.footer.parameters")).color(self.accent()),
                     );
                     let fields = ui
                         .add(
@@ -8571,12 +8510,11 @@ impl App {
                     }
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(t!(
+                            crate::fonts::caption(t!(
                                 "board.footer.len_of_len2_commands_match",
                                 len = matches.len(),
                                 len2 = pcbcraft_engine::commands().len()
                             ))
-                            .small()
                             .color(self.muted()),
                         )
                         .wrap(),
@@ -8592,7 +8530,7 @@ impl App {
                                 for line in param_help(&spec) {
                                     ui.add(
                                         egui::Label::new(
-                                            egui::RichText::new(line).small().color(self.muted()),
+                                            crate::fonts::caption(line).color(self.muted()),
                                         )
                                         .wrap(),
                                     );
@@ -8600,17 +8538,15 @@ impl App {
                             }
                             if self.tab == Tab::Pcb {
                                 ui.add_space(8.0);
-                                ui.label(
-                                    egui::RichText::new(t!(
-                                        "board.footer.keyboard_on_board_heading"
-                                    ))
-                                    .strong(),
-                                )
+                                ui.label(crate::fonts::strong(t!(
+                                    "board.footer.keyboard_on_board_heading"
+                                )))
                                 .on_hover_text(t!("board.footer.keyboard_on_board_heading.tip"));
                                 ui.label(
-                                    egui::RichText::new(t!("board.footer.keyboard_on_board_line"))
-                                        .small()
-                                        .color(self.muted()),
+                                    crate::fonts::caption(t!(
+                                        "board.footer.keyboard_on_board_line"
+                                    ))
+                                    .color(self.muted()),
                                 );
                             }
                             for (cmd, list_key) in self.tour.command_entries() {
@@ -8690,13 +8626,13 @@ impl App {
                                 self.preferences.active_keymap().rows_for_help()
                             {
                                 ui.horizontal_top(|ui| {
-                                    ui.label(egui::RichText::new(keys).monospace().strong());
+                                    ui.label(crate::fonts::mono(keys).strong());
                                     ui.vertical(|ui| {
                                         ui.set_width(ui.available_width());
                                         ui.add(egui::Label::new(action).wrap());
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(context).small().color(muted),
+                                                crate::fonts::caption(context).color(muted),
                                             )
                                             .wrap(),
                                         );
@@ -8717,7 +8653,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(t.label).size(18.0).strong());
+                                ui.label(crate::fonts::title(t.label));
                                 ui.label(t!(
                                     "library.library.prefix_value_2_pins",
                                     prefix = t.prefix,
@@ -8760,8 +8696,7 @@ impl App {
             .collect();
         if !silenced.is_empty() {
             ui.label(
-                egui::RichText::new(t!("checks.checks_view.things_you_asked_not_to"))
-                    .size(Self::CAPTION)
+                crate::fonts::caption(t!("checks.checks_view.things_you_asked_not_to"))
                     .color(self.muted()),
             );
             for (code, count) in silenced {
@@ -8790,8 +8725,7 @@ impl App {
             .collect();
         if !zones.is_empty() {
             ui.label(
-                egui::RichText::new(t!("checks.checks_view.quiet_zones_checks_that_leave"))
-                    .size(Self::CAPTION)
+                crate::fonts::caption(t!("checks.checks_view.quiet_zones_checks_that_leave"))
                     .color(self.muted()),
             );
             for (code, count) in zones {

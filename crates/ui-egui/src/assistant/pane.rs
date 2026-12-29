@@ -174,7 +174,7 @@ fn off_state(app: &mut App, ui: &mut egui::Ui) {
         !app.preferences.assistant_connections.is_empty(),
         app.assistant.host.http.is_some() || app.assistant.host.transport.is_some(),
     );
-    ui.label(egui::RichText::new(text::no_model_title()).strong());
+    ui.label(crate::fonts::strong(text::no_model_title()));
     ui.add_space(6.0);
     let body = match blocked {
         Err(pcbcraft_assistant::Blocked::NoHttp) => text::no_http_body(),
@@ -287,7 +287,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
             .id_salt("assistant-sent")
             .show(ui, |ui| {
                 ui.add(
-                    egui::Label::new(egui::RichText::new(app.assistant.last_note.as_str()).small())
+                    egui::Label::new(crate::fonts::caption(app.assistant.last_note.as_str()))
                         .wrap(),
                 );
             })

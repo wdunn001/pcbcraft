@@ -119,7 +119,7 @@ impl App {
                 t!("library.quality_badge.the_library_checks_found_nothing"),
             )
         };
-        ui.label(egui::RichText::new(text).color(colour).small())
+        ui.label(crate::fonts::caption(text).color(colour))
             .on_hover_text(tip);
     }
 }

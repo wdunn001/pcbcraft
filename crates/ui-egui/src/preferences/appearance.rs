@@ -35,9 +35,65 @@ const MAP_TABS: [&str; 2] = ["layout", "schematic"];
 
 /// Upper bound of the map width in points.
 const MAP_MAX_WIDTH: f64 = 600.0;
+/// Below this width a dock width row stacks its step buttons under the number field.
+const DOCK_CONTROLS_STACK_BELOW: f32 = 300.0;
 
 fn rgb(c: Color32) -> [u8; 3] {
     [c.r(), c.g(), c.b()]
+}
+
+/// Names and tooltips for a dock width number field and its step buttons.
+struct DockWidthCopy<'a> {
+    name: &'a str,
+    field_tip: &'a str,
+    wider: &'a str,
+    wider_tip: &'a str,
+    narrower: &'a str,
+    narrower_tip: &'a str,
+}
+
+fn dock_width_controls(
+    ui: &mut egui::Ui,
+    field_id: &str,
+    value: &mut f64,
+    min: f32,
+    max: f32,
+    copy: DockWidthCopy<'_>,
+) {
+    let spec = NumberSpec {
+        unit: "pt",
+        step: f64::from(DOCK_WIDTH_STEP),
+        min: f64::from(min),
+        max: f64::from(max),
+        places: 0,
+        width: 104.0,
+    };
+    let step = f64::from(DOCK_WIDTH_STEP);
+    let draw_step_buttons = |ui: &mut egui::Ui, value: &mut f64| {
+        ui.horizontal(|ui| {
+            let wider_btn = ui.button(copy.wider).on_hover_text(copy.wider_tip);
+            a11y::name_control(&wider_btn, copy.wider, None);
+            if wider_btn.clicked() {
+                *value += step;
+            }
+            let narrow_btn = ui.button(copy.narrower).on_hover_text(copy.narrower_tip);
+            a11y::name_control(&narrow_btn, copy.narrower, None);
+            if narrow_btn.clicked() {
+                *value -= step;
+            }
+        });
+    };
+    if ui.available_width() < DOCK_CONTROLS_STACK_BELOW {
+        ui.vertical(|ui| {
+            number_field(ui, field_id, value, &spec, copy.name, copy.field_tip);
+            draw_step_buttons(ui, value);
+        });
+    } else {
+        ui.horizontal(|ui| {
+            number_field(ui, field_id, value, &spec, copy.name, copy.field_tip);
+            draw_step_buttons(ui, value);
+        });
+    }
 }
 
 impl App {
@@ -251,38 +307,21 @@ impl App {
                     Some(&t!("prefs.docks.right.hint")),
                     None,
                     |ui| {
-                        ui.horizontal(|ui| {
-                            number_field(
-                                ui,
-                                "prefs-dock-right",
-                                &mut right,
-                                &NumberSpec {
-                                    unit: "pt",
-                                    step: f64::from(DOCK_WIDTH_STEP),
-                                    min: f64::from(rule.right_min),
-                                    max: f64::from(rule.right_max),
-                                    places: 0,
-                                    width: 104.0,
-                                },
-                                &name,
-                                &t!("prefs.docks.right.tip"),
-                            );
-                            let wider = t!("prefs.docks.right.wider");
-                            let wider_tip = t!("prefs.docks.right.wider.tip");
-                            let wider_btn = ui.button(&wider).on_hover_text(wider_tip.clone());
-                            a11y::name_control(&wider_btn, &wider, None);
-                            if wider_btn.clicked() {
-                                right += f64::from(DOCK_WIDTH_STEP);
-                            }
-                            let narrower = t!("prefs.docks.right.narrower");
-                            let narrower_tip = t!("prefs.docks.right.narrower.tip");
-                            let narrow_btn =
-                                ui.button(&narrower).on_hover_text(narrower_tip.clone());
-                            a11y::name_control(&narrow_btn, &narrower, None);
-                            if narrow_btn.clicked() {
-                                right -= f64::from(DOCK_WIDTH_STEP);
-                            }
-                        });
+                        dock_width_controls(
+                            ui,
+                            "prefs-dock-right",
+                            &mut right,
+                            rule.right_min,
+                            rule.right_max,
+                            DockWidthCopy {
+                                name: &name,
+                                field_tip: &t!("prefs.docks.right.tip"),
+                                wider: &t!("prefs.docks.right.wider"),
+                                wider_tip: &t!("prefs.docks.right.wider.tip"),
+                                narrower: &t!("prefs.docks.right.narrower"),
+                                narrower_tip: &t!("prefs.docks.right.narrower.tip"),
+                            },
+                        );
                     },
                 );
                 let name = t!("prefs.docks.left");
@@ -293,38 +332,21 @@ impl App {
                     Some(&t!("prefs.docks.left.hint")),
                     None,
                     |ui| {
-                        ui.horizontal(|ui| {
-                            number_field(
-                                ui,
-                                "prefs-dock-left",
-                                &mut left,
-                                &NumberSpec {
-                                    unit: "pt",
-                                    step: f64::from(DOCK_WIDTH_STEP),
-                                    min: f64::from(rule.left_min),
-                                    max: f64::from(rule.left_max),
-                                    places: 0,
-                                    width: 104.0,
-                                },
-                                &name,
-                                &t!("prefs.docks.left.tip"),
-                            );
-                            let wider = t!("prefs.docks.left.wider");
-                            let wider_tip = t!("prefs.docks.left.wider.tip");
-                            let wider_btn = ui.button(&wider).on_hover_text(wider_tip.clone());
-                            a11y::name_control(&wider_btn, &wider, None);
-                            if wider_btn.clicked() {
-                                left += f64::from(DOCK_WIDTH_STEP);
-                            }
-                            let narrower = t!("prefs.docks.left.narrower");
-                            let narrower_tip = t!("prefs.docks.left.narrower.tip");
-                            let narrow_btn =
-                                ui.button(&narrower).on_hover_text(narrower_tip.clone());
-                            a11y::name_control(&narrow_btn, &narrower, None);
-                            if narrow_btn.clicked() {
-                                left -= f64::from(DOCK_WIDTH_STEP);
-                            }
-                        });
+                        dock_width_controls(
+                            ui,
+                            "prefs-dock-left",
+                            &mut left,
+                            rule.left_min,
+                            rule.left_max,
+                            DockWidthCopy {
+                                name: &name,
+                                field_tip: &t!("prefs.docks.left.tip"),
+                                wider: &t!("prefs.docks.left.wider"),
+                                wider_tip: &t!("prefs.docks.left.wider.tip"),
+                                narrower: &t!("prefs.docks.left.narrower"),
+                                narrower_tip: &t!("prefs.docks.left.narrower.tip"),
+                            },
+                        );
                     },
                 );
             },

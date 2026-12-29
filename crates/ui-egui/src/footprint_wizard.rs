@@ -131,7 +131,7 @@ impl App {
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 let w = &mut self.library.editor.wizard;
-                ui.heading("Generate footprint");
+                ui.label(crate::fonts::title("Generate footprint"));
                 ui.label("Type the numbers from the package drawing in the datasheet. Dimensions are millimetres.");
                 ui.horizontal(|ui| {
                     ui.label("Package");

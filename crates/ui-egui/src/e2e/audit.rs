@@ -101,6 +101,7 @@ fn control_kind(role: egui::accesskit::Role) -> Option<String> {
         | R::Group
         | R::Dialog
         | R::Tooltip => None,
+        R::TreeItem => Some("button".to_owned()),
         other => Some(format!("{other:?}").to_lowercase()),
     }
 }
@@ -293,7 +294,7 @@ fn has_tooltip(ctx: &egui::Context, control: &Control) -> bool {
 }
 
 /// The Analyze entry a walk page name stands for, so each of the ten pages is listed.
-fn analyze_entry(name: &str) -> Option<analyze::Entry> {
+pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
     use analyze::Entry;
     Some(match name {
         "analyze-scope" => Entry::Scope,
@@ -359,7 +360,7 @@ fn merge_listed_controls(mut base: Vec<Control>, extra: Vec<Control>) -> Vec<Con
     base
 }
 
-fn walk_ctx() -> egui::Context {
+pub(crate) fn walk_ctx() -> egui::Context {
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| {
         style.interaction.tooltip_delay = 0.0;
@@ -507,7 +508,7 @@ fn listed_walk_passes(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Wal
 }
 
 /// Lists the enabled interactive controls the audit walk paints on one page.
-fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
     let mut listed = Vec::new();
     for pass in listed_walk_passes(ctx, app, name) {
         listed = merge_listed_controls(listed, pass.controls);

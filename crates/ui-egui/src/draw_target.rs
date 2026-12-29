@@ -277,10 +277,10 @@ impl App {
     /// - crates/ui-egui/src/lib.rs (draw_tool_options calls this)
     pub(crate) fn draw_on_chip(&self, ui: &mut egui::Ui) {
         let (purpose, about) = self.draw_purpose();
-        ui.label(egui::RichText::new(t!("draw.on.title")).small())
+        ui.label(crate::fonts::caption(t!("draw.on.title")))
             .on_hover_text(t!("draw.on.title.tip"));
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(self.target_label()).strong())
+            ui.label(crate::fonts::strong(self.target_label()))
                 .on_hover_text(t!("board.draw_tool_options.new_figures_land_on_this.tip"));
             ui.label(purpose).on_hover_text(t!("draw.on.purpose.tip"));
         });

@@ -13,11 +13,11 @@
 //! Every glyph is drawn by [`glyph`]; swapping in the shared icon set is a
 //! change to that one function.
 
-use crate::a11y::{Named, name_control};
+use crate::a11y::{Named, name_control, name_tree_row};
 use crate::draw_target::{Side, Target};
 use crate::layer_visibility::{self, SubLayer};
 use crate::palette::ThemeColours;
-use egui::{Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, epaint};
+use egui::{Align2, Color32, Event, Modifiers, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, epaint};
 use pcbcraft_doc::{Id, Layer, Project};
 use pcbcraft_text::t;
 use std::collections::BTreeSet;
@@ -315,7 +315,13 @@ pub(crate) struct TreeView {
     cache: Option<(u64, std::rc::Rc<Vec<Row>>)>,
     /// Out of date artifact records, worked out once per document change.
     pub(crate) stale: Option<crate::artifact_rows::StaleCache>,
+    /// Letters typed for row type-ahead while the tree holds focus.
+    typeahead: String,
+    typeahead_at: f64,
 }
+
+/// How long typed letters keep adding to row type-ahead, in seconds.
+const TYPEAHEAD_SECONDS: f64 = 1.0;
 
 impl TreeView {
     /// True when a tree row held keyboard focus on the last paint.
@@ -373,6 +379,8 @@ impl Default for TreeView {
             viewport: 400.0,
             cache: None,
             stale: None,
+            typeahead: String::new(),
+            typeahead_at: 0.0,
         }
     }
 }
@@ -2233,8 +2241,9 @@ fn ghost_button(
 ///
 /// # Rules
 /// - Rows are virtualized: only rows in view are laid out.
-/// - Arrows move, Right expands, Left collapses, Space toggles visibility,
-///   F focuses, L locks, Enter selects; keys work while a tree row has keyboard focus.
+/// - Arrows move, Right expands, Left collapses, Home and End jump, printable
+///   keys type to the next matching row, Space toggles visibility, F focuses,
+///   L locks, Enter selects; keys work while a tree row has keyboard focus.
 /// - A canvas selection that changed since last frame opens its ancestors and
 ///   scrolls its row into view.
 ///
@@ -2262,7 +2271,6 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
     view.hovered_row = None;
     header(ui, env, view, &all, &colours, &mut actions);
     let n = all.len();
-    keyboard(ui, env, view, &all, &mut actions);
     let mut scroll = egui::ScrollArea::vertical()
         .id_salt("layers-tree-scroll")
         .auto_shrink([false, false]);
@@ -2274,6 +2282,8 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
             scroll = scroll.vertical_scroll_offset((top - view.viewport / 2.0).max(0.0));
         }
     }
+    let tree_had_focus = view.has_focus;
+    let presses = take_row_presses(ui, view, &all);
     let mut has_focus = false;
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -2301,6 +2311,11 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
         }
     }
     view.editing_drawn = false;
+    keep_cursor(view, &all, tree_had_focus);
+    keyboard(ui, env, view, &all, presses, &mut actions);
+    if ui.input(|i| i.time) - view.typeahead_at > TYPEAHEAD_SECONDS {
+        view.typeahead.clear();
+    }
     if n == 0 && !view.query.trim().is_empty() {
         ui.add_space(8.0);
         ui.label(
@@ -3117,7 +3132,18 @@ fn paint_row(
         _ if !r.sub.is_empty() => format!("{}, {}", r.label, r.sub),
         _ => r.label.clone(),
     };
-    name_control(&resp, &state, Some(selected));
+    let tree_expanded = if r.expandable {
+        Some(view.expanded.contains(&r.key) || searching)
+    } else {
+        None
+    };
+    name_tree_row(
+        &resp,
+        &state,
+        selected,
+        r.depth.saturating_add(1),
+        tree_expanded,
+    );
     let tip = Some(explain(env.tab, r))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| match r.kind {
@@ -3977,8 +4003,145 @@ fn activate(view: &mut TreeView, r: &Row, actions: &mut Vec<Action>) {
     }
 }
 
-fn keyboard(ui: &mut Ui, env: &Env, view: &mut TreeView, all: &[Row], actions: &mut Vec<Action>) {
-    if !view.has_focus || all.is_empty() {
+/// Move the cursor to the first visible row at or above the old key.
+fn keep_cursor(view: &mut TreeView, all: &[Row], tree_had_focus: bool) {
+    if all.is_empty() {
+        view.cursor = None;
+        return;
+    }
+    let Some(key) = view.cursor.clone() else {
+        return;
+    };
+    if all.iter().any(|r| r.key == key) {
+        return;
+    }
+    let focus = |view: &mut TreeView, key: String| {
+        if tree_had_focus {
+            view.focus_pending = Some(key.clone());
+        }
+        view.scroll_to = Some(key);
+    };
+    let mut rest = key.as_str();
+    while let Some(split) = rest.rfind('/') {
+        rest = &key[..split];
+        if all.iter().any(|r| r.key == rest) {
+            let rest = rest.to_owned();
+            view.cursor = Some(rest.clone());
+            focus(view, rest);
+            return;
+        }
+    }
+    let first = all[0].key.clone();
+    view.cursor = Some(first.clone());
+    focus(view, first);
+}
+
+/// Row index the next type-ahead match starts from.
+fn typeahead_row(all: &[Row], at: usize, typed: &str) -> Option<usize> {
+    let typed = typed.to_lowercase();
+    if typed.is_empty() {
+        return None;
+    }
+    let list: Vec<usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind != RowKind::Divider)
+        .map(|(i, _)| i)
+        .collect();
+    if list.is_empty() {
+        return None;
+    }
+    let offset = if typed.chars().count() > 1 { 0 } else { 1 };
+    let start = list
+        .iter()
+        .position(|&i| i == at)
+        .map(|s| s + offset)
+        .unwrap_or(0);
+    (0..list.len())
+        .map(|k| list[(start + k) % list.len()])
+        .find(|&i| all[i].label.to_lowercase().starts_with(&typed))
+}
+
+fn typeahead_in_progress(view: &TreeView, now: f64) -> bool {
+    !view.typeahead.is_empty() && now - view.typeahead_at <= TYPEAHEAD_SECONDS
+}
+
+/// Drop text events that duplicate a shortcut key already handled this frame.
+fn drop_text_events(ui: &mut Ui, text: &str) {
+    let want = text.to_lowercase();
+    ui.input_mut(|i| {
+        i.events
+            .retain(|event| !matches!(event, Event::Text(t) if t.to_lowercase() == want));
+    });
+}
+
+fn take_typeahead(ui: &mut Ui) -> String {
+    ui.input_mut(|i| {
+        let mut typed = String::new();
+        for event in &i.events {
+            if let Event::Text(text) = event {
+                typed.push_str(&text.to_lowercase());
+            }
+        }
+        i.events.retain(|event| !matches!(event, Event::Text(_)));
+        typed
+    })
+}
+
+/// Enter and Space pressed on a focused row.
+#[derive(Clone, Copy, Default)]
+struct RowPresses {
+    enter: bool,
+    space: bool,
+}
+
+/// Take Enter and Space from the focused row before the rows are painted.
+///
+/// # Rules
+/// - egui reports a click on the focused widget for both keys. A key left in the
+///   input would pick the row once while painting and again in [`keyboard`].
+/// - The cursor follows the row that holds focus, so the key acts on that row.
+fn take_row_presses(ui: &mut Ui, view: &mut TreeView, all: &[Row]) -> RowPresses {
+    if view.rename.is_some()
+        || ui.input(|i| {
+            i.modifiers.any() && i.modifiers != Modifiers::SHIFT && i.modifiers != Modifiers::NONE
+        })
+    {
+        return RowPresses::default();
+    }
+    let Some(focused) = ui.memory(|m| m.focused()) else {
+        return RowPresses::default();
+    };
+    let Some(row) = all
+        .iter()
+        .find(|r| egui::Id::new(("layers-tree-row", &r.key)) == focused)
+    else {
+        return RowPresses::default();
+    };
+    let presses = ui.input_mut(|i| RowPresses {
+        enter: i.consume_key(Modifiers::NONE, egui::Key::Enter),
+        space: i.consume_key(Modifiers::NONE, egui::Key::Space),
+    });
+    if presses.enter || presses.space {
+        view.cursor = Some(row.key.clone());
+    }
+    presses
+}
+
+fn keyboard(
+    ui: &mut Ui,
+    env: &Env,
+    view: &mut TreeView,
+    all: &[Row],
+    presses: RowPresses,
+    actions: &mut Vec<Action>,
+) {
+    if !view.has_focus || all.is_empty() || view.rename.is_some() {
+        return;
+    }
+    if ui.input(|i| {
+        i.modifiers.any() && i.modifiers != Modifiers::SHIFT && i.modifiers != Modifiers::NONE
+    }) {
         return;
     }
     let current = view
@@ -3986,8 +4149,7 @@ fn keyboard(ui: &mut Ui, env: &Env, view: &mut TreeView, all: &[Row], actions: &
         .as_ref()
         .and_then(|k| all.iter().position(|r| &r.key == k))
         .unwrap_or(0);
-    let press =
-        |ui: &mut Ui, key: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+    let press = |ui: &mut Ui, key: egui::Key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
     let go = |view: &mut TreeView, index: usize| {
         let index = index.min(all.len() - 1);
         let key = all[index].key.clone();
@@ -3996,33 +4158,42 @@ fn keyboard(ui: &mut Ui, env: &Env, view: &mut TreeView, all: &[Row], actions: &
         view.scroll_to = Some(key);
     };
     let row = &all[current];
+    let now = ui.input(|i| i.time);
+    let typing = typeahead_in_progress(view, now);
+    let mut moved = false;
     if press(ui, egui::Key::ArrowDown) {
         go(view, current + 1);
+        moved = true;
     } else if press(ui, egui::Key::ArrowUp) {
         go(view, current.saturating_sub(1));
+        moved = true;
     } else if press(ui, egui::Key::Home) {
         go(view, 0);
+        moved = true;
     } else if press(ui, egui::Key::End) {
         go(view, all.len() - 1);
+        moved = true;
     } else if press(ui, egui::Key::ArrowRight) {
         if row.expandable && !view.expanded.contains(&row.key) {
             view.expanded.insert(row.key.clone());
         } else if all.get(current + 1).is_some_and(|n| n.depth > row.depth) {
             go(view, current + 1);
         }
+        moved = true;
     } else if press(ui, egui::Key::ArrowLeft) {
         if row.expandable && view.expanded.contains(&row.key) {
             view.expanded.remove(&row.key);
         } else if let Some(parent) = all[..current].iter().rposition(|p| p.depth < row.depth) {
             go(view, parent);
         }
+        moved = true;
     } else if press(ui, egui::Key::F2) {
         if let Some(rename) = rename_for(env, row) {
             view.rename = Some(rename);
         }
-    } else if press(ui, egui::Key::Enter) {
+    } else if presses.enter {
         activate(view, row, actions);
-    } else if press(ui, egui::Key::Space) {
+    } else if !typing && presses.space {
         if let Some(ctl) = layer_of(all, current)
             && ctl.visibility != Visibility::None
         {
@@ -4041,20 +4212,44 @@ fn keyboard(ui: &mut Ui, env: &Env, view: &mut TreeView, all: &[Row], actions: &
                 }
                 Visibility::None => {}
             }
+            drop_text_events(ui, " ");
+            moved = true;
         }
-    } else if press(ui, egui::Key::L)
-        && let Some(ctl) = layer_of(all, current)
-        && !ctl.key.is_empty()
-    {
-        if !view.locked.remove(&ctl.key) {
-            view.locked.insert(ctl.key);
+    } else if !typing && press(ui, egui::Key::L) {
+        if let Some(ctl) = layer_of(all, current)
+            && !ctl.key.is_empty()
+        {
+            if !view.locked.remove(&ctl.key) {
+                view.locked.insert(ctl.key);
+            }
+            drop_text_events(ui, "l");
+            moved = true;
         }
-    } else if press(ui, egui::Key::F)
+    } else if !typing
+        && press(ui, egui::Key::F)
         && let Some(ctl) = layer_of(all, current)
         && ctl.focusable
     {
         let on = env.focus == Some(ctl.key.as_str());
         actions.push(Action::Focus(if on { None } else { Some(ctl.key) }));
+        drop_text_events(ui, "f");
+        moved = true;
+    }
+    if moved {
+        view.typeahead.clear();
+        return;
+    }
+    let typed = take_typeahead(ui);
+    if typed.is_empty() {
+        return;
+    }
+    if now - view.typeahead_at > TYPEAHEAD_SECONDS {
+        view.typeahead.clear();
+    }
+    view.typeahead.push_str(&typed);
+    view.typeahead_at = now;
+    if let Some(index) = typeahead_row(all, current, &view.typeahead) {
+        go(view, index);
     }
 }
 
@@ -4064,12 +4259,21 @@ fn layer_of(all: &[Row], index: usize) -> Option<LayerControls> {
     if let Some(own) = &all[index].controls {
         return Some(own.clone());
     }
-    all[..=index]
-        .iter()
-        .rev()
-        .take_while(|r| r.kind != RowKind::Section)
-        .find(|r| r.kind == RowKind::Layer && r.controls.is_some())
-        .and_then(|r| r.controls.clone())
+    // Only a parent lends its controls. A layer listed earlier beside this row does not.
+    let mut depth = all[index].depth;
+    for r in all[..index].iter().rev() {
+        if r.depth >= depth {
+            continue;
+        }
+        depth = r.depth;
+        if r.kind == RowKind::Section {
+            break;
+        }
+        if r.kind == RowKind::Layer && r.controls.is_some() {
+            return r.controls.clone();
+        }
+    }
+    None
 }
 
 /// Collect net names for Apply protocol template: context-menu row nets, the canvas net subject, and canvas selection nets.
@@ -4459,20 +4663,12 @@ impl crate::App {
             copper.first().copied()
         };
         let Some(rec) = rec.cloned() else {
-            ui.heading(t!("tree.stack.default"));
-            ui.label(
-                egui::RichText::new(t!("tree.stack.default.help"))
-                    .small()
-                    .color(self.muted()),
-            );
+            ui.label(crate::fonts::title(t!("tree.stack.default")));
+            ui.label(crate::fonts::caption(t!("tree.stack.default.help")).color(self.muted()));
             return;
         };
-        ui.heading(&rec.name);
-        ui.label(
-            egui::RichText::new(t!("tree.stack.help"))
-                .small()
-                .color(self.muted()),
-        );
+        ui.label(crate::fonts::title(&rec.name));
+        ui.label(crate::fonts::caption(t!("tree.stack.help")).color(self.muted()));
         ui.add_space(8.0);
         let key = egui::Id::new(("stack-edit", rec.name.clone()));
         let mut thickness: f64 = ui
@@ -4843,6 +5039,117 @@ mod tests {
             .map(|r| r.label.clone())
             .collect();
         assert_eq!(shown.len(), 5, "Show empty lists all five: {shown:?}");
+    }
+
+    #[test]
+    fn typeahead_finds_the_next_row_by_label() {
+        let rows = vec![
+            Row {
+                key: "a".into(),
+                depth: 0,
+                level: 0,
+                kind: RowKind::Layer,
+                label: "Apple".into(),
+                sub: String::new(),
+                count: String::new(),
+                mono: false,
+                dim: false,
+                expandable: false,
+                select: None,
+                marks: false,
+                controls: None,
+                swatch: None,
+                round: false,
+                target: None,
+                net: None,
+                page: None,
+                stack: None,
+                sheet_row: None,
+            },
+            Row {
+                key: "b".into(),
+                depth: 0,
+                level: 0,
+                kind: RowKind::Net,
+                label: "Banana".into(),
+                sub: String::new(),
+                count: String::new(),
+                mono: false,
+                dim: false,
+                expandable: false,
+                select: None,
+                marks: false,
+                controls: None,
+                swatch: None,
+                round: false,
+                target: None,
+                net: None,
+                page: None,
+                stack: None,
+                sheet_row: None,
+            },
+            Row {
+                key: "c".into(),
+                depth: 0,
+                level: 0,
+                kind: RowKind::Net,
+                label: "Berry".into(),
+                sub: String::new(),
+                count: String::new(),
+                mono: false,
+                dim: false,
+                expandable: false,
+                select: None,
+                marks: false,
+                controls: None,
+                swatch: None,
+                round: false,
+                target: None,
+                net: None,
+                page: None,
+                stack: None,
+                sheet_row: None,
+            },
+        ];
+        assert_eq!(typeahead_row(&rows, 0, "b"), Some(1));
+        assert_eq!(typeahead_row(&rows, 1, "b"), Some(2));
+        assert_eq!(typeahead_row(&rows, 2, "b"), Some(1));
+    }
+
+    #[test]
+    fn collapsing_a_branch_keeps_the_cursor_on_a_visible_row() {
+        let rows = vec![Row {
+            key: "group".into(),
+            depth: 0,
+            level: 0,
+            kind: RowKind::Group,
+            label: "Group".into(),
+            sub: String::new(),
+            count: String::new(),
+            mono: false,
+            dim: false,
+            expandable: true,
+            select: None,
+            marks: false,
+            controls: None,
+            swatch: None,
+            round: false,
+            target: None,
+            net: None,
+            page: None,
+            stack: None,
+            sheet_row: None,
+        }];
+        let mut view = TreeView {
+            cursor: Some("group/child".into()),
+            ..Default::default()
+        };
+        keep_cursor(&mut view, &rows, true);
+        assert_eq!(view.cursor.as_deref(), Some("group"));
+        assert_eq!(view.focus_pending.as_deref(), Some("group"));
+        view.focus_pending = None;
+        keep_cursor(&mut view, &rows, false);
+        assert_eq!(view.focus_pending, None);
     }
 
     #[test]

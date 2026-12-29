@@ -1080,7 +1080,7 @@ impl App {
                     mid + Vec2::new(8.0, -8.0),
                     Align2::LEFT_BOTTOM,
                     format!("{:.2} mm", a.distance(b)),
-                    FontId::monospace(12.0),
+                    crate::fonts::Role::Mono.font(),
                     self.ink(),
                 );
             }

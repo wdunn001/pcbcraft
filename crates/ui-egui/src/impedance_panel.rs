@@ -46,11 +46,7 @@ impl App {
 
     pub(crate) fn impedance_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
         ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new("IMPEDANCE")
-                .size(10.0)
-                .color(self.muted()),
-        );
+        ui.label(crate::fonts::section_caption("IMPEDANCE").color(self.muted()));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label("Target");
@@ -79,18 +75,15 @@ impl App {
                     );
                 match num("recommended_width") {
                     Some(w) => {
-                        ui.label(
-                            egui::RichText::new(format!("Suggested width {w:.3} mm")).strong(),
-                        )
+                        ui.label(crate::fonts::strong(format!("Suggested width {w:.3} mm")))
                         .on_hover_text(
                             "The wire width that reaches the target on this board. Fabs usually hold plus or minus 10 percent, so allow that band.",
                         );
                         let (lo, hi) = (target * 0.9, target * 1.1);
                         ui.label(
-                            egui::RichText::new(format!(
+                            crate::fonts::caption(format!(
                                 "Fab band {lo:.0} to {hi:.0} ohm (plus or minus 10 percent)"
                             ))
-                            .small()
                             .color(self.muted()),
                         );
                         if ui
@@ -121,12 +114,12 @@ impl App {
                         .unwrap_or("default"),
                     num("eeff").unwrap_or(0.0),
                 );
-                ui.label(egui::RichText::new(inputs).small().color(self.muted()))
+                ui.label(crate::fonts::caption(inputs).color(self.muted()))
                     .on_hover_text(
                         "Every number the estimate used. Change the board thickness or dielectric constant in the stackup to change the answer.",
                     );
                 if let Some(note) = r.get("validity").and_then(Value::as_str) {
-                    ui.label(egui::RichText::new(note).small().color(self.muted()));
+                    ui.label(crate::fonts::caption(note).color(self.muted()));
                 }
             }
             _ => {
@@ -148,11 +141,7 @@ impl App {
 
     pub(crate) fn tune_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
         ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new("TUNE LENGTH")
-                .size(10.0)
-                .color(self.muted()),
-        );
+        ui.label(crate::fonts::section_caption("TUNE LENGTH").color(self.muted()));
         ui.add_space(4.0);
         let now = self.net_length(net);
         if self.impedance_ui.tune_target <= 0.0 {
@@ -255,15 +244,14 @@ impl App {
             ));
             if let (Some(a), Some(b)) = (rep.delay_before, rep.delay_after) {
                 ui.label(
-                    egui::RichText::new(format!("Delay {a:.1} ps to {b:.1} ps"))
-                        .small()
+                    crate::fonts::caption(format!("Delay {a:.1} ps to {b:.1} ps"))
                         .color(self.muted()),
                 );
             }
             for w in &rep.warnings {
-                ui.label(egui::RichText::new(w).small().color(self.muted()));
+                ui.label(crate::fonts::caption(w).color(self.muted()));
             }
-            ui.label(egui::RichText::new(&rep.note).small().color(self.muted()));
+            ui.label(crate::fonts::caption(&rep.note).color(self.muted()));
         }
     }
 }

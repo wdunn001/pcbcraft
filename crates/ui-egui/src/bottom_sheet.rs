@@ -356,7 +356,7 @@ impl App {
             empty_state(ui, EMPTY_CHECKS, self.muted());
             ui.label(
                 egui::RichText::new(t!("checks.checks_view.no_problems"))
-                    .size(Self::BODY)
+                    .font(crate::fonts::Role::Body.font())
                     .color(self.accent()),
             );
         }
@@ -531,7 +531,7 @@ impl App {
             chip_ui
                 .label(
                     egui::RichText::new(net)
-                        .size(Self::CAPTION)
+                        .font(crate::fonts::Role::Caption.font())
                         .background_color(self.colours().icon_fill),
                 )
                 .on_hover_text(t!("sheet.net_chip.tip"));

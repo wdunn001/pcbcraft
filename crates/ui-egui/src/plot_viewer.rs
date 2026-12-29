@@ -164,11 +164,7 @@ pub fn ui(
     });
 
     ui.horizontal_wrapped(|ui| {
-        ui.label(
-            egui::RichText::new("Plot folder")
-                .small()
-                .color(theme.muted),
-        );
+        ui.label(crate::fonts::caption("Plot folder").color(theme.muted));
         let field_w = ui.available_width().max(80.0);
         let path_response = ui
             .add(
@@ -231,7 +227,7 @@ pub fn ui(
     });
 
     if let Some(hint) = &state.hint_banner {
-        ui.label(egui::RichText::new(hint).small().color(theme.muted));
+        ui.label(crate::fonts::caption(hint).color(theme.muted));
     }
 
     ui.horizontal_wrapped(|ui| {
@@ -259,8 +255,7 @@ pub fn ui(
         }
         ui.add(
             egui::Label::new(
-                egui::RichText::new("middle-drag: pan · scroll: zoom · Esc exits measure")
-                    .small()
+                crate::fonts::caption("middle-drag: pan · scroll: zoom · Esc exits measure")
                     .color(theme.muted),
             )
             .wrap(),
@@ -275,7 +270,7 @@ pub fn ui(
     let Some(package) = state.package.clone() else {
         ui.add(
             egui::Label::new(
-                egui::RichText::new("Load a folder of plot files to inspect layers here.")
+                crate::fonts::caption("Load a folder of plot files to inspect layers here.")
                     .color(theme.muted),
             )
             .wrap(),
@@ -286,7 +281,7 @@ pub fn ui(
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_min_width(180.0);
-            ui.label(egui::RichText::new("Layers").small().color(theme.muted))
+            ui.label(crate::fonts::caption("Layers").color(theme.muted))
                 .on_hover_text("Toggle which files are drawn on the canvas.");
             for layer in &package.layers {
                 let visible = state.layer_visible(&layer.id);
@@ -315,7 +310,7 @@ pub fn ui(
         ui.separator();
         ui.vertical(|ui| {
             ui.set_min_width(200.0);
-            ui.label(egui::RichText::new("Apertures").small().color(theme.muted))
+            ui.label(crate::fonts::caption("Apertures").color(theme.muted))
                 .on_hover_text("Tooling definitions from the loaded gerber files.");
             egui::ScrollArea::vertical()
                 .max_height(200.0)
@@ -335,12 +330,8 @@ pub fn ui(
                     }
                 });
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("Drill tools")
-                    .small()
-                    .color(theme.muted),
-            )
-            .on_hover_text("Excellon tool table: diameter and hit counts.");
+            ui.label(crate::fonts::caption("Drill tools").color(theme.muted))
+                .on_hover_text("Excellon tool table: diameter and hit counts.");
             for tool in &package.drill_tools {
                 let count = tool.hit_count as u64;
                 let count_s = count.to_string();

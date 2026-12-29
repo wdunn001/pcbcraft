@@ -357,10 +357,119 @@ mod tests {
         ] {
             n += code.matches(needle).count();
         }
-        if code.contains("RichText") && code.contains(".size(") {
-            n += 1;
-        }
         n
+    }
+
+    /// Source with `//` line comments removed.
+    fn without_line_comments(production: &str) -> String {
+        production
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// True when a chain slice passes anything to `.size(`, a number or a name
+    /// (`.size()` reads a size and sets none).
+    fn chain_sets_a_size(chain: &str) -> bool {
+        chain
+            .split(".size(")
+            .skip(1)
+            .any(|after| !after.trim_start().starts_with(')'))
+    }
+
+    /// Scans one builder call from its opening `(` through the end of the statement.
+    fn scan_builder_chain(code: &str, chain_start: usize, open_paren: usize) -> bool {
+        let bytes = code.as_bytes();
+        let mut j = open_paren + 1;
+        let mut depth = 1i32;
+        let mut in_str = false;
+        let mut str_q = b'"';
+        while j < bytes.len() {
+            let c = bytes[j];
+            if in_str {
+                if c == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                if c == str_q {
+                    in_str = false;
+                }
+                j += 1;
+                continue;
+            }
+            match c {
+                b'"' | b'\'' => {
+                    in_str = true;
+                    str_q = c;
+                }
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        depth = 0;
+                    }
+                }
+                b';' if depth <= 0 => break,
+                _ => {}
+            }
+            j += 1;
+        }
+        let end = j.min(code.len());
+        chain_sets_a_size(&code[chain_start..end])
+    }
+
+    /// `.size(N)` on a `RichText` builder, including role helpers and rustfmt splits.
+    fn rich_text_raw_sizes(production: &str) -> usize {
+        let code = without_line_comments(production);
+        let mut count = 0;
+        let starters = [
+            "RichText::new",
+            "fonts::text(",
+            "fonts::caption(",
+            "fonts::section_caption(",
+            "fonts::mono(",
+            "fonts::strong(",
+            "fonts::title(",
+            "fonts::display(",
+        ];
+        for needle in starters {
+            let mut i = 0;
+            while let Some(rel) = code[i..].find(needle) {
+                let at = i + rel;
+                let open_paren = if needle == "RichText::new" {
+                    at + needle.len()
+                } else {
+                    at + needle.len() - 1
+                };
+                if open_paren < code.len()
+                    && code.as_bytes()[open_paren] == b'('
+                    && scan_builder_chain(&code, at, open_paren)
+                {
+                    count += 1;
+                }
+                i = at + 1;
+            }
+        }
+        count
+    }
+
+    /// Direct `font.size = N` assignment instead of a role font.
+    fn font_size_assignments(production: &str) -> usize {
+        let code = without_line_comments(production);
+        let mut count = 0;
+        let mut rest = code.as_str();
+        while let Some(at) = rest.find("font.size") {
+            let tail = rest[at + "font.size".len()..].trim_start();
+            if let Some(after) = tail.strip_prefix('=') {
+                let after = after.trim_start();
+                if after.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    count += 1;
+                }
+            }
+            rest = &rest[at + 1..];
+        }
+        count
     }
 
     /// The migration list: `path = count` of call sites left to move to the roles.
@@ -410,7 +519,9 @@ mod tests {
                 .split("\n#[cfg(test)]\nmod tests {")
                 .next()
                 .unwrap_or("");
-            let n: usize = production.lines().map(ad_hoc_calls).sum();
+            let n: usize = production.lines().map(ad_hoc_calls).sum::<usize>()
+                + rich_text_raw_sizes(production)
+                + font_size_assignments(production);
             if n > 0 {
                 out.push((rel, n));
             }
@@ -418,15 +529,20 @@ mod tests {
         out
     }
 
-    /// A call site that passes a raw font size fails, unless it is on the migration list.
+    /// A call site that passes a raw font size fails.
     #[test]
     fn no_new_call_site_passes_a_raw_font_size() -> Result<(), String> {
         let exempt = exemptions()?;
         let mut bad = Vec::new();
         for (path, n) in counts() {
             let allowed = exempt.get(&path).copied().unwrap_or(0);
-            if n > allowed {
-                bad.push(format!("{path}: {n} ad hoc font calls, {allowed} allowed"));
+            if allowed != 0 {
+                bad.push(format!(
+                    "{path}: font-size-exemptions.txt still allows {allowed} calls; remove the entry"
+                ));
+            }
+            if n > 0 {
+                bad.push(format!("{path}: {n} ad hoc font calls"));
             }
         }
         if bad.is_empty() {
@@ -443,8 +559,28 @@ mod tests {
         assert_eq!(ad_hoc_calls("let a = x.small();"), 1);
         assert_eq!(ad_hoc_calls("ui.heading(\"x\");"), 1);
         assert_eq!(ad_hoc_calls("FontId::proportional(14.0)"), 1);
-        assert_eq!(ad_hoc_calls("RichText::new(label).size(20.0)"), 1);
         assert_eq!(ad_hoc_calls("// ui.heading(\"x\")"), 0);
+        for named in [
+            "RichText::new(label).size(HINT_SIZE)",
+            "RichText::new(\"x\").size(px);",
+            "crate::fonts::caption(\"x\").size(fonts::SIZE_BODY * 0.8)",
+        ] {
+            assert_eq!(rich_text_raw_sizes(named), 1, "{named}");
+        }
+        assert_eq!(rich_text_raw_sizes("RichText::new(label).size(20.0)"), 1);
+        let multi =
+            "ui.label(\n    RichText::new(\"x\")\n        .size(10.0)\n        .color(c),\n);";
+        assert_eq!(rich_text_raw_sizes(multi), 1);
+        assert_eq!(
+            font_size_assignments("let mut font = base;\nfont.size = 16.0;"),
+            1
+        );
+        let after_label = "ui.label(RichText::new(\"x\"));\nlet g = galley.size();";
+        assert_eq!(rich_text_raw_sizes(after_label), 0);
+        assert_eq!(
+            rich_text_raw_sizes("crate::fonts::caption(\"x\").size(10.0)"),
+            1
+        );
     }
 
     /// The five sizes are the only sizes the roles use.

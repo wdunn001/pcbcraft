@@ -429,7 +429,7 @@ impl App {
         }
         ui.label(
             egui::RichText::new(t!("si.group.kinds_line"))
-                .size(Self::CAPTION)
+                .font(crate::fonts::Role::Caption.font())
                 .color(self.muted()),
         )
         .on_hover_text(t!("si.group.kinds_line.tip"));

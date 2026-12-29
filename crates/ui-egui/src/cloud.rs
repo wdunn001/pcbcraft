@@ -145,6 +145,9 @@ impl App {
     /// The open design was replaced by one from elsewhere. A new uid leaves the
     /// old cloud entry behind, so Save can never write this design over it.
     pub(crate) fn cloud_document_replaced(&mut self) {
+        let old = self.design_uid;
+        self.cloud.origins.remove(&old);
+        self.cloud_sent.remove(&old);
         self.design_uid = self.design_uid.saturating_add(1).max(1);
     }
 
@@ -224,7 +227,7 @@ impl CloudApp for App {
         self.select(None);
         self.path = name.to_owned();
         self.saved_revision = Some(self.revision);
-        self.design_uid = self.design_uid.saturating_add(1).max(1);
+        self.cloud_document_replaced();
         self.assistant_design_opened("open");
         self.needs_fit = true;
         self.files_home.error.clear();
@@ -398,6 +401,84 @@ mod tests {
         };
         assert_eq!(service_url_from(read), Some("a".to_owned()));
         assert_eq!(service_url_from(|_| Some("  ".to_owned())), None);
+    }
+
+    #[test]
+    fn replacing_the_open_document_does_not_grow_cloud_origins() -> Result<(), String> {
+        use craft_cloud::{Entry, EntryKind};
+        use craft_ui::cloud::Origin;
+
+        let (mut app, _) = wired();
+        let file = Entry {
+            id: "mine/a.pcbcraft".into(),
+            room: "room:mine/a.pcbcraft".into(),
+            name: "a.pcbcraft".into(),
+            path: "/mine/a.pcbcraft".into(),
+            kind: EntryKind::File,
+            size: None,
+            modified: None,
+            mime: None,
+            etag: None,
+            writable: true,
+            shared_by: None,
+        };
+        app.cloud
+            .origins
+            .insert(app.design_uid, Origin { entry: file });
+        for _ in 0..10 {
+            app.cloud_document_replaced();
+        }
+        if app.cloud.origins.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "replacing the document should drop stale cloud origins, still have {}",
+            app.cloud.origins.len()
+        ))
+    }
+
+    #[test]
+    fn opening_cloud_bytes_repeatedly_does_not_grow_cloud_origins() -> Result<(), String> {
+        use craft_cloud::{Entry, EntryKind};
+        use craft_ui::cloud::Origin;
+
+        let mut app = crate::App::create(
+            pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
+            crate::Preferences::default(),
+            None,
+            None,
+        );
+        app.tool_call(
+            "component.add",
+            json!({"kind":"resistor","position":{"x":1.0,"y":2.0}}),
+        );
+        let uid = app.design_uid;
+        let bytes = CloudApp::encode(&mut app, uid, Destination::new("cloud.pcbcraft"))?;
+        for round in 0..10u64 {
+            let opened = CloudApp::open_bytes(&mut app, "cloud.pcbcraft", bytes.clone())?
+                .ok_or_else(|| "open_bytes should return a new design uid".to_string())?;
+            let file = Entry {
+                id: format!("mine/{round}.pcbcraft"),
+                room: format!("room:mine/{round}.pcbcraft"),
+                name: format!("{round}.pcbcraft"),
+                path: format!("/mine/{round}.pcbcraft"),
+                kind: EntryKind::File,
+                size: None,
+                modified: None,
+                mime: None,
+                etag: None,
+                writable: true,
+                shared_by: None,
+            };
+            app.cloud.origins.insert(opened, Origin { entry: file });
+        }
+        if app.cloud.origins.len() == 1 {
+            return Ok(());
+        }
+        Err(format!(
+            "each cloud open should drop the previous origin, still have {}",
+            app.cloud.origins.len()
+        ))
     }
 
     #[test]

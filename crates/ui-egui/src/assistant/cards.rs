@@ -48,11 +48,7 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         Item::User { text } => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(
-                    egui::RichText::new(t!("assistant.you"))
-                        .small()
-                        .color(muted),
-                );
+                ui.label(crate::fonts::caption(t!("assistant.you")).color(muted));
                 ui.add(egui::Label::new(text.as_str()).wrap());
             });
             None
@@ -79,11 +75,8 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
                 Some(ToolStatus::InProgress) => "running",
                 _ => "waiting",
             };
-            let response = ui.label(
-                egui::RichText::new(format!("{title}  ·  {word}"))
-                    .small()
-                    .color(muted),
-            );
+            let response =
+                ui.label(crate::fonts::caption(format!("{title}  ·  {word}")).color(muted));
             if let Some(c) = content {
                 response.on_hover_text(c.chars().take(400).collect::<String>());
             }
@@ -91,11 +84,7 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         }
         Item::Plan(entries) => {
             for (step, state) in entries {
-                ui.label(
-                    egui::RichText::new(format!("{state}: {step}"))
-                        .small()
-                        .color(muted),
-                );
+                ui.label(crate::fonts::caption(format!("{state}: {step}")).color(muted));
             }
             None
         }
@@ -122,7 +111,7 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             None
         }
         Item::Queued { text } => {
-            ui.label(egui::RichText::new(format!("Queued: {text}")).color(muted))
+            ui.label(crate::fonts::caption(format!("Queued: {text}")).color(muted))
                 .on_hover_text(text::queued_tip());
             None
         }
@@ -132,9 +121,7 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             } else {
                 muted
             };
-            ui.add(
-                egui::Label::new(egui::RichText::new(text.as_str()).small().color(color)).wrap(),
-            );
+            ui.add(egui::Label::new(crate::fonts::caption(text.as_str()).color(color)).wrap());
             None
         }
         Item::UndoStep { changes, undone } => undo_card(ui, *changes, *undone, undo_live),

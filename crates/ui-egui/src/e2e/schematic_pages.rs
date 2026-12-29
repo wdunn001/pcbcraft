@@ -25,6 +25,7 @@ fn add_part(app: &mut App, reference: &str, x: f64) {
 /// docks also list every part, so they cannot be used to tell pages apart).
 fn canvas_labels(app: &App) -> Vec<String> {
     let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -105,6 +106,7 @@ fn a_newcomer_sees_one_schematic_page_at_a_time() -> Result<(), String> {
 fn painted_text_height(app: &mut App, label: &str, zoom: f32) -> Option<f32> {
     app.schematic.zoom = zoom;
     let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(

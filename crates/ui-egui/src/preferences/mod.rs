@@ -115,7 +115,8 @@ impl App {
         let note_text = t!("prefs.note");
         let done = (t!("prefs.done"), t!("prefs.done.tip"));
         let reset = (t!("prefs.reset"), t!("prefs.reset.tip"));
-        let width = (ctx.content_rect().width() - 80.0).clamp(280.0, 1100.0);
+        let margin = 2.0 * f32::from(dialog::BODY_PADDING);
+        let width = (ctx.content_rect().width() - margin).clamp(margin, 1100.0);
         let spec = Dialog {
             id: "preferences",
             title: &title,

@@ -81,6 +81,339 @@ fn a_newcomer_finds_anything_through_one_tree() -> Result<(), String> {
     Ok(())
 }
 
+/// Reach a tree row with the keyboard cursor and settle focus.
+fn focus_tree_row(ctx: &egui::Context, app: &mut App, key: &str) {
+    app.tree.focus_row(key);
+    for _ in 0..6 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+}
+
+/// Type text while a tree row holds focus (not the filter field).
+fn type_tree(ctx: &egui::Context, app: &mut App, text: &str) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::Text(text.to_owned())],
+        egui::Modifiers::NONE,
+    );
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+}
+
+/// One frame with a key press and the text event a real key also sends.
+fn key_press_with_text(ctx: &egui::Context, app: &mut App, which: egui::Key, text: &str) {
+    frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::Key {
+                key: which,
+                physical_key: Some(which),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Text(text.to_owned()),
+        ],
+        egui::Modifiers::NONE,
+    );
+    key(ctx, app, which);
+}
+
+#[test]
+fn a_newcomer_walks_the_whole_tree_with_the_keyboard_alone() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    focus_tree_row(&ctx, &mut app, "root");
+    assert!(
+        app.tree.keyboard_focused(),
+        "the tree holds focus before keys are tested: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Home);
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("root"),
+        "Home jumps to the first row: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::End);
+    assert!(
+        app.tree.cursor.is_some(),
+        "End leaves a row focused: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Home);
+    for _ in 0..5 {
+        key(&ctx, &mut app, egui::Key::ArrowDown);
+        assert!(
+            app.tree.cursor.is_some(),
+            "arrow down never drops focus: {}",
+            app.message
+        );
+    }
+    focus_tree_row(&ctx, &mut app, "root");
+    type_tree(&ctx, &mut app, "n");
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("nets"),
+        "typing n jumps to Nets: {}",
+        app.message
+    );
+    app.tree.expanded.insert("components".to_owned());
+    let fp = app.project.board.footprints[0].id;
+    let part_row = format!("components/fp:{fp}");
+    focus_tree_row(&ctx, &mut app, &part_row);
+    key(&ctx, &mut app, egui::Key::ArrowLeft);
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("components"),
+        "Left from a part row moves to the Parts group: {}",
+        app.message
+    );
+    press_on(&ctx, &mut app, "components", egui::Key::ArrowLeft);
+    assert!(
+        !app.tree.expanded.contains("components"),
+        "Left on the group row collapses it"
+    );
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("components"),
+        "collapsing Parts keeps focus on the group row: {}",
+        app.message
+    );
+    press_on(&ctx, &mut app, "components", egui::Key::ArrowRight);
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some("components"),
+        "Right on a collapsed group stays on the row: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::End);
+    assert!(
+        app.tree.cursor.is_some(),
+        "End still leaves a row focused after expand and collapse: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_toggles_a_layer_with_the_keyboard() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    assert!(
+        !app.preferences
+            .hidden_layers
+            .iter()
+            .any(|h| h == "group:side:top"),
+        "the top layer starts visible"
+    );
+    focus_tree_row(&ctx, &mut app, "side:top");
+    key(&ctx, &mut app, egui::Key::Space);
+    assert!(
+        app.preferences
+            .hidden_layers
+            .iter()
+            .any(|h| h == "group:side:top"),
+        "Space hides the top layer row: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Space);
+    assert!(
+        !app.preferences
+            .hidden_layers
+            .iter()
+            .any(|h| h == "group:side:top"),
+        "Space again shows the layer: {}",
+        app.message
+    );
+    focus_tree_row(&ctx, &mut app, "side:top/copper");
+    key(&ctx, &mut app, egui::Key::L);
+    assert!(
+        app.tree.locked.contains("copper:front"),
+        "L locks the tracks row from the keyboard: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::L);
+    assert!(
+        !app.tree.locked.contains("copper:front"),
+        "L again unlocks the row: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_presses_enter_on_a_row_and_it_acts_once() {
+    let (ctx, mut app) = pcb_app();
+    focus_tree_row(&ctx, &mut app, "side:top");
+    key(&ctx, &mut app, egui::Key::Enter);
+    assert_eq!(
+        app.layer_lit.as_deref(),
+        Some("side:top"),
+        "Enter lights the layer: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Enter);
+    assert_eq!(
+        app.layer_lit, None,
+        "Enter again puts the lights back: {}",
+        app.message
+    );
+    app.tree.expanded.remove("nets");
+    focus_tree_row(&ctx, &mut app, "nets");
+    key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        app.tree.expanded.contains("nets"),
+        "Enter opens a closed group: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Enter);
+    assert!(
+        !app.tree.expanded.contains("nets"),
+        "Enter closes it again: {}",
+        app.message
+    );
+}
+
+#[test]
+fn a_newcomer_presses_space_and_nothing_is_picked_or_opened() {
+    let (ctx, mut app) = pcb_app();
+    for row in ["side:top", "nets"] {
+        focus_tree_row(&ctx, &mut app, row);
+        let before = (
+            app.tree.selected_key.clone(),
+            app.tree.expanded.clone(),
+            app.layer_lit.clone(),
+        );
+        key(&ctx, &mut app, egui::Key::Space);
+        let after = (
+            app.tree.selected_key.clone(),
+            app.tree.expanded.clone(),
+            app.layer_lit.clone(),
+        );
+        assert_eq!(after, before, "Space on {row}: {}", app.message);
+    }
+}
+
+#[test]
+fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    focus_tree_row(&ctx, &mut app, "side:top");
+    let before = app.tree.cursor.clone();
+    key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
+    assert_eq!(
+        app.tree.cursor, before,
+        "L must not jump to the next label starting with l: {}",
+        app.message
+    );
+    focus_tree_row(&ctx, &mut app, "side:top/copper");
+    let before = app.tree.cursor.clone();
+    key_press_with_text(&ctx, &mut app, egui::Key::F, "f");
+    assert_eq!(
+        app.tree.cursor, before,
+        "F must not jump to the next label starting with f: {}",
+        app.message
+    );
+    focus_tree_row(&ctx, &mut app, "side:top");
+    let before = app.tree.cursor.clone();
+    key_press_with_text(&ctx, &mut app, egui::Key::Space, " ");
+    assert_eq!(
+        app.tree.cursor, before,
+        "Space must not feed the type-ahead buffer: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn typeahead_finds_rows_whose_labels_start_with_l_or_f() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let net = app.project.nets[0].clone();
+    focus_tree_row(&ctx, &mut app, &format!("nets/net:{}", net.id));
+    key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
+    assert!(
+        app.tree
+            .cursor
+            .as_deref()
+            .is_some_and(|k| k.starts_with("side:")),
+        "L on a net row must type-ahead to a layer row, not act as a shortcut: {}",
+        app.message
+    );
+    focus_tree_row(&ctx, &mut app, "side:top/copper");
+    type_tree(&ctx, &mut app, "x");
+    let focus_before = app.focus_layer.clone();
+    key_press_with_text(&ctx, &mut app, egui::Key::F, "f");
+    assert_eq!(
+        app.focus_layer, focus_before,
+        "F while type-ahead is active must not toggle layer focus: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn removing_the_focused_row_keeps_keyboard_focus_in_the_tree() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let fp_id = app.project.board.footprints[0].id;
+    let key = format!("components/fp:{fp_id}");
+    focus_tree_row(&ctx, &mut app, &key);
+    assert!(
+        app.tree.keyboard_focused(),
+        "the tree must hold focus before the row disappears: {}",
+        app.message
+    );
+    app.project.board.footprints.retain(|f| f.id != fp_id);
+    app.refresh();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.tree.keyboard_focused(),
+        "focus must stay in the tree when the cursor row is removed: {}",
+        app.message
+    );
+    assert!(
+        app.tree.cursor.is_some(),
+        "the cursor must land on a visible row: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn filtering_with_the_filter_field_focused_does_not_pull_focus_into_the_tree() -> Result<(), String>
+{
+    let (ctx, mut app) = pcb_app();
+    let net = app.project.nets[0].clone();
+    let row = format!("nets/net:{}", net.id);
+    focus_tree_row(&ctx, &mut app, &row);
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "TextInput Filter layers and objects",
+        egui::Modifiers::NONE,
+    )?;
+    let hide: String = if net.name == "VCC" {
+        "GND".into()
+    } else {
+        "VCC".into()
+    };
+    for ch in hide.chars() {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text(ch.to_string())],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !app.tree.keyboard_focused(),
+        "typing in the filter must not move keyboard focus into the tree when the cursor row is hidden: {}",
+        app.message
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_hides_and_locks_a_layer_from_the_tree() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();

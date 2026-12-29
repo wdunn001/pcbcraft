@@ -524,6 +524,7 @@ pub(crate) fn behaviour_card(app: &mut App, ui: &mut egui::Ui) {
                 text::mode_all_tip(),
             );
             let group = text::permissions();
+            let mode_labels = [ask.as_str(), edits.as_str(), all.as_str()];
             form_row(
                 ui,
                 FormWidth::Page,
@@ -531,20 +532,33 @@ pub(crate) fn behaviour_card(app: &mut App, ui: &mut egui::Ui) {
                 Some(&t!("prefs.assistant.permissions.hint")),
                 None,
                 |ui| {
-                    segmented_styled(
-                        ui,
-                        "prefs-assistant-mode",
-                        &mut at,
-                        &[
-                            Segment::text(&ask, &ask_tip),
-                            Segment::text(&edits, &edits_tip),
-                            Segment::text(&all, &all_tip),
-                        ],
-                        SegmentedStyle {
-                            full_width: false,
-                            group_name: Some(&group),
-                        },
-                    );
+                    if ui.available_width() < 400.0 {
+                        let w = ui.available_width();
+                        select(
+                            ui,
+                            "prefs-assistant-mode",
+                            &mut at,
+                            &mode_labels,
+                            &group,
+                            &t!("prefs.assistant.permissions.hint"),
+                            w,
+                        );
+                    } else {
+                        segmented_styled(
+                            ui,
+                            "prefs-assistant-mode",
+                            &mut at,
+                            &[
+                                Segment::text(&ask, &ask_tip),
+                                Segment::text(&edits, &edits_tip),
+                                Segment::text(&all, &all_tip),
+                            ],
+                            SegmentedStyle {
+                                full_width: true,
+                                group_name: Some(&group),
+                            },
+                        );
+                    }
                 },
             );
             if at != before

@@ -50,7 +50,7 @@ impl App {
                 at + egui::vec2(8.0, -8.0),
                 egui::Align2::LEFT_BOTTOM,
                 &d.name,
-                egui::FontId::proportional(11.0),
+                crate::fonts::Role::Caption.font(),
                 color,
             );
         }
@@ -66,7 +66,7 @@ impl App {
     /// The DATUMS group of the board tree: an add row and one row per datum.
     pub(super) fn datums_section(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("DATUMS").size(10.0).color(self.muted()))
+        ui.label(crate::fonts::section_caption("DATUMS").color(self.muted()))
             .on_hover_text("Named reference points an enclosure can be lined up to.");
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(8, 6))
@@ -121,8 +121,7 @@ impl App {
                 });
                 if self.project.board.datums.is_empty() {
                     ui.label(
-                        egui::RichText::new("No datums yet. Name one and press Add datum.")
-                            .small()
+                        crate::fonts::caption("No datums yet. Name one and press Add datum.")
                             .color(self.muted()),
                     );
                 }
@@ -170,12 +169,8 @@ impl App {
             self.datum_ui.x = pos.x;
             self.datum_ui.y = pos.y;
         }
-        ui.heading(&d.name);
-        ui.label(
-            egui::RichText::new(format!("Datum · stable ID {id}"))
-                .small()
-                .color(self.muted()),
-        );
+        ui.label(crate::fonts::title(&d.name));
+        ui.label(crate::fonts::caption(format!("Datum · stable ID {id}")).color(self.muted()));
         ui.add_space(8.0);
         ui.label("Name");
         ui.add(crate::targets::text_field(&mut self.datum_ui.name))

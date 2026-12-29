@@ -84,7 +84,7 @@ const ROW_HEIGHT: f32 = 96.0;
 /// Frames a newly opened form is scrolled into view; the first one can still lack its height.
 const REVEAL_FRAMES: u8 = 3;
 /// Side of the thumbnail on a card.
-const THUMB: f32 = 72.0;
+pub(crate) const THUMB: f32 = 72.0;
 
 pub(crate) type Reply = Receiver<Result<Value, String>>;
 

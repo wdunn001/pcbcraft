@@ -724,7 +724,6 @@ fn reduced_motion_shows_overlay_in_one_frame() -> Result<(), String> {
     start_keyboard_probe(&mut app);
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let anchor_rect =
         anchor::lookup(&ctx, "shell.tab.layout").ok_or("layout tab anchor should be registered")?;
     let layout = tour::step_layout(

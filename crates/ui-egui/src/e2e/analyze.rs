@@ -606,6 +606,198 @@ fn a_newcomer_adds_and_removes_a_net_class() -> Result<(), String> {
     Ok(())
 }
 
+const NARROW_TOOLBAR: Vec2 = Vec2::new(320.0, 640.0);
+
+/// The fixed tool bar panel under the tab nav on the Analyze tab.
+fn analyze_tool_bar(ctx: &egui::Context) -> Result<Rect, String> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new("tool-bar"))
+        .map(|s| s.outer_rect)
+        .ok_or_else(|| "the Analyze tool bar should be on screen".to_string())
+}
+
+fn settled_narrow(ctx: &egui::Context, app: &mut App) {
+    for _ in 0..3 {
+        frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
+    }
+}
+
+fn paints_text_narrow(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<bool, String> {
+    for _ in 0..3 {
+        let output = frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                return text.galley.text().contains(needle);
+            }
+            false
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn tap_at_narrow(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) -> Result<(), String> {
+    frame_at(
+        ctx,
+        app,
+        NARROW_TOOLBAR,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+    for pressed in [true, false] {
+        frame_at(
+            ctx,
+            app,
+            NARROW_TOOLBAR,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+    }
+    frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+fn press_narrow(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    for _ in 0..3 {
+        frame_at(
+            ctx,
+            app,
+            NARROW_TOOLBAR,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let control = control_named(ctx, app, label)?;
+    tap_at_narrow(ctx, app, control.rect.center())
+}
+
+/// Label of the last tool on the page the entry opens.
+fn last_analyze_tool(entry: analyze::Entry) -> &'static str {
+    if entry.page() == analyze::Page::Scope {
+        "Export image"
+    } else {
+        "Export CSV"
+    }
+}
+
+/// Where the named tool sits at 320 points wide after the row or More menu is opened.
+enum ToolbarTool {
+    OnRow(super::audit::Control),
+    InMore(super::audit::Control),
+    InMoreDisabled,
+}
+
+/// Open the tool bar row or its More menu until `label` is on screen at 320 points wide.
+fn reach_toolbar_button(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+) -> Result<ToolbarTool, String> {
+    settled_narrow(ctx, app);
+    let bar = analyze_tool_bar(ctx)?;
+    if let Ok(control) = control_named(ctx, app, label)
+        && bar.contains_rect(control.rect)
+    {
+        return Ok(ToolbarTool::OnRow(control));
+    }
+    // Disabled row tools paint but are omitted from the control list; when every tool fits
+    // the row there is no More button.
+    if paints_text_narrow(ctx, app, label)? && control_named(ctx, app, "More").is_err() {
+        return Ok(ToolbarTool::InMoreDisabled);
+    }
+    press_narrow(ctx, app, "More")?;
+    settled_narrow(ctx, app);
+    if let Ok(control) = control_named(ctx, app, label) {
+        return Ok(ToolbarTool::InMore(control));
+    }
+    if paints_text_narrow(ctx, app, label)? {
+        return Ok(ToolbarTool::InMoreDisabled);
+    }
+    Err(format!(
+        "{label} is not on the toolbar row or in More at 320 points"
+    ))
+}
+
+#[test]
+fn a_newcomer_reaches_the_last_analyze_toolbar_button_at_three_twenty_points() -> Result<(), String>
+{
+    let _tall = TallScope::enter();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Analyze);
+    let ctx = egui::Context::default();
+    settled_narrow(&ctx, &mut app);
+    let pages: [(analyze::Entry, &str); 11] = [
+        (analyze::Entry::Scope, "Scope"),
+        (analyze::Entry::DesignRules, "Design rules"),
+        (analyze::Entry::NetClasses, "Net classes"),
+        (analyze::Entry::PdnImpedance, "PDN impedance"),
+        (analyze::Entry::Reflections, "Reflections and levels"),
+        (analyze::Entry::Rf, "RF"),
+        (analyze::Entry::Antenna, "Antenna (future)"),
+        (analyze::Entry::Firmware, "Firmware"),
+        (analyze::Entry::HardwareLink, "Hardware link"),
+        (analyze::Entry::IdeLink, "IDE link"),
+        (analyze::Entry::Placement, "Placement"),
+    ];
+    for (entry, aside) in pages {
+        // Below 640 points the left aside steps aside (aside::is_narrow); pick the page directly.
+        app.analyze.entry = entry;
+        settled_narrow(&ctx, &mut app);
+        assert_eq!(
+            app.analyze.entry, entry,
+            "{aside} is open before the toolbar is measured at 320 points"
+        );
+        let last = last_analyze_tool(entry);
+        let reach = reach_toolbar_button(&ctx, &mut app, last)?;
+        match reach {
+            ToolbarTool::OnRow(control) | ToolbarTool::InMore(control) => {
+                tap_at_narrow(&ctx, &mut app, control.rect.center())?;
+            }
+            ToolbarTool::InMoreDisabled => {
+                assert!(
+                    paints_text_narrow(&ctx, &mut app, last)?,
+                    "the last tool on {aside} ({last}) is painted in More at 320 points"
+                );
+            }
+        }
+        if entry.page() == analyze::Page::Checks {
+            app.message.clear();
+            let run = match reach_toolbar_button(&ctx, &mut app, "Run selected")? {
+                ToolbarTool::OnRow(c) | ToolbarTool::InMore(c) => c,
+                ToolbarTool::InMoreDisabled => {
+                    return Err(
+                        "Run selected is live on a Checks page so it must not be a disabled More item"
+                            .to_string(),
+                    );
+                }
+            };
+            assert!(
+                run.enabled,
+                "Run selected is live on a Checks page at 320 points"
+            );
+            tap_at_narrow(&ctx, &mut app, run.rect.center())?;
+            settled_narrow(&ctx, &mut app);
+            assert_eq!(
+                app.message,
+                t!("sheet.checks_ran"),
+                "Run selected on {aside} still runs the checks when tools overflow into More"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
     let _tall = TallScope::enter();

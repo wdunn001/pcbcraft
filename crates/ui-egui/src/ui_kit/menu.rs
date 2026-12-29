@@ -15,9 +15,9 @@ use super::icons::{self, ICON_SIZE, Icon};
 use crate::fonts::Role;
 use crate::theme::{self, FOCUS_STROKE, RADIUS_CARD, RADIUS_CONTROL, Tokens};
 use egui::{
-    Area, Color32, Context, CornerRadius, Event, FontFamily, FontId, Frame, Id, Key, Margin,
-    Modifiers, Order, Pos2, Rect, Response, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo, WidgetType, pos2, vec2,
+    Area, Color32, Context, CornerRadius, Event, FontId, Frame, Id, Key, Margin, Modifiers, Order,
+    Pos2, Rect, Response, Sense, Shadow, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+    pos2, vec2,
 };
 
 /// Height of a menu row.
@@ -34,8 +34,6 @@ const PANEL_MARGIN: i8 = 4;
 const SEPARATOR_HEIGHT: f32 = 9.0;
 /// How long typed letters keep adding to the type-ahead search, in seconds.
 const TYPE_AHEAD_SECONDS: f64 = 1.0;
-/// Shortcut text size: Mono 11.
-const SHORTCUT_SIZE: f32 = 11.0;
 
 /// One choosable row.
 ///
@@ -441,7 +439,7 @@ fn panel_frame(t: &Tokens) -> Frame {
 }
 
 fn shortcut_font() -> FontId {
-    FontId::new(SHORTCUT_SIZE, FontFamily::Monospace)
+    Role::Mono.font()
 }
 
 /// Panel width for a list: the widest label plus shortcut, clamped.
