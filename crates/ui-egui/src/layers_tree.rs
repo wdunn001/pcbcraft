@@ -5232,29 +5232,36 @@ mod tests {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
         let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
         app.tool_call("sample_design", serde_json::json!({}));
-        app.tool_call(
-            "track.route",
-            serde_json::json!({
-                "from": {"footprint": 10, "pad": "1"},
-                "to": {"footprint": 12, "pad": "1"},
-                "layer": "F.Cu"
-            }),
-        );
-        let net = app
+        let part = app
             .project
             .board
-            .tracks
-            .last()
-            .map(|t| t.net)
-            .ok_or("first hop")?;
-        app.tool_call(
-            "track.route",
-            serde_json::json!({
-                "from": {"footprint": 12, "pad": "1"},
-                "to": {"footprint": 11, "pad": "1"},
-                "layer": "F.Cu"
-            }),
-        );
+            .footprints
+            .iter()
+            .find(|f| f.id == 11)
+            .ok_or("the sample resistor")?;
+        let pad = part.pads.first().ok_or("the resistor has a pad")?;
+        let net = pad.net.ok_or("the pad is on a net")?;
+        let at = part.pad_world_position(pad);
+        // Same net, layer and width on both sides, so only the pad can split them.
+        for (start, end) in [
+            (Point::new(at.x - 5.0, at.y), at),
+            (at, Point::new(at.x, at.y + 5.0)),
+        ] {
+            assert!(
+                app.tool_call(
+                    "track.add",
+                    serde_json::json!({
+                        "net": net,
+                        "layer": "F.Cu",
+                        "width": 0.25,
+                        "start": start,
+                        "end": end
+                    }),
+                ),
+                "the segment should be added: {}",
+                app.message
+            );
+        }
         let path = format!("side:top/copper/net:{net}");
         let runs: usize = children(&env(&app.project, &[]), &path)
             .iter()
@@ -5275,19 +5282,23 @@ mod tests {
         app.tool_call("net.create", serde_json::json!({"name": "T"}));
         let net = app.project.nets.last().ok_or("net")?.id;
         for (start, end) in [
-            ([0.0, 0.0], [10.0, 0.0]),
-            ([10.0, 0.0], [20.0, 0.0]),
-            ([10.0, 0.0], [10.0, 10.0]),
+            (Point::new(0.0, 0.0), Point::new(10.0, 0.0)),
+            (Point::new(10.0, 0.0), Point::new(20.0, 0.0)),
+            (Point::new(10.0, 0.0), Point::new(10.0, 10.0)),
         ] {
-            app.tool_call(
-                "track.add",
-                serde_json::json!({
-                    "net": net,
-                    "layer": "F.Cu",
-                    "width": 0.25,
-                    "start": start,
-                    "end": end
-                }),
+            assert!(
+                app.tool_call(
+                    "track.add",
+                    serde_json::json!({
+                        "net": net,
+                        "layer": "F.Cu",
+                        "width": 0.25,
+                        "start": start,
+                        "end": end
+                    }),
+                ),
+                "the segment should be added: {}",
+                app.message
             );
         }
         let path = format!("side:top/copper/net:{net}");

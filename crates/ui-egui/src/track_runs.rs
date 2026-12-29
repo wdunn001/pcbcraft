@@ -13,7 +13,8 @@
 //! be blended over the same pixels.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/canvas.rs (the only caller, when painting copper)
+//! - crates/ui-egui/src/canvas.rs (calls `assemble` when painting copper)
+//! - crates/ui-egui/src/layers_tree.rs (calls `assemble_tree_runs` for its track rows)
 //!
 //! # Do not
 //! - Join ends that merely sit close. Only an exact match counts.
