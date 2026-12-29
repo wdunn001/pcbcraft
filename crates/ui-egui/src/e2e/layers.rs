@@ -1721,7 +1721,7 @@ fn a_newcomer_expands_a_track_run_and_picks_one_segment() -> Result<(), String> 
         .into_iter()
         .find(|r| r.select == Some(one))
         .ok_or("each segment has its own row under the run")?;
-    press_on(&ctx, &mut app, &seg_row.key, egui::Key::Enter)?;
+    press_on(&ctx, &mut app, &seg_row.key, egui::Key::Enter);
     assert_eq!(
         app.selected,
         Some(one),

@@ -827,7 +827,13 @@ fn layer_track_run_count(board: &pcbcraft_doc::Board, layer: Layer) -> usize {
 }
 
 /// Label for one end of a board track run: pad, via, or a plain coordinate.
-fn track_endpoint_label(project: &Project, net: Id, layer: Layer, width: f64, pt: Point) -> String {
+fn track_endpoint_label(
+    project: &Project,
+    net: Id,
+    _layer: Layer,
+    _width: f64,
+    pt: Point,
+) -> String {
     for f in &project.board.footprints {
         let reference = project
             .component(f.component)
@@ -871,7 +877,7 @@ fn push_track_runs(project: &Project, path: &str, net: Id, side: Layer, out: &mu
                 continue;
             };
             let sample = list[run.segments[0]];
-            let from = track_endpoint_label(project, net, side, sample.width, *first);
+            let from = track_endpoint_label(project, net, side, sample.width, first);
             let to = track_endpoint_label(project, net, side, sample.width, *last_pt);
             let head = ids[0];
             let mut r = row(
@@ -1200,8 +1206,8 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
             let head: Id = run[4..].parse().unwrap_or(0);
             let s = path_layer(env, side);
             for t in board.tracks.iter().filter(|t| t.layer == s && t.net == id) {
-                let key = track_run_reveal_key(project, t);
-                if key != format!("run:{head}") {
+                let reveal = track_run_reveal_key(project, t);
+                if reveal != format!("run:{head}") {
                     continue;
                 }
                 let mut r = track_row(key, t);
