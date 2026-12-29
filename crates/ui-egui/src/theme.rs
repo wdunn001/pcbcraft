@@ -544,31 +544,28 @@ mod tests {
         ]
     }
 
-    fn paint_swatch(ui: &mut egui::Ui, color: Color32) {
-        let (rect, _response) = ui.allocate_at_least(egui::vec2(48.0, 24.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(3), color);
-    }
-
-    /// Renders the colour swatch page headless in both themes.
+    /// Renders the kit swatch gallery page headless in both themes.
     /// Checks every UI role colour and every canvas colour is painted.
-    /// No screenshot is taken; the test inspects the shape list instead.
-    /// This is a story test: a newcomer should see the palette at a glance.
+    /// GPU screenshots live in `shots::swatch_page::swatch_page_renders_both_themes`.
     #[test]
     fn a_newcomer_sees_the_colour_swatch_page_in_both_themes() {
+        use crate::ui_kit::gallery::{self, GalleryState};
         for t in both() {
             let c = CanvasColors::for_dark(t.is_dark());
             let ctx = egui::Context::default();
             apply(&ctx, &t);
-            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for color in role_colors(&t) {
-                        paint_swatch(ui, color);
-                    }
-                    for color in canvas_colors(&c) {
-                        paint_swatch(ui, color);
-                    }
-                });
-            });
+            crate::fonts::install(&ctx);
+            let state = GalleryState::new(t.is_dark());
+            let mut full = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(920.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| gallery::swatches(ui, &state),
+            );
 
             // The frame uploaded its font texture; mark the delta handled before the output drops.
             full.textures_delta.clear();

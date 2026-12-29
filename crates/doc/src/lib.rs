@@ -6418,18 +6418,37 @@ impl Project {
     }
     /// True when a finding of `code` naming `objects` falls inside one of
     /// that code's rectangular regions: every named object must have a
-    /// position and all of them must sit inside the same rectangle.
+    /// position and all of them must sit inside the same rectangle. A net
+    /// counts when every track midpoint on it sits in the rectangle.
     pub fn rule_region_excluded(&self, code: &str, objects: &[Id]) -> bool {
         let Some(regions) = self.rule_regions.get(code) else {
             return false;
         };
         !objects.is_empty()
-            && regions.iter().any(|r| {
-                objects.iter().all(|o| {
-                    self.object_position(*o).is_some_and(|p| {
-                        p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height
-                    })
-                })
+            && regions
+                .iter()
+                .any(|r| objects.iter().all(|o| self.object_in_rule_region(*o, r)))
+    }
+    fn object_in_rule_region(&self, id: Id, region: &RuleRegion) -> bool {
+        let inside = |p: Point| {
+            p.x >= region.x
+                && p.x <= region.x + region.width
+                && p.y >= region.y
+                && p.y <= region.y + region.height
+        };
+        if let Some(p) = self.object_position(id) {
+            return inside(p);
+        }
+        if !self.nets.iter().any(|n| n.id == id) {
+            return false;
+        }
+        let tracks: Vec<&Track> = self.board.tracks.iter().filter(|t| t.net == id).collect();
+        !tracks.is_empty()
+            && tracks.iter().all(|t| {
+                inside(Point::new(
+                    (t.start.x + t.end.x) / 2.0,
+                    (t.start.y + t.end.y) / 2.0,
+                ))
             })
     }
     /// Where a datum sits now: the centre of its hole when tied to one that

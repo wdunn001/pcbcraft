@@ -246,12 +246,18 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![via.id],
                 hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
-                markers: stitch_suggestion(project, via.position, &ground, project.stitch_distance_mm)
-                    .map(|p| FindingMarkers {
+                markers: {
+                    let p = stitch_suggestion(
+                        project,
+                        via.position,
+                        &ground,
+                        project.stitch_distance_mm,
+                    );
+                    FindingMarkers {
                         stitch_mm: Some([p.x, p.y]),
                         ..FindingMarkers::default()
-                    })
-                    .unwrap_or_default(),
+                    }
+                },
             });
         }
     }
@@ -415,17 +421,24 @@ fn gap_marker(at: Point) -> FindingMarkers {
 }
 
 /// A point on the board where a ground via would satisfy the stitching distance.
-fn stitch_suggestion(
-    project: &Project,
+fn stitch_suggestion(project: &Project, at: Point, ground: &BTreeSet<Id>, radius: f64) -> Point {
+    if let Some(p) = stitch_toward_nearest_ground_via(&project.board.vias, at, ground, radius)
+        && project.board_contains(p)
+    {
+        return p;
+    }
+    stitch_on_board_near_ground_pour(project, at, ground, radius)
+}
+
+/// Step from the layer change toward the nearest existing ground via, when one exists.
+fn stitch_toward_nearest_ground_via(
+    vias: &[pcbcraft_doc::Via],
     at: Point,
     ground: &BTreeSet<Id>,
     radius: f64,
 ) -> Option<Point> {
     let mut nearest: Option<(f64, Point)> = None;
-    for via in &project.board.vias {
-        if !ground.contains(&via.net) {
-            continue;
-        }
+    for via in vias.iter().filter(|v| ground.contains(&v.net)) {
         let d = via.position.distance(at);
         if d <= radius + 1e-9 {
             return None;
@@ -443,6 +456,63 @@ fn stitch_suggestion(
     }
     let step = radius.min(len);
     Some(Point::new(at.x + dx / len * step, at.y + dy / len * step))
+}
+
+fn ground_pour_covers(project: &Project, point: Point, ground: &BTreeSet<Id>) -> bool {
+    project.board.zones.iter().any(|zone| {
+        zone.filled
+            && ground.contains(&zone.net)
+            && zone.outline.len() >= 3
+            && inside(point, &zone.outline)
+    })
+}
+
+fn stitch_on_board_near_ground_pour(
+    project: &Project,
+    at: Point,
+    ground: &BTreeSet<Id>,
+    radius: f64,
+) -> Point {
+    const STEPS: usize = 16;
+    for i in 0..STEPS {
+        let angle = i as f64 / STEPS as f64 * std::f64::consts::TAU;
+        let p = Point::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
+        if project.board_contains(p) && ground_pour_covers(project, p, ground) {
+            return p;
+        }
+    }
+    for i in 0..STEPS {
+        let angle = i as f64 / STEPS as f64 * std::f64::consts::TAU;
+        let p = Point::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
+        if project.board_contains(p) {
+            return p;
+        }
+    }
+    clamp_into_board(project, at)
+}
+
+fn clamp_into_board(project: &Project, at: Point) -> Point {
+    if project.board_contains(at) {
+        return at;
+    }
+    match &project.board.outline {
+        Some(_) => {
+            let ring = project
+                .board
+                .edge_ring(pcbcraft_doc::VALIDATION_CHORD_ERROR);
+            let (sx, sy) = ring.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+            let n = ring.len().max(1) as f64;
+            let centre = Point::new(sx / n, sy / n);
+            if project.board_contains(centre) {
+                return centre;
+            }
+            at
+        }
+        None => Point::new(
+            at.x.clamp(0.0, project.board.width),
+            at.y.clamp(0.0, project.board.height),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -857,6 +927,92 @@ mod tests {
         assert!(
             return_path_findings(&p).is_empty(),
             "no finding when track is over solid ground"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reference_gap_finding_carries_a_gap_marker() -> Result<(), String> {
+        let mut p = two_layer_board_with_ground_pour();
+        p.board.zones[0]
+            .cutouts
+            .push(square(15.0, 18.0, 25.0, 22.0));
+        p.board.tracks.push(Track {
+            id: 20,
+            net: 2,
+            start: Point::new(10.0, 20.0),
+            end: Point::new(30.0, 20.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let gap = return_path_findings(&p)
+            .into_iter()
+            .find(|f| f.markers.gap_mm.is_some())
+            .ok_or("a gap in the pour should publish gap_mm")?;
+        let [x, y] = gap.markers.gap_mm.ok_or("gap_mm set")?;
+        assert!(
+            (15.0..=25.0).contains(&x) && (18.0..=22.0).contains(&y),
+            "marker sits in the slot, not at ({x:.2}, {y:.2})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stitch_finding_suggests_a_point_with_no_ground_via_on_the_board() -> Result<(), String> {
+        let mut p = two_layer_board_with_ground_pour();
+        p.board.tracks.push(Track {
+            id: 21,
+            net: 2,
+            start: Point::new(10.0, 10.0),
+            end: Point::new(20.0, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 22,
+            net: 2,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(30.0, 10.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.vias.push(Via {
+            id: 30,
+            net: 2,
+            position: Point::new(20.0, 10.0),
+            diameter: 0.8,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let stitch = return_path_findings(&p)
+            .into_iter()
+            .find(|f| f.message.contains("stitching via"))
+            .ok_or("missing stitch finding")?;
+        let [x, y] = stitch
+            .markers
+            .stitch_mm
+            .ok_or("stitch_mm when no ground via exists")?;
+        let at = Point::new(x, y);
+        assert!(
+            p.board_contains(at),
+            "suggestion stays inside the board at ({x:.2}, {y:.2})"
+        );
+        assert!(
+            ground_pour_covers(&p, at, &BTreeSet::from([1])),
+            "suggestion lands on ground pour copper"
         );
         Ok(())
     }

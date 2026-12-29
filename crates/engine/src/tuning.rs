@@ -52,9 +52,9 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "board.set_length_group",
-            description: "Declare a named length-match group of two to 32 nets whose routed lengths must stay within a tolerance of each other; the same name updates the group, and DRC reports a length_group_skew finding when the longest and shortest net differ by more than the tolerance",
+            description: "Declare a named length-match group of two to 256 nets whose routed lengths must stay within a tolerance of each other or of one reference net; optionally require each net to stay on one copper layer; the same name updates the group, and DRC reports length_group_skew or layer_change when the group breaks",
             input_schema: schema(
-                json!({"name":{"type":"string","maxLength":64},"nets":{"type":"array","minItems":2,"maxItems":32,"items":id_schema()},"tolerance":{"type":"number","minimum":0,"maximum":100,"description":"allowed spread between longest and shortest net, millimetres"},"id":id_schema()}),
+                json!({"name":{"type":"string","maxLength":64},"nets":{"type":"array","minItems":2,"maxItems":256,"items":id_schema()},"tolerance":{"type":"number","minimum":0,"maximum":1000,"description":"allowed length mismatch, millimetres"},"reference":id_schema(),"same_layer":{"type":"boolean"},"profile":{"type":"string","maxLength":64},"id":id_schema()}),
                 &["name", "nets", "tolerance"],
             ),
         },
@@ -1552,6 +1552,189 @@ mod tests {
             None,
         )?;
         assert!(!codes(&s).contains(&"length_group_skew"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_three_net_spread_group_names_the_long_net() -> T {
+        let (mut s, a, _) = fixture(40.0)?;
+        let b = id_of(&s.execute("net.create", json!({"name":"B"}), None)?)?;
+        let c = id_of(&s.execute("net.create", json!({"name":"C"}), None)?)?;
+        s.execute(
+            "track.add",
+            json!({"net":b,"start":{"x":10.0,"y":30.0},"end":{"x":50.0,"y":30.0},"width":0.3}),
+            None,
+        )?;
+        s.execute(
+            "track.add",
+            json!({"net":c,"start":{"x":10.0,"y":40.0},"end":{"x":53.0,"y":40.0},"width":0.3}),
+            None,
+        )?;
+        assert!(
+            s.execute(
+                "board.set_length_group",
+                json!({"name":"BUS","nets":[a,b,c],"tolerance":1.0,"reference":999}),
+                None
+            )
+            .is_err(),
+            "a reference outside the group is refused"
+        );
+        s.execute(
+            "board.set_length_group",
+            json!({"name":"BUS","nets":[a,b,c],"tolerance":1.0}),
+            None,
+        )?;
+        let codes = codes(&s);
+        assert!(
+            codes.contains(&"length_group_skew"),
+            "a three millimetre spread reports"
+        );
+        let checks = s.checks();
+        let message = checks["drc"]
+            .as_array()
+            .and_then(|a| {
+                a.iter()
+                    .find(|f| f["code"] == "length_group_skew")
+                    .and_then(|f| f["message"].as_str())
+            })
+            .ok_or_else(missing)?;
+        assert!(
+            message.contains("C"),
+            "the message names the long net, got {message}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn length_groups_and_ceilings_round_trip_through_save() -> T {
+        let (mut s, net, _) = fixture(60.0)?;
+        let spare = id_of(&s.execute("net.create", json!({"name":"DM"}), None)?)?;
+        let third = id_of(&s.execute("net.create", json!({"name":"ID"}), None)?)?;
+        let fourth = id_of(&s.execute("net.create", json!({"name":"VBUS"}), None)?)?;
+        let class = s.execute(
+            "netclass.add",
+            json!({"name":"usb2","clearance":0.2,"width":0.25,"nets":[net]}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "netclass.length_rules",
+            json!({"class":class,"max_length":100.0}),
+            None,
+        )?;
+        s.execute("net.set_length", json!({"id":net,"max_length":150.0}), None)?;
+        s.execute(
+            "board.set_length_group",
+            json!({"name":"lanes","nets":[net,spare],"tolerance":1.5,"same_layer":true}),
+            None,
+        )?;
+        s.execute(
+            "board.set_length_group",
+            json!({"name":"strobes","nets":[third,fourth],"tolerance":0.5,"reference":third}),
+            None,
+        )?;
+        let saved = serde_json::to_value(&s.project).map_err(|e| e.to_string())?;
+        let reloaded: pcbcraft_doc::Project =
+            serde_json::from_value(saved.clone()).map_err(|e| e.to_string())?;
+        assert_eq!(
+            reloaded.board.length_groups.len(),
+            2,
+            "both length groups survive a save and reload"
+        );
+        assert!(
+            reloaded
+                .board
+                .length_groups
+                .iter()
+                .any(|g| { g.name == "lanes" && g.same_layer && g.reference.is_none() }),
+            "the group options travel with the design"
+        );
+        assert!(
+            reloaded
+                .board
+                .length_groups
+                .iter()
+                .any(|g| g.name == "strobes" && g.reference == Some(third)),
+            "the reference net travels with the design"
+        );
+        assert_eq!(
+            reloaded
+                .net_classes
+                .iter()
+                .find(|c| c.id == class)
+                .and_then(|c| c.max_length),
+            Some(100.0)
+        );
+        assert_eq!(
+            reloaded
+                .nets
+                .iter()
+                .find(|n| n.id == net)
+                .and_then(|n| n.max_length),
+            Some(150.0)
+        );
+        let mut old = saved;
+        if let Some(rows) = old["net_classes"].as_array_mut() {
+            for row in rows.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    map.remove("max_length");
+                }
+            }
+        }
+        if let Some(board) = old.get_mut("board")
+            && let Some(map) = board.as_object_mut()
+        {
+            map.remove("length_groups");
+        }
+        if let Some(rows) = old["nets"].as_array_mut() {
+            for row in rows.iter_mut() {
+                if let Some(map) = row.as_object_mut() {
+                    map.remove("max_length");
+                }
+            }
+        }
+        let older: pcbcraft_doc::Project =
+            serde_json::from_value(old).map_err(|e| e.to_string())?;
+        assert!(
+            older.net_classes.iter().all(|c| c.max_length.is_none())
+                && older.nets.iter().all(|n| n.max_length.is_none()),
+            "a design saved before ceilings loads unchanged"
+        );
+        assert!(
+            older.board.length_groups.is_empty(),
+            "a design saved before length groups loads unchanged"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_net_ceiling_can_be_set_without_a_target() -> T {
+        let (mut s, net, track) = fixture(120.0)?;
+        s.execute("net.set_length", json!({"id":net,"max_length":100.0}), None)?;
+        let findings: Vec<String> = s.checks()["drc"].as_array().map_or_else(Vec::new, |a| {
+            a.iter()
+                .filter(|f| f["code"] == "track_length")
+                .filter_map(|f| f["message"].as_str().map(str::to_string))
+                .collect()
+        });
+        assert_eq!(findings.len(), 1);
+        assert!(
+            findings[0].contains("at most 100.000 mm"),
+            "got {}",
+            findings[0]
+        );
+        s.execute(
+            "track.set_end",
+            json!({"id":track,"end":"end","position":{"x":100.0,"y":40.0}}),
+            None,
+        )?;
+        assert!(
+            s.checks()["drc"]
+                .as_array()
+                .is_none_or(|a| !a.iter().any(|f| f["code"] == "track_length")),
+            "a shorter route clears the ceiling finding"
+        );
         Ok(())
     }
 

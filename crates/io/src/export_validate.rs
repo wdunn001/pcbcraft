@@ -4,7 +4,7 @@ const NS: &str = "http://webstds.ipc.org/2581";
 
 const ODB_MATRIX: &str = "matrix/matrix";
 const ODB_SYMBOLS: &str = "symbols/symbols";
-const ODB_FEATURES: [&str; 3] = ["features/top", "features/bottom", "features/misc"];
+const ODB_MISC_FEATURES: &str = "features/misc";
 const ODB_COMPONENTS: [&str; 2] = ["components/top", "components/bottom"];
 
 /// List every entry name in a stored ZIP written by `zip_entries`.
@@ -108,15 +108,30 @@ pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
         return Err("ODB++ package mixes more than one job folder".into());
     }
     let prefix = format!("{job}/");
-    for suffix in [ODB_MATRIX, ODB_SYMBOLS]
-        .into_iter()
-        .chain(ODB_FEATURES)
-        .chain(ODB_COMPONENTS)
-    {
+    for suffix in [ODB_MATRIX, ODB_SYMBOLS] {
         let path = format!("{prefix}{suffix}");
         if !names.iter().any(|name| name == &path) {
             return Err(format!("ODB++ package is missing {path}"));
         }
+    }
+    let misc_path = format!("{prefix}{ODB_MISC_FEATURES}");
+    if !names.iter().any(|name| name == &misc_path) {
+        return Err(format!("ODB++ package is missing {misc_path}"));
+    }
+    for suffix in ODB_COMPONENTS {
+        let path = format!("{prefix}{suffix}");
+        if !names.iter().any(|name| name == &path) {
+            return Err(format!("ODB++ package is missing {path}"));
+        }
+    }
+    let copper_features: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            name.starts_with(&format!("{prefix}features/")) && name.as_str() != misc_path.as_str()
+        })
+        .collect();
+    if copper_features.is_empty() {
+        return Err("ODB++ package lists no copper feature files".into());
     }
     let matrix = stored_zip_entry(bytes, &format!("{prefix}{ODB_MATRIX}"))?;
     let matrix_text =
@@ -133,15 +148,21 @@ pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
     if !symbols_text.starts_with("UnitsType=MM") {
         return Err("ODB++ symbols file does not declare millimetre units".into());
     }
-    for suffix in ODB_FEATURES {
-        let body = stored_zip_entry(bytes, &format!("{prefix}{suffix}"))?;
-        let text =
-            std::str::from_utf8(&body).map_err(|_| format!("ODB++ {suffix} is not UTF-8"))?;
+    let misc_name = names
+        .iter()
+        .find(|name| name.as_str() == misc_path.as_str())
+        .ok_or_else(|| format!("ODB++ package is missing {misc_path}"))?;
+    for name in copper_features
+        .into_iter()
+        .chain(std::iter::once(misc_name))
+    {
+        let body = stored_zip_entry(bytes, name)?;
+        let text = std::str::from_utf8(&body).map_err(|_| format!("ODB++ {name} is not UTF-8"))?;
         if !text.starts_with("UnitsType=MM") {
-            return Err(format!("ODB++ {suffix} does not declare millimetre units"));
+            return Err(format!("ODB++ {name} does not declare millimetre units"));
         }
         if !text.contains(".Features") || !text.contains(".EndFeatures") {
-            return Err(format!("ODB++ {suffix} is not a feature file"));
+            return Err(format!("ODB++ {name} is not a feature file"));
         }
     }
     Ok(())

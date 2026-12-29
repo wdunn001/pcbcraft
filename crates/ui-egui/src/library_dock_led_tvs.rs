@@ -64,7 +64,11 @@ pub(crate) fn led_tvs_cards(query: &str) -> Vec<LedTvsKind> {
     let q = query.trim().to_lowercase();
     let mut out = Vec::new();
     for (kind, words) in LED_TVS_SEARCH {
-        if q.is_empty() || words.iter().any(|w| q.contains(w)) {
+        if q.is_empty()
+            || words
+                .iter()
+                .any(|w| w.contains(q.as_str()) || q.contains(w))
+        {
             out.push(kind);
         }
     }

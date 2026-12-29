@@ -68,4 +68,12 @@ Decided in #1121: the app takes the `dune-core` engine, with pause and resume ad
 - A trial (#1125) found that the engine cannot read `POLY`, `E` or `G` `VALUE=`, `TABLE`, or `min` and `max` in a behavioural source.
 - Accuracy has not been compared with a reference simulator.
 
-Still open in #1121: what full support means, imported model files in shared projects, the reference simulator and how the source is carried in the long run.
+### Choices 3 to 6 (#1121, 2026-12-27)
+
+**3. Full support.** Levels 1 to 3, with a published list of what is refused. Level 1 is a correct netlist file. Level 2 is operating point, DC sweep, transient and AC in the app. Level 3 is importing part maker model and subcircuit files, assigning them to parts and mapping pins. Level 4 (every dialect unchanged, including encrypted files) is out of scope.
+
+**4. Imported model files.** A shared or published project stores the file name and a fingerprint only; the file text stays out and the UI says so. The author's own saved project may keep the file text on disk.
+
+**5. Reference simulator.** The long established open source simulator written in C is never shipped in the app. It runs only outside the product to produce reference numbers for automated tests. Its name may appear in that test tooling and in the headers of those reference files, and nowhere else.
+
+**6. Engine source.** The engine lives as a pinned copy under `vendor/dune-core` today. How the source is carried in the long run stays open (#1161).

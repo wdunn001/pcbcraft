@@ -186,12 +186,50 @@ fn a_newcomer_sees_what_each_part_is_and_hides_a_whole_set() -> Result<(), Strin
         "the part itself is offered under its set: {}",
         app.message
     );
+    let at = app.schematic.center;
+    app.run(
+        "part.place",
+        json!({
+            "target": "schematic",
+            "position": {"x": at.x, "y": at.y + 24.0},
+            "name": "SetR"
+        }),
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let on_sheet = app
+        .project
+        .components
+        .iter()
+        .filter(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == "SetR")
+        })
+        .count();
+    assert_eq!(
+        on_sheet, 1,
+        "placing from the set puts the part on the schematic"
+    );
     authoring::tests::tap(&ctx, &mut app, "Power bits (1 part)")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         !paints_text(&ctx, &mut app, "SetR")?,
-        "unticking the set hides every part inside it: {}",
+        "hiding the set drops its cards from the add list: {}",
         app.message
+    );
+    let still_on_sheet = app
+        .project
+        .components
+        .iter()
+        .filter(|c| {
+            c.library_symbol
+                .as_ref()
+                .is_some_and(|s| s.definition.name == "SetR")
+        })
+        .count();
+    assert_eq!(
+        still_on_sheet, 1,
+        "the placed part stays on the schematic when its set is hidden"
     );
     authoring::tests::tap(&ctx, &mut app, "Power bits (1 part)")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

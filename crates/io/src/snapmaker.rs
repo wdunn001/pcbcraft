@@ -10,8 +10,12 @@
 //! Local rules: output is a pure function of its input (no timestamps); every number in
 //! the header is measured from the body that follows it.
 use crate::cam::{CncProfile, Dialect, Spindle, Tool};
+use crate::cam_drill::{
+    CamProfile, CutDirection, Dialect as DrillDialect, Tool as DrillMillTool, ToolChange,
+};
 use pcbcraft_doc::MachineProfile;
 use pcbcraft_geom::Point;
+use serde_json::Value;
 
 const MAX_LINES: usize = 2_000_000;
 
@@ -184,6 +188,192 @@ pub fn snapmaker_cnc_profile(s: &SnapmakerSettings) -> CncProfile {
         safe_z_mm: s.safe_z_mm,
         jog_mm_min: s.jog_speed_mm_min,
     }
+}
+
+/// Reach and speeds for drill and outline writers on a Snapmaker mill.
+///
+/// # Dependencies
+/// `crates/io/src/cam_drill.rs` (`CamProfile`).
+///
+/// # Do not
+/// Skip `snapmaker_finalize` on the text; this profile emits plain Grbl moves only.
+pub fn snapmaker_drill_cam_profile(s: &SnapmakerSettings) -> CamProfile {
+    CamProfile {
+        dialect: DrillDialect::Grbl,
+        work_x_mm: s.work_x_mm,
+        work_y_mm: s.work_y_mm,
+        safe_z_mm: s.safe_z_mm,
+        retract_z_mm: (s.safe_z_mm / 2.5).max(0.1),
+        direction: CutDirection::Conventional,
+        plating_allowance_mm: 0.0,
+        fab_plated: false,
+    }
+}
+
+/// Work area for drill and outline when the artifact names a non-Snapmaker mill profile.
+pub fn mill_drill_cam_profile(profile: &MachineProfile) -> Result<CamProfile, String> {
+    profile.validate()?;
+    if profile.kind != "cnc_mill" {
+        return Err(format!(
+            "machine profile {} is not a CNC mill profile",
+            profile.id
+        ));
+    }
+    let work = &profile.work_area;
+    let safe_z = profile
+        .mill
+        .gcode
+        .as_ref()
+        .map(|g| g.safe_z_mm)
+        .filter(|z| z.is_finite() && *z > 0.0)
+        .unwrap_or(5.0);
+    Ok(CamProfile {
+        dialect: DrillDialect::Grbl,
+        work_x_mm: work.x,
+        work_y_mm: work.y,
+        safe_z_mm: safe_z,
+        retract_z_mm: (safe_z / 2.5).max(0.1),
+        direction: CutDirection::Conventional,
+        plating_allowance_mm: 0.0,
+        fab_plated: false,
+    })
+}
+
+/// How drill jobs split files for a mill profile.
+pub fn mill_tool_change_mode(profile: &MachineProfile) -> ToolChange {
+    match profile.mill.gcode.as_ref().map(|g| g.tool_change.as_str()) {
+        Some("new_file") => ToolChange::NewFile,
+        Some("m6") => ToolChange::M6Message,
+        _ => ToolChange::PauseM0,
+    }
+}
+
+/// Feed and spindle numbers for one named bit on a mill profile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedMillTool {
+    /// Bit diameter from the profile tool table.
+    pub diameter_mm: f64,
+    /// Cut feed, optionally overridden in artifact settings.
+    pub feed_mm_min: f64,
+    /// Plunge feed, optionally overridden in artifact settings.
+    pub plunge_mm_min: f64,
+    /// Spindle percent from the profile or settings override.
+    pub spindle_percent: f64,
+}
+
+fn optional_positive_setting(settings: &Value, key: &str) -> Result<Option<f64>, String> {
+    match settings.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .map(Some)
+            .ok_or_else(|| format!("{key} must be greater than zero")),
+    }
+}
+
+/// Reads one tool row from a mill profile and optional artifact setting overrides.
+pub fn resolve_mill_tool(
+    profile: &MachineProfile,
+    tool_id: &str,
+    settings: &Value,
+) -> Result<ResolvedMillTool, String> {
+    let tool = profile
+        .mill
+        .tool
+        .iter()
+        .find(|t| t.id == tool_id)
+        .ok_or_else(|| format!("profile {} has no tool named {tool_id}", profile.id))?;
+    let feed = optional_positive_setting(settings, "feed_mm_min")?.unwrap_or(tool.feed_mm_min);
+    let plunge =
+        optional_positive_setting(settings, "plunge_mm_min")?.unwrap_or(tool.plunge_mm_min);
+    let mut spindle_percent = tool.spindle_percent;
+    match settings.get("spindle_percent") {
+        None | Some(Value::Null) => {}
+        Some(v) => {
+            spindle_percent = v
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| "spindle_percent must be a number".to_string())?;
+        }
+    }
+    if feed <= 0.0 || plunge <= 0.0 {
+        return Err("feed and plunge must be greater than zero".into());
+    }
+    Ok(ResolvedMillTool {
+        diameter_mm: tool.diameter_mm,
+        feed_mm_min: feed,
+        plunge_mm_min: plunge,
+        spindle_percent,
+    })
+}
+
+/// Lists tool ids for a drill artifact: explicit `tool_ids` or every bit on the profile.
+pub fn drill_tool_ids_from_settings(
+    settings: &Value,
+    profile: &MachineProfile,
+) -> Result<Vec<String>, String> {
+    if let Some(arr) = settings.get("tool_ids").and_then(Value::as_array) {
+        if arr.is_empty() || arr.len() > 16 {
+            return Err("tool_ids must list 1 to 16 drill bits".into());
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let id = item
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "tool_ids must be names".to_string())?;
+            out.push(id.to_string());
+        }
+        return Ok(out);
+    }
+    if profile.mill.tool.is_empty() {
+        return Err(format!(
+            "profile {} has no tools; list tool_ids in artifact settings",
+            profile.id
+        ));
+    }
+    Ok(profile.mill.tool.iter().map(|t| t.id.clone()).collect())
+}
+
+/// RPM for a drill or outline writer from a spindle percent and mill profile.
+pub fn mill_spindle_rpm(profile: &MachineProfile, spindle_percent: f64) -> u32 {
+    let max = profile
+        .mill
+        .spindle
+        .as_ref()
+        .map(|s| s.max_rpm)
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(18_000.0);
+    (spindle_percent * max / 100.0)
+        .round()
+        .clamp(100.0, 60_000.0) as u32
+}
+
+/// Builds a drill writer tool row, checking Snapmaker spindle percent when needed.
+pub fn drill_mill_tool(
+    profile: &MachineProfile,
+    resolved: &ResolvedMillTool,
+    number: u8,
+    snapmaker: Option<&SnapmakerSettings>,
+) -> Result<DrillMillTool, String> {
+    let spindle_rpm = match snapmaker {
+        Some(s) => {
+            let pct = spindle_percent(
+                Spindle::Percent(resolved.spindle_percent.round().clamp(0.0, 255.0) as u8),
+                s,
+            )?;
+            mill_spindle_rpm(profile, f64::from(pct))
+        }
+        None => mill_spindle_rpm(profile, resolved.spindle_percent),
+    };
+    Ok(DrillMillTool {
+        number,
+        diameter_mm: resolved.diameter_mm,
+        spindle_rpm,
+        cut_feed_mm_min: resolved.feed_mm_min,
+        plunge_feed_mm_min: resolved.plunge_mm_min,
+    })
 }
 
 /// Converts a spindle setting to the `P` percent a Snapmaker reads.

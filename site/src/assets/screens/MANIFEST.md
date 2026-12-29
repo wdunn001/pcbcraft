@@ -6,16 +6,17 @@ Every image is a crop of a real capture of the PCBCraft app (cargo xtask screens
 | Image | Capture | Size (px) |
 |---|---|---|
 | hero-layout | layout-sheet | 1920 x 1240 |
-| home-schematic | schematic | 1160 x 790 |
-| home-layout | layout | 1260 x 788 |
-| layout-routed | showcase-layout | 1250 x 830 |
+| home-schematic | schematic | 1115 x 790 |
+| home-layout | layout | 1140 x 760 |
+| layout-routed | site-layout-routed | 1150 x 830 |
 | home-libraries | layout-library | 960 x 600 |
-| home-outputs | manufacture | 1580 x 988 |
-| view3d | 3d | 1260 x 770 |
-| layers-tree | layout-sheet | 320 x 880 |
-| bottom-sheet | layout-sheet | 1260 x 232 |
-| showcase-analyze | showcase-analyze | 1160 x 610 |
-| showcase-schematic-probes | showcase-schematic-probes | 620 x 390 |
+| home-outputs | site-export | 1920 x 1200 |
+| view3d | 3d | 1160 x 750 |
+| layers-tree | layout-sheet | 388 x 880 |
+| bottom-sheet | layout-sheet | 1165 x 200 |
+| showcase-analyze | showcase-analyze | 1124 x 345 |
+| showcase-schematic-probes | site-schematic-probes | 1060 x 600 |
+| rules | site-rules | 1520 x 480 |
 | guide/board-routed | showcase-layout | 960 x 830 |
 | guide/board-tools | layout | 1600 x 38 |
 | guide/board-unrouted | layout | 940 x 735 |
@@ -34,6 +35,31 @@ Every image is a crop of a real capture of the PCBCraft app (cargo xtask screens
 | guide/start-schematic | schematic | 1010 x 720 |
 | guide/start-tabs | schematic | 700 x 75 |
 | guide/start-tree | schematic-tree | 410 x 320 |
-| social-card | showcase-layout | 1200 x 630 |
+| design/files | design-files | 1920 x 1240 |
+| design/schematic | design-schematic | 1440 x 940 |
+| design/layout | design-layout | 1440 x 940 |
+| design/minimap | design-minimap | 1440 x 940 |
+| design/analyze-checks | design-analyze-checks | 1440 x 940 |
+| design/analyze-net-classes | design-analyze-net-classes | 1440 x 940 |
+| design/manufacture | design-manufacture | 1440 x 940 |
+| design/machine-project | design-machine-project | 1440 x 940 |
+| design/machine-library | design-machine-library | 1440 x 940 |
+| design/library | design-library | 1440 x 940 |
+| design/library-3d | design-library-3d | 1920 x 1240 |
+| design/library-edit | design-library-edit | 1440 x 940 |
+| design/library-compare | design-library-compare | 1440 x 940 |
+| design/schematic-library | design-schematic-library | 1440 x 940 |
+| design/menu-file | design-menu-file | 1440 x 940 |
+| design/menu-edit | design-menu-edit | 1440 x 940 |
+| design/menu-view | design-menu-view | 1440 x 940 |
+| design/menu-help | design-menu-help | 1440 x 940 |
+| design/prefs-appearance | design-prefs-appearance | 1440 x 940 |
+| design/prefs-keys | design-prefs-keys | 1440 x 940 |
+| design/settings-layer | design-settings-layer | 1440 x 940 |
+| design/settings-page | design-settings-page | 1440 x 940 |
+| design/schematic-tools-add | design-schematic-add | 1440 x 940 |
+| design/3d | design-3d | 1440 x 855 |
+| design/library-filter-control | design-library | 372 x 214 |
+| social-card | site-layout-routed | 1200 x 630 |
 
 Slots that reuse an image are listed under "slots" in the catalog.

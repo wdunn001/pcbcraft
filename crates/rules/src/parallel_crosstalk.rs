@@ -293,7 +293,7 @@ pub(crate) fn parallel_crosstalk_findings(project: &Project) -> Vec<Finding> {
 mod tests {
     use super::*;
     use crate::drc;
-    use pcbcraft_doc::{LayerRecord, Net, NetClass, Project, Track};
+    use pcbcraft_doc::{LayerRecord, Net, NetClass, Project, RuleRegion, Track};
 
     /// Two 40 mm runs: a 1 ns edge is about 170 mm long on this stackup, so a
     /// parallel run must exceed about 29 mm (a sixth of that) to be reported.
@@ -414,6 +414,22 @@ mod tests {
     }
 
     #[test]
+    fn parallel_run_finding_carries_parallel_mm_markers() -> Result<(), String> {
+        let p = clock_pair(0.2)?;
+        let findings = parallel_findings(&p);
+        let finding = findings.first().ok_or("one parallel finding")?;
+        let seg = finding
+            .markers
+            .parallel_mm
+            .ok_or("parallel_mm for the canvas bracket")?;
+        assert!(
+            seg[0][0] < seg[1][0],
+            "markers run along the shared direction"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn three_width_gap_parallel_run_passes() -> Result<(), String> {
         let p = clock_pair(0.6)?;
         assert!(parallel_findings(&p).is_empty());
@@ -428,6 +444,25 @@ mod tests {
         p.validate().map_err(|e| format!("{}: {e:?}", "valid"))?;
         assert!(!long_findings(&p).is_empty());
         assert!(long_findings(&p)[0].message.contains("electrically long"));
+        Ok(())
+    }
+
+    #[test]
+    fn exclude_region_hides_a_net_electrically_long_finding() -> Result<(), String> {
+        let mut p = clock_pair(0.2)?;
+        assert_eq!(long_findings(&p).len(), 2);
+        p.rule_regions.insert(
+            "net_electrically_long".into(),
+            vec![RuleRegion {
+                x: -1.0,
+                y: -0.1,
+                width: 50.0,
+                height: 0.3,
+            }],
+        );
+        let long = long_findings(&p);
+        assert_eq!(long.len(), 1, "only the net outside the band remains");
+        assert_eq!(long[0].objects, vec![2]);
         Ok(())
     }
 

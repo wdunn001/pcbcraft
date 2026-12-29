@@ -1,5 +1,5 @@
 M48
-Plated,1,2,PTH
+Plated,1,4,PTH
 METRIC
 ; #@! TA.DrillTolerance,0.050,0.050
 ; #@! TA.AperFunction,Plated,PTH,ViaDrill,None

@@ -402,7 +402,6 @@ impl App {
             Tab::Schematic => "schematic",
             Tab::Pcb => "pcb",
             Tab::Board3d => "3d",
-            Tab::Rules => "rules",
             Tab::PlotFiles => "output files",
             Tab::Files => "files",
             Tab::Library => "library",

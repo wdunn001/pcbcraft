@@ -21,7 +21,6 @@ fn set(times: &[f64], volts: &[f64], amps: &[f64]) -> Result<WaveSet, String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-15, #485"]
 fn csv_golden_two_series() -> Result<(), String> {
     let waves = set(&[0.0, 1e-3], &[0.0, 5.0], &[0.0, -5e-3])?;
     assert_eq!(
@@ -32,7 +31,6 @@ fn csv_golden_two_series() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-15, #485"]
 fn csv_roundtrip_1000_rows() -> Result<(), String> {
     let times: Vec<f64> = (0..1000).map(|k| f64::from(k) * 1e-6).collect();
     let volts: Vec<f64> = times.iter().map(|t| (t * 1e4).sin() * 3.3).collect();
@@ -63,7 +61,6 @@ fn csv_roundtrip_1000_rows() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-15, #485"]
 fn csv_refuses_ragged_row() -> Result<(), String> {
     let why = read_wave_csv("time (s),a (V)\n0,1\n1\n")
         .err()

@@ -82,7 +82,9 @@ fn footprint_params(package: BipolarPackage, name: &str) -> LandPatternParams {
             keywords: "generic to-92 transistor bjt".into(),
             pitch: 2.54,
             pin_count: 3,
-            body_width: 10.0,
+            // ON Semiconductor CASE 032AB TO-92 body outline.
+            body_length: 4.8,
+            body_width: 3.8,
             lead_diameter: 0.9,
             ..LandPatternParams::default()
         },
@@ -205,7 +207,24 @@ pub fn generate_bipolar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Graphic;
     use crate::bjt_pinout::{bjt_pinouts_for_package, validate_bjt_geometry};
+
+    fn fab_body_half_extents(footprint: &FootprintDefinition) -> Result<(f64, f64), String> {
+        footprint
+            .graphics
+            .iter()
+            .find_map(|g| match g {
+                Graphic::Rectangle {
+                    layer, start, end, ..
+                } if layer == "F.Fab" => Some((
+                    ((end.x - start.x).abs()) / 2.0,
+                    ((end.y - start.y).abs()) / 2.0,
+                )),
+                _ => None,
+            })
+            .ok_or_else(|| "F.Fab body rectangle missing".into())
+    }
 
     #[test]
     fn a_bad_voltage_is_refused() -> Result<(), String> {
@@ -314,6 +333,34 @@ mod tests {
             return Err(format!(
                 "custom names must encode pad numbers; got {} and {}",
                 first.catalog_name, second.catalog_name
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn to92_footprint_body_matches_the_nominal_package_width() -> Result<(), String> {
+        // ON Semiconductor CASE 032AB TO-92: 4.8 mm along the lead row, 3.8 mm across the body.
+        let ratings = BipolarRatings {
+            vceo_v: 40.0,
+            ic_a: 0.2,
+            gain: 100.0,
+        };
+        let part = generate_bipolar(
+            BipolarPolarity::Npn,
+            BipolarPackage::To92,
+            bjt_pinouts_for_package(BipolarPackage::To92)[0],
+            &ratings,
+        )?;
+        let (half_l, half_w) = fab_body_half_extents(&part.footprint)?;
+        if (half_w - 1.9).abs() > 0.05 {
+            return Err(format!(
+                "TO-92 F.Fab half width should be 1.9 mm for a 3.8 mm body, got {half_w}"
+            ));
+        }
+        if (half_l - 2.4).abs() > 0.05 {
+            return Err(format!(
+                "TO-92 F.Fab half length should be 2.4 mm for a 4.8 mm body, got {half_l}"
             ));
         }
         Ok(())

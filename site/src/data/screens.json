@@ -1,5 +1,5 @@
 {
-  "_note": "Catalog of product images. One entry per image file in src/assets/screens/. Every image is a crop of a real capture of the app (`cargo xtask screenshots`), never a mockup; origin stays 'capture'. source is the capture file name (without .png) and crop is [x, y, width, height] in pixels of the 1920 by 1240 window. mobile is an optional second crop (about 4:3) used on narrow screens. `use` points a slot at another entry's image. alt is required for every image: scripts/make-screens.mjs and ShotFrame fail without it. Rebuild the files with `node scripts/make-screens.mjs --captures DIR`.",
+  "_note": "Catalog of product images. One entry per image file in src/assets/screens/. Every image is a crop of a real capture of the app, never a mockup; origin stays 'capture'. source is a shot name in site/shots.json and crop is [x, y, width, height] in pixels of that shot. mobile is an optional second crop (about 4:3) used on narrow screens. `use` points a slot at another entry's image. alt is required for every image: scripts/make-screens.mjs and ShotFrame fail without it. `social` is the 1200 by 630 card for og:image and twitter:image. `design` lists the design page images that are captures; the other images in src/assets/design/ are mockups. Take everything again with site/scripts/reshoot.sh.",
   "images": {
     "hero-layout": {
       "origin": "capture",
@@ -22,9 +22,9 @@
       "origin": "capture",
       "source": "schematic",
       "crop": [
-        420,
+        430,
         235,
-        1160,
+        1115,
         790
       ],
       "mobile": [
@@ -39,26 +39,26 @@
       "origin": "capture",
       "source": "layout",
       "crop": [
-        320,
-        230,
-        1260,
-        788
+        412,
+        250,
+        1140,
+        760
       ],
       "mobile": [
-        470,
-        330,
-        960,
-        720
+        475,
+        290,
+        990,
+        742
       ],
       "alt": "The board canvas: a 60 by 40 millimetre outline with chamfered corners, two mounting holes and three footprints joined by dashed connection lines, with rulers and a 60 millimetre dimension."
     },
     "layout-routed": {
       "origin": "capture",
-      "source": "showcase-layout",
+      "source": "site-layout-routed",
       "crop": [
-        330,
+        400,
         240,
-        1250,
+        1150,
         830
       ],
       "mobile": [
@@ -88,18 +88,18 @@
     },
     "home-outputs": {
       "origin": "capture",
-      "source": "manufacture",
+      "source": "site-export",
       "crop": [
         0,
-        34,
-        1580,
-        988
+        0,
+        1920,
+        1200
       ],
       "mobile": [
-        540,
-        40,
-        860,
-        645
+        480,
+        0,
+        940,
+        705
       ],
       "alt": "The Manufacture tab with the Export dialog open: a list of formats grouped as Assembly, Fabrication, Documentation, Exchange and Packages, and a Bill of materials page with file type, columns and a preview of the first rows."
     },
@@ -107,16 +107,16 @@
       "origin": "capture",
       "source": "3d",
       "crop": [
-        320,
-        400,
-        1260,
-        770
+        390,
+        390,
+        1160,
+        750
       ],
       "mobile": [
-        380,
         420,
-        1120,
-        740
+        400,
+        1100,
+        730
       ],
       "alt": "The board in the 3D view from an angle: a green board with parts drawn as plain dark boxes sized from their pads, a pin header, a connector and a white antenna outline in the silkscreen."
     },
@@ -126,25 +126,25 @@
       "crop": [
         0,
         112,
-        320,
+        388,
         880
       ],
-      "alt": "The Layers tree: a filter box, Show all, Hide others and New layer, then Board 60 by 40 mm, Layer 1 Top with Tracks, Solder mask, Silkscreen, Paste and Pads, Layer 2 Bottom, Board edge and Parts, each with a lock and an eye toggle."
+      "alt": "The Layers tree: a filter box, Show all, Hide others and New layer, then Board shape, Layer 1 Top with Tracks, Solder mask, Silkscreen, Paste and Pads, Layer 2 Bottom, Drills and vias, Board edge, User layers and Parts, with lock and eye toggles."
     },
     "bottom-sheet": {
       "origin": "capture",
       "source": "layout-sheet",
       "crop": [
-        320,
-        988,
-        1260,
-        232
+        388,
+        984,
+        1165,
+        200
       ],
       "mobile": [
-        320,
-        988,
+        388,
+        984,
         900,
-        232
+        200
       ],
       "alt": "The bottom sheet under the canvas: Findings, Output and Console tabs, an All findings filter, a Run checks button, and three findings about disconnected copper islands on VCC, LED and GND, each with Show, Hide and Mute buttons."
     },
@@ -152,47 +152,166 @@
       "origin": "capture",
       "source": "showcase-analyze",
       "crop": [
-        390,
-        120,
-        1160,
-        610
+        398,
+        128,
+        1124,
+        345
       ],
       "mobile": [
-        409,
-        134,
-        1123,
-        574
+        398,
+        128,
+        1124,
+        345
       ],
-      "alt": "The Analyze tab on the showcase board with Scope selected: the Probes card lists six saved probes with their simulated DC voltages, expected ranges and In range status. The waveform area below it is empty."
+      "alt": "The Probes card of the Analyze tab on the showcase board: six saved probes with their simulated DC voltages, expected ranges and In range status."
     },
     "showcase-schematic-probes": {
       "origin": "capture",
-      "source": "showcase-schematic-probes",
+      "source": "site-schematic-probes",
       "crop": [
+        390,
+        450,
+        1060,
+        600
+      ],
+      "mobile": [
         600,
         450,
         620,
-        390
+        480
+      ],
+      "alt": "Part of the Power page of the showcase schematic: the USB connector, charger and regulator circuits with simulated DC probe badges for the USB supply, the battery and the 3V3 rail."
+    },
+    "rules": {
+      "origin": "capture",
+      "source": "site-rules",
+      "crop": [
+        398,
+        112,
+        1520,
+        480
       ],
       "mobile": [
-        765,
-        500,
-        450,
-        320
+        398,
+        130,
+        1140,
+        300
       ],
-      "alt": "Part of the Power page of the showcase schematic with simulated DC probe badges over the circuit, among them I2C clock idle and 3V3 rail at 3.300 V. The USB supply and battery badges are partly overlapped."
+      "alt": "The Analyze tab with Net classes selected: a table of the Power and USB classes with track width, clearance and via drill, and the Properties panel listing the nets in the Power class."
     }
   },
   "slots": {
     "feature-schematic": "home-schematic",
     "feature-layout": "layout-routed",
     "feature-libraries": "home-libraries",
-    "feature-rules": "showcase-analyze",
+    "feature-rules": "rules",
     "feature-view3d": "view3d",
     "feature-outputs": "home-outputs",
     "feature-machines": "home-outputs",
     "feature-assistant": "hero-layout",
     "feature-access": "home-schematic",
     "feature-browser": "hero-layout"
+  },
+  "social": {
+    "source": "site-layout-routed",
+    "crop": [
+      0,
+      112,
+      1920,
+      1008
+    ],
+    "resize": [
+      1200,
+      630
+    ]
+  },
+  "design": {
+    "files": {
+      "source": "design-files"
+    },
+    "schematic": {
+      "source": "design-schematic"
+    },
+    "layout": {
+      "source": "design-layout"
+    },
+    "minimap": {
+      "source": "design-minimap"
+    },
+    "analyze-checks": {
+      "source": "design-analyze-checks"
+    },
+    "analyze-net-classes": {
+      "source": "design-analyze-net-classes"
+    },
+    "manufacture": {
+      "source": "design-manufacture"
+    },
+    "machine-project": {
+      "source": "design-machine-project"
+    },
+    "machine-library": {
+      "source": "design-machine-library"
+    },
+    "library": {
+      "source": "design-library"
+    },
+    "library-3d": {
+      "source": "design-library-3d"
+    },
+    "library-edit": {
+      "source": "design-library-edit"
+    },
+    "library-compare": {
+      "source": "design-library-compare"
+    },
+    "schematic-library": {
+      "source": "design-schematic-library"
+    },
+    "menu-file": {
+      "source": "design-menu-file"
+    },
+    "menu-edit": {
+      "source": "design-menu-edit"
+    },
+    "menu-view": {
+      "source": "design-menu-view"
+    },
+    "menu-help": {
+      "source": "design-menu-help"
+    },
+    "prefs-appearance": {
+      "source": "design-prefs-appearance"
+    },
+    "prefs-keys": {
+      "source": "design-prefs-keys"
+    },
+    "settings-layer": {
+      "source": "design-settings-layer"
+    },
+    "settings-page": {
+      "source": "design-settings-page"
+    },
+    "schematic-tools-add": {
+      "source": "design-schematic-add"
+    },
+    "3d": {
+      "source": "design-3d",
+      "crop": [
+        0,
+        0,
+        1440,
+        855
+      ]
+    },
+    "library-filter-control": {
+      "source": "design-library",
+      "crop": [
+        0,
+        122,
+        372,
+        214
+      ]
+    }
   }
 }

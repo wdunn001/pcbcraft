@@ -1000,6 +1000,7 @@ pub mod passive_series;
 pub mod polarized_capacitor_generator;
 pub mod resistor_network_generator;
 pub mod resistor_network_pinout;
+pub mod timing_generator;
 #[cfg(feature = "vendor-integrations")]
 pub mod vendor_integrations;
 pub use bipolar_generator::{
@@ -1041,4 +1042,8 @@ pub use resistor_network_pinout::{
     BussedPinout, BussedTerminal, IsolatedPinout, IsolatedTerminal, NetworkPackage, NetworkStyle,
     apply_bussed_names, apply_isolated_names, bussed_pinout_by_id, bussed_pinouts,
     isolated_pinout_by_id, isolated_pinouts, validate_bussed_geometry, validate_isolated_geometry,
+};
+pub use timing_generator::{
+    CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
+    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

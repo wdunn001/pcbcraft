@@ -49,7 +49,6 @@ fn numbers_are_written_without_scale_letters() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-14, #484"]
 #[expect(
     non_snake_case,
     reason = "the farad unit letter is the point of the test"
@@ -65,7 +64,6 @@ fn one_farad_is_not_written_as_1F() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-14, #484"]
 fn rc_fixture_netlist_golden() -> Result<(), String> {
     let (net, names) = rc(1e-6)?;
     let text = write_spice_netlist("rc step", &net, &names, Some(CARD))?;
@@ -74,7 +72,6 @@ fn rc_fixture_netlist_golden() -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "built in SIM-0-14, #484"]
 fn net_names_mapped_in_comments() -> Result<(), String> {
     let (net, names) = rc(1e-6)?;
     let text = write_spice_netlist("rc", &net, &names, Some(CARD))?;

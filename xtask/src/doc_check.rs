@@ -13,6 +13,7 @@
 //! - xtask/doc-ratchet.toml
 //! - xtask/src/doc_cosim_protocol.rs
 //! - xtask/src/doc_hitl_serial_usb.rs
+//! - xtask/src/doc_simulation_decision.rs
 //! - xtask/src/doc_issue_refs.rs
 //! - xtask/src/wcag_doc.rs
 //! - xtask/src/lib.rs
@@ -940,6 +941,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         errors.push(message);
     }
     if let Err(message) = crate::doc_hitl_serial_usb::check(&root) {
+        errors.push(message);
+    }
+    if let Err(message) = crate::doc_simulation_decision::check(&root) {
         errors.push(message);
     }
     let readme =

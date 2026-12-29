@@ -378,6 +378,7 @@ fn a_newcomer_marks_a_stricter_corner() -> Result<(), String> {
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    authoring::tests::tap(&ctx, &mut app, "Net classes")?;
     for _ in 0..22 {
         frame(
             &ctx,
@@ -396,7 +397,7 @@ fn a_newcomer_marks_a_stricter_corner() -> Result<(), String> {
     }
     assert!(
         scrolled_to_at(&ctx, &mut app, "BOARD AREAS", 700.0)?,
-        "the rules page should offer stricter corners: {}",
+        "the Net classes page should offer stricter corners: {}",
         app.message
     );
     app.area_x = 1.0;

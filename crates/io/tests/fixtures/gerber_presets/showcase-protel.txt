@@ -1,7 +1,7 @@
 README-fabrication.txt	-
 Showcase_sensor_node-NPTH.XLN	-
-Showcase_sensor_node.G2L	Copper,L2,Inr
-Showcase_sensor_node.G3L	Copper,L3,Inr
+Showcase_sensor_node.G2L	Copper,L2,Inr,Signal
+Showcase_sensor_node.G3L	Copper,L3,Inr,Signal
 Showcase_sensor_node.GBL	Copper,L4,Bot
 Showcase_sensor_node.GBO	Legend,Bot
 Showcase_sensor_node.GBP	Paste,Bot

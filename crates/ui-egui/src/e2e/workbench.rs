@@ -434,7 +434,7 @@ fn tabbing_through_the_docks_never_leaves_focus_under_a_floating_window() -> Res
         (Tab::Schematic, false),
         (Tab::Pcb, false),
         (Tab::Pcb, true),
-        (Tab::Rules, false),
+        (Tab::Analyze, false),
         (Tab::Settings, false),
     ] {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -442,6 +442,7 @@ fn tabbing_through_the_docks_never_leaves_focus_under_a_floating_window() -> Res
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.select(Some(app.project.components[0].id));
+        app.analyze.entry = analyze::Entry::RuleSets;
         app.change_tab(tab);
         app.command_open = palette;
         let ctx = egui::Context::default();
@@ -583,7 +584,7 @@ fn a_newcomer_sets_up_a_four_layer_board_with_the_wizard() -> Result<(), String>
     settled(&ctx, &mut app);
     assert!(
         paints_text(&ctx, &mut app, "Min track 0.127 mm")?,
-        "the preset minimums show on the Rules tab"
+        "the preset minimums show in Rule sets Properties"
     );
     let layers_before = app.project.board.layer_records.len();
     let classes_before = app.project.net_classes.len();

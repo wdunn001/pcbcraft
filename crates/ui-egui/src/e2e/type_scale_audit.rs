@@ -43,7 +43,7 @@ fn screenshot_audit_uses_only_the_five_sizes() -> Result<(), String> {
         ("files", None, Some(Tab::Files)),
         ("schematic", None, Some(Tab::Schematic)),
         ("pcb", None, Some(Tab::Pcb)),
-        ("rules", None, Some(Tab::Rules)),
+        ("analyze-rules", None, Some(Tab::Analyze)),
         ("settings", None, Some(Tab::Settings)),
         ("analyze-pdn", None, Some(Tab::Analyze)),
         ("library-sources", Some("libraries"), None),

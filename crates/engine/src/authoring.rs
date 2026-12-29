@@ -463,6 +463,14 @@ struct PadSetParams {
     name: String,
     pad: FootprintPad,
 }
+/// Parameters of `library.footprint.scale` and `library.symbol.scale`: uniform scale about the origin.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `factor` is finite, above 0 and at most 1000.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScaleParams {
@@ -470,6 +478,14 @@ struct ScaleParams {
     factor: f64,
 }
 
+/// Parameters of `library.footprint.recenter` and `library.symbol.recenter`: slide the whole definition by `delta`.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; each component of `delta` is finite and at most 1000 mm.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecenterParams {
@@ -477,6 +493,14 @@ struct RecenterParams {
     delta: Point,
 }
 
+/// Parameters of symbol and footprint rotate and mirror commands on a whole library definition.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes.
+/// - Rotate needs finite `degrees` within 100000 and no `axis`; mirror needs `axis` "y" and no `degrees`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GeometryParams {
@@ -487,6 +511,14 @@ struct GeometryParams {
     axis: Option<String>,
 }
 
+/// Parameters of `library.symbol.set_extends` and `library.symbol.clear_extends`.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes.
+/// - `set_extends` needs parent `extends` 1 to 128 bytes that exists and differs from `name`; `clear_extends` omits it.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SymbolExtendsParams {
@@ -495,6 +527,13 @@ struct SymbolExtendsParams {
     extends: Option<String>,
 }
 
+/// Parameters of `library.symbol.rename` and `library.footprint.rename`.
+///
+/// # Rules
+/// - `name` and `new_name` are each 1 to 128 bytes; `new_name` must not already name another library item.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameParams {
@@ -502,6 +541,14 @@ struct RenameParams {
     new_name: String,
 }
 
+/// Parameters of `library.symbol.set_properties` and `library.footprint.set_properties`.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; at least one optional field must be present.
+/// - Each set text field is at most 128 KiB; footprints accept description and keywords only.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetPropertyParams {
@@ -519,12 +566,26 @@ struct SetPropertyParams {
     #[serde(default)]
     set: Option<String>,
 }
+/// Parameters of `library.footprint.graphic_add`: append one graphic primitive to a footprint.
+///
+/// # Rules
+/// - Footprint `name` is 1 to 128 bytes; the graphic layer passes `graphic_layer`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicAddParams {
     name: String,
     graphic: Graphic,
 }
+/// Parameters of `library.footprint.graphic_set` and `library.symbol.graphic_set`: replace one graphic by index.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `index` must address an existing graphic; the new graphic layer passes `graphic_layer`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicSetParams {
@@ -532,12 +593,28 @@ struct GraphicSetParams {
     index: usize,
     graphic: Graphic,
 }
+/// Parameters of `library.footprint.graphic_remove` and `library.symbol.graphic_remove`: delete one graphic by index.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `index` must address an existing graphic.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicRemoveParams {
     name: String,
     index: usize,
 }
+/// Parameters of `library.footprint.graphic_move` and `library.symbol.graphic_move`: offset one graphic by index.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `index` must address an existing graphic.
+/// - Each component of `delta` is finite and at most 1000 mm.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicMoveParams {
@@ -545,6 +622,14 @@ struct GraphicMoveParams {
     index: usize,
     delta: Point,
 }
+/// Parameters of per-graphic rotate and mirror commands on footprints and symbols.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `index` must address an existing graphic.
+/// - Rotate needs finite `degrees` within 100000 and no `axis`; mirror needs `axis` "y" and no `degrees`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicTurnParams {
@@ -555,6 +640,15 @@ struct GraphicTurnParams {
     #[serde(default)]
     axis: Option<String>,
 }
+/// Parameters of `library.footprint.graphic_scale` and `library.symbol.graphic_scale`: scale one graphic by index.
+///
+/// # Rules
+/// - Library `name` is 1 to 128 bytes; `index` must address an existing graphic.
+/// - `factor` is finite, above 0 and at most 1000.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicScaleParams {
@@ -562,6 +656,14 @@ struct GraphicScaleParams {
     index: usize,
     factor: f64,
 }
+/// Parameters of `library.footprint.graphic_clear`: remove footprint graphics, optionally filtered by layer.
+///
+/// # Rules
+/// - Footprint `name` is 1 to 128 bytes; when `layer` is present it must not be empty.
+/// - At least one graphic must be removed.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GraphicClearParams {
@@ -569,6 +671,13 @@ struct GraphicClearParams {
     #[serde(default)]
     layer: Option<String>,
 }
+/// Parameters of `library.symbol.graphic_add`: append artwork to a symbol unit and body style.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `unit` and `body_style` default to 1; the graphic layer passes `graphic_layer`.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SymbolGraphicAddParams {
@@ -579,6 +688,13 @@ struct SymbolGraphicAddParams {
     body_style: Option<u32>,
     graphic: Graphic,
 }
+/// Parameters of `library.symbol.graphic_clear`: remove symbol graphics on one unit.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `unit` defaults to 1; at least one graphic on that unit must be removed.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SymbolGraphicClearParams {
@@ -599,8 +715,14 @@ struct PinSetParams {
     name: String,
     pin: SymbolPin,
 }
-/// Input of `library.symbol.pin_remove`.
-/// A symbol keeps at least one pin.
+/// Parameters of `library.symbol.pin_remove`: drop one pin by number from a library symbol.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `pin` is 1 to 32 bytes and must exist.
+/// - The symbol keeps at least one pin after removal.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinRemoveParams {
@@ -705,8 +827,15 @@ struct PartBodyResizeParams {
     width: f64,
     height: f64,
 }
-/// Input of `library.symbol.pin_move`.
-/// Each part of `delta` is finite and at most 1000 mm in size.
+/// Parameters of `library.symbol.pin_move`: offset one pin without changing its length or type.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `pin` is 1 to 32 bytes and must exist.
+/// - Each component of `delta` is finite and at most 1000 mm.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinMoveParams {
@@ -714,8 +843,15 @@ struct PinMoveParams {
     pin: String,
     delta: Point,
 }
-/// Input of the symbol pin rotate and mirror commands.
-/// Rotate takes `degrees` and no `axis`. Mirror takes `axis` "y" and no `degrees`.
+/// Parameters of `library.symbol.pin_rotate` and `library.symbol.pin_mirror`.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; `pin` is 1 to 32 bytes and must exist.
+/// - Rotate needs finite `degrees` within 100000 and no `axis`; mirror needs `axis` "y" and no `degrees`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinTurnParams {
@@ -950,7 +1086,15 @@ struct BoxBodyParams {
     depth: f64,
     height: f64,
 }
-/// Input of `component.place_custom`: a project-library symbol and where it goes.
+/// Parameters of `component.place_custom`: place a project-library symbol on the schematic.
+///
+/// # Rules
+/// - `name` must name a project-library symbol; `position` is validated like other place commands.
+/// - Optional `sheet` is checked with `check_sheet`.
+///
+/// # Dependencies
+/// - crates/engine/src/lib.rs
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Place {
@@ -964,7 +1108,13 @@ struct Place {
     #[serde(default)]
     sheet: Option<Id>,
 }
-/// Input of `footprint.assign_custom`: a component id and a project-library footprint name.
+/// Parameters of `footprint.assign_custom`: bind a board footprint to a component from the library.
+///
+/// # Rules
+/// - `id` must name a component; `name` must name a project-library footprint whose pads match the pins.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Assign {
@@ -4454,8 +4604,14 @@ fn push_notice(p: &mut Project, notice: &str) {
     }
 }
 
-/// Add or replace a footprint by name and keep the list sorted.
-/// The caller validates it.
+/// Add or replace a footprint in the project library by name and keep the list sorted.
+///
+/// # Rules
+/// - The caller must validate `def` before calling.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/library/src/lib.rs
 fn import_footprint(p: &mut Project, def: pcbcraft_library::FootprintDefinition) {
     if let Some(existing) = p.library.footprints.iter_mut().find(|f| f.name == def.name) {
         *existing = def;
@@ -4465,8 +4621,14 @@ fn import_footprint(p: &mut Project, def: pcbcraft_library::FootprintDefinition)
     p.library.footprints.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
-/// Add or replace a symbol by name and keep the list sorted.
-/// The caller validates it.
+/// Add or replace a symbol in the project library by name and keep the list sorted.
+///
+/// # Rules
+/// - The caller must validate `def` before calling.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+/// - crates/library/src/lib.rs
 fn import_symbol(p: &mut Project, def: pcbcraft_library::SymbolDefinition) {
     if let Some(existing) = p.library.symbols.iter_mut().find(|s| s.name == def.name) {
         *existing = def;
@@ -4476,7 +4638,13 @@ fn import_symbol(p: &mut Project, def: pcbcraft_library::SymbolDefinition) {
     p.library.symbols.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
-/// The layer of a graphic. It is refused unless 1 to 64 bytes long.
+/// Read the layer name from a graphic primitive.
+///
+/// # Rules
+/// - Refuses when the layer is empty or longer than 64 bytes.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
 fn graphic_layer(graphic: &Graphic) -> Result<String, Error> {
     let layer = match graphic {
         Graphic::Line { layer, .. }
@@ -4492,8 +4660,14 @@ fn graphic_layer(graphic: &Graphic) -> Result<String, Error> {
     Ok(layer.clone())
 }
 
-/// Move every point of a graphic through `shift`.
-/// Widths, radii and sizes stay as they are.
+/// Move every point of a graphic through `shift`; widths, radii and text sizes stay unchanged.
+///
+/// # Rules
+/// - Propagates any error returned by `shift`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn shift_graphic(
     g: &mut Graphic,
     shift: &dyn Fn(Point) -> Result<Point, Error>,
@@ -4525,8 +4699,14 @@ fn shift_graphic(
     Ok(())
 }
 
-/// Scale the points of a graphic through `scale`.
-/// Widths and radii go through `scale_dim`. A text size goes through `scale`.
+/// Scale graphic points through `scale`; widths and radii use `scale_dim`, text size uses `scale`.
+///
+/// # Rules
+/// - Propagates any error returned by `scale` or `scale_dim`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn scale_graphic(
     g: &mut Graphic,
     scale: &dyn Fn(Point) -> Result<Point, Error>,
@@ -4583,8 +4763,13 @@ fn scale_graphic(
     Ok(())
 }
 
-/// Turn a point about the origin.
-/// A result outside the coordinate range is an error.
+/// Rotates a point about the origin by the given cosine and sine; refuses a result outside the board range.
+///
+/// # Rules
+/// - Returns `Error::Invalid` when the turned point fails `Point::valid`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
 fn rot(p: Point, cos: f64, sin: f64) -> Result<Point, Error> {
     let out = Point::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
     if out.valid() {
@@ -4596,7 +4781,10 @@ fn rot(p: Point, cos: f64, sin: f64) -> Result<Point, Error> {
     }
 }
 
-/// Add the turn whose sine is `sin` and cosine is `cos` to `angle`, in degrees.
+/// Add the rotation described by `sin` and `cos` to `angle`, in degrees.
+///
+/// # Rules
+/// - Returns `Error::Invalid` when the sum is not finite.
 fn turn(angle: f64, sin: f64, cos: f64) -> Result<f64, Error> {
     let turned = angle + sin.atan2(cos).to_degrees();
     if turned.is_finite() {
@@ -4612,6 +4800,9 @@ fn flip_x(p: Point) -> Point {
 }
 
 /// Mirror an angle across the y axis, wrapped to above -180 and at most 180 degrees.
+///
+/// # Rules
+/// - Returns `Error::Invalid` when the wrapped angle is not finite.
 fn flip_angle(angle: f64) -> Result<f64, Error> {
     let mut turned = 180.0 - angle;
     while turned > 180.0 {
@@ -4627,7 +4818,14 @@ fn flip_angle(angle: f64) -> Result<f64, Error> {
     }
 }
 
-/// Turn a graphic about the origin. Text angle turns with it.
+/// Turn a graphic about the origin; text position and angle turn with it.
+///
+/// # Rules
+/// - Propagates `rot` and `turn` failures from underlying points and text angles.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn rotate_graphic(g: &mut Graphic, cos: f64, sin: f64) -> Result<(), Error> {
     match g {
         Graphic::Line { start, end, .. } => {
@@ -4661,8 +4859,14 @@ fn rotate_graphic(g: &mut Graphic, cos: f64, sin: f64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Mirror a graphic across the y axis.
-/// Line and arc ends swap, and polyline points reverse.
+/// Mirror a graphic across the y axis; line and arc ends swap and polyline points reverse.
+///
+/// # Rules
+/// - Propagates `flip_angle` failures on text graphics.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn mirror_graphic(g: &mut Graphic) -> Result<(), Error> {
     match g {
         Graphic::Line { start, end, .. } => {
@@ -4699,8 +4903,14 @@ fn mirror_graphic(g: &mut Graphic) -> Result<(), Error> {
     Ok(())
 }
 
-/// Turn all pins and graphics of a symbol.
-/// Returns the pin and graphic counts.
+/// Turn all pins and graphics of a symbol about the origin.
+///
+/// # Rules
+/// - Returns the pin and graphic counts; propagates geometry errors from `rot` and `rotate_graphic`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, usize), Error> {
     let rad = degrees.to_radians();
     let (cos, sin) = (rad.cos(), rad.sin());
@@ -4717,7 +4927,13 @@ fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, 
 }
 
 /// Mirror all pins and graphics of a symbol across the y axis.
-/// Returns the pin and graphic counts.
+///
+/// # Rules
+/// - Returns the pin and graphic counts; propagates `flip_angle` failures from pin and graphic turns.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error> {
     for pin in symbol.pins.iter_mut() {
         pin.position = flip_x(pin.position);
@@ -4731,6 +4947,14 @@ fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error>
     Ok((symbol.pins.len(), count))
 }
 
+/// Turn every pad and footprint graphic about the origin; pad drill offsets turn with them.
+///
+/// # Rules
+/// - Returns the pad and graphic counts; propagates geometry errors from `rot` and `rotate_graphic`.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn rotate_footprint(
     footprint: &mut FootprintDefinition,
     degrees: f64,
@@ -4752,6 +4976,14 @@ fn rotate_footprint(
     Ok((footprint.pads.len(), count))
 }
 
+/// Mirror every pad and footprint graphic across the y axis; pad drill offsets mirror with them.
+///
+/// # Rules
+/// - Returns the pad and graphic counts; propagates `flip_angle` failures from pads and graphics.
+///
+/// # Dependencies
+/// - crates/geom/src/lib.rs
+/// - crates/library/src/lib.rs
 fn mirror_footprint(footprint: &mut FootprintDefinition) -> Result<(usize, usize), Error> {
     for pad in footprint.pads.iter_mut() {
         pad.position = flip_x(pad.position);

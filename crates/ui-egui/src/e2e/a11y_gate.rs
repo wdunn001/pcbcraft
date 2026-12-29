@@ -203,7 +203,6 @@ pub(crate) fn each_screen(
         Tab::Schematic,
         Tab::Pcb,
         Tab::Board3d,
-        Tab::Rules,
         Tab::Settings,
         Tab::PlotFiles,
     ] {
@@ -211,6 +210,16 @@ pub(crate) fn each_screen(
         setup(&mut app);
         app.change_tab(tab);
         visit(&format!("{tab:?}"), &ctx, &mut app);
+    }
+    for (name, entry) in [
+        ("Rule sets", analyze::Entry::RuleSets),
+        ("Net classes", analyze::Entry::NetClasses),
+    ] {
+        let (ctx, mut app) = practice();
+        setup(&mut app);
+        app.analyze.entry = entry;
+        app.change_tab(Tab::Analyze);
+        visit(name, &ctx, &mut app);
     }
     let (ctx, mut app) = practice();
     setup(&mut app);

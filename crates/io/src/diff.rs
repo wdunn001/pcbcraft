@@ -1,5 +1,8 @@
 //! Read-only comparison of two saved designs for review and automation.
-use pcbcraft_doc::{Component, Footprint, Id, Project};
+#[path = "diff_design_fields.rs"]
+mod diff_design_fields;
+use diff_design_fields::{board_diff_touch_fields, project_diff_touch_fields};
+use pcbcraft_doc::{Component, Footprint, Id, PreservedSource, Project, Track, Via};
 use pcbcraft_geom::Point;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +114,71 @@ fn push_change(
     });
 }
 
-fn ids_by_id<T>(items: &[T], id: impl Fn(&T) -> Id) -> BTreeMap<Id, usize> {
+fn short_debug<T: std::fmt::Debug>(value: &T) -> String {
+    let text = format!("{value:?}");
+    if text.chars().count() > 64 {
+        let truncated: String = text.chars().take(61).collect();
+        format!("{truncated}...")
+    } else {
+        text
+    }
+}
+
+fn short_len<T>(items: &[T]) -> String {
+    format!("{} items", items.len())
+}
+
+fn push_object0_field<T: PartialEq + std::fmt::Debug>(
+    changes: &mut Vec<DesignChange>,
+    field: &str,
+    summary: &str,
+    old: &T,
+    new: &T,
+) {
+    if old != new {
+        push_change(
+            changes,
+            "changed",
+            0,
+            summary.into(),
+            Some(field),
+            Some(short_debug(old)),
+            Some(short_debug(new)),
+        );
+    }
+}
+
+fn push_generic_changed(local: &mut Vec<DesignChange>, object: Id, summary: &str) {
+    push_change(
+        local,
+        "changed",
+        object,
+        summary.into(),
+        Some("fields"),
+        Some("changed".into()),
+        Some("changed".into()),
+    );
+}
+
+fn track_for_diff(track: &Track) -> Track {
+    let mut copy = track.clone();
+    copy.preserved = PreservedSource::default();
+    copy
+}
+
+fn via_for_diff(via: &Via) -> Via {
+    let mut copy = via.clone();
+    copy.preserved = PreservedSource::default();
+    copy
+}
+
+fn footprint_for_diff(footprint: &Footprint) -> Footprint {
+    let mut copy = footprint.clone();
+    copy.preserved = PreservedSource::default();
+    copy
+}
+
+fn ids_by_id<T>(items: &[T], id: &impl Fn(&T) -> Id) -> BTreeMap<Id, usize> {
     items
         .iter()
         .enumerate()
@@ -139,6 +206,7 @@ fn diff_component_fields(
     old: &Component,
     new: &Component,
 ) {
+    let start = changes.len();
     let id = old.id;
     if old.reference != new.reference {
         push_change(
@@ -275,11 +343,22 @@ fn diff_component_fields(
             );
         }
     }
+    if changes.len() == start && old != new {
+        push_change(
+            changes,
+            "changed",
+            id,
+            format!("component {reference}"),
+            Some("fields"),
+            Some("changed".into()),
+            Some("changed".into()),
+        );
+    }
 }
 
 fn diff_components(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    let old_map = ids_by_id(&old.components, |c| c.id);
-    let new_map = ids_by_id(&new.components, |c| c.id);
+    let old_map = ids_by_id(&old.components, &|c| c.id);
+    let new_map = ids_by_id(&new.components, &|c| c.id);
     let old_ids: BTreeSet<Id> = old_map.keys().copied().collect();
     let new_ids: BTreeSet<Id> = new_map.keys().copied().collect();
     diff_pair_maps(changes, &old_ids, &new_ids, |id| {
@@ -298,8 +377,8 @@ fn diff_components(changes: &mut Vec<DesignChange>, old: &Project, new: &Project
 }
 
 fn diff_nets(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    let old_map = ids_by_id(&old.nets, |n| n.id);
-    let new_map = ids_by_id(&new.nets, |n| n.id);
+    let old_map = ids_by_id(&old.nets, &|n| n.id);
+    let new_map = ids_by_id(&new.nets, &|n| n.id);
     let old_ids: BTreeSet<Id> = old_map.keys().copied().collect();
     let new_ids: BTreeSet<Id> = new_map.keys().copied().collect();
     diff_pair_maps(changes, &old_ids, &new_ids, |id| {
@@ -313,6 +392,7 @@ fn diff_nets(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
     for id in old_ids.intersection(&new_ids) {
         let o = &old.nets[old_map[id]];
         let n = &new.nets[new_map[id]];
+        let start = changes.len();
         if o.name != n.name {
             push_change(
                 changes,
@@ -324,6 +404,17 @@ fn diff_nets(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
                 Some(n.name.clone()),
             );
         }
+        if changes.len() == start && o != n {
+            push_change(
+                changes,
+                "changed",
+                *id,
+                format!("net {}", o.name),
+                Some("fields"),
+                Some("changed".into()),
+                Some("changed".into()),
+            );
+        }
     }
 }
 
@@ -333,6 +424,7 @@ fn diff_footprint(
     new: &Footprint,
     reference: &str,
 ) {
+    let start = changes.len();
     let id = old.id;
     if point_changed(old.position, new.position) {
         push_change(
@@ -367,6 +459,17 @@ fn diff_footprint(
             new.locked.map(|v| v.to_string()),
         );
     }
+    if old.side != new.side {
+        push_change(
+            changes,
+            "changed",
+            id,
+            format!("footprint {reference}"),
+            Some("side"),
+            old.side.map(|v| format!("{v:?}")),
+            new.side.map(|v| format!("{v:?}")),
+        );
+    }
     let old_pads: BTreeMap<String, Option<Id>> =
         old.pads.iter().map(|p| (p.number.clone(), p.net)).collect();
     let new_pads: BTreeMap<String, Option<Id>> =
@@ -390,11 +493,22 @@ fn diff_footprint(
             );
         }
     }
+    if changes.len() == start && footprint_for_diff(old) != footprint_for_diff(new) {
+        push_change(
+            changes,
+            "changed",
+            id,
+            format!("footprint {reference}"),
+            Some("fields"),
+            Some("changed".into()),
+            Some("changed".into()),
+        );
+    }
 }
 
 fn diff_footprints(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    let old_map = ids_by_id(&old.board.footprints, |f| f.id);
-    let new_map = ids_by_id(&new.board.footprints, |f| f.id);
+    let old_map = ids_by_id(&old.board.footprints, &|f| f.id);
+    let new_map = ids_by_id(&new.board.footprints, &|f| f.id);
     let old_ids: BTreeSet<Id> = old_map.keys().copied().collect();
     let new_ids: BTreeSet<Id> = new_map.keys().copied().collect();
     diff_pair_maps(changes, &old_ids, &new_ids, |id| {
@@ -428,7 +542,7 @@ fn diff_tracks(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
         changes,
         &old.board.tracks,
         &new.board.tracks,
-        |t| t.id,
+        &|t| t.id,
         |o, n| {
             let mut local = Vec::new();
             if point_changed(o.start, n.start) || point_changed(o.end, n.end) {
@@ -481,6 +595,9 @@ fn diff_tracks(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
                     Some(format!("{:?}", n.layer)),
                 );
             }
+            if local.is_empty() && track_for_diff(o) != track_for_diff(n) {
+                push_generic_changed(&mut local, o.id, "track");
+            }
             local
         },
     );
@@ -491,7 +608,7 @@ fn diff_vias(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
         changes,
         &old.board.vias,
         &new.board.vias,
-        |v| v.id,
+        &|v| v.id,
         |o, n| {
             let mut local = Vec::new();
             if point_changed(o.position, n.position) {
@@ -516,6 +633,31 @@ fn diff_vias(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
                     Some(n.net.to_string()),
                 );
             }
+            if f64_changed(o.diameter, n.diameter) {
+                push_change(
+                    &mut local,
+                    "changed",
+                    o.id,
+                    "via diameter".into(),
+                    Some("diameter"),
+                    Some(format!("{:.6}", o.diameter)),
+                    Some(format!("{:.6}", n.diameter)),
+                );
+            }
+            if f64_changed(o.drill, n.drill) {
+                push_change(
+                    &mut local,
+                    "changed",
+                    o.id,
+                    "via drill".into(),
+                    Some("drill"),
+                    Some(format!("{:.6}", o.drill)),
+                    Some(format!("{:.6}", n.drill)),
+                );
+            }
+            if local.is_empty() && via_for_diff(o) != via_for_diff(n) {
+                push_generic_changed(&mut local, o.id, "via");
+            }
             local
         },
     );
@@ -525,11 +667,11 @@ fn diff_id_entities<T>(
     changes: &mut Vec<DesignChange>,
     old_items: &[T],
     new_items: &[T],
-    id: impl Fn(&T) -> Id,
+    id: &impl Fn(&T) -> Id,
     compare: impl Fn(&T, &T) -> Vec<DesignChange>,
 ) {
-    let old_map = ids_by_id(old_items, &id);
-    let new_map = ids_by_id(new_items, &id);
+    let old_map = ids_by_id(old_items, id);
+    let new_map = ids_by_id(new_items, id);
     let old_ids: BTreeSet<Id> = old_map.keys().copied().collect();
     let new_ids: BTreeSet<Id> = new_map.keys().copied().collect();
     diff_pair_maps(changes, &old_ids, &new_ids, |oid| format!("id {oid}"));
@@ -570,7 +712,7 @@ fn diff_net_classes(changes: &mut Vec<DesignChange>, old: &Project, new: &Projec
         changes,
         &old.net_classes,
         &new.net_classes,
-        |c| c.id,
+        &|c| c.id,
         |o, n| {
             let mut local = Vec::new();
             if o.name != n.name {
@@ -595,6 +737,10 @@ fn diff_net_classes(changes: &mut Vec<DesignChange>, old: &Project, new: &Projec
                     Some(format!("{:.6}", n.clearance)),
                 );
             }
+            if local.is_empty() && o != n {
+                let summary = format!("net class {}", o.name);
+                push_generic_changed(&mut local, o.id, &summary);
+            }
             local
         },
     );
@@ -605,7 +751,7 @@ fn diff_custom_checks(changes: &mut Vec<DesignChange>, old: &Project, new: &Proj
         changes,
         &old.custom_checks,
         &new.custom_checks,
-        |c| c.id,
+        &|c| c.id,
         |o, n| {
             let mut local = Vec::new();
             if o.name != n.name || o.measure != n.measure || f64_changed(o.limit, n.limit) {
@@ -619,34 +765,608 @@ fn diff_custom_checks(changes: &mut Vec<DesignChange>, old: &Project, new: &Proj
                     Some(format!("{} {} {}", n.name, n.measure, n.limit)),
                 );
             }
+            if local.is_empty() && o != n {
+                push_generic_changed(&mut local, o.id, &format!("custom check {}", o.name));
+            }
             local
         },
     );
 }
 
+fn diff_schematic_entity<T: PartialEq>(
+    changes: &mut Vec<DesignChange>,
+    old_items: &[T],
+    new_items: &[T],
+    id: impl Fn(&T) -> Id,
+    summary: &str,
+) {
+    diff_id_entities(changes, old_items, new_items, &id, |o, n| {
+        if o == n {
+            vec![]
+        } else {
+            let mut local = Vec::new();
+            push_generic_changed(&mut local, id(o), summary);
+            local
+        }
+    });
+}
+
 fn diff_schematic_only(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
-    diff_id_entities(changes, &old.wires, &new.wires, |w| w.id, |_, _| vec![]);
-    diff_id_entities(
+    diff_schematic_entity(changes, &old.wires, &new.wires, |w| w.id, "wire");
+    diff_schematic_entity(
         changes,
         &old.drawn_wires,
         &new.drawn_wires,
         |w| w.id,
-        |_, _| vec![],
+        "drawn wire",
     );
-    diff_id_entities(changes, &old.labels, &new.labels, |l| l.id, |_, _| vec![]);
-    diff_id_entities(
-        changes,
-        &old.graphics,
-        &new.graphics,
-        |g| g.id,
-        |_, _| vec![],
-    );
-    diff_id_entities(
+    diff_schematic_entity(changes, &old.labels, &new.labels, |l| l.id, "label");
+    diff_schematic_entity(changes, &old.graphics, &new.graphics, |g| g.id, "graphic");
+    diff_schematic_entity(
         changes,
         &old.no_connects,
         &new.no_connects,
         |f| f.id,
-        |_, _| vec![],
+        "no connect",
+    );
+}
+
+fn diff_board_id_partials<T: PartialEq>(
+    changes: &mut Vec<DesignChange>,
+    old_items: &[T],
+    new_items: &[T],
+    id: impl Fn(&T) -> Id,
+    summary: &str,
+) {
+    diff_id_entities(changes, old_items, new_items, &id, |o, n| {
+        if o == n {
+            vec![]
+        } else {
+            let mut local = Vec::new();
+            push_generic_changed(&mut local, id(o), summary);
+            local
+        }
+    });
+}
+
+fn diff_board_collections(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
+    diff_board_id_partials(
+        changes,
+        &old.board.zones,
+        &new.board.zones,
+        |z| z.id,
+        "zone",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.cutouts,
+        &new.board.cutouts,
+        |c| c.id,
+        "cutout",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.texts,
+        &new.board.texts,
+        |t| t.id,
+        "board text",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.holes,
+        &new.board.holes,
+        |h| h.id,
+        "hole",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.fiducials,
+        &new.board.fiducials,
+        |f| f.id,
+        "fiducial",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.netties,
+        &new.board.netties,
+        |n| n.id,
+        "net tie",
+    );
+    diff_board_id_partials(
+        changes,
+        &old.board.datums,
+        &new.board.datums,
+        |d| d.id,
+        "datum",
+    );
+}
+
+fn diff_board_outline(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
+    if old.board.outline != new.board.outline {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board outline".into(),
+            Some("outline"),
+            old.board
+                .outline
+                .as_ref()
+                .map(|pts| short_len(pts))
+                .or_else(|| Some("none".into())),
+            new.board
+                .outline
+                .as_ref()
+                .map(|pts| short_len(pts))
+                .or_else(|| Some("none".into())),
+        );
+    }
+    if old.board.outline_arcs != new.board.outline_arcs {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board outline arcs".into(),
+            Some("outline_arcs"),
+            Some(short_len(&old.board.outline_arcs)),
+            Some(short_len(&new.board.outline_arcs)),
+        );
+    }
+}
+
+fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
+    project_diff_touch_fields(old);
+    project_diff_touch_fields(new);
+    push_object0_field(changes, "name", "project name", &old.name, &new.name);
+    push_object0_field(changes, "unit", "project unit", &old.unit, &new.unit);
+    push_object0_field(
+        changes,
+        "class_pairs",
+        "class pair rules",
+        &old.class_pairs,
+        &new.class_pairs,
+    );
+    push_object0_field(changes, "sheets", "sheets", &old.sheets, &new.sheets);
+    push_object0_field(
+        changes,
+        "root_sheet_name",
+        "root sheet name",
+        &old.root_sheet_name,
+        &new.root_sheet_name,
+    );
+    push_object0_field(
+        changes,
+        "page_settings",
+        "page settings",
+        &old.page_settings,
+        &new.page_settings,
+    );
+    push_object0_field(changes, "ports", "ports", &old.ports, &new.ports);
+    push_object0_field(
+        changes,
+        "schematic_pages",
+        "schematic pages",
+        &old.schematic_pages,
+        &new.schematic_pages,
+    );
+    push_object0_field(
+        changes,
+        "sheet_instances",
+        "sheet instances",
+        &old.sheet_instances,
+        &new.sheet_instances,
+    );
+    push_object0_field(
+        changes,
+        "bom_fields",
+        "bom fields",
+        &old.bom_fields,
+        &new.bom_fields,
+    );
+    push_object0_field(
+        changes,
+        "manufacturers",
+        "manufacturers",
+        &old.manufacturers,
+        &new.manufacturers,
+    );
+    push_object0_field(
+        changes,
+        "compliance_settings",
+        "compliance settings",
+        &old.compliance_settings,
+        &new.compliance_settings,
+    );
+    push_object0_field(
+        changes,
+        "compliance_mutes",
+        "compliance mutes",
+        &old.compliance_mutes,
+        &new.compliance_mutes,
+    );
+    push_object0_field(
+        changes,
+        "export_trade",
+        "export trade",
+        &old.export_trade,
+        &new.export_trade,
+    );
+    push_object0_field(
+        changes,
+        "drawing_frame",
+        "drawing frame",
+        &old.drawing_frame,
+        &new.drawing_frame,
+    );
+    push_object0_field(changes, "files", "embedded files", &old.files, &new.files);
+    push_object0_field(
+        changes,
+        "reference_images",
+        "reference images",
+        &old.reference_images,
+        &new.reference_images,
+    );
+    push_object0_field(
+        changes,
+        "variants",
+        "variants",
+        &old.variants,
+        &new.variants,
+    );
+    push_object0_field(
+        changes,
+        "graphic_groups",
+        "graphic groups",
+        &old.graphic_groups,
+        &new.graphic_groups,
+    );
+    push_object0_field(
+        changes,
+        "object_groups",
+        "object groups",
+        &old.object_groups,
+        &new.object_groups,
+    );
+    push_object0_field(
+        changes,
+        "locked_objects",
+        "locked objects",
+        &old.locked_objects,
+        &new.locked_objects,
+    );
+    push_object0_field(
+        changes,
+        "output_jobs",
+        "output jobs",
+        &old.output_jobs,
+        &new.output_jobs,
+    );
+    push_object0_field(
+        changes,
+        "artifacts",
+        "artifacts",
+        &old.artifacts,
+        &new.artifacts,
+    );
+    push_object0_field(
+        changes,
+        "packages",
+        "packages",
+        &old.packages,
+        &new.packages,
+    );
+    push_object0_field(
+        changes,
+        "package_runs",
+        "package runs",
+        &old.package_runs,
+        &new.package_runs,
+    );
+    push_object0_field(changes, "panel", "panel", &old.panel, &new.panel);
+    push_object0_field(changes, "probes", "probes", &old.probes, &new.probes);
+    push_object0_field(
+        changes,
+        "pin_matrix",
+        "pin matrix",
+        &old.pin_matrix,
+        &new.pin_matrix,
+    );
+    push_object0_field(
+        changes,
+        "reroute_parts",
+        "reroute parts",
+        &old.reroute_parts,
+        &new.reroute_parts,
+    );
+    push_object0_field(changes, "meta", "meta", &old.meta, &new.meta);
+    push_object0_field(
+        changes,
+        "decoupling",
+        "decoupling",
+        &old.decoupling,
+        &new.decoupling,
+    );
+    push_object0_field(
+        changes,
+        "parameters",
+        "parameters",
+        &old.parameters,
+        &new.parameters,
+    );
+    push_object0_field(
+        changes,
+        "bindings",
+        "bindings",
+        &old.bindings,
+        &new.bindings,
+    );
+    push_object0_field(
+        changes,
+        "constraints",
+        "constraints",
+        &old.constraints,
+        &new.constraints,
+    );
+    if f64_changed(old.esd_max_distance_mm, new.esd_max_distance_mm) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "esd max distance".into(),
+            Some("esd_max_distance_mm"),
+            Some(format!("{:.6}", old.esd_max_distance_mm)),
+            Some(format!("{:.6}", new.esd_max_distance_mm)),
+        );
+    }
+    if f64_changed(old.stitch_distance_mm, new.stitch_distance_mm) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "stitch distance".into(),
+            Some("stitch_distance_mm"),
+            Some(format!("{:.6}", old.stitch_distance_mm)),
+            Some(format!("{:.6}", new.stitch_distance_mm)),
+        );
+    }
+    if f64_changed(old.crosstalk_gap_widths, new.crosstalk_gap_widths) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "crosstalk gap widths".into(),
+            Some("crosstalk_gap_widths"),
+            Some(format!("{:.6}", old.crosstalk_gap_widths)),
+            Some(format!("{:.6}", new.crosstalk_gap_widths)),
+        );
+    }
+    if f64_changed(old.crosstalk_edge_fraction, new.crosstalk_edge_fraction) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "crosstalk edge fraction".into(),
+            Some("crosstalk_edge_fraction"),
+            Some(format!("{:.6}", old.crosstalk_edge_fraction)),
+            Some(format!("{:.6}", new.crosstalk_edge_fraction)),
+        );
+    }
+    push_object0_field(
+        changes,
+        "rule_regions",
+        "rule regions",
+        &old.rule_regions,
+        &new.rule_regions,
+    );
+    push_object0_field(
+        changes,
+        "companion_rules",
+        "companion rules",
+        &old.companion_rules,
+        &new.companion_rules,
+    );
+    push_object0_field(
+        changes,
+        "part_links",
+        "part links",
+        &old.part_links,
+        &new.part_links,
+    );
+    push_object0_field(
+        changes,
+        "library_table",
+        "library table",
+        &old.library_table,
+        &new.library_table,
+    );
+    push_object0_field(
+        changes,
+        "padstacks",
+        "padstacks",
+        &old.padstacks,
+        &new.padstacks,
+    );
+    push_object0_field(
+        changes,
+        "machine_profiles",
+        "machine profiles",
+        &old.machine_profiles,
+        &new.machine_profiles,
+    );
+    push_object0_field(changes, "library", "library", &old.library, &new.library);
+    push_object0_field(
+        changes,
+        "auto_sync",
+        "auto sync",
+        &old.auto_sync,
+        &new.auto_sync,
+    );
+    push_object0_field(
+        changes,
+        "board_only",
+        "board only",
+        &old.board_only,
+        &new.board_only,
+    );
+}
+
+fn diff_board_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, new: &Project) {
+    board_diff_touch_fields(&old.board);
+    board_diff_touch_fields(&new.board);
+    if f64_changed(old.board.thickness, new.board.thickness) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board thickness".into(),
+            Some("thickness"),
+            Some(format!("{:.6}", old.board.thickness)),
+            Some(format!("{:.6}", new.board.thickness)),
+        );
+    }
+    if f64_changed(old.board.track_width, new.board.track_width) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board track width".into(),
+            Some("track_width"),
+            Some(format!("{:.6}", old.board.track_width)),
+            Some(format!("{:.6}", new.board.track_width)),
+        );
+    }
+    push_object0_field(
+        changes,
+        "rules",
+        "board fab rules",
+        &old.board.rules,
+        &new.board.rules,
+    );
+    push_object0_field(
+        changes,
+        "finish",
+        "board finish",
+        &old.board.finish,
+        &new.board.finish,
+    );
+    if f64_changed(old.board.er, new.board.er) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board er".into(),
+            Some("er"),
+            Some(format!("{:.6}", old.board.er)),
+            Some(format!("{:.6}", new.board.er)),
+        );
+    }
+    if point_changed(old.board.drill_origin, new.board.drill_origin) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "drill origin".into(),
+            Some("drill_origin"),
+            Some(format!(
+                "{:.6},{:.6}",
+                old.board.drill_origin.x, old.board.drill_origin.y
+            )),
+            Some(format!(
+                "{:.6},{:.6}",
+                new.board.drill_origin.x, new.board.drill_origin.y
+            )),
+        );
+    }
+    push_object0_field(
+        changes,
+        "via_covering_default",
+        "via covering default",
+        &old.board.via_covering_default,
+        &new.board.via_covering_default,
+    );
+    push_object0_field(
+        changes,
+        "layer_records",
+        "layer records",
+        &old.board.layer_records,
+        &new.board.layer_records,
+    );
+    push_object0_field(
+        changes,
+        "copper_layer_roles",
+        "copper layer roles",
+        &old.board.copper_layer_roles,
+        &new.board.copper_layer_roles,
+    );
+    push_object0_field(
+        changes,
+        "via_spans",
+        "via spans",
+        &old.board.via_spans,
+        &new.board.via_spans,
+    );
+    push_object0_field(
+        changes,
+        "machining",
+        "machining notes",
+        &old.board.machining,
+        &new.board.machining,
+    );
+    push_object0_field(
+        changes,
+        "conformal_coat_keepout",
+        "conformal coat keepout",
+        &old.board.conformal_coat_keepout,
+        &new.board.conformal_coat_keepout,
+    );
+    push_object0_field(
+        changes,
+        "pair_rules",
+        "pair rules",
+        &old.board.pair_rules,
+        &new.board.pair_rules,
+    );
+    push_object0_field(
+        changes,
+        "diff_pairs",
+        "diff pairs",
+        &old.board.diff_pairs,
+        &new.board.diff_pairs,
+    );
+    push_object0_field(
+        changes,
+        "length_groups",
+        "length groups",
+        &old.board.length_groups,
+        &new.board.length_groups,
+    );
+    push_object0_field(
+        changes,
+        "rule_areas",
+        "rule areas",
+        &old.board.rule_areas,
+        &new.board.rule_areas,
+    );
+    push_object0_field(
+        changes,
+        "layer_shapes",
+        "layer shapes",
+        &old.board.layer_shapes,
+        &new.board.layer_shapes,
+    );
+    push_object0_field(
+        changes,
+        "enclosure",
+        "enclosure",
+        &old.board.enclosure,
+        &new.board.enclosure,
+    );
+    push_object0_field(
+        changes,
+        "user_layers",
+        "user layers",
+        &old.board.user_layers,
+        &new.board.user_layers,
     );
 }
 
@@ -683,10 +1403,14 @@ pub fn project_diff(old: &Project, new: &Project) -> DesignDiff {
     diff_footprints(&mut changes, old, new);
     diff_tracks(&mut changes, old, new);
     diff_vias(&mut changes, old, new);
+    diff_board_collections(&mut changes, old, new);
     diff_board_scalar(&mut changes, old, new);
+    diff_board_outline(&mut changes, old, new);
+    diff_board_scalar_fields(&mut changes, old, new);
     diff_net_classes(&mut changes, old, new);
     diff_custom_checks(&mut changes, old, new);
     diff_rule_maps(&mut changes, old, new);
+    diff_project_scalar_fields(&mut changes, old, new);
     diff_schematic_only(&mut changes, old, new);
     changes.sort_by(|a, b| {
         a.kind
@@ -698,9 +1422,14 @@ pub fn project_diff(old: &Project, new: &Project) -> DesignDiff {
 }
 
 #[cfg(test)]
+#[path = "diff_field_audit.rs"]
+mod field_audit;
+
+#[cfg(test)]
 mod tests {
+    use super::field_audit;
     use super::*;
-    use pcbcraft_doc::{Component, Footprint, Net, Pad, Pin, Project};
+    use pcbcraft_doc::{Component, CustomCheck, Footprint, Net, Pad, Pin, Project};
 
     fn minimal_project() -> Project {
         let mut p = Project::default();
@@ -1190,6 +1919,230 @@ mod tests {
             diff.changes
                 .iter()
                 .any(|c| c.field.as_deref() == Some("pad_net"))
+        );
+    }
+
+    #[test]
+    fn a_zone_edit_is_reported() {
+        use pcbcraft_doc::{CopperZone, Layer, Net};
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        new.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        let zone = CopperZone {
+            id: 100,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+                Point::new(0.0, 0.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            preserved: Default::default(),
+            pour: None,
+        };
+        old.board.zones.push(zone.clone());
+        let mut edited = zone;
+        edited.outline[1] = Point::new(12.0, 0.0);
+        new.board.zones.push(edited);
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.kind == "changed" && c.object == 100)
+        );
+    }
+
+    #[test]
+    fn an_outline_edit_is_reported() {
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        let outline = vec![
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 0.0),
+            Point::new(50.0, 30.0),
+            Point::new(0.0, 30.0),
+        ];
+        old.board.outline = Some(outline.clone());
+        let mut moved = outline;
+        moved[2] = Point::new(55.0, 30.0);
+        new.board.outline = Some(moved);
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("outline")
+                    && c.summary.contains("board outline"))
+        );
+    }
+
+    #[test]
+    fn a_moved_wire_is_reported() {
+        use pcbcraft_doc::DrawnWire;
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.drawn_wires.push(DrawnWire {
+            id: 120,
+            net: None,
+            points: vec![Point::new(1.0, 1.0), Point::new(5.0, 1.0)],
+        });
+        new.drawn_wires.push(DrawnWire {
+            id: 120,
+            net: None,
+            points: vec![Point::new(1.0, 1.0), Point::new(8.0, 1.0)],
+        });
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.kind == "changed" && c.object == 120)
+        );
+    }
+
+    #[test]
+    fn a_via_size_edit_is_reported() {
+        use pcbcraft_doc::{Net, Via};
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        old.board.vias.push(Via {
+            id: 130,
+            net: 1,
+            position: Point::new(4.0, 4.0),
+            diameter: 0.6,
+            drill: 0.3,
+            preserved: Default::default(),
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        new.board.vias.push(Via {
+            id: 130,
+            net: 1,
+            position: Point::new(4.0, 4.0),
+            diameter: 0.8,
+            drill: 0.3,
+            preserved: Default::default(),
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        old.nets.push(Net {
+            id: 1,
+            name: "A".into(),
+            ..Default::default()
+        });
+        new.nets.push(Net {
+            id: 1,
+            name: "A".into(),
+            ..Default::default()
+        });
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.field.as_deref() == Some("diameter"))
+        );
+    }
+
+    #[test]
+    fn every_design_field_is_compared_or_excluded() {
+        let base = minimal_project();
+        project_diff_touch_fields(&base);
+        board_diff_touch_fields(&base.board);
+        field_audit::run_field_audit(&base);
+    }
+
+    #[test]
+    fn an_outline_arc_only_edit_is_reported() {
+        let mut old = minimal_project();
+        old.board.outline = Some(vec![
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 0.0),
+            Point::new(50.0, 30.0),
+        ]);
+        old.board.outline_arcs = vec![None, None, None];
+        let mut new = old.clone();
+        new.board.outline_arcs[1] = Some(Point::new(55.0, 15.0));
+        let diff = project_diff(&old, &new);
+        assert_eq!(diff.changes.len(), 1, "{:?}", diff.changes);
+        assert_eq!(diff.changes[0].field.as_deref(), Some("outline_arcs"));
+    }
+
+    #[test]
+    fn a_wire_end_only_edit_is_reported() {
+        use pcbcraft_doc::{PinRef, Wire};
+        let pin = |number: &str| PinRef {
+            component: 10,
+            pin: number.into(),
+            unit: None,
+        };
+        let mut old = minimal_project();
+        old.wires.push(Wire {
+            id: 121,
+            net: 1,
+            from: pin("1"),
+            to: pin("1"),
+        });
+        let mut new = old.clone();
+        new.wires[0].to = pin("2");
+        let diff = project_diff(&old, &new);
+        assert_eq!(diff.changes.len(), 1, "{:?}", diff.changes);
+        assert_eq!(
+            (diff.changes[0].kind.as_str(), diff.changes[0].object),
+            ("changed", 121)
+        );
+    }
+
+    #[test]
+    fn short_debug_truncates_on_char_boundaries_for_non_ascii_names() {
+        let old = minimal_project();
+        let mut new = minimal_project();
+        new.name = format!("a{}", "\u{03a9}".repeat(100));
+        let diff = project_diff(&old, &new);
+        let expected = format!("\"a{}...", "\u{03a9}".repeat(59));
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.after.as_deref() == Some(expected.as_str()))
+        );
+    }
+
+    #[test]
+    fn custom_check_severity_only_change_is_reported() {
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        let check = CustomCheck {
+            id: 95,
+            name: "vias".into(),
+            measure: "via count above".into(),
+            limit: 3.0,
+            severity: "warning".into(),
+        };
+        old.custom_checks.push(check.clone());
+        let mut severe = check;
+        severe.severity = "error".into();
+        new.custom_checks.push(severe);
+        let diff = project_diff(&old, &new);
+        assert!(
+            diff.changes
+                .iter()
+                .any(|c| c.summary.contains("custom check"))
         );
     }
 }

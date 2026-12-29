@@ -1,4 +1,4 @@
-//! The Rules page's "Add profile" flow: pick a ready made interface profile or a
+//! The Rule sets page's "Add profile" flow: pick a ready made interface profile or a
 //! file, read what it would add to this design, then apply it in one step.
 //!
 //! Context: issue #79. Nothing changes until Apply profile is pressed; the preview

@@ -19,7 +19,11 @@ use crate::cam_drill::{
     outline_gcode,
 };
 use crate::machine_library::resolve_machine_profile;
-use crate::snapmaker::{snapmaker_cnc_profile, snapmaker_files, snapmaker_settings};
+use crate::snapmaker::{
+    drill_mill_tool, drill_tool_ids_from_settings, mill_drill_cam_profile, mill_tool_change_mode,
+    resolve_mill_tool, snapmaker_cnc_profile, snapmaker_drill_cam_profile, snapmaker_files,
+    snapmaker_finalize, snapmaker_settings, spindle_percent, spindle_percent_for_tool,
+};
 use crate::{
     BomDnp, ComplianceReportOptions, GerberArcOptions, PACKAGE_CREATION_DATE, PlacementOptions,
     bom_artifact_csv_grouped, bom_csv, bom_xlsx_grouped, bundled_placement_flavours, cmp_text,
@@ -297,19 +301,41 @@ fn plot_gerber_name(kind: &str, layer: &str) -> Option<&'static str> {
     }
 }
 
+fn artifact_quick_swap(settings: &serde_json::Value) -> bool {
+    settings
+        .get("quick_swap")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn resolve_cnc_mill_profile(
+    p: &Project,
+    machine_id: &str,
+) -> Result<pcbcraft_doc::MachineProfile, String> {
+    let profile = resolve_machine_profile(&p.machine_profiles, &[], machine_id)?;
+    if profile.kind != "cnc_mill" {
+        return Err(format!(
+            "machine profile {machine_id} is not a CNC mill profile"
+        ));
+    }
+    Ok(profile)
+}
+
 fn isolation_gcode_artifact(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, String> {
     let opts = isolation_options_from_value(&artifact.settings)?;
     let files = if let Some(machine_id) = artifact.machine.as_deref() {
-        let profile = resolve_machine_profile(&p.machine_profiles, &[], machine_id)?;
-        if profile.kind != "cnc_mill" {
+        let profile = resolve_cnc_mill_profile(p, machine_id)?;
+        if opts.tool.depth_mm > p.board.thickness {
             return Err(format!(
-                "machine profile {machine_id} is not a CNC mill profile"
+                "cut depth {} mm is deeper than the {} mm board",
+                opts.tool.depth_mm, p.board.thickness
             ));
         }
         if profile.output.dialect == "snapmaker" {
-            let settings = snapmaker_settings(&profile, false)?;
-            let out = isolation_gcode(p, &opts, &snapmaker_cnc_profile(&settings))?;
-            snapmaker_files(out.files, &settings)?
+            let snap = snapmaker_settings(&profile, artifact_quick_swap(&artifact.settings))?;
+            spindle_percent_for_tool(&opts.tool, &snap)?;
+            let out = isolation_gcode(p, &opts, &snapmaker_cnc_profile(&snap))?;
+            snapmaker_files(out.files, &snap)?
         } else {
             let out = isolation_gcode(p, &opts, &CncProfile::default())?;
             out.files
@@ -325,7 +351,36 @@ fn isolation_gcode_artifact(p: &Project, artifact: &Artifact) -> Result<Generate
     Ok(GeneratedOutput::Files(map))
 }
 
-fn drill_gcode_artifact(p: &Project, _artifact: &Artifact) -> Result<GeneratedOutput, String> {
+fn drill_options_from_artifact_settings(
+    settings: &serde_json::Value,
+    tools: Vec<DrillMillTool>,
+    profile: &pcbcraft_doc::MachineProfile,
+) -> Result<DrillOptions, String> {
+    let peck_mm = match settings.get("peck_mm") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(v) => {
+            let p = v
+                .as_f64()
+                .filter(|n| n.is_finite() && *n > 0.0)
+                .ok_or_else(|| "peck_mm must be positive".to_string())?;
+            Some(p)
+        }
+    };
+    let order = match settings.get("order").and_then(serde_json::Value::as_str) {
+        None | Some("nearest") => DrillOrder::Nearest,
+        Some("scan") => DrillOrder::Scan,
+        _ => return Err("order must be nearest or scan".into()),
+    };
+    Ok(DrillOptions {
+        tools,
+        peck_mm,
+        order,
+        alignment_holes: vec![],
+        tool_change: mill_tool_change_mode(profile),
+    })
+}
+
+fn legacy_drill_gcode_artifact(p: &Project) -> Result<Vec<(String, String)>, String> {
     let tools = vec![
         DrillMillTool {
             number: 1,
@@ -366,7 +421,50 @@ fn drill_gcode_artifact(p: &Project, _artifact: &Artifact) -> Result<GeneratedOu
         plating_allowance_mm: 0.0,
         fab_plated: false,
     };
-    let files = drill_gcode(p, &options, &profile)?;
+    drill_gcode(p, &options, &profile)
+}
+
+fn drill_gcode_artifact(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, String> {
+    let files = if let Some(machine_id) = artifact.machine.as_deref() {
+        let profile = resolve_cnc_mill_profile(p, machine_id)?;
+        let quick = artifact_quick_swap(&artifact.settings);
+        let snap = if profile.output.dialect == "snapmaker" {
+            Some(snapmaker_settings(&profile, quick)?)
+        } else {
+            None
+        };
+        let tool_ids = drill_tool_ids_from_settings(&artifact.settings, &profile)?;
+        let mut tools = Vec::new();
+        for (i, id) in tool_ids.iter().enumerate() {
+            let resolved = resolve_mill_tool(&profile, id, &artifact.settings)?;
+            if let Some(s) = snap.as_ref() {
+                spindle_percent(
+                    crate::cam::Spindle::Percent(
+                        resolved.spindle_percent.round().clamp(0.0, 255.0) as u8,
+                    ),
+                    s,
+                )?;
+            }
+            tools.push(drill_mill_tool(
+                &profile,
+                &resolved,
+                (i + 1) as u8,
+                snap.as_ref(),
+            )?);
+        }
+        let options = drill_options_from_artifact_settings(&artifact.settings, tools, &profile)?;
+        let cam = match snap.as_ref() {
+            Some(s) => snapmaker_drill_cam_profile(s),
+            None => mill_drill_cam_profile(&profile)?,
+        };
+        let plain = drill_gcode(p, &options, &cam)?;
+        match snap.as_ref() {
+            Some(s) => snapmaker_files(plain, s)?,
+            None => plain,
+        }
+    } else {
+        legacy_drill_gcode_artifact(p)?
+    };
     let mut map = BTreeMap::new();
     for (name, body) in files {
         map.insert(name, body);
@@ -374,7 +472,7 @@ fn drill_gcode_artifact(p: &Project, _artifact: &Artifact) -> Result<GeneratedOu
     Ok(GeneratedOutput::Files(map))
 }
 
-fn outline_gcode_artifact(p: &Project, _artifact: &Artifact) -> Result<GeneratedOutput, String> {
+fn legacy_outline_gcode_artifact(p: &Project) -> Result<String, String> {
     let tool = DrillMillTool {
         number: 1,
         diameter_mm: 3.0,
@@ -403,7 +501,88 @@ fn outline_gcode_artifact(p: &Project, _artifact: &Artifact) -> Result<Generated
         plating_allowance_mm: 0.0,
         fab_plated: false,
     };
-    let text = outline_gcode(p, &options, &profile)?;
+    outline_gcode(p, &options, &profile)
+}
+
+fn outline_pass_depth(settings: &serde_json::Value, thickness: f64) -> Result<f64, String> {
+    let pass = match settings.get("pass_depth_mm") {
+        None | Some(serde_json::Value::Null) => 0.5,
+        Some(v) => v
+            .as_f64()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .ok_or_else(|| "pass_depth_mm must be greater than zero".to_string())?,
+    };
+    if pass > thickness {
+        return Err(format!(
+            "pass depth {pass} mm is deeper than the {thickness} mm board"
+        ));
+    }
+    Ok(pass)
+}
+
+fn outline_tabs(settings: &serde_json::Value, thickness: f64) -> Result<Tabs, String> {
+    let count = settings
+        .get("tabs")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(4) as u8;
+    if count > 16 {
+        return Err("tabs must be 0 to 16".into());
+    }
+    let tabs = Tabs {
+        count,
+        width_mm: 3.0,
+        height_mm: 0.6_f64.min(thickness),
+    };
+    if !tabs.valid_for_thickness(thickness) {
+        return Err("outline tab settings are out of range".into());
+    }
+    Ok(tabs)
+}
+
+fn outline_gcode_artifact(p: &Project, artifact: &Artifact) -> Result<GeneratedOutput, String> {
+    let text = if let Some(machine_id) = artifact.machine.as_deref() {
+        let profile = resolve_cnc_mill_profile(p, machine_id)?;
+        let tool_id = artifact
+            .settings
+            .get("tool_id")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| profile.mill.tool.first().map(|t| t.id.as_str()))
+            .ok_or_else(|| "outline settings must name tool_id".to_string())?;
+        let quick = artifact_quick_swap(&artifact.settings);
+        let snap = if profile.output.dialect == "snapmaker" {
+            Some(snapmaker_settings(&profile, quick)?)
+        } else {
+            None
+        };
+        let resolved = resolve_mill_tool(&profile, tool_id, &artifact.settings)?;
+        if let Some(s) = snap.as_ref() {
+            spindle_percent(
+                crate::cam::Spindle::Percent(
+                    resolved.spindle_percent.round().clamp(0.0, 255.0) as u8
+                ),
+                s,
+            )?;
+        }
+        let pass_depth = outline_pass_depth(&artifact.settings, p.board.thickness)?;
+        let options = OutlineOptions {
+            tool: drill_mill_tool(&profile, &resolved, 1, snap.as_ref())?,
+            pass_depth_mm: pass_depth,
+            tabs: outline_tabs(&artifact.settings, p.board.thickness)?,
+            compensation: OutlineCompensation::Outside,
+            cutouts: false,
+        };
+        let cam = match snap.as_ref() {
+            Some(s) => snapmaker_drill_cam_profile(s),
+            None => mill_drill_cam_profile(&profile)?,
+        };
+        let plain = outline_gcode(p, &options, &cam)?;
+        match snap.as_ref() {
+            Some(s) => snapmaker_finalize(&plain, s)?,
+            None => plain,
+        }
+    } else {
+        legacy_outline_gcode_artifact(p)?
+    };
     Ok(GeneratedOutput::Text(text))
 }
 
@@ -1569,6 +1748,273 @@ mod generate_tests {
         let written = write_generated(dir.path(), &artifact, &output)?;
 
         assert_eq!(download_names, written);
+        Ok(())
+    }
+
+    const SNAPMAKER_A350T: &str = "snapmaker-2-a350t-200w-cnc";
+
+    fn assert_snapmaker_body(text: &str) -> Result<(), String> {
+        assert!(
+            text.starts_with(";Header Start\n"),
+            "expected Snapmaker header"
+        );
+        assert!(text.contains("M3 P"), "expected M3 P spindle");
+        assert!(
+            !text.lines().any(|l| l.contains('S') && !l.starts_with(';')),
+            "unexpected S spindle word"
+        );
+        Ok(())
+    }
+
+    fn track_project_for_isolation() -> Project {
+        let mut project = Project::default();
+        project.board.width = 20.0;
+        project.board.height = 20.0;
+        project.board.thickness = 1.6;
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "SIG".into(),
+            ..pcbcraft_doc::Net::default()
+        });
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 3,
+            net: 1,
+            start: pcbcraft_geom::Point::new(5.0, 10.0),
+            end: pcbcraft_geom::Point::new(15.0, 10.0),
+            width: 0.4,
+            layer: pcbcraft_doc::Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project
+    }
+
+    fn snapmaker_drill_project() -> Result<Project, String> {
+        let mut p = Project::default();
+        p.board.width = 40.0;
+        p.board.height = 30.0;
+        p.board.thickness = 1.6;
+        p.nets.push(pcbcraft_doc::Net {
+            id: 100,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.board.vias.push(pcbcraft_doc::Via {
+            preserved: Default::default(),
+            id: 1,
+            net: 100,
+            position: pcbcraft_geom::Point::new(10.0, 10.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+        });
+        p.board.holes.push(pcbcraft_doc::Hole {
+            id: 2,
+            position: pcbcraft_geom::Point::new(20.0, 15.0),
+            diameter: 1.0,
+            end: None,
+        });
+        p.board.holes.push(pcbcraft_doc::Hole {
+            id: 3,
+            position: pcbcraft_geom::Point::new(30.0, 20.0),
+            diameter: 2.0,
+            end: None,
+        });
+        let mut profile = crate::machine_profile::builtin_machine_profile(SNAPMAKER_A350T)?;
+        profile.mill.tool = vec![
+            pcbcraft_doc::MillTool {
+                id: "drill-0.3".into(),
+                diameter_mm: 0.3,
+                feed_mm_min: 300.0,
+                plunge_mm_min: 100.0,
+                spindle_percent: 100.0,
+            },
+            pcbcraft_doc::MillTool {
+                id: "drill-1.0".into(),
+                diameter_mm: 1.0,
+                feed_mm_min: 300.0,
+                plunge_mm_min: 100.0,
+                spindle_percent: 100.0,
+            },
+            pcbcraft_doc::MillTool {
+                id: "drill-2.0".into(),
+                diameter_mm: 2.0,
+                feed_mm_min: 300.0,
+                plunge_mm_min: 100.0,
+                spindle_percent: 100.0,
+            },
+        ];
+        p.machine_profiles.push(profile);
+        Ok(p)
+    }
+
+    #[test]
+    fn snapmaker_isolation_artifact_uses_machine_profile_header() -> Result<(), String> {
+        let project = track_project_for_isolation();
+        let artifact = Artifact {
+            id: 1,
+            name: "iso".into(),
+            kind: "isolation_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "side":"top",
+                "tool":{"diameter_mm":0.2,"feed_mm_min":300.0,"plunge_mm_min":100.0,"depth_mm":0.08,"passes":1,"spindle_rpm":18000}
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let out = generate(&project, &artifact)?;
+        let GeneratedOutput::Files(map) = out else {
+            return Err("expected files".into());
+        };
+        let body = map.values().next().ok_or("missing isolation file")?;
+        assert_snapmaker_body(body)?;
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_yields_one_file_per_profile_tool_with_header() -> Result<(), String>
+    {
+        let project = snapmaker_drill_project()?;
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3","drill-1.0","drill-2.0"]
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let out = generate(&project, &artifact)?;
+        let GeneratedOutput::Files(map) = out else {
+            return Err("expected files".into());
+        };
+        assert_eq!(map.len(), 3);
+        for body in map.values() {
+            assert_snapmaker_body(body)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_uses_machine_profile_header() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let artifact = Artifact {
+            id: 1,
+            name: "outline".into(),
+            kind: "outline_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_id":"iso-0.2",
+                "pass_depth_mm":0.5
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "outline.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let out = generate(&project, &artifact)?;
+        let GeneratedOutput::Text(body) = out else {
+            return Err("expected text".into());
+        };
+        assert_snapmaker_body(&body)?;
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_board_larger_than_work_area() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 100.0;
+        project.board.height = 340.0;
+        project.board.thickness = 1.6;
+        let artifact = Artifact {
+            id: 1,
+            name: "outline".into(),
+            kind: "outline_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_id":"iso-0.2",
+                "pass_depth_mm":0.5
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "outline.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(
+            err.contains("work area") || err.contains("outside"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_spindle_percent_below_range() -> Result<(), String> {
+        let project = snapmaker_drill_project()?;
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3"],
+                "spindle_percent":40.0
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("50 to 100"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_isolation_artifact_refuses_depth_past_board_thickness() -> Result<(), String> {
+        let project = track_project_for_isolation();
+        let artifact = Artifact {
+            id: 1,
+            name: "iso".into(),
+            kind: "isolation_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "side":"top",
+                "tool":{"diameter_mm":0.2,"feed_mm_min":300.0,"plunge_mm_min":100.0,"depth_mm":5.0,"passes":1,"spindle_rpm":18000}
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("deeper than"), "{err}");
         Ok(())
     }
 }

@@ -14,12 +14,33 @@
 //!
 //! # Do not
 //! - Do not read or write a file here; the caller owns the bytes.
-use pcbcraft_sim::WaveSet;
+use pcbcraft_sim::{MAX_SAMPLES, MAX_WAVES, WaveSet, Waveform};
 
 /// Writes the waveforms as CSV text.
 pub fn write_wave_csv(waves: &WaveSet) -> Result<String, String> {
-    let _ = waves;
-    Err("not built yet: SIM-0-15 (#485)".to_string())
+    let list = waves.waves();
+    if list.is_empty() {
+        return Ok("time (s)\n".to_string());
+    }
+    let (_, times) = shared_times(list)?;
+    let mut out = String::from("time (s)");
+    for wave in list {
+        out.push(',');
+        out.push_str(&csv_header_cell(&wave_header_label(
+            wave.name(),
+            wave.unit(),
+        )));
+    }
+    out.push('\n');
+    for (row, time) in times.iter().enumerate() {
+        out.push_str(&format_sample(*time)?);
+        for wave in list {
+            out.push(',');
+            out.push_str(&format_sample(wave.values()[row])?);
+        }
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 /// Reads CSV text written by [`write_wave_csv`].
@@ -27,6 +48,151 @@ pub fn write_wave_csv(waves: &WaveSet) -> Result<String, String> {
 /// # Rules
 /// - Bounded by `MAX_SAMPLES` and `MAX_WAVES`; a ragged row or a bad number is refused.
 pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
-    let _ = text;
-    Err("not built yet: SIM-0-15 (#485)".to_string())
+    let mut lines = text.lines();
+    let header_line = lines
+        .next()
+        .ok_or_else(|| "row 1: missing header".to_string())?;
+    let header = split_csv_line(header_line);
+    if header.is_empty() || header[0] != "time (s)" {
+        return Err("row 1: first column must be time (s)".to_string());
+    }
+    if header.len() - 1 > MAX_WAVES {
+        return Err(format!("row 1: at most {MAX_WAVES} waveforms"));
+    }
+    let mut names_units = Vec::with_capacity(header.len() - 1);
+    for cell in &header[1..] {
+        names_units.push(parse_wave_header(cell)?);
+    }
+    let cols = header.len();
+    let mut times: Vec<f64> = Vec::new();
+    let mut columns: Vec<Vec<f64>> = vec![Vec::new(); names_units.len()];
+    for (offset, line) in lines.enumerate() {
+        let row = offset + 2;
+        if times.len() >= MAX_SAMPLES {
+            return Err(format!("row {row}: at most {MAX_SAMPLES} samples"));
+        }
+        let fields = split_csv_line(line);
+        if fields.len() != cols {
+            return Err(format!(
+                "row {row}: expected {cols} columns, got {}",
+                fields.len()
+            ));
+        }
+        let t = parse_sample(&fields[0]).map_err(|why| format!("row {row}: {why}"))?;
+        times.push(t);
+        for (col, field) in fields.iter().skip(1).enumerate() {
+            let v = parse_sample(field).map_err(|why| format!("row {row}: {why}"))?;
+            columns[col].push(v);
+        }
+    }
+    let mut set = WaveSet::default();
+    for ((name, unit), values) in names_units.into_iter().zip(columns) {
+        set.push(Waveform::listed(&name, &unit, times.clone(), values)?)?;
+    }
+    Ok(set)
+}
+
+fn wave_header_label(name: &str, unit: &str) -> String {
+    format!("{name} ({unit})")
+}
+
+fn csv_header_cell(label: &str) -> String {
+    if label.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", label.replace('"', "\"\""))
+    } else {
+        label.to_string()
+    }
+}
+
+fn parse_wave_header(cell: &str) -> Result<(String, String), String> {
+    let Some(open) = cell.rfind(" (") else {
+        return Err(format!("column {cell} is not name (unit)"));
+    };
+    if !cell.ends_with(')') {
+        return Err(format!("column {cell} is not name (unit)"));
+    }
+    let name = cell[..open].to_string();
+    let unit = cell[open + 2..cell.len() - 1].to_string();
+    if name.is_empty() || unit.is_empty() {
+        return Err(format!("column {cell} is not name (unit)"));
+    }
+    Ok((name, unit))
+}
+
+fn shared_times(waves: &[Waveform]) -> Result<(usize, Vec<f64>), String> {
+    let first = &waves[0];
+    let rows = first.values().len();
+    let mut times = Vec::with_capacity(rows);
+    for i in 0..rows {
+        times.push(
+            first
+                .time(i)
+                .ok_or_else(|| "a waveform has no time for each value".to_string())?,
+        );
+    }
+    for wave in &waves[1..] {
+        if wave.values().len() != rows {
+            return Err("waveforms do not share one time axis".to_string());
+        }
+        for (i, expected) in times.iter().enumerate() {
+            let got = wave
+                .time(i)
+                .ok_or_else(|| "a waveform has no time for each value".to_string())?;
+            if got != *expected {
+                return Err("waveforms do not share one time axis".to_string());
+            }
+        }
+    }
+    Ok((rows, times))
+}
+
+fn format_sample(value: f64) -> Result<String, String> {
+    if !value.is_finite() {
+        return Err("a sample is not a finite number".to_string());
+    }
+    if value == 0.0 {
+        return Ok("0.00000000e0".to_string());
+    }
+    let raw = format!("{value:.8e}");
+    let Some((mantissa, exp)) = raw.split_once('e') else {
+        return Err("could not format a sample".to_string());
+    };
+    let exp = exp.trim_start_matches('+');
+    Ok(format!("{mantissa}e{exp}"))
+}
+
+fn parse_sample(text: &str) -> Result<f64, String> {
+    text.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| format!("{text} is not a finite number"))
+}
+
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+        } else if ch == ',' {
+            fields.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    fields.push(current);
+    fields
 }

@@ -19,6 +19,14 @@ fn text(error: SimError) -> String {
     error.to_string()
 }
 
+fn circuit_refusal<T>(result: Result<T, SimError>, word: &str) -> Result<(), String> {
+    match result {
+        Err(SimError::Circuit(message)) if message.contains(word) => Ok(()),
+        Err(other) => Err(other.to_string()),
+        Ok(_) => Err(format!("wanted a refusal naming {word}")),
+    }
+}
+
 fn r(name: &str, a: usize, b: usize, ohms: f64) -> Element {
     Element::Resistor {
         name: name.to_string(),
@@ -117,6 +125,81 @@ fn the_operating_point_agrees_with_the_dc_solver() -> Result<(), String> {
         near(&want.name, got.amps, want.amps, 1e-9)?;
     }
     Ok(())
+}
+
+fn dc_cap_is_open_divider() -> Result<Netlist, String> {
+    build(
+        3,
+        vec![
+            v("V1", 1, 10.0),
+            r("R1", 1, 2, 1000.0),
+            r("R2", 2, 0, 1000.0),
+            c("C1", 2, 0, 1e-6),
+        ],
+    )
+}
+
+fn dc_cap_alone() -> Result<Netlist, String> {
+    build(
+        3,
+        vec![v("V1", 1, 10.0), r("R1", 1, 0, 1000.0), c("C2", 1, 2, 1e-6)],
+    )
+}
+
+#[test]
+fn dc_fixtures_pass_through_the_adapter() -> Result<(), String> {
+    let divider = dc_cap_is_open_divider()?;
+    near(
+        "divider node 2",
+        Dune.operating_point(&divider).map_err(text)?.node_volts[2],
+        5.0,
+        1e-6,
+    )?;
+    match Dune.operating_point(&dc_cap_alone()?) {
+        Err(SimError::Circuit(message)) if message.contains("C2") && message.contains("node 2") => {
+        }
+        other => return Err(format!("a floating node was solved: {other:?}")),
+    }
+    let short = build(
+        3,
+        vec![v("V1", 1, 10.0), l("L1", 1, 2, 1e-3), r("R1", 2, 0, 1000.0)],
+    )?;
+    let solution = Dune.operating_point(&short).map_err(text)?;
+    near("inductor node 2", solution.node_volts[2], 10.0, 1e-6)?;
+    let through = solution
+        .source_currents
+        .iter()
+        .find(|s| s.name == "L1")
+        .ok_or("no current for L1")?;
+    near("L1 current", through.amps, 0.01, 1e-9)?;
+    let loop_of = build(2, vec![v("V1", 1, 1.0), l("L1", 1, 0, 1e-3)])?;
+    match Dune.operating_point(&loop_of) {
+        Err(SimError::Circuit(message))
+            if message.contains("V1") && message.contains("L1") && message.contains("loop") => {}
+        other => return Err(format!("the loop was solved: {other:?}")),
+    }
+    let mut frame = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
+    frame.set_wave("V1", SourceWave::parse("step 0 5 0")?)?;
+    let mut run = Dune.transient(&frame, US, US).map_err(text)?;
+    near(
+        "step at time zero",
+        run.node_volts(1).ok_or("no node 1")?,
+        0.0,
+        1e-9,
+    )?;
+    run.advance_to(1_000).map_err(text)?;
+    near(
+        "step after the edge",
+        run.node_volts(1).ok_or("no node 1")?,
+        5.0,
+        1e-9,
+    )?;
+    near(
+        "DC value of the source",
+        Dune.operating_point(&frame).map_err(text)?.node_volts[1],
+        9.0,
+        1e-9,
+    )
 }
 
 #[test]
@@ -242,13 +325,50 @@ fn circuits_the_engine_would_solve_silently_are_refused() -> Result<(), String> 
 }
 
 #[test]
+fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
+    let net = rc()?;
+    circuit_refusal(
+        Dune.transient(&net, US, (MAX_STEPS as u64 + 1) * US)
+            .map(|_| ()),
+        "MAX_STEPS",
+    )?;
+    circuit_refusal(Dune.transient(&net, 0, US).map(|_| ()), "time step")?;
+    circuit_refusal(Dune.transient(&net, 2 * US, US).map(|_| ()), "time step")?;
+    let mut wide = Netlist::new(30)?;
+    for node in 1..30 {
+        wide.add(Element::Resistor {
+            name: format!("R{node}"),
+            a: node,
+            b: 0,
+            ohms: 1.0,
+        })?;
+    }
+    circuit_refusal(
+        Dune.transient(&wide, US, 200_000_000_000).map(|_| ()),
+        "MAX_SAMPLES",
+    )?;
+    let mut big = Netlist::new(200)?;
+    for node in 1..200 {
+        big.add(Element::Resistor {
+            name: format!("R{node}"),
+            a: node,
+            b: 0,
+            ohms: 1.0,
+        })?;
+    }
+    circuit_refusal(
+        Dune.transient(&big, US, 15_000_000_000).map(|_| ()),
+        "sparse",
+    )?;
+    let mut pulse = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
+    pulse.set_wave("V1", SourceWave::parse("pulse 0 3.3 0 10n 10n 500n 0")?)?;
+    circuit_refusal(Dune.transient(&pulse, 2_000, 1_000_000).map(|_| ()), "V1")?;
+    Ok(())
+}
+
+#[test]
 fn bounds_and_misuse_are_refused_by_name() -> Result<(), String> {
     let net = rc()?;
-    match Dune.transient(&net, US, (MAX_STEPS as u64 + 1) * US) {
-        Err(SimError::Circuit(message)) if message.contains("MAX_STEPS") => {}
-        Err(other) => return Err(other.to_string()),
-        Ok(_) => return Err("a run over MAX_STEPS started".to_string()),
-    }
     let mut run = Dune.transient(&net, 10 * US, 5 * MS).map_err(text)?;
     run.advance_to(MS).map_err(text)?;
     for (got, want) in [

@@ -7,7 +7,6 @@
 //! - Alignment groups are two or more parts with centres within `ALIGN_TOLERANCE_MM` on x or y.
 //! - `unrouted_mm` is open copper length and `unrouted` counts open airwires.
 //! - `layout.place_apply` refuses a stale revision when one is passed.
-//!
 //! # Dependencies
 //! - crates/engine/src/scope.rs
 //! - crates/engine/src/wirelength.rs

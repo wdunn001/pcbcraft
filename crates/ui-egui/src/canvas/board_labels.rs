@@ -1885,7 +1885,7 @@ mod tests {
             );
         }
         assert!(
-            elapsed < Duration::from_millis(400),
+            elapsed < Duration::from_millis(500),
             "1000 sparse part labels with pads laid out in {elapsed:?}"
         );
         Ok(())

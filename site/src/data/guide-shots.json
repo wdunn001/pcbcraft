@@ -1,14 +1,5 @@
 {
-  "_note": "Crops for the user guide images in src/assets/guide/. source is a capture name from `cargo xtask screenshots`; crop is [x, y, width, height] in pixels of the 1920 by 1240 window. The alt text lives in the guide pages, next to each image. `social` is the 1200 by 630 card for og:image and twitter:image. Rebuild with `node scripts/make-screens.mjs --captures DIR`.",
-  "social": {
-    "source": "showcase-layout",
-    "crop": [
-      380,
-      255,
-      1200,
-      630
-    ]
-  },
+  "_note": "Crops for the user guide images in src/assets/guide/. source is a capture name from `cargo xtask screenshots`; crop is [x, y, width, height] in pixels of the 1920 by 1240 window. The alt text lives in the guide pages, next to each image. Rebuild with `node scripts/make-screens.mjs --captures DIR`.",
   "images": {
     "board-routed": {
       "source": "showcase-layout",

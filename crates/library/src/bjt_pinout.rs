@@ -214,6 +214,39 @@ mod tests {
     use crate::bipolar_generator::{BipolarRatings, generate_bipolar};
 
     #[test]
+    fn each_named_preset_uses_the_pad_numbers_it_advertises() -> Result<(), String> {
+        let expected = [
+            (BipolarPackage::Sot23, "sot23-bec", 1_u32, 2, 3),
+            (BipolarPackage::To92, "to92-ebc", 2, 1, 3),
+            (BipolarPackage::To92, "to92-cbe", 2, 3, 1),
+        ];
+        for (package, id, base, emitter, collector) in expected {
+            let Some(preset) = bjt_pinout_by_id(package, id) else {
+                return Err(format!("preset {id} is missing"));
+            };
+            if preset.base_pad != base {
+                return Err(format!(
+                    "{id} base pad should be {base}, got {}",
+                    preset.base_pad
+                ));
+            }
+            if preset.emitter_pad != emitter {
+                return Err(format!(
+                    "{id} emitter pad should be {emitter}, got {}",
+                    preset.emitter_pad
+                ));
+            }
+            if preset.collector_pad != collector {
+                return Err(format!(
+                    "{id} collector pad should be {collector}, got {}",
+                    preset.collector_pad
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn every_offered_pinout_matches_its_footprint_for_npn_and_pnp() -> Result<(), String> {
         for polarity in [BipolarPolarity::Npn, BipolarPolarity::Pnp] {
             for package in [BipolarPackage::Sot23, BipolarPackage::To92] {

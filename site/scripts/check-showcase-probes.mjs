@@ -16,7 +16,7 @@ test('showcase probe captures are in the screen catalog with DC alt text', () =>
     assert.match(entry.alt, /DC/i, `${id} alt mentions DC`);
     assert.match(entry.alt, /probe/i, `${id} alt mentions probes`);
   }
-  assert.equal(catalog.slots['feature-rules'], 'showcase-analyze', 'rules hero uses Analyze');
+  assert.equal(catalog.slots['feature-rules'], 'rules', 'rules hero uses the net-classes rules capture');
 });
 
 test('marketing pages claim DC probe readings only', () => {

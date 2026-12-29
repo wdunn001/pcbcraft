@@ -32,8 +32,6 @@ enum Go {
     Schematic,
     /// The Layout tab.
     Layout,
-    /// The Rules page.
-    Rules,
 }
 
 impl Go {
@@ -42,7 +40,6 @@ impl Go {
         match self {
             Go::Schematic => "analyze.go.schematic",
             Go::Layout => "analyze.go.layout",
-            Go::Rules => "analyze.go.rules",
         }
     }
 }
@@ -486,7 +483,7 @@ fn spec(page: Page) -> &'static PageSpec {
         Page::Firmware => &FIRMWARE,
         Page::Hitl => &HITL,
         Page::IdeLink => &IDE_LINK,
-        Page::Checks | Page::NetClasses | Page::Pending => &PLAIN,
+        Page::Checks | Page::NetClasses | Page::RuleSets | Page::Pending => &PLAIN,
         // Tab routing uses `analyze_eye_center` instead; this arm keeps `spec` exhaustive.
         Page::EyeDiagram => &PLAIN,
     }
@@ -502,9 +499,7 @@ impl App {
     pub(super) fn analyze_pending_center(&mut self, ui: &mut egui::Ui, page: Page) {
         if page == Page::Pending {
             let entry = self.analyze.entry;
-            let rules = entry == Entry::RuleSets;
             let title = entry.words().0;
-            let mut go = false;
             card(
                 ui,
                 &title,
@@ -512,29 +507,14 @@ impl App {
                 |_| {},
                 |ui| {
                     ui.add_space(8.0);
-                    if rules {
-                        go = empty_state(
-                            ui,
-                            icons::GEAR,
-                            &t!("analyze.pending.empty"),
-                            &t!("analyze.pending.rules_message"),
-                            &words(Go::Rules.key()),
-                            &words(&format!("{}.tip", Go::Rules.key())),
-                        )
-                        .clicked();
-                    } else {
-                        plain_empty(
-                            ui,
-                            &t!("analyze.pending.empty"),
-                            &t!("analyze.pending.message"),
-                        );
-                    }
+                    plain_empty(
+                        ui,
+                        &t!("analyze.pending.empty"),
+                        &t!("analyze.pending.message"),
+                    );
                     ui.add_space(8.0);
                 },
             );
-            if go {
-                self.change_tab(Tab::Rules);
-            }
             return;
         }
         let mut target: Option<Go> = None;
@@ -573,7 +553,6 @@ impl App {
         match target {
             Some(Go::Schematic) => self.change_tab(Tab::Schematic),
             Some(Go::Layout) => self.change_tab(Tab::Pcb),
-            Some(Go::Rules) => self.change_tab(Tab::Rules),
             None => {}
         }
     }
