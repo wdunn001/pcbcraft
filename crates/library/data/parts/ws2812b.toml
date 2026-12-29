@@ -17,6 +17,7 @@ dock_category = "led"
 vdd_min = "3.5 V"
 vdd_max = "5.3 V"
 vih_min = "0.7 VDD"
+idd_white_max = "60 mA"
 
 [[package]]
 id = "led5050"

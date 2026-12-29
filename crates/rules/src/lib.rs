@@ -39,6 +39,7 @@ mod net_pair_leg;
 mod pad_kinds;
 mod pair_properties;
 mod parallel_crosstalk;
+mod part_ratings;
 mod peripheral;
 mod return_path;
 mod si_codes;
@@ -192,6 +193,8 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("testpoint_coverage", "warning"),
     ("peripheral_instance_conflict", "error"),
     ("missing_companion", "warning"),
+    ("supply_current_total", "info"),
+    ("logic_level_high", "warning"),
     ("acute_angle", "warning"),
     ("track_radius", "error"),
     ("probe_out_of_range", "warning"),
@@ -1629,6 +1632,7 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         }
     }
     result.extend(decoupling::missing_decoupling(project));
+    result.extend(part_ratings::part_ratings(project));
     result.extend(esd_device_far_findings(project));
     // Rules stored on the project. The built-in interface checks are not part of the live checks.
     if !project.companion_rules.is_empty() {
