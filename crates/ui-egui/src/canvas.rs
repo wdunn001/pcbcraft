@@ -69,6 +69,85 @@ pub(crate) fn symbol_outline(c: &Component, camera: Camera, rect: Rect) -> (Rect
     bounds.extend_with(center + Vec2::new(0.0, label_offset + 20.0));
     (drawn, bounds.expand(OUTLINE_MARGIN))
 }
+
+/// Screen anchors for a footprint's reference above and value below the courtyard.
+fn board_part_label_anchors(
+    f: &pcbcraft_doc::Footprint,
+    p: &Project,
+    boxes: Option<&(Vec<Pos2>, Vec<Pos2>)>,
+    camera: Camera,
+    rect: Rect,
+    gap: f32,
+) -> (Pos2, Pos2) {
+    if let Some((_, courtyard)) = boxes {
+        let top = courtyard.iter().fold(f32::INFINITY, |m, q| m.min(q.y));
+        let bottom = courtyard.iter().fold(f32::NEG_INFINITY, |m, q| m.max(q.y));
+        let mid = courtyard.iter().map(|q| q.x).sum::<f32>() / courtyard.len().max(1) as f32;
+        return (Pos2::new(mid, top - gap), Pos2::new(mid, bottom + gap));
+    }
+    let points = f
+        .drawing_points(p)
+        .into_iter()
+        .map(|point| f.turn(point))
+        .collect::<Vec<_>>();
+    let min = points
+        .iter()
+        .fold(Point::new(f64::INFINITY, f64::INFINITY), |m, q| {
+            Point::new(m.x.min(q.x), m.y.min(q.y))
+        });
+    let max = points
+        .iter()
+        .fold(Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY), |m, q| {
+            Point::new(m.x.max(q.x), m.y.max(q.y))
+        });
+    let label_x = (min.x + max.x) / 2.0;
+    let (top_y, bottom_y) = if camera.up {
+        (max.y, min.y)
+    } else {
+        (min.y, max.y)
+    };
+    let reference_at =
+        camera.screen(f.position.offset(Point::new(label_x, top_y)), rect) - Vec2::new(0.0, gap);
+    let value_at =
+        camera.screen(f.position.offset(Point::new(label_x, bottom_y)), rect) + Vec2::new(0.0, gap);
+    (reference_at, value_at)
+}
+
+/// Bounding rectangles of pads in screen space for label clearance.
+fn footprint_pad_obstacles(
+    f: &pcbcraft_doc::Footprint,
+    camera: Camera,
+    rect: Rect,
+) -> Vec<board_labels::PadObstacle> {
+    f.pads
+        .iter()
+        .filter_map(|pad| {
+            let outline: Vec<Pos2> = pad
+                .outline_points()
+                .into_iter()
+                .map(|q| camera.screen(f.place(q), rect))
+                .collect();
+            let mut bounds = Rect::NOTHING;
+            for q in outline {
+                bounds = bounds.union(Rect::from_center_size(q, Vec2::ZERO));
+            }
+            let through = pad.drill_capsule().is_some();
+            (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(board_labels::PadObstacle {
+                rect: bounds.expand(board_labels::LABEL_CLEARANCE_PAD_PX),
+                through,
+            })
+        })
+        .collect()
+}
+
+fn courtyard_screen_bounds(boxes: &(Vec<Pos2>, Vec<Pos2>)) -> Rect {
+    let mut bounds = Rect::NOTHING;
+    for q in &boxes.1 {
+        bounds = bounds.union(Rect::from_center_size(*q, Vec2::ZERO));
+    }
+    bounds
+}
+
 mod board_art;
 pub(crate) mod context;
 pub(crate) mod gestures;
@@ -80,6 +159,8 @@ mod pick;
 /// Side of the ruler strips at the canvas top and left, shared with the floating
 /// view controls so they sit inside the margin the rulers leave.
 pub(crate) const RULER_SIZE: f32 = 22.0;
+mod board_labels;
+pub(crate) use board_labels::edge_gap_px;
 pub(crate) mod sheet;
 pub(crate) mod text_style;
 mod underlay;
@@ -974,6 +1055,8 @@ impl App {
             Tool::Pad => t!("board.canvas.pad_click_to_place"),
             Tool::SheetText => t!("board.canvas.click_to_place_text"),
             Tool::SheetShape(_) => t!("board.canvas.click_to_draw_shape"),
+            Tool::SheetDimension => t!("board.canvas.click_to_place_dimension"),
+            Tool::SheetPartTable => t!("board.canvas.click_to_place_part_table"),
         };
         if !matches!(self.tool, Tool::Select) {
             painter.text(
@@ -1123,6 +1206,14 @@ impl App {
                         }
                     }
                 }
+                Tool::SheetDimension => {
+                    if let Some(start) = self.sheet_shape_start {
+                        let stroke = Stroke::new(1.0, self.accent());
+                        let a = camera.screen(start, rect);
+                        let b = camera.screen(snapped, rect);
+                        painter.line_segment([a, b], stroke);
+                    }
+                }
                 Tool::SheetShape(kind) => {
                     if let Some(start) = self.sheet_shape_start {
                         let stroke = Stroke::new(1.0, self.accent());
@@ -1196,6 +1287,7 @@ impl App {
                 Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Line)
                     | Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Rect)
                     | Tool::SheetShape(sheet_shape_tool::SheetShapeKind::Circle)
+                    | Tool::SheetDimension
             )
             && let Some(p) = ui.input(|i| i.pointer.press_origin())
         {
@@ -1213,17 +1305,23 @@ impl App {
             self.end_route_drag(pos, camera.zoom);
         }
         if response.drag_stopped_by(egui::PointerButton::Primary)
-            && let Tool::SheetShape(kind) = self.tool
-            && matches!(
-                kind,
-                sheet_shape_tool::SheetShapeKind::Line
-                    | sheet_shape_tool::SheetShapeKind::Rect
-                    | sheet_shape_tool::SheetShapeKind::Circle
-            )
             && let (Some(from), Some(to)) = (self.sheet_shape_start, cursor)
             && from.distance(to) >= 0.5 / f64::from(camera.zoom)
         {
-            self.sheet_shape_place_two(kind, from, to);
+            match self.tool {
+                Tool::SheetShape(kind)
+                    if matches!(
+                        kind,
+                        sheet_shape_tool::SheetShapeKind::Line
+                            | sheet_shape_tool::SheetShapeKind::Rect
+                            | sheet_shape_tool::SheetShapeKind::Circle
+                    ) =>
+                {
+                    self.sheet_shape_place_two(kind, from, to);
+                }
+                Tool::SheetDimension => self.sheet_dimension_place_two(from, to),
+                _ => {}
+            }
         }
         let pressed_at = ui
             .input(|i| i.pointer.press_origin())
@@ -2174,6 +2272,8 @@ impl App {
             Tool::Port => self.place_hierarchy_port(pos),
             Tool::SheetText => self.place_sheet_text(pos),
             Tool::SheetShape(kind) => self.sheet_shape_click(kind, pos),
+            Tool::SheetDimension => self.sheet_dimension_click(pos),
+            Tool::SheetPartTable => self.sheet_table_click(pos),
             Tool::BusEntry => self.place_bus_entry(pos),
             Tool::Pad => self.place_pad_click(pos),
             Tool::Keepout => {}
@@ -2985,6 +3085,99 @@ impl App {
                 );
             }
         }
+        let label_gap = edge_gap_px(camera.zoom);
+        let mut footprint_screen_boxes: HashMap<Id, (Vec<Pos2>, Vec<Pos2>)> = HashMap::new();
+        for f in p.board.footprints.iter().filter(|f| self.part_shown(f)) {
+            if let Some(boxes) = Self::footprint_boxes(f, rect, camera) {
+                footprint_screen_boxes.insert(f.id, boxes);
+            }
+        }
+        let mut label_work: Vec<board_labels::PartLabelDraft> = Vec::new();
+        for f in p
+            .board
+            .footprints
+            .iter()
+            .filter(|f| self.part_shown(f) && self.part_labels_shown(f))
+        {
+            let Some(c) = p.component(f.component) else {
+                continue;
+            };
+            let boxes = footprint_screen_boxes.get(&f.id);
+            let (ref_natural, val_natural) =
+                board_part_label_anchors(f, p, boxes, camera, rect, label_gap);
+            let own_body = boxes.map(courtyard_screen_bounds).unwrap_or(Rect::NOTHING);
+            label_work.push(board_labels::PartLabelDraft {
+                footprint_id: f.id,
+                mount_side: self.mount_layer(f),
+                reference: c.reference.clone(),
+                value: c.value.clone(),
+                ref_natural,
+                val_natural,
+                own_body,
+            });
+        }
+        let footprint_pad_rects: Vec<(Id, Layer, Vec<board_labels::PadObstacle>)> = p
+            .board
+            .footprints
+            .iter()
+            .filter(|f| self.part_pads_shown(f))
+            .map(|f| {
+                (
+                    f.id,
+                    self.mount_layer(f),
+                    footprint_pad_obstacles(f, camera, rect),
+                )
+            })
+            .collect();
+        let neighbour_bodies: Vec<board_labels::NeighbourBody> = p
+            .board
+            .footprints
+            .iter()
+            .filter(|f| self.part_shown(f))
+            .filter_map(|f| {
+                let boxes = footprint_screen_boxes.get(&f.id)?;
+                let courtyard = courtyard_screen_bounds(boxes);
+                Some(board_labels::NeighbourBody {
+                    footprint_id: f.id,
+                    mount_side: self.mount_layer(f),
+                    rect: courtyard,
+                })
+            })
+            .collect();
+        let near_view = if self.pcb.mirror {
+            pcbcraft_doc::Layer::Back
+        } else {
+            pcbcraft_doc::Layer::Front
+        };
+        let near_mount = crate::stack_view::mount_copper(copper_count, near_view);
+        label_work.sort_by(|a, b| {
+            let rank = |side: Layer| usize::from(side != near_mount);
+            rank(a.mount_side)
+                .cmp(&rank(b.mount_side))
+                .then(a.footprint_id.cmp(&b.footprint_id))
+        });
+        let zoom = camera.zoom;
+        let mut measure = |text: &str, slot: board_labels::LabelSlot, role: TextRole| {
+            let galley = painter.layout_no_wrap(
+                text.to_owned(),
+                role_font(role, zoom),
+                Color32::PLACEHOLDER,
+            );
+            slot.align
+                .anchor_size(slot.at, galley.size())
+                .expand(board_labels::LABEL_CLEARANCE_PAD_PX)
+        };
+        let label_plans = board_labels::layout_part_labels(
+            &label_work,
+            &footprint_pad_rects,
+            &neighbour_bodies,
+            &mut measure,
+        );
+        let label_plan: std::collections::HashMap<Id, board_labels::PartLabelPlan> = label_work
+            .into_iter()
+            .zip(label_plans)
+            .map(|(draft, plan)| (draft.footprint_id, plan))
+            .collect();
         for f in stack.far_to_near(
             p.board.footprints.iter().filter(|f| self.part_shown(f)),
             |f| crate::stack_view::mount_copper(copper_count, f.board_side()),
@@ -2993,32 +3186,6 @@ impl App {
             let on_bottom = f.board_side() != Layer::Front;
             let mount = crate::stack_view::mount_copper(copper_count, f.board_side());
             let pad_alpha = stack.copper_alpha(mount);
-            let points = f
-                .drawing_points(p)
-                .into_iter()
-                .map(|point| f.turn(point))
-                .collect::<Vec<_>>();
-            let min = points
-                .iter()
-                .fold(Point::new(f64::INFINITY, f64::INFINITY), |m, p| {
-                    Point::new(m.x.min(p.x), m.y.min(p.y))
-                });
-            let max = points
-                .iter()
-                .fold(Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY), |m, p| {
-                    Point::new(m.x.max(p.x), m.y.max(p.y))
-                });
-            let label_x = (min.x + max.x) / 2.0;
-            // The reference reads above the part and the value below it on screen.
-            let (top_y, bottom_y) = if camera.up {
-                (max.y, min.y)
-            } else {
-                (min.y, max.y)
-            };
-            let reference_at = camera.screen(f.position.offset(Point::new(label_x, top_y)), rect)
-                - Vec2::new(0.0, 12.0);
-            let value_at = camera.screen(f.position.offset(Point::new(label_x, bottom_y)), rect)
-                + Vec2::new(0.0, 12.0);
             let silk_fade = stack.silk_alpha(on_bottom) * self.silk_view_alpha(on_bottom);
             let color = if let Some(kind) = self.compare_tint.get(&f.id).copied() {
                 self.compare_kind_color(kind)
@@ -3150,33 +3317,58 @@ impl App {
             }
             if self.part_labels_shown(f)
                 && let Some(c) = p.component(f.component)
+                && let Some(plan) = label_plan.get(&f.id)
             {
-                let (above, below) = boxes.as_ref().map_or((reference_at, value_at), |(_, y)| {
-                    let top = y.iter().fold(f32::INFINITY, |m, q| m.min(q.y));
-                    let bottom = y.iter().fold(f32::NEG_INFINITY, |m, q| m.max(q.y));
-                    let mid = y.iter().map(|q| q.x).sum::<f32>() / y.len().max(1) as f32;
-                    (Pos2::new(mid, top - 5.0), Pos2::new(mid, bottom + 4.0))
-                });
-                painter.text(
-                    above,
-                    Align2::CENTER_BOTTOM,
-                    &c.reference,
-                    role_font(TextRole::BoardReference, camera.zoom),
-                    art.text.linear_multiply(silk_fade * lit),
-                );
-                painter.text(
-                    below,
-                    Align2::CENTER_TOP,
-                    &c.value,
-                    role_font(TextRole::BoardValue, camera.zoom),
-                    art.muted.linear_multiply(silk_fade * lit),
-                );
+                if let Some(reference) = plan.reference {
+                    painter.text(
+                        reference.at,
+                        reference.align,
+                        &c.reference,
+                        role_font(TextRole::BoardReference, camera.zoom),
+                        art.text.linear_multiply(silk_fade * lit),
+                    );
+                }
+                if let Some(value) = plan.value {
+                    painter.text(
+                        value.at,
+                        value.align,
+                        &c.value,
+                        role_font(TextRole::BoardValue, camera.zoom),
+                        art.muted.linear_multiply(silk_fade * lit),
+                    );
+                }
             }
             if self.selected == Some(f.id)
                 && let Some((_, courtyard)) = &boxes
             {
                 self.paint_selection_box(painter, courtyard);
             }
+        }
+        if let Some(selected_id) = self.selected
+            && let Some(f) = p
+                .board
+                .footprints
+                .iter()
+                .find(|footprint| footprint.id == selected_id)
+            && self.part_shown(f)
+            && self.part_labels_shown(f)
+            && let Some(c) = p.component(f.component)
+            && let Some(plan) = label_plan.get(&f.id)
+            && plan.reference.is_none()
+        {
+            let on_bottom = f.board_side() != Layer::Front;
+            let silk_fade = stack.silk_alpha(on_bottom) * self.silk_view_alpha(on_bottom);
+            let lit = self.lit_alpha(self.mount_layer(f));
+            let boxes = Self::footprint_boxes(f, rect, camera);
+            let (ref_natural, _) =
+                board_part_label_anchors(f, p, boxes.as_ref(), camera, rect, label_gap);
+            painter.text(
+                ref_natural,
+                Align2::CENTER_BOTTOM,
+                &c.reference,
+                role_font(TextRole::BoardReference, camera.zoom),
+                art.text.linear_multiply(silk_fade * lit),
+            );
         }
         for t in p.board.texts.iter().filter(|t| {
             sub_on(t.layer, crate::layer_visibility::SubLayer::Text)

@@ -44,6 +44,7 @@ fn board() -> Result<(Session, u64, u64, u64), Error> {
     // Make U1 pin 1 a power input, as an integrated circuit would have.
     for c in &mut s.project.components {
         if c.id == u1 {
+            c.kind = "mcu".into();
             for p in &mut c.pins {
                 if p.number == "1" {
                     p.electrical_type = "power_in".into();
@@ -955,6 +956,64 @@ fn place_suggest_is_deterministic() -> Result<(), Error> {
 }
 
 #[test]
+fn place_refuses_when_no_candidate_clears_other_parts() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    place(&mut s, u1, 50.0, 40.0)?;
+    place(&mut s, c1, 90.0, 40.0)?;
+    for (i, (radius, degrees)) in [3.0_f64, 4.0_f64]
+        .into_iter()
+        .flat_map(|radius| {
+            [
+                0.0_f64, 45.0_f64, 90.0_f64, 135.0_f64, 180.0_f64, 225.0_f64, 270.0_f64, 315.0_f64,
+            ]
+            .into_iter()
+            .map(move |deg| (radius, deg))
+        })
+        .enumerate()
+    {
+        let rid = id(&s.execute(
+            "component.add",
+            json!({
+                "kind": "resistor",
+                "reference": format!("R{}", i + 1),
+                "value": "blk",
+                "position": {"x": 0, "y": 0}
+            }),
+            None,
+        )?)?;
+        s.execute("board.sync", json!({}), None)?;
+        let rad = degrees.to_radians();
+        place(
+            &mut s,
+            rid,
+            50.0 + radius * rad.cos(),
+            40.0 + radius * rad.sin(),
+        )?;
+    }
+    s.execute(
+        "rules.decoupling_set",
+        json!({"max_distance_mm": 5.0}),
+        None,
+    )?;
+    let result = s.execute(
+        "layout.place_suggest",
+        json!({"satellite": c1, "anchor": u1, "rule": "decoupling"}),
+        None,
+    );
+    let Err(err) = result else {
+        return Err(Error::Invalid(
+            "decoupling placement must refuse when every candidate overlaps".into(),
+        ));
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains("clears other parts"),
+        "expected a clearance refusal, got: {msg}"
+    );
+    Ok(())
+}
+
+#[test]
 fn place_refuses_when_rule_cannot_be_met() -> Result<(), Error> {
     let (mut s, u1, c1, _) = board()?;
     place(&mut s, u1, 10.0, 10.0)?;
@@ -1012,6 +1071,91 @@ fn layout_rules_for_names_decoupling_anchor() -> Result<(), Error> {
 }
 
 #[test]
+fn decoupling_auto_anchor_uses_the_integrated_circuit_not_a_connector() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    place(&mut s, u1, 10.0, 10.0)?;
+    place(&mut s, c1, 20.0, 10.0)?;
+    let j1 = s
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "J1")
+        .map(|c| c.id)
+        .ok_or(Error::Invalid("no connector".into()))?;
+    for c in &mut s.project.components {
+        if c.id == j1 {
+            for p in &mut c.pins {
+                if p.number == "1" {
+                    p.electrical_type = "power_in".into();
+                }
+            }
+        }
+    }
+    s.project
+        .components
+        .sort_by_key(|c| match c.reference.as_str() {
+            "J1" => 0,
+            "U1" => 1,
+            _ => 2,
+        });
+    let r = s.execute("layout.rules_for", json!({"component": c1}), None)?["result"].clone();
+    assert_eq!(r["anchor"], json!(u1));
+    Ok(())
+}
+
+#[test]
+fn decoupling_auto_anchor_uses_an_ldo_not_a_connector() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    place(&mut s, u1, 10.0, 10.0)?;
+    place(&mut s, c1, 20.0, 10.0)?;
+    for c in &mut s.project.components {
+        if c.id == u1 {
+            c.kind = "ldo".into();
+        }
+    }
+    let r = s.execute("layout.rules_for", json!({"component": c1}), None)?["result"].clone();
+    assert_eq!(r["anchor"], json!(u1));
+    Ok(())
+}
+
+#[test]
+fn decoupling_auto_anchor_refuses_when_only_a_connector_has_supply() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    let j1 = s
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "J1")
+        .map(|c| c.id)
+        .ok_or(Error::Invalid("no connector".into()))?;
+    for c in &mut s.project.components {
+        if c.id == u1 {
+            c.kind = "connector".into();
+            for p in &mut c.pins {
+                if p.number == "1" {
+                    p.electrical_type = "passive".into();
+                }
+            }
+        }
+        if c.id == j1 {
+            for p in &mut c.pins {
+                if p.number == "1" {
+                    p.electrical_type = "power_in".into();
+                }
+            }
+        }
+    }
+    place(&mut s, u1, 10.0, 10.0)?;
+    place(&mut s, c1, 20.0, 10.0)?;
+    let result = s.execute("layout.rules_for", json!({"component": c1}), None);
+    assert!(
+        result.is_err(),
+        "a connector alone is not a decoupling anchor"
+    );
+    Ok(())
+}
+
+#[test]
 fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
     let mut s = Session::default();
     s.project.auto_sync = false;
@@ -1052,14 +1196,26 @@ fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
     let limit = r["max_distance_mm"]
         .as_f64()
         .ok_or(Error::Invalid("no limit".into()))?;
-    for cand in r["candidates"]
+    let candidates = r["candidates"]
         .as_array()
-        .ok_or(Error::Invalid("no list".into()))?
-    {
+        .ok_or(Error::Invalid("no list".into()))?;
+    assert!(!candidates.is_empty(), "should have at least one candidate");
+    for cand in candidates {
         let dist = cand["distance_mm"]
             .as_f64()
             .ok_or(Error::Invalid("no distance".into()))?;
         assert!(dist <= limit + 1e-6, "crystal candidate too far");
     }
+    let best = candidates[0]["position"].clone();
+    s.execute(
+        "layout.place_apply",
+        json!({"component": y1, "position": best}),
+        None,
+    )?;
+    let pad = pad_distance(&s, u1, y1)?;
+    assert!(
+        pad <= limit + 1e-3,
+        "the crystal pads are {pad} mm apart after apply"
+    );
     Ok(())
 }

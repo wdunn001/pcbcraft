@@ -1,0 +1,32 @@
+---
+title: Simulate and analyze
+area: howto
+kind: howto
+---
+
+Open the {{ui:menu.view.analyze}} tab. The list on the left holds checks and analyses.
+
+![The Analyze tab with the list of analyses, the probe card and the empty scope.](shot:analyze-scope)
+
+## Read a voltage with a probe
+
+1. Give each part a simulation model first. There is no form for this yet.
+2. Choose {{ui:menu.help}}, then {{ui:menu.help.commands}}, and run component.field for each part.
+3. Use the key sim.model with R for a resistor or V for a source.
+4. On the {{ui:docks.workbench_tabs.schematic}} tab, click {{ui:toolbar.add}}, then {{ui:analyze.tool.probe}}.
+5. Click a pin, then press Esc.
+6. Open {{ui:menu.view.analyze}}. The {{ui:analyze.scope.probes}} card lists the DC voltage at each probe.
+
+Without models, a probe shows no reading and the card says why. Name the ground net GND.
+
+On the board, {{ui:analyze.tool.probe}} is under {{ui:toolbar.more}}.
+
+![The probe card listing one probe with no reading, because no part has a model.](shot:probe-card)
+
+## What is not there yet
+
+- The {{ui:analyze.scope.plot}} draws no waveforms. No simulation run feeds it.
+- The {{ui:analyze.entry.eye_diagram}} page is an estimate against a teaching mask.
+- {{ui:analyze.entry.firmware}}, {{ui:analyze.entry.hardware_link}} and {{ui:analyze.entry.ide_link}} are not built.
+
+Do not rely on these pages to prove that a circuit works.

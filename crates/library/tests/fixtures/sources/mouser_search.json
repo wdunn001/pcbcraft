@@ -2,7 +2,9 @@
   "SearchResults": {
     "Parts": [
       {
+        "MouserPartNumber": "71-CRCW060310K0FKEA",
         "ManufacturerPartNumber": "CRCW060310K0FKEA",
+        "Category": "Thick Film Resistors - SMD",
         "Manufacturer": "Vishay",
         "Description": "RES SMD 10K OHM 1% 1/10W 0603",
         "Availability": "45000 In Stock",

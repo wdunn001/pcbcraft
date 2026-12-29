@@ -1,0 +1,242 @@
+# Scenes behind the user guide in docs/guide/en/. Each `shot` writes the picture of that id.
+# The test reads this file, runs it against the app and then checks every control the guide names.
+# A step that no longer matches the app fails the test.
+# Update the pictures: PCBCRAFT_DOC_OUT=$PWD/site/src/assets/guide cargo test -p pcbcraft-ui-egui --features shots --lib shots::docs
+# Positions are in points of a 1440 by 900 window.
+
+scene start
+click PCBCraft start screen
+shot start-screen
+click Design setup wizard
+click Skip
+
+scene first-board
+click PCBCraft start screen
+click New design
+click Skip
+click #1 Library
+click 2-pin connector, Built in
+at 450 450
+click Resistor, Built in
+at 870 450
+click LED, Built in
+at 1020 450
+key Escape
+shot first-parts
+click Wire
+at 606 480
+at 763 461
+key W
+at 826 461
+at 989 449
+key W
+at 1052 449
+at 669 480
+key Escape
+shot first-wired
+tab layout
+key Home
+key Escape
+move 700 480
+wheel -250
+click J1, Power
+click Move
+at 626 470
+click R1, 1k
+click Move
+at 706 470
+click D1, LED
+click Move
+at 786 470
+key Escape
+key Home
+shot first-unrouted
+key X
+at 520 460
+at 689 460
+key X
+at 735 460
+at 859 460
+key X
+at 905 460
+at 566 460
+key Escape
+see 0 errors
+shot first-routed
+click File
+click Save as…
+at 805 467
+key Ctrl+A
+type {tmp}/first-board.pcbcraft
+at 612 505
+click File
+click Export
+click Copper and drill files
+click Export
+
+scene export
+open sample
+click File
+click Export
+click Copper and drill files
+shot export-gerber
+
+scene window
+open sample
+shot window
+click File
+click Open recent
+key Escape
+click Edit
+key Escape
+click View
+key Escape
+click Help
+click Tours
+key Escape
+click Help
+click Shortcuts
+
+scene schematic
+open sample
+at 718 420
+shot sch-selected
+key Escape
+click Add
+key Escape
+click #1 Library
+
+scene layout
+open sample
+tab layout
+shot layout-sample
+click Board shape
+shot board-shape
+key Escape
+click More
+shot layout-more
+key Escape
+rat 702 564
+key Escape
+click Cutout
+key Escape
+click Mounting hole
+key Escape
+click Keepout
+key Escape
+click Route
+key Escape
+click Via
+
+scene layers
+open sample
+tab layout
+rclick Layer 1 · Top
+
+scene three-d
+open sample
+tab 3d
+shot board-3d
+
+scene checks
+open sample
+click Edit
+click Rules and checks…
+shot checks-results
+click Rules
+shot checks-rules
+
+scene project-settings
+open sample
+click File
+click Project settings…
+click Design rules
+shot settings-rules
+
+scene analyze
+open sample
+click Add
+click Probe
+at 690 418
+key Escape
+tab analyze
+shot probe-card
+click Scope
+shot analyze-scope
+click Eye diagram
+move 190 700
+wheel -900
+click Firmware
+
+scene library
+open sample
+tab library
+shot library-tab
+click Resistor, Built in
+shot library-part
+click Sources
+
+scene machines
+open sample
+tab library
+click Machines
+click NeoDen 4
+shot machines
+
+scene files
+open sample
+tab files
+shot files-tab
+click Import
+shot files-import
+click Back to project
+click Export
+shot files-export
+click More formats…
+
+scene compare
+open sample
+click File
+click Compare with another design…
+
+scene board-settings
+open sample
+click View
+click Board settings
+move 700 400
+wheel -700
+wheel -700
+shot make-files
+
+scene manufacture
+open sample
+tab manufacture
+shot manufacture
+click Preview
+shot bom-preview
+key Escape
+
+scene laser
+open sample
+tab manufacture
+click Operation settings
+shot laser
+
+scene mill
+open sample
+click Help
+click Commands
+at 720 652
+type cam.iso
+shot mill-commands
+
+scene preferences
+open sample
+click Edit
+click Preferences
+shot prefs
+click Language and units
+click Libraries
+click Assistant
+click Keys
+shot prefs-keys

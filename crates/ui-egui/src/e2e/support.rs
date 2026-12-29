@@ -330,6 +330,52 @@ pub(crate) fn scrolled_to_left(
     scrolled_to_at(ctx, app, needle, left_aside() / 2.0)
 }
 
+/// Scroll the library dock until `button_id` can be tapped.
+///
+/// Painted card titles can appear in the accessibility walk before the row
+/// button is on screen, so this scrolls on the gate id, not on visible text.
+pub(crate) fn tap_id_in_left_dock(
+    ctx: &egui::Context,
+    app: &mut App,
+    button_id: &str,
+    scroll_label: &str,
+) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    if scroll_left_dock_until_on_screen(ctx, app, button_id)? {
+        return tap_id(ctx, app, button_id);
+    }
+    Err(format!("{scroll_label} never scrolled into view"))
+}
+
+fn scroll_left_dock_until_on_screen(
+    ctx: &egui::Context,
+    app: &mut App,
+    button_id: &str,
+) -> Result<bool, String> {
+    let x = left_aside() / 2.0;
+    let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
+    for step in 0..300 {
+        if on_screen(ctx, app, button_id) {
+            return Ok(true);
+        }
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let direction = if step < 150 { -60.0 } else { 60.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(on_screen(ctx, app, button_id))
+}
+
 /// Scroll one panel until `needle` matches a visible label exactly.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs
@@ -494,6 +540,23 @@ pub(crate) fn frame(
     // This input test has no GPU renderer; intentionally discard texture uploads.
     output.textures_delta.clear();
     output
+}
+
+/// Stop the board canvas from auto-fitting so a test can keep a chosen zoom and pan.
+pub(crate) fn pin_board_view(app: &mut App, ctx: &egui::Context) {
+    app.needs_fit = false;
+    let fit_key = egui::Id::new(("auto-fit", true));
+    let rect = app.canvas_rect;
+    ctx.data_mut(|d| {
+        if rect.width() > 40.0 && rect.height() > 40.0 {
+            d.insert_temp(
+                fit_key,
+                (rect.width().round() as i32, rect.height().round() as i32),
+            );
+        } else {
+            d.remove_temp::<(i32, i32)>(fit_key);
+        }
+    });
 }
 
 /// One frame at an explicit window size. [`frame`] keeps 1440 by 940 unless
@@ -863,6 +926,8 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             "tool-arc" => "Arc",
             "tool-circle" => "Circle",
             "tool-outline" => "Outline",
+            "tool-dimension" => "Dimension",
+            "tool-part-table" => "Part table",
             "tool-words" => "Text",
             "tool-draw" => "Draw",
             "tool-draw-shape" => "Draw shape",
@@ -888,6 +953,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             | "icon:tool-port"
             | "icon:tool-probe"
             | "icon:tool-pad"
+            | "icon:tool-part-table"
     );
     if in_add_menu && app.tab == Tab::Schematic {
         // The schematic keeps these under the Add menu, opened by its button.
@@ -902,6 +968,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             | "icon:tool-circle"
             | "icon:tool-arc"
             | "icon:tool-outline"
+            | "icon:tool-dimension"
     );
     if in_draw_menu && app.tab == Tab::Schematic {
         tap_strip(ctx, app, "icon:tool-draw")?;

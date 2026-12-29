@@ -107,6 +107,8 @@ impl Tool {
             Self::Measure | Self::Probe => ToolKind::Measure,
             Self::SheetText => ToolKind::DrawLayer,
             Self::SheetShape(_) => ToolKind::DrawLayer,
+            Self::SheetDimension => ToolKind::DrawLayer,
+            Self::SheetPartTable => ToolKind::Place,
         }
     }
 }

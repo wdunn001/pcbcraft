@@ -37,7 +37,7 @@ Returns the placement rule that applies to a placed part (`decoupling`, `crystal
 
 `layout.place_suggest` takes `satellite` (component id to move), optional `anchor`, and optional `rule`. When `rule` is omitted, the rule is inferred from the part kind and its nets. It returns a sorted `candidates` table (`position`, `score`, `distance_mm`) and changes nothing. Scores prefer lower wirelength on the relevant net when that net has two or more pads.
 
-For decoupling, crystal and ESD parts `distance_mm` is measured from the anchor pad to the satellite pad on the same net, and candidates are tried at several distances up to the rule limit. The decoupling anchor is a power input pin on the capacitor's supply net; ground nets do not count. A connector goes to the nearest edge of the board outline with room for it, whatever the outline's shape. A candidate that would add a design rule error is left out, except that the edge rule allows copper on the board edge. When none is left the command says so and changes nothing.
+For decoupling, crystal and ESD parts `distance_mm` is measured from the anchor pad to the satellite pad on the same net, and candidates are tried at several distances up to the rule limit. With no anchor given, decoupling picks the first integrated circuit that has a power input pin on the capacitor's supply net; ground nets do not count. Crystal placement uses the first integrated circuit on a shared signal net. A connector goes to the nearest edge of the board outline with room for it, whatever the outline's shape. A candidate that would add a design rule error is left out, except that the edge rule allows copper on the board edge. When none is left the command says so and changes nothing.
 
 `layout.place_apply` takes `component`, `position`, and optional `revision`. It moves the footprint centre in one undo step. It refuses locked footprints and a stale `revision` when the design changed after the suggestion.
 
@@ -134,6 +134,8 @@ Where items cover each other, click the same spot again to step to the next one 
 ## Hiding and picking a layer
 
 The eye on a layer row hides everything that belongs to that layer: its tracks, zones, pads, part outlines and courtyards, reference and value labels, text, drawn board shapes, the vias that only reach hidden layers, and the ratsnest lines whose ends are all on hidden layers. A part mounted on a hidden side goes as one thing. Click the name of a layer row to pick it: its elements stay at full strength, everything else dims, and the hint says what the layer holds ("Top copper: 6 tracks, 3 pads, 6 silkscreen items, 2 vias shown"). Click the name again to clear it. Only the arrow opens or closes a layer row. The focus button still dims everything else without picking the row.
+
+On the board canvas, reference and value labels scale their gap with zoom and try to stay clear of pads and neighbours. Labels on the viewed near mount side are placed before labels on the far side; within each side every reference is placed before any value. A neighbour whose courtyard fully encloses a part still lets that part keep its reference and value at the usual anchors; a neighbour that only partly overlaps can still block nudges. References can move to a slot below or beside the courtyard when the natural anchor and fixed nudges stay blocked. When every candidate is blocked, a label is left out; selecting the part paints its reference at the natural spot again. A ghosted far-side reference cannot hide a near-side value that already claimed its slot.
 
 ## Via tool
 

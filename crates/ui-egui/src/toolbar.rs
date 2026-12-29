@@ -49,6 +49,8 @@ enum Act {
     Pad,
     SheetText,
     SheetShape(sheet_shape_tool::SheetShapeKind),
+    SheetDimension,
+    SheetPartTable,
     Measure,
     Probe,
     Arrange,
@@ -550,13 +552,22 @@ impl App {
                 t!("schematic.shape.polygon.tip"),
             ),
         ];
-        shapes
+        let mut menu: Vec<Item> = shapes
             .into_iter()
             .map(|(kind, id, icon, label, tip)| {
                 let armed = matches!(self.tool, Tool::SheetShape(active) if active == kind);
                 entry(id, icon, label, tip, armed, Act::SheetShape(kind))
             })
-            .collect()
+            .collect();
+        menu.push(entry(
+            "tool-dimension",
+            "line",
+            t!("schematic.tool.dimension"),
+            t!("schematic.tool.dimension.tip"),
+            matches!(self.tool, Tool::SheetDimension),
+            Act::SheetDimension,
+        ));
+        menu
     }
 
     /// The kinds the Add menu offers on the schematic, in menu order.
@@ -646,6 +657,14 @@ impl App {
                 matches!(self.tool, Tool::Pad),
                 Act::Pad,
             ),
+            entry(
+                "tool-part-table",
+                "grid",
+                t!("schematic.tool.part_table"),
+                command_tip("schematic.table"),
+                matches!(self.tool, Tool::SheetPartTable),
+                Act::SheetPartTable,
+            ),
         ]
     }
 
@@ -710,6 +729,16 @@ impl App {
             }
             Act::SheetShape(kind) => {
                 self.tool = Tool::SheetShape(kind);
+                self.sheet_shape_start = None;
+                self.sheet_shape_points.clear();
+            }
+            Act::SheetDimension => {
+                self.tool = Tool::SheetDimension;
+                self.sheet_shape_start = None;
+                self.sheet_shape_points.clear();
+            }
+            Act::SheetPartTable => {
+                self.tool = Tool::SheetPartTable;
                 self.sheet_shape_start = None;
                 self.sheet_shape_points.clear();
             }

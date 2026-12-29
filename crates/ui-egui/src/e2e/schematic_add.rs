@@ -29,6 +29,35 @@ fn modifiers_screen(app: &App, at: Point) -> egui::Pos2 {
     super::modifiers::screen_of(app, at)
 }
 
+/// Painted line or outline segments within `reach` pixels of a screen point.
+fn marks_near(output: &egui::FullOutput, at: egui::Pos2, reach: f32) -> usize {
+    fn walk(shape: &egui::Shape, at: egui::Pos2, reach: f32, n: &mut usize) {
+        let close = |p: &egui::Pos2| p.distance(at) <= reach;
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, at, reach, n)),
+            egui::Shape::Path(path) if path.points.iter().any(close) => *n += 1,
+            egui::Shape::LineSegment { points, .. } if points.iter().any(close) => *n += 1,
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    for clipped in &output.shapes {
+        walk(&clipped.shape, at, reach, &mut n);
+    }
+    n
+}
+
+fn schematic_preview_without(
+    project: &pcbcraft_doc::Project,
+    shape: &str,
+) -> Result<Vec<u8>, String> {
+    let mut clone = project.clone();
+    clone
+        .graphics
+        .retain(|g| g.layer != "schematic" || g.shape != shape);
+    pcbcraft_io::preview_png(&clone, "schematic").map_err(|e| format!("preview plot failed: {e}"))
+}
+
 /// Undo the last engine edit.
 fn undo(app: &mut App) -> Result<(), String> {
     app.session
@@ -619,5 +648,123 @@ fn a_newcomer_reaches_every_shape_tool_by_keyboard() -> Result<(), String> {
         key(&ctx, &mut app, egui::Key::Escape);
         assert!(matches!(app.tool, Tool::Select), "Esc returns to Select");
     }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_schematic_dimension() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let groups_before = app.project.graphic_groups.len();
+    tap_strip(&ctx, &mut app, "icon:tool-dimension")?;
+    assert!(
+        matches!(app.tool, Tool::SheetDimension),
+        "Dimension arms the sheet dimension tool: {}",
+        app.message
+    );
+    app.canvas_click(Point::new(60.0, 60.0), 10.0);
+    app.canvas_click(Point::new(90.0, 60.0), 10.0);
+    assert_eq!(
+        app.project.graphic_groups.len(),
+        groups_before + 1,
+        "a dimension group was added: {}",
+        app.message
+    );
+    assert!(
+        app.project
+            .graphics
+            .iter()
+            .any(|g| g.layer == "schematic" && g.shape == "text" && g.text.contains('.')),
+        "the dimension reading is on the sheet: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_a_part_table_on_the_sheet() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let lines_before = app
+        .project
+        .graphics
+        .iter()
+        .filter(|g| g.layer == "schematic" && g.shape == "line")
+        .count();
+    tap_strip(&ctx, &mut app, "icon:tool-part-table")?;
+    assert!(
+        matches!(app.tool, Tool::SheetPartTable),
+        "Part table arms the table tool: {}",
+        app.message
+    );
+    app.canvas_click(Point::new(70.0, 70.0), 10.0);
+    let lines_after = app
+        .project
+        .graphics
+        .iter()
+        .filter(|g| g.layer == "schematic" && g.shape == "line")
+        .count();
+    assert!(
+        lines_after > lines_before + 2,
+        "the table grid lines appear on the sheet: {} -> {} ({})",
+        lines_before,
+        lines_after,
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
+    use super::modifiers::{click, screen_of};
+    use super::support::type_into;
+    let (mut app, ctx) = sample(Tab::Schematic);
+    tap_strip(&ctx, &mut app, "icon:tool-box")?;
+    app.canvas_click(Point::new(20.0, 30.0), 10.0);
+    app.canvas_click(Point::new(50.0, 45.0), 10.0);
+    let rect = app
+        .project
+        .graphics
+        .iter()
+        .find(|g| g.layer == "schematic" && g.shape == "rect")
+        .ok_or_else(|| format!("a box is on the sheet: {}", app.message))?;
+    assert_eq!(rect.layer, "schematic");
+    let box_corner = rect.points[0];
+    tap_strip(&ctx, &mut app, "icon:tool-text")?;
+    let note_at = Point::new(22.0, 28.0);
+    let at = screen_of(&app, note_at);
+    click(&ctx, &mut app, at, egui::Modifiers::NONE);
+    type_into(&ctx, &mut app, "textinput:Sheet text", "Block title")?;
+    let text = app
+        .project
+        .graphics
+        .iter()
+        .find(|g| g.layer == "schematic" && g.shape == "text" && g.text == "Block title")
+        .ok_or_else(|| format!("the heading is on the sheet: {}", app.message))?;
+    assert_eq!(text.layer, "schematic");
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let box_on_canvas = screen_of(&app, box_corner);
+    assert!(
+        marks_near(&output, box_on_canvas, 12.0) > 0,
+        "the canvas draws the box outline"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Block title")?,
+        "the canvas shows the heading text"
+    );
+    let full = pcbcraft_io::preview_png(&app.project, "schematic")
+        .map_err(|e| format!("plot with shapes failed: {e}"))?;
+    let without_heading = schematic_preview_without(&app.project, "text")?;
+    let without_box = schematic_preview_without(&app.project, "rect")?;
+    assert_ne!(
+        full, without_heading,
+        "the schematic preview draws the heading strokes"
+    );
+    assert_ne!(
+        full, without_box,
+        "the schematic preview draws the box outline"
+    );
+    assert_ne!(
+        without_heading, without_box,
+        "the box and heading change different parts of the preview"
+    );
     Ok(())
 }

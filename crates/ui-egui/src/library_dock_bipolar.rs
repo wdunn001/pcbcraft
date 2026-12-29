@@ -66,6 +66,10 @@ impl BipolarState {
         self.open == Some(polarity)
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     fn ratings(&self) -> BipolarRatings {
         BipolarRatings {
             vceo_v: self.vceo_v,
@@ -149,8 +153,9 @@ impl App {
 
     pub(crate) fn dock_bipolar_toggle(&mut self, polarity: BipolarPolarity) {
         if self.dock.bipolar.is_open(polarity) {
-            self.dock.bipolar.open = None;
+            self.dock.bipolar.close();
         } else {
+            self.dock.inductor.close();
             self.dock.bipolar.start(polarity);
         }
     }

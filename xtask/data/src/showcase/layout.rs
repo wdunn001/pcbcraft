@@ -8,7 +8,8 @@
 //!
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs
-//! - crates/ui-egui/src/canvas.rs (label offsets, mirrored by the constants below)
+//! - crates/ui-egui/src/canvas/board_labels.rs moves or hides labels at run time; the fixed
+//!   offsets below are a spacing rule for placement, not the painted positions
 //!
 //! # Do not
 //! - Move a part after routing has started.

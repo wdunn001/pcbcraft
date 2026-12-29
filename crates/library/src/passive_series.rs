@@ -83,6 +83,39 @@ pub fn value_code(value: f64, kind: PassiveKind) -> Result<String, String> {
     }
 }
 
+/// Format an inductance value as an EIA code with an H suffix (for example 10UH).
+///
+/// # Rules
+/// - Uses n, u and m engineering steps with the same digit rules as passives.
+pub fn inductor_value_code(value: f64) -> Result<String, String> {
+    if value <= 0.0 {
+        return Err("value must be positive".into());
+    }
+    let (mantissa, exp) = scale_value(value);
+    let marker = match exp {
+        -9 => 'N',
+        -6 => 'U',
+        -3 => 'M',
+        _ => return Err(format!("unsupported inductance exponent {}", exp)),
+    };
+    let body = format_code(mantissa, marker)?;
+    Ok(format!("{body}H"))
+}
+
+/// True when `value` is one of the E-series values at its scale.
+pub fn value_in_series(series: ESeries, value: f64) -> Result<(), String> {
+    if value <= 0.0 {
+        return Err("value must be positive".into());
+    }
+    let decade = 10f64.powi(value.log10().floor() as i32);
+    let list = values_between(series, decade, decade * 9.999)?;
+    if list.iter().any(|v| (*v / value - 1.0).abs() < 1e-9) {
+        Ok(())
+    } else {
+        Err("value is not in the chosen series".into())
+    }
+}
+
 fn resistor_code(value: f64) -> Result<String, String> {
     let (mantissa, exp) = scale_value(value);
     let marker = match exp {
@@ -125,9 +158,13 @@ fn format_code(mantissa: f64, marker: char) -> Result<String, String> {
         if frac.is_empty() {
             return Ok(format!("{}{}", whole, marker));
         }
-        let digit = frac.chars().next().unwrap_or('0');
+        let frac: String = frac.chars().take(2).collect();
+        let frac = frac.trim_end_matches('0');
+        if frac.is_empty() {
+            return Ok(format!("{}{}", whole, marker));
+        }
         // The marker takes the place of the decimal point: 4.7 k is 4K7.
-        return Ok(format!("{}{}{}", whole, marker, digit));
+        return Ok(format!("{}{}{}", whole, marker, frac));
     }
     if s.len() == 1 {
         // A single digit has no fraction: 1 M is 1M0.
@@ -211,6 +248,34 @@ mod tests {
         let code = value_code(1e6, PassiveKind::Resistor)?;
         assert_eq!(code, "1M0");
         Ok(())
+    }
+
+    #[test]
+    fn inductor_value_code_of_ten_microhenries_is_10uh() -> Result<(), String> {
+        assert_eq!(inductor_value_code(10e-6)?, "10UH");
+        Ok(())
+    }
+
+    #[test]
+    fn e96_inductor_codes_in_one_microhenry_decade_are_distinct() -> Result<(), String> {
+        let exp = -6;
+        let scale = 10f64.powi(exp);
+        let mut codes = std::collections::BTreeSet::new();
+        for &mantissa in decade(ESeries::E96) {
+            let value = mantissa * scale;
+            let code = inductor_value_code(value)?;
+            assert!(
+                codes.insert(code.clone()),
+                "duplicate code {code} for {value}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn value_in_series_refuses_a_value_not_on_the_table() {
+        let err = value_in_series(ESeries::E24, 10.5e-6);
+        assert!(err.is_err());
     }
 
     #[test]

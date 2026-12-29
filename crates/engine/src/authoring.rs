@@ -141,6 +141,7 @@ struct PlacePartParams {
     /// The schematic page the part goes on; Main when absent.
     sheet: Option<Id>,
 }
+
 /// Parameters of `library.symbol.upsert`: create or replace one project-library symbol.
 ///
 /// # Rules

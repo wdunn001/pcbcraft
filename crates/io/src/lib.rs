@@ -8516,6 +8516,20 @@ pub fn preview_png(p: &Project, view: &str) -> Result<Vec<u8>, String> {
             }
         }
         for g in p.graphics.iter().filter(|g| g.layer == "schematic") {
+            if g.shape == "text" && !g.text.is_empty() {
+                let anchor = g.points.first().copied().unwrap_or_default();
+                let size = g.width.max(0.5);
+                for (a, b) in silk_font::text_strokes(&g.text, anchor, size, 0.0) {
+                    line(
+                        &mut image,
+                        to_pixel(a),
+                        to_pixel(b),
+                        0.15 * scale,
+                        [90, 224, 188],
+                    );
+                }
+                continue;
+            }
             for pair in g.outline().unwrap_or_default().windows(2) {
                 if let (Some(a), Some(b)) = (pair.first(), pair.get(1)) {
                     line(&mut image, to_pixel(*a), to_pixel(*b), 1.0, [90, 224, 188]);
@@ -16704,6 +16718,45 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn schematic_preview_png_draws_text_strokes_near_anchor() -> Result<(), String> {
+        const BACKGROUND: [u8; 3] = [19, 28, 41];
+        let mut project = Project::default();
+        project.graphics.push(pcbcraft_doc::Graphic {
+            id: 1,
+            layer: "schematic".into(),
+            shape: "text".into(),
+            points: vec![Point::new(50.0, 50.0)],
+            width: 2.5,
+            text: "A".into(),
+            sublayer: String::new(),
+            color: Default::default(),
+        });
+        project.validate()?;
+        let png = preview_png(&project, "schematic")?;
+        let image = image::load_from_memory(&png)
+            .map_err(|e| e.to_string())?
+            .to_rgb8();
+        let (mut min, mut max) = preview_bounds(&project, "schematic");
+        min = min.offset(Point::new(-4.0, -4.0));
+        max = max.offset(Point::new(4.0, 4.0));
+        let scale = (880.0 / (max.x - min.x).max(1.0)).min(560.0 / (max.y - min.y).max(1.0));
+        let anchor = project.graphics[0].points[0];
+        let strokes = silk_font::text_strokes("A", anchor, 2.5, 0.0);
+        let mid = strokes
+            .first()
+            .map(|(a, b)| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
+            .ok_or("the letter A should stroke once")?;
+        let px = (60.0 + (mid.x - min.x) * scale).round() as u32;
+        let py = (60.0 + (mid.y - min.y) * scale).round() as u32;
+        let pixel = image.get_pixel(px.min(999), py.min(679)).0;
+        assert_ne!(
+            pixel, BACKGROUND,
+            "text strokes change pixels near the anchor in the schematic PNG preview"
+        );
+        Ok(())
+    }
+
     #[test]
     fn graphics_render_outlines_and_text_in_previews() -> Result<(), String> {
         let mut project = Project::default();

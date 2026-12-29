@@ -519,9 +519,10 @@ pub fn build(g: &mut Gen) -> Res<()> {
     g.cmd("board.sync", json!({}))?;
     board::build(g)?;
     simulation::add(g)?;
-    // Loading a file adopts free-form MPN and manufacturer fields into the typed record, so
-    // the generated project already holds them and a save, load and save round trip is stable.
-    g.s.project.adopt_free_form_sourcing();
+    // Loading a file adopts free-form MPN and manufacturer fields into the typed record and
+    // records one output per output job entry, so the generated project already holds both and
+    // a save, load and save round trip is stable.
+    pcbcraft_io::migrate_loaded_project(&mut g.s.project)?;
     Ok(())
 }
 

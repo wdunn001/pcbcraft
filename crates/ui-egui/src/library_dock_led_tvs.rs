@@ -101,6 +101,10 @@ impl LedTvsState {
         self.open == Some(kind)
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     pub(crate) fn start(&mut self, kind: LedTvsKind) {
         self.open = Some(kind);
     }
@@ -146,8 +150,14 @@ impl App {
 
     pub(crate) fn dock_led_tvs_toggle(&mut self, kind: LedTvsKind) {
         if self.dock.led_tvs.is_open(kind) {
-            self.dock.led_tvs.open = None;
+            self.dock.led_tvs.close();
         } else {
+            self.dock.passive.close();
+            self.dock.series.close();
+            self.dock.network.close();
+            self.dock.inductor.close();
+            self.dock.header.close();
+            self.dock.polar_cap.close();
             self.dock.led_tvs.start(kind);
         }
     }

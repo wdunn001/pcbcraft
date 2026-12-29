@@ -226,6 +226,13 @@ pub(crate) struct NetworkDockState {
     pub(crate) bridge: BridgeState,
 }
 
+impl NetworkDockState {
+    pub(crate) fn close(&mut self) {
+        self.resistor.open = false;
+        self.bridge.open = false;
+    }
+}
+
 pub(crate) fn network_cards_wanted(query: &str) -> Vec<NetworkCard> {
     let q = query.trim().to_lowercase();
     // Part of a word is enough, and so is a whole word inside a longer search.
@@ -294,6 +301,13 @@ impl App {
         if self.dock.network.resistor.is_open() {
             self.dock.network.resistor.open = false;
         } else {
+            self.dock.inductor.close();
+            self.dock.header.close();
+            self.dock.polar_cap.close();
+            self.dock.led_tvs.close();
+            self.dock.passive.close();
+            self.dock.series.close();
+            self.dock.network.bridge.open = false;
             self.dock.network.resistor.start();
         }
     }
@@ -302,6 +316,13 @@ impl App {
         if self.dock.network.bridge.is_open() {
             self.dock.network.bridge.open = false;
         } else {
+            self.dock.inductor.close();
+            self.dock.header.close();
+            self.dock.polar_cap.close();
+            self.dock.led_tvs.close();
+            self.dock.passive.close();
+            self.dock.series.close();
+            self.dock.network.resistor.open = false;
             self.dock.network.bridge.start();
         }
     }

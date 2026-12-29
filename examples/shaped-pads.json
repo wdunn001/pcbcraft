@@ -23,6 +23,8 @@
       ]}}},
     {"command":"component.place_custom","params":{"name":"Polarized2","position":{"x":20,"y":20},"reference":"D1"}},
     {"command":"footprint.assign_custom","params":{"id":1,"name":"ShapedPads"}},
-    {"command":"board.sync","params":{}}
+    {"command":"board.sync","params":{}},
+    {"command":"footprint.move","params":{"id":2,"position":{"x":30,"y":20}}},
+    {"command":"pins.set_all_no_connect","params":{"component":1}}
   ]
 }

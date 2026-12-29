@@ -46,6 +46,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
             "rotation".into(),
             json!({"type":"number","description":"starting rotation in degrees"}),
         );
+        map.insert("sourcing".into(), json!({"type":"object","description":"typed sourcing record for the placed part: manufacturer, mpn, description, suppliers, datasheet_url, lifecycle, stock, retrieved_at"}));
         map.insert("fields".into(), json!({"type":"array","maxItems":MAX_FIELDS,"items":{"type":"object","properties":{"key":{"type":"string","maxLength":64},"value":{"type":"string","maxLength":256}},"required":["key","value"],"additionalProperties":false}}));
     }
     vec![
@@ -142,6 +143,8 @@ struct PlaceParams {
     rotation: Option<f64>,
     #[serde(default)]
     fields: Vec<FieldRef>,
+    #[serde(default)]
+    sourcing: Option<pcbcraft_doc::Sourcing>,
     /// The schematic page the part goes on; Main when absent.
     #[serde(default)]
     sheet: Option<Id>,
@@ -228,6 +231,9 @@ fn place_command(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value
         )));
     }
     super::check_sheet(p, a.sheet)?;
+    if let Some(sourcing) = &a.sourcing {
+        sourcing.validate().map_err(Error::Invalid)?;
+    }
     if a.target == Target::Layout && a.footprint.is_none() {
         return Err(Error::Invalid(
             "a part needs a footprint to be placed on the layout".into(),
@@ -258,6 +264,13 @@ fn place_command(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value
             .find(|c| c.id == id)
             .ok_or_else(missing)?;
         set_component_field(component, &f.key, Some(&f.value))?;
+    }
+    if let Some(sourcing) = a.sourcing {
+        p.components
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(missing)?
+            .sourcing = sourcing;
     }
     if let Some(fp) = &done.footprint {
         assign_definition(p, id, "project".into(), fp.clone())?;

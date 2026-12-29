@@ -123,7 +123,21 @@ own card.
   (Saved Digi-Key answer from 2026-11-11), or says no saved answer exists for a search never made.
   Prices are cached values and may have changed since their date.
 - The web app keeps answers in memory only, until the page is closed. See the next section.
-- A distributor card lists stock and price. It has no symbol or footprint, so clicking it places nothing.
+- A distributor card lists stock and price and has no drawing of its own. Placing one (click, drag,
+  double-click or the card menu) opens a dialog. It shows what was matched from the category and
+  description: a symbol shape, a package and a pin count, and the value. Each can be changed, and a
+  symbol or footprint from the project, from the installed libraries (by name), from an imported file
+  or from typed package dimensions can be used instead. A part with nothing matched opens the same
+  dialog with nothing chosen.
+- A pin order is never chosen for you. Diodes, LEDs, polarised capacitors and transistors wait for one,
+  and every part other than a resistor, unpolarised capacitor or inductor waits for the tick that the
+  pins were compared with the datasheet.
+- Place runs `library.place_online` once. The part carries the maker, the maker's part number, the
+  distributor's number and link, the datasheet link, stock, the value, and a Price field with the unit
+  price at the smallest quantity.
+- Matching is in `crates/library/src/distributor_place.rs`. Footprints are generated for chip sizes,
+  SOT-23, SOD-123, SOD-323, narrow SOIC up to 16 pins, TSSOP, MSOP, DIP and pin headers whose rows and
+  pitch are stated. Other packages are named and left to you.
 - The sources are built by `configured_sources` in `crates/ui-egui/src/distributors.rs`, which is
   where the other distributors join the list.
 
@@ -144,10 +158,11 @@ The host of the page must send a content security policy that allows these calls
 `apps/pcbcraft-web/content-security-policy.txt`. The deploy step warns when the served page does
 not send every host in it.
 
-## Make a resistor or capacitor from a value
+## Make a resistor, capacitor or inductor from a value
 
-The part list of the Library dock holds the connector series, a Resistor generator entry and a
-Capacitor generator entry beside the other parts (issues #757 and #894). The search box, the kind
+The part list of the Library dock holds the connector series, a Resistor generator entry, a
+Capacitor generator entry and an Inductor generator entry beside the other parts (issues #757, #894
+and #972). The search box, the kind
 switches, the built in source switch and favourites apply to them as to any part. Each shows its
 maker or source as a line of the entry. Choosing a series opens its form under the row: rows,
 positions, lead or stack code and alignment posts, then the part number it makes. Choosing a
@@ -157,7 +172,10 @@ series. A line reads "Makes" followed by the part number and the value. Place on
 on board on the Layout tab, adds the part with its symbol and footprint to the project in one undo
 step. Only values of the chosen series can be picked, and the tolerance follows the series (E6 20,
 E12 10, E24 5, E96 1 percent). Resistors run from 1 ohm to just under 10 Mohm and capacitors from
-1 pF to just under 100 uF. The CLI and MCP do not have a command for this yet.
+1 pF to just under 100 uF. The inductor generator adds a current rating you type, a named pinout with
+a pin to pad line you can read before Place, and stores the rating in a component field. Inductors
+run from 1 nH to 1 mH. Generated inductors are generic and have no manufacturer part number. The
+CLI and MCP do not have a command for this yet.
 
 ## Generate a footprint from a package drawing
 

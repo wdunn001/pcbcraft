@@ -1,4 +1,91 @@
-# Guide shot ids. Step definitions and the runner land in issue #254.
+# Guide shot ids. docs/shots/guide.scenes takes each one.
 
 [[shot]]
-id = "start-tabs"
+id = "start-screen"
+
+[[shot]]
+id = "first-parts"
+
+[[shot]]
+id = "first-wired"
+
+[[shot]]
+id = "first-unrouted"
+
+[[shot]]
+id = "first-routed"
+
+[[shot]]
+id = "export-gerber"
+
+[[shot]]
+id = "window"
+
+[[shot]]
+id = "sch-selected"
+
+[[shot]]
+id = "layout-sample"
+
+[[shot]]
+id = "board-shape"
+
+[[shot]]
+id = "layout-more"
+
+[[shot]]
+id = "board-3d"
+
+[[shot]]
+id = "checks-results"
+
+[[shot]]
+id = "checks-rules"
+
+[[shot]]
+id = "settings-rules"
+
+[[shot]]
+id = "probe-card"
+
+[[shot]]
+id = "analyze-scope"
+
+[[shot]]
+id = "library-tab"
+
+[[shot]]
+id = "library-part"
+
+[[shot]]
+id = "machines"
+
+[[shot]]
+id = "files-tab"
+
+[[shot]]
+id = "files-import"
+
+[[shot]]
+id = "files-export"
+
+[[shot]]
+id = "make-files"
+
+[[shot]]
+id = "manufacture"
+
+[[shot]]
+id = "bom-preview"
+
+[[shot]]
+id = "laser"
+
+[[shot]]
+id = "mill-commands"
+
+[[shot]]
+id = "prefs"
+
+[[shot]]
+id = "prefs-keys"

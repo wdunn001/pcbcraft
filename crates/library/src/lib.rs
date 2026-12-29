@@ -26,6 +26,7 @@ mod connector_series_data;
 mod connector_series_generate;
 pub mod credentials;
 pub mod digikey;
+pub mod distributor_place;
 pub mod element14;
 mod footprint_check;
 mod footprint_generate;
@@ -992,6 +993,7 @@ pub mod bridge_generator;
 pub mod bridge_pinout;
 /// Generic pin header and socket strip generators.
 pub mod header_generator;
+pub mod inductor_generator;
 pub mod led_tvs_generator;
 pub mod passive_generator;
 pub mod passive_series;
@@ -1017,6 +1019,9 @@ pub use header_generator::{
     GeneratedHeader, HeaderConnectorKind, HeaderGeneratorInput, HeaderPinout, PITCHES_MM,
     POSITIONS_PER_ROW_MAX, POSITIONS_PER_ROW_MIN, generate_header, header_physical_pad_labels,
     pin_pad_preview_rows, swap_pin_pad_on_strip,
+};
+pub use inductor_generator::{
+    GeneratedInductor, INDUCTOR_PINOUTS, InductorPinout, generate_inductor,
 };
 pub use led_tvs_generator::{
     GeneratedLedTvs, LED_PACKAGES, LedTvsKind, POLAR_PINOUTS, PolarPinout, SYMMETRIC_PINOUT,

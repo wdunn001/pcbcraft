@@ -13,7 +13,7 @@ use super::*;
 use crate::a11y::Named;
 use pcbcraft_library::{FootprintDefinition, LandPatternDensity, LandPatternParams};
 
-const FAMILIES: [(&str, &str); 18] = [
+pub(super) const FAMILIES: [(&str, &str); 18] = [
     ("chip_2terminal", "Chip (two pins)"),
     ("sod", "SOD"),
     ("sot", "SOT"),

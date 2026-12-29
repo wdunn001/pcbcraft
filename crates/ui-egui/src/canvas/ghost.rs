@@ -103,6 +103,8 @@ pub(crate) fn placement_ghost(
         Tool::NoConnect if sheet => GhostKind::NoConnect,
         Tool::SheetText if sheet => GhostKind::Text,
         Tool::SheetShape(_) if sheet => GhostKind::Shape,
+        Tool::SheetDimension if sheet => GhostKind::Shape,
+        Tool::SheetPartTable if sheet => GhostKind::Shape,
         Tool::Pad if sheet || board => GhostKind::Pad,
         Tool::Via if board => GhostKind::Via,
         Tool::Hole if board => GhostKind::Hole,

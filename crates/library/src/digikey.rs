@@ -332,6 +332,22 @@ struct ProductJson {
     ProductStatus: StatusJson,
     #[serde(default)]
     StandardPricing: Vec<PriceJson>,
+    #[serde(default)]
+    Category: Option<CategoryJson>,
+    #[serde(default)]
+    ProductVariations: Option<Vec<VariationJson>>,
+}
+
+#[derive(Deserialize)]
+struct CategoryJson {
+    #[serde(default)]
+    Name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VariationJson {
+    #[serde(default)]
+    DigiKeyProductNumber: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -384,9 +400,14 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
         mpn: p.ManufacturerProductNumber,
         manufacturer: p.Manufacturer.Name,
         description: p.Description.ProductDescription,
-        kind: String::new(),
+        kind: p.Category.and_then(|c| c.Name).unwrap_or_default(),
         distributor: SOURCE_NAME.into(),
-        sku: String::new(),
+        sku: p
+            .ProductVariations
+            .unwrap_or_default()
+            .into_iter()
+            .find_map(|v| v.DigiKeyProductNumber)
+            .unwrap_or_default(),
         stock: p.QuantityAvailable,
         price_breaks,
         lifecycle: p.ProductStatus.Status,

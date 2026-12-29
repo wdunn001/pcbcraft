@@ -110,6 +110,10 @@ impl PolarCapState {
         self.open == Some(kind)
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     pub(crate) fn start(&mut self, kind: PolarCapKind) {
         self.open = Some(kind);
         self.series = ESeries::E12;
@@ -170,8 +174,14 @@ impl App {
 
     pub(crate) fn dock_polar_cap_toggle(&mut self, kind: PolarCapKind) {
         if self.dock.polar_cap.is_open(kind) {
-            self.dock.polar_cap.open = None;
+            self.dock.polar_cap.close();
         } else {
+            self.dock.passive.close();
+            self.dock.series.close();
+            self.dock.network.close();
+            self.dock.led_tvs.close();
+            self.dock.inductor.close();
+            self.dock.header.close();
             self.dock.polar_cap.start(kind);
         }
     }

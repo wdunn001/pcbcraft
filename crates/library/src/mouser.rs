@@ -220,11 +220,15 @@ struct PartsWrapper {
 #[derive(Deserialize)]
 struct PartJson {
     #[serde(default, deserialize_with = "null_as_default")]
+    MouserPartNumber: String,
+    #[serde(default, deserialize_with = "null_as_default")]
     ManufacturerPartNumber: String,
     #[serde(default, deserialize_with = "null_as_default")]
     Manufacturer: String,
     #[serde(default, deserialize_with = "null_as_default")]
     Description: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    Category: String,
     #[serde(default, deserialize_with = "null_as_default")]
     Availability: String,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -271,9 +275,9 @@ fn part_from_part(p: PartJson, retrieved_at: u64) -> Option<PartResult> {
         mpn: p.ManufacturerPartNumber,
         manufacturer: p.Manufacturer,
         description: p.Description,
-        kind: String::new(),
+        kind: p.Category,
         distributor: SOURCE_NAME.into(),
-        sku: String::new(),
+        sku: p.MouserPartNumber,
         stock,
         price_breaks,
         lifecycle: String::new(),

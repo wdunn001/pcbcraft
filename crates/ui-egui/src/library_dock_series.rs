@@ -60,6 +60,10 @@ impl SeriesState {
         self.positions
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     /// True when the form of this series is open.
     pub(crate) fn is_open(&self, id: &str) -> bool {
         self.open.as_deref() == Some(id)
@@ -218,6 +222,11 @@ impl App {
         if self.dock.series.is_open(id) {
             self.dock.series.open = None;
         } else {
+            self.dock.inductor.close();
+            self.dock.header.close();
+            self.dock.polar_cap.close();
+            self.dock.led_tvs.close();
+            self.dock.network.close();
             self.dock.series.start(id);
         }
     }

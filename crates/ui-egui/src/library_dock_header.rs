@@ -54,6 +54,10 @@ impl HeaderState {
         self.open == Some(kind)
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     pub(crate) fn start(&mut self, kind: HeaderConnectorKind) {
         self.open = Some(kind);
         self.pitch_mm = 2.54;
@@ -156,8 +160,14 @@ impl App {
 
     pub(crate) fn dock_header_toggle(&mut self, kind: HeaderConnectorKind) {
         if self.dock.header.is_open(kind) {
-            self.dock.header.open = None;
+            self.dock.header.close();
         } else {
+            self.dock.passive.close();
+            self.dock.series.close();
+            self.dock.network.close();
+            self.dock.led_tvs.close();
+            self.dock.polar_cap.close();
+            self.dock.inductor.close();
             self.dock.header.start(kind);
         }
     }

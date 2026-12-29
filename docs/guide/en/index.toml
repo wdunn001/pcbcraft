@@ -1,16 +1,17 @@
-# English guide table of contents. Section ids match the folders under docs/guide/en/.
+# The user guide, in reading order. Section ids match the folders under docs/guide/en/.
+# The website publishes these pages (site/scripts/sync-docs.mjs).
 
 [start]
 title = "Start here"
-pages = ["install-and-open.md"]
+pages = ["getting-started.md", "first-board.md", "window.md"]
 
 [howto]
-title = "How-to guides"
-pages = ["files.md", "edit.md"]
+title = "How to"
+pages = ["schematic.md", "layout.md", "checks.md", "simulation.md", "library.md", "files.md", "edit.md", "board-factory.md", "assembly.md", "fiber-laser.md", "other-machines.md"]
 
 [reference]
 title = "Reference"
-pages = []
+pages = ["shortcuts.md", "settings.md", "file-formats.md"]
 
 [concepts]
 title = "Concepts"

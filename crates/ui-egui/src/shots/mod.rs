@@ -13,6 +13,9 @@
 //! - Read the user's real settings folder or library paths; callers use `shot_app`.
 //! - Pull this module into default builds; gate it with the `shots` feature.
 
+#[cfg(test)]
+mod docs;
+
 use super::App;
 use egui::Vec2;
 use egui_kittest::Harness;

@@ -1,10 +1,12 @@
-//! Stories for the Resistor and Capacitor generator cards in the Library dock (issue #757): a
+//! Stories for the Resistor, Capacitor and Inductor generator cards in the Library dock: a
 //! card opens a form with the series, the size, a range and a value, the form says the part it
 //! makes, and Place puts that part with its symbol and footprint in the project as one undo step.
 use super::super::*;
 use super::support::*;
+use pcbcraft_library::InductorPinout;
+use pcbcraft_library::generate_inductor;
 use pcbcraft_library::generate_passive;
-use pcbcraft_library::passive_series::PassiveKind;
+use pcbcraft_library::passive_series::{ESeries, PassiveKind};
 
 fn dock() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -124,5 +126,172 @@ fn a_newcomer_places_a_100_nanofarad_capacitor_on_the_board_in_one_undo_step() -
     undo(&mut app)?;
     assert_eq!(app.project.components.len(), parts);
     assert_eq!(app.project.board.footprints.len(), feet);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_the_resistor_form_after_the_inductor_when_both_match_generator()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    let chip = format!("button:{}", super::audit::fold_label(PASSIVE_CHIP));
+    tap_id(&ctx, &mut app, &chip)?;
+    let steady = waits_until(&ctx, &mut app, |app| {
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
+    });
+    assert!(steady, "the dock finished reading passive parts");
+    settle(&ctx, &mut app);
+    type_into(
+        &ctx,
+        &mut app,
+        "textinput:Keyword or part number",
+        "generator",
+    )?;
+    let ranked = waits_until(&ctx, &mut app, |app| {
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
+    });
+    assert!(ranked, "the dock finished reading after the search");
+    settle(&ctx, &mut app);
+    tap_id_in_left_dock(
+        &ctx,
+        &mut app,
+        "button:Inductor generator",
+        "Inductor generator",
+    )?;
+    settle(&ctx, &mut app);
+    assert!(
+        scrolled_to_left(&ctx, &mut app, "Pin 1 goes to pad 1")?,
+        "the inductor form is open"
+    );
+    tap_id_in_left_dock(
+        &ctx,
+        &mut app,
+        "button:Resistor generator",
+        "Resistor generator",
+    )?;
+    settle(&ctx, &mut app);
+    assert!(
+        scrolled_to_left(&ctx, &mut app, "Makes RES-0603-10K-10, 10 kohm")?,
+        "the resistor form appears after switching from the inductor"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_makes_a_chip_inductor_from_its_card_and_places_it_on_the_schematic()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Inductor generator")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Pin 1 goes to pad 1")?,
+        "the pin map is visible before place"
+    );
+    press(&ctx, &mut app, "Button E24")?;
+    press(&ctx, &mut app, "Button 10 uH")?;
+    let made = generate_inductor(
+        ESeries::E24,
+        10e-6,
+        "0603",
+        5,
+        "1 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, &format!("Makes {}, 10 uH, 1 A", made.mpn))?,
+        "the form shows the generic part number, value and current rating"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "10 uH");
+    let field = placed
+        .fields
+        .iter()
+        .find(|f| f.key == "Current rating")
+        .ok_or("current rating field was stored")?;
+    assert_eq!(field.value, "1 A");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_both_inductor_pinouts_as_separate_library_symbols() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Inductor generator")?;
+    let direct = generate_inductor(
+        ESeries::E12,
+        10e-6,
+        "0603",
+        10,
+        "1 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    assert!(
+        paints_text(&ctx, &mut app, "Pin 1 goes to pad 1")?,
+        "the card starts on the default pinout"
+    );
+    let symbols_before = app.project.library.symbols.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.library.symbols.len(),
+        symbols_before + 1,
+        "the first pinout adds one library symbol: {}",
+        app.message
+    );
+    let sym_direct = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == direct.mpn)
+        .ok_or("the default pinout symbol is in the project library")?;
+    let pin1_direct = sym_direct
+        .pins
+        .iter()
+        .find(|p| p.name == "1")
+        .ok_or("the symbol has logical pin 1")?;
+    assert_eq!(pin1_direct.number, "1", "logical pin 1 reaches pad 1");
+    press(&ctx, &mut app, "Button Pin 1 at pad 2")?;
+    let swapped = generate_inductor(
+        ESeries::E12,
+        10e-6,
+        "0603",
+        10,
+        "1 A",
+        InductorPinout::Pin1AtPad2,
+    )?;
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            &format!("Makes {}, 10 uH, 1 A", swapped.mpn)
+        )?,
+        "the form shows the swapped pinout part number"
+    );
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.library.symbols.len(),
+        symbols_before + 2,
+        "the second pinout adds another symbol instead of replacing the first: {}",
+        app.message
+    );
+    let sym_swapped = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == swapped.mpn)
+        .ok_or("the swapped pinout symbol is in the project library")?;
+    let pin1_swapped = sym_swapped
+        .pins
+        .iter()
+        .find(|p| p.name == "1")
+        .ok_or("the swapped symbol has logical pin 1")?;
+    assert_eq!(
+        pin1_swapped.number, "2",
+        "logical pin 1 reaches pad 2 on the swapped symbol"
+    );
     Ok(())
 }

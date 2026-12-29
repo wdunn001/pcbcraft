@@ -156,6 +156,10 @@ impl PassiveState {
         self.value
     }
 
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+    }
+
     /// True when the form of this generator is open.
     pub(crate) fn is_open(&self, kind: PassiveKind) -> bool {
         self.open == Some(kind)
@@ -214,6 +218,12 @@ impl App {
         if self.dock.passive.is_open(kind) {
             self.dock.passive.open = None;
         } else {
+            self.dock.inductor.close();
+            self.dock.bipolar.close();
+            self.dock.header.close();
+            self.dock.polar_cap.close();
+            self.dock.led_tvs.close();
+            self.dock.network.close();
             self.dock.passive.start(kind);
         }
     }

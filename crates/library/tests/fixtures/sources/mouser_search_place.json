@@ -1,0 +1,44 @@
+{
+  "Errors": [],
+  "SearchResults": {
+    "Parts": [
+      {
+        "MouserPartNumber": "000-SAMPLE-R10K",
+        "ManufacturerPartNumber": "SAMPLE-R10K",
+        "Manufacturer": "Sample Maker",
+        "Category": "Thick Film Resistors - SMD",
+        "Description": "Thick Film Resistors - SMD 10K OHM 1% 0603",
+        "Availability": "45000 In Stock",
+        "PriceBreaks": [{"Quantity": 1, "Price": "$0.12", "Currency": "USD"}]
+      },
+      {
+        "MouserPartNumber": "595-SAMPLE-LDO",
+        "ManufacturerPartNumber": "SAMPLE-LDO-33",
+        "Manufacturer": "Sample Maker",
+        "Category": "LDO Voltage Regulators",
+        "Description": "LDO Voltage Regulators 3.3V 500mA 8-SOIC",
+        "Availability": "1500 In Stock",
+        "DataSheetUrl": "https://example.invalid/datasheets/ldo.pdf",
+        "ProductDetailUrl": "https://www.mouser.com/ProductDetail/sample/ldo",
+        "PriceBreaks": [{"Quantity": 1, "Price": "$0.45", "Currency": "USD"}]
+      },
+      {
+        "MouserPartNumber": "512-SAMPLE-DIODE",
+        "ManufacturerPartNumber": "SAMPLE-D40",
+        "Manufacturer": "Sample Maker",
+        "Category": "Schottky Diodes & Rectifiers",
+        "Description": "Schottky Diodes & Rectifiers 40V 1A SOD-123",
+        "Availability": "900 In Stock",
+        "PriceBreaks": [{"Quantity": 1, "Price": "$0.20", "Currency": "USD"}]
+      },
+      {
+        "MouserPartNumber": "000-SAMPLE-WIDGET",
+        "ManufacturerPartNumber": "SAMPLE-WIDGET",
+        "Manufacturer": "Sample Maker",
+        "Description": "Widget",
+        "Availability": "5 In Stock",
+        "PriceBreaks": []
+      }
+    ]
+  }
+}
