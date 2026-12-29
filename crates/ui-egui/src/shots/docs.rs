@@ -9,8 +9,11 @@
 //! - `{{ui:menu.a}}, then {{ui:menu.b}}` is a menu path and is clicked in order.
 //!
 //! # Dependencies
-//! - docs/shots/guide.scenes, docs/shots/catalog.toml, docs/guide/en/
-//! - crates/ui-egui/src/shots/mod.rs (`shot_app`), crates/ui-egui/src/keymap.rs
+//! - docs/shots/guide.scenes
+//! - docs/shots/catalog.toml
+//! - docs/guide/en/
+//! - crates/ui-egui/src/shots/mod.rs
+//! - crates/ui-egui/src/keymap.rs
 
 use super::super::keymap::{Keymap, action_label, format_chord, rebindable_actions};
 use super::super::{App, Tab};
