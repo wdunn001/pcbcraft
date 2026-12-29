@@ -35,6 +35,10 @@ const KEYWORD_ROWS: &[(&str, &str)] = &[
     ("stepper driver", "motor_driver"),
     ("h-bridge", "motor_driver"),
     ("sensor", "sensor"),
+    ("transistor", "transistor"),
+    ("bjt", "transistor"),
+    ("npn", "transistor"),
+    ("pnp", "transistor"),
     ("antenna", "antenna"),
     ("test point", "test_point"),
     ("testpoint", "test_point"),
@@ -61,13 +65,7 @@ const SET_ROWS: &[(&str, &str)] = &[
 ];
 
 fn searchable(symbol: &SymbolDefinition, footprint: Option<&FootprintDefinition>) -> String {
-    let mut parts = vec![
-        symbol.keywords.as_str(),
-        symbol.description.as_str(),
-        symbol.set.as_str(),
-        symbol.name.as_str(),
-        symbol.reference.as_str(),
-    ];
+    let mut parts = symbol_fields(symbol);
     if let Some(fp) = footprint {
         parts.push(fp.keywords.as_str());
         parts.push(fp.description.as_str());
@@ -76,9 +74,40 @@ fn searchable(symbol: &SymbolDefinition, footprint: Option<&FootprintDefinition>
     parts.join(" ").to_ascii_lowercase()
 }
 
+fn symbol_fields(symbol: &SymbolDefinition) -> Vec<&str> {
+    vec![
+        symbol.keywords.as_str(),
+        symbol.description.as_str(),
+        symbol.set.as_str(),
+        symbol.name.as_str(),
+        symbol.reference.as_str(),
+    ]
+}
+
 fn match_rows(haystack: &str, rows: &[(&str, &str)]) -> Option<String> {
     rows.iter()
         .find(|(needle, _)| haystack.contains(needle))
+        .map(|(_, kind)| (*kind).to_string())
+}
+
+/// The bare `transistor` keyword matches symbol text only so package descriptions
+/// such as "small-outline transistor package" do not override a part kind.
+fn match_keyword_rows(
+    symbol: &SymbolDefinition,
+    footprint: Option<&FootprintDefinition>,
+    rows: &[(&str, &str)],
+) -> Option<String> {
+    let haystack = searchable(symbol, footprint);
+    let symbol_haystack = symbol_fields(symbol).join(" ").to_ascii_lowercase();
+    rows.iter()
+        .find(|(needle, _)| {
+            let text = if *needle == "transistor" {
+                symbol_haystack.as_str()
+            } else {
+                haystack.as_str()
+            };
+            text.contains(needle)
+        })
         .map(|(_, kind)| (*kind).to_string())
 }
 
@@ -124,7 +153,7 @@ pub fn infer_component_kind(
     if let Some(kind) = match_rows(&haystack, SET_ROWS) {
         return kind;
     }
-    if let Some(kind) = match_rows(&haystack, KEYWORD_ROWS) {
+    if let Some(kind) = match_keyword_rows(symbol, footprint, KEYWORD_ROWS) {
         return kind;
     }
     if let Some(kind) = passive_kind_from_pins(symbol) {

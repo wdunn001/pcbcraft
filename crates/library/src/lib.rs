@@ -986,6 +986,8 @@ mod pin_graphical_tests {
         assert!(!pin.decoration_paths().is_empty());
     }
 }
+pub mod bipolar_generator;
+pub mod bjt_pinout;
 pub mod bridge_generator;
 pub mod bridge_pinout;
 /// Generic pin header and socket strip generators.
@@ -998,6 +1000,13 @@ pub mod resistor_network_generator;
 pub mod resistor_network_pinout;
 #[cfg(feature = "vendor-integrations")]
 pub mod vendor_integrations;
+pub use bipolar_generator::{
+    BipolarRatings, GeneratedBipolar, bipolar_value_text, generate_bipolar,
+};
+pub use bjt_pinout::{
+    BipolarPackage, BipolarPolarity, BjtPinout, BjtTerminal, apply_terminal_names,
+    bjt_pinout_by_id, bjt_pinouts_for_package, symbol_matches_pinout, validate_bjt_geometry,
+};
 pub use bridge_generator::{BridgeRatings, GeneratedBridge, bridge_value_text, generate_bridge};
 pub use bridge_pinout::{
     BridgePackage, BridgePinout, BridgeTerminal,

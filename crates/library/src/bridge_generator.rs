@@ -131,8 +131,16 @@ fn parameters_map(ratings: &BridgeRatings) -> BTreeMap<String, String> {
 }
 
 fn trim_num(v: f64) -> String {
-    let text = format!("{v:.6}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    let text = format!("{v}");
+    let Some((int_part, frac_part)) = text.split_once('.') else {
+        return text;
+    };
+    let frac = frac_part.trim_end_matches('0');
+    if frac.is_empty() {
+        int_part.to_owned()
+    } else {
+        format!("{int_part}.{frac}")
+    }
 }
 
 /// Value text for the schematic.
@@ -195,6 +203,33 @@ mod tests {
     use super::*;
     use crate::FootprintPad;
     use crate::bridge_pinout::{bridge_pinouts, validate_bridge_geometry};
+
+    #[test]
+    fn whole_number_bridge_ratings_stay_readable_in_name_and_value() -> Result<(), String> {
+        let pinout = bridge_pinouts()[0];
+        let ratings = BridgeRatings {
+            vrrm_v: 600.0,
+            if_a: 10.0,
+        };
+        let part = generate_bridge(BridgePackage::Dip4, pinout, &ratings)?;
+        if !part.catalog_name.contains("V600V") {
+            return Err(format!(
+                "600 V must stay in the catalog name, got {}",
+                part.catalog_name
+            ));
+        }
+        if !part.catalog_name.contains("I10A") {
+            return Err(format!(
+                "10 A must stay in the catalog name, got {}",
+                part.catalog_name
+            ));
+        }
+        let value = bridge_value_text(&ratings);
+        if value != "600 V 10 A bridge" {
+            return Err(format!("expected 600 V 10 A bridge, got {value}"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_bad_voltage_is_refused() -> Result<(), String> {

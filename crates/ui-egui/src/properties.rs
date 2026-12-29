@@ -62,6 +62,7 @@ pub(crate) fn kind_name(kind: &str) -> String {
         "crystal" => t!("kind.crystal"),
         "oscillator" => t!("kind.oscillator"),
         "mosfet" => t!("kind.mosfet"),
+        "transistor" => t!("kind.transistor"),
         "diode" => t!("kind.diode"),
         "tvs" => t!("kind.tvs"),
         "inductor" => t!("kind.inductor"),

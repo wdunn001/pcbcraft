@@ -210,21 +210,16 @@ impl IsolatedPinout {
     }
 }
 
+// Isolated four-resistor SIP-8: Bourns 4308R-102 circuit (4300R series datasheet).
 const ISO_ADJACENT: IsolatedPinout = IsolatedPinout {
     id: "iso-1-2-3-4",
     label: "1-2, 3-4, 5-6, 7-8 pairs",
     pads: [1, 2, 3, 4, 5, 6, 7, 8],
 };
 
-const ISO_SPLIT: IsolatedPinout = IsolatedPinout {
-    id: "iso-1-8-2-7",
-    label: "1-8, 2-7, 3-6, 4-5 pairs",
-    pads: [1, 8, 2, 7, 3, 6, 4, 5],
-};
-
 /// Pinouts offered for isolated networks.
 pub fn isolated_pinouts() -> &'static [IsolatedPinout] {
-    &[ISO_ADJACENT, ISO_SPLIT]
+    &[ISO_ADJACENT]
 }
 
 /// Look up a preset isolated pinout by its stable id.
@@ -461,15 +456,11 @@ mod tests {
 
     #[test]
     fn each_isolated_preset_puts_these_terminals_on_pads_1_to_8() -> Result<(), String> {
-        let expected: [[&str; 8]; 2] = [
-            ["R1A", "R1B", "R2A", "R2B", "R3A", "R3B", "R4A", "R4B"],
-            ["R1A", "R2A", "R3A", "R4A", "R4B", "R3B", "R2B", "R1B"],
-        ];
-        assert_eq!(isolated_pinouts().len(), expected.len());
-        for (&pinout, names) in isolated_pinouts().iter().zip(expected) {
-            let part = generate_isolated_network(pinout, &RATINGS)?;
-            assert_eq!(names_by_pad(&part.symbol), names, "{}", pinout.id);
-        }
+        let expected = ["R1A", "R1B", "R2A", "R2B", "R3A", "R3B", "R4A", "R4B"];
+        assert_eq!(isolated_pinouts().len(), 1);
+        let pinout = isolated_pinouts()[0];
+        let part = generate_isolated_network(pinout, &RATINGS)?;
+        assert_eq!(names_by_pad(&part.symbol), expected, "{}", pinout.id);
         Ok(())
     }
 

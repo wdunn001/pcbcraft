@@ -111,8 +111,16 @@ fn parameters_map(ratings: &NetworkRatings) -> BTreeMap<String, String> {
 }
 
 fn trim_num(v: f64) -> String {
-    let text = format!("{v:.6}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    let text = format!("{v}");
+    let Some((int_part, frac_part)) = text.split_once('.') else {
+        return text;
+    };
+    let frac = frac_part.trim_end_matches('0');
+    if frac.is_empty() {
+        int_part.to_owned()
+    } else {
+        format!("{int_part}.{frac}")
+    }
 }
 
 /// Value text for the schematic.
@@ -264,6 +272,29 @@ mod tests {
         let one_k = generate_isolated_network(pinout, &other)?;
         if ten_k.catalog_name == one_k.catalog_name {
             return Err("10 k and 1 k networks must not share a library name".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sub_micro_ohm_differences_still_get_distinct_catalog_names() -> Result<(), String> {
+        let pinout = isolated_pinouts()[0];
+        let base = NetworkRatings {
+            resistance_ohms: 1.000_000_1,
+            tolerance_pct: 5,
+            power_w: 0.125,
+        };
+        let other = NetworkRatings {
+            resistance_ohms: 1.000_000_2,
+            ..base
+        };
+        let a = generate_isolated_network(pinout, &base)?;
+        let b = generate_isolated_network(pinout, &other)?;
+        if a.catalog_name == b.catalog_name {
+            return Err(format!(
+                "names must differ below six decimal places: {} {}",
+                a.catalog_name, b.catalog_name
+            ));
         }
         Ok(())
     }

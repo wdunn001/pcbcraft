@@ -311,6 +311,184 @@ fn a_newcomer_wires_on_a_second_page_and_it_stays_there() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_group_move_slides_both_wired_parts_when_a_junction_in_the_selection_stays_behind()
+-> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let mid = Point::new((from.x + to.x) / 2.0, from.y);
+    let elbow = Point::new(mid.x, to.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, mid, elbow, to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    app.run(
+        "label.place",
+        json!({"kind": "junction", "net": net, "position": elbow}),
+    );
+    let junction = app
+        .project
+        .labels
+        .last()
+        .ok_or("the junction should be placed")?
+        .id;
+    let pos_a = app.project.component(a).ok_or("part a")?.position;
+    let pos_b = app.project.component(b).ok_or("part b")?.position;
+    let junction_at = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == junction)
+        .ok_or("junction")?
+        .position;
+    let dx = to.x - elbow.x;
+    assert!(
+        dx > 1.0,
+        "the elbow should sit before the far pin so the junction slide lands on that vertex: elbow={elbow:?} to={to:?}"
+    );
+    let Ok(session) = app.session.lock() else {
+        return Err("the engine session should be available".into());
+    };
+    let move_a = pcbcraft_engine::Command {
+        command: "component.move".into(),
+        params: json!({"id": a, "position": {"x": pos_a.x + dx, "y": pos_a.y}}),
+    };
+    let move_b = pcbcraft_engine::Command {
+        command: "component.move".into(),
+        params: json!({"id": b, "position": {"x": pos_b.x + dx, "y": pos_b.y}}),
+    };
+    let move_j = pcbcraft_engine::Command {
+        command: "label.move".into(),
+        params: json!({
+            "id": junction,
+            "position": {"x": junction_at.x + dx, "y": junction_at.y}
+        }),
+    };
+    assert!(
+        session
+            .peek("component.move", move_a.params.clone())
+            .is_ok()
+            && session
+                .peek("component.move", move_b.params.clone())
+                .is_ok()
+            && session.peek("label.move", move_j.params.clone()).is_ok(),
+        "each move should pass a lone peek before the parts slide"
+    );
+    assert!(
+        session
+            .preview(&[move_a.clone(), move_b.clone(), move_j.clone()])
+            .is_err(),
+        "the batch should refuse once the parts slide and the junction target is no longer on the wire"
+    );
+    assert!(
+        session.preview(&[move_a, move_b]).is_ok(),
+        "both parts should preflight together"
+    );
+    drop(session);
+    app.set_selection(vec![a, b, junction]);
+    let rev = app.revision;
+    app.move_selection(dx, 0.0);
+    assert_eq!(
+        app.revision,
+        rev + 1,
+        "the parts should commit when preflight accepts them: {}",
+        app.message
+    );
+    let after_a = app.project.component(a).ok_or("part a")?.position;
+    let after_b = app.project.component(b).ok_or("part b")?.position;
+    assert!(
+        (after_a.x - pos_a.x - dx).abs() < 1e-9 && (after_b.x - pos_b.x - dx).abs() < 1e-9,
+        "wired parts should move together: {:?} {:?}",
+        after_a,
+        after_b
+    );
+    let still = app
+        .project
+        .labels
+        .iter()
+        .find(|l| l.id == junction)
+        .ok_or("junction")?
+        .position;
+    assert!(
+        still.distance(junction_at) < 0.05,
+        "the junction should stay put when it cannot move yet: {:?}",
+        still
+    );
+    assert!(
+        app.message.contains("stayed") || app.message.contains("together"),
+        "the status should mention the refused junction: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_group_move_leaves_behind_only_the_parts_that_are_refused() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
+    // Parts at the edge of the coordinate range, which a nudge right leaves.
+    let mut stuck = Vec::new();
+    for y in [0.0, 20.0] {
+        let (id, _) = resistor(&mut app, 0.0, 40.0 + y)?;
+        app.run(
+            "component.move",
+            json!({"id": id, "position": {"x": 99_999.0, "y": y}}),
+        );
+        stuck.push(id);
+    }
+    let at = |app: &App, id: Id| -> Result<Point, String> {
+        Ok(app.project.component(id).ok_or("part")?.position)
+    };
+    for count in [1, 2] {
+        let mut picked = vec![a];
+        picked.extend(&stuck[..count]);
+        picked.push(b);
+        let before: Vec<Point> = picked
+            .iter()
+            .map(|id| at(&app, *id))
+            .collect::<Result<_, _>>()?;
+        app.set_selection(picked.clone());
+        app.move_selection(10.0, 0.0);
+        for (id, was) in picked.iter().zip(before) {
+            let moved = at(&app, *id)?.x - was.x;
+            let expected = if stuck.contains(id) { 0.0 } else { 10.0 };
+            assert!(
+                (moved - expected).abs() < 1e-6,
+                "part {id} of {count} refused moved {moved}: {}",
+                app.message
+            );
+        }
+        assert!(
+            app.message.contains("stayed") || app.message.contains("invalid component"),
+            "the status says why parts stayed: {}",
+            app.message
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_moves_two_parts_and_the_z_wire_slides() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (a, _) = resistor(&mut app, 0.0, 0.0)?;

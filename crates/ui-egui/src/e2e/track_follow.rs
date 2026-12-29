@@ -83,6 +83,36 @@ fn release(ctx: &egui::Context, app: &mut App, at: egui::Pos2) {
     frame(ctx, app, vec![], egui::Modifiers::NONE);
 }
 
+/// Every straight stretch of line painted this frame, in screen points.
+fn painted_segments(ctx: &egui::Context, app: &mut App) -> Vec<[egui::Pos2; 2]> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<[egui::Pos2; 2]>) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+            egui::Shape::LineSegment { points, .. } => out.push(*points),
+            egui::Shape::Path(path) => {
+                out.extend(path.points.windows(2).map(|w| [w[0], w[1]]));
+            }
+            _ => {}
+        }
+    }
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let mut segments = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut segments);
+    }
+    segments
+}
+
+/// True when `segments` draws `track`, in either direction.
+fn painted(app: &App, segments: &[[egui::Pos2; 2]], track: &pcbcraft_doc::Track) -> bool {
+    let at = |p: Point| app.pcb.screen(p, app.canvas_rect);
+    let (from, to) = (at(track.start), at(track.end));
+    let near = |a: egui::Pos2, b: egui::Pos2| a.distance(b) < 0.5;
+    segments
+        .iter()
+        .any(|[a, b]| near(*a, from) && near(*b, to) || near(*a, to) && near(*b, from))
+}
+
 /// Where the canvas paints the text `word`.
 fn drawn(ctx: &egui::Context, app: &mut App, word: &str) -> Vec<egui::Pos2> {
     let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
@@ -229,6 +259,41 @@ fn undo(app: &mut App) -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_sees_routed_copper_move_on_screen_while_dragging() -> Result<(), String> {
+    let (ctx, mut app) = routed()?;
+    let rest = painted_segments(&ctx, &mut app);
+    let was = app.project.board.tracks.clone();
+    assert!(
+        was.iter().all(|t| painted(&app, &rest, t)),
+        "the routed copper is painted before the drag"
+    );
+    let from = part_at(&app, 10)?;
+    hold_drag(&ctx, &mut app, from, Point::new(from.x + 6.0, from.y + 8.0));
+    let during = painted_segments(&ctx, &mut app);
+    let view = app.drag_view().ok_or("a drag is shown")?;
+    let same = |a: &pcbcraft_doc::Track, b: &pcbcraft_doc::Track| {
+        a.layer == b.layer && a.start == b.start && a.end == b.end
+    };
+    let moved: Vec<_> = view
+        .board
+        .tracks
+        .iter()
+        .filter(|t| !was.iter().any(|old| same(old, t)))
+        .collect();
+    assert!(!moved.is_empty(), "the drag moves some copper");
+    for track in moved {
+        assert!(
+            painted(&app, &during, track) && !painted(&app, &rest, track),
+            "the canvas paints the track where the drag puts it: {:?} {:?}",
+            track.start,
+            track.end
+        );
+    }
+    key(&ctx, &mut app, egui::Key::Escape);
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_drags_a_routed_part_and_its_tracks_come_along() -> Result<(), String> {
     let (ctx, mut app) = routed()?;
     assert_eq!(open_nets(&app)?, 0, "VCC and GND start routed");
@@ -274,6 +339,7 @@ fn a_newcomer_sees_every_picked_part_and_its_tracks_move_while_dragging() -> Res
         Point::new(from.x + 8.0, from.y + 10.0),
     );
     let during = drawn(&ctx, &mut app, "R1");
+    assert!(!during.is_empty(), "the dragged copy is drawn");
     assert!(
         during
             .iter()
@@ -328,6 +394,7 @@ fn a_newcomer_sees_every_picked_symbol_and_its_wires_move_while_dragging() -> Re
     assert!(!before.is_empty(), "R1 is drawn");
     hold_drag(&ctx, &mut app, from, Point::new(from.x, from.y + 10.0));
     let during = drawn(&ctx, &mut app, "R1");
+    assert!(!during.is_empty(), "the dragged copy is drawn");
     assert!(
         during
             .iter()

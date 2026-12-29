@@ -37,7 +37,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.import_footprint_dir","Read every footprint library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_part","Copy a part's symbol and, when it has one, its footprint into the project library as one undoable step, keeping the licence notice; the symbol is linked to the footprint by name",schema(json!({"symbol":{"type":"object","description":"a symbol definition as library readers emit it"},"footprint":{"type":"object","description":"a footprint definition as library readers emit it"},"notice":{"type":"string","description":"licence or attribution line kept with the project library"}}),&["symbol"])),
-        ("part.place","Import a part if it is not in the project library yet and place it as one undoable step. On the schematic the symbol goes at the position; on the board the footprint goes at the position and the part joins the schematic parked below the drawing, not yet wired",schema(json!({"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"name":{"type":"string","description":"a symbol already in the project library"},"kind":{"type":"string","description":"a built-in part kind such as resistor"},"symbol":{"type":"object"},"footprint":{"type":"object"},"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"sheet":id_schema()}),&["target","position"])),
+        ("part.place","Import a part if it is not in the project library yet and place it as one undoable step. On the schematic the symbol goes at the position; on the board the footprint goes at the position and the part joins the schematic parked below the drawing, not yet wired",schema(json!({"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"name":{"type":"string","description":"a symbol already in the project library"},"kind":{"type":"string","description":"a built-in part kind such as resistor"},"symbol":{"type":"object"},"footprint":{"type":"object"},"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"string","maxLength":256},"maxProperties":32,"description":"ratings and other closed fields kept in the library part record"},"sheet":id_schema()}),&["target","position"])),
         ("component.place_custom","Place a symbol from the editable project library, optionally turned to a starting rotation",schema(json!({"name":{"type":"string"},"position":point_schema(),"reference":{"type":"string"},"value":{"type":"string"},"rotation":{"type":"number","description":"starting rotation in degrees"},"sheet":id_schema()}),&["name","position"])),
         ("footprint.assign_custom","Assign a project-library footprint whose pad numbers match the component pins",schema(json!({"id":id_schema(),"name":{"type":"string"}}),&["id","name"])),
         ("library.footprint.set_model","Attach or replace a 3D model reference on a project-library footprint: a file path with an optional offset, scale and rotation in millimetres and degrees; placed instances keep their embedded copy",schema(json!({"name":{"type":"string"},"path":{"type":"string","maxLength":1024},"offset":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotate":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"cad_part":{"type":"string","maxLength":128},"body_id":{"type":"string","maxLength":128}}),&["name","path"])),
@@ -135,6 +135,9 @@ struct PlacePartParams {
     notice: Option<String>,
     reference: Option<String>,
     value: Option<String>,
+    /// Closed parameter keys stored on the library part and on the placed instance.
+    #[serde(default)]
+    parameters: std::collections::BTreeMap<String, String>,
     /// The schematic page the part goes on; Main when absent.
     sheet: Option<Id>,
 }
@@ -4141,6 +4144,12 @@ pub(super) fn run(
             } else {
                 a.position
             };
+            if !a.parameters.is_empty() {
+                validate_placed_part_parameters(&a.parameters)?;
+            }
+            let part_value_owned = a.value.clone();
+            let part_value = part_value_owned.as_deref();
+            let mut library_symbol_name: Option<String> = None;
             let id = if let Some(kind) = a.kind.as_deref().filter(|_| a.symbol.is_none()) {
                 let template = TEMPLATES
                     .iter()
@@ -4175,6 +4184,7 @@ pub(super) fn run(
                         )
                     })?,
                 };
+                library_symbol_name = Some(name.clone());
                 let def = p
                     .library
                     .symbols
@@ -4200,6 +4210,32 @@ pub(super) fn run(
                 }
                 id
             };
+            if let Some(symbol_name) = library_symbol_name
+                && !a.parameters.is_empty()
+            {
+                let footprint_name = p
+                    .library
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == symbol_name)
+                    .map(|s| s.footprint.clone())
+                    .unwrap_or_default();
+                store_placed_part_parameters(
+                    p,
+                    &symbol_name,
+                    &footprint_name,
+                    part_value,
+                    &a.parameters,
+                )?;
+                let component = p
+                    .components
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .ok_or_else(missing)?;
+                for (key, value) in &a.parameters {
+                    set_component_field(component, key, Some(value))?;
+                }
+            }
             let mut out = json!({"id":id});
             if a.target == "board" {
                 let pads = p
@@ -4261,6 +4297,107 @@ pub(super) fn run(
         }
         _ => Err(Error::Invalid("unknown library authoring command".into())),
     })())
+}
+
+const MAX_PLACED_PART_PARAMETERS: usize = 32;
+
+fn merge_placed_part_sidecar_fields(
+    existing: &mut Vec<pcbcraft_library::PartSidecarField>,
+    incoming: &[pcbcraft_library::PartSidecarField],
+) -> Result<(), Error> {
+    for field in incoming {
+        if let Some(slot) = existing.iter_mut().find(|f| f.key == field.key) {
+            slot.value.clone_from(&field.value);
+        } else if existing.len() >= MAX_PLACED_PART_PARAMETERS {
+            return Err(Error::Invalid(
+                "part sidecar supports at most 32 fields".into(),
+            ));
+        } else {
+            existing.push(field.clone());
+        }
+    }
+    Ok(())
+}
+
+fn validate_placed_part_parameters(
+    parameters: &std::collections::BTreeMap<String, String>,
+) -> Result<(), Error> {
+    if parameters.len() > MAX_PLACED_PART_PARAMETERS {
+        return Err(Error::Invalid(
+            "at most 32 parameters can come with a placed part".into(),
+        ));
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    for (key, value) in parameters {
+        if key.is_empty() || key.len() > 64 {
+            return Err(Error::Invalid(
+                "each part parameter key must be 1 to 64 bytes".into(),
+            ));
+        }
+        if value.len() > 256 {
+            return Err(Error::Invalid(
+                "each part parameter value must be at most 256 bytes".into(),
+            ));
+        }
+        if !keys.insert(key.as_str()) {
+            return Err(Error::Invalid("part parameter keys must be unique".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Store closed parameter keys on the project-library part record for one symbol.
+fn store_placed_part_parameters(
+    p: &mut Project,
+    symbol_name: &str,
+    footprint_name: &str,
+    value: Option<&str>,
+    parameters: &std::collections::BTreeMap<String, String>,
+) -> Result<(), Error> {
+    use pcbcraft_library::{
+        PART_SIDECAR_FORMAT, PART_SIDECAR_VERSION, PartSidecar, PartSidecarField,
+    };
+    let fields: Vec<PartSidecarField> = parameters
+        .iter()
+        .map(|(key, value)| PartSidecarField {
+            key: key.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    let sidecar = PartSidecar {
+        format: PART_SIDECAR_FORMAT.into(),
+        version: PART_SIDECAR_VERSION,
+        symbol: symbol_name.to_owned(),
+        footprint: footprint_name.to_owned(),
+        value: value.unwrap_or("").to_owned(),
+        kind: String::new(),
+        fields,
+        alternates: Vec::new(),
+        provenance: None,
+    };
+    sidecar.validate().map_err(Error::Invalid)?;
+    if let Some(existing) = p
+        .library
+        .part_sidecars
+        .iter_mut()
+        .find(|part| part.symbol == symbol_name)
+    {
+        merge_placed_part_sidecar_fields(&mut existing.fields, &sidecar.fields)?;
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            existing.value = value.to_owned();
+        }
+        if !footprint_name.is_empty() {
+            existing.footprint = footprint_name.to_owned();
+        }
+        existing.validate().map_err(Error::Invalid)?;
+    } else {
+        p.library.part_sidecars.push(sidecar);
+        p.library
+            .part_sidecars
+            .sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    }
+    p.library.validate().map_err(Error::Invalid)?;
+    Ok(())
 }
 
 /// Put a part's symbol, and its footprint when it has one, into the project

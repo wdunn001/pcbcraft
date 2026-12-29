@@ -38405,6 +38405,178 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn two_custom_bipolar_mappings_keep_distinct_library_symbols() -> Result<(), Error> {
+        use pcbcraft_library::{
+            BipolarPackage, BipolarPolarity, BipolarRatings, BjtPinout,
+            bipolar_generator::generate_bipolar, bjt_pinout::symbol_matches_pinout,
+        };
+        let mut s = Session::default();
+        let ratings = BipolarRatings {
+            vceo_v: 40.0,
+            ic_a: 0.2,
+            gain: 100.0,
+        };
+        let first_pinout = BjtPinout {
+            id: "custom",
+            label: "custom",
+            base_pad: 1,
+            emitter_pad: 2,
+            collector_pad: 3,
+        };
+        let second_pinout = BjtPinout {
+            id: "custom",
+            label: "custom",
+            base_pad: 3,
+            emitter_pad: 2,
+            collector_pad: 1,
+        };
+        let first = generate_bipolar(
+            BipolarPolarity::Npn,
+            BipolarPackage::Sot23,
+            first_pinout,
+            &ratings,
+        )?;
+        let second = generate_bipolar(
+            BipolarPolarity::Npn,
+            BipolarPackage::Sot23,
+            second_pinout,
+            &ratings,
+        )?;
+        if first.catalog_name == second.catalog_name {
+            return Err(Error::Invalid(
+                "each custom pad map needs its own project-library symbol name".into(),
+            ));
+        }
+        let place = |part: &pcbcraft_library::GeneratedBipolar, x: f64| {
+            json!({
+                "target": "schematic",
+                "position": {"x": x, "y": 20.0},
+                "symbol": part.symbol,
+                "footprint": part.footprint,
+                "notice": "test fixture",
+            })
+        };
+        s.execute("part.place", place(&first, 10.0), None)?;
+        s.execute("part.place", place(&second, 40.0), None)?;
+        assert_eq!(s.project.library.symbols.len(), 2);
+        let sym_a = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == first.catalog_name)
+            .ok_or_else(missing)?;
+        let sym_b = s
+            .project
+            .library
+            .symbols
+            .iter()
+            .find(|sym| sym.name == second.catalog_name)
+            .ok_or_else(missing)?;
+        if !symbol_matches_pinout(sym_a, first_pinout) {
+            return Err(Error::Invalid(
+                "the first library symbol must keep pin names from its pad map".into(),
+            ));
+        }
+        if !symbol_matches_pinout(sym_b, second_pinout) {
+            return Err(Error::Invalid(
+                "the second library symbol must keep pin names from its pad map".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
+    fn generated_bipolar_part_place_accepts_each_polarity_and_package() -> Result<(), Error> {
+        use pcbcraft_library::{
+            BipolarPackage, BipolarPolarity, BipolarRatings, bipolar_generator::generate_bipolar,
+            bjt_pinouts_for_package,
+        };
+        let mut s = Session::default();
+        let ratings = BipolarRatings {
+            vceo_v: 45.0,
+            ic_a: 0.3,
+            gain: 150.0,
+        };
+        let cases = [
+            (
+                BipolarPolarity::Npn,
+                BipolarPackage::Sot23,
+                bjt_pinouts_for_package(BipolarPackage::Sot23)[0],
+                10.0,
+            ),
+            (
+                BipolarPolarity::Pnp,
+                BipolarPackage::To92,
+                bjt_pinouts_for_package(BipolarPackage::To92)[0],
+                40.0,
+            ),
+        ];
+        for (polarity, package, pinout, x) in cases {
+            let part = generate_bipolar(polarity, package, pinout, &ratings)?;
+            s.execute(
+                "part.place",
+                json!({
+                    "target": "schematic",
+                    "position": {"x": x, "y": 20.0},
+                    "symbol": part.symbol,
+                    "footprint": part.footprint,
+                    "notice": "test fixture",
+                }),
+                None,
+            )?;
+        }
+        s.project.validate().map_err(Error::Invalid)?;
+        for c in &s.project.components {
+            if c.kind != "transistor" {
+                return Err(Error::Invalid(format!(
+                    "placed bipolar must have kind transistor, got {}",
+                    c.kind
+                )));
+            }
+        }
+        assert_eq!(s.project.components.len(), 2);
+        Ok(())
+    }
+    #[test]
+    fn two_bipolar_ratings_keep_distinct_library_symbols() -> Result<(), Error> {
+        use pcbcraft_library::{
+            BipolarPackage, BipolarPolarity, BipolarRatings, bipolar_generator::generate_bipolar,
+            bjt_pinouts_for_package,
+        };
+        let mut s = Session::default();
+        let pinout = bjt_pinouts_for_package(BipolarPackage::Sot23)[0];
+        let low = BipolarRatings {
+            vceo_v: 40.0,
+            ic_a: 0.2,
+            gain: 100.0,
+        };
+        let high = BipolarRatings {
+            vceo_v: 100.0,
+            ic_a: 0.2,
+            gain: 100.0,
+        };
+        let first = generate_bipolar(BipolarPolarity::Npn, BipolarPackage::Sot23, pinout, &low)?;
+        let second = generate_bipolar(BipolarPolarity::Npn, BipolarPackage::Sot23, pinout, &high)?;
+        if first.catalog_name == second.catalog_name {
+            return Err(Error::Invalid(
+                "two ratings must not share one project-library symbol name".into(),
+            ));
+        }
+        let place = |part: &pcbcraft_library::GeneratedBipolar, x: f64| {
+            json!({
+                "target": "schematic",
+                "position": {"x": x, "y": 20.0},
+                "symbol": part.symbol,
+                "footprint": part.footprint,
+                "notice": "test fixture",
+            })
+        };
+        s.execute("part.place", place(&first, 10.0), None)?;
+        s.execute("part.place", place(&second, 40.0), None)?;
+        assert_eq!(s.project.library.symbols.len(), 2);
+        Ok(())
+    }
+    #[test]
     fn editable_library_entries_are_atomic_and_placed_copies_are_stable() -> Result<(), Error> {
         let mut s = Session::default();
         let mut symbol = library::symbol(

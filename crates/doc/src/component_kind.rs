@@ -11,6 +11,7 @@ pub const COMPONENT_KIND_SLUGS: &[&str] = &[
     "crystal",
     "oscillator",
     "mosfet",
+    "transistor",
     "diode",
     "tvs",
     "inductor",
@@ -261,5 +262,31 @@ mod tests {
     fn kind_aliases_match_for_rules() {
         assert!(kind_matches("mcu", "ic"));
         assert!(kind_matches("tvs", "esd"));
+    }
+
+    #[test]
+    fn generated_bjt_kind_is_in_the_closed_vocabulary() -> Result<(), String> {
+        use pcbcraft_library::{
+            BipolarPackage, BipolarPolarity, BipolarRatings, bjt_pinouts_for_package,
+            generate_bipolar,
+        };
+        let pinout = bjt_pinouts_for_package(BipolarPackage::Sot23)[0];
+        let ratings = BipolarRatings {
+            vceo_v: 40.0,
+            ic_a: 0.2,
+            gain: 100.0,
+        };
+        let part = generate_bipolar(
+            BipolarPolarity::Npn,
+            BipolarPackage::Sot23,
+            pinout,
+            &ratings,
+        )?;
+        let kind = assign_kind_from_library(&part.symbol, Some(&part.footprint));
+        assert_eq!(kind, "transistor");
+        if !is_valid_component_kind(&kind) {
+            return Err(format!("transistor must be an allowed kind, got {kind}"));
+        }
+        Ok(())
     }
 }
