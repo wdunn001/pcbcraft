@@ -21,7 +21,7 @@ use egui::{Align2, Color32, Event, Modifiers, Pos2, Rect, Sense, Shape, Stroke, 
 use pcbcraft_doc::{Id, Layer, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_text::t;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Height of one tree row in points; also the smallest target size.
 pub(crate) const ROW_HEIGHT: f32 = 28.0;
@@ -806,6 +806,56 @@ fn footprint_row(
 
 const TRACK_JOIN: f64 = 1e-6;
 
+/// Points where a Layers tree run ends on `layer` and `net`: pads, vias and junctions.
+fn tree_run_stops(
+    board: &pcbcraft_doc::Board,
+    net: Id,
+    layer: Layer,
+) -> HashSet<crate::track_runs::StopKey> {
+    let mut stops = HashSet::new();
+    let mut degree: HashMap<crate::track_runs::StopKey, usize> = HashMap::new();
+    for t in board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == layer && t.net == net)
+    {
+        *degree
+            .entry(crate::track_runs::point_key(t.start))
+            .or_default() += 1;
+        *degree
+            .entry(crate::track_runs::point_key(t.end))
+            .or_default() += 1;
+    }
+    for (k, n) in degree {
+        if n != 2 {
+            stops.insert(k);
+        }
+    }
+    for f in &board.footprints {
+        for pad in &f.pads {
+            if pad.net != Some(net) {
+                continue;
+            }
+            stops.insert(crate::track_runs::point_key(f.pad_world_position(pad)));
+        }
+    }
+    for v in board.vias.iter().filter(|v| v.net == net) {
+        stops.insert(crate::track_runs::point_key(v.position));
+    }
+    stops
+}
+
+fn assemble_width_tree_runs(
+    board: &pcbcraft_doc::Board,
+    net: Id,
+    layer: Layer,
+    list: &[&pcbcraft_doc::Track],
+) -> Vec<crate::track_runs::Run> {
+    let stops = tree_run_stops(board, net, layer);
+    let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
+    crate::track_runs::assemble_tree_runs(&segs, &stops)
+}
+
 /// How many track runs sit on `layer`, grouped by net and width like the canvas.
 fn layer_track_run_count(board: &pcbcraft_doc::Board, layer: Layer) -> usize {
     let tracks: Vec<&pcbcraft_doc::Track> =
@@ -820,8 +870,8 @@ fn layer_track_run_count(board: &pcbcraft_doc::Board, layer: Layer) -> usize {
     groups
         .values()
         .map(|list| {
-            let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
-            crate::track_runs::assemble_runs(&segs).len()
+            let net = list[0].net;
+            assemble_width_tree_runs(board, net, layer, list).len()
         })
         .sum()
 }
@@ -868,10 +918,10 @@ fn push_track_runs(project: &Project, path: &str, net: Id, side: Layer, out: &mu
     for t in tracks {
         groups.entry(t.width.to_bits()).or_default().push(t);
     }
+    let board = &project.board;
     for list in groups.values() {
-        let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
         let id_at: Vec<Id> = list.iter().map(|t| t.id).collect();
-        for run in crate::track_runs::assemble_runs(&segs) {
+        for run in assemble_width_tree_runs(board, net, side, list) {
             let ids: Vec<Id> = run.segments.iter().map(|&i| id_at[i]).collect();
             let (Some(&first), Some(last_pt)) = (run.points.first(), run.points.last()) else {
                 continue;
@@ -889,6 +939,7 @@ fn push_track_runs(project: &Project, path: &str, net: Id, side: Layer, out: &mu
             r.sub = t!("tree.track", width = format!("{:.2}", sample.width));
             r.mono = true;
             r.net = Some(net);
+            r.select = Some(head);
             r.run_tracks = Some(ids);
             r.expandable = run.segments.len() > 1;
             out.push(r);
@@ -904,9 +955,9 @@ fn track_run_reveal_key(project: &Project, t: &pcbcraft_doc::Track) -> String {
         .iter()
         .filter(|u| u.layer == t.layer && u.net == t.net && u.width.to_bits() == t.width.to_bits())
         .collect();
-    let segs: Vec<(Point, Point)> = tracks.iter().map(|u| (u.start, u.end)).collect();
+    let board = &project.board;
     let id_at: Vec<Id> = tracks.iter().map(|u| u.id).collect();
-    for run in crate::track_runs::assemble_runs(&segs) {
+    for run in assemble_width_tree_runs(board, t.net, t.layer, &tracks) {
         let ids: Vec<Id> = run.segments.iter().map(|&i| id_at[i]).collect();
         if ids.contains(&t.id) {
             return format!("run:{}", ids[0]);
@@ -967,10 +1018,7 @@ fn net_copper_count(env: &Env, id: Id, side: Layer) -> usize {
     }
     let mut n = groups
         .values()
-        .map(|list| {
-            let segs: Vec<(Point, Point)> = list.iter().map(|t| (t.start, t.end)).collect();
-            crate::track_runs::assemble_runs(&segs).len()
-        })
+        .map(|list| assemble_width_tree_runs(board, id, side, list).len())
         .sum::<usize>()
         + board
             .zones
@@ -2403,7 +2451,10 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
             if let Some((opens, target)) = reveal_path(env, id) {
                 view.expanded.extend(opens);
                 view.cursor = Some(target.clone());
-                view.scroll_to = Some(target);
+                view.scroll_to = Some(target.clone());
+                if target.contains("/run:") {
+                    view.selected_key = Some(target);
+                }
             }
         }
     }
@@ -3909,12 +3960,19 @@ fn run_row_act(
             }
         }
         RowAct::Select => {
-            if let Some(id) = r.select {
+            if let Some(ids) = &r.run_tracks {
+                view.selected_key = Some(r.key.clone());
+                actions.push(Action::SelectTracks(ids.clone()));
+            } else if let Some(id) = r.select {
                 actions.push(Action::Select(id));
             }
         }
         RowAct::Delete => {
-            if let Some(id) = r.select {
+            if let Some(ids) = &r.run_tracks {
+                for id in ids {
+                    actions.push(Action::Delete(*id));
+                }
+            } else if let Some(id) = r.select {
                 actions.push(Action::Delete(id));
             }
         }
@@ -5112,6 +5170,62 @@ mod tests {
             runs[0].run_tracks.as_ref().map(Vec::len),
             Some(segments),
             "the row remembers every segment"
+        );
+        let layer_runs = layer_track_run_count(&app.project.board, Layer::Front);
+        let top = children(&env(&app.project, &[]), "side:top");
+        let copper = top
+            .iter()
+            .find(|r| r.key == "side:top/copper")
+            .ok_or("copper row")?;
+        assert_eq!(
+            copper.count.parse::<usize>().unwrap_or(0),
+            layer_runs,
+            "the Tracks count on the layer is run rows, not segment rows"
+        );
+        let net_total = net_copper_count(&env(&app.project, &[]), net, Layer::Front);
+        assert!(
+            net_total > runs.len(),
+            "the net row count still lists pads and vias, not track runs alone: {net_total}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_pad_where_two_segments_meet_splits_run_rows() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        app.tool_call("sample_design", serde_json::json!({}));
+        app.tool_call(
+            "track.route",
+            serde_json::json!({
+                "from": {"footprint": 10, "pad": "1"},
+                "to": {"footprint": 12, "pad": "1"},
+                "layer": "F.Cu"
+            }),
+        );
+        let net = app
+            .project
+            .board
+            .tracks
+            .last()
+            .map(|t| t.net)
+            .ok_or("first hop")?;
+        app.tool_call(
+            "track.route",
+            serde_json::json!({
+                "from": {"footprint": 12, "pad": "1"},
+                "to": {"footprint": 11, "pad": "1"},
+                "layer": "F.Cu"
+            }),
+        );
+        let path = format!("side:top/copper/net:{net}");
+        let runs: usize = children(&env(&app.project, &[]), &path)
+            .iter()
+            .filter(|r| r.run_tracks.is_some())
+            .count();
+        assert_eq!(
+            runs, 2,
+            "a pad between segments is two runs, not one row through the part"
         );
         Ok(())
     }

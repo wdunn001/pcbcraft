@@ -243,15 +243,33 @@ fn a_newcomer_walks_the_board_anatomy() -> Result<(), String> {
         "track.route",
         json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
     );
-    let (id, label, net) = app
+    let net = app
         .project
         .board
         .tracks
         .iter()
-        .rev()
         .find(|t| t.layer == pcbcraft_doc::Layer::Front)
-        .map(|t| (t.id, format!("Track {:.2} mm", t.width), t.net))
+        .map(|t| t.net)
         .ok_or("routing should leave a wire on the top layer")?;
+    let run_ids: Vec<_> = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == pcbcraft_doc::Layer::Front && t.net == net)
+        .map(|t| t.id)
+        .collect();
+    let primary = *run_ids
+        .first()
+        .ok_or("routing should leave a wire on the top layer")?;
+    let width_label = app
+        .project
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.id == primary)
+        .map(|t| format!("Track {:.2} mm", t.width))
+        .ok_or("run width")?;
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.change_tab(Tab::Pcb);
@@ -270,16 +288,22 @@ fn a_newcomer_walks_the_board_anatomy() -> Result<(), String> {
     }
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, &label)?,
-        "the top copper layer should show the drawn wire {label}: {}",
+        paints_text(&ctx, &mut app, &width_label)?,
+        "the top copper layer should show the run width {width_label}: {}",
         app.message
     );
-    tap_left(&ctx, &mut app, &label)?;
+    tap_left(&ctx, &mut app, &width_label)?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.selected,
-        Some(id),
-        "picking the wire in the tree selects it on the drawing: {}",
+        Some(primary),
+        "picking the run row in the tree makes the first segment primary: {}",
+        app.message
+    );
+    assert_eq!(
+        app.selection().len(),
+        run_ids.len(),
+        "the whole run is selected on the drawing: {}",
         app.message
     );
     assert_eq!(

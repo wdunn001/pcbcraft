@@ -25,6 +25,9 @@ use std::collections::HashMap;
 /// Negative zero and zero are the same place and must land on the same key.
 type Key = (u64, u64);
 
+/// A point key where a Layers tree run must end.
+pub(crate) type StopKey = Key;
+
 fn key(p: Point) -> Key {
     let flat = |v: f64| if v == 0.0 { 0.0 } else { v };
     (flat(p.x).to_bits(), flat(p.y).to_bits())
@@ -77,10 +80,72 @@ pub(crate) fn assemble(segs: &[(Point, Point)]) -> Vec<Vec<Point>> {
     assemble_runs(segs).into_iter().map(|r| r.points).collect()
 }
 
+/// Exact point key for tree run boundaries and joining copper ends.
+pub(crate) fn point_key(p: Point) -> Key {
+    key(p)
+}
+
+/// Chain `segs` into runs for the Layers tree.
+///
+/// # Rules
+/// - Two segments join only at an interior bend, as for copper drawing.
+/// - A point in `stops` ends the run even when only two ends meet there,
+///   for example a pad or a via.
+/// - A junction in `stops` ends the run the same way.
+pub(crate) fn assemble_tree_runs(
+    segs: &[(Point, Point)],
+    stops: &std::collections::HashSet<Key>,
+) -> Vec<Run> {
+    let mut ends: HashMap<Key, Vec<usize>> = HashMap::new();
+    for (i, s) in segs.iter().enumerate() {
+        ends.entry(key(s.0)).or_default().push(i);
+        ends.entry(key(s.1)).or_default().push(i);
+    }
+    let mut used = vec![false; segs.len()];
+    let mut runs: Vec<Run> = Vec::new();
+
+    let heads = (0..segs.len())
+        .flat_map(|i| [(i, segs[i].0), (i, segs[i].1)])
+        .filter(|(_, p)| {
+            let k = key(*p);
+            stops.contains(&k) || ends.get(&k).map_or(0, Vec::len) != 2
+        })
+        .collect::<Vec<_>>();
+    for (i, from) in heads
+        .into_iter()
+        .chain((0..segs.len()).map(|i| (i, segs[i].0)))
+    {
+        if used[i] {
+            continue;
+        }
+        runs.push(walk_tree(segs, &ends, stops, &mut used, i, from));
+    }
+    runs
+}
+
 /// Follow the chain from segment `first`, entering it at `from`.
 fn walk(
     segs: &[(Point, Point)],
     ends: &HashMap<Key, Vec<usize>>,
+    used: &mut [bool],
+    first: usize,
+    from: Point,
+) -> Run {
+    walk_tree(
+        segs,
+        ends,
+        &std::collections::HashSet::new(),
+        used,
+        first,
+        from,
+    )
+}
+
+/// Follow a tree run, stopping at junctions and at `stops`.
+fn walk_tree(
+    segs: &[(Point, Point)],
+    ends: &HashMap<Key, Vec<usize>>,
+    stops: &std::collections::HashSet<Key>,
     used: &mut [bool],
     first: usize,
     from: Point,
@@ -94,7 +159,11 @@ fn walk(
         let (a, b) = segs[here];
         let far = if key(a) == key(at) { b } else { a };
         points.push(far);
-        let Some(touching) = ends.get(&key(far)) else {
+        let far_key = key(far);
+        if stops.contains(&far_key) {
+            break;
+        }
+        let Some(touching) = ends.get(&far_key) else {
             break;
         };
         // Only a plain bend carries on. Anything else ends the run.
@@ -212,5 +281,30 @@ mod tests {
             (pt(50.0, 50.0), pt(60.0, 50.0)),
         ]);
         assert_eq!(runs.len(), 2);
+    }
+
+    #[test]
+    fn a_tree_run_stops_at_a_declared_pad_even_when_two_ends_meet() {
+        let segs = [
+            (pt(0.0, 0.0), pt(10.0, 0.0)),
+            (pt(10.0, 0.0), pt(20.0, 0.0)),
+        ];
+        let mut stops = std::collections::HashSet::new();
+        stops.insert(point_key(pt(10.0, 0.0)));
+        let runs = assemble_tree_runs(&segs, &stops);
+        assert_eq!(runs.len(), 2, "a pad splits what drawing joins: {runs:?}");
+    }
+
+    #[test]
+    fn a_tree_run_still_joins_a_plain_bend_without_a_stop() {
+        let runs = assemble_tree_runs(
+            &[
+                (pt(0.0, 0.0), pt(10.0, 0.0)),
+                (pt(10.0, 0.0), pt(10.0, 10.0)),
+            ],
+            &std::collections::HashSet::new(),
+        );
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].segments, vec![0, 1]);
     }
 }
