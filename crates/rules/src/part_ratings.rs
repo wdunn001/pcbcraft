@@ -13,7 +13,8 @@ use crate::{Finding, FindingMarkers};
 use pcbcraft_doc::{Component, Id, Pin, Project};
 use pcbcraft_library::builtin_part::PartFile;
 use pcbcraft_library::{builtin_ids, load_builtin};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 
 fn push(
     project: &Project,
@@ -39,6 +40,30 @@ fn push(
     });
 }
 
+fn cited_builtins() -> &'static [PartFile] {
+    static CACHE: OnceLock<Vec<PartFile>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        builtin_ids()
+            .iter()
+            .filter_map(|id| load_builtin(id).ok())
+            .collect()
+    })
+}
+
+fn cited_builtin_key_index() -> &'static HashMap<String, usize> {
+    static INDEX: OnceLock<HashMap<String, usize>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = HashMap::new();
+        for (i, file) in cited_builtins().iter().enumerate() {
+            index.insert(file.part.id.to_ascii_uppercase(), i);
+            if !file.part.mpn.is_empty() {
+                index.insert(file.part.mpn.to_ascii_uppercase(), i);
+            }
+        }
+        index
+    })
+}
+
 fn cited_part(component: &Component) -> Option<PartFile> {
     let mut keys = Vec::new();
     if !component.value.is_empty() {
@@ -50,14 +75,11 @@ fn cited_part(component: &Component) -> Option<PartFile> {
     if !component.sourcing.mpn.is_empty() {
         keys.push(component.sourcing.mpn.as_str());
     }
-    for id in builtin_ids() {
-        let Ok(file) = load_builtin(id) else {
-            continue;
-        };
-        for key in &keys {
-            if key.eq_ignore_ascii_case(&file.part.mpn) || key.eq_ignore_ascii_case(&file.part.id) {
-                return Some(file);
-            }
+    let index = cited_builtin_key_index();
+    let table = cited_builtins();
+    for key in keys {
+        if let Some(i) = index.get(&key.to_ascii_uppercase()) {
+            return table.get(*i).cloned();
         }
     }
     None
