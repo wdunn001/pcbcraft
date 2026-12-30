@@ -420,12 +420,12 @@ impl App {
         ui: &mut egui::Ui,
         class: &pcbcraft_doc::NetClass,
     ) {
-        let decoupling = &self.project.decoupling;
-        let project_mm = decoupling.max_distance_mm;
-        let class_mm = decoupling.class_max_mm.get(&class.id).copied();
+        let project_mm = self.project.decoupling.max_distance_mm;
+        let class_mm = self.project.decoupling.class_max_mm.get(&class.id).copied();
+        let uses_value_tiers = decoupling_uses_value_tiers(&self.project.decoupling);
         let shown_mm = class_mm.unwrap_or(project_mm);
         let label = pcbcraft_text::lookup("rules.fab.decoupling_limit", &[]);
-        let tip = if class_mm.is_none() && decoupling_uses_value_tiers(decoupling) {
+        let tip = if class_mm.is_none() && uses_value_tiers {
             pcbcraft_text::lookup("rules.fab.decoupling_limit.tip_by_value", &[])
         } else {
             pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[])
@@ -448,7 +448,7 @@ impl App {
             }
             let origin = if class_mm.is_some() {
                 t!("rules.fab.origin.class")
-            } else if decoupling_uses_value_tiers(decoupling) {
+            } else if uses_value_tiers {
                 t!("rules.fab.decoupling_limit.origin_project_by_value")
             } else {
                 t!(
