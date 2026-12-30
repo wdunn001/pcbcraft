@@ -5,8 +5,8 @@
 //!
 //! - `PCBCRAFT_E2E_TOUCH_LOG`: every `a_newcomer_*` story appends the id of
 //!   each control it presses or types into (see [`record_touches`]).
-//! - `PCBCRAFT_E2E_WALK_LOG`: [`e2e_audit_walk`] paints every page of the
-//!   app, lists each control it sees (`P` lines) and each enabled control that
+//! - `PCBCRAFT_E2E_WALK_LOG`: [`e2e_audit_walk`] and its further parts paint
+//!   every page of the app, list each control it sees (`P` lines) and each enabled control that
 //!   shows no tooltip when hovered (`T` lines), and each control without a
 //!   usable name (`N` lines).
 //!
@@ -544,10 +544,30 @@ pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &st
     listed
 }
 
+/// How many tests share the walk. One test for every page ran into the time
+/// limit of a single test.
+const WALK_PARTS: usize = 6;
+
+/// The pages of one part of the walk, counted from 0. Taking every sixth page
+/// spreads the slow neighbours (schematic, layout, 3D) over the parts.
+fn walk_part_pages(part: usize) -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
+    walk_page_specs()
+        .into_iter()
+        .skip(part)
+        .step_by(WALK_PARTS)
+        .collect()
+}
+
+/// Walks one part of the pages when the walk log is requested.
+fn walk_part(part: usize) {
+    if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
+        walk(Path::new(&path), walk_part_pages(part));
+    }
+}
+
 /// Paint each page, record its controls and check each for a tooltip.
-fn walk(path: &Path) {
+fn walk(path: &Path, pages: Vec<(&'static str, Option<&'static str>, Option<Tab>)>) {
     let ctx = walk_ctx();
-    let pages = walk_page_specs();
     let mut painted: BTreeMap<String, &str> = BTreeMap::new();
     let mut no_tip: BTreeMap<String, String> = BTreeMap::new();
     let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
@@ -767,12 +787,51 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
 }
 
 /// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.
+/// This is the first of the [`WALK_PARTS`] parts. The E2E jobs select every
+/// test whose name contains `e2e_audit_walk`, so each part keeps that prefix.
 #[test]
-fn e2e_audit_walk() -> Result<(), String> {
-    if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
-        walk(Path::new(&path));
-    }
-    Ok(())
+fn e2e_audit_walk() {
+    walk_part(0);
+}
+
+#[test]
+fn e2e_audit_walk_part_2() {
+    walk_part(1);
+}
+
+#[test]
+fn e2e_audit_walk_part_3() {
+    walk_part(2);
+}
+
+#[test]
+fn e2e_audit_walk_part_4() {
+    walk_part(3);
+}
+
+#[test]
+fn e2e_audit_walk_part_5() {
+    walk_part(4);
+}
+
+#[test]
+fn e2e_audit_walk_part_6() {
+    walk_part(5);
+}
+
+#[test]
+fn the_parts_of_the_walk_cover_every_page_once() {
+    let mut walked: Vec<&str> = (0..WALK_PARTS)
+        .flat_map(walk_part_pages)
+        .map(|(name, _, _)| name)
+        .collect();
+    let mut all: Vec<&str> = walk_page_specs()
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect();
+    walked.sort_unstable();
+    all.sort_unstable();
+    assert_eq!(walked, all, "each page belongs to exactly one part");
 }
 
 /// The walk trusts a yes of the quick look, so the longer look must agree, and

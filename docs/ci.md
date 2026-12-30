@@ -187,7 +187,7 @@ its own `cargo xtask` command:
 
 ### Each test runs once
 
-The `ui-egui` stories (`a_newcomer_*`, `e2e_audit_walk` and the check of the real configuration folders) run in the E2E jobs only. The unit job runs every other test of the run, and `cargo xtask test` without the flag still runs everything, which is what to do before a push. The unit job writes the list of every test the run must run, and each test job writes the list of the tests its JUnit report says ran. **CI result** fails unless the lists of tests that ran, taken together, equal that list.
+The `ui-egui` stories (`a_newcomer_*`, the parts of the page walk named `e2e_audit_walk*` and the check of the real configuration folders) run in the E2E jobs only. The unit job runs every other test of the run, and `cargo xtask test` without the flag still runs everything, which is what to do before a push. The unit job writes the list of every test the run must run, and each test job writes the list of the tests its JUnit report says ran. **CI result** fails unless the lists of tests that ran, taken together, equal that list.
 
 ### What a pull request runs
 
