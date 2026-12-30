@@ -15,7 +15,7 @@ use crate::ui_kit::{
     empty_state::empty_state,
     icons::BOLT,
 };
-use pcbcraft_text::t;
+use pcbcraft_text::{Catalog, t};
 
 const NOT_BUILT_SIM_20: &str = "not built yet: SIM-1-20";
 const NOT_BUILT_SIM_21: &str = "not built yet: SIM-1-21";
@@ -73,6 +73,7 @@ pub(crate) fn simulation_tab_frame_ui(
     ui: &mut egui::Ui,
     state: &mut SimulationTabState,
     muted: egui::Color32,
+    catalog: &Catalog,
 ) {
     let _ = simulation_tab_ui(ui, state, muted);
     ui.push_id(RUNS_CARD_ID, |ui| {
@@ -154,7 +155,7 @@ pub(crate) fn simulation_tab_frame_ui(
                 });
                 ui.add_space(8.0);
                 let pdn_ready = pdn_panel_ui(ui, state).is_ok();
-                let plot_ready = plot::draw_plot(ui, &mut state.plot).is_ok();
+                let plot_ready = plot::draw_plot(ui, &mut state.plot, catalog).is_ok();
                 if !(pdn_ready && plot_ready) {
                     empty_state(
                         ui,

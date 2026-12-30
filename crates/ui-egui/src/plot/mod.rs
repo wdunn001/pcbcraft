@@ -9,6 +9,7 @@
 //! - crates/ui-egui/src/plot/legend.rs
 
 use egui::Ui;
+use pcbcraft_text::{Catalog, plural_format};
 
 pub(crate) mod axis;
 pub(crate) mod legend;
@@ -37,16 +38,26 @@ impl Default for PlotState {
     }
 }
 
+/// Trace count label for the plot frame header.
+pub(crate) fn trace_count_label(catalog: &Catalog, count: u64) -> String {
+    let count_text = count.to_string();
+    plural_format(
+        catalog,
+        "sheet.sim.plot.traces",
+        count,
+        &[("count", &count_text)],
+    )
+}
+
 /// Draws the simulation plot frame.
-pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String> {
+pub(crate) fn draw_plot(
+    ui: &mut Ui,
+    state: &mut PlotState,
+    catalog: &Catalog,
+) -> Result<(), String> {
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
-    ui.label(
-        egui::RichText::new(format!(
-            "{} traces",
-            state.trace_limit.max(state.legend.entry_count())
-        ))
-        .weak(),
-    );
+    let trace_count = state.trace_limit.max(state.legend.entry_count()) as u64;
+    ui.label(egui::RichText::new(trace_count_label(catalog, trace_count)).weak());
     let _ = map_log_axis(1_000_000.0, state.x_axis.min, state.x_axis.max);
     let _ = log_ticks(state.x_axis.min, state.x_axis.max);
     Err(NOT_BUILT.to_owned())
