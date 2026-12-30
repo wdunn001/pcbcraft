@@ -599,13 +599,13 @@ mod tests {
         let rows = signal_integrity_rule_rows();
         for code in SIGNAL_INTEGRITY_CODES {
             assert!(
-                rows.iter().any(|r| *r == *code),
+                rows.contains(code),
                 "the Signal integrity group must list engine SI code {code}"
             );
         }
         for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
             assert!(
-                rows.iter().any(|r| *r == *code),
+                rows.contains(code),
                 "the Signal integrity group must list companion or test point row {code}"
             );
         }
