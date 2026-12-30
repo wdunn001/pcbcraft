@@ -287,6 +287,46 @@ The file can be a text symbol or footprint file, or a binary `.SchLib` symbol li
 
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.
 
+## Shared part libraries
+
+Placing a distributor part first looks for a part you made yourself, then in the shared part libraries, then in
+the other libraries. A shared part library is a public git repository on github.com or gitlab.com that holds
+finished parts: symbol, footprint, 3D sizes, and the parts and layout rules the datasheet asks for around them.
+The app starts with [pcbcraft-parts](https://github.com/wdunn001/pcbcraft-parts); its FORMAT.md and STRUCTURE.md
+describe the files. **Shared part libraries** in the filter menu of the library list adds and removes libraries.
+
+- A part is found by its part number or by another orderable number of the same part.
+- A part marked `generated` was made by a tool and not checked by a person. The dialog says so, and you tick that you
+  compared the pins with the datasheet before it can be placed. A part marked `checked` needs no tick.
+- The dialog lists the parts it needs around it, and separately what is already inside it.
+- When no library has the part but one has another part in the same package, that footprint is offered in the
+  footprint list. It is never picked for you.
+- The list of parts is read again once a day. With no connection the last list and the parts read before still work.
+
+**Save for a shared library** writes the files of a part you made from its datasheet: a folder in your copy of the
+repository, or one archive in the browser. Nothing is sent. Add the folder with a pull request; it is marked
+`generated` until a person checks it there.
+
+## The circuit around a part
+
+A part can carry the circuit its datasheet asks for: a current-sense amplifier needs a shunt across its inputs and
+a capacitor at its supply. When such a part is placed on the schematic, the dialog lists those parts under **Parts to
+place with it**. Required ones are ticked, suggested ones are not. Type your own numbers, such as the largest
+current, and the sizes follow; the tooltip of a row shows its formula, and the row names the datasheet page.
+**Place** puts the part and the ticked parts on the page, connected to its pins.
+
+The chosen numbers stay with the part, so the checks work out the same sizes later. The checks report:
+
+- a required part that is missing, and one whose value does not fit;
+- a part farther from its pin than the datasheet asks;
+- sense tracks that carry other connections, or differ in length;
+- copper or parts in an area that must stay clear, such as under an antenna.
+
+The checks follow tracks, not filled areas, so a shunt joined to a wide pour is not judged. A part of a shared library
+gets its circuit from the open positions of its record. Only a position with one plain size between two pins can be
+placed; a range or a sentence stays text. The shunt of an amplifier with a known gain is sized from your current,
+the heat you allow and the output voltage.
+
 ## Part services
 
 Some services publish symbols, footprints and 3D models and do not let apps fetch them.

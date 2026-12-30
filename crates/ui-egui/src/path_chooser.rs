@@ -51,6 +51,8 @@ pub(crate) enum Purpose {
     ImportFile(&'static [&'static str]),
     /// Pick the datasheet a part is made from.
     PartSheet,
+    /// Pick the copy of a shared library a part is written into.
+    SharedPart,
     /// Pick a symbol or footprint file to add to the project library.
     LibraryPart,
 }
@@ -71,7 +73,7 @@ impl Purpose {
         match self {
             Self::LoadLibrary | Self::ImportFile(_) => Kind::File,
             Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
-            Self::AddSource | Self::ExportFootprint => Kind::Folder,
+            Self::AddSource | Self::ExportFootprint | Self::SharedPart => Kind::Folder,
             Self::PreviousPackage | Self::RuleProfile | Self::PartSheet | Self::LibraryPart => {
                 Kind::File
             }
@@ -101,6 +103,7 @@ impl Purpose {
             Self::RuleProfile => t!("chooser.title.rule_profile"),
             Self::ImportFile(_) => t!("chooser.title.import"),
             Self::PartSheet => t!("chooser.title.part_sheet"),
+            Self::SharedPart => t!("chooser.title.shared_part"),
             Self::LibraryPart => t!("chooser.title.library_part"),
         }
     }

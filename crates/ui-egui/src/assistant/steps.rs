@@ -17,6 +17,8 @@ use std::sync::mpsc::channel;
 
 /// A batch applied one command at a time, waiting for the user between commands.
 pub(super) struct Stepwise {
+    /// When the batch arrived: the steps share its time to answer.
+    since: pcbcraft_clock::Instant,
     /// The model's original call; its reply is sent once, when the last command ran or one stopped.
     pub(super) request: ToolRequest,
     pub(super) commands: Vec<pcbcraft_engine::Command>,
@@ -172,6 +174,7 @@ impl App {
         }
         self.step_set(id, StepState::Done, 0, text::apply_each());
         let stepwise = Stepwise {
+            since: held.since,
             request: held.request,
             commands,
             next: 0,
@@ -230,6 +233,7 @@ impl App {
             id,
             key: pcbcraft_assistant::tool_key("execute", &args),
             request: one,
+            since: st.since,
             each: Some(st),
         });
     }

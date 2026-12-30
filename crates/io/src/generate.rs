@@ -525,13 +525,16 @@ fn outline_pass_depth(settings: &serde_json::Value, thickness: f64) -> Result<f6
 }
 
 fn outline_tabs(settings: &serde_json::Value, thickness: f64) -> Result<Tabs, String> {
-    let count = settings
-        .get("tabs")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(4) as u8;
+    let count = match settings.get("tabs") {
+        None | Some(serde_json::Value::Null) => 4,
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| "tabs must be 0 to 16".to_string())?,
+    };
     if count > 16 {
         return Err("tabs must be 0 to 16".into());
     }
+    let count = count as u8;
     let tabs = Tabs {
         count,
         width_mm: 3.0,
@@ -1331,6 +1334,7 @@ mod generate_tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -1951,6 +1955,66 @@ mod generate_tests {
             return Err("expected text".into());
         };
         assert_snapmaker_body(&body)?;
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_tab_count_above_range() -> Result<(), String> {
+        for tabs in [17_u64, 260] {
+            let mut project = Project::default();
+            project.board.width = 40.0;
+            project.board.height = 30.0;
+            project.board.thickness = 1.6;
+            let artifact = Artifact {
+                id: 1,
+                name: "outline".into(),
+                kind: "outline_gcode".into(),
+                layers: vec![],
+                settings: serde_json::json!({
+                    "tool_id":"iso-0.2",
+                    "pass_depth_mm":0.5,
+                    "tabs": tabs
+                }),
+                machine: Some(SNAPMAKER_A350T.into()),
+                path: "outline.nc".into(),
+                generated_at_revision: None,
+                generated_hash: None,
+                job: None,
+            };
+            let err = generate(&project, &artifact)
+                .err()
+                .ok_or("expected refusal")?;
+            assert!(err.contains("tabs must be 0 to 16"), "tabs {tabs}: {err}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_non_integer_tab_count() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let artifact = Artifact {
+            id: 1,
+            name: "outline".into(),
+            kind: "outline_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_id":"iso-0.2",
+                "pass_depth_mm":0.5,
+                "tabs": 4.5
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "outline.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("tabs must be 0 to 16"), "{err}");
         Ok(())
     }
 

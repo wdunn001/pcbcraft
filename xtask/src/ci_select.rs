@@ -145,7 +145,15 @@ pub const STORY_MAP: &[(&str, &[&str])] = &[
     ("analyze/net_classes.rs", ANALYZE_RULES),
     ("analyze/rules.rs", ANALYZE_RULES),
     ("analyze/", ANALYZE),
-    ("assistant/", &["assistant", "assistant_browser", "collab"]),
+    (
+        "assistant/",
+        &[
+            "assistant",
+            "assistant_agents",
+            "assistant_browser",
+            "collab",
+        ],
+    ),
     (
         "board3d.rs",
         &[

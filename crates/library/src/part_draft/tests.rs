@@ -24,7 +24,7 @@ fn read(json: &str) -> Result<PartDraft, String> {
 }
 
 /// Page text that holds exactly the facts of a draft on the pages it names.
-fn facts(draft: &PartDraft) -> SheetText {
+pub(crate) fn facts(draft: &PartDraft) -> SheetText {
     let mut pages = vec![String::new(); draft.sheet.pages as usize];
     let mut put = |page: Option<u32>, text: String| {
         if let Some(slot) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
@@ -56,7 +56,7 @@ fn facts(draft: &PartDraft) -> SheetText {
     SheetText::new(pages)
 }
 
-fn all_ticked(draft: &PartDraft) -> Review {
+pub(crate) fn all_ticked(draft: &PartDraft) -> Review {
     let mut review = Review::default();
     for section in Section::ALL {
         review.set(draft, section, true);

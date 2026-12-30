@@ -4118,6 +4118,8 @@ dependencies = [
  "pcbcraft-library",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.24",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]

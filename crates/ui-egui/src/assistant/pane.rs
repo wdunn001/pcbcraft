@@ -18,6 +18,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::ZERO)
         .show(ui, |ui| {
             header(app, ui);
+            sign_in_box(app, ui);
             if app.assistant.confirm_forget {
                 forget_bar(app, ui);
             }
@@ -53,7 +54,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     let mut n = 0;
                     while n < items.len() {
                         let it = &items[n];
-                        if matches!(it, Item::Approval { answer: None, .. }) {
+                        if cards::waits(it) {
                             n += 1;
                             continue;
                         }
@@ -66,6 +67,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                                     Item::Step { .. }
                                         | Item::ToolCall { .. }
                                         | Item::Approval { answer: None, .. }
+                                        | Item::Permission { answer: None, .. }
                                 )
                             {
                                 if matches!(items[n], Item::Step { .. }) {
@@ -132,7 +134,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     .max_height(waiting_height)
                     .show(ui, |ui| {
                         for it in &app.assistant.transcript.items {
-                            if matches!(it, Item::Approval { answer: None, .. })
+                            if cards::waits(it)
                                 && let Some(p) = cards::item(
                                     ui,
                                     it,
@@ -153,6 +155,9 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 Some(Pressed::AlwaysAllow(id)) => app.assistant_answer(id, true, true),
                 Some(Pressed::Deny(id)) => app.assistant_answer(id, false, false),
                 Some(Pressed::ApplyEach(id)) => app.assistant_answer_each(id),
+                Some(Pressed::Permission(key, option)) => {
+                    app.assistant_answer_permission(key, &option);
+                }
                 Some(Pressed::Undo) => app.assistant_undo(),
                 Some(Pressed::ToggleRun(id)) => {
                     if !app.assistant.open_runs.remove(&id) {
@@ -167,12 +172,19 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-/// The empty state: why nothing is connected, and where to fix it.
+/// The empty state: connect an installed coding agent with one press, copy an install command
+/// when there is none, or go to Preferences for a model connection.
 fn off_state(app: &mut App, ui: &mut egui::Ui) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        agent_offers(app, ui);
+        ui.add_space(12.0);
+    }
     let blocked = pcbcraft_assistant::can_send(
         app.preferences.assistant_enabled,
-        !app.preferences.assistant_connections.is_empty(),
+        app.assistant_has_target(),
         app.assistant.host.http.is_some() || app.assistant.host.transport.is_some(),
+        false,
     );
     ui.label(crate::fonts::strong(text::no_model_title()));
     ui.add_space(6.0);
@@ -193,6 +205,100 @@ fn off_state(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
 }
 
+/// The coding agents of this computer, each with its Connect button; with none, how to install one.
+///
+/// # Rules
+/// - Nothing starts before the user presses Connect.
+#[cfg(not(target_arch = "wasm32"))]
+fn agent_offers(app: &mut App, ui: &mut egui::Ui) {
+    use super::agents;
+    use crate::ui_kit::button::{self, Size};
+    let muted = app.muted();
+    let searching = app.assistant.detecting.is_some();
+    let mut rows = agents::entries(
+        app.assistant.agent_detection.as_ref(),
+        &app.assistant.agent_prefs,
+    );
+    // OpenCode first: it answers without an account.
+    rows.sort_by_key(|row| row.id != "opencode");
+    ui.label(crate::fonts::strong(text::connect_title()));
+    ui.add_space(6.0);
+    let mut connect = None;
+    if !rows.is_empty() {
+        ui.add(egui::Label::new(text::connect_body()).wrap());
+        ui.add_space(6.0);
+        for (at, row) in rows.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                let word = text::connect(&row.name);
+                let tip = text::connect_tip(&row.name);
+                let pressed = if at == 0 {
+                    button::primary_button(ui, None, &word, &tip, Size::Normal, true)
+                } else {
+                    button::secondary_button(ui, None, &word, &tip, Size::Normal, true)
+                };
+                if pressed.clicked() {
+                    connect = Some(row.id.clone());
+                }
+                let login = super::agents_settings::login_label(row.login);
+                ui.label(crate::fonts::caption(login).color(muted));
+            });
+        }
+    } else if searching {
+        ui.label(crate::fonts::caption(text::detecting()).color(muted));
+    } else {
+        ui.add(egui::Label::new(text::connect_none()).wrap());
+        ui.add_space(6.0);
+        let mut missing = app
+            .assistant
+            .agent_detection
+            .as_ref()
+            .map(agents::missing_installs)
+            .unwrap_or_default();
+        missing.sort_by_key(|(id, ..)| *id != "opencode");
+        let mut missing = missing.into_iter();
+        if let Some((_, name, install)) = missing.next() {
+            install_row(ui, name, install);
+        }
+        if missing.len() > 0 {
+            ui.menu_button(text::other_agents(), |ui| {
+                for (_, name, install) in missing {
+                    install_row(ui, name, install);
+                }
+            })
+            .response
+            .on_hover_text(text::other_agents_tip());
+        }
+        if button::secondary_button(
+            ui,
+            None,
+            &text::refresh_agents(),
+            &text::refresh_agents_tip(),
+            Size::Normal,
+            true,
+        )
+        .clicked()
+        {
+            app.assistant_refresh_agents();
+        }
+    }
+    if let Some(id) = connect {
+        app.assistant_connect_agent(id);
+    }
+}
+
+/// An agent that is not installed, with the command that installs it.
+fn install_row(ui: &mut egui::Ui, name: &str, install: &str) {
+    use crate::ui_kit::button::{self, Size};
+    ui.label(crate::fonts::strong(name));
+    ui.horizontal_wrapped(|ui| {
+        let (word, tip) = (text::copy(), text::copy_install_tip());
+        if button::secondary_button(ui, None, &word, &tip, Size::Small, true).clicked() {
+            ui.ctx().copy_text(install.to_string());
+        }
+        ui.add(egui::Label::new(crate::fonts::mono(install)).wrap());
+    });
+}
+
 /// The state dot: painted, because no bundled font carries a dot glyph. Grey is off or stopped,
 /// amber starting, working or waiting, green ready, red after the endpoint failed. The word beside
 /// it and the tooltip say the same in text.
@@ -203,7 +309,7 @@ fn state_dot(ui: &mut egui::Ui, phase: Phase, failed: bool, word: &str) {
     } else {
         match phase {
             Phase::Off | Phase::Stopped => t.muted,
-            Phase::Starting | Phase::Working | Phase::Waiting => t.gold,
+            Phase::Starting | Phase::SignIn | Phase::Working | Phase::Waiting => t.gold,
             Phase::Ready => t.mask,
         }
     };
@@ -218,6 +324,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     let word = match phase {
         Phase::Off => text::state_off(),
         Phase::Starting => text::state_starting(),
+        Phase::SignIn => text::state_sign_in(),
         Phase::Ready => text::state_ready(),
         Phase::Working => text::state_working(),
         Phase::Waiting => text::state_waiting(),
@@ -226,34 +333,9 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         state_dot(ui, phase, app.assistant.failed, &word);
         ui.label(word).on_hover_text(text::state_tip());
-        if app.preferences.assistant_connections.len() > 1 {
-            let current = app
-                .preferences
-                .assistant_connections
-                .iter()
-                .find(|c| c.id == app.preferences.assistant_default)
-                .map_or_else(String::new, |c| c.name.clone());
-            let mut chosen = None;
-            egui::ComboBox::from_id_salt("assistant-connection")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for c in &app.preferences.assistant_connections {
-                        if ui
-                            .selectable_label(c.id == app.preferences.assistant_default, &c.name)
-                            .clicked()
-                        {
-                            chosen = Some(c.id.clone());
-                        }
-                    }
-                })
-                .response
-                .named(&text::connection())
-                .on_hover_text(text::switch_tip());
-            if let Some(id) = chosen {
-                app.preferences.assistant_default = id;
-                app.assistant_reconnect();
-            }
-        }
+        picker_switcher(app, ui);
+        model_picker(app, ui);
+        mode_picker(app, ui);
         if ui
             .add_enabled(phase != Phase::Off, egui::Button::new(text::new_chat()))
             .on_hover_text(text::new_chat_tip())
@@ -371,4 +453,230 @@ fn forget_bar(app: &mut App, ui: &mut egui::Ui) {
             app.assistant.confirm_forget = false;
         }
     });
+}
+
+fn picker_switcher(app: &mut App, ui: &mut egui::Ui) {
+    if app.assistant_uses_agent() {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let rows = super::agents::entries(
+                app.assistant.agent_detection.as_ref(),
+                &app.assistant.agent_prefs,
+            );
+            if rows.len() <= 1 {
+                return;
+            }
+            let current = super::agents::current(
+                app.assistant.agent_detection.as_ref(),
+                &app.assistant.agent_prefs,
+                app.assistant.agent_pick.as_deref(),
+            )
+            .map(|e| e.name)
+            .unwrap_or_default();
+            let mut chosen = None;
+            egui::ComboBox::from_id_salt("assistant-agent")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for row in &rows {
+                        let picked = app.assistant.agent_pick.as_deref() == Some(row.id.as_str());
+                        if ui.selectable_label(picked, &row.name).clicked() {
+                            chosen = Some(row.id.clone());
+                        }
+                    }
+                })
+                .response
+                .named(&text::agent_switch())
+                .on_hover_text(text::agent_switch_tip());
+            if let Some(id) = chosen {
+                app.assistant.agent_pick = Some(id);
+                app.assistant_reconnect();
+            }
+        }
+        return;
+    }
+    if app.preferences.assistant_connections.len() > 1 {
+        let current = app
+            .preferences
+            .assistant_connections
+            .iter()
+            .find(|c| c.id == app.preferences.assistant_default)
+            .map_or_else(String::new, |c| c.name.clone());
+        let mut chosen = None;
+        egui::ComboBox::from_id_salt("assistant-connection")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for c in &app.preferences.assistant_connections {
+                    if ui
+                        .selectable_label(c.id == app.preferences.assistant_default, &c.name)
+                        .clicked()
+                    {
+                        chosen = Some(c.id.clone());
+                    }
+                }
+            })
+            .response
+            .named(&text::connection())
+            .on_hover_text(text::switch_tip());
+        if let Some(id) = chosen {
+            app.preferences.assistant_default = id;
+            app.assistant_reconnect();
+        }
+    }
+}
+
+/// A list longer than this gets a box to type part of the name into.
+const FILTER_FROM: usize = 12;
+
+/// The models the running agent offers, when it reports some.
+fn model_picker(app: &mut App, ui: &mut egui::Ui) {
+    if app.assistant.models.is_empty() {
+        return;
+    }
+    let mut chosen = None;
+    let state = &mut app.assistant;
+    let shown = state
+        .models
+        .iter()
+        .find(|m| m.id == state.model)
+        .map_or(state.model.as_str(), |m| m.name.as_str());
+    egui::ComboBox::from_id_salt("assistant-model")
+        .selected_text(egui::RichText::new(shown))
+        .truncate()
+        .width(180.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            if state.models.len() > FILTER_FROM {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.model_filter)
+                        .hint_text(text::model_filter()),
+                )
+                .named(&text::model_filter())
+                .on_hover_text(text::model_filter_tip());
+            }
+            let wanted = state.model_filter.trim().to_lowercase();
+            for model in state.models.iter().filter(|m| {
+                m.name.to_lowercase().contains(&wanted) || m.id.to_lowercase().contains(&wanted)
+            }) {
+                let tip = if model.description.is_empty() {
+                    &model.id
+                } else {
+                    &model.description
+                };
+                if ui
+                    .selectable_label(model.id == state.model, &model.name)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    chosen = Some(model.id.clone());
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .named(&text::model_pick())
+        .on_hover_text(text::model_pick_tip());
+    if let Some(model) = chosen {
+        app.assistant.model_filter.clear();
+        app.assistant_set_model(&model);
+    }
+}
+
+/// The running agent's own modes, when it reports some.
+fn mode_picker(app: &mut App, ui: &mut egui::Ui) {
+    if app.assistant.modes.is_empty() {
+        return;
+    }
+    let mut chosen = None;
+    let state = &app.assistant;
+    let shown = state
+        .modes
+        .iter()
+        .find(|(id, _)| *id == state.mode)
+        .map_or(state.mode.as_str(), |(_, name)| name.as_str());
+    egui::ComboBox::from_id_salt("assistant-agent-mode")
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for (id, name) in &state.modes {
+                if ui.selectable_label(*id == state.mode, name).clicked() {
+                    chosen = Some(id.clone());
+                }
+            }
+        })
+        .response
+        .named(&text::mode_pick())
+        .on_hover_text(text::mode_pick_tip());
+    if let Some(mode) = chosen {
+        app.assistant_set_agent_mode(&mode);
+    }
+}
+
+/// The agent needs a sign-in: each way it offers, and Try again once that is done.
+fn sign_in_box(app: &mut App, ui: &mut egui::Ui) {
+    use pcbcraft_assistant::AuthKind;
+    if app.assistant.phase() != Phase::SignIn {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(crate::fonts::strong(text::sign_in_title()));
+    ui.add(egui::Label::new(text::sign_in_body()).wrap());
+    let mut method = None;
+    for auth in &app.assistant.auth_methods {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(auth.name.as_str());
+            match &auth.kind {
+                AuthKind::Agent => {
+                    if ui
+                        .button(text::sign_in_agent())
+                        .on_hover_text(text::sign_in_agent_tip())
+                        .clicked()
+                    {
+                        method = Some(auth.id.clone());
+                    }
+                }
+                AuthKind::EnvVar { vars } => {
+                    ui.label(crate::fonts::mono(vars.join(", ")));
+                }
+                AuthKind::Terminal { args, command } => {
+                    let line = match command {
+                        Some((program, args)) => command_line(program, args),
+                        None => command_line(&app.assistant_agent_program(), args),
+                    };
+                    if ui
+                        .button(text::copy())
+                        .on_hover_text(text::sign_in_copy_tip())
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(line.clone());
+                    }
+                    ui.add(egui::Label::new(crate::fonts::mono(line)).wrap());
+                }
+            }
+        });
+    }
+    if ui
+        .button(text::sign_in_again())
+        .on_hover_text(text::sign_in_again_tip())
+        .clicked()
+    {
+        app.assistant_sign_in_again();
+    }
+    if let Some(id) = method {
+        app.assistant_authenticate(&id);
+    }
+}
+
+/// A command to paste into a terminal; words with spaces are quoted.
+fn command_line(program: &str, args: &[String]) -> String {
+    std::iter::once(program)
+        .chain(args.iter().map(String::as_str))
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            if word.contains(char::is_whitespace) {
+                format!("\"{word}\"")
+            } else {
+                word.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

@@ -16,6 +16,7 @@ mod authoring;
 mod backdrill;
 mod bus_entry;
 mod calc;
+mod circuit;
 pub mod collab;
 pub mod compliance_lists;
 mod cutout;
@@ -3283,6 +3284,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(snapmaker::commands())
         .chain(authoring::commands())
         .chain(online::commands())
+        .chain(circuit::commands())
         .chain(part_archive::commands())
         .chain(images::commands())
         .chain(packages::commands())
@@ -12716,6 +12718,9 @@ fn run_command(
         return result;
     }
     if let Some(result) = authoring::run(p, next, command, params) {
+        return result;
+    }
+    if let Some(result) = circuit::run(p, next, command, params) {
         return result;
     }
     if let Some(result) = part_archive::run(p, command, params) {
@@ -33352,6 +33357,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -33540,6 +33546,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -34380,6 +34387,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],

@@ -93,6 +93,7 @@ pub(crate) fn footprint(kind: &str) -> Option<FootprintDefinition> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: Vec::new(),
         retained: Vec::new(),

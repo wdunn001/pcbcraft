@@ -101,6 +101,10 @@ jobs:
       - name: Build the site
         if: steps.target.outputs.configured == 'true'
         working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # A deploy keeps the last good site rather than publish a download page without files.
+          RELEASES_REQUIRED: '1'
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -234,6 +238,7 @@ jobs:
           chmod +x linux/pcbcraft linux/pcbcraft-cli
           tar -C linux -czf out/pcbcraft-main-linux-x86_64.tar.gz pcbcraft pcbcraft-cli
           (cd windows && zip -9 -q ../out/pcbcraft-main-windows-x86_64.zip pcbcraft.exe pcbcraft-cli.exe)
+          bash src/.github/scripts/check-helpers.sh out/*.tar.gz out/*.zip
           (cd out && sha256sum ./* | sed 's# \./# #' > SHA256SUMS.txt && cat SHA256SUMS.txt)
       # A rolling pre-release: delete and recreate it so the tag always points at the tested commit.
       # It is never marked latest, so it cannot replace the stable download links.
