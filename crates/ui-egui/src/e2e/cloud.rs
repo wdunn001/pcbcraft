@@ -40,7 +40,7 @@ impl CloudLog {
     fn advance_server_copy(&self, path: &str) {
         if let Ok(mut etags) = self.server_etags.lock() {
             let next = match etags.get(path) {
-                Some("v1") => "v2".to_owned(),
+                Some(tag) if tag == "v1" => "v2".to_owned(),
                 Some(tag) => format!("{tag}-next"),
                 None => "v2".to_owned(),
             };
@@ -109,7 +109,7 @@ impl CloudBackend for CloudLog {
                     Err(Fault::Conflict)
                 } else if let Ok(mut etags) = self.server_etags.lock() {
                     let next = match etags.get(&entry.path) {
-                        Some("v1") => "v2".to_owned(),
+                        Some(tag) if tag == "v1" => "v2".to_owned(),
                         Some(tag) => format!("{tag}-saved"),
                         None => "v2".to_owned(),
                     };
