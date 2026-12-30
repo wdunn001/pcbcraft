@@ -72,7 +72,7 @@ fn symbols() -> Vec<pcbcraft_library::SymbolDefinition> {
         parts::capacitor("C_0603", "10 uF", "Chip_0603_N"),
         parts::diode("LED_0603", "D", "LED", "LED_0603_N", true),
         parts::diode("TVS_SOD323", "D", "TVS", "SOD-323_N", false),
-        parts::fuse("FUSE_1206", "500 mA", "Chip_1206_N"),
+        parts::fuse("FUSE_1206", "0.5A", "Chip_1206_N"),
         parts::switch("SW_TACT", "Button", "Tact_4p5_N"),
         parts::crystal("XTAL_3225", "16 MHz", "Crystal_3225_N"),
         parts::test_point("TP_PAD", "TP", "Test_Pad_N"),
@@ -761,7 +761,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xd9b8_ac68_a2d5_556f, 108_993),
+            (0x54c0_d802_e778_d2ef, 108_615),
             "the schematic drawing changed the board"
         );
         Ok(())
@@ -902,8 +902,8 @@ mod tests {
         assert_eq!(b.footprints.len(), 55, "parts on the board");
         assert_eq!(b.zones.len(), 5, "four pours and the sensor rail");
         assert_eq!(b.holes.len(), 4, "mounting holes");
-        assert_eq!(b.tracks.len(), 231, "tracks");
-        assert_eq!(b.vias.len(), 174, "vias");
+        assert_eq!(b.tracks.len(), 230, "tracks");
+        assert_eq!(b.vias.len(), 170, "vias");
         assert_eq!(shared()?.copper_layer_count(), 4, "four copper layers");
         assert_eq!(shared()?.variants.len(), 2, "two builds");
         assert_eq!(shared()?.output_jobs.len(), 3, "three output jobs");

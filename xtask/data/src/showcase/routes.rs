@@ -150,6 +150,11 @@ pub fn all(g: &mut Gen) -> Res<usize> {
         let pin: &'static str = Box::leak(pin.into_boxed_str());
         let r: &'static str = Box::leak(format!("R{}", 10 + k).into_boxed_str());
         let net = format!("LED{k}");
+        let target = if k == 4 {
+            crate::showcase::board::pad_at(g, r, "1")?.x
+        } else {
+            target
+        };
         let mut w = vec![W::P("U3", pin), W::Y(vy), W::V];
         if lane > 0.0 {
             w.extend([W::Y(lane), W::X(target)]);

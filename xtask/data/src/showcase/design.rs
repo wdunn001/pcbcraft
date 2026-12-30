@@ -57,7 +57,7 @@ pub const PARTS: &[Part] = &[
     part(
         "F1",
         "FUSE_1206",
-        "500 mA",
+        "0.5A",
         "Chip_1206_N",
         0.6,
         "Resettable fuse",
