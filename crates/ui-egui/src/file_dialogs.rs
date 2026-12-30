@@ -52,17 +52,6 @@ pub(crate) struct FileDialogLayoutProbe {
     pub bom_preview_horizontal_bar: bool,
 }
 
-/// True when the last preview column is fully visible or a horizontal scroll bar shows.
-pub(crate) fn bom_preview_last_column_ok(probe: &FileDialogLayoutProbe) -> bool {
-    let (Some(last), Some(inner)) = (probe.bom_last_header, probe.bom_preview_inner) else {
-        return false;
-    };
-    if inner.contains_rect(last) {
-        return true;
-    }
-    probe.bom_preview_horizontal_bar
-}
-
 /// Key for [`FileDialogLayoutProbe`] in egui temp data.
 pub(crate) fn file_dialog_probe_key() -> egui::Id {
     egui::Id::new("file-dialog-layout-probe")

@@ -6,9 +6,7 @@
 use super::super::*;
 use super::board::right_click;
 use super::support::*;
-use crate::file_dialogs::{
-    FileDialogLayoutProbe, bom_preview_last_column_ok, file_dialog_probe_key,
-};
+use crate::file_dialogs::{FileDialogLayoutProbe, file_dialog_probe_key};
 use pcbcraft_io::formats::{self, Direction, Scope};
 
 /// The sample board on the Layout tab with a fresh make folder.
@@ -194,6 +192,17 @@ fn a_newcomer_exports_a_bom_from_the_file_menu() -> Result<(), String> {
 fn file_dialog_probe(ctx: &egui::Context) -> FileDialogLayoutProbe {
     ctx.data(|d| d.get_temp(file_dialog_probe_key()))
         .unwrap_or_default()
+}
+
+/// True when the last preview column is fully visible or a horizontal scroll bar shows.
+fn bom_preview_last_column_ok(probe: &FileDialogLayoutProbe) -> bool {
+    let (Some(last), Some(inner)) = (probe.bom_last_header, probe.bom_preview_inner) else {
+        return false;
+    };
+    if inner.contains_rect(last) {
+        return true;
+    }
+    probe.bom_preview_horizontal_bar
 }
 
 fn settled_bom_export_preview(ctx: &egui::Context, app: &mut App) {
