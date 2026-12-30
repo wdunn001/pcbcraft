@@ -848,6 +848,9 @@ impl App {
 
     fn import_file(&mut self, f: &FormatSpec, d: &DialogState) -> bool {
         let path = d.path.trim();
+        if f.import == Some(Run::Engine("library.import_part_archive")) {
+            return self.import_archive_file(d.picked.as_ref(), path);
+        }
         if let Some((name, bytes)) = &d.picked
             && crate::library_drop::is_binary_library_file(name)
         {

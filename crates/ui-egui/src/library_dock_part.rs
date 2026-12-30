@@ -7,6 +7,7 @@
 //! # Dependencies
 //! - crates/library/src/builtin_part/
 //! - crates/ui-egui/src/library_dock.rs
+use crate::a11y;
 use crate::ui_kit::button::{self, Size};
 use crate::{App, Tab, fonts, t};
 use pcbcraft_library::{
@@ -64,7 +65,7 @@ pub(crate) fn builtin_part_rows(query: &str) -> Vec<BuiltinPartRow> {
     for entry in list {
         let family = match entry.dock_category.as_str() {
             "ic_regulator" => "regulator ldo linear voltage",
-            "ic_analog" => "op amp operational amplifier comparator analog",
+            "ic_analog" => "analog",
             "ic_logic" => "usb uart bridge serial converter",
             "connector" => "usb connector receptacle type-c",
             _ => "microcontroller mcu pic",
@@ -127,15 +128,23 @@ impl App {
                 for pkg in &file.package {
                     let on = self.dock.builtin_part.package_id == pkg.id;
                     let tip = t!("library.dock.part.package.tip", label = pkg.label);
-                    if ui
+                    let response = ui
                         .add(
                             egui::Button::new(&pkg.label)
                                 .selected(on)
                                 .min_size(egui::Vec2::splat(crate::targets::MIN_TARGET)),
                         )
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
+                        .on_hover_text(tip);
+                    a11y::name_control(
+                        &response,
+                        &t!(
+                            "library.dock.part.package_at",
+                            mpn = file.part.mpn,
+                            label = pkg.label
+                        ),
+                        Some(on),
+                    );
+                    if response.clicked() {
                         self.dock.builtin_part.package_id = pkg.id.clone();
                     }
                 }
@@ -184,7 +193,16 @@ impl App {
                 t!("library.dock.part.place.tip"),
             )
         };
-        if button::primary_button(ui, None, &label, &tip, Size::Normal, ready).clicked()
+        let response = button::primary_button(ui, None, &label, &tip, Size::Normal, ready);
+        if let Ok(part) = &made {
+            let spoken = if target == "board" {
+                t!("library.dock.part.place_board_at", mpn = part.mpn)
+            } else {
+                t!("library.dock.part.place_at", mpn = part.mpn)
+            };
+            a11y::name_control(&response, &spoken, None);
+        }
+        if response.clicked()
             && let Ok(part) = made
         {
             self.dock_builtin_part_place(id, part, target);
@@ -257,6 +275,65 @@ mod tests {
         assert!(
             rows.iter().any(|r| r.mpn == "LM358"),
             "an op amp query finds the dual op amp"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn typing_comparator_lists_only_comparator_parts() -> Result<(), String> {
+        let analog_ids: Vec<_> = builtin_part_rows("comparator")
+            .into_iter()
+            .filter(|r| r.dock_category == "ic_analog")
+            .map(|r| r.id)
+            .collect();
+        for id in ["lm311", "lm393"] {
+            assert!(
+                analog_ids.iter().any(|row| row == id),
+                "comparator search lists {id}"
+            );
+        }
+        for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
+            assert!(
+                !analog_ids.iter().any(|row| row == id),
+                "comparator search omits op amp {id}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_op_amp_lists_only_op_amp_parts() -> Result<(), String> {
+        let analog_ids: Vec<_> = builtin_part_rows("op amp")
+            .into_iter()
+            .filter(|r| r.dock_category == "ic_analog")
+            .map(|r| r.id)
+            .collect();
+        for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
+            assert!(
+                analog_ids.iter().any(|row| row == id),
+                "op amp search lists {id}"
+            );
+        }
+        for id in ["lm311", "lm393"] {
+            assert!(
+                !analog_ids.iter().any(|row| row == id),
+                "op amp search omits comparator {id}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_mcu_finds_rp2040() -> Result<(), String> {
+        assert!(
+            builtin_part_rows("mcu").iter().any(|r| r.id == "rp2040"),
+            "MCU keyword search lists the RP2040"
+        );
+        assert!(
+            builtin_part_rows("microcontroller")
+                .iter()
+                .any(|r| r.id == "rp2040"),
+            "microcontroller description search lists the RP2040"
         );
         Ok(())
     }

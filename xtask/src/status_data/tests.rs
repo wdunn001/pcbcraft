@@ -962,6 +962,54 @@ fn next_path_reads_next_when_link_commas_have_no_space() -> Result<(), String> {
 }
 
 #[test]
+fn next_path_reads_next_when_the_url_contains_a_comma() -> Result<(), String> {
+    let link = r#"<https://api.github.com/list?q=a,b&after=c1>; rel="next""#;
+    assert_eq!(next_path(link)?, Some("list?q=a,b&after=c1".to_string()));
+    Ok(())
+}
+
+struct CommaInNextUrlClient {
+    calls: Vec<String>,
+}
+
+impl ApiClient for CommaInNextUrlClient {
+    fn get(&mut self, path: &str, _etag: Option<&str>) -> Result<ApiReply, String> {
+        self.calls.push(path.to_string());
+        if self.calls.len() == 1 {
+            Ok(ApiReply {
+                status: 200,
+                body: "[1]".to_string(),
+                etag: None,
+                rate_remaining: None,
+                link: Some(
+                    r#"<https://api.github.com/list?q=a,b&after=c1>; rel="next""#.to_string(),
+                ),
+            })
+        } else if path == "list?q=a,b&after=c1" {
+            Ok(ApiReply {
+                status: 200,
+                body: "[2]".to_string(),
+                etag: None,
+                rate_remaining: None,
+                link: None,
+            })
+        } else {
+            Err(format!("unexpected path {path}"))
+        }
+    }
+}
+
+#[test]
+fn a_next_link_with_a_comma_in_the_url_is_followed() -> Result<(), String> {
+    let mut client = CommaInNextUrlClient { calls: Vec::new() };
+    let (items, _) = api_pages(&mut client, &mut RequestStats::default(), "list", None)?;
+    assert_eq!(items.map(|list| list.len()), Some(2));
+    assert_eq!(client.calls.len(), 2);
+    assert_eq!(client.calls[1].as_str(), "list?q=a,b&after=c1");
+    Ok(())
+}
+
+#[test]
 fn api_pages_stops_when_link_has_no_next_not_on_short_page() -> Result<(), String> {
     struct OneFullPageNoLink;
     impl ApiClient for OneFullPageNoLink {

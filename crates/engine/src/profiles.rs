@@ -104,6 +104,16 @@ fn user_profiles_dir(config: &UserConfig) -> Result<PathBuf, String> {
     config.subfolder("interface-profiles")
 }
 
+fn read_profile_file(path: &Path) -> Result<String, String> {
+    pcbcraft_io::read_text(path).map_err(|message| {
+        if message == "project exceeds 8 MiB" {
+            "profile file exceeds 8 MiB".into()
+        } else {
+            message
+        }
+    })
+}
+
 /// Resolved TOML for a profile id (project library, user folder, then built-in).
 pub fn profile_toml_for_project(
     p: &Project,
@@ -131,8 +141,8 @@ fn resolve_profile_by_id(
     if let Ok(dir) = user_profiles_dir(config) {
         let path = dir.join(format!("{id}.toml"));
         if path.is_file() {
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("read user profile {id}: {e}"))?;
+            let text =
+                read_profile_file(&path).map_err(|e| format!("read user profile {id}: {e}"))?;
             return Ok((text, "user".into()));
         }
     }
@@ -480,13 +490,14 @@ fn profile_list_row(doc: &InterfaceProfileDocument, origin: &str) -> Value {
     row
 }
 
-fn user_profile_entries(config: &UserConfig) -> Vec<(String, String)> {
+fn user_profile_entries(config: &UserConfig) -> (Vec<(String, String)>, Vec<String>) {
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     let Ok(dir) = user_profiles_dir(config) else {
-        return out;
+        return (out, skipped);
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
-        return out;
+        return (out, skipped);
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -499,16 +510,19 @@ fn user_profile_entries(config: &UserConfig) -> Vec<(String, String)> {
         if validate_profile_id(stem).is_err() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        out.push((stem.to_owned(), text));
+        match read_profile_file(&path) {
+            Ok(text) => out.push((stem.to_owned(), text)),
+            Err(message) => skipped.push(format!("{stem}: {message}")),
+        }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    skipped.sort();
+    (out, skipped)
 }
 
 /// Lists built-in, user folder and project library profiles with metadata and counts.
+///
+/// User folder files over 8 MiB are left out of `profiles` and named in `skipped`.
 pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
     let mut by_id: BTreeMap<String, (String, String)> = BTreeMap::new();
     for builtin in BUILT_INS {
@@ -519,7 +533,8 @@ pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
             );
         }
     }
-    for (id, text) in user_profile_entries(config) {
+    let (user_entries, skipped) = user_profile_entries(config);
+    for (id, text) in user_entries {
         by_id.insert(id, ("user".into(), text));
     }
     for entry in &p.library.interface_profiles {
@@ -532,7 +547,7 @@ pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
             Some(profile_list_row(&doc, &origin))
         })
         .collect();
-    json!({"profiles": profiles})
+    json!({"profiles": profiles, "skipped": skipped})
 }
 
 fn profile_is_builtin(id: &str) -> bool {
@@ -686,8 +701,7 @@ pub fn profile_read(p: &Project, config: &UserConfig, params: &Value) -> Result<
         if path.len() > MAX_PATH {
             return Err("profile path is too long".into());
         }
-        let text =
-            std::fs::read_to_string(Path::new(path)).map_err(|e| format!("read profile: {e}"))?;
+        let text = read_profile_file(Path::new(path)).map_err(|e| format!("read profile: {e}"))?;
         (text, "path".into())
     };
     if a.nets_override.len() > 128 {
@@ -809,8 +823,7 @@ pub fn profile_apply(
         if path.len() > MAX_PATH {
             return Err("profile path is too long".into());
         }
-        let text =
-            std::fs::read_to_string(Path::new(path)).map_err(|e| format!("read profile: {e}"))?;
+        let text = read_profile_file(Path::new(path)).map_err(|e| format!("read profile: {e}"))?;
         let doc = interface_profile_from_toml(&text)?;
         validate_profile_id(&doc.profile.id)?;
         (text, doc.profile.id, "path".into())

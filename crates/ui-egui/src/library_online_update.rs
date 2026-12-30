@@ -336,6 +336,7 @@ impl App {
             self.message = t!("library.dock.online_update.nothing");
             return;
         };
+        self.dock.online_import_params.remove(&sku);
         let Some(source) = self.part_sources.open() else {
             self.message = t!("library.dock.online_off");
             return;
@@ -353,6 +354,7 @@ impl App {
                     footprint_name,
                 },
                 name: symbol_name.to_owned(),
+                sku: None,
                 rx: reply,
             },
         );

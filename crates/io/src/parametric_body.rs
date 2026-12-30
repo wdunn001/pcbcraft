@@ -9,6 +9,8 @@ use serde_json::Value;
 const EPS: f64 = 1e-9;
 const POST_HEIGHT: f64 = 6.0;
 const DECAL_MIN_AREA: f64 = 14.0;
+/// Thickness of the small circuit board a module is built on.
+const MODULE_BOARD: f64 = 0.8;
 
 /// One extruded solid in footprint-local coordinates.
 #[derive(Clone, Debug)]
@@ -65,9 +67,22 @@ pub(crate) fn resolve(fp: &Footprint, component: Option<&Component>) -> Option<P
     let stored = component.and_then(stored_body);
     let mut body = infer_from_pads(fp, component)?;
     if let Some(over) = stored {
+        if let Some((x, y)) = over.size {
+            body.ring = rect_ring(0.0, 0.0, x, y);
+        }
         if let Some(f) = over.family {
             body.family = f;
             body.height = over.height.unwrap_or_else(|| default_height(f, &body.ring));
+            if let Some(can) = over.can {
+                // The stated height is the whole module; the ring is its small circuit board.
+                let board = MODULE_BOARD.min(body.height / 2.0);
+                body.extras = vec![Solid {
+                    ring: rect_ring(can.x, can.y, can.width, can.height),
+                    z0: board,
+                    z1: body.height,
+                }];
+                body.height = board;
+            }
         } else {
             let height_override = over.height;
             if let Some(h) = height_override {
@@ -90,6 +105,29 @@ pub(crate) fn resolve(fp: &Footprint, component: Option<&Component>) -> Option<P
 struct StoredBody {
     family: Option<&'static str>,
     height: Option<f64>,
+    /// Body size across and along, centred on the footprint origin.
+    size: Option<(f64, f64)>,
+    can: Option<Can>,
+}
+
+/// The metal can of a module, in footprint-local millimetres.
+#[derive(Clone, Copy)]
+struct Can {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Numbers of a JSON list, when it has `N` of them and all are usable sizes or places.
+fn numbers<const N: usize>(v: Option<&Value>) -> Option<[f64; N]> {
+    let list: Vec<f64> = v?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_f64)
+        .filter(|n| n.is_finite() && n.abs() <= 200.0)
+        .collect();
+    list.try_into().ok()
 }
 
 fn stored_body(c: &Component) -> Option<StoredBody> {
@@ -104,7 +142,23 @@ fn stored_body(c: &Component) -> Option<StoredBody> {
         .or_else(|| v.get("height_mm"))
         .and_then(|h| h.as_f64())
         .filter(|h| h.is_finite() && (0.05..=100.0).contains(h));
-    Some(StoredBody { family, height })
+    let size = numbers::<2>(v.get("size_mm"))
+        .filter(|s| s.iter().all(|n| *n >= 0.1))
+        .map(|[x, y]| (x, y));
+    let can = numbers::<4>(v.get("can_mm"))
+        .filter(|[_, _, width, height]| *width >= 0.1 && *height >= 0.1)
+        .map(|[x, y, width, height]| Can {
+            x,
+            y,
+            width,
+            height,
+        });
+    Some(StoredBody {
+        family,
+        height,
+        size,
+        can,
+    })
 }
 
 fn parse_family_token(s: &str) -> Option<&'static str> {
@@ -129,6 +183,7 @@ fn parse_family_token(s: &str) -> Option<&'static str> {
         "dpak" => Some("dpak"),
         "terminal" => Some("terminal"),
         "shield" => Some("shield"),
+        "module" => Some("module"),
         _ => None,
     }
 }
@@ -221,6 +276,7 @@ fn default_height(family: &str, ring: &[Point]) -> f64 {
         "dpak" => 2.2,
         "terminal" => 8.0,
         "shield" => 2.0,
+        "module" => 3.0,
         _ => 1.0,
     }
 }
@@ -234,6 +290,7 @@ fn finish_body(
     let skip_leads = matches!(
         body.family,
         "crystal"
+            | "module"
             | "connector"
             | "switch"
             | "testpoint"
@@ -263,6 +320,7 @@ fn finish_body(
     let chamfer_family = !matches!(
         body.family,
         "crystal"
+            | "module"
             | "connector"
             | "switch"
             | "testpoint"
@@ -1759,6 +1817,41 @@ mod tests {
             mesh_has_no_degenerate_triangles(&project_for_def(&def))?;
             let _ = body;
         }
+        Ok(())
+    }
+
+    /// A body stated by the datasheet replaces the one guessed from the pads.
+    #[test]
+    fn a_stated_body_keeps_its_size_height_and_can() -> Result<(), String> {
+        let fp = Footprint {
+            pads: vec![
+                pad_at("1", -8.5, -5.0, 1.5, 0.9, "rect"),
+                pad_at("2", 8.5, -5.0, 1.5, 0.9, "rect"),
+            ],
+            ..Footprint::default()
+        };
+        let mut part = Component {
+            kind: "ic".into(),
+            ..Component::default()
+        };
+        part.fields.push(pcbcraft_doc::ComponentField {
+            key: "body".into(),
+            value: r#"{"family":"module","height_mm":3.25,"size_mm":[18.0,25.5],"can_mm":[0.0,3.0,16.0,17.0]}"#
+                .into(),
+        });
+        let body = resolve(&fp, Some(&part)).ok_or("no body")?;
+        let (lo, hi, z_lo, z_hi) = local_bounds(&body);
+        assert!((hi.x - lo.x - 18.0).abs() < 1e-9 && (hi.y - lo.y - 25.5).abs() < 1e-9);
+        assert!(z_lo.abs() < 1e-9 && (z_hi - 3.25).abs() < 1e-9);
+        assert_eq!(body.extras.len(), 1);
+        // Numbers that cannot be a size are ignored, not drawn.
+        if let Some(field) = part.fields.last_mut() {
+            field.value = r#"{"family":"sot","size_mm":[1e9,-2],"can_mm":[1]}"#.into();
+        }
+        let body = resolve(&fp, Some(&part)).ok_or("no body")?;
+        assert!(body.extras.is_empty());
+        let (lo, hi) = ring_bounds(&body.ring);
+        assert!(hi.x - lo.x < 50.0);
         Ok(())
     }
 }

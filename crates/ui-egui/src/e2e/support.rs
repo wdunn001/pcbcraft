@@ -444,6 +444,35 @@ pub(crate) fn scrolled_to_left(
     scrolled_to_at(ctx, app, needle, left_aside() / 2.0)
 }
 
+/// Where the gate calls `id` in the library left aside. Several generator cards
+/// share the same label, so the lowest match is the open card's button.
+fn control_center_in_library_dock(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<egui::Pos2, String> {
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let max_x = left_aside();
+    super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().x < max_x
+                && c.id.as_deref() == Some(id)
+        })
+        .max_by(|a, b| a.rect.center().y.total_cmp(&b.rect.center().y))
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{id} is not on screen in the library dock, or is switched off"))
+}
+
 /// Scroll the library dock until `button_id` can be tapped.
 ///
 /// Painted card titles can appear in the accessibility walk before the row
@@ -455,8 +484,8 @@ pub(crate) fn tap_id_in_left_dock(
     scroll_label: &str,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
-    if scroll_left_dock_until_on_screen(ctx, app, button_id)? {
-        return tap_id(ctx, app, button_id);
+    if let Some(pos) = scroll_left_dock_until_on_screen(ctx, app, button_id)? {
+        return tap_at(ctx, app, pos);
     }
     Err(format!("{scroll_label} never scrolled into view"))
 }
@@ -465,12 +494,12 @@ fn scroll_left_dock_until_on_screen(
     ctx: &egui::Context,
     app: &mut App,
     button_id: &str,
-) -> Result<bool, String> {
+) -> Result<Option<egui::Pos2>, String> {
     let x = left_aside() / 2.0;
     let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
     for step in 0..300 {
-        if on_screen(ctx, app, button_id) {
-            return Ok(true);
+        if let Ok(pos) = control_center_in_library_dock(ctx, app, button_id) {
+            return Ok(Some(pos));
         }
         let (lane_x, lane_y) = lanes[step % lanes.len()];
         let direction = if step < 150 { -60.0 } else { 60.0 };
@@ -487,7 +516,7 @@ fn scroll_left_dock_until_on_screen(
             egui::Modifiers::NONE,
         );
     }
-    Ok(on_screen(ctx, app, button_id))
+    Ok(control_center_in_library_dock(ctx, app, button_id).ok())
 }
 
 /// Scroll one panel until `needle` matches a visible label exactly.
@@ -980,7 +1009,11 @@ impl Drop for TallScope {
 /// Where the control the gate calls `id` (for example `spinbutton:Board
 /// width`) sits right now, found on a screen tall enough for the whole page
 /// so a control below the fold needs no scrolling.
-fn control_center(ctx: &egui::Context, app: &mut App, id: &str) -> Result<egui::Pos2, String> {
+pub(crate) fn control_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<egui::Pos2, String> {
     control_center_within(ctx, app, id, 0.0, f32::INFINITY)
 }
 
@@ -1307,6 +1340,17 @@ pub(crate) fn flips_to(
 /// Screen column right of which the Properties dock sits.
 pub(crate) const PROPERTIES_LEFT: f32 = 1000.0;
 
+/// Click Import in the Library tab part header, not on a dock card.
+pub(crate) fn tap_library_workspace_import(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<(), String> {
+    // Right of the dock cards; the Library tab header Import sits in the centre.
+    const MIN_X: f32 = 520.0;
+    let pos = control_center_within(ctx, app, "button:Import", MIN_X, f32::INFINITY)?;
+    tap_at(ctx, app, pos)
+}
+
 /// Centre of the top visible row in an open combo popup and that row's clip
 /// rect, used to aim wheel scrolling at the list instead of the page behind it.
 fn combo_popup_wheel_site(
@@ -1426,6 +1470,36 @@ pub(crate) fn tap_id(ctx: &egui::Context, app: &mut App, id: &str) -> Result<(),
     tap_at(ctx, app, pos)
 }
 
+/// Click the topmost `id` below the tool bar when several match (the Add connection form and the
+/// Knowledge card under it both have Test).
+pub(crate) fn tap_id_below_toolbar(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let pos = super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().y >= TOOL_BAR_BOTTOM
+                && c.id.as_deref() == Some(id)
+        })
+        .min_by(|a, b| a.rect.center().y.total_cmp(&b.rect.center().y))
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{id} is not on screen below the tool bar, or is switched off"))?;
+    tap_at(ctx, app, pos)
+}
+
 /// Click the control whose spoken name is exactly `name` (role first, digits kept, for
 /// example `CheckBox Pick R2`) while the given keys are held, like a hand holding Shift.
 /// Use it where several rows share one folded gate id.
@@ -1457,6 +1531,40 @@ pub(crate) fn tap_named_holding(
             ],
             modifiers,
         );
+    }
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+/// Two quick presses at `pos`, like a double click.
+pub(crate) fn double_click_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    pos: egui::Pos2,
+) -> Result<(), String> {
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        );
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
     }
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())

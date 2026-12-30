@@ -269,6 +269,48 @@ fn a_newcomer_cancels_fabrication_output_from_the_sheet() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_drops_the_output_run_when_closing_or_switching_projects() -> Result<(), String> {
+    let (_ctx, mut app) = pcb_app();
+    let (ids, _dir) = sheet_output_run_fixtures(&mut app, "close", 11)?;
+    app.begin_sheet_output_run(ids, _dir);
+    assert!(
+        app.sheet.output_run.is_some(),
+        "the story starts with fabrication output still running"
+    );
+    assert!(
+        app.tool_call("new_design", json!({})),
+        "new_design opens a blank project: {}",
+        app.message
+    );
+    assert!(
+        app.sheet.output_run.is_none(),
+        "closing drops any in-flight output run"
+    );
+
+    assert!(
+        app.tool_call("sample_design", json!({})),
+        "sample_design opens the practice board: {}",
+        app.message
+    );
+    let (ids, _dir) = sheet_output_run_fixtures(&mut app, "switch", 11)?;
+    app.begin_sheet_output_run(ids, _dir);
+    assert!(
+        app.sheet.output_run.is_some(),
+        "a second run is in flight before the swap"
+    );
+    assert!(
+        app.tool_call("sample_design", json!({})),
+        "sample_design can replace the open project: {}",
+        app.message
+    );
+    assert!(
+        app.sheet.output_run.is_none(),
+        "switching projects drops any in-flight output run"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_reads_the_assistant_tail_in_the_console_tab() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     app.assistant.transcript.items.push(Item::User {

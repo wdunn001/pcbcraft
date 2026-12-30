@@ -22,6 +22,7 @@ pcbcraft-library.workspace = true
 ureq.workspace = true
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
 rfd = "0.15"
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 craft-cloud-client.workspace = true
 collabcraft-share.workspace = true
 sys-locale.workspace = true

@@ -29,6 +29,9 @@ fn library_open() -> (egui::Context, App) {
 /// The id of the browser card of the built-in resistor.
 const RESISTOR_CARD: &str = "button:Resistor, Built in \u{b7} MIT OR Apache-#.#";
 
+/// Stable card key for the built-in resistor row.
+const RESISTOR_KEY: &str = "built-in/resistor";
+
 /// Every line of text painted this frame, for failure messages.
 fn painted(ctx: &egui::Context, app: &mut App) -> String {
     let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
@@ -110,21 +113,20 @@ fn a_newcomer_opens_a_part_from_the_browser_into_the_library_tab() -> Result<(),
         vec![egui::Event::PointerMoved(card)],
         egui::Modifiers::NONE,
     );
-    let seen = super::audit::controls(&ctx, &app);
-    let open = seen
-        .iter()
-        .find(|c| {
-            c.id.as_deref()
-                .is_some_and(|id| id.contains("Open this part"))
-        })
-        .map(|c| c.rect.center())
+    let open_id = format!("library-card-open-{RESISTOR_KEY}");
+    let open = app
+        .icon_rects()
+        .get(&open_id)
+        .copied()
+        .map(|r| r.center())
         .ok_or_else(|| {
-            let near: Vec<_> = seen
-                .iter()
-                .filter(|c| c.rect.contains(card) || c.rect.center().distance(card) < 120.0)
-                .filter_map(|c| c.id.clone())
+            let near: Vec<_> = app
+                .icon_rects()
+                .keys()
+                .filter(|id| id.starts_with("library-card-open-"))
+                .cloned()
                 .collect();
-            format!("the hovered card shows an open-in-Library button; controls near it: {near:?}")
+            format!("the hovered card shows {open_id}; open icons on screen: {near:?}")
         })?;
     tap_at(&ctx, &mut app, open)?;
     assert_eq!(app.tab, Tab::Library, "the button opens the Library tab");

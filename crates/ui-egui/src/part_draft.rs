@@ -13,8 +13,11 @@
 //! - crates/library/src/part_draft/mod.rs
 //! - crates/ui-egui/src/distributor_place.rs (opens this window and places the result)
 //! - crates/datasheet/src/document.rs
+mod circuit_tab;
+
 use super::*;
 use crate::a11y::Named;
+use crate::canvas::text_style::{TextRole, role_font};
 use crate::targets::TapButton;
 use crate::ui_kit::button::{Size, secondary_button};
 use crate::ui_kit::checkbox::checkbox;
@@ -23,15 +26,16 @@ use crate::ui_kit::dialog::{self, Dialog, Outcome};
 use crate::ui_kit::select::select;
 use crate::ui_kit::tab_bar::TabItem;
 use egui::{Color32, Rect, Sense, TextureHandle, TextureOptions};
+use pcbcraft_assistant::{ModelProvider, PromptPart};
 use pcbcraft_datasheet::Document;
 use pcbcraft_library::part_draft::{
     self as derive, DraftFamily, DraftPin, DraftedPart, Issue, IssueLevel, PackageField, PartDraft,
-    Review, Section, SheetText, Span,
+    Review, Section, SheetText, Span, Topic,
 };
 use pcbcraft_library::sources::PartResult;
 use pcbcraft_library::{PinKind, content_sha256};
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 
 /// Where the person's own drafted parts are stored between sessions.
@@ -46,6 +50,10 @@ const SIDE_BY_SIDE: f32 = 760.0;
 const PAGE_DPI: f32 = 130.0;
 /// Seconds of one frame spent reading page text.
 const READ_BUDGET: f64 = 0.01;
+/// Sharpness of a page picture sent to a model.
+const ASK_DPI: f32 = 110.0;
+/// Most page pictures sent with one question.
+const ASK_PICTURES: usize = 4;
 /// Issues listed above a section.
 const LISTED: usize = 6;
 
@@ -71,6 +79,13 @@ struct Sheet {
     marks: Vec<String>,
 }
 
+/// A question a model is answering.
+struct Asked {
+    topic: Topic,
+    pages: Vec<u32>,
+    answer: Receiver<Result<String, String>>,
+}
+
 /// The window while it is open.
 pub(crate) struct Open {
     pub(crate) draft: PartDraft,
@@ -82,6 +97,9 @@ pub(crate) struct Open {
     tab: usize,
     typed: HashMap<PackageField, String>,
     pub(crate) note: String,
+    asked: Option<Asked>,
+    /// The person said the pages may be sent to the model.
+    may_send: bool,
 }
 
 #[derive(Default)]
@@ -93,6 +111,9 @@ pub(crate) struct State {
     /// Test hook: datasheet bytes by address, in place of the network.
     #[cfg(test)]
     pub(crate) test_loader: Option<TestLoader>,
+    /// Test hook: a model with recorded answers.
+    #[cfg(test)]
+    pub(crate) test_model: Option<Arc<pcbcraft_assistant::MemProvider>>,
 }
 
 impl State {
@@ -150,6 +171,7 @@ fn section_text(section: Section) -> (String, String) {
         Section::Pins => (t!("part_draft.pins"), t!("part_draft.pins.tip")),
         Section::Package => (t!("part_draft.package"), t!("part_draft.package.tip")),
         Section::Land => (t!("part_draft.land"), t!("part_draft.land.tip")),
+        Section::Circuit => (t!("part_draft.circuit"), t!("part_draft.circuit.tip")),
     }
 }
 
@@ -158,6 +180,7 @@ fn tick_text(section: Section) -> String {
         Section::Pins => t!("part_draft.tick.pins"),
         Section::Package => t!("part_draft.tick.package"),
         Section::Land => t!("part_draft.tick.land"),
+        Section::Circuit => t!("part_draft.tick.circuit"),
     }
 }
 
@@ -256,6 +279,14 @@ fn confirm_cell(ui: &mut egui::Ui, confirmed: &mut bool, needed: bool, what: &st
         .named(&t!("part_draft.matches_of", what = what))
         .on_hover_text(t!("part_draft.matches.tip"))
         .changed()
+}
+
+/// A page picture as the text a model takes.
+fn page_png(width: u32, height: u32, rgba: Vec<u8>) -> Option<String> {
+    let picture = image::RgbaImage::from_raw(width, height, rgba)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(pcbcraft_assistant::base64(png.get_ref()))
 }
 
 impl Sheet {
@@ -421,6 +452,8 @@ impl Open {
             tab: 0,
             typed: HashMap::new(),
             note: String::new(),
+            asked: None,
+            may_send: false,
         }
     }
 
@@ -442,6 +475,152 @@ impl Open {
             }
             Err(why) => self.note = why,
         }
+    }
+
+    /// Send the next question about this datasheet.
+    ///
+    /// # Rules
+    /// - Only page text and page pictures of the open datasheet go out, never the design.
+    fn ask_model(
+        &mut self,
+        ctx: &egui::Context,
+        topic: Topic,
+        provider: &dyn ModelProvider,
+        pictures: bool,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let question = derive::question(topic, &self.draft, &sheet.pages);
+        if question.pages.is_empty() {
+            self.note = t!("part_draft.read.no_pages");
+            return;
+        }
+        let mut parts = vec![PromptPart::Text(question.text)];
+        if pictures {
+            for page in question.pages.iter().take(ASK_PICTURES) {
+                let png = sheet
+                    .doc
+                    .render((*page as usize).saturating_sub(1), ASK_DPI)
+                    .ok()
+                    .and_then(|bmp| page_png(bmp.width, bmp.height, bmp.rgba.to_vec()));
+                if let Ok(part) = pcbcraft_assistant::picture(true, png.as_deref()) {
+                    parts.push(PromptPart::Text(format!("Picture of page {page}:")));
+                    parts.push(part);
+                }
+            }
+        }
+        let (tx, answer) = channel();
+        self.draft.reader = provider.label();
+        self.asked = Some(Asked {
+            topic,
+            pages: question.pages,
+            answer,
+        });
+        let ctx = ctx.clone();
+        pcbcraft_assistant::ask(
+            provider,
+            &question.system,
+            &parts,
+            Box::new(move |result| {
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            }),
+        );
+    }
+
+    /// Put an answer that has arrived into the values; the topic to ask about next, if any.
+    fn take_answer(&mut self) -> Option<Topic> {
+        let asked = self.asked.as_ref()?;
+        let result = match asked.answer.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(t!("part_draft.read.stopped")),
+        };
+        let Asked { topic, pages, .. } = self.asked.take()?;
+        let taken = result.and_then(|text| {
+            derive::take_reply(topic, &text, &pages, &mut self.draft).map_err(|e| e.to_string())
+        });
+        self.typed.clear();
+        match taken {
+            Ok(()) => {
+                // The first thing to compare is the pin table, so turn to it.
+                if topic == Topic::Pins
+                    && let Some(page) = self.draft.pins.iter().find_map(|p| p.page)
+                    && let Some(sheet) = &mut self.sheet
+                {
+                    sheet.page = (page as usize).saturating_sub(1);
+                }
+                match topic {
+                    Topic::Pins => Some(Topic::Package),
+                    Topic::Package => Some(Topic::Circuit),
+                    Topic::Circuit => None,
+                }
+            }
+            Err(why) => {
+                self.note = t!("part_draft.read.failed", reason = why);
+                None
+            }
+        }
+    }
+
+    /// The row that lets a model fill in the values; true when the person starts it.
+    fn read_ui(&mut self, ui: &mut egui::Ui, model: &Result<(String, bool), String>) -> bool {
+        let mut start = false;
+        if let Some(topic) = self.asked.as_ref().map(|a| a.topic) {
+            let mut stop = false;
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match topic {
+                    Topic::Pins => t!("part_draft.read.pins"),
+                    Topic::Package => t!("part_draft.read.package"),
+                    Topic::Circuit => t!("part_draft.read.circuit"),
+                });
+                stop = secondary_button(
+                    ui,
+                    None,
+                    &t!("part_draft.read.stop"),
+                    &t!("part_draft.read.stop.tip"),
+                    Size::Small,
+                    true,
+                )
+                .clicked();
+            });
+            if stop {
+                self.asked = None;
+            }
+            return false;
+        }
+        match model {
+            Ok((label, _)) => {
+                ui.horizontal(|ui| {
+                    let consent = t!("part_draft.read.consent", model = label);
+                    checkbox(
+                        ui,
+                        &mut self.may_send,
+                        &consent,
+                        &t!("part_draft.read.consent.tip"),
+                    );
+                    ui.add(egui::Label::new(consent).wrap());
+                });
+                start = secondary_button(
+                    ui,
+                    None,
+                    &t!("part_draft.read"),
+                    &t!("part_draft.read.tip"),
+                    Size::Small,
+                    self.may_send && self.text_ready(),
+                )
+                .clicked();
+            }
+            Err(why) => {
+                ui.add(egui::Label::new(why).wrap());
+            }
+        }
+        if !self.draft.reader.is_empty() {
+            ui.label(t!("part_draft.read.by", model = self.draft.reader));
+        }
+        start
     }
 
     /// True once the text of every page has been read.
@@ -820,12 +999,11 @@ impl Open {
                             } else {
                                 (egui::Align2::RIGHT_CENTER, -3.0)
                             };
-                            let size = (camera.zoom * 1.6).clamp(5.0, 12.0);
                             painter.text(
                                 inner + egui::vec2(gap, 0.0),
                                 align,
                                 &pin.name,
-                                crate::fonts::scaled(false, size),
+                                role_font(TextRole::PinName, camera.zoom),
                                 muted,
                             );
                         }
@@ -839,14 +1017,12 @@ impl Open {
                 let texture =
                     ui.ctx()
                         .load_texture("part-draft-footprint", image, TextureOptions::LINEAR);
-                let pic = egui::vec2(size.y, size.y);
-                let (rect, response) = ui.allocate_exact_size(pic, Sense::hover());
-                ui.painter_at(rect).image(
-                    texture.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                let side = size.y.min(ui.available_width());
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
+                let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter_at(rect)
+                    .image(texture.id(), rect, whole, Color32::WHITE);
                 a11y::name_control(&response, &t!("part_draft.footprint_picture"), None);
                 let how = if derive::uses_maker_land(&self.draft) {
                     t!("part_draft.land_from_maker")
@@ -855,6 +1031,8 @@ impl Open {
                 };
                 ui.label(crate::fonts::caption(how).color(muted));
             }
+            // The rows show the sizes; the drawing is the datasheet's own page beside them.
+            Section::Circuit => {}
         }
     }
 
@@ -887,6 +1065,12 @@ impl Open {
                 ui.add(egui::Label::new(t!("part_draft.land.hint")).wrap());
                 self.sizes_ui(ui, &PackageField::LAND, issues, ask);
             }
+            Section::Circuit => {
+                self.circuit_ui(ui, issues, ask);
+                if self.draft.circuit.is_none() {
+                    return;
+                }
+            }
         }
         ui.add_space(8.0);
         self.picture_ui(ui, section, colours);
@@ -912,6 +1096,12 @@ impl Open {
         if changed {
             self.review.set(&self.draft, section, ticked);
         }
+    }
+
+    /// What the checks say about the draft, for a story that fails.
+    #[cfg(test)]
+    pub(crate) fn issues(&self) -> Vec<Issue> {
+        derive::check(&self.draft, &self.text)
     }
 
     /// The finished part, or the plain reason there is none yet.
@@ -1038,6 +1228,12 @@ impl App {
             library_drop::read(file, Arc::clone(&open.inbox), ctx.clone());
         }
         open.poll(ctx);
+        let model = self.assistant_provider();
+        let mut next = open.take_answer();
+        let named = model
+            .as_ref()
+            .map(|(m, pictures)| (m.label(), *pictures))
+            .map_err(Clone::clone);
         let issues = if open.text_ready() {
             derive::check(&open.draft, &open.text)
         } else {
@@ -1126,6 +1322,10 @@ impl App {
                             .max_height(height)
                             .auto_shrink([false, true])
                             .show(right, |ui| {
+                                if open.read_ui(ui, &named) {
+                                    next = Some(Topic::Pins);
+                                }
+                                ui.add_space(8.0);
                                 open.section_ui(ui, section, &issues, &mut ask, colours);
                             });
                     }
@@ -1133,10 +1333,17 @@ impl App {
             } else {
                 page(ui, &mut open, 300.0);
                 ui.add_space(8.0);
+                if open.read_ui(ui, &named) {
+                    next = Some(Topic::Pins);
+                }
                 open.section_ui(ui, section, &issues, &mut ask, colours);
             }
         });
         open.tab = tab;
+        if let (Some(topic), Ok((provider, pictures))) = (next, &model) {
+            open.note.clear();
+            open.ask_model(ctx, topic, provider.as_ref(), *pictures);
+        }
         if let (Some((page, words)), Some(sheet)) = (ask, &mut open.sheet) {
             sheet.page = (page as usize).saturating_sub(1);
             sheet.marks = words;

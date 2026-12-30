@@ -194,6 +194,9 @@ scene help-menu
 open sample
 click Help
 hover Help Reference
+hover Connect AI assistants…
+click Connect AI assistants…
+see Connect AI assistants
 
 scene machines
 open sample

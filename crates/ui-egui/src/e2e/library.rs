@@ -8,6 +8,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
+use super::board::right_click;
 use super::support::*;
 use crate::authoring::Draft;
 use pcbcraft_library::Graphic;
@@ -262,6 +263,7 @@ fn a_newcomer_turns_a_pad_into_an_unplated_locating_peg() -> Result<(), String> 
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -310,6 +312,7 @@ fn peg_connector_project() -> Result<pcbcraft_doc::Project, String> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -830,6 +833,40 @@ fn a_newcomer_drags_a_pad_into_place() -> Result<(), String> {
     assert!(
         (session.project.library.footprints[0].pads[1].position.x - before.x).abs() < 1e-6,
         "undo puts pad 2 back where it started"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_confirms_the_drawing_view_of_a_footprint() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Save footprint to project library")?;
+    app.refresh_footprint_quality();
+    assert!(
+        app.library
+            .quality
+            .findings_for("NewFootprint")
+            .iter()
+            .any(|f| f.code == "lib_view_not_confirmed"),
+        "a new footprint should warn that the drawing view is not confirmed"
+    );
+    type_into(
+        &ctx,
+        &mut app,
+        "textinput:Source document",
+        "Regulator datasheet",
+    )?;
+    type_into(&ctx, &mut app, "spinbutton:Source page", "3")?;
+    tap_segment(&ctx, &mut app, "fp-drawing-view", 0.0, f32::INFINITY, 1, 3)?;
+    authoring::tests::tap(&ctx, &mut app, "Save footprint to project library")?;
+    app.refresh_footprint_quality();
+    assert!(
+        app.library
+            .quality
+            .findings_for("NewFootprint")
+            .iter()
+            .all(|f| f.code != "lib_view_not_confirmed"),
+        "top view and a page should clear the not confirmed finding"
     );
     Ok(())
 }
@@ -2515,5 +2552,686 @@ fn a_newcomer_publishes_a_part_and_installs_it_from_a_registry_folder() -> Resul
     );
     let _ = std::fs::remove_dir_all(&registry);
     let _ = std::fs::remove_dir_all(&dest);
+    Ok(())
+}
+
+fn open_online_library(
+    recorded: &str,
+    sample_design: bool,
+) -> Result<(pcbcraft_mcp::SharedSession, App, egui::Context), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    if sample_design {
+        app.tool_call("sample_design", json!({}));
+    }
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Turn on Open library")?;
+    use_recorded_library(&mut app, recorded)?;
+    Ok((shared, app, ctx))
+}
+
+fn wait_online_worker(ctx: &egui::Context, app: &mut App) {
+    waits_until(ctx, app, |app| !app.dock_worker_busy());
+}
+
+const R_SMALL_CARD: &str = "button:R_Small, Open library \u{b7} CC-BY-SA #.#";
+
+/// Import an open-library card from its context menu Import row.
+fn import_open_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<(), String> {
+    pick_from_card_menu(ctx, app, card_gate_id, "button:Import")
+}
+
+/// Right-click a library card and press the row `row_gate_id` of its menu.
+///
+/// Only a control on the menu's own layer counts: the Library tab has an Import button of its
+/// own, which acts on the part that is open there and not on this card.
+fn pick_from_card_menu(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+    row_gate_id: &str,
+) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let pos = control_center(ctx, app, card_gate_id)?;
+    right_click(ctx, app, pos);
+    let row_pos = super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.layer.order == egui::Order::Foreground
+                && c.rect.height() >= 1.0
+                && c.id.as_deref() == Some(row_gate_id)
+        })
+        .min_by(|a, b| {
+            let da = (a.rect.center() - pos).length_sq();
+            let db = (b.rect.center() - pos).length_sq();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{row_gate_id} is not in the menu of {card_gate_id}"))?;
+    tap_at(ctx, app, row_pos)
+}
+
+/// True when the card itself carries the Imported badge. Licence notices under the list also
+/// start with that word, so only the exact badge text on the card's own row counts.
+fn card_shows_imported(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<bool, String> {
+    const HALF_ROW: f32 = 48.0;
+    let _tall = TallScope::enter();
+    let card = control_center(ctx, app, card_gate_id)?;
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let badge = egui::Rect::from_min_size(text.pos, text.galley.size());
+            text.galley.text() == "Imported"
+                && shape.clip_rect.contains_rect(badge)
+                && (badge.center().y - card.y).abs() < HALF_ROW
+        } else {
+            false
+        }
+    }))
+}
+
+/// Open the R_Small card in the Library tab and press the Import that acts on the open part.
+///
+/// Searches by the exact name: that tab lists footprints too, and "resistor" finds so many
+/// of them that this card falls below the visible part of the list.
+fn import_r_small_from_library_tab(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    app.change_tab(Tab::Library);
+    app.region().left_tab = "library".to_owned();
+    search_open_library(ctx, app, "R_Small")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let pos = control_center(ctx, app, R_SMALL_CARD)?;
+    double_click_at(ctx, app, pos)?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    tap_library_workspace_import(ctx, app)?;
+    wait_online_worker(ctx, app);
+    Ok(())
+}
+
+fn search_open_library(ctx: &egui::Context, app: &mut App, query: &str) -> Result<(), String> {
+    app.part_search = query.into();
+    assert!(
+        waits_until(ctx, app, |app| app.online_settled()),
+        "the open library search should finish: {}",
+        app.part_sources_state()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_finds_a_resistor_online_and_places_it_on_the_layout() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("layout-resistor", false)?;
+    let none = egui::Modifiers::NONE;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.dock.hide_project = true;
+    frame(&ctx, &mut app, vec![], none);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    frame(&ctx, &mut app, vec![], none);
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "online cards show source and licence: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Open library")?,
+        "the source name is on the card"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "CC-BY-SA")?,
+        "the licence is on the card"
+    );
+    let pos = control_center(
+        &ctx,
+        &mut app,
+        "button:R_Small, Open library \u{b7} CC-BY-SA #.#",
+    )?;
+    double_click_at(&ctx, &mut app, pos)?;
+    wait_online_worker(&ctx, &mut app);
+    let session = shared.lock().map_err(|_| "session")?;
+    assert_eq!(
+        session.project.board.footprints.len(),
+        1,
+        "double click on the layout places the footprint: {}",
+        app.message
+    );
+    assert_eq!(
+        session.project.components.len(),
+        1,
+        "the schematic gains the part too"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicks_an_online_card_three_times_quickly_and_gets_one_part() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("layout-triple-click", false)?;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.dock.hide_project = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    let pos = control_center(&ctx, &mut app, R_SMALL_CARD)?;
+    double_click_at(&ctx, &mut app, pos)?;
+    tap_at(&ctx, &mut app, pos)?;
+    wait_online_worker(&ctx, &mut app);
+    let session = shared.lock().map_err(|_| "session")?;
+    assert_eq!(
+        session.project.board.footprints.len(),
+        1,
+        "three quick clicks on one card place one footprint: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_part_and_sees_where_its_licence_is_recorded() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-licence", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "the online list answers: {}",
+        app.message
+    );
+    let before: std::collections::BTreeSet<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let added: Vec<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .filter(|s| !before.contains(&s.name))
+        .collect();
+    assert_eq!(
+        added.len(),
+        1,
+        "import adds one symbol to the project library"
+    );
+    assert_eq!(
+        added[0].name, "R",
+        "the R_Small online card imports the R symbol definition"
+    );
+    assert!(
+        app.project
+            .library
+            .notices
+            .iter()
+            .any(|n| n.contains("CC-BY-SA")),
+        "the licence is recorded with the part: {:?}",
+        app.project.library.notices
+    );
+    app.part_search = "resistor".into();
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.online_settled()),
+        "the open library search should finish: {}",
+        app.part_sources_state()
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the card then shows Imported"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_works_offline_with_parts_already_imported() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("offline-import", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    // Save the chip's folder listing while online, but not its file: asking the source
+    // directly draws no card, and a drawn card would fetch the file for its picture.
+    let source = app
+        .part_sources
+        .open()
+        .ok_or("the open library should be on")?;
+    let chips = pcbcraft_library::sources::PartSource::search(source.as_ref(), "STM32F103R8")
+        .map_err(|e| e.to_string())?;
+    assert!(
+        chips.iter().any(|p| p.mpn == "STM32F103R8Tx"),
+        "the open library knows the chip while online"
+    );
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let dir = std::env::temp_dir().join(format!(
+        "pcbcraft-open-{}-offline-import",
+        std::process::id()
+    ));
+    app.use_open_source(Box::new(sources::CacheOnly), Some(dir));
+    app.part_sources_offline_for_test(flag.clone());
+    app.part_search = "resistor".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    assert!(
+        on_screen(&ctx, &mut app, R_SMALL_CARD),
+        "cached parts still list offline"
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the cached card shows Imported after the first import"
+    );
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "re-importing from the Library tab says it is already in the library"
+    );
+    app.part_search = "zeppelin_nonexistent_xyz".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    app.part_search = "STM32F103R8".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    assert!(
+        waits_for_text(&ctx, &mut app, "STM32F103R8Tx")?,
+        "the offline cache should still list the STM32 part"
+    );
+    const STM32_CARD: &str = "button:STM#F#R#Tx, Open library \u{b7} CC-BY-SA #.#";
+    import_open_library_card(&ctx, &mut app, STM32_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert_eq!(
+        app.message,
+        "no connection to the open library, and MCU_ST_STM32F1.kicad_symdir/STM32F103R8Tx.kicad_sym is not saved on this computer yet (Online parts are read from this computer only for now.)",
+        "importing a part that is not cached offline reports the open-library offline error"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_both_when_a_part_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("keep-both", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    assert!(
+        !card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "a different part with the same symbol name is not treated as imported"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a taken name opens the choice window"
+    );
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.message.contains("R_2"),
+        "the status line names the symbol the engine stored: {}",
+        app.message
+    );
+    let names: Vec<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    assert!(
+        names.iter().any(|n| n == "R_2"),
+        "keep both adds the part under a new name: {names:?}"
+    );
+    let count = app.project.library.symbols.len();
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "a second import from the Library tab is idempotent"
+    );
+    assert_eq!(
+        app.project.library.symbols.len(),
+        count,
+        "re-import does not add another symbol"
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "after keep both the online card shows Imported, not Not in project"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_asked_again_after_undoing_keep_both() -> Result<(), String> {
+    let (_shared, mut app, ctx) = open_online_library("keep-both-undo", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    let library_before = app.project.library.clone();
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    assert_ne!(
+        app.project.library, library_before,
+        "keep both adds the part: {}",
+        app.message
+    );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.library, library_before,
+        "one undo takes the imported part out again"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "the name is still taken, so the choice window opens again: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.library, library_before,
+        "nothing is added before a choice is made"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_replaces_a_part_when_importing_over_a_taken_name() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("replace-clash", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.description = "placeholder".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Replace")?;
+    wait_online_worker(&ctx, &mut app);
+    let r = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("the library should still hold R")?;
+    assert_ne!(
+        r.description, "placeholder",
+        "replace overwrites the existing symbol"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_footprint_clash_copy_when_a_footprint_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a different footprint with the same name opens the choice window"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Another footprint")?,
+        "the dialog names a footprint clash for {fp_name}"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let saved = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the footprint should stay in the library after cancel")?;
+    assert_eq!(
+        saved.description, "Different package",
+        "cancel leaves the edited footprint in the library"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_replaces_a_footprint_when_import_clashes() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash-replace", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Replace")?;
+    wait_online_worker(&ctx, &mut app);
+    let saved = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the footprint name should stay after replace")?;
+    assert_ne!(
+        saved.description, "Different package",
+        "replace overwrites the edited footprint"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_both_footprints_when_import_clashes() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash-keep", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    wait_online_worker(&ctx, &mut app);
+    let kept = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the original footprint name should remain")?;
+    assert_eq!(
+        kept.description, "Different package",
+        "keep both leaves the edited footprint alone"
+    );
+    assert!(
+        app.project.library.footprints.len() >= 2,
+        "keep both should add another footprint"
+    );
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("the R symbol should remain")?;
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == sym.footprint),
+        "the symbol should point at a stored footprint after keep both"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_an_imported_part_with_its_footprint() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-then-place", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("import should add the R symbol")?;
+    let fp_name = sym.footprint.clone();
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == fp_name),
+        "the symbol footprint field must name a stored footprint"
+    );
+    // Place on board is in a card's menu on the Layout tab only.
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.part_search.clear();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    pick_from_card_menu(
+        &ctx,
+        &mut app,
+        "button:R, From this project",
+        "button:Place on board",
+    )?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let session = shared.lock().map_err(|_| "session")?;
+    let c = session
+        .project
+        .components
+        .last()
+        .ok_or("placing from the project card should add a part")?;
+    assert!(
+        c.library_footprint.is_some(),
+        "placing from the project card must attach the library footprint"
+    );
+    assert_eq!(session.project.board.footprints.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_again_after_an_online_update_without_a_clash_window() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-after-update", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.online_update_settled()),
+        "the online update check should finish"
+    );
+    // The notice names the upstream file, R_Small, which is what the update check goes by.
+    app.online_update_force_available("R_Small", "Device/R_Small");
+    app.start_online_part_update(&ctx, "R_Small", None);
+    assert!(
+        app.dock_worker_busy(),
+        "the update should fetch the part again: {}",
+        app.message
+    );
+    wait_online_worker(&ctx, &mut app);
+    // An imported card has no Import row, so the repeat import goes through the Library tab.
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert!(
+        !app.dock_import_conflict_open(),
+        "a repeat import after an update must not open the clash window: {}",
+        app.message
+    );
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "the repeat import finds the updated part in the library"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cancels_import_when_a_part_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("cancel-clash", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.description = "stays".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    let library_before = app.project.library.clone();
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    assert!(
+        !card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the placeholder is not the same part as the online card"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a taken name opens the choice window: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.library, library_before,
+        "cancel leaves the project library unchanged"
+    );
+    let _ = shared;
     Ok(())
 }

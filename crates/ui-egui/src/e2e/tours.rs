@@ -800,6 +800,10 @@ fn full_motion_does_not_snap_the_cutout_on_the_first_frame_after_a_step_change()
         anchor::lookup(&ctx, target).ok_or("layout tab anchor should be registered")?;
     let layout = tour::step_layout(ctx.content_rect(), target, Some(anchor_rect), "bottom");
     let hole = tour::test_shown_hole(&ctx).ok_or("overlay should publish the hole")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Step 2 of 2")?,
+        "step two counter after ArrowRight"
+    );
     let final_hole = layout.hole.ok_or("step two should have a hole")?;
     assert_ne!(
         hole, final_hole,

@@ -53,11 +53,13 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
         for pkg in &file.package {
             let at = format!("{id} {}", pkg.id);
             let part = generate_builtin_part(&file, &pkg.id)?;
-            let numbered: Vec<_> = part
+            // Locating holes carry no number and no copper.
+            let numbers: Vec<String> = part
                 .footprint
                 .pads
                 .iter()
                 .filter(|p| !p.number.trim().is_empty())
+                .map(|p| p.number.clone())
                 .collect();
             let mut session = Session::default();
             let placed = session
@@ -78,11 +80,14 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
                 .footprints
                 .first()
                 .ok_or_else(|| format!("{at}: nothing on the board: {placed}"))?;
-            let pads: Vec<_> = numbered
+            let pads = numbers
                 .iter()
-                .map(|p| footprint.pad_position(&p.number))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| format!("{at}: a pad is missing from the board"))?;
+                .map(|n| {
+                    footprint
+                        .pad_position(n)
+                        .ok_or_else(|| format!("{at}: pad {n} is missing from the board"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let files = gerber_files_at(&session.project, "2026-10-29T00:00:00Z")?;
             let copper = files
                 .iter()
@@ -96,6 +101,13 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
                     "{at}: no flash at {pad:?}"
                 );
             }
+            // Only numbered pads go round the part; an exposed pad sits in the middle.
+            let pads: Vec<Point> = numbers
+                .iter()
+                .zip(&pads)
+                .filter(|(n, _)| n.parse::<u32>().is_ok())
+                .map(|(_, p)| *p)
+                .collect();
             // The contacts are one row, so the winding below follows the shell stakes only.
             if *id == "usb4105-gf-a" {
                 let pad_at = |number: &str| {

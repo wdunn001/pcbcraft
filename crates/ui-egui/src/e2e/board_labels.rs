@@ -266,6 +266,7 @@ fn equip_library_thru_hole_footprint(
                 model: None,
                 rules: None,
                 box_body: None,
+                source: None,
                 raw_source: String::new(),
                 unsupported: vec![],
                 retained: vec![],

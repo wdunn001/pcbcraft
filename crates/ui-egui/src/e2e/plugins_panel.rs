@@ -164,6 +164,52 @@ fn a_newcomer_approves_a_plugin_before_exporting_its_template() -> Result<(), St
     Ok(())
 }
 
+fn export_template_button_center(ctx: &egui::Context, app: &mut App) -> Result<egui::Pos2, String> {
+    const LABEL: &str = "Export template";
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == LABEL
+            {
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) {
+                    return Ok(center);
+                }
+            }
+        }
+    }
+    Err("the export template button is not visible".to_string())
+}
+
+#[test]
+fn a_newcomer_reads_why_plugin_export_is_disabled() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let (_registry_dir, registry) = isolated_registry()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let at = export_template_button_center(&ctx, &mut app)?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, "export stays off")?,
+        "hovering the disabled export button explains that approval is required first"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -190,7 +236,23 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    authoring::tests::tap(&ctx, &mut app, "pin-map-csv")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Export Tab-separated pin map for tooling")?,
+        "each multi-template export button says export and names the template"
+    );
+    assert!(
+        paints_text(
+            &ctx,
+            &mut app,
+            "Export Comma-separated pin map for spreadsheets"
+        )?,
+        "each multi-template export button says export and names the template"
+    );
+    authoring::tests::tap(
+        &ctx,
+        &mut app,
+        "Export Comma-separated pin map for spreadsheets",
+    )?;
     for _ in 0..4 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }

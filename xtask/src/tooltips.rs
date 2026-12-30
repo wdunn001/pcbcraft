@@ -515,6 +515,11 @@ fn is_catalog_key(segment: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
+/// True when a segment looks like a catalog key name but uses invalid characters.
+fn is_mistyped_catalog_key(segment: &str) -> bool {
+    segment.contains('.') && !segment.contains('/') && !is_catalog_key(segment)
+}
+
 /// Catalog keys named in the Examples section of `docs/tooltips.md`.
 fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
     let mut keys = Vec::new();
@@ -533,6 +538,33 @@ fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
         let parts: Vec<&str> = line.split('`').collect();
         for segment in parts.iter().skip(1).step_by(2) {
             if is_catalog_key(segment) {
+                keys.push((*segment).to_string());
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Catalog-like segments in Examples that use uppercase, hyphens, or other invalid characters.
+fn doc_mistyped_catalog_keys(doc: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut in_examples = false;
+    for line in doc.lines() {
+        if line.starts_with("## Examples") {
+            in_examples = true;
+            continue;
+        }
+        if line.starts_with("## Checklist") {
+            break;
+        }
+        if !in_examples || !line.starts_with("**") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('`').collect();
+        for segment in parts.iter().skip(1).step_by(2) {
+            if is_mistyped_catalog_key(segment) {
                 keys.push((*segment).to_string());
             }
         }
@@ -606,6 +638,11 @@ pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
                 "quoted tooltip example missing from {CATALOG} or {SOURCE_DIR}: {snippet}"
             ));
         }
+    }
+    if let Some(key) = doc_mistyped_catalog_keys(&doc).into_iter().next() {
+        return Err(format!(
+            "{TOOLTIP_DOC} names invalid catalog key (use lowercase letters, digits, underscores and dots only): {key}"
+        ));
     }
     let catalog_text =
         std::fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
@@ -762,6 +799,19 @@ mod tests {
     }
 
     #[test]
+    fn doc_mistyped_catalog_keys_collect_uppercase_and_hyphen_segments() {
+        let doc = "## Examples\n\n**Save** (`Menu.File.Save`, `menu.file-save.tip`, `crates/ui-egui/src/lib.rs`)\n\n## Checklist\n";
+        assert_eq!(
+            doc_mistyped_catalog_keys(doc),
+            vec![
+                "Menu.File.Save".to_string(),
+                "menu.file-save.tip".to_string(),
+            ]
+        );
+        assert_eq!(doc_example_catalog_keys(doc), Vec::<String>::new());
+    }
+
+    #[test]
     fn tooltip_standard_doc_links_from_agents_and_examples_exist_in_sources() -> Result<(), String>
     {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -869,6 +919,26 @@ fn fixture_ui() {
             .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
         assert!(
             err.contains("fixture.missing.tip") && err.contains(&format!("missing from {CATALOG}")),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_standard_doc_fixture_rejects_a_mistyped_example_catalog_key() -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("mistyped_key");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let doc_path = root.join(TOOLTIP_DOC);
+        let mut doc = std::fs::read_to_string(&doc_path).map_err(|e| e.to_string())?;
+        doc = doc.replace("menu.file.save.tip", "menu.file-save.tip");
+        std::fs::write(&doc_path, doc).map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("menu.file-save.tip") && err.contains("invalid catalog key"),
             "unexpected error: {err}"
         );
         let _ = std::fs::remove_dir_all(&root);
