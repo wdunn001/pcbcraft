@@ -534,7 +534,7 @@
   evidence: [command:output_job.run]
 - area: outputs
   name: Assembly and fabrication drawings
-  summary: Write assembly drawings for the top and bottom and a fabrication drawing with a drill map, outline dimensions and export as PDF, SVG, PostScript or HP-GL, from an output job or the Documentation package.
+  summary: Write assembly drawings for the top and bottom and a fabrication drawing with a drill map and outline dimensions. Output jobs write the drawings as PDF or SVG; the Documentation package writes PDF.
   status: available
   issues: []
   evidence: [command:output_job.package, test:a_newcomer_exports_the_documentation_package_with_assembly_drawings, file:crates/io/src/fab_drawing.rs]

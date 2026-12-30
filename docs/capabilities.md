@@ -99,9 +99,10 @@ File > Export > More… > Compliance data report writes it into the make folder.
 RS-274X Gerber (every copper layer from the stack, outline with cutouts), Excellon (including
 plated/unplated split and oval slots), solder mask and paste, stencil SVG with
 pad apertures, drill map, fabrication readme, netlist, BOM CSV, DXF,
-pick-and-place and positive plots of drawn machine layers. Assembly and
-fabrication drawings include a drill map with symbols, outline dimensions, and
-export as PDF, SVG, PostScript or HP-GL. Named output jobs rerun gerbers, netlist,
+pick-and-place and positive plots of drawn machine layers. Assembly drawings for
+the top and bottom; the fabrication drawing includes a drill map with symbols and
+outline dimensions. Output jobs write those drawings as PDF or SVG; the
+Documentation package writes PDF. Named output jobs rerun gerbers, netlist,
 bill of materials, placement, DXF, panel copies, layer plots and
 fabrication-layer PNG rasters. Panel export duplicates fabrication outputs for
 every copy in the grid. File export in the UI counts errors and unrouted nets
