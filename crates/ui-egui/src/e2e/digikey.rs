@@ -418,17 +418,21 @@ fn keyed_store() -> Result<Arc<MemoryKeyStore>, String> {
 #[test]
 fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String> {
     const PART: &str = "RC0603FR-0710KL";
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
     let http = Arc::new(Recorded::good()?);
     let (ctx, mut app) = dock(http.clone(), keyed_store()?);
     for (i, ch) in PART.chars().enumerate() {
         app.part_search.push(ch);
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         if i + 1 >= 2 {
-            let mid = http.searches.lock().map_err(|e| e.to_string())?.len();
-            assert_eq!(
-                mid, 0,
-                "no search goes out while the part number is still being typed"
-            );
+            let route = http.clone();
+            while_clock_runs(&ctx, &mut app, PAUSE, |_| {
+                let mid = route.searches.lock().map_err(|e| e.to_string())?.len();
+                if mid != 0 {
+                    return Err("a search went out while the part number was still being typed".into());
+                }
+                Ok(())
+            })?;
         }
     }
     assert!(
@@ -436,8 +440,27 @@ fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String>
         "one search finishes after typing stops: {}",
         app.distributors_state()
     );
-    let asked = http.searches.lock().map_err(|e| e.to_string())?.len();
-    assert_eq!(asked, 1, "one search is sent for the finished part number");
+    let route = http.clone();
+    assert!(
+        waits_until(&ctx, &mut app, |_| {
+            route.searches.lock().ok().is_some_and(|v| v.len() == 1)
+        }),
+        "one search is sent for the finished part number"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_searching_while_the_search_is_held_back() -> Result<(), String> {
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http, keyed_store()?);
+    app.part_search.push_str("RC");
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "Searching Digi-Key")?,
+        "the dock names the source while the pause runs: {}",
+        app.distributors_state()
+    );
     Ok(())
 }
 

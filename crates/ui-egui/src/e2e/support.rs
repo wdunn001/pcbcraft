@@ -86,6 +86,30 @@ pub(crate) fn waits_until(
     }
 }
 
+/// Draw frames until `span` passes on the clock, calling `check` after each one.
+///
+/// # Rules
+/// - Stops early if `check` returns an error, or if the span exceeds the worker limit.
+///
+/// # Do not
+/// - Use it instead of `waits_until` when you need a condition to become true.
+pub(crate) fn while_clock_runs(
+    ctx: &egui::Context,
+    app: &mut App,
+    span: std::time::Duration,
+    mut check: impl FnMut(&mut App) -> Result<(), String>,
+) -> Result<(), String> {
+    let started = pcbcraft_clock::instant_now();
+    while started.elapsed() < span {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+        check(app)?;
+        if started.elapsed() > WORKER_ANSWER_LIMIT {
+            return Err("the clock run exceeded the worker answer limit".to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// Draw frames until `needle` is on screen, giving a worker thread up to
 /// a minute to answer.
 pub(crate) fn waits_for_text(

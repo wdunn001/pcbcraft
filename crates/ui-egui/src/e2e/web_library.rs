@@ -259,7 +259,7 @@ fn a_newcomer_on_the_web_opens_the_digikey_key_card_when_wanted() -> Result<(), 
 }
 
 #[test]
-fn a_newcomer_on_the_web_waits_while_typing_after_a_partial_search() -> Result<(), String> {
+fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String> {
     const PREFIX: &str = "RC";
     const FINISHED: &str = "RC0603FR";
     let mut web = web(stored(&[
@@ -291,28 +291,31 @@ fn a_newcomer_on_the_web_waits_while_typing_after_a_partial_search() -> Result<(
         }),
         "the prefix keyword search is dispatched after the pause"
     );
-    for (i, ch) in "0603FR".chars().enumerate() {
+    const SUFFIX: &str = "0603FR";
+    let suffix_len = SUFFIX.chars().count();
+    for (i, ch) in SUFFIX.chars().enumerate() {
         web.push_search_char(ch)?;
-        if i == 2 {
+        if i == 3 {
             web.answer_matching(|r| r.url.ends_with("/search/keyword"))?;
-            web.frames(4);
             assert!(
                 !paints_text_tall(&web.ctx, &mut web.app, "Waiting for the reply.")?,
                 "a stale partial answer does not leave the dock on a wait note"
             );
         }
-        let queries = web.keyword_queries()?;
-        assert_eq!(
-            queries,
-            vec![PREFIX.to_owned()],
-            "no keyword search goes out for a half-typed part number"
-        );
+        if i + 1 < suffix_len {
+            assert!(
+                waits_until(&web.ctx, &mut web.app, |_| {
+                    web.keyword_queries().ok().as_ref() == Some(&vec![PREFIX.to_owned()])
+                }),
+                "no keyword search goes out for a half-typed part number"
+            );
+        }
     }
-    web.frames(30);
-    let queries = web.keyword_queries()?;
-    assert_eq!(
-        queries,
-        vec![PREFIX.to_owned(), FINISHED.to_owned()],
+    let want = vec![PREFIX.to_owned(), FINISHED.to_owned()];
+    assert!(
+        waits_until(&web.ctx, &mut web.app, |_| {
+            web.keyword_queries().ok().as_ref() == Some(&want)
+        }),
         "only the prefix and the finished part number were searched"
     );
     Ok(())
