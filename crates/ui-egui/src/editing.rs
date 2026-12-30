@@ -58,6 +58,12 @@ pub(super) struct EditState {
     pub rename: Option<crate::canvas::gestures::Rename>,
     /// The net name or power symbol the armed Label or Power tool will place.
     pub label: crate::wire_canvas::LabelDraft,
+    /// Member ids reused for the rest of a drag after the one-at-a-time move
+    /// fallback runs once.
+    pub drag_move_members: Option<(u64, Id, Vec<Id>)>,
+    /// How often the move fallback ran; tests read this counter.
+    #[cfg(test)]
+    pub selection_move_fallbacks: std::cell::Cell<u32>,
 }
 
 /// Distance, dx, dy and angle between two points, as one plain sentence.
@@ -132,6 +138,46 @@ fn accepted_together(
         }
     }
     (set, why)
+}
+
+/// Object id carried by a move or nudge command.
+fn command_object_id(command: &pcbcraft_engine::Command) -> Option<Id> {
+    command
+        .params
+        .get("id")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
+/// Add tail moves after `commands`, retrying any that failed once partners are
+/// already in the batch.
+fn append_tail_moves(
+    session: &pcbcraft_engine::Session,
+    mut commands: Vec<pcbcraft_engine::Command>,
+    tail: Vec<pcbcraft_engine::Command>,
+    refused: &mut Option<String>,
+) -> Vec<pcbcraft_engine::Command> {
+    let mut held = Vec::new();
+    for candidate in tail {
+        let mut trial = commands.clone();
+        trial.push(candidate.clone());
+        match session.preview(&trial) {
+            Ok(_) => commands.push(candidate),
+            Err(err) => {
+                if refused.is_none() {
+                    *refused = Some(err.to_string());
+                }
+                held.push(candidate);
+            }
+        }
+    }
+    for candidate in held {
+        let mut trial = commands.clone();
+        trial.push(candidate.clone());
+        if session.preview(&trial).is_ok() {
+            commands.push(candidate);
+        }
+    }
+    commands
 }
 
 impl App {
@@ -484,15 +530,28 @@ impl App {
     }
 
     /// The commands that slide the selection by (dx, dy), and why any member
-    /// was left out, such as a lock.
-    fn selection_moves(&self, dx: f64, dy: f64) -> (Vec<pcbcraft_engine::Command>, Option<String>) {
+    /// was left out, such as a lock. When `reuse_members` is set, the caller
+    /// already ran the fallback for this drag and only wants new deltas.
+    fn selection_moves(
+        &self,
+        dx: f64,
+        dy: f64,
+        reuse_members: Option<&[Id]>,
+    ) -> (
+        Vec<pcbcraft_engine::Command>,
+        Option<String>,
+        Option<Vec<Id>>,
+    ) {
         let Ok(session) = self.session.lock() else {
-            return (vec![], None);
+            return (vec![], None, None);
         };
-        let ids = self.with_group_members(self.selection());
-        let schematic_group = self.tab == Tab::Schematic && ids.len() > 1;
         let mut refused: Option<String> = None;
         let mut candidates = Vec::new();
+        let ids: Vec<Id> = if let Some(members) = reuse_members {
+            members.to_vec()
+        } else {
+            self.with_group_members(self.selection())
+        };
         for id in ids {
             if self.follows_selection(id) {
                 continue;
@@ -510,11 +569,17 @@ impl App {
             });
         }
         if candidates.is_empty() {
-            return (vec![], refused);
+            return (vec![], refused, None);
         }
-        if session.preview(&candidates).is_ok() {
-            return (candidates, refused);
+        if reuse_members.is_some() || session.preview(&candidates).is_ok() {
+            return (candidates, refused, None);
         }
+        #[cfg(test)]
+        self.edit
+            .selection_move_fallbacks
+            .set(self.edit.selection_move_fallbacks.get() + 1);
+        let schematic_group =
+            self.tab == Tab::Schematic && self.with_group_members(self.selection()).len() > 1;
         let (mut commands, tail) = if schematic_group {
             let (components, rest): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
@@ -525,33 +590,45 @@ impl App {
         } else {
             (Vec::new(), candidates)
         };
-        for candidate in tail {
-            let mut trial = commands.clone();
-            trial.push(candidate.clone());
-            match session.preview(&trial) {
-                Ok(_) => commands.push(candidate),
-                Err(err) if refused.is_none() => refused = Some(err.to_string()),
-                Err(_) => {}
-            }
-        }
-        (commands, refused)
+        commands = append_tail_moves(&session, commands, tail, &mut refused);
+        let cache = Some(
+            commands
+                .iter()
+                .filter_map(command_object_id)
+                .collect::<Vec<_>>(),
+        );
+        (commands, refused, cache)
+    }
+
+    /// Clear the drag member cache when a drag ends or restarts.
+    pub(super) fn clear_drag_move_members(&mut self) {
+        self.edit.drag_move_members = None;
     }
 
     /// The commands a drag of `id` to `at` runs when the pointer lets go.
-    fn drag_moves(&self, id: Id, at: Point) -> Vec<pcbcraft_engine::Command> {
+    fn drag_moves(
+        &self,
+        id: Id,
+        at: Point,
+        reuse_members: Option<&[Id]>,
+    ) -> (Vec<pcbcraft_engine::Command>, Option<Vec<Id>>) {
         let origin = self.drag_origin(id);
         let part = self.project.footprint(id).is_some() || self.project.component(id).is_some();
         if let Some(origin) = origin {
             let (dx, dy) = (at.x - origin.x, at.y - origin.y);
             if self.selection().len() > 1 || self.with_group_members(vec![id]).len() > 1 {
-                return self.selection_moves(dx, dy).0;
+                let (commands, _, cache) = self.selection_moves(dx, dy, reuse_members);
+                return (commands, cache);
             }
             if !part {
                 let (command, params) = self.move_by_delta(id, dx, dy);
-                return vec![pcbcraft_engine::Command {
-                    command: command.into(),
-                    params,
-                }];
+                return (
+                    vec![pcbcraft_engine::Command {
+                        command: command.into(),
+                        params,
+                    }],
+                    None,
+                );
             }
         }
         let mut params = json!({"id":id,"position":self.item_to_page(id, at)});
@@ -563,10 +640,13 @@ impl App {
         } else {
             "component.move"
         };
-        vec![pcbcraft_engine::Command {
-            command: command.into(),
-            params,
-        }]
+        (
+            vec![pcbcraft_engine::Command {
+                command: command.into(),
+                params,
+            }],
+            None,
+        )
     }
 
     /// The design as the drag in progress would leave it: every picked object
@@ -582,7 +662,16 @@ impl App {
         {
             return Some(view.clone());
         }
-        let commands = self.drag_moves(id, at);
+        let reuse = self
+            .edit
+            .drag_move_members
+            .as_ref()
+            .filter(|(revision, drag_id, _)| *revision == self.revision && *drag_id == id)
+            .map(|(_, _, members)| members.as_slice());
+        let (commands, cache) = self.drag_moves(id, at, reuse);
+        if let Some(members) = cache {
+            self.edit.drag_move_members = Some((self.revision, id, members));
+        }
         if commands.is_empty() {
             return None;
         }
@@ -610,7 +699,7 @@ impl App {
                     .map(|w| (id, w.points.clone()))
             })
             .collect();
-        let (commands, refused) = self.selection_moves(dx, dy);
+        let (commands, refused, _) = self.selection_moves(dx, dy, None);
         if commands.is_empty() {
             if let Some(reason) = refused {
                 self.message = reason;
@@ -1163,5 +1252,89 @@ impl App {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod selection_move_fallback_tests {
+    use super::*;
+    use pcbcraft_engine::Session;
+
+    fn schematic_app() -> App {
+        let shared = pcbcraft_mcp::shared(Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Schematic;
+        app
+    }
+
+    fn add_resistor(app: &mut App, dx: f64, dy: f64) -> Result<Id, String> {
+        let c = app.schematic.center;
+        let params = app.on_current_page(
+            json!({"kind":"resistor","position":canvas::snap(Point::new(c.x + dx, c.y + dy))}),
+        );
+        app.run("component.add", params);
+        app.project
+            .components
+            .last()
+            .map(|p| p.id)
+            .ok_or_else(|| app.message.clone())
+    }
+
+    #[test]
+    fn a_member_that_needs_a_later_one_still_moves() -> Result<(), String> {
+        let mut app = schematic_app();
+        let free = add_resistor(&mut app, 0.0, 0.0)?;
+        let stuck = add_resistor(&mut app, 40.0, 0.0)?;
+        let pos_stuck = app.project.component(stuck).ok_or("stuck part")?.position;
+        app.run(
+            "component.move",
+            json!({"id": stuck, "position": {"x": 99_999.0, "y": pos_stuck.y}}),
+        );
+        let pos_free = app.project.component(free).ok_or("free part")?.position;
+        let pos_stuck = app.project.component(stuck).ok_or("stuck part")?.position;
+        let move_free = pcbcraft_engine::Command {
+            command: "component.move".into(),
+            params: json!({
+                "id": free,
+                "position": {"x": pos_free.x + 10.0, "y": pos_free.y}
+            }),
+        };
+        let move_stuck = pcbcraft_engine::Command {
+            command: "component.move".into(),
+            params: json!({
+                "id": stuck,
+                "position": {"x": pos_stuck.x + 10.0, "y": pos_stuck.y}
+            }),
+        };
+        let session = app.session.lock().map_err(|_| "session lock".to_string())?;
+        assert!(
+            session.preview(std::slice::from_ref(&move_free)).is_ok(),
+            "the free part should move alone"
+        );
+        assert!(
+            session
+                .preview(&[move_free.clone(), move_stuck.clone()])
+                .is_ok(),
+            "both parts should move together when the stuck one is not first in the batch"
+        );
+        assert!(
+            session.preview(std::slice::from_ref(&move_stuck)).is_err(),
+            "the stuck part should refuse to move alone"
+        );
+        let mut refused = None;
+        let out = append_tail_moves(
+            &session,
+            vec![move_free.clone()],
+            vec![move_stuck],
+            &mut refused,
+        );
+        assert_eq!(
+            out.len(),
+            2,
+            "tail retry should add the stuck part once the free one is already in the batch"
+        );
+        Ok(())
     }
 }

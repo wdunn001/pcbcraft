@@ -124,6 +124,7 @@ mod schematic_wire_follow;
 mod schematic_wire_reconnect;
 mod secondary_toolbar;
 mod selection;
+mod selection_move_fallback;
 mod settings;
 mod settings_freeze;
 mod sheet_instances;

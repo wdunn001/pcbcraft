@@ -205,6 +205,7 @@ impl App {
         if let Some(id) = self.selected {
             let original = self.drag_origin(id).unwrap_or(pos);
             self.drag_offset = Point::new(original.x - pos.x, original.y - pos.y);
+            self.clear_drag_move_members();
             self.drag = Some((id, original));
         }
     }
@@ -639,6 +640,7 @@ impl App {
                 if let Some(id) = self.selected {
                     let original = self.drag_origin(id).unwrap_or(pos);
                     self.drag_offset = Point::new(original.x - pos.x, original.y - pos.y);
+                    self.clear_drag_move_members();
                     self.drag = Some((id, original));
                     press.origin = original;
                 }
@@ -846,6 +848,7 @@ impl App {
             return;
         };
         self.drag = None;
+        self.clear_drag_move_members();
         match press.action {
             ClickAction::BoxSelect => {
                 self.edit.box_from = None;
