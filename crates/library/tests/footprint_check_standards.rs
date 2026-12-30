@@ -260,11 +260,7 @@ fn dpak_with_tab_numbered_two() -> FootprintDefinition {
     let mut tab = smd_pad("2", 2.3, 0.0);
     tab.size = Point::new(2.15, 3.25);
     bare_footprint(
-        vec![
-            smd_pad("1", -2.3, -3.4),
-            tab,
-            smd_pad("3", -2.3, 3.4),
-        ],
+        vec![smd_pad("1", -2.3, -3.4), tab, smd_pad("3", -2.3, 3.4)],
         vec![],
     )
 }
