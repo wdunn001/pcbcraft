@@ -112,7 +112,7 @@ const SIGNAL_INTEGRITY_GROUP_EXTRA: &[&str] =
 
 /// Every code shown under the Signal integrity heading on the Rules tab.
 fn signal_integrity_rule_rows() -> Vec<&'static str> {
-    let mut rows: Vec<&'static str> = SIGNAL_INTEGRITY_CODES.iter().copied().collect();
+    let mut rows: Vec<&'static str> = SIGNAL_INTEGRITY_CODES.to_vec();
     for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
         if !rows.contains(code) {
             rows.push(code);
