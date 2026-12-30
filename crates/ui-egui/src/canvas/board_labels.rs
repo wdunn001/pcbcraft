@@ -2059,7 +2059,7 @@ mod tests {
 
     #[test]
     fn showcase_label_audit_text_width_covers_measured_labels() -> Result<(), String> {
-        use xtask_data::showcase::layout::{
+        use xtask_data::layout::{
             self, FITTED_BOARD_PX_PER_MM, REFERENCE_LABEL_PX_PER_CHAR, VALUE_LABEL_PX_PER_CHAR,
         };
 
