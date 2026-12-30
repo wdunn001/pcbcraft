@@ -975,6 +975,7 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
                 clearance: None,
                 mask_margin: mask,
                 paste_margin: paste,
+                keepouts: Vec::new(),
             }),
             box_body: None,
             raw_source: String::new(),
