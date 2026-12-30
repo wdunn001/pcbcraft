@@ -46,6 +46,36 @@ test('browser_status_cannot_claim_design_changes_without_a_browser_story', () =>
   assert.throws(() => parseFeatures(bad, opts), /design changes without a browser story/);
 });
 
+test('edits_survive_a_reload_summary_matches_recovery_behavior', () => {
+  const list = parseFeatures(yaml, opts);
+  const entry = list.find((e) => e.area === 'browser' && e.name === 'Edits survive a reload');
+  assert.ok(entry, 'Edits survive a reload entry should exist');
+  assert.doesNotMatch(
+    entry.summary,
+    /opens it again after a reload[^.]*recovery storage is off/i,
+    'reopening should not be tied to recovery storage being off',
+  );
+  const evidence = (entry.evidence ?? []).map(String);
+  for (const id of [
+    'test:a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design',
+    'test:a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large',
+  ]) {
+    assert.ok(evidence.includes(id), `missing warning evidence ${id}`);
+  }
+});
+
+test('net_class_decoupling_limit_doc_matches_the_field', () => {
+  const text = readFileSync(here('../../docs/page-layouts.md'), 'utf8');
+  assert.ok(
+    text.includes('Use default button returns it to the project default'),
+    'page-layouts should describe the Use default control',
+  );
+  assert.ok(
+    !text.includes('follow the project default shown beside the field'),
+    'page-layouts should not say the project default stays beside the field after a class limit is set',
+  );
+});
+
 test('a_default_value_gets_no_badge', () => {
   const none = { state: null, maturity: null, proof: null };
   assert.deepEqual(badgeLabelsForFeature({ state: 'unlinked', maturity: 'alpha', proof: 'no-test' }), none);

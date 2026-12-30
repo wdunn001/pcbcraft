@@ -46,6 +46,7 @@ mod outline;
 mod packages;
 mod pads;
 mod part;
+mod part_archive;
 mod part_records;
 mod part_save;
 mod pin_map;
@@ -3282,6 +3283,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(snapmaker::commands())
         .chain(authoring::commands())
         .chain(online::commands())
+        .chain(part_archive::commands())
         .chain(images::commands())
         .chain(packages::commands())
         .chain(outline::commands())
@@ -12714,6 +12716,9 @@ fn run_command(
         return result;
     }
     if let Some(result) = authoring::run(p, next, command, params) {
+        return result;
+    }
+    if let Some(result) = part_archive::run(p, command, params) {
         return result;
     }
     if let Some(result) = online::run(p, next, command, params) {

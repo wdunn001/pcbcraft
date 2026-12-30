@@ -146,8 +146,23 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
             pads = upright(pads);
         }
         LandStyle::Quad => {
-            let thermal = positive(land.tab_width_mm) && positive(land.tab_length_mm);
-            let perimeter = if thermal {
+            // `thermal_size_mm` names the exposed pad `EP`; the tab sizes give it the last number.
+            let square = land.thermal_size_mm;
+            let tab = positive(land.tab_width_mm) && positive(land.tab_length_mm);
+            if square != 0.0 && (tab || !positive(square)) {
+                return Err(format!(
+                    "package {} has an invalid thermal pad size",
+                    pkg.id
+                ));
+            }
+            let exposed = if square > 0.0 {
+                Some(("EP".to_owned(), square, square))
+            } else if tab {
+                Some((count.to_string(), land.tab_width_mm, land.tab_length_mm))
+            } else {
+                None
+            };
+            let perimeter = if exposed.is_some() {
                 if count < 5 || count % 4 != 1 {
                     return wrong_count();
                 }
@@ -167,8 +182,8 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                     _ => smd(i + 1, -along, -off, wide, long),
                 });
             }
-            if thermal {
-                pads.push(smd(count, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
+            if let Some((number, w, h)) = exposed {
+                pads.push(smd_roundrect(&number, 0.0, 0.0, w, h, CORNER));
             }
         }
         LandStyle::ModuleU => {

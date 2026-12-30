@@ -357,6 +357,8 @@ fn a_newcomer_places_a_distributor_part_from_its_row_menu() -> Result<(), String
 fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String> {
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    app.change_tab(Tab::Library);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let before = app.project.components.len();
     let center = app.schematic.center;
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
@@ -367,13 +369,13 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
     frame(&ctx, &mut app, vec![], none);
     assert!(
         app.distributor_place.draft.is_none(),
-        "one click on a distributor row does not open the dialog: {}",
+        "one click on the Library tab opens the part, not the place dialog: {}",
         app.message
     );
     assert_eq!(
         app.project.components.len(),
         before,
-        "one click does not place a part: {}",
+        "one click on the Library tab does not place a part: {}",
         app.message
     );
     for _ in 0..2 {

@@ -1,0 +1,64 @@
+```json
+{
+ "label": "SOT-23-5",
+ "family": {
+  "value": "sot",
+  "words": "SOT-23",
+  "page": 40
+ },
+ "pin_count": {
+  "value": 5,
+  "page": 40
+ },
+ "package": {
+  "pitch": {
+   "nom": 0.95,
+   "page": 40
+  },
+  "body_x": {
+   "min": 1.45,
+   "max": 1.75,
+   "page": 40
+  },
+  "body_y": {
+   "min": 2.75,
+   "max": 3.05,
+   "page": 40
+  },
+  "height": {
+   "min": 0.9,
+   "max": 1.45,
+   "page": 40
+  },
+  "lead_span_x": {
+   "min": 2.6,
+   "max": 3.0,
+   "page": 40
+  },
+  "lead_length": {
+   "min": 0.3,
+   "max": 0.6,
+   "page": 40
+  },
+  "lead_width": {
+   "min": 0.3,
+   "max": 0.5,
+   "page": 40
+  }
+ },
+ "land": {
+  "span_x": {
+   "nom": 2.6,
+   "page": 41
+  },
+  "pad_length": {
+   "nom": 1.1,
+   "page": 41
+  },
+  "pad_width": {
+   "nom": 0.6,
+   "page": 41
+  }
+ }
+}
+```

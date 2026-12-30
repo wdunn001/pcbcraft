@@ -262,6 +262,21 @@ mod tests {
     }
 
     #[test]
+    fn typing_mcu_finds_rp2040() -> Result<(), String> {
+        assert!(
+            builtin_part_rows("mcu").iter().any(|r| r.id == "rp2040"),
+            "MCU keyword search lists the RP2040"
+        );
+        assert!(
+            builtin_part_rows("microcontroller")
+                .iter()
+                .any(|r| r.id == "rp2040"),
+            "microcontroller description search lists the RP2040"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn typing_pic_finds_the_builtin_microcontrollers() -> Result<(), String> {
         let rows = builtin_part_rows("pic");
         let mpns: Vec<_> = rows.iter().map(|r| r.mpn.as_str()).collect();

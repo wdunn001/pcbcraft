@@ -1687,6 +1687,31 @@ pub mod scan {
         out
     }
 
+    /// Count `{name}(` in production `source`, not the helper's own `fn` line.
+    pub fn plural_message_helper_calls(source: &str, name: &str) -> usize {
+        let code = without_cfg_test_items(source);
+        let needle = format!("{name}(");
+        let mut count = 0usize;
+        let mut from = 0usize;
+        while let Some(at) = code[from..].find(&needle) {
+            let abs = from + at;
+            let line_start = code[..abs].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let line_end = code[abs..]
+                .find('\n')
+                .map(|i| abs + i)
+                .unwrap_or(code.len());
+            let line = &code[line_start..line_end];
+            let rel = abs - line_start;
+            let before_name = line[..rel].trim_end();
+            let is_def = before_name.ends_with("fn") || before_name.ends_with("pub fn");
+            if !is_def {
+                count += 1;
+            }
+            from = abs + needle.len();
+        }
+        count
+    }
+
     fn looks_like_words(text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
         chars
@@ -2124,17 +2149,19 @@ mod area_tests {
         let ui_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
         let plot =
             std::fs::read_to_string(ui_src.join("plot_viewer.rs")).map_err(|e| e.to_string())?;
-        for hook in ["loaded_layers_message(", "drill_tool_message("] {
+        for helper in ["loaded_layers_message", "drill_tool_message"] {
+            let calls = scan::plural_message_helper_calls(&plot, helper);
             assert!(
-                plot.contains(hook),
-                "plot_viewer.rs must call {hook} for plural messages"
+                calls >= 1,
+                "plot_viewer.rs must call {helper} for plural messages (found {calls} call sites outside its definition)"
             );
         }
         let reference = std::fs::read_to_string(ui_src.join("reference_panel.rs"))
             .map_err(|e| e.to_string())?;
+        let traced = scan::plural_message_helper_calls(&reference, "traced_outline_message");
         assert!(
-            reference.contains("traced_outline_message("),
-            "reference_panel.rs must call traced_outline_message for plural messages"
+            traced >= 1,
+            "reference_panel.rs must call traced_outline_message for plural messages (found {traced} call sites outside its definition)"
         );
         Ok(())
     }
@@ -2229,6 +2256,29 @@ mod area_tests {
         assert!(
             hits.iter().any(|h| h.contains("Rows")),
             "expected a literal excerpt, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn plural_message_helper_calls_skips_the_definition_and_test_only_code() {
+        let sample = r#"
+pub fn loaded_layers_message(catalog: &Catalog) -> String { String::new() }
+fn show(catalog: &Catalog) {
+    let _ = loaded_layers_message(catalog, 1, "tmp");
+}
+#[cfg(test)]
+mod plural_tests {
+    fn t() { let _ = loaded_layers_message(&c, 2, "x"); }
+}
+"#;
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            1
+        );
+        let only_def = "pub fn loaded_layers_message(c: &C) -> String { String::new() }\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(only_def, "loaded_layers_message"),
+            0
         );
     }
 

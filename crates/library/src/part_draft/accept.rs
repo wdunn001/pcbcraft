@@ -6,7 +6,7 @@
 //! # Dependencies
 //! - crates/library/src/part_types.rs
 //! - crates/library/src/datasheet.rs
-use super::draft::{DraftFamily, PackageField as F, PartDraft, Section};
+use super::draft::{DraftFamily, PackageField as F, PartDraft, Section, Span};
 use super::{Issue, IssueLevel, SheetText, check, draft_footprint, draft_symbol};
 use crate::part_types::{DatasheetRef, FootprintSource, MpnSource, Part, PinSpec, Verification};
 use crate::{FootprintDefinition, PackageFamily, PackageKey, SymbolDefinition, content_sha256};
@@ -70,6 +70,54 @@ pub struct DraftedPart {
     pub footprint: FootprintDefinition,
     /// Part record; its id is 0 until a project gives it one.
     pub part: Part,
+    /// The 3D body, as the text of a component's `body` field; empty for a part saved before
+    /// bodies were made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+}
+
+/// The 3D body of a reviewed package, as the text the 3D view and the exports read.
+///
+/// # Rules
+/// - Sizes are the reviewed ones; the height is the largest the datasheet allows.
+/// - A datasheet draws a module's can but seldom gives its size. The can is drawn over the part
+///   of the module that has pads beside it, which leaves an antenna end bare.
+fn body_text(draft: &PartDraft) -> String {
+    use DraftFamily as D;
+    let largest = |f: F| draft.field(f).found().and_then(Span::most);
+    let (Some(family), Some(x), Some(y), Some(height)) = (
+        draft.package.family.found(),
+        draft.size(F::BodyX),
+        draft.size(F::BodyY),
+        largest(F::Height),
+    ) else {
+        return String::new();
+    };
+    let word = match family {
+        D::Sot => "sot",
+        D::DualLead => "soic",
+        D::QuadLead => "qfp",
+        D::DualFlat | D::QuadFlat => "qfn",
+        D::Dip => "dip",
+        D::Module => "module",
+    };
+    let mut body = serde_json::json!({
+        "family": word, "height_mm": height, "size_mm": [x, y],
+    });
+    if *family == D::Module {
+        const EDGE: f64 = 1.0;
+        let bare = match (draft.size(F::FirstPad), draft.size(F::Pitch)) {
+            (Some(first), Some(pitch)) => (first - pitch).clamp(EDGE, y / 2.0),
+            _ => EDGE,
+        };
+        body["can_mm"] = serde_json::json!([
+            0.0,
+            (bare - EDGE) / 2.0,
+            (x - 2.0 * EDGE).max(EDGE),
+            (y - bare - EDGE).max(EDGE)
+        ]);
+    }
+    body.to_string()
 }
 
 fn package_key(draft: &PartDraft) -> PackageKey {
@@ -153,6 +201,7 @@ fn build(draft: &PartDraft) -> Result<DraftedPart, String> {
         symbol,
         footprint,
         part,
+        body: body_text(draft),
     })
 }
 

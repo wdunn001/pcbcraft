@@ -61,6 +61,7 @@ echo "wrote $OUT"
 if [ "$TEST" = 1 ]; then
   flatpak install --user -y --noninteractive --reinstall "$OUT"
   flatpak info --user "$APP_ID"
+  bash "$ROOT/.github/scripts/check-helpers.sh" "$(flatpak info --user --show-location "$APP_ID")/files"
   flatpak run --command=pcbcraft-cli "$APP_ID" --help >/dev/null
   flatpak run "$APP_ID" --help >/dev/null
   flatpak run --command=sh "$APP_ID" -c 'ls /app/share/applications /app/share/metainfo /app/share/mime/packages /app/share/icons/hicolor/256x256/apps /app/share/doc/pcbcraft'

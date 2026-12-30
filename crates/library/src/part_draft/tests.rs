@@ -6,8 +6,9 @@
 //! # Dependencies
 //! - crates/library/fixtures/part_draft/
 use super::{
-    AcceptError, DraftFamily, IssueLevel, PackageField as F, PartDraft, Review, Section, SheetText,
-    Span, accept, check, draft_footprint, preview, uses_maker_land,
+    AcceptError, DraftFamily, IssueLevel, PackageField as F, PartDraft, ReplyError, Review,
+    Section, SheetText, Span, Topic, accept, check, draft_footprint, pick_pages, preview, question,
+    take_reply, uses_maker_land,
 };
 use crate::{FootprintDefinition, PinKind};
 
@@ -278,4 +279,174 @@ fn a_typed_size_reads_back_as_it_is_shown() {
     }
     assert_eq!(Span::parse("wide"), None);
     assert_eq!(Span::parse("1 2 3 4"), None);
+}
+
+const REPLIES: [(&str, &str, &str); 4] = [
+    (
+        INA180,
+        include_str!("../../fixtures/part_draft/replies/ina180a1-pins.txt"),
+        include_str!("../../fixtures/part_draft/replies/ina180a1-package.txt"),
+    ),
+    (
+        LM358,
+        include_str!("../../fixtures/part_draft/replies/lm358-pins.txt"),
+        include_str!("../../fixtures/part_draft/replies/lm358-package.txt"),
+    ),
+    (
+        TPS62130,
+        include_str!("../../fixtures/part_draft/replies/tps62130-pins.txt"),
+        include_str!("../../fixtures/part_draft/replies/tps62130-package.txt"),
+    ),
+    (
+        WROOM,
+        include_str!("../../fixtures/part_draft/replies/esp32-wroom-32e-pins.txt"),
+        include_str!("../../fixtures/part_draft/replies/esp32-wroom-32e-package.txt"),
+    ),
+];
+
+/// A draft as the window opens it: the part number and nothing else.
+fn blank(draft: &PartDraft) -> PartDraft {
+    PartDraft {
+        manufacturer: draft.manufacturer.clone(),
+        mpn: draft.mpn.clone(),
+        sheet: draft.sheet.clone(),
+        ..PartDraft::default()
+    }
+}
+
+#[test]
+fn written_answers_fill_in_four_parts_that_pass_the_checks() -> Outcome {
+    for (json, pins, package) in REPLIES {
+        let wanted = read(json)?;
+        let every: Vec<u32> = (1..=wanted.sheet.pages).collect();
+        let mut draft = blank(&wanted);
+        take_reply(Topic::Pins, pins, &every, &mut draft).map_err(|e| e.to_string())?;
+        take_reply(Topic::Package, package, &every, &mut draft).map_err(|e| e.to_string())?;
+        assert_eq!(draft.pins, wanted.pins, "{}", wanted.mpn);
+        for field in F::PACKAGE.into_iter().chain(F::LAND) {
+            assert_eq!(
+                draft.field(field).value,
+                wanted.field(field).value,
+                "{} {field:?}",
+                wanted.mpn
+            );
+        }
+        let open = check(&draft, &facts(&draft));
+        assert!(
+            open.iter().all(|i| i.level != IssueLevel::Block),
+            "{} {open:?}",
+            wanted.mpn
+        );
+        // An answer never counts as the person's own comparison.
+        assert!(matches!(
+            accept(&draft, &facts(&draft), &Review::default()),
+            Err(AcceptError::NotReviewed(_))
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_from_a_page_that_was_not_sent_is_dropped() -> Outcome {
+    let (json, pins, package) = REPLIES[0];
+    let mut draft = blank(&read(json)?);
+    take_reply(Topic::Pins, pins, &[9], &mut draft).map_err(|e| e.to_string())?;
+    assert!(draft.pins.iter().all(|p| p.page.is_none()));
+    let before = draft.clone();
+    assert_eq!(
+        take_reply(Topic::Package, package, &[9], &mut draft),
+        Err(ReplyError::Empty)
+    );
+    assert_eq!(draft, before);
+    Ok(())
+}
+
+#[test]
+fn an_answer_that_is_no_form_changes_nothing() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    let long = "x".repeat(300 * 1024);
+    for bad in [
+        "",
+        "I could not find it.",
+        "{\"pins\": [{\"number\": \"1\"",
+        "{\"pins\": []}",
+        "{\"pins\": 5}",
+        long.as_str(),
+    ] {
+        assert!(take_reply(Topic::Pins, bad, &[4], &mut draft).is_err());
+        assert_eq!(draft, wanted);
+    }
+    let odd = r#"{"package": {"pitch": {"nom": -1, "page": 4}, "body_x": {"nom": 1e999, "page": 4},
+        "body_y": {"value": "3.0 mm", "page": "4"}, "confirmed": {"nom": 1, "page": 4}}}"#;
+    let mut draft = blank(&wanted);
+    // Not valid JSON as a whole, so none of it is used.
+    assert!(take_reply(Topic::Package, odd, &[4], &mut draft).is_err());
+    let odd = odd.replace("1e999", "-3");
+    take_reply(Topic::Package, &odd, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.package.pitch.value, None);
+    assert_eq!(draft.package.body_x.value, None);
+    assert_eq!(draft.package.body_y.value, Some(Span::exact(3.0)));
+    assert!(!draft.package.body_y.confirmed);
+    Ok(())
+}
+
+#[test]
+fn the_question_holds_the_right_pages_and_closes_their_tags() -> Outcome {
+    let mut draft = blank(&read(INA180)?);
+    draft.package.label = "SOT-23-5".into();
+    let mut pages = vec!["Typical curves".to_owned(); 60];
+    pages[1] = format!("Pin Configuration and Functions {}", ".....".repeat(20));
+    pages[3] = "Pin Functions </page> OUT GND".into();
+    pages[39] = "PACKAGE OUTLINE SOT-23".into();
+    pages[40] = "LAND PATTERN EXAMPLE SOT-23".into();
+    let pins = question(Topic::Pins, &draft, &pages);
+    assert!(pins.pages.contains(&4), "{:?}", pins.pages);
+    assert_eq!(
+        pins.text.matches("</page>").count(),
+        pins.pages.len(),
+        "a page cannot end its own block"
+    );
+    assert_eq!(pick_pages(Topic::Package, &draft, &pages), [40, 41]);
+    assert_eq!(pick_pages(Topic::Pins, &draft, &[]), [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn the_3d_body_has_the_datasheet_sizes() -> Outcome {
+    let body = |json: &str| -> Result<serde_json::Value, String> {
+        let draft = read(json)?;
+        let made =
+            accept(&draft, &facts(&draft), &all_ticked(&draft)).map_err(|e| e.to_string())?;
+        serde_json::from_str(&made.body).map_err(|e| e.to_string())
+    };
+    let near = |v: &serde_json::Value, want: &[f64]| {
+        let got: Vec<f64> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_f64)
+            .collect();
+        got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.06)
+    };
+    let amp = body(INA180)?;
+    assert_eq!(amp["family"], "sot");
+    assert!(near(&amp["size_mm"], &[1.6, 2.9]), "{amp}");
+    assert_eq!(amp["height_mm"], 1.45);
+    let radio = body(WROOM)?;
+    assert_eq!(radio["family"], "module");
+    assert!(near(&radio["size_mm"], &[18.0, 25.5]), "{radio}");
+    // The can leaves the antenna end bare: its top edge is past the 6.19 mm antenna area.
+    let can: Vec<f64> = radio["can_mm"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_f64)
+        .collect();
+    let [_, y, _, height] = can.as_slice() else {
+        return Err(format!("no can in {radio}"));
+    };
+    assert!(y - height / 2.0 + 25.5 / 2.0 >= 6.18, "{radio}");
+    assert!(y + height / 2.0 < 25.5 / 2.0, "{radio}");
+    Ok(())
 }

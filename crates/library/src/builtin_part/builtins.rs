@@ -24,6 +24,7 @@ pub struct BuiltinPart {
 
 /// Embedded cited part tables loaded at compile time.
 pub const BUILT_INS: &[BuiltinPart] = &[
+    part!("rp2040", "rp2040.toml"),
     part!("pic12f675", "pic12f675.toml"),
     part!("pic16f628a", "pic16f628a.toml"),
     part!("pic18f2550", "pic18f2550.toml"),
@@ -56,6 +57,7 @@ pub const BUILT_INS: &[BuiltinPart] = &[
 /// Ids of embedded cited parts, in catalog order.
 pub fn builtin_ids() -> &'static [&'static str] {
     &[
+        "rp2040",
         "pic12f675",
         "pic16f628a",
         "pic18f2550",
