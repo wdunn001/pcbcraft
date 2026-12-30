@@ -55,6 +55,8 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod help_reference;
+mod help_reference_calc;
 mod hover_affordance;
 mod icons;
 mod impedance_panel;
@@ -1703,6 +1705,7 @@ pub struct App {
     command_open: bool,
     command_query: String,
     shortcuts_open: bool,
+    help_reference: help_reference::State,
     binding_capture: Option<keymap::KeyAction>,
     profile_name_draft: String,
     profile_import_text: String,
@@ -2673,6 +2676,7 @@ impl App {
             command_open: false,
             command_query: String::new(),
             shortcuts_open: false,
+            help_reference: help_reference::State::default(),
             about_open: false,
             command_focus: false,
             command_index: 0,
@@ -2756,6 +2760,7 @@ impl App {
         self.about_open
             || self.shortcuts_open
             || self.command_open
+            || self.help_reference.open
             || self.compare_open
             || self.renumber_open
             || self.sheet_instances_ui.repeat_open
@@ -4035,6 +4040,9 @@ impl App {
             KeyAction::ToggleShortcutsHelp => {
                 self.shortcuts_open = !self.shortcuts_open;
             }
+            KeyAction::HelpReference => {
+                self.toggle_help_reference(true);
+            }
             KeyAction::SymbolPalette => {
                 self.palette = true;
             }
@@ -4073,6 +4081,7 @@ impl App {
                 self.drag = None;
                 self.palette = false;
                 self.shortcuts_open = false;
+                self.help_reference.open = false;
                 self.binding_capture = None;
                 self.canvas_menu = None;
                 self.edit.box_from = None;
@@ -5263,6 +5272,15 @@ impl App {
                 self.command_open = !self.command_open;
                 self.command_focus = self.command_open;
                 self.command_index = 0;
+            }
+            if ui
+                .button(t!("menu.help.reference"))
+                .on_hover_text(t!("menu.help.reference.tip"))
+                .clicked()
+            {
+                self.help_reference.open = true;
+                self.help_reference.focus = true;
+                self.help_reference.view = help_reference::View::Browse;
             }
             let tours = ui.menu_button(t!("menu.help.tours"), |ui| {
                 if self.browser {
@@ -7885,6 +7903,7 @@ impl App {
             edge.top() + theme::BORDER / 2.0,
             egui::Stroke::new(theme::BORDER, tokens.line),
         );
+        help_reference::render(self, ui);
         if self.command_open {
             egui::Panel::bottom("commands")
                 .frame(Self::dock_frame(ui.style()))
@@ -9872,7 +9891,11 @@ mod tests {
             ),
             (Tool::Route(None), "first pad"),
             (
-                Tool::Route(Some(route_drag::RouteEnd::Pad(1, "1".into()))),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(
+                    1,
+                    "1".into(),
+                    Point::default(),
+                ))),
                 "second pad",
             ),
             (Tool::Move, "drop"),
@@ -9944,7 +9967,7 @@ mod tests {
         app.canvas_click(from, 1.0);
         assert!(
             matches!(&app.tool,
-                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad))) if *id == 10 && pad == "1"),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad, _))) if *id == 10 && pad == "1"),
             "clicking a pad starts a track: {:?}",
             app.tool
         );
@@ -10070,7 +10093,7 @@ mod tests {
         // Press on the pad and the pad still wins, so nothing regressed.
         assert!(
             matches!(app.pick_route_end(pad, 8.0),
-                Some(route_drag::RouteEnd::Pad(id, ref n)) if id == 10 && n == "1"),
+                Some(route_drag::RouteEnd::Pad(id, ref n, _)) if id == 10 && n == "1"),
             "the nearer pad still wins: {:?}",
             app.pick_route_end(pad, 8.0)
         );

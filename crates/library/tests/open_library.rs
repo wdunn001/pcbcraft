@@ -2,7 +2,7 @@
 //! reaches a live host.
 use pcbcraft_library::cad::{CadKind, CadRef, CadSource};
 use pcbcraft_library::cad_cache::CadCache;
-use pcbcraft_library::open_library::{CardScope, OpenLibrarySource};
+use pcbcraft_library::open_library::{CardScope, FetchError, Fetcher, OpenLibrarySource};
 use pcbcraft_library::sources::{PartSource, SourceError};
 use pcbcraft_library::{read_footprint, read_symbols};
 use std::sync::atomic::Ordering;
@@ -305,6 +305,36 @@ fn a_package_name_is_found_however_its_dashes_and_case_are_typed() -> Result<(),
         assert!(
             found.iter().all(|r| r.name.starts_with("LQFP-64")),
             "{query}: only 64-pin packages match: {found:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The recorded library with one module in the radio module folder.
+struct WithRadioModule(Recorded);
+
+/// Contract: crates/library/src/open_library.rs
+impl Fetcher for WithRadioModule {
+    fn get(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        if url.contains("tree?path=RF_Module.pretty&") {
+            return Ok(br#"[{"id":"0000000000000000000000000000000000000000","name":"ESP32-WROOM-32.kicad_mod","type":"blob","path":"RF_Module.pretty/ESP32-WROOM-32.kicad_mod"}]"#.to_vec());
+        }
+        self.0.get(url)
+    }
+}
+
+#[test]
+fn a_radio_module_is_found_by_its_own_name() -> Result<(), Boxed> {
+    let rec = Recorded::new()?;
+    let source = OpenLibrarySource::new(Box::new(WithRadioModule(rec)), CadCache::in_memory())
+        .with_clock(Box::new(|| 1_000));
+    for query in ["ESP32-WROOM-32", "esp32 wroom", "wroom-32"] {
+        let found = CadSource::search(&source, CadKind::Footprint, query)?;
+        let first = found.first().ok_or("no match")?;
+        assert_eq!(
+            (first.library.as_str(), first.name.as_str()),
+            ("RF_Module", "ESP32-WROOM-32"),
+            "{query}"
         );
     }
     Ok(())

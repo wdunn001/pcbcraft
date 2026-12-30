@@ -190,6 +190,11 @@ hover Library sources
 hover Library parts
 key Escape
 
+scene help-menu
+open sample
+click Help
+hover Help Reference
+
 scene machines
 open sample
 tab library

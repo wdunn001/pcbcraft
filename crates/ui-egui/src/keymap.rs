@@ -15,6 +15,7 @@ pub enum KeyAction {
     Save,
     CommandPalette,
     ToggleShortcutsHelp,
+    HelpReference,
     SymbolPalette,
     WireTool,
     RouteTool,
@@ -191,6 +192,19 @@ const SPECS: &[ActionSpec] = &[
         rebindable: true,
         default_chord: Some(KeyChord {
             key: Key::Slash,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        }),
+    },
+    ActionSpec {
+        action: KeyAction::HelpReference,
+        label: "Open the Help Reference",
+        tooltip: "Search glossary terms and run read-only calculators.",
+        context: ShortcutContext::Anywhere,
+        rebindable: true,
+        default_chord: Some(KeyChord {
+            key: Key::F1,
             ctrl: false,
             shift: false,
             alt: false,

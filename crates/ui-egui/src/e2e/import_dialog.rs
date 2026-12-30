@@ -26,6 +26,7 @@ const BOARD: &[u8] =
     include_bytes!("../../../io/tests/fixtures/board_import_simple_2layer.kicad_pcb");
 const SCHEMATIC: &[u8] =
     include_bytes!("../../../io/tests/fixtures/schematic_import_flat.kicad_sch");
+const PART_MODEL: &[u8] = include_bytes!("../../../library/tests/fixtures/part_model/current.xml");
 const MACHINE: &[u8] =
     include_bytes!("../../../io/tests/fixtures/machine-profiles/commarker-b6-mopa.toml");
 
@@ -189,6 +190,28 @@ fn a_newcomer_imports_a_footprint_file_in_the_browser() -> Result<(), String> {
             .footprints
             .iter()
             .any(|f| f.name == "Pick_R")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_part_model_file_in_the_browser() -> Result<(), String> {
+    let (app, _) = pick_and_import("PartModel file (JEP30)", "TEST100.xml", PART_MODEL)?;
+    let library = &app.project.library;
+    assert!(
+        library.symbols.iter().any(|s| s.name == "TEST100"),
+        "the pin table arrives as a symbol: {}",
+        app.message
+    );
+    assert!(
+        library.footprints.iter().any(|f| f.name == "DR5"),
+        "the land pattern arrives as a footprint: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("power pins"),
+        "the message says what the file leaves open: {}",
+        app.message
     );
     Ok(())
 }

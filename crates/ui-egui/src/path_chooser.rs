@@ -81,7 +81,7 @@ impl Purpose {
             Self::ExportFootprint => &[LIBRARY_EXTENSION],
             Self::RuleProfile => &["toml"],
             Self::ImportFile(endings) => endings,
-            Self::LibraryPart => &["kicad_sym", "kicad_mod", "schlib", "pcblib"],
+            Self::LibraryPart => crate::library_drop::PART_EXTENSIONS,
             _ => &[LIBRARY_EXTENSION],
         }
     }

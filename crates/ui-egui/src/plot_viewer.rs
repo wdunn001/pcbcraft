@@ -27,12 +27,41 @@ const PATH_FIELD_MAX: f32 = 220.0;
 const SIDE_LIST_MAX: f32 = 180.0;
 /// Aperture list column width cap in the loaded-package layout.
 const APERTURE_LIST_MAX: f32 = 200.0;
+/// Minimum aperture column width in the side-by-side layout so rows stay readable.
+const APERTURE_LIST_MIN: f32 = 130.0;
 /// Minimum plot canvas height when a package is loaded.
 const CANVAS_MIN_HEIGHT: f32 = 180.0;
 /// Below this panel width the layer list, canvas and aperture list stack vertically.
 const LOADED_STACK_BELOW: f32 = 520.0;
 /// Maximum canvas width in the side-by-side loaded layout.
 const CANVAS_MAX_WIDTH: f32 = 560.0;
+
+/// Returns the stable egui id for the loaded-package area, as wide as the panel content.
+fn plot_panel_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-panel"))
+}
+
+/// Returns the stable egui id for the plot canvas widget.
+fn plot_canvas_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-canvas"))
+}
+
+/// Returns the stable egui id for the apertures column layout widget.
+fn plot_apertures_column_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-apertures-column"))
+}
+
+/// Horizontal space to leave after the canvas: item gap, separator, item gap, aperture column.
+fn aperture_column_reserve_x(ui: &egui::Ui) -> f32 {
+    let separator = ui
+        .style()
+        .separator_style(
+            &egui::widget_style::Classes::default(),
+            egui::widget_style::WidgetState::default(),
+        )
+        .spacing;
+    APERTURE_LIST_MIN + 2.0 * ui.spacing().item_spacing.x + separator
+}
 
 /// Width for the path field from the space left on the load row.
 fn path_field_desired_width(available: f32) -> f32 {
@@ -367,11 +396,17 @@ pub fn ui(
 
     let panel_w = ui.available_width();
     let stack = panel_w < LOADED_STACK_BELOW;
+    let canvas_h = ui.available_height().max(CANVAS_MIN_HEIGHT);
+    let panel_rect = Rect::from_min_size(
+        ui.available_rect_before_wrap().min,
+        egui::vec2(panel_w, canvas_h),
+    );
+    ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
     if stack {
         ui.vertical(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
-            canvas_block(ui, state, &package, &theme, panel_w, CANVAS_MIN_HEIGHT);
+            canvas_block(ui, state, &package, &theme, panel_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
         });
@@ -379,8 +414,12 @@ pub fn ui(
         ui.horizontal_wrapped(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
-            let canvas_w = ui.available_width().clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
-            canvas_block(ui, state, &package, &theme, canvas_w, CANVAS_MIN_HEIGHT);
+            // In a wrapping row `available_width` is the width of a whole new row, not what is
+            // left beside the layers column.
+            let row_left = ui.available_size_before_wrap().x;
+            let canvas_w =
+                (row_left - aperture_column_reserve_x(ui)).clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
+            canvas_block(ui, state, &package, &theme, canvas_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
         });
@@ -431,7 +470,7 @@ fn layers_column(
 /// Draw the aperture scroll list and drill-tool table for a loaded package.
 ///
 /// # Rules
-/// - Caps width at [`APERTURE_LIST_MAX`].
+/// - Keeps width between [`APERTURE_LIST_MIN`] and [`APERTURE_LIST_MAX`], but never wider than the space left in the row.
 fn apertures_column(
     ui: &mut egui::Ui,
     state: &mut State,
@@ -439,8 +478,10 @@ fn apertures_column(
     catalog: &Catalog,
     muted: Color32,
 ) {
-    ui.vertical(|ui| {
-        ui.set_max_width(APERTURE_LIST_MAX);
+    let column = ui.vertical(|ui| {
+        let width = ui.available_width().min(APERTURE_LIST_MAX);
+        ui.set_max_width(width);
+        ui.set_min_width(width.min(APERTURE_LIST_MIN));
         ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.apertures")).color(muted))
             .on_hover_text(t!("manufacture.plot_viewer.apertures.tip"));
         egui::ScrollArea::vertical()
@@ -476,6 +517,11 @@ fn apertures_column(
             ));
         }
     });
+    ui.interact(
+        column.response.rect,
+        plot_apertures_column_id(),
+        egui::Sense::hover(),
+    );
 }
 
 /// Allocate a fixed-size rect and paint the plot canvas inside it.
@@ -494,8 +540,10 @@ fn canvas_block(
         ui.set_min_height(height);
         let w = width.max(80.0);
         let h = height.max(CANVAS_MIN_HEIGHT);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
-        paint_canvas(ui, state, package, rect, theme);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        let response = ui.interact(rect, plot_canvas_id(), egui::Sense::click_and_drag());
+        response.clone().named(&t!("a11y.plot_viewer_canvas"));
+        paint_canvas(ui, state, package, rect, theme, response);
     });
 }
 
@@ -514,12 +562,12 @@ fn paint_canvas(
     package: &PlotPackage,
     rect: Rect,
     theme: &Theme,
+    response: egui::Response,
 ) {
     #[cfg(test)]
     {
         state.test_canvas_rect = Some(rect);
     }
-    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme.surface);
 
@@ -618,8 +666,6 @@ fn paint_canvas(
             painter.line_segment([a, b], Stroke::new(1.5, theme.accent));
         }
     }
-
-    ui.allocate_rect(rect, egui::Sense::hover());
 }
 
 #[cfg(test)]

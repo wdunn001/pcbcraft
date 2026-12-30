@@ -49,7 +49,7 @@ pub fn lines(p: &Project, layer: Layer) -> Vec<Line> {
         .board
         .footprints
         .iter()
-        .flat_map(|f| f.pads.iter().filter_map(|pad| f.pad_position(&pad.number)))
+        .flat_map(|f| f.pads.iter().map(|pad| f.pad_world_position(pad)))
         .collect();
     let joint = |at: Point, t: &Track| -> Option<&Track> {
         let here: Vec<&&Track> = tracks

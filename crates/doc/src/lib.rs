@@ -198,10 +198,12 @@ pub const MAX_PRESERVED_PROJECT_BYTES: usize = 8 * 1024 * 1024;
 /// Zone pour computation and keepout helpers for copper fills.
 pub mod fill;
 pub mod firmware_design;
+pub mod keepout;
 /// Re-exports used by rules and export when computing or inspecting zone pour.
 pub use fill::{
     KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, zone_fill, zone_fills,
 };
+pub use keepout::{KeepoutShape, keepout_shapes, keepout_to_footprint};
 use pcbcraft_geom::{Point, point_segment, polygon_boundary_distance, positive};
 use pcbcraft_library::PadShape;
 use serde::de::{self, Visitor};
@@ -1559,7 +1561,7 @@ pub struct PadDrill {
 /// One copper or mechanical pad on a placed footprint.
 ///
 /// # Rules
-/// - Plated pads need a unique number, a valid offset and a positive diameter.
+/// - Plated pads need a number (several pads of one pin repeat it), a valid offset and a positive diameter.
 /// - Unplated pads may have an empty number and a zero diameter, and carry no net.
 /// - When `geometry` is set, its number and position must match this pad.
 ///
@@ -1567,7 +1569,7 @@ pub struct PadDrill {
 /// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Pad {
-    /// Pad number. Unique on the footprint when it is not empty.
+    /// Pad number: the pin it belongs to. Several pads may share one number.
     pub number: String,
     /// Pad centre in footprint-local millimetres.
     pub offset: Point,
@@ -1980,7 +1982,39 @@ impl Footprint {
         }
         points
     }
-    /// World position of the pad with this number, if the footprint defines it.
+    /// Every pad of one pin. A footprint may repeat a number (a split ground
+    /// pad, a connector shield); those pads are one pin and share its net.
+    pub fn pads_numbered<'a>(&'a self, number: &'a str) -> impl Iterator<Item = &'a Pad> {
+        self.pads.iter().filter(move |p| p.number == number)
+    }
+    /// The pad of this number whose centre is nearest to the board point `at`.
+    pub fn pad_nearest(&self, number: &str, at: Point) -> Option<&Pad> {
+        self.pads
+            .iter()
+            .filter(|p| p.number == number)
+            .min_by(|a, b| {
+                let gap = |p: &Pad| self.pad_world_position(p).distance(at);
+                gap(a).total_cmp(&gap(b))
+            })
+    }
+    /// How many pads before `index` carry the same number. It pairs a placed
+    /// pad with its library pad, since both lists keep the footprint's order.
+    pub fn pad_ordinal(&self, index: usize) -> usize {
+        let Some(number) = self.pads.get(index).map(|p| &p.number) else {
+            return 0;
+        };
+        self.pads
+            .iter()
+            .take(index)
+            .filter(|p| &p.number == number)
+            .count()
+    }
+    /// World position of the first pad with this number, if the footprint
+    /// defines it.
+    ///
+    /// # Do not
+    /// - Use it to find the pad being drawn, exported or checked; a number may
+    ///   repeat, so take [`Footprint::pad_world_position`] of that pad.
     pub fn pad_position(&self, number: &str) -> Option<Point> {
         self.pads
             .iter()
@@ -7883,7 +7917,6 @@ impl Project {
             {
                 return Err("invalid footprint".into());
             }
-            let mut numbers = BTreeSet::new();
             if let Some(library) = self
                 .component(f.component)
                 .and_then(|c| c.library_footprint.as_ref())
@@ -7926,10 +7959,7 @@ impl Project {
                     {
                         return Err("invalid pad or stale pad net; sync the PCB".into());
                     }
-                    if !p.number.is_empty() && !numbers.insert(&p.number) {
-                        return Err("invalid pad or stale pad net; sync the PCB".into());
-                    }
-                } else if !numbers.insert(&p.number)
+                } else if p.number.is_empty()
                     || !p.offset.valid()
                     || !positive(p.diameter)
                     || p.net.is_some_and(|n| !nets.contains(&n))
@@ -8319,11 +8349,10 @@ pub fn validate_footprint_support(
     }) {
         return Err("footprint copper graphics require conductive geometry support; use numbered pads instead".into());
     }
-    let mut numbers = BTreeSet::new();
     for p in &definition.pads {
         if p.pad_type == "unplated" {
             if matches!(p.shape_kind(), PadShape::Unsupported) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             if p.layers
                 .iter()
@@ -8339,10 +8368,7 @@ pub fn validate_footprint_support(
             }
             let copper_present = p.size.x > 1e-9 && p.size.y > 1e-9;
             if copper_present && !drill_inside_pad(p) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
-            }
-            if !p.number.is_empty() && !numbers.insert(&p.number) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             continue;
         }
@@ -8369,9 +8395,8 @@ pub fn validate_footprint_support(
             || !copper_ok
             || !drill_ok
             || p.number.is_empty()
-            || !numbers.insert(&p.number)
         {
-            return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+            return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
         }
     }
     if definition.pads.is_empty() || definition.pads.len() > MAX_SUPPORTED_FOOTPRINT_PADS {

@@ -13,7 +13,7 @@ What each menu entry does.
 | --- | --- |
 | {{ui:menu.file}} | Start, open, save, export and share this design. |
 | {{ui:menu.edit}} | Step back and forward, copy and paste, sync the board, and start the wiring over on one connection or the whole board. |
-| {{ui:menu.help}} | Shortcuts, tours, the command search and bug reports. |
+| {{ui:menu.help}} | Shortcuts, glossary, calculators, tours, the command search and bug reports. |
 | {{ui:menu.view}} | Open the checks and the rules, or put the panels back to how they started. |
 | {{ui:menu.library}} | Parts, library sources and file import. |
 
@@ -85,3 +85,4 @@ What each menu entry does.
 | {{ui:menu.help.tours}} | Walkthroughs that point at real controls; restart any of them here. |
 | {{ui:menu.help.shortcuts}} | Show every keyboard shortcut and mouse gesture in one list. |
 | {{ui:menu.help.commands}} | Search every command by name and run it, with its parameters explained. |
+| {{ui:menu.help.reference}} | Look up glossary terms and run read-only engineering calculators. |

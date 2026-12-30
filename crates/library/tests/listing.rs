@@ -1,6 +1,7 @@
 use pcbcraft_library::listing::{
-    Category, Lifecycle, ListingSource, PartFilter, PartListing, Unit, category_from,
-    lifecycle_from, listing_from_result, package_key, parse_tolerance, parse_value,
+    Category, Lifecycle, ListingPackageKeyCompare, ListingSource, PartFilter, PartListing, Unit,
+    category_from, compare_listing_package_keys, lifecycle_from, listing_from_result, package_key,
+    parse_tolerance, parse_value,
 };
 use pcbcraft_library::listing_adapters::{listing_from_symbol, listings_from_symbols};
 use pcbcraft_library::sources::{FixtureSource, PartResult, PartSource, PriceBreak, SourceError};
@@ -8,6 +9,8 @@ use pcbcraft_library::{SymbolDefinition, read_symbols};
 
 const SAMPLE: &str = include_str!("fixtures/sources/sample.json");
 const ATTRIBUTES: &str = include_str!("fixtures/sources/sample-attributes.json");
+const NARROW_WIDE: &str = include_str!("fixtures/sources/narrow-wide-listings.json");
+const NARROW_WIDE_ATTRS: &str = include_str!("fixtures/sources/narrow-wide-attributes.json");
 
 type Case = (&'static str, Option<Unit>, Option<(f64, Unit)>);
 
@@ -375,6 +378,52 @@ fn an_installed_symbol_without_a_value_leaves_value_empty() -> Result<(), String
     assert_eq!(
         l.datasheet_url.as_deref(),
         Some("http://www.ti.com/lit/ds/symlink/lm2904-n.pdf")
+    );
+    Ok(())
+}
+
+#[test]
+fn narrow_and_wide_listings_have_different_keys() -> Result<(), SourceError> {
+    let src = FixtureSource::from_json(NARROW_WIDE)?.with_attributes(NARROW_WIDE_ATTRS)?;
+    let narrow = listing_for(&src, &src.fetch("PKG-LM358-N")?);
+    let wide = listing_for(&src, &src.fetch("PKG-SN74HC595-W")?);
+    assert_eq!(narrow.package_key, "soic-8-w3.9");
+    assert_eq!(wide.package_key, "soic-16-w7.5");
+    assert_ne!(narrow.package_key, wide.package_key);
+    assert_eq!(
+        compare_listing_package_keys(&narrow.package_key, &wide.package_key),
+        ListingPackageKeyCompare::Different
+    );
+    Ok(())
+}
+
+#[test]
+fn text_without_a_width_compares_unknown() -> Result<(), SourceError> {
+    let src = FixtureSource::from_json(NARROW_WIDE)?.with_attributes(NARROW_WIDE_ATTRS)?;
+    let bare = listing_for(&src, &src.fetch("PKG-LM358-BARE")?);
+    let stated = listing_for(&src, &src.fetch("PKG-LM358-N")?);
+    assert_eq!(bare.package_key, "soic-8");
+    assert_eq!(
+        compare_listing_package_keys(&bare.package_key, &stated.package_key),
+        ListingPackageKeyCompare::WidthUnknown
+    );
+    let filter = PartFilter {
+        packages: vec!["SOIC-8".into()],
+        ..Default::default()
+    };
+    assert!(filter.matches(&stated));
+    assert!(filter.matches(&bare));
+    Ok(())
+}
+
+#[test]
+fn mil_and_mm_widths_agree() -> Result<(), String> {
+    let from_mm = package_key("16-SOIC (7.50mm Width)");
+    let from_mil = package_key("SOIC-16-300mil");
+    assert_eq!(from_mm.key, "soic-16-w7.5");
+    assert_eq!(
+        compare_listing_package_keys(&from_mm.key, &from_mil.key),
+        ListingPackageKeyCompare::Same
     );
     Ok(())
 }
