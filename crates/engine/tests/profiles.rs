@@ -87,6 +87,30 @@ fn the_i2c_template_applies_to_prefixed_nets() -> Result<(), Error> {
 }
 
 #[test]
+fn the_i2c_template_applies_to_prefixed_nets_without_nets_override() -> Result<(), Error> {
+    let mut s = Session::default();
+    let sda = s.execute("net.create", json!({"name":"I2C_SDA"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(missing)?;
+    let scl = s.execute("net.create", json!({"name":"I2C_SCL"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(missing)?;
+    s.execute("rules.profile_apply", json!({"id":"i2c"}), None)?;
+    let class = s
+        .project
+        .net_classes
+        .iter()
+        .find(|c| c.name == "I2C")
+        .ok_or_else(|| Error::Invalid("I2C net class missing".into()))?;
+    assert!(
+        class.nets.contains(&sda) && class.nets.contains(&scl),
+        "prefixed nets join the I2C class without override: {:?}",
+        class.nets
+    );
+    Ok(())
+}
+
+#[test]
 fn applying_i2c_puts_sda_and_scl_in_one_class_in_one_undo_step() -> Result<(), Error> {
     let mut s = Session::default();
     let sda = s.execute("net.create", json!({"name":"SDA"}), None)?["result"]["id"]

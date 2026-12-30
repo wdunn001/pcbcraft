@@ -1342,10 +1342,33 @@ fn record_issue_times(cache: &mut EtagCache, items: &[Value]) {
 /// Most pages one list may take before the refresh fails.
 const MAX_PAGES: usize = 100;
 
+/// Splits a `Link` header into link-value strings. Commas inside `<...>` stay part of the URL.
+fn link_header_entries(link: &str) -> Vec<&str> {
+    let mut entries = Vec::new();
+    let mut start = 0usize;
+    let mut in_uri = false;
+    for (i, byte) in link.bytes().enumerate() {
+        match byte {
+            b'<' => in_uri = true,
+            b'>' => in_uri = false,
+            b',' if !in_uri => {
+                entries.push(link[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < link.len() {
+        entries.push(link[start..].trim());
+    }
+    entries.retain(|entry| !entry.is_empty());
+    entries
+}
+
 /// The path of the `rel="next"` entry of a `Link` header, without the API host.
 /// A next link to any other host is an error.
 fn next_path(link: &str) -> Result<Option<String>, String> {
-    for entry in link.split(',') {
+    for entry in link_header_entries(link) {
         let entry = entry.trim();
         let Some((target, params)) = entry.split_once(';') else {
             continue;

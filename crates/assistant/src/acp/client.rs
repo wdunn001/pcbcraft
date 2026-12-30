@@ -18,6 +18,7 @@ enum Pending {
     Authenticate,
     SetMode,
     SetModel,
+    SetOption,
 }
 
 /// Variables the agent doesn't inherit: a control token set for the app's own `--control` port
@@ -36,6 +37,9 @@ pub struct AcpBackend {
     images: bool,
     documents: bool,
     auth: Vec<AuthMethod>,
+    /// The session options that hold the model and the mode, for agents that report them so.
+    model_option: Option<String>,
+    mode_option: Option<String>,
     /// Open permission questions: our key → the agent's request id.
     permissions: HashMap<u64, Value>,
     next_key: u64,
@@ -92,6 +96,8 @@ impl AcpBackend {
             images: false,
             documents: false,
             auth: Vec::new(),
+            model_option: None,
+            mode_option: None,
             permissions: HashMap::new(),
             next_key: 0,
             exited: false,
@@ -116,6 +122,24 @@ impl AcpBackend {
         self.request(Pending::SessionNew, "session/new", params);
     }
 
+    /// Take the model and the mode from a message's session options.
+    fn read_options(&mut self, message: &Value, out: &mut Vec<Event>) {
+        if let Some(option) = protocol::session_option(message, "model") {
+            self.model_option = Some(option.id);
+            out.push(Event::Models {
+                current: option.current,
+                available: option.values,
+            });
+        }
+        if let Some(option) = protocol::session_option(message, "mode") {
+            self.mode_option = Some(option.id);
+            out.push(Event::Modes {
+                current: option.current,
+                available: option.values.into_iter().map(|v| (v.id, v.name)).collect(),
+            });
+        }
+    }
+
     fn handle(&mut self, msg: Incoming, out: &mut Vec<Event>) {
         match msg {
             Incoming::Reply { id, result } => {
@@ -134,12 +158,15 @@ impl AcpBackend {
                         match v.get("sessionId").and_then(Value::as_str) {
                             Some(s) => {
                                 self.session = Some(s.to_string());
+                                self.model_option = None;
+                                self.mode_option = None;
                                 if let Some((current, available)) = protocol::modes(&v) {
                                     out.push(Event::Modes { current, available });
                                 }
                                 if let Some((current, available)) = protocol::models(&v) {
                                     out.push(Event::Models { current, available });
                                 }
+                                self.read_options(&v, out);
                                 out.push(Event::Documents(self.documents));
                                 out.push(Event::Ready {
                                     agent: self.agent.clone(),
@@ -162,6 +189,8 @@ impl AcpBackend {
                     // Signed in: try the session again.
                     (Pending::Authenticate, Ok(_)) => self.new_session(),
                     (Pending::SetMode | Pending::SetModel, Ok(_)) => {}
+                    // The reply lists the options again: one choice can change another.
+                    (Pending::SetOption, Ok(v)) => self.read_options(&v, out),
                     (what, Err((code, message))) => {
                         let auth = code == protocol::AUTH_REQUIRED
                             || message.to_ascii_lowercase().contains("auth");
@@ -223,6 +252,7 @@ impl AcpBackend {
                 current: m,
                 available: Vec::new(),
             }),
+            Incoming::OptionsChanged(update) => self.read_options(&update, out),
             Incoming::Unsupported { rpc, method } => {
                 self.proc.send(&protocol::reply_error(
                     rpc,
@@ -307,7 +337,13 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_mode(&mut self, mode: &str) {
-        if let Some(s) = self.session.clone() {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if let Some(option) = &self.mode_option {
+            let params = protocol::set_option_params(&s, option, mode);
+            self.request(Pending::SetOption, "session/set_config_option", params);
+        } else {
             self.request(
                 Pending::SetMode,
                 "session/set_mode",
@@ -317,7 +353,13 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_model(&mut self, model: &str) {
-        if let Some(s) = self.session.clone() {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if let Some(option) = &self.model_option {
+            let params = protocol::set_option_params(&s, option, model);
+            self.request(Pending::SetOption, "session/set_config_option", params);
+        } else {
             self.request(
                 Pending::SetModel,
                 "session/set_model",

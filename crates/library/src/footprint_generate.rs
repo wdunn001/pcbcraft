@@ -159,6 +159,7 @@ pub fn generate_footprint(
     }
     let mut def = match family {
         "chip_2terminal" => chip_two_terminal(density, params)?,
+        "tantalum_molded" => tantalum_molded(density, params)?,
         "sot" => leaded::sot(density, params)?,
         "soic" => leaded::soic(density, params)?,
         "qfp" => leaded::qfp(density, params)?,
@@ -205,6 +206,61 @@ fn require_pin_count(count: u32, min: u32, max: u32, label: &str) -> Result<u32,
         return Err(format!("{label} must be between {min} and {max}"));
     }
     Ok(count)
+}
+
+/// IPC-7351 nominal land pattern for molded chip tantalum cases A to D.
+///
+/// # Rules
+/// - Pad centres and sizes follow nominal IPC land tables for the body length and width.
+/// - Fabrication text uses the capacitor molded prefix `CAPC`, not `RESC`.
+///
+/// # Dependencies
+/// - crates/library/src/footprint_generate.rs [`LandPatternParams`], [`base_footprint`]
+fn tantalum_molded(
+    density: LandPatternDensity,
+    params: &LandPatternParams,
+) -> Result<FootprintDefinition, String> {
+    let body_l = require_finite_positive(params.body_length, "body length")?;
+    let body_w = require_finite_positive(params.body_width, "body width")?;
+    let (center_x, pad_l, pad_w, roundrect) = tantalum_nominal_pads(body_l, body_w)?;
+    let excess = density.courtyard_excess();
+    let half_x = center_x + pad_l / 2.0 + excess;
+    let half_y = pad_w / 2.0 + excess;
+    let pads = vec![
+        smd_roundrect("1", -center_x, 0.0, pad_l, pad_w, roundrect),
+        smd_roundrect("2", center_x, 0.0, pad_l, pad_w, roundrect),
+    ];
+    Ok(base_footprint(
+        density,
+        pads,
+        body_l,
+        body_w,
+        half_x,
+        half_y,
+        format!(
+            "CAPC{metric}X70{density}",
+            metric = metric_code(body_l, body_w),
+            density = density.suffix()
+        ),
+    ))
+}
+
+fn tantalum_nominal_pads(body_l: f64, body_w: f64) -> Result<(f64, f64, f64, f64), String> {
+    const EPS: f64 = 0.05;
+    let near = |a: f64, b: f64| (a - b).abs() <= EPS;
+    if near(body_l, 3.2) && near(body_w, 1.6) {
+        Ok((1.35, 1.4, 1.35, 0.185185))
+    } else if near(body_l, 3.5) && near(body_w, 2.8) {
+        Ok((1.5375, 1.325, 2.35, 0.188679))
+    } else if near(body_l, 6.0) && near(body_w, 3.2) {
+        Ok((2.4625, 2.075, 2.35, 0.120482))
+    } else if near(body_l, 7.3) && near(body_w, 4.3) {
+        Ok((3.1125, 2.075, 2.55, 0.120482))
+    } else {
+        Err(format!(
+            "body {body_l} x {body_w} mm is not a supported tantalum molded case"
+        ))
+    }
 }
 
 fn chip_two_terminal(
@@ -512,6 +568,7 @@ fn test_point_smd(
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -569,6 +626,7 @@ fn test_point_thru(
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -903,6 +961,7 @@ pub(crate) fn base_footprint(
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],

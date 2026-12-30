@@ -18,6 +18,9 @@
 )]
 #![warn(missing_docs)]
 mod a11y;
+mod agent_access;
+#[cfg(not(target_arch = "wasm32"))]
+mod ai_apps;
 mod analyze;
 mod arrange;
 mod art_layer_panel;
@@ -37,6 +40,7 @@ mod browser;
 pub mod browser_recovery;
 mod bus_entry_tool;
 mod canvas;
+mod circuit_offer;
 pub mod cloud;
 mod contrast;
 mod cutout_edit;
@@ -134,6 +138,7 @@ mod schematic_port;
 mod selection;
 mod setup_wizard;
 mod shape_preview;
+mod shared_library;
 mod sheet_dimension_tool;
 mod sheet_instances_ui;
 mod sheet_lit;
@@ -991,6 +996,9 @@ struct Preferences {
     /// When on, placing an open-library part also fetches its 3D model into the local cache.
     #[serde(default)]
     fetch_open_library_3d: bool,
+    /// Git repositories of shared parts, asked in this order before anything else.
+    #[serde(default = "shared_library::first_libraries")]
+    shared_libraries: Vec<String>,
     /// Region layout per workspace id; missing means the workspace default.
     #[serde(default)]
     layouts: std::collections::BTreeMap<String, workspace::RegionLayout>,
@@ -1036,6 +1044,11 @@ struct Preferences {
     /// Id of the connection used by default.
     #[serde(default)]
     assistant_default: String,
+    /// The assistant is in its own window, and where that was last.
+    #[serde(default)]
+    assistant_window: bool,
+    #[serde(default)]
+    assistant_window_place: Option<assistant::window::Place>,
     /// What the assistant may do without asking.
     #[serde(default)]
     assistant_mode: pcbcraft_assistant::Mode,
@@ -1095,6 +1108,21 @@ struct Preferences {
     /// Show vendor and marketplace features; off hides every such control.
     #[serde(default)]
     vendor_integrations_enabled: bool,
+    /// Let AI agents on this computer edit the open design (see `agent_access`).
+    #[serde(default)]
+    let_agents_connect: bool,
+    /// Add our entry to the AI assistants on this computer when the app starts (see `ai_apps`).
+    #[serde(default = "default_true")]
+    connect_ai_apps: bool,
+    /// Assistants the person disconnected; a start leaves them alone.
+    #[serde(default)]
+    ai_apps_left_out: Vec<String>,
+    /// Assistants already named in a message, so each is named once.
+    #[serde(default)]
+    ai_apps_announced: Vec<String>,
+    /// An entry could not be taken out when the setting was turned off; the next start tries again.
+    #[serde(default)]
+    ai_apps_remove_again: bool,
 }
 fn default_units() -> String {
     "mm".into()
@@ -1144,6 +1172,7 @@ impl Default for Preferences {
             left_tab: 0,
             library_favourites: Vec::new(),
             fetch_open_library_3d: false,
+            shared_libraries: shared_library::first_libraries(),
             layouts: std::collections::BTreeMap::new(),
             language: default_language(),
             recent_files: Default::default(),
@@ -1159,6 +1188,8 @@ impl Default for Preferences {
             assistant_enabled: true,
             assistant_connections: Vec::new(),
             assistant_default: String::new(),
+            assistant_window: false,
+            assistant_window_place: None,
             assistant_mode: pcbcraft_assistant::Mode::Ask,
             assistant_modes: Default::default(),
             assistant_always_allow: Default::default(),
@@ -1179,6 +1210,11 @@ impl Default for Preferences {
             library_sources_off: Vec::new(),
             plugin_root: String::new(),
             vendor_integrations_enabled: false,
+            let_agents_connect: false,
+            connect_ai_apps: true,
+            ai_apps_left_out: vec![],
+            ai_apps_announced: vec![],
+            ai_apps_remove_again: false,
         }
     }
 }
@@ -1459,7 +1495,7 @@ impl Camera {
         )
     }
 }
-pub use assistant::Host;
+pub use assistant::{Copied, Host};
 pub use motion::{
     ReducedMotionReaderGuard, clear_reduced_motion_reader, reduced_motion_reader_scope,
     set_reduced_motion_reader,
@@ -1595,6 +1631,11 @@ pub struct App {
     project_settings: project_settings::State,
     /// The Edit > Preferences dialog.
     prefs_ui: preferences::State,
+    /// The channel for AI agents on this computer.
+    agent_access: agent_access::State,
+    /// The AI assistants on this computer and their window.
+    #[cfg(not(target_arch = "wasm32"))]
+    ai_apps: ai_apps::State,
     /// Board checks running away from the frame (see `board_check`).
     board_check: Option<board_check::Pending>,
     /// While set, a refresh that would run the board checks from scratch starts a worker.
@@ -1651,6 +1692,8 @@ pub struct App {
     protocol_template: protocol_template_dialog::State,
     distributor_place: distributor_place::State,
     part_draft: part_draft::State,
+    /// Shared part libraries: their window and files waiting to be written.
+    shared_library: shared_library::State,
     setup_wizard: setup_wizard::State,
     fabrication_export_confirm: fabrication_export_confirm::State,
     /// Skips one fabrication confirm round trip for a dialog export.
@@ -2584,6 +2627,9 @@ impl App {
             stack_edit: None,
             project_settings: Default::default(),
             prefs_ui: Default::default(),
+            agent_access: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ai_apps: Default::default(),
             board_check: None,
             defer_checks: false,
             repaint: None,
@@ -2634,6 +2680,7 @@ impl App {
             protocol_template: protocol_template_dialog::State::default(),
             distributor_place: distributor_place::State::default(),
             part_draft: part_draft::State::default(),
+            shared_library: Default::default(),
             setup_wizard: setup_wizard::State::default(),
             fabrication_export_confirm: fabrication_export_confirm::State::default(),
             fabrication_export_skip_confirm: false,
@@ -5240,6 +5287,16 @@ impl App {
                 self.help_reference.focus = true;
                 self.help_reference.view = help_reference::View::Browse;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.browser
+                && ui
+                    .button(t!("menu.help.connect_ai"))
+                    .on_hover_text(t!("menu.help.connect_ai.tip"))
+                    .clicked()
+            {
+                self.open_ai_apps();
+                ui.close();
+            }
             let tours = ui.menu_button(t!("menu.help.tours"), |ui| {
                 if self.browser {
                     ui.label(crate::fonts::caption(t!("menu.help.tours.browser_note")).color(self.muted()));
@@ -7373,7 +7430,11 @@ impl App {
                 .inner_margin(theme::aside_margin())
                 .begin(ui);
             self.tour_panel_hints(&mut padded.content_ui);
-            assistant::pane::show(self, &mut padded.content_ui);
+            if self.preferences.assistant_window {
+                self.assistant_elsewhere(&mut padded.content_ui);
+            } else {
+                assistant::pane::show(self, &mut padded.content_ui);
+            }
             padded.end(ui);
             return;
         }
@@ -8577,6 +8638,7 @@ impl App {
             self.preferences.dark = system == egui::Theme::Dark;
         }
         a11y::sync_ui_scale(&ctx, &mut self.preferences.ui_scale);
+        self.assistant_stop_key(&ctx);
         self.assistant_frame();
         if self.style(&ctx) {
             // The font set takes effect on the next pass; painting now would
@@ -8612,10 +8674,14 @@ impl App {
         self.protocol_template_dialog_window(&ctx);
         self.distributor_place_window(&ctx);
         self.part_draft_window(&ctx);
+        self.shared_window(&ctx);
         self.online_update_dialog_window(&ctx);
         self.recovery_window(ui);
         self.setup_wizard_window(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ai_apps_window(&ctx);
         self.fabrication_export_confirm_window(&ctx);
+        self.assistant_window_frame(&ctx);
         if self.home_open {
             self.start_home(ui);
         } else {
@@ -8650,6 +8716,13 @@ impl App {
     }
 }
 impl eframe::App for App {
+    /// eframe hook: runs before each frame and while the window is hidden, so an agent's call is
+    /// answered with the window behind others.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.ai_apps_tick(ctx);
+        self.agent_access_tick(ctx);
+    }
     /// eframe hook: each painted frame runs `show`.
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.show(ui);

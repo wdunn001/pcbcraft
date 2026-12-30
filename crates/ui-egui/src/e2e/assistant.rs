@@ -84,7 +84,7 @@ fn with_fake_model() -> App {
     with_calls(vec![add_part("R1", "10k", 20.0)])
 }
 
-fn with_calls(calls: Vec<(String, Value)>) -> App {
+pub(super) fn with_calls(calls: Vec<(String, Value)>) -> App {
     with_calls_in(calls, &pcbcraft_engine::user_config::UserConfig::detached())
 }
 
@@ -174,7 +174,7 @@ fn a_newcomer_denies_a_change_and_the_design_stays_as_it_was() -> Result<(), Str
     Ok(())
 }
 
-fn settle(ctx: &egui::Context, app: &mut App) {
+pub(super) fn settle(ctx: &egui::Context, app: &mut App) {
     for _ in 0..4 {
         frame(ctx, app, vec![], egui::Modifiers::NONE);
     }
@@ -278,6 +278,7 @@ fn settings_app(
         http: Some(fake_http(calls)),
         transport: None,
         keys: Some(keys),
+        clipboard: None,
     });
     app.refresh();
     app.open_preferences(crate::preferences::TAB_ASSISTANT);
@@ -523,6 +524,7 @@ fn app_with_http(http: &pcbcraft_assistant::CountingHttp, connected: bool) -> Ap
         http: Some(http.http()),
         transport: None,
         keys: None,
+        clipboard: None,
     });
     app.refresh();
     app.preferences.aside_lower_tab = 1;
@@ -653,11 +655,9 @@ fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<()
         "the state word reads Stopped"
     );
     assert!(
-        app.assistant
-            .transcript
-            .items
-            .iter()
-            .any(|i| matches!(i, pcbcraft_assistant::Item::Queued { text } if text == "second")),
+        app.assistant.transcript.items.iter().any(
+            |i| matches!(i, pcbcraft_assistant::Item::Queued { text, .. } if text == "second")
+        ),
         "the queued message stays"
     );
     Ok(())
@@ -775,6 +775,32 @@ fn a_newcomer_watches_the_assistant_steps_and_expands_one() -> Result<(), String
     authoring::tests::tap(&ctx, &mut app, "Show commands")?;
     settle(&ctx, &mut app);
     assert!(paints_text(&ctx, &mut app, "component.add")?);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reviews_a_command_the_agent_calls_by_its_own_name() -> Result<(), String> {
+    let part = add_command("R1", 20.0)["params"].clone();
+    let mut app = with_calls(vec![
+        ("component.find".into(), json!({"reference": "R*"})),
+        ("component.add".into(), part),
+    ]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    for row in ["Add resistor R1 (10k)", "Parts added", "Objects untouched"] {
+        assert!(paints_text(&ctx, &mut app, row)?, "the card shows {row}");
+    }
+    assert!(!has_r1(&app), "nothing is on the board before Apply");
+    authoring::tests::tap(&ctx, &mut app, "Apply")?;
+    settle(&ctx, &mut app);
+    assert!(has_r1(&app));
+    assert!(
+        paints_text(&ctx, &mut app, "1 change made")?,
+        "the lookup is not counted as a change"
+    );
     Ok(())
 }
 
@@ -934,7 +960,9 @@ fn story_program(file_name: &str) -> Result<std::path::PathBuf, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn acp_bin_fixture() -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+pub(super) fn acp_bin_fixture(
+    story: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let agent_name = if cfg!(windows) {
         "acp_test_agent.exe"
     } else {
@@ -947,7 +975,7 @@ fn acp_bin_fixture() -> Result<(std::path::PathBuf, std::path::PathBuf), String>
     };
     let agent = story_program(agent_name)?;
     let cli = story_program(cli_name)?;
-    let dir = std::env::temp_dir().join(format!("pcbcraft-acp-e2e-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pcbcraft-acp-e2e-{story}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let app_exe = dir.join(if cfg!(windows) {
@@ -963,7 +991,7 @@ fn acp_bin_fixture() -> Result<(std::path::PathBuf, std::path::PathBuf), String>
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_newcomer_connects_her_own_coding_agent_and_asks_for_a_part() -> Result<(), String> {
-    let (agent, app_exe) = acp_bin_fixture()?;
+    let (agent, app_exe) = acp_bin_fixture("custom")?;
     let fixture_dir = app_exe
         .parent()
         .ok_or("fixture folder missing")?
@@ -1041,6 +1069,55 @@ fn a_newcomer_connects_her_own_coding_agent_and_asks_for_a_part() -> Result<(), 
     Ok(())
 }
 
+/// Press the control with this name and return what went to the clipboard.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn copied_by(
+    ctx: &egui::Context,
+    app: &mut App,
+    control: &str,
+) -> Result<Vec<String>, String> {
+    let pos = interactive_rects(ctx, app)
+        .into_iter()
+        .find(|(name, _)| name == control)
+        .map(|(_, rect)| rect.center())
+        .ok_or(format!("no {control} on screen"))?;
+    // The pointer rests on the button before it presses, as a hand does.
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+    let mut copied = Vec::new();
+    for pressed in [true, false] {
+        let output = frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        copied.extend(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                }),
+        );
+    }
+    Ok(copied)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_newcomer_copies_an_install_command_and_searches_for_agents_again() -> Result<(), String> {
@@ -1072,40 +1149,7 @@ fn a_newcomer_copies_an_install_command_and_searches_for_agents_again() -> Resul
     });
     settle(&ctx, &mut app);
     let _tall = TallScope::enter();
-    let pos = interactive_rects(&ctx, &mut app)
-        .into_iter()
-        .find(|(name, _)| name == "Button Copy install")
-        .map(|(_, rect)| rect.center())
-        .ok_or("the missing agent offers no Copy install button")?;
-    // The pointer rests on the button before it presses, as a hand does.
-    frame(
-        &ctx,
-        &mut app,
-        vec![egui::Event::PointerMoved(pos)],
-        egui::Modifiers::NONE,
-    );
-    let mut copied = false;
-    for pressed in [true, false] {
-        let output = frame(
-            &ctx,
-            &mut app,
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            egui::Modifiers::NONE,
-        );
-        copied |= output
-            .platform_output
-            .commands
-            .iter()
-            .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == INSTALL));
-    }
+    let copied = copied_by(&ctx, &mut app, "Button Copy install")?.contains(&INSTALL.to_string());
     assert!(copied, "Copy install puts the command on the clipboard");
     tap_id(&ctx, &mut app, "button:Refresh")?;
     for _ in 0..2000 {
@@ -1232,6 +1276,7 @@ fn app_with_knowledge(http: pcbcraft_assistant::HttpFn) -> App {
         http: Some(http),
         transport: None,
         keys: Some(std::sync::Arc::new(FakeKeychain::default())),
+        clipboard: None,
     });
     app.refresh();
     app.preferences.aside_lower_tab = 1;

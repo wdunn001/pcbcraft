@@ -449,6 +449,13 @@ Tagged archives also get version-less copies (for example `pcbcraft-linux-x86_64
 `releases/latest/download/<name>` links keep working. AppImage zsync metadata points at the
 version-less `.AppImage.zsync` on the latest release.
 
+The website Download page links only files that exist. `npm run build` in `site/` first runs
+`scripts/fetch-releases.mjs`, which writes the release list to `src/data/releases.json`. With a
+published stable release the page uses the version-less latest links. Without one it offers the
+newest nightly, marked as untested. The site shows a new release from its next build. Deploy jobs
+set `RELEASES_REQUIRED=1`, so a failed read stops the deploy. `npm run test:links` fails when the
+page lists a file the release does not have.
+
 Everything lands in a DRAFT GitHub Release. A maintainer reviews and publishes
 it by hand; nothing publishes automatically. Release notes list commit subjects
 since the previous tag.

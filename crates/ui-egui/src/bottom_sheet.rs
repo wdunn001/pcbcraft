@@ -141,6 +141,14 @@ impl App {
         self.open_sheet(SheetTab::Output);
     }
 
+    /// Drops a batch export that was still writing when the open design changes.
+    ///
+    /// # Rules
+    /// - Called when the shell replaces the open design (close, open, or new).
+    pub(crate) fn drop_sheet_output_run(&mut self) {
+        self.sheet.output_run = None;
+    }
+
     /// Writes the next artifact file or finishes the batch started by
     /// [`begin_sheet_output_run`].
     ///
@@ -763,7 +771,7 @@ impl App {
                 .find(|d| d.name == *name)
                 .cloned()
             {
-                self.library.editor.draft = Some(authoring::Draft::Footprint(def));
+                self.library.editor.draft = Some(authoring::Draft::footprint(def));
                 self.library_show_editor();
             }
             return;
@@ -940,7 +948,7 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
         Item::User { text } => vec![format!("> {text}")],
         Item::Assistant { text } => vec![text.clone()],
         Item::Note { text, .. } => vec![text.clone()],
-        Item::Queued { text } => vec![text.clone()],
+        Item::Queued { text, .. } => vec![text.clone()],
         Item::Step {
             title,
             result,

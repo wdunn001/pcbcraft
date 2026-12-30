@@ -90,7 +90,22 @@ pub fn stored_zip_entry(bytes: &[u8], target: &str) -> Result<Vec<u8>, String> {
     Err(format!("archive holds no entry named {target}"))
 }
 
-/// Validate an ODB++ style package: stored ZIP, one job tree, required files.
+const ODB_COPPER_MATRIX_SUFFIXES: [&str; 3] = ["GTL", "GBL", "GP"];
+
+fn odb_matrix_copper_layer_row_count(matrix_text: &str) -> usize {
+    matrix_text
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let rest = line.strip_prefix(".Layer ")?;
+            let suffix = rest.split_whitespace().nth(1)?;
+            ODB_COPPER_MATRIX_SUFFIXES.contains(&suffix).then_some(())
+        })
+        .count()
+}
+
+/// Validate an ODB++ style package: stored ZIP, one job tree, required files,
+/// and one copper feature file for every copper row in the layer matrix.
 pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
     let names = stored_zip_entry_names(bytes)?;
     if names.is_empty() {
@@ -124,15 +139,6 @@ pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
             return Err(format!("ODB++ package is missing {path}"));
         }
     }
-    let copper_features: Vec<&String> = names
-        .iter()
-        .filter(|name| {
-            name.starts_with(&format!("{prefix}features/")) && name.as_str() != misc_path.as_str()
-        })
-        .collect();
-    if copper_features.is_empty() {
-        return Err("ODB++ package lists no copper feature files".into());
-    }
     let matrix = stored_zip_entry(bytes, &format!("{prefix}{ODB_MATRIX}"))?;
     let matrix_text =
         std::str::from_utf8(&matrix).map_err(|_| "ODB++ matrix file is not UTF-8".to_string())?;
@@ -141,6 +147,22 @@ pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
     }
     if !matrix_text.contains(".Layer") {
         return Err("ODB++ matrix lists no layers".into());
+    }
+    let copper_layers_in_matrix = odb_matrix_copper_layer_row_count(matrix_text);
+    if copper_layers_in_matrix == 0 {
+        return Err("ODB++ matrix lists no copper layers".into());
+    }
+    let copper_features: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            name.starts_with(&format!("{prefix}features/")) && name.as_str() != misc_path.as_str()
+        })
+        .collect();
+    if copper_features.len() != copper_layers_in_matrix {
+        return Err(format!(
+            "ODB++ package lists {copper_layers_in_matrix} copper layers in the matrix but {} copper feature files",
+            copper_features.len()
+        ));
     }
     let symbols = stored_zip_entry(bytes, &format!("{prefix}{ODB_SYMBOLS}"))?;
     let symbols_text =

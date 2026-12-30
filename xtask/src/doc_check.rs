@@ -107,11 +107,20 @@ fn parse_blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
+/// True when `line` continues the previous `- ` item on the next doc line.
+fn list_item_continuation(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && !t.starts_with("# ") && !t.starts_with("- ")
+}
+
 /// Splits a block into `# Name` sections with their `- ` items.
 fn sections(block: &Block) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::new();
     for (offset, line) in block.lines.iter().enumerate() {
         let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
         if let Some(name) = t.strip_prefix("# ") {
             out.push(Section {
                 name: name.trim().to_string(),
@@ -121,6 +130,12 @@ fn sections(block: &Block) -> Vec<Section> {
             section
                 .items
                 .push((block.start + offset, item.trim().to_string()));
+        } else if let Some(section) = out.last_mut()
+            && list_item_continuation(line)
+            && let Some((_, item)) = section.items.last_mut()
+        {
+            item.push(' ');
+            item.push_str(t);
         }
     }
     out
@@ -138,16 +153,39 @@ fn item_path(item: &str) -> String {
     token.split('#').next().unwrap_or("").to_string()
 }
 
-/// True when `token` names a file named in a dependency or implementations list.
+/// True when `ext` is a normal repo file suffix, not an engine command segment like `add`.
+fn repo_file_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "rs" | "md" | "toml" | "json" | "yaml" | "yml" | "lock" | "svg" | "html"
+    )
+}
+
+/// True when `token` is an engine command id (`track.add`), not a repo path.
+fn command_name_token(token: &str) -> bool {
+    let t = token.trim().trim_matches('`');
+    if !t.contains('.') || t.contains('/') {
+        return false;
+    }
+    if let Some(ext) = Path::new(t).extension().and_then(|e| e.to_str())
+        && repo_file_extension(ext)
+    {
+        return false;
+    }
+    t.chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
+/// True when `token` is a bare filename in a parenthetical list, not a command id.
 fn pathish_list_token(token: &str) -> bool {
     let t = token.trim();
-    !t.is_empty() && Path::new(t).extension().is_some()
+    !t.is_empty() && !command_name_token(t) && Path::new(t).extension().is_some()
 }
 
 /// True when `token` is a repo-root file or directory path on a dependency line.
 fn dependency_path_token(token: &str) -> bool {
     let t = token.trim();
-    if t.is_empty() {
+    if t.is_empty() || command_name_token(t) {
         return false;
     }
     if Path::new(t).extension().is_some() {
@@ -280,6 +318,9 @@ fn push_path_existence_error(
     path: &str,
     exists: &dyn Fn(&str) -> bool,
 ) {
+    if command_name_token(path) {
+        return;
+    }
     if !path.contains('/') && Path::new(path).extension().is_none() {
         errors.push(format!(
             "{file}:{line}: `{path}` is not a repo-root relative path"
@@ -1075,6 +1116,45 @@ mod tests {
     }
 
     #[test]
+    fn sections_joins_wrapped_list_item_lines() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs matches\n|//!   the board (`crates/a/src/two.rs`).\n",
+        );
+        let blocks = parse_blocks(&text);
+        assert_eq!(blocks.len(), 1);
+        let mut deps_items = Vec::new();
+        for section in sections(&blocks[0]) {
+            if section.name == "Dependencies" {
+                deps_items = section.items;
+                break;
+            }
+        }
+        assert_eq!(deps_items.len(), 1);
+        assert!(deps_items[0].1.contains("crates/a/src/two.rs"));
+    }
+
+    #[test]
+    fn a_path_on_a_wrapped_dependency_line_is_checked() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs matches the board\n|//!   (`crates/a/src/gone.rs`, y up).\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line") || bad[0].contains("does not exist"));
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs", "crates/a/src/gone.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
     fn a_second_path_on_a_dependency_line_is_reported() {
         let text =
             fx("|//!\n|//! # Dependencies\n|//! - crates/a/src/one.rs, crates/a/src/two.rs\n");
@@ -1130,6 +1210,32 @@ mod tests {
         assert!(
             bad.iter()
                 .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn command_names_in_a_parenthetical_are_not_reported_as_paths() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/engine/src/lib.rs commands (`track.add`, `zone.place`, `graphic.add`)\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/engine/src/lib.rs"]),
+        );
+        assert!(
+            bad.is_empty(),
+            "engine command ids in parentheses must not count as extra paths: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn comma_separated_command_names_on_a_dependency_line_are_not_paths() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `zone.place`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+        assert!(
+            bad.is_empty(),
+            "command names must not be treated as file paths: {bad:?}"
         );
     }
 

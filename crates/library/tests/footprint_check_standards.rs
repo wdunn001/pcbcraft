@@ -1,9 +1,10 @@
 //! Standards-rule coverage for footprint and symbol checkers.
 use pcbcraft_geom::Point;
 use pcbcraft_library::{
-    FootprintDefinition, FootprintPad, Graphic, LandPatternDensity, LandPatternParams, Model3D,
-    SymbolDefinition, SymbolPin, builtin_ids, check_footprint, check_symbol, generate_builtin_part,
-    generate_footprint, load_builtin,
+    FootprintDefinition, FootprintDrawingSource, FootprintDrawingView, FootprintPad, Graphic,
+    LandPatternDensity, LandPatternParams, Model3D, SymbolDefinition, SymbolPin, builtin_ids,
+    check_footprint, check_footprint_drawing_view, check_symbol, generate_builtin_part,
+    generate_footprint, load_builtin, read_footprint,
 };
 
 fn smd_pad(number: &str, x: f64, y: f64) -> FootprintPad {
@@ -33,6 +34,7 @@ fn bare_footprint(pads: Vec<FootprintPad>, graphics: Vec<Graphic>) -> FootprintD
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -327,5 +329,46 @@ fn zigzag_and_single_row_give_no_order_finding() {
     assert!(!has_code(
         &check_footprint(&single_row_header()),
         "lib_pin_order_clockwise"
+    ));
+}
+
+#[test]
+fn to252_lead_row_and_tab_give_no_order_finding() -> Result<(), String> {
+    let def = read_footprint(include_str!("fixtures/TO-252-3_TabPin2.kicad_mod"))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(def.pads.len(), 3);
+    assert!(
+        !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
+        "one lead column plus tab 2 must not warn"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unconfirmed_view_is_listed() {
+    let def = bare_footprint(
+        vec![smd_pad("1", -1.0, 0.0), smd_pad("2", 1.0, 0.0)],
+        vec![],
+    );
+    assert!(has_code(
+        &check_footprint_drawing_view(&def),
+        "lib_view_not_confirmed"
+    ));
+}
+
+#[test]
+fn a_view_and_page_clear_it() {
+    let mut def = bare_footprint(
+        vec![smd_pad("1", -1.0, 0.0), smd_pad("2", 1.0, 0.0)],
+        vec![],
+    );
+    def.source = Some(FootprintDrawingSource {
+        document: "LM358".into(),
+        page: Some(4),
+        view: FootprintDrawingView::Bottom,
+    });
+    assert!(!has_code(
+        &check_footprint_drawing_view(&def),
+        "lib_view_not_confirmed"
     ));
 }

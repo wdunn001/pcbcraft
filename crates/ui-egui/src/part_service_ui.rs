@@ -123,12 +123,14 @@ impl App {
             let symbol = found.symbols.first();
             if let Some(symbol) = symbol {
                 draft.symbol = SymbolPick::Project(symbol.name.clone());
+                draft.touched_symbol = true;
             }
             let footprint = symbol
                 .and_then(|s| found.footprints.iter().find(|f| f.name == s.footprint))
                 .or_else(|| found.footprints.first());
             if let Some(footprint) = footprint {
                 draft.footprint = FootPick::Project(footprint.name.clone());
+                draft.touched_footprint = true;
             }
             draft.checked = false;
         }

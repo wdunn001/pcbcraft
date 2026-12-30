@@ -263,6 +263,7 @@ fn a_newcomer_turns_a_pad_into_an_unplated_locating_peg() -> Result<(), String> 
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -311,6 +312,7 @@ fn peg_connector_project() -> Result<pcbcraft_doc::Project, String> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -831,6 +833,40 @@ fn a_newcomer_drags_a_pad_into_place() -> Result<(), String> {
     assert!(
         (session.project.library.footprints[0].pads[1].position.x - before.x).abs() < 1e-6,
         "undo puts pad 2 back where it started"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_confirms_the_drawing_view_of_a_footprint() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Save footprint to project library")?;
+    app.refresh_footprint_quality();
+    assert!(
+        app.library
+            .quality
+            .findings_for("NewFootprint")
+            .iter()
+            .any(|f| f.code == "lib_view_not_confirmed"),
+        "a new footprint should warn that the drawing view is not confirmed"
+    );
+    type_into(
+        &ctx,
+        &mut app,
+        "textinput:Source document",
+        "Regulator datasheet",
+    )?;
+    type_into(&ctx, &mut app, "spinbutton:Source page", "3")?;
+    tap_segment(&ctx, &mut app, "fp-drawing-view", 0.0, f32::INFINITY, 1, 3)?;
+    authoring::tests::tap(&ctx, &mut app, "Save footprint to project library")?;
+    app.refresh_footprint_quality();
+    assert!(
+        app.library
+            .quality
+            .findings_for("NewFootprint")
+            .iter()
+            .all(|f| f.code != "lib_view_not_confirmed"),
+        "top view and a page should clear the not confirmed finding"
     );
     Ok(())
 }

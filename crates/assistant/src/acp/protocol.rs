@@ -18,6 +18,9 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 /// The error code ACP agents use for "authentication required".
 pub const AUTH_REQUIRED: i64 = -32000;
 
+/// Most models or modes listed for one agent.
+const MAX_MODELS: usize = 1000;
+
 /// One request or notification to send.
 pub fn request(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
@@ -187,7 +190,7 @@ pub fn models(session: &Value) -> Option<(String, Vec<ModelInfo>)> {
         .get("availableModels")?
         .as_array()?
         .iter()
-        .take(200)
+        .take(MAX_MODELS)
         .filter_map(|x| {
             let id = x
                 .get("modelId")
@@ -213,6 +216,55 @@ pub fn models(session: &Value) -> Option<(String, Vec<ModelInfo>)> {
         })
         .collect();
     (!available.is_empty()).then_some((current, available))
+}
+
+/// A choice the agent offers as a session option (`configOptions`), the newer way agents report
+/// their models and modes: the option's id, the value in use and each value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionOption {
+    pub id: String,
+    pub current: String,
+    pub values: Vec<ModelInfo>,
+}
+
+/// The session option of this category (`model`, `mode`) in a reply or update. Values may come in
+/// groups (one per provider); they are listed in one row after the other.
+pub fn session_option(session: &Value, category: &str) -> Option<SessionOption> {
+    let option = session.get("configOptions")?.as_array()?.iter().find(|o| {
+        o.get("category").and_then(Value::as_str) == Some(category)
+            && o.get("type").and_then(Value::as_str) == Some("select")
+    })?;
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+    let value = |v: &Value| {
+        let id = text(v, "value")?;
+        Some(ModelInfo {
+            name: text(v, "name")
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| id.clone()),
+            description: text(v, "description").unwrap_or_default(),
+            id,
+        })
+    };
+    let values: Vec<ModelInfo> = option
+        .get("options")?
+        .as_array()?
+        .iter()
+        .flat_map(|o| match o.get("options").and_then(Value::as_array) {
+            Some(group) => group.iter().filter_map(value).collect::<Vec<_>>(),
+            None => value(o).into_iter().collect(),
+        })
+        .take(MAX_MODELS)
+        .collect();
+    (!values.is_empty()).then_some(SessionOption {
+        id: text(option, "id")?,
+        current: text(option, "currentValue").unwrap_or_default(),
+        values,
+    })
+}
+
+/// `session/set_config_option` parameters.
+pub fn set_option_params(session: &str, option: &str, value: &str) -> Value {
+    json!({"sessionId": session, "configId": option, "value": value})
 }
 
 /// `session/set_model` parameters.
@@ -367,6 +419,8 @@ pub enum Incoming {
     ModeChanged(String),
     /// The agent switched to another model.
     ModelChanged(String),
+    /// Its session options changed (`configOptions`, all of them).
+    OptionsChanged(Value),
     /// A request we don't serve (file system, terminal, …): answer "method not found".
     Unsupported { rpc: Value, method: String },
     /// Anything else (mode and command lists, usage): nothing to show.
@@ -529,6 +583,7 @@ fn update(u: &Value) -> Incoming {
             Some(m) => Incoming::ModelChanged(m),
             None => Incoming::Ignored,
         },
+        Some("config_option_update") => Incoming::OptionsChanged(u.clone()),
         Some("plan") => Incoming::Plan(
             u.get("entries")
                 .and_then(Value::as_array)
@@ -556,6 +611,27 @@ pub fn permission_reply(rpc: Value, option: Option<&str>) -> Value {
         None => json!({"outcome": "cancelled"}),
     };
     reply(rpc, json!({"outcome": outcome}))
+}
+
+/// Whether a permission question is about one of PCBCraft's own tools (`names`), which the
+/// app's gate already checks. Agents name such a tool after its server: `mcp__pcbcraft-app__batch`,
+/// `pcbcraft-app_batch`, `pcbcraft-app/batch`.
+///
+/// # Do not
+/// - Look for the name anywhere in the title: a shell command may contain it.
+pub fn asks_about_own_tool<'a>(title: &str, mut names: impl Iterator<Item = &'a str>) -> bool {
+    let title = title.trim();
+    let title = title.strip_prefix("mcp__").unwrap_or(title);
+    let Some(rest) = title.strip_prefix(BRIDGE_NAME) else {
+        return false;
+    };
+    let Some(tool) = ["__", "_", "/", "."]
+        .iter()
+        .find_map(|join| rest.strip_prefix(join))
+    else {
+        return false;
+    };
+    names.any(|name| name == tool || name.replace('.', "_") == tool || crate::to_wire(name) == tool)
 }
 
 /// Split a command line into the program and its arguments: whitespace separates, double or
@@ -607,6 +683,60 @@ mod tests {
         let no = json!({"agentCapabilities": {"promptCapabilities": {"image": true}}});
         assert!(takes_documents(&yes) && takes_images(&yes));
         assert!(!takes_documents(&no) && !takes_documents(&json!({})));
+    }
+
+    /// OpenCode reports its models and modes only as session options, and other agents group the
+    /// models by provider.
+    #[test]
+    fn models_and_modes_are_read_from_session_options() -> Result<(), String> {
+        let reply = json!({"configOptions": [
+            {"id": "m", "category": "model", "type": "select", "currentValue": "a/one", "options": [
+                {"group": "a", "name": "A", "options": [{"value": "a/one", "name": "One"}]},
+                {"value": "b/two", "name": ""}
+            ]},
+            {"id": "mode", "category": "mode", "type": "select", "currentValue": "build",
+             "options": [{"value": "build", "name": "Build", "description": "Runs tools"}]}
+        ]});
+        let model = session_option(&reply, "model").ok_or("no model option")?;
+        assert_eq!((model.id.as_str(), model.current.as_str()), ("m", "a/one"));
+        let names: Vec<&str> = model.values.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["One", "b/two"]);
+        let mode = session_option(&reply, "mode").ok_or("no mode option")?;
+        assert_eq!(mode.values[0].description, "Runs tools");
+        assert_eq!(session_option(&reply, "thought_level"), None);
+        assert_eq!(session_option(&json!({}), "model"), None);
+        let line = json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s",
+            "update": {"sessionUpdate": "config_option_update", "configOptions": reply["configOptions"]}
+        }});
+        assert!(matches!(
+            parse(&line.to_string()),
+            Some(Incoming::OptionsChanged(u)) if session_option(&u, "model").is_some()
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_whole_own_tool_name_counts_as_an_own_tool() {
+        let own = |title: &str| asks_about_own_tool(title, ["batch", "pdf.write"].into_iter());
+        for title in [
+            "mcp__pcbcraft-app__batch",
+            "pcbcraft-app_batch",
+            "pcbcraft-app/batch",
+            "pcbcraft-app_pdf_write",
+            "mcp__pcbcraft-app__pdf__write",
+        ] {
+            assert!(own(title), "{title}");
+        }
+        for title in [
+            "batch",
+            "cat ~/pcbcraft-app/batch",
+            "pcbcraft-app_batch; rm -r x",
+            "pcbcraft-app_unknown",
+            "mcp__other__batch",
+        ] {
+            assert!(!own(title), "{title}");
+        }
     }
 
     #[test]

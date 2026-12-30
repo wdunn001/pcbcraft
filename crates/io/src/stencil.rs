@@ -65,10 +65,16 @@ pub fn stencil_options_from_settings(
     Ok(opts)
 }
 
-pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
-    if !(0.0..=0.5).contains(&o.kerf_mm) || !o.kerf_mm.is_finite() {
+/// Refuse kerf values the laser and stencil cut exports both accept.
+pub fn validate_stencil_kerf_mm(kerf_mm: f64) -> Result<(), String> {
+    if !(0.0..=0.5).contains(&kerf_mm) || !kerf_mm.is_finite() {
         return Err("stencil kerf must be 0 to 0.5 mm".into());
     }
+    Ok(())
+}
+
+pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
+    validate_stencil_kerf_mm(o.kerf_mm)?;
     if !(0.0..=50.0).contains(&o.reduction_pct) || !o.reduction_pct.is_finite() {
         return Err("stencil reduction must be 0 to 50 percent".into());
     }
@@ -544,6 +550,22 @@ mod stencil_tests {
 
     /// The offset of a pad counts once and the part's rotation counts too:
     /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
+    #[test]
+    fn stencil_kerf_must_stay_between_zero_and_half_a_millimetre() -> Result<(), String> {
+        const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
+        for bad in [-0.01, 0.51, f64::NAN, f64::INFINITY] {
+            let refused = validate_stencil_kerf_mm(bad);
+            if !refused.as_ref().is_err_and(|e| e == MSG) {
+                return Err(format!(
+                    "kerf {bad} must be refused with {MSG:?}, got {refused:?}"
+                ));
+            }
+        }
+        validate_stencil_kerf_mm(0.0)?;
+        validate_stencil_kerf_mm(0.5)?;
+        Ok(())
+    }
+
     #[test]
     fn a_turned_part_gets_its_opening_on_the_pad() -> Result<(), String> {
         let mut p = smd_fixture_at(Point::new(2.0, 0.0))?;

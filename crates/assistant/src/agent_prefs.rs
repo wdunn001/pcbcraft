@@ -52,6 +52,9 @@ pub struct AgentPrefs {
     /// Which backend the assistant pane should open.
     #[serde(default)]
     pub backend: AssistantBackend,
+    /// The model last chosen for each agent, by agent id.
+    #[serde(default)]
+    pub models: std::collections::BTreeMap<String, String>,
 }
 
 fn agents_file(config: &UserConfig) -> Option<PathBuf> {
@@ -102,6 +105,7 @@ mod tests {
             backend: AssistantBackend::Agent {
                 id: "custom-1".into(),
             },
+            models: [("custom-1".to_string(), "fast".to_string())].into(),
         };
         save(&config, &prefs)?;
         let again = load(&config);

@@ -95,6 +95,15 @@ fn gull_width(pitch: f64) -> f64 {
     }
 }
 
+/// QFP pad width across the lead: ST 5V_FP_V2 uses 0.50 at 0.8 mm pitch; other pitches reuse `gull_width`.
+fn qfp_pad_width(pitch: f64) -> f64 {
+    if (pitch - 0.8).abs() < 0.001 {
+        0.5
+    } else {
+        gull_width(pitch)
+    }
+}
+
 /// The lead span the person typed, or `typical` when they typed none.
 fn lead_span(params: &LandPatternParams, body: f64, typical: f64) -> Result<f64, String> {
     if params.row_spacing <= 0.0 {
@@ -308,7 +317,7 @@ pub(super) fn qfp(
     let body_w = require_finite_positive(params.body_width, "body width")?;
     let span_y = lead_span(params, body_w, body_w + 2.0)?;
     let span_x = span_y + body_l - body_w;
-    let width = optional_lead_width(params, gull_width(pitch))?;
+    let width = optional_lead_width(params, qfp_pad_width(pitch))?;
     let centres = (span_x + QFP.shift, span_y + QFP.shift);
     let pads = four_sides(count / 4, pitch, centres, width, QFP.length)?;
     let name = format!("QFP{}-{count}{}", pitch_mils(pitch), density.suffix());

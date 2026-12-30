@@ -147,6 +147,8 @@ impl Web {
             include_str!("../../../library/tests/fixtures/sources/digikey_token.json")
         } else if request.url.ends_with("/search/keyword") {
             include_str!("../../../library/tests/fixtures/sources/digikey_search.json")
+        } else if request.url.starts_with("https://parts.example/") {
+            r#"[{"id":7,"name":"Module","manufacturer_product_number":"ESP32-WROOM-32E"}]"#
         } else if request.url.starts_with("https://api.mouser.com/") {
             self.mouser
         } else {
@@ -417,6 +419,43 @@ fn a_newcomer_on_the_web_reads_on_the_sources_page_which_suppliers_are_not_usabl
             "{name} works here"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_the_web_searches_their_own_partdb_server() -> Result<(), String> {
+    let mut web = web(stored(&[
+        ("partdb.url", "https://parts.example"),
+        ("partdb.token", "fake-token"),
+    ])?);
+    web.type_search("ESP32-WROOM")?;
+    assert!(
+        web.shows("Part-DB answer from")?,
+        "Part-DB answers: {} {:?}",
+        web.app.distributors_state(),
+        web.sent
+    );
+    assert!(
+        web.sent
+            .iter()
+            .all(|url| url.starts_with("https://parts.example/")),
+        "{:?}",
+        web.sent
+    );
+    web.app.change_tab(Tab::Library);
+    web.app.open_library_sources();
+    web.frames(8);
+    {
+        let _tall = TallScope::enter();
+        let at =
+            painted_text_at(&web.ctx, &mut web.app, "Part-DB key")?.ok_or("no Part-DB card")?;
+        tap_at(&web.ctx, &mut web.app, at + egui::vec2(2.0, 2.0))?;
+    }
+    web.frames(8);
+    assert!(
+        paints_text_tall(&web.ctx, &mut web.app, "cross-origin requests")?,
+        "the card says what the server must allow"
+    );
     Ok(())
 }
 

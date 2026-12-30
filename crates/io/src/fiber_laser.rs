@@ -852,6 +852,8 @@ fn ordered(mut setups: Vec<Setup>, order: &[String]) -> Vec<Setup> {
 ///
 /// # Rules
 /// - Refuses a board that does not fit the lens field, saying both sizes.
+/// - Refuses stencil kerf on the profile outside 0 to 0.5 mm with the same
+///   message as the stencil cut export.
 ///
 /// # Do not
 /// - Write to disk; the caller owns the files.
@@ -1061,10 +1063,7 @@ pub fn fiber_laser_package(
         .and_then(|op| op.kerf_offset_mm)
         .filter(|k| k.is_finite())
         .unwrap_or(0.0);
-    stencil::validate_stencil_options(&stencil::StencilOptions {
-        kerf_mm: stencil_kerf_mm,
-        ..stencil::StencilOptions::default()
-    })?;
+    stencil::validate_stencil_kerf_mm(stencil_kerf_mm)?;
     for (step, title, side, frame) in [
         ("stencil-top", "Paste stencil, top", Layer::Front, top),
         (

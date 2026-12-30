@@ -50,8 +50,24 @@ off, and gives the agent one stdio MCP server:
 
 Implementation lives in `crates/assistant/src/acp/` (protocol, process management,
 discovery, and `AcpBackend`). The gated loopback bridge is in `crates/mcp`
-(`start_gated_bridge`). Settings lists found agents plus custom commands; the pane
+(`start_gated_bridge`). The empty Assistant pane offers a Connect button for each agent
+found on this computer, or the install commands when there is none. Settings lists found agents plus custom commands; the pane
 switcher picks among them and shows the agent's own sign-in methods when needed.
+The pane also shows the models and modes a running agent reports (`models`, `modes` or
+session `configOptions`) and keeps the model chosen for each agent.
+When the agent asks before it runs something of its own, the pane shows its question with
+its options. Questions about PCBCraft's own tools are allowed at once, because the
+review card already asks about the change. Commands that only read never ask.
+Add file, a drop on the pane or a pasted picture sends pictures, text files and PDFs with a message, up to
+eight at a time; `crates/assistant/src/attach.rs` holds the limits.
+Own window moves the conversation out of the side panel; it opens again at its last place.
+Replies are drawn from their Markdown; a code block has a Copy button.
+Enter sends, Shift+Enter starts a new line and Escape stops the model. Messages sent
+while it works wait above the box, where each can be edited, removed or sent at once
+(Ctrl+Enter). The permission choice beside the box applies to the running agent.
+An agent that needs a sign-in shows how, and gets the message once it is ready. When its
+program ends, the pane shows its last error lines. A change left unanswered for four
+minutes is declined, before the agent's own call runs out.
 Custom commands and the active choice are kept in `assistant/agents.json` under
 the user configuration folder.
 

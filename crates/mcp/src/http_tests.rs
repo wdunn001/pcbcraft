@@ -628,6 +628,7 @@ fn the_remote_opt_in_lifts_host_and_listed_origins_but_keeps_the_token() -> Resu
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let options = HttpOptions {
         token: TOKEN.into(),
+        tools: ToolSet::Core,
         allow_remote: true,
         allow_origins: vec!["https://app.example".into()],
     };
