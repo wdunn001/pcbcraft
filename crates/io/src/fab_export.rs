@@ -428,14 +428,14 @@ impl GerberLayer {
         Ok(())
     }
 
-    fn finish(&self, attrs: &LayerAttrs<'_>) -> String {
+    fn finish(&self, creation: &str, attrs: &LayerAttrs<'_>) -> String {
         let mo = if self.scale != 1.0 {
             "%MOIN*%"
         } else {
             "%MOMM*%"
         };
         let x2 = crate::gerber::x2_header(
-            &crate::gerber_job::now_utc(),
+            creation,
             attrs.file_function,
             Some(attrs.polarity),
             true,
@@ -874,11 +874,14 @@ pub fn drill_map_plot(p: &Project) -> Result<String, String> {
             layer.flash(code, h.x - origin.x, h.y - origin.y)?;
         }
     }
-    Ok(layer.finish(&LayerAttrs {
-        comment: "drill hole map",
-        file_function: "Drillmap",
-        polarity: "Positive",
-    }))
+    Ok(layer.finish(
+        &crate::gerber_job::now_utc(),
+        &LayerAttrs {
+            comment: "drill hole map",
+            file_function: "Drillmap",
+            polarity: "Positive",
+        },
+    ))
 }
 
 /// Plain-text fabrication readme listing bundle files and stackup metadata.
@@ -983,6 +986,11 @@ pub fn fab_readme_text(
 
 /// RS-274X fabrication bundle with X2 attributes, split drills, mask and paste.
 pub fn gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
+    gerber_files_at(p, &crate::gerber_job::now_utc())
+}
+
+/// Like [`gerber_files`], with the creation date pinned for every layer header.
+pub fn gerber_files_at(p: &Project, creation: &str) -> Result<BTreeMap<String, String>, String> {
     p.validate()?;
     let inch = p.unit == "inch";
     let scale = if inch { 1.0 / 25.4 } else { 1.0 };
@@ -1189,59 +1197,80 @@ pub fn gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     files.insert(
         "pcb-F.Cu.gbr".into(),
-        front.finish(&LayerAttrs {
-            comment: "front copper layer",
-            file_function: "Copper,L1,Top",
-            polarity: "Positive",
-        }),
+        front.finish(
+            creation,
+            &LayerAttrs {
+                comment: "front copper layer",
+                file_function: "Copper,L1,Top",
+                polarity: "Positive",
+            },
+        ),
     );
     files.insert(
         "pcb-B.Cu.gbr".into(),
-        back.finish(&LayerAttrs {
-            comment: "back copper layer",
-            file_function: "Copper,L2,Bot",
-            polarity: "Positive",
-        }),
+        back.finish(
+            creation,
+            &LayerAttrs {
+                comment: "back copper layer",
+                file_function: "Copper,L2,Bot",
+                polarity: "Positive",
+            },
+        ),
     );
     files.insert(
         "pcb-F.Mask.gbr".into(),
-        mask_front.finish(&LayerAttrs {
-            comment: "front solder mask",
-            file_function: "Soldermask,Top",
-            polarity: "Negative",
-        }),
+        mask_front.finish(
+            creation,
+            &LayerAttrs {
+                comment: "front solder mask",
+                file_function: "Soldermask,Top",
+                polarity: "Negative",
+            },
+        ),
     );
     files.insert(
         "pcb-B.Mask.gbr".into(),
-        mask_back.finish(&LayerAttrs {
-            comment: "back solder mask",
-            file_function: "Soldermask,Bot",
-            polarity: "Negative",
-        }),
+        mask_back.finish(
+            creation,
+            &LayerAttrs {
+                comment: "back solder mask",
+                file_function: "Soldermask,Bot",
+                polarity: "Negative",
+            },
+        ),
     );
     files.insert(
         "pcb-F.Paste.gbr".into(),
-        paste_front.finish(&LayerAttrs {
-            comment: "front solder paste",
-            file_function: "Paste,Top",
-            polarity: "Positive",
-        }),
+        paste_front.finish(
+            creation,
+            &LayerAttrs {
+                comment: "front solder paste",
+                file_function: "Paste,Top",
+                polarity: "Positive",
+            },
+        ),
     );
     files.insert(
         "pcb-B.Paste.gbr".into(),
-        paste_back.finish(&LayerAttrs {
-            comment: "back solder paste",
-            file_function: "Paste,Bot",
-            polarity: "Positive",
-        }),
+        paste_back.finish(
+            creation,
+            &LayerAttrs {
+                comment: "back solder paste",
+                file_function: "Paste,Bot",
+                polarity: "Positive",
+            },
+        ),
     );
     files.insert(
         "pcb-Edge.gbr".into(),
-        outline.finish(&LayerAttrs {
-            comment: "board outline",
-            file_function: profile_fn,
-            polarity: "Positive",
-        }),
+        outline.finish(
+            creation,
+            &LayerAttrs {
+                comment: "board outline",
+                file_function: profile_fn,
+                polarity: "Positive",
+            },
+        ),
     );
     for (name, text) in crate::assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);

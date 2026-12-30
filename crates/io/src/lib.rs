@@ -4788,7 +4788,7 @@ fn gerber_files_core(
     ] {
         files.insert(
             format!("pcb-{name}.SilkS.gbr"),
-            gerber::gerber_silk(p, layer)?,
+            gerber::gerber_silk_at(p, layer, creation)?,
         );
     }
     files.insert(
@@ -4804,7 +4804,7 @@ fn gerber_files_core(
     for (name, text) in assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
-    let extras = fab_export::gerber_files(p)?;
+    let extras = fab_export::gerber_files_at(p, creation)?;
     for key in [
         "pcb-F.Mask.gbr",
         "pcb-B.Mask.gbr",
@@ -4829,7 +4829,7 @@ fn gerber_files_core(
     if !files.contains_key("pcb-Plated.drl") {
         files.insert("pcb-Plated.drl".into(), plated_drill);
     }
-    for (name, text) in gerber_fidelity::mask_stack_gerber_files(p)? {
+    for (name, text) in gerber_fidelity::mask_stack_gerber_files_at(p, creation)? {
         files.insert(name, text);
     }
     if gerber_fidelity::board_needs_viafill(p) {

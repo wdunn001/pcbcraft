@@ -3,6 +3,7 @@
 
 mod common;
 use common::*;
+use pcbcraft_io::{PACKAGE_CREATION_DATE, gerber_files_at};
 
 #[test]
 fn a_backdrill_pass_gets_its_own_drill_file() -> T {
@@ -35,8 +36,8 @@ fn a_project_without_backdrills_exports_the_same_files_as_before() -> T {
     for v in &mut without.board.vias {
         v.backdrill = None;
     }
-    let a = pcbcraft_io::gerber_files(&with)?;
-    let b = pcbcraft_io::gerber_files(&without)?;
+    let a = gerber_files_at(&with, PACKAGE_CREATION_DATE)?;
+    let b = gerber_files_at(&without, PACKAGE_CREATION_DATE)?;
     for (name, text) in &b {
         if [
             "README-fabrication.txt",
