@@ -1760,7 +1760,7 @@ fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: u
         total = table.rows.len().to_string()
     ));
     let mut last_header = None;
-    let y_before = ui.cursor().top;
+    let y_before = ui.cursor().top();
     let out = egui::ScrollArea::horizontal()
         .id_salt("bom-dialog-preview")
         .auto_shrink([false, true])
