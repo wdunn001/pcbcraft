@@ -269,4 +269,14 @@ list shows, is added the same way with the same note. One undo removes it. This 
 sites that do not allow apps to fetch their files: download the file yourself, then import it.
 PCBCraft contacts no provider.
 
-From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path` or `text` (the file contents, at most 8 MiB) and an optional `notice`.
+The file can be a text symbol or footprint file, or a binary `.SchLib` symbol library or `.PcbLib` footprint library. A binary library may hold many parts; all of them are added in one step.
+
+- Pins keep their number, name, electrical type, unit and place. A pin that the file draws twice under two names becomes one pin with both names.
+- Pads keep their number, shape, size, hole, slot, turn and side. Free pad outlines come across as custom pads.
+- Solid copper drawn over the pads of one number becomes part of that pad. Copper on another layer under it is left out. Copper that belongs to no pad stays a drawing, and such a footprint cannot be placed on the board yet.
+- Solder mask and paste margins become footprint margins when all pads agree.
+- A mechanical layer becomes a courtyard or an assembly drawing only when the file says what the layer is for. Other mechanical layers become plain drawings.
+- The STEP model inside a footprint file is stored with the footprint. The browser build leaves the model out.
+- Vias under a part, keepout shapes, pictures, text frames and symbol text parameters are left out. The message after the import names what was left out.
+
+From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.

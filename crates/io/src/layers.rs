@@ -77,7 +77,7 @@ fn footprint_rules(f: &Footprint, project: &Project) -> pcbcraft_library::Footpr
     project
         .component(f.component)
         .and_then(|c| c.library_footprint.as_ref())
-        .and_then(|lf| lf.definition.rules)
+        .and_then(|lf| lf.definition.rules.clone())
         .unwrap_or_default()
 }
 

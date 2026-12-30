@@ -7,6 +7,7 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`Session`, `commands()`)
 //! - crates/mcp/src/document_hub.rs (several open designs)
+//! - crates/mcp/src/tool_files.rs (byte blobs for browser download)
 #![warn(missing_docs)]
 mod document_hub;
 #[cfg(not(target_arch = "wasm32"))]

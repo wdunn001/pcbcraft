@@ -4060,6 +4060,7 @@ dependencies = [
 name = "pcbcraft-library"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hayro",
  "hmac",
  "keyring",

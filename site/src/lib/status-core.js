@@ -11,6 +11,7 @@ import {
   MATURITY_LABELS,
   NO_RELEASE_NOTICE,
   OWNER_UNTESTED_MARK,
+  PROOF_LABELS,
   STALE_AFTER_DAYS,
   STATE_LABELS,
 } from '../data/status-definitions.ts';
@@ -23,11 +24,17 @@ export {
   STATE_LABELS,
 };
 
-/** State and maturity pill text for one feature row from the snapshot. */
+/**
+ * Pill text for one feature row from the snapshot. A value that is only the default is null and
+ * gets no pill: `alpha` is what an entry has when nobody set a level, and `unlinked` is what it
+ * has when no issue is linked.
+ */
 export function badgeLabelsForFeature(feature) {
+  const { state, maturity, proof } = feature ?? {};
   return {
-    state: STATE_LABELS[feature.state] ?? feature.state,
-    maturity: MATURITY_LABELS[feature.maturity] ?? feature.maturity,
+    state: !state || state === 'unlinked' ? null : (STATE_LABELS[state] ?? state),
+    maturity: maturity === 'beta' || maturity === 'stable' ? MATURITY_LABELS[maturity] : null,
+    proof: proof === 'tested' ? PROOF_LABELS.tested : null,
   };
 }
 

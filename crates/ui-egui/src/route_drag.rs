@@ -25,12 +25,13 @@ impl End {
 
 /// One end of a route the pointer has hold of.
 ///
-/// A pad is named by its footprint and pad number. A via has no such name,
+/// A pad is named by its footprint, its pad number and where it sits, since
+/// several pads may share a number. A via has no such name,
 /// so it travels as the point it sits at and the net it carries, which is
 /// the other form `track.route` accepts.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum RouteEnd {
-    Pad(Id, String),
+    Pad(Id, String, Point),
     Via(Point, Id),
 }
 
@@ -38,7 +39,9 @@ impl RouteEnd {
     /// This end as `track.route` wants it.
     fn as_param(&self) -> Value {
         match self {
-            RouteEnd::Pad(id, pad) => json!({"footprint": id, "pad": pad}),
+            RouteEnd::Pad(id, pad, near) => {
+                json!({"footprint": id, "pad": pad, "near": {"x": near.x, "y": near.y}})
+            }
             RouteEnd::Via(at, _) => json!({"x": at.x, "y": at.y}),
         }
     }
@@ -54,7 +57,7 @@ impl RouteEnd {
     /// The pad this end names, when it names one.
     fn pad(&self) -> Option<(Id, &str)> {
         match self {
-            RouteEnd::Pad(id, pad) => Some((*id, pad.as_str())),
+            RouteEnd::Pad(id, pad, _) => Some((*id, pad.as_str())),
             RouteEnd::Via(..) => None,
         }
     }
@@ -65,7 +68,7 @@ impl RouteEnd {
     /// the pad rather than on the end that names it.
     pub(crate) fn net_on(&self, project: &Project) -> Option<Id> {
         match self {
-            RouteEnd::Pad(id, pad) => project
+            RouteEnd::Pad(id, pad, _) => project
                 .footprint(*id)
                 .and_then(|f| f.pads.iter().find(|p| &p.number == pad))
                 .and_then(|p| p.net),
@@ -79,7 +82,9 @@ impl RouteEnd {
     /// end was picked. A via already travels as its point.
     pub(crate) fn position(&self, project: &Project) -> Option<Point> {
         match self {
-            RouteEnd::Pad(id, pad) => project.footprint(*id).and_then(|f| f.pad_position(pad)),
+            RouteEnd::Pad(id, pad, near) => project
+                .footprint(*id)
+                .and_then(|f| f.pad_nearest(pad, *near).map(|p| f.pad_world_position(p))),
             RouteEnd::Via(at, _) => Some(*at),
         }
     }
@@ -133,6 +138,18 @@ fn mode_label(mode: &str) -> String {
 const GRAB: f64 = 8.0;
 
 impl App {
+    /// The route end on the pad of this number nearest `at`: a number may sit
+    /// on several pads, and copper starts at the one pointed at.
+    pub(super) fn pad_end(&self, id: Id, number: &str, at: Point) -> Option<RouteEnd> {
+        let footprint = self.project.footprint(id)?;
+        let pad = footprint.pad_nearest(number, at)?;
+        Some(RouteEnd::Pad(
+            id,
+            number.into(),
+            footprint.pad_world_position(pad),
+        ))
+    }
+
     /// Pick whichever end of a route the press at `pos` lands on.
     ///
     /// # Rules
@@ -147,8 +164,9 @@ impl App {
     /// - `crates/ui-egui/src/canvas.rs` (`pick_pad`, `pick_via`)
     pub(super) fn pick_route_end(&self, pos: Point, zoom: f32) -> Option<RouteEnd> {
         let pad = self.pick_pad(pos, zoom).and_then(|(id, number)| {
-            let at = self.project.footprint(id)?.pad_position(&number)?;
-            Some((at.distance(pos), RouteEnd::Pad(id, number)))
+            let end = self.pad_end(id, &number, pos)?;
+            let at = end.position(&self.project)?;
+            Some((at.distance(pos), end))
         });
         let via = self.pick_via(pos, zoom).and_then(|id| {
             let v = self.project.board.vias.iter().find(|v| v.id == id)?;
@@ -330,14 +348,13 @@ impl App {
             let net = from.net_on(&self.project);
             if let Some((other, number)) = self.pick_pad(to, camera.zoom)
                 && let Some(of) = self.project.footprint(other)
-                && let Some(op) = of.pads.iter().find(|p| p.number == number)
+                && let Some(op) = of.pad_nearest(&number, to)
                 && net.is_some()
                 && op.net == net
-                && *from != RouteEnd::Pad(other, number.clone())
-                && let Some(centre) = of.pad_position(&number)
+                && from.pad() != Some((other, number.as_str()))
             {
                 painter.circle_stroke(
-                    camera.screen(centre, rect),
+                    camera.screen(of.pad_world_position(op), rect),
                     (op.diameter as f32 * camera.zoom / 2.0) + 4.0,
                     Stroke::new(2.0, accent),
                 );
