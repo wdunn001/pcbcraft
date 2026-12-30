@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseFeatures } from '../src/lib/features-core.js';
+import { badgeLabelsForFeature } from '../src/lib/status-core.js';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const yaml = readFileSync(here('../src/data/features.yaml'), 'utf8');
@@ -35,6 +36,27 @@ test('guided_tours_summary_matches_spotlight_story_scope', () => {
   );
 });
 
+const designClaimWithoutBrowserStory = (summary) => `- area: assistant
+  name: Assistant panel
+  summary: ${summary}
+  status: browser
+  evidence: [test:a_newcomer_asks_the_assistant_to_add_a_resistor]
+`;
+
+for (const summary of [
+  'Ask it to change the design.',
+  'Ask it to change your design.',
+  'You can edit the board here.',
+  'You can edit your board here.',
+]) {
+  test(`browser_status_rejects_design_claim_without_a_browser_story: ${summary}`, () => {
+    assert.throws(
+      () => parseFeatures(designClaimWithoutBrowserStory(summary), opts),
+      /design changes without a browser story/,
+    );
+  });
+}
+
 test('browser_status_cannot_claim_design_changes_without_a_browser_story', () => {
   const bad = `- area: assistant
   name: Assistant panel
@@ -43,4 +65,50 @@ test('browser_status_cannot_claim_design_changes_without_a_browser_story', () =>
   evidence: [test:a_newcomer_asks_the_assistant_to_add_a_resistor, test:a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser]
 `;
   assert.throws(() => parseFeatures(bad, opts), /design changes without a browser story/);
+});
+
+test('edits_survive_a_reload_summary_matches_recovery_behavior', () => {
+  const list = parseFeatures(yaml, opts);
+  const entry = list.find((e) => e.area === 'browser' && e.name === 'Edits survive a reload');
+  assert.ok(entry, 'Edits survive a reload entry should exist');
+  assert.doesNotMatch(
+    entry.summary,
+    /opens it again after a reload[^.]*recovery storage is off/i,
+    'reopening should not be tied to recovery storage being off',
+  );
+  const evidence = (entry.evidence ?? []).map(String);
+  for (const id of [
+    'test:a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design',
+    'test:a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large',
+  ]) {
+    assert.ok(evidence.includes(id), `missing warning evidence ${id}`);
+  }
+});
+
+test('net_class_decoupling_limit_doc_matches_the_field', () => {
+  const text = readFileSync(here('../../docs/page-layouts.md'), 'utf8');
+  assert.ok(
+    text.includes('Use default button returns it to the project default'),
+    'page-layouts should describe the Use default control',
+  );
+  assert.ok(
+    !text.includes('follow the project default shown beside the field'),
+    'page-layouts should not say the project default stays beside the field after a class limit is set',
+  );
+});
+
+test('a_default_value_gets_no_badge', () => {
+  const none = { state: null, maturity: null, proof: null };
+  assert.deepEqual(badgeLabelsForFeature({ state: 'unlinked', maturity: 'alpha', proof: 'no-test' }), none);
+  assert.deepEqual(badgeLabelsForFeature(undefined), none);
+  assert.deepEqual(badgeLabelsForFeature({ state: 'built', maturity: 'beta', proof: 'tested' }), {
+    state: 'Built',
+    maturity: 'Beta',
+    proof: 'Tested',
+  });
+});
+
+test('no_entry_fills_in_the_default_maturity', () => {
+  const filled = parseFeatures(yaml, opts).filter((e) => e.maturity !== undefined && !['beta', 'stable'].includes(e.maturity));
+  assert.deepEqual(filled.map((e) => e.name), [], 'leave maturity out unless the owner set beta or stable');
 });

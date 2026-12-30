@@ -209,12 +209,37 @@ fn ui_sources(dir: &std::path::Path, base: &std::path::Path) -> Vec<(String, Str
     out
 }
 
+/// Each listed function must appear in converted-fns.txt and carry no string
+/// literals in UI text calls.
+fn converted_fns_have_no_literals(fns: &[(&str, &str)]) -> Result<(), String> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let listed = pcbcraft_text::scan::converted_fns();
+    for (file, function) in fns {
+        assert!(
+            listed.contains(&(file.to_string(), function.to_string())),
+            "{file} {function} is listed in converted-fns.txt"
+        );
+        let text = std::fs::read_to_string(src.join(file)).map_err(|e| e.to_string())?;
+        let body = pcbcraft_text::scan::fn_body(&text, function)
+            .ok_or_else(|| format!("{file}: no fn {function}"))?;
+        let hits = pcbcraft_text::scan::literal_violations(body);
+        if !hits.is_empty() {
+            return Err(format!(
+                "{file} {function}: literal text outside the catalog: {hits:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn no_user_visible_literal_outside_the_catalog() -> Result<(), String> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let files = ui_sources(&src, &src);
     assert!(!files.is_empty(), "the ui sources were found");
-    let problems = pcbcraft_text::scan::problems(&files);
+    let catalog = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/strings/en.json");
+    let english_json = std::fs::read_to_string(&catalog).map_err(|e| e.to_string())?;
+    let problems = pcbcraft_text::scan::problems(&english_json, &files);
     assert!(
         problems.is_empty(),
         "text must come from the catalog (crates/text/strings/en.json):\n{}",
@@ -225,8 +250,7 @@ fn no_user_visible_literal_outside_the_catalog() -> Result<(), String> {
 
 #[test]
 fn board_layout_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "stackup_section"),
         ("lib.rs", "holes_section"),
         ("lib.rs", "fiducials_section"),
@@ -239,37 +263,23 @@ fn board_layout_strings_are_all_catalog_keys() -> Result<(), String> {
         ("canvas.rs", "paint_board"),
         ("canvas.rs", "canvas_click"),
         ("board3d.rs", "show"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn schematic_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "nets_tab"),
         ("lib.rs", "object_detail_rows"),
         ("lib.rs", "type_note"),
         ("lib.rs", "empty_state"),
         ("canvas.rs", "paint_schematic"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn library_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("library.rs", "request"),
         ("library.rs", "search"),
         ("library.rs", "poll"),
@@ -277,90 +287,55 @@ fn library_strings_are_all_catalog_keys() -> Result<(), String> {
         ("library.rs", "library_preview"),
         ("authoring.rs", "library_editor"),
         ("authoring.rs", "project_library"),
-        ("authoring.rs", "library_collections_page"),
         ("authoring.rs", "graphic"),
         ("authoring.rs", "add_graphic"),
         ("lib.rs", "browser"),
         ("lib.rs", "library_starter_symbols"),
         ("library_quality.rs", "quality_badge"),
         ("library_quality.rs", "refresh_footprint_quality"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn rules_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("analyze/rules.rs", "analyze_rule_sets_center"),
         ("lib.rs", "param_help"),
         ("lib.rs", "field_help"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn checks_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "checks_view"),
         ("lib.rs", "human_code"),
         ("lib.rs", "custom_heading"),
         ("lib.rs", "custom_measure_line"),
         ("lib.rs", "empty_state"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn settings_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [("lib.rs", "settings_tab"), ("lib.rs", "shortcuts")] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    converted_fns_have_no_literals(&[("lib.rs", "settings_tab"), ("lib.rs", "shortcuts")])
 }
 
 #[test]
 fn docks_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "dock_frame"),
-        ("lib.rs", "workbench_tabs"),
+        ("workbench_dock.rs", "doc_title"),
+        ("workbench_dock.rs", "doc_tip"),
         ("lib.rs", "builds_tab"),
         ("lib.rs", "shortcut_rows"),
         ("lib.rs", "command_tip"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn dialogs_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "start_home"),
         ("lib.rs", "execute_palette_params"),
         ("lib.rs", "params_template"),
@@ -382,13 +357,7 @@ fn dialogs_strings_are_all_catalog_keys() -> Result<(), String> {
         ("lib.rs", "write_uv_print_files"),
         ("lib.rs", "write_job_file"),
         ("lib.rs", "capture"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
@@ -920,7 +889,7 @@ fn a_newcomer_generates_fabrication_files_from_the_file_menu() -> Result<(), Str
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, "Generate fabrication files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    super::export::confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         app.project
             .artifacts
@@ -2123,16 +2092,16 @@ fn a_newcomer_switches_view_with_the_keyboard_only() -> Result<(), String> {
 /// Known unnamed controls, as a count per role: `role | count | #issue | reason`.
 const EXEMPTIONS: &str = include_str!("accessible-name-exemptions.txt");
 
-fn prepare_library_collections(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+fn prepare_library_sources(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     TALL_SCREEN.with(|tall| tall.set(true));
     app.change_tab(Tab::Library);
-    app.libws.page = library_workspace::Page::Collections;
+    app.libws.page = library_workspace::Page::Sources;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())
 }
 
 fn footprint_editor_with_expanded_pad(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    prepare_library_collections(ctx, app)?;
+    prepare_library_sources(ctx, app)?;
     tap_id(ctx, app, "button:New footprint")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(ctx, app, "Pad 1 · Plated through-hole")?;
@@ -2140,7 +2109,7 @@ fn footprint_editor_with_expanded_pad(ctx: &egui::Context, app: &mut App) -> Res
 }
 
 fn footprint_generate_wizard(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    prepare_library_collections(ctx, app)?;
+    prepare_library_sources(ctx, app)?;
     authoring::tests::tap(ctx, app, "Generate footprint")?;
     Ok(())
 }
@@ -2787,6 +2756,317 @@ fn a_newcomer_sees_the_mark_on_the_start_page() -> Result<(), String> {
     Ok(())
 }
 
+fn send_text(ctx: &egui::Context, app: &mut App, text: &str) {
+    for ch in text.chars() {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::Text(ch.to_string())],
+            egui::Modifiers::NONE,
+        );
+    }
+}
+
+fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+#[test]
+fn a_newcomer_places_a_part_with_the_keyboard_only() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("new_design", json!({}));
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let before = shared
+        .lock()
+        .map_err(|_| "session unavailable")?
+        .project
+        .components
+        .len();
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    frame(&ctx, &mut app, vec![key_event(egui::Key::K, ctrl)], ctrl);
+    assert!(app.command_open, "Ctrl+K opens the command console");
+    send_text(&ctx, &mut app, "component.add");
+    frame(
+        &ctx,
+        &mut app,
+        vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        app.command, "component.add",
+        "Enter loads the command that was typed"
+    );
+    let params =
+        r#"{"kind":"resistor","reference":"R1","value":"1k","position":{"x":50.0,"y":40.0}}"#;
+    frame(&ctx, &mut app, vec![key_event(egui::Key::A, ctrl)], ctrl);
+    send_text(&ctx, &mut app, params);
+    frame(
+        &ctx,
+        &mut app,
+        vec![key_event(egui::Key::Enter, ctrl)],
+        ctrl,
+    );
+    let after = shared
+        .lock()
+        .map_err(|_| "session unavailable")?
+        .project
+        .components
+        .len();
+    assert_eq!(
+        after,
+        before + 1,
+        "the command console places one part without the pointer: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn high_contrast_preference_persists_and_applies() -> Result<(), String> {
+    let prefs = Preferences {
+        high_contrast: true,
+        ..Preferences::default()
+    };
+    let text = serde_json::to_string(&prefs).map_err(|e| e.to_string())?;
+    let back: Preferences = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    assert!(back.high_contrast, "high contrast survives a restart");
+    let (ctx, mut app) = practice_app();
+    app.preferences.high_contrast = true;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let ring = app.focus_ring_colour();
+    let accent = app.accent();
+    assert_ne!(
+        ring, accent,
+        "high contrast moves the focus ring off the accent colour"
+    );
+    assert!(
+        crate::contrast::contrast_ratio(ring, theme::Tokens::for_appearance(true, true).panel)
+            >= 3.0,
+        "focus ring meets non-text contrast on panels"
+    );
+    Ok(())
+}
+
+#[test]
+fn layer_and_net_colours_carry_a_second_cue_on_canvas_and_in_the_tree() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "layers".to_owned();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let top_row = t!("tree.layer.top", n = 1);
+    let bottom_row = t!("tree.layer.bottom", n = 2);
+    assert!(
+        tree_swatch_cue_painted(&ctx, &mut app, &top_row, &t!("tree.layer.cue.top"))?,
+        "the top copper row shows T on its swatch"
+    );
+    assert!(
+        tree_swatch_cue_painted(&ctx, &mut app, &bottom_row, &t!("tree.layer.cue.bottom"))?,
+        "the bottom copper row shows B on its swatch"
+    );
+    let gnd_id = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "GND")
+        .ok_or("the sample board names a GND net")?
+        .id;
+    let net_cue = theme::colour_digit_cue(gnd_id);
+    app.run(
+        "track.add",
+        json!({
+            "net": gnd_id,
+            "start": {"x": 15.0, "y": 25.0},
+            "end": {"x": 45.0, "y": 25.0},
+            "width": 0.25,
+            "layer": "B.Cu"
+        }),
+    );
+    app.refresh();
+    assert!(
+        tree_swatch_cue_painted(&ctx, &mut app, "GND", &net_cue)?,
+        "the GND net row shows its digit on the swatch"
+    );
+    app.selected = None;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let back = app.colours().canvas.back;
+    let rgb = [back.r(), back.g(), back.b()];
+    let segments = board_line_segment_count(&app, &output, rgb);
+    assert!(
+        segments > 4,
+        "bottom copper tracks are dashed so layer is not colour alone: {segments} segments"
+    );
+    assert!(
+        paints_exact_text_on_board(&app, &output, &net_cue),
+        "the layout canvas paints a net digit on the board besides track colour"
+    );
+    let board = layout_board_rect(&app);
+    let ink = app.colours().ink;
+    let mut digit_alpha = None;
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(text) = &clipped.shape
+            && text.galley.text() == net_cue
+            && board.contains(text.pos)
+        {
+            let [r, g, b, a] = text.fallback_color.to_srgba_unmultiplied();
+            let [ir, ig, ib, _] = ink.to_srgba_unmultiplied();
+            assert!(
+                r.abs_diff(ir) > 3 || g.abs_diff(ig) > 3 || b.abs_diff(ib) > 3,
+                "the net digit is not painted in silkscreen ink"
+            );
+            digit_alpha = Some(a);
+        }
+    }
+    let _ = digit_alpha.ok_or("the net digit should be painted on the board")?;
+    app.run(
+        "via.place",
+        json!({
+            "net": gnd_id,
+            "position": {"x": 30.0, "y": 25.0},
+            "diameter": 0.6,
+            "drill": 0.3
+        }),
+    );
+    app.refresh();
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let via_at = canvas_screen(&app, pcbcraft_geom::Point::new(30.0, 25.0));
+    let mut via_idx = None;
+    let mut text_idx = None;
+    for (i, clipped) in output.shapes.iter().enumerate() {
+        if let egui::Shape::Text(text) = &clipped.shape
+            && text.galley.text() == net_cue
+            && board.contains(text.pos)
+        {
+            text_idx = Some(i);
+        }
+        if let egui::Shape::Circle(c) = &clipped.shape
+            && board.contains(c.center)
+            && c.center.distance(via_at) <= 4.0
+        {
+            via_idx = Some(i);
+        }
+    }
+    let via_idx = via_idx.ok_or("a via circle should be painted on the board")?;
+    let text_idx = text_idx.ok_or("the net digit should be painted on the board")?;
+    assert!(
+        text_idx > via_idx,
+        "the net digit is painted above the via, not under it"
+    );
+    let bottom_longest = longest_copper_dash_near_y(&app, &output, rgb, 25.0)?;
+    press_on(&ctx, &mut app, "side:top/copper", egui::Key::F);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let marks = canvas_marks_of(&app, &output, rgb);
+    let ghosted: Vec<u8> = marks.iter().copied().filter(|a| *a < 255).collect();
+    assert!(
+        !ghosted.is_empty(),
+        "bottom copper ghosts when another layer is focused"
+    );
+    let dash_alpha = ghosted[0];
+    let digit_alpha = output
+        .shapes
+        .iter()
+        .find_map(|clipped| {
+            if let egui::Shape::Text(text) = &clipped.shape
+                && text.galley.text() == net_cue
+                && board.contains(text.pos)
+            {
+                Some(text.fallback_color.to_srgba_unmultiplied()[3])
+            } else {
+                None
+            }
+        })
+        .ok_or("the net digit should still be visible when the layer is ghosted")?;
+    assert_eq!(
+        digit_alpha, dash_alpha,
+        "the net digit fades with its ghosted track"
+    );
+    press_on(&ctx, &mut app, "side:top/copper", egui::Key::F);
+    assert_eq!(
+        app.focus_layer, None,
+        "F again brings every layer back to full strength"
+    );
+    app.run("board.stackup_add_pair", json!({"after": "F.Cu"}));
+    app.refresh();
+    app.run(
+        "track.add",
+        json!({
+            "net": gnd_id,
+            "start": {"x": 15.0, "y": 10.0},
+            "end": {"x": 45.0, "y": 10.0},
+            "width": 0.25,
+            "layer": "In1.Cu"
+        }),
+    );
+    app.refresh();
+    app.selected = None;
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // Inner copper has its own colour, not the bottom one.
+    let inner = app.copper_layer_base(pcbcraft_doc::Layer::from_index(1)?);
+    let inner_rgb = [inner.r(), inner.g(), inner.b()];
+    let inner_longest = longest_copper_dash_near_y(&app, &output, inner_rgb, 10.0)?;
+    assert!(
+        inner_longest < bottom_longest,
+        "inner copper dashes are shorter than bottom dashes: inner {inner_longest}, bottom {bottom_longest}"
+    );
+    Ok(())
+}
+
+/// Longest on-screen dash segment painted in one copper colour near a world y.
+fn longest_copper_dash_near_y(
+    app: &App,
+    output: &egui::FullOutput,
+    rgb: [u8; 3],
+    world_y: f64,
+) -> Result<f32, String> {
+    fn near(c: egui::Color32, rgb: [u8; 3]) -> bool {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        let close = |x: u8, y: u8| x.abs_diff(y) <= 3;
+        a > 0 && close(r, rgb[0]) && close(g, rgb[1]) && close(b, rgb[2])
+    }
+    let canvas = app.canvas_rect;
+    let mut best = 0.0f32;
+    for clipped in &output.shapes {
+        if let egui::Shape::LineSegment { stroke, points } = &clipped.shape {
+            if !near(stroke.color, rgb) {
+                continue;
+            }
+            let mid = app.pcb.world(
+                egui::pos2(
+                    (points[0].x + points[1].x) * 0.5,
+                    (points[0].y + points[1].y) * 0.5,
+                ),
+                canvas,
+            );
+            if (mid.y - world_y).abs() > 1.0 {
+                continue;
+            }
+            let len = points[0].distance(points[1]);
+            if len > best {
+                best = len;
+            }
+        }
+    }
+    if best > 0.0 {
+        Ok(best)
+    } else {
+        Err(format!("no copper dash segments near y={world_y}"))
+    }
+}
+
 #[test]
 fn a_newcomer_in_the_browser_is_told_when_export_is_not_available_yet() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -2812,6 +3092,66 @@ fn a_newcomer_in_the_browser_is_told_when_export_is_not_available_yet() -> Resul
             "{tool} must not write a file in the browser"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_inspector_lengths_in_mils() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    assert!(
+        app.tool_call(
+            "track.route",
+            json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
+        ),
+        "route a track to inspect: {}",
+        app.message
+    );
+    app.change_tab(Tab::Files);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "mil")?;
+    assert_eq!(app.project.unit, "mil", "the units are stored");
+    let (track, width) = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| (t.id, t.width))
+        .ok_or_else(|| {
+            format!(
+                "the practice board should have a track to inspect: {}",
+                app.message
+            )
+        })?;
+    app.change_tab(Tab::Pcb);
+    app.select(Some(track));
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let formatted = pcbcraft_text::format_length_mm(width, "mil");
+    assert!(
+        formatted.contains("mil"),
+        "the formatted width should name mils: {formatted}"
+    );
+    let width_note = object_detail_rows(&app.project, track)
+        .into_iter()
+        .find(|(name, _)| name == &t!("schematic.object_detail_rows.width"))
+        .map(|(_, value)| value)
+        .ok_or("the properties should have a width row")?;
+    assert!(
+        width_note.starts_with(&formatted),
+        "the width row should start with {formatted}: {width_note}"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, &width_note)?,
+        "the properties panel should show the track width in mils ({width_note}): {}",
+        app.message
+    );
     Ok(())
 }
 

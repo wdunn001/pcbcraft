@@ -41,6 +41,7 @@ mod guide_check;
 mod guide_reference;
 mod i18n;
 mod lint;
+mod package_helpers;
 mod packaging_id;
 mod release_signing;
 mod status_data;
@@ -357,13 +358,22 @@ fn test(without_stories: bool) -> Result<(), String> {
     // Exports stamp the creation time to the second, so tests that compare two
     // exports fail when the clock ticks between them. A fixed source date, the
     // standard reproducible-build setting, makes every test run see one time.
-    let pinned = [SOURCE_DATE];
+    let programs = if without_stories {
+        None
+    } else {
+        Some(build_story_programs()?)
+    };
+    let mut pinned = vec![SOURCE_DATE];
+    if let Some(programs) = &programs {
+        pinned.push((STORY_PROGRAMS, programs.as_str()));
+    }
     // Only CI passes a plan; `cargo xtask test` without the flag runs everything.
-    let plan = if without_stories {
+    let mut plan = if without_stories {
         ci_plan()?
     } else {
         ci_select::Plan::full("local run")
     };
+    plan.strip_standalone_packages();
     if has_cargo_subcommand("nextest") {
         let filter = test_partition::unit_filter(&plan);
         let mut args = vec![
@@ -440,7 +450,10 @@ fn shots_tests() -> Result<(), String> {
 fn ci_plan() -> Result<ci_select::Plan, String> {
     match std::env::var("PCB_CI_PLAN") {
         Ok(text) if !text.trim().is_empty() => {
-            serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))
+            let mut plan: ci_select::Plan =
+                serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))?;
+            plan.strip_standalone_packages();
+            Ok(plan)
         }
         _ => Ok(ci_select::Plan::full("no plan given")),
     }
@@ -488,6 +501,8 @@ fn ci_select_run(args: &[String]) -> Result<(), String> {
             baseline.as_deref(),
         )
     };
+    let mut plan = plan;
+    plan.strip_standalone_packages();
     let text = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
     println!("{text}");
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
@@ -586,6 +601,39 @@ fn e2e(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Names the folder [`build_story_programs`] filled, for the story that starts them.
+const STORY_PROGRAMS: &str = "PCBCRAFT_STORY_PROGRAMS";
+
+/// Builds the two programs the coding agent story starts and returns their folder.
+///
+/// # Rules
+/// - Every run that includes the assistant stories calls this first and passes the folder
+///   on as [`STORY_PROGRAMS`]. `cargo test` builds no program of another package.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/e2e/assistant.rs
+pub(crate) fn build_story_programs() -> Result<String, String> {
+    // Both programs are named: `--bin` filters over all the selected packages.
+    cargo(&[
+        "build",
+        "--locked",
+        "-p",
+        "pcbcraft-cli",
+        "-p",
+        "pcbcraft-ui-egui",
+        "--bin",
+        "pcbcraft-cli",
+        "--bin",
+        "acp_test_agent",
+    ])?;
+    let root = root()?;
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => root.join(dir),
+        None => root.join("target"),
+    };
+    Ok(target.join("debug").to_string_lossy().into_owned())
+}
+
 /// Runs the stories of the plan, or the `k/n` part of them.
 fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), String> {
     let dir = root()?.join("target").join("e2e");
@@ -596,7 +644,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
     let _ = std::fs::remove_file(&walk);
     let touch_log = touch.to_string_lossy();
     let walk_log = walk.to_string_lossy();
-    let envs = [
+    let mut envs = vec![
         SOURCE_DATE,
         ("PCBCRAFT_E2E_TOUCH_LOG", &*touch_log),
         ("PCBCRAFT_E2E_WALK_LOG", &*walk_log),
@@ -605,6 +653,17 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         println!("e2e: this change needs no story");
         return Ok(());
     };
+    let programs = if ["assistant", "assistant_agents"]
+        .iter()
+        .any(|module| test_partition::runs_story_module(plan, module))
+    {
+        Some(build_story_programs()?)
+    } else {
+        None
+    };
+    if let Some(programs) = &programs {
+        envs.push((STORY_PROGRAMS, programs.as_str()));
+    }
     if !has_cargo_subcommand("nextest") {
         if shard.is_some() {
             return Err("--shard needs cargo-nextest".into());
@@ -620,6 +679,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "a_newcomer_",
                 "e2e_audit_walk",
                 "the_ui_suite_leaves_the_real_configuration_folder_untouched",
+                "the_library_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
         );
@@ -1427,9 +1487,11 @@ fn strings(mode: Option<&str>) -> Result<(), String> {
         }
         Some("check") => {
             let root = root()?;
+            let english_path = root.join("crates/text/strings/en.json");
+            let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
             let strings_dir = root.join("crates/text/strings");
             let ui_src = root.join("crates/ui-egui/src");
-            let count = check_strings_with(ENGLISH, &strings_dir, &ui_src)?;
+            let count = check_strings_with(&english_json, &strings_dir, &ui_src)?;
             println!("strings check: {count} keys, catalog clean");
             Ok(())
         }
@@ -1449,6 +1511,9 @@ fn extract_english_lines(english_json: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Compare locale files and `t!("…")` uses in ui-egui against one English catalog
+/// snapshot. `english_json` must be the on-disk `strings/en.json`, not the compile-time
+/// embed, so a cached `pcbcraft-text` build cannot drift from the catalog files.
 fn check_strings_with(
     english_json: &str,
     strings_dir: &Path,
@@ -1485,7 +1550,7 @@ fn check_strings_with(
     }
     let mut files = Vec::new();
     collect_rs(ui_src, ui_src, &mut files)?;
-    problems.extend(scan::problems(&files));
+    problems.extend(scan::problems(english_json, &files));
     if problems.is_empty() {
         Ok(english.len())
     } else {

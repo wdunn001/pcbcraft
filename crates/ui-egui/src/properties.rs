@@ -621,7 +621,7 @@ impl App {
                         )
                         .clicked()
                     {
-                        self.open_library_collections();
+                        self.open_library_browse();
                         self.library.kind = true;
                         self.library.pending = None;
                         self.library.path.clear();

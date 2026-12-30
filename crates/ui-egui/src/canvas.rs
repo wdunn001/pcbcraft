@@ -14,7 +14,7 @@
 //! - crates/ui-egui/src/arrange.rs
 //!
 use super::*;
-use egui::{Pos2, Sense};
+use egui::{Align2, Color32, Pos2, Sense};
 use pcbcraft_doc::{Component, Id, Layer, PinRef, Project};
 use text_style::{TextRole, font_mm, role_font};
 
@@ -26,7 +26,7 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 /// Gap between a part's drawn box (with its labels) and its selection outline, in points.
-const OUTLINE_MARGIN: f32 = 9.0;
+pub(crate) const OUTLINE_MARGIN: f32 = 9.0;
 
 /// Distance from a part's centre to its reference and value text, in points.
 fn symbol_label_offset(c: &Component, zoom: f32) -> f32 {
@@ -50,23 +50,204 @@ fn symbol_label_offset(c: &Component, zoom: f32) -> f32 {
     }
 }
 
+/// Radius of the circle on each schematic pin, in points.
+const PIN_RADIUS: f32 = 3.5;
+
+/// Which of the sheet's text colours a symbol label takes.
+#[derive(Clone, Copy)]
+enum LabelInk {
+    Text,
+    Muted,
+    Pin,
+}
+
+/// One piece of text a schematic part draws, placed on screen.
+struct SymbolLabel {
+    at: Pos2,
+    anchor: Align2,
+    text: String,
+    role: TextRole,
+    ink: LabelInk,
+}
+
+/// Every text a schematic part draws: pin names and numbers, reference and value.
+///
+/// # Rules
+/// - The one place that places symbol text. `App::symbol` paints this list and
+///   `symbol_outline` measures it, so the outline cannot miss a label.
+fn symbol_labels(c: &Component, camera: Camera, rect: Rect, p: &Project) -> Vec<SymbolLabel> {
+    let at = |local: Point| camera.screen(c.position.offset(local.rotate(-c.rotation)), rect);
+    let center = camera.screen(c.position, rect);
+    let mut labels = Vec::new();
+    let mut add = |at: Pos2, anchor: Align2, text: &str, role: TextRole, ink: LabelInk| {
+        labels.push(SymbolLabel {
+            at,
+            anchor,
+            text: text.to_owned(),
+            role,
+            ink,
+        });
+    };
+    if let Some(library) = &c.library_symbol {
+        for pin in library.definition.pins.iter().filter(|p| {
+            (p.unit == 0 && library.unit == 1 || p.unit == library.unit)
+                && p.body_style <= 1
+                && p.name != "~"
+                && !p.name.is_empty()
+        }) {
+            let label_at = if pin.visible {
+                pin.stem_end()
+            } else {
+                pin.position
+            };
+            // The name reads inside the body: right-aligned and left of the
+            // stem end for a pin on the right, hung below it for a pin on top.
+            let stem = at(pin.stem_end()) - at(pin.position);
+            let (anchor, shift) = if stem.x.abs() >= stem.y.abs() {
+                if stem.x < 0.0 {
+                    (Align2::RIGHT_BOTTOM, Vec2::new(-3.0, -3.0))
+                } else {
+                    (Align2::LEFT_BOTTOM, Vec2::new(3.0, -3.0))
+                }
+            } else if stem.y > 0.0 {
+                (Align2::LEFT_TOP, Vec2::new(3.0, 3.0))
+            } else {
+                (Align2::LEFT_BOTTOM, Vec2::new(3.0, -3.0))
+            };
+            add(
+                at(label_at) + shift,
+                anchor,
+                &pin.name,
+                TextRole::PinName,
+                LabelInk::Muted,
+            );
+        }
+    } else if c.kind == "led" {
+        for (x, name) in [(-3.6, "A"), (3.6, "K")] {
+            add(
+                at(Point::new(x, 1.4)),
+                Align2::CENTER_TOP,
+                name,
+                TextRole::PinName,
+                LabelInk::Text,
+            );
+        }
+    }
+    let is_connector = c.library_symbol.is_none() && c.kind == "connector";
+    for pin in &c.pins {
+        let position = at(pin.offset);
+        let toward = center - position;
+        let spot = if toward.x.abs() >= toward.y.abs() {
+            position + Vec2::new(toward.x.signum() * 7.0, -10.0)
+        } else {
+            position + Vec2::new(9.0, toward.y.signum() * 9.0)
+        };
+        add(
+            spot,
+            Align2::CENTER_CENTER,
+            &pin.number,
+            TextRole::PinNumber,
+            LabelInk::Pin,
+        );
+        if is_connector {
+            // A connector names each pin by the net it carries.
+            let generic = pin.name.len() <= 1 || pin.name.starts_with("Pin");
+            let name = match pin.net {
+                Some(net) if generic => p.net_name(net).to_string(),
+                _ => pin.name.clone(),
+            };
+            add(
+                at(Point::new(pin.offset.x.signum() * 2.7, 0.0)),
+                if toward.x.signum() > 0.0 {
+                    Align2::LEFT_CENTER
+                } else {
+                    Align2::RIGHT_CENTER
+                },
+                &name,
+                TextRole::PinName,
+                LabelInk::Text,
+            );
+        }
+    }
+    let label_offset = symbol_label_offset(c, camera.zoom);
+    add(
+        center - Vec2::new(0.0, label_offset),
+        Align2::CENTER_BOTTOM,
+        &c.reference,
+        TextRole::Reference,
+        LabelInk::Text,
+    );
+    add(
+        center + Vec2::new(0.0, label_offset),
+        Align2::CENTER_TOP,
+        &c.value,
+        TextRole::Value,
+        LabelInk::Text,
+    );
+    labels
+}
+
+/// Boxes around what a built-in symbol draws besides its pins, as left, top, right and
+/// bottom in millimetres on the part's own axes. `App::symbol` draws these shapes.
+fn builtin_body(kind: &str) -> &'static [[f64; 4]] {
+    const LEADS: [f64; 4] = [-5.0, 0.0, 5.0, 0.0];
+    match kind {
+        "capacitor" => &[LEADS, [-0.7, -2.0, 0.7, 2.0]],
+        // The body, then the emission arrows above it.
+        "led" => &[LEADS, [-2.0, -2.0, 2.0, 2.0], [0.0, -3.9, 3.2, -2.4]],
+        "test_point" => &[[-5.0, 0.0, 0.0, 0.0], [-1.6, -1.6, 1.6, 1.6]],
+        "connector" => &[LEADS, [-3.5, -2.5, 3.5, 2.5]],
+        _ => &[LEADS, [-3.0, -1.0, 3.0, 1.0]],
+    }
+}
+
 /// Screen box of a drawn schematic part and its selection outline.
 ///
 /// Returns `(drawn, outline)`. `drawn` is the symbol body and pins. `outline`
-/// adds reference, value, and margin. `c` is the part at the sheet position.
+/// adds every text the part draws and a margin. `c` is the part at the sheet
+/// position.
 ///
 /// # Rules
 /// - One place computes the outline. Painting and resize drags use the same box.
-pub(crate) fn symbol_outline(c: &Component, camera: Camera, rect: Rect) -> (Rect, Rect) {
-    let center = camera.screen(c.position, rect);
-    let label_offset = symbol_label_offset(c, camera.zoom);
-    let mut drawn = Rect::from_center_size(center, Vec2::ZERO);
-    for p in c.drawing_points() {
-        drawn.extend_with(camera.screen(c.position.offset(p.rotate(-c.rotation)), rect));
+/// - Text is measured with the fonts of `ctx`, from the list `App::symbol` paints.
+pub(crate) fn symbol_outline(
+    c: &Component,
+    camera: Camera,
+    rect: Rect,
+    p: &Project,
+    ctx: &egui::Context,
+) -> (Rect, Rect) {
+    let at = |local: Point| camera.screen(c.position.offset(local.rotate(-c.rotation)), rect);
+    let mut drawn = Rect::from_center_size(camera.screen(c.position, rect), Vec2::ZERO);
+    if c.library_symbol.is_some() {
+        for point in c.drawing_points() {
+            drawn.extend_with(at(point));
+        }
+    } else {
+        for [left, top, right, bottom] in builtin_body(&c.kind) {
+            for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
+                drawn.extend_with(at(Point::new(*x, *y)));
+            }
+        }
     }
-    let mut bounds = drawn;
-    bounds.extend_with(center - Vec2::new(0.0, label_offset + 22.0));
-    bounds.extend_with(center + Vec2::new(0.0, label_offset + 20.0));
+    for pin in &c.pins {
+        drawn = drawn.union(Rect::from_center_size(
+            at(pin.offset),
+            Vec2::splat(2.0 * PIN_RADIUS),
+        ));
+    }
+    let bounds = symbol_labels(c, camera, rect, p)
+        .into_iter()
+        .filter(|label| !label.text.is_empty())
+        .fold(drawn, |bounds, label| {
+            let font = role_font(label.role, camera.zoom);
+            let size = ctx.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(label.text, font, Color32::PLACEHOLDER)
+                    .size()
+            });
+            bounds.union(label.anchor.anchor_size(label.at, size))
+        });
     (drawn, bounds.expand(OUTLINE_MARGIN))
 }
 
@@ -239,10 +420,9 @@ pub(crate) fn selection_bounds(project: &Project, id: Id) -> Option<(Point, Poin
         let mut lo = f.position;
         let mut hi = f.position;
         for pad in &f.pads {
-            if let Some(pos) = f.pad_position(&pad.number) {
-                lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
-                hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
-            }
+            let pos = f.pad_world_position(pad);
+            lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
+            hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
         }
         let pad = 1.0;
         return Some((
@@ -344,10 +524,9 @@ fn board_net_bounds(project: &Project, net_id: Id) -> Option<(Point, Point)> {
             if pad.net != Some(net_id) {
                 continue;
             }
-            if let Some(pos) = fp.pad_position(&pad.number) {
-                let reach = pad.diameter * 0.5;
-                acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
-            }
+            let pos = fp.pad_world_position(pad);
+            let reach = pad.diameter * 0.5;
+            acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
         }
     }
     acc
@@ -1365,10 +1544,14 @@ impl App {
         {
             self.sheet_shape_start = Some(camera.world(p, rect));
         }
-        if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(pos) = cursor
-        {
-            self.begin_route_drag(pos, camera.zoom);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            let pos = ui
+                .input(|i| i.pointer.press_origin())
+                .map(|p| camera.world(p, rect))
+                .or(cursor);
+            if let Some(pos) = pos {
+                self.begin_route_drag(pos, camera.zoom);
+            }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && self.route_drag.active()
@@ -1447,8 +1630,8 @@ impl App {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(self.tool, Tool::Cutout) {
             self.cutout_ui.clear();
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.press.is_some() {
-            self.press_cancel();
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cancel_canvas_pointer_drag();
         }
         if response.clicked() {
             self.canvas_menu = None;
@@ -2022,7 +2205,8 @@ impl App {
             let f = self.project.footprint(fp)?;
             let mut on_partner = f.pads.iter().filter(|p| p.net == Some(partner));
             let first = on_partner.next()?;
-            if on_partner.next().is_some() {
+            // Several pads of one pin are still one partner.
+            if on_partner.any(|p| p.number != first.number) {
                 return None;
             }
             Some(first.number.clone())
@@ -2037,13 +2221,20 @@ impl App {
             .iter()
             .filter(|f| self.part_pads_shown(f))
         {
-            for pad in &f.pads {
-                if f.pad_position(&pad.number).is_some_and(|p| {
-                    p.distance(pos) * (zoom as f64)
-                        < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64
-                }) {
-                    return Some((f.id, pad.number.clone()));
-                }
+            // The nearest of the pads in reach: the pads of a split ground
+            // pad lie closer together than the reach of a click.
+            let reach = |pad: &&pcbcraft_doc::Pad| {
+                let gap = f.pad_world_position(pad).distance(pos);
+                (gap * (zoom as f64) < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64)
+                    .then_some(gap)
+            };
+            let nearest = f
+                .pads
+                .iter()
+                .filter_map(|pad| Some((reach(&pad)?, pad)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, pad)) = nearest {
+                return Some((f.id, pad.number.clone()));
             }
         }
         None
@@ -2690,8 +2881,6 @@ impl App {
         let pin_fill = if ghost { self.ghost_tint() } else { sc.sheet };
         let pin_ring = if ghost { self.ghost_tint() } else { sc.pin };
         let stroke = Stroke::new(2.2, color);
-        let is_connector = c.library_symbol.is_none() && c.kind == "connector";
-        // Half extent of the body across the pin axis, in millimetres.
         if let Some(library) = &c.library_symbol {
             for g in library
                 .definition
@@ -2731,34 +2920,6 @@ impl App {
                             painter.line_segment([at(path[0]), at(path[1])], stroke);
                         }
                     }
-                }
-                if pin.name != "~" && !pin.name.is_empty() {
-                    let label_at = if pin.visible {
-                        pin.stem_end()
-                    } else {
-                        pin.position
-                    };
-                    // The name reads inside the body: right-aligned and left of the
-                    // stem end for a pin on the right, hung below it for a pin on top.
-                    let stem = at(pin.stem_end()) - at(pin.position);
-                    let (anchor, shift) = if stem.x.abs() >= stem.y.abs() {
-                        if stem.x < 0.0 {
-                            (Align2::RIGHT_BOTTOM, Vec2::new(-3.0, -3.0))
-                        } else {
-                            (Align2::LEFT_BOTTOM, Vec2::new(3.0, -3.0))
-                        }
-                    } else if stem.y > 0.0 {
-                        (Align2::LEFT_TOP, Vec2::new(3.0, 3.0))
-                    } else {
-                        (Align2::LEFT_BOTTOM, Vec2::new(3.0, -3.0))
-                    };
-                    painter.text(
-                        at(label_at) + shift,
-                        anchor,
-                        &pin.name,
-                        role_font(TextRole::PinName, camera.zoom),
-                        sc.muted,
-                    );
                 }
             }
         } else {
@@ -2803,15 +2964,6 @@ impl App {
                         ] {
                             painter.line_segment([at(tip), at(head)], arrow);
                         }
-                    }
-                    for (x, name) in [(-3.6, "A"), (3.6, "K")] {
-                        painter.text(
-                            at(Point::new(x, 1.4)),
-                            Align2::CENTER_TOP,
-                            name,
-                            role_font(TextRole::PinName, camera.zoom),
-                            text_colour,
-                        );
                     }
                 }
                 "test_point" => {
@@ -2859,66 +3011,33 @@ impl App {
                 }
             }
         }
-        let center = camera.screen(c.position, rect);
         for pin in &c.pins {
             let position = at(pin.offset);
-            painter.circle_filled(position, 3.5, pin_fill);
-            painter.circle_stroke(position, 3.5, Stroke::new(1.6, pin_ring));
-            let toward = center - position;
-            let spot = if toward.x.abs() >= toward.y.abs() {
-                position + Vec2::new(toward.x.signum() * 7.0, -10.0)
-            } else {
-                position + Vec2::new(9.0, toward.y.signum() * 9.0)
-            };
-            painter.text(
-                spot,
-                Align2::CENTER_CENTER,
-                &pin.number,
-                role_font(TextRole::PinNumber, camera.zoom),
-                pin_ring,
-            );
-            if is_connector {
-                // A connector names each pin by the net it carries.
-                let generic = pin.name.len() <= 1 || pin.name.starts_with("Pin");
-                let name = match pin.net {
-                    Some(net) if generic => self.project.net_name(net).to_string(),
-                    _ => pin.name.clone(),
-                };
-                let inward = toward.x.signum();
-                painter.text(
-                    at(Point::new(pin.offset.x.signum() * 2.7, 0.0)),
-                    if inward > 0.0 {
-                        Align2::LEFT_CENTER
-                    } else {
-                        Align2::RIGHT_CENTER
-                    },
-                    name,
-                    role_font(TextRole::PinName, camera.zoom),
-                    text_colour,
-                );
-            }
+            painter.circle_filled(position, PIN_RADIUS, pin_fill);
+            painter.circle_stroke(position, PIN_RADIUS, Stroke::new(1.6, pin_ring));
         }
-        let label_offset = symbol_label_offset(c, camera.zoom);
-        painter.text(
-            center - Vec2::new(0.0, label_offset),
-            Align2::CENTER_BOTTOM,
-            &c.reference,
-            role_font(TextRole::Reference, camera.zoom),
-            text_colour,
-        );
-        if !ghost {
+        for label in symbol_labels(c, camera, rect, &self.project) {
+            // A ghost shows no value: it is not placed yet.
+            if ghost && label.role == TextRole::Value {
+                continue;
+            }
             painter.text(
-                center + Vec2::new(0.0, label_offset),
-                Align2::CENTER_TOP,
-                &c.value,
-                role_font(TextRole::Value, camera.zoom),
-                text_colour,
+                label.at,
+                label.anchor,
+                label.text,
+                role_font(label.role, camera.zoom),
+                match label.ink {
+                    LabelInk::Text => text_colour,
+                    LabelInk::Muted => sc.muted,
+                    LabelInk::Pin => pin_ring,
+                },
             );
         }
         if selected && !ghost {
-            let outline = symbol_outline(c, camera, rect).1;
+            let outlined = symbol_outline(c, camera, rect, &self.project, painter.ctx());
+            let outline = outlined.1;
             #[cfg(test)]
-            LAST_OUTLINE.with(|cell| cell.set(Some((outline, symbol_outline(c, camera, rect).0))));
+            LAST_OUTLINE.with(|cell| cell.set(Some((outline, outlined.0))));
             sheet::paint_selection(painter, outline, &sc);
         }
     }
@@ -3074,6 +3193,7 @@ impl App {
                 _ => groups.push((k, vec![(t.start, t.end)])),
             }
         }
+        let mut net_cues: Vec<(Pos2, String, f32)> = Vec::new();
         for ((layer, net, width), segs) in &groups {
             let colour = self
                 .copper(Some(*net), self.copper_layer_base(*layer))
@@ -3082,9 +3202,38 @@ impl App {
                 (f64::from_bits(*width) as f32 * camera.zoom).max(1.0),
                 colour,
             );
+            let cue = crate::theme::colour_digit_cue(*net);
+            let mut best_len = 0.0f64;
+            let mut anchor_world: Option<Point> = None;
+            for (start, end) in segs.iter().copied() {
+                let dx = end.x - start.x;
+                let dy = end.y - start.y;
+                let len = dx.hypot(dy);
+                if len > best_len {
+                    best_len = len;
+                    anchor_world =
+                        Some(Point::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5));
+                }
+            }
+            if let Some(world) = anchor_world {
+                let alpha = f32::from(colour.a()) / 255.0;
+                if alpha > 0.0 {
+                    net_cues.push((camera.screen(world, rect), cue, alpha));
+                }
+            }
             for run in crate::track_runs::assemble(segs) {
                 let points: Vec<Pos2> = run.iter().map(|q| camera.screen(*q, rect)).collect();
-                painter.add(egui::Shape::line(points, stroke));
+                if *layer == Layer::Front {
+                    painter.add(egui::Shape::line(points, stroke));
+                } else if p.is_bottom(*layer) {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 4.0, 3.0) {
+                        painter.add(shape);
+                    }
+                } else {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 2.0, 5.0) {
+                        painter.add(shape);
+                    }
+                }
             }
         }
         for t in &ordered {
@@ -3445,6 +3594,25 @@ impl App {
         self.draw_user_layers(painter, rect, camera, p);
         self.paint_board_graphics(painter, rect, camera, p);
         self.paint_rule_areas(painter, rect, camera, p);
+        for (at, cue, alpha) in net_cues {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let font = crate::fonts::Role::Caption.font();
+            let ink = self.muted().linear_multiply(alpha);
+            let galley = painter.layout_no_wrap(cue, font, ink);
+            let pad = 2.0;
+            let bg =
+                egui::Rect::from_center_size(at, galley.size() + egui::vec2(pad * 2.0, pad * 2.0));
+            painter.rect_filled(bg, 2.0, self.surface().linear_multiply(alpha));
+            painter.galley(
+                egui::Align2::CENTER_CENTER
+                    .anchor_size(at, galley.size())
+                    .min,
+                galley,
+                ink,
+            );
+        }
         if self.board_edge_shown() {
             self.paint_board_dimensions(painter, rect, camera, p);
         }

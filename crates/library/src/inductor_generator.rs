@@ -164,7 +164,7 @@ fn current_slug(text: &str) -> Result<String, String> {
             saw_digit = true;
             slug.push(c);
             chars.next();
-        } else if (c == '.' || c == ',') && saw_digit && !saw_decimal {
+        } else if (c == '.' || c == ',') && !saw_decimal {
             saw_decimal = true;
             slug.push('D');
             chars.next();
@@ -349,6 +349,21 @@ mod tests {
             InductorPinout::Pin1AtPad1,
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn a_leading_decimal_current_rating_is_accepted() -> Result<(), String> {
+        let part = generate_inductor(
+            ESeries::E12,
+            10e-6,
+            "0603",
+            10,
+            ".5 A",
+            InductorPinout::Pin1AtPad1,
+        )?;
+        assert_eq!(part.current_rating, ".5 A");
+        assert_eq!(part.mpn, "IND-0603-10UH-D5A-10");
+        Ok(())
     }
 
     #[test]

@@ -470,6 +470,7 @@ pub fn read_footprint(source: &str) -> Result<FootprintDefinition, Error> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: source[node.span.clone()].to_owned(),
         unsupported: Vec::new(),
         retained: Vec::new(),
@@ -634,6 +635,8 @@ pub fn read_footprint(source: &str) -> Result<FootprintDefinition, Error> {
             } else {
                 *slot = Some(value);
             }
+        } else if let Some(keepout) = footprint_keepout(child)? {
+            s.rules.get_or_insert_default().keepouts.push(keepout);
         } else if let Some(g) = graphic(child, false)? {
             s.graphics.push(g);
         } else if child.atom.is_none()
@@ -1008,6 +1011,76 @@ fn pad_chamfer(
 /// A custom pad is supported when its primitives are exactly one filled,
 /// zero-width polygon that contains the pad's anchor. Its copper is then that
 /// polygon alone. Anything else is recorded as unsupported.
+/// The keepout area a footprint `zone` node states.
+///
+/// # Rules
+/// - `None` when the node is not a zone, pours copper, or has a shape that cannot be kept
+///   exactly. The caller then reports the node as unsupported.
+/// - Only `not_allowed` forbids: older files leave out the kinds they did not know.
+fn footprint_keepout(node: &Node) -> Result<Option<crate::FootprintKeepout>, Error> {
+    if node.name() != "zone" {
+        return Ok(None);
+    }
+    let Some(flags) = node.child("keepout") else {
+        return Ok(None);
+    };
+    let mut layers: Vec<String> = Vec::new();
+    for holder in node
+        .children
+        .iter()
+        .filter(|c| matches!(c.name(), "layer" | "layers"))
+    {
+        layers.extend(
+            holder
+                .children
+                .iter()
+                .skip(1)
+                .filter_map(|c| c.atom.clone()),
+        );
+    }
+    let polygons: Vec<&Node> = node
+        .children
+        .iter()
+        .filter(|c| c.name() == "polygon")
+        .collect();
+    let [polygon] = polygons[..] else {
+        return Ok(None);
+    };
+    let Some(pts) = polygon.child("pts") else {
+        return Ok(None);
+    };
+    let mut outline: Vec<Point> = Vec::new();
+    for corner in pts.children.iter().skip(1) {
+        if corner.name() != "xy" {
+            return Ok(None);
+        }
+        let at = Point::new(num(corner.value(1))?, num(corner.value(2))?);
+        if outline.last() != Some(&at) {
+            outline.push(at);
+        }
+    }
+    if outline.len() > 1 && outline.first() == outline.last() {
+        outline.pop();
+    }
+    if layers.is_empty()
+        || layers.len() > 64
+        || crate::validation::keepout_outline_error(&outline).is_some()
+    {
+        return Ok(None);
+    }
+    let forbidden = |kind: &str| flags.field(kind) == "not_allowed";
+    Ok(Some(crate::FootprintKeepout {
+        name: node.field("name").to_owned(),
+        layers,
+        outline,
+        tracks: forbidden("tracks"),
+        vias: forbidden("vias"),
+        pads: forbidden("pads"),
+        copper_pour: forbidden("copperpour"),
+        footprints: forbidden("footprints"),
+    }))
+}
+
 fn custom_pad_polygon(
     pad: &Node,
     anchor: Point,

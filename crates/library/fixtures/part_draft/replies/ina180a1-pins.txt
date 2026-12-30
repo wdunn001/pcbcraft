@@ -1,0 +1,14 @@
+Here is the filled-in form.
+
+```json
+{
+ "package": "SOT-23-5",
+ "pins": [
+  {"number": "1", "name": "OUT", "kind": "output", "unit": 1, "page": 4},
+  {"number": "2", "name": "GND", "kind": "power_in", "unit": 1, "page": 4},
+  {"number": "3", "name": "IN+", "kind": "input", "unit": 1, "page": 4},
+  {"number": "4", "name": "IN-", "kind": "input", "unit": 1, "page": 4},
+  {"number": "5", "name": "VS", "kind": "power_in", "unit": 1, "page": 4}
+ ]
+}
+```

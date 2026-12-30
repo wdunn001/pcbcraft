@@ -1,0 +1,5 @@
+# SIM-1-F2 log axis reference rows
+# hz	planner_fraction	cross_check_fraction	tolerance
+1000	0.0	0.0	1e-12
+1000000	0.6	0.6	1e-12
+100000000	1.0	1.0	1e-12

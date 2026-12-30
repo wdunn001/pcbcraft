@@ -1,7 +1,8 @@
 //! Deferred triangle raster for the 3D tab with studio lighting for egui.
 //!
 //! `board3d.rs` calls [`render`] when the picture changes. Mesh input comes from
-//! `pcbcraft_io::board_mesh`. This file never edits the mesh.
+//! `pcbcraft_io::board_mesh`. The view-only outline band is built in `board3d.rs`
+//! from `board_carved_outline_rings` and passed in for drawing.
 //!
 //! # Rules
 //! - Depth pass then shade, average, exposure, ACES filmic, sRGB. Order-independent.
@@ -12,9 +13,12 @@
 //! - crates/ui-egui/src/board3d.rs (`Basis`, `flip`)
 //!
 //! # Do not
-//! - Use the GPU or any thread; it runs in headless tests and the browser build.
-use super::scene::{Drawable, box_corners, box_indices, prepare};
+//! - Use the GPU; it runs in headless tests and the browser build.
+//! - Start threads in the browser build. Native builds use the current rayon
+//!   pool for bands of rows, and the picture never depends on its size.
+use super::scene::{Drawable, Scene, TriSlice, box_corners, box_indices, prepare};
 use super::{Basis, FOV_TAN, NEAR, V, cross, dot, flip, sub, unit};
+use pcbcraft_geom::Point;
 use pcbcraft_io::{BoardMesh, MeshPart, PartKind, apply_matrix};
 
 /// What to draw and how, besides the camera.
@@ -22,6 +26,8 @@ use pcbcraft_io::{BoardMesh, MeshPart, PartKind, apply_matrix};
 pub(super) struct Look {
     /// Copper looks like gold plating when true, tin when false.
     pub gold: bool,
+    /// Board outline edge band, sRGB from `theme::CanvasColors::board_edge`.
+    pub edge: [u8; 3],
     pub selected: Option<pcbcraft_doc::Id>,
     /// Samples per axis; 1 while the camera moves, 2 when it rests.
     pub ss: usize,
@@ -29,6 +35,8 @@ pub(super) struct Look {
     pub mask: [u8; 3],
     /// Silkscreen ink colour, sRGB 0..255.
     pub silk: [u8; 3],
+    /// When false, upward board slab faces use FR4 instead of solder mask tint.
+    pub show_mask: bool,
 }
 
 /// Default solder mask: a deep green.
@@ -223,8 +231,13 @@ fn surface(
         rough,
     };
     match part.kind {
+        PartKind::Board if part.name == "outline" => Surface {
+            albedo: lin3(look.edge),
+            metal: 0.88,
+            rough: 0.22,
+        },
         PartKind::Board => {
-            if up_facing {
+            if up_facing && look.show_mask {
                 plastic(mats.mask, 0.7)
             } else {
                 plastic(mats.fr4, 0.96)
@@ -285,8 +298,7 @@ struct Mats {
 
 /// Light one visible triangle: its material, the light on its face, and the
 /// colour it shows under mask. Called once per triangle that wins a sample.
-fn make_tri(mesh: &BoardMesh, part: usize, nf: F3, look: &Look, mats: &Mats, rig: &Rig) -> Tri {
-    let part = &mesh.parts[part];
+fn make_tri(part: &MeshPart, nf: F3, look: &Look, mats: &Mats, rig: &Rig) -> Tri {
     let is_mask = matches!(part.kind, PartKind::MaskTop | PartKind::MaskBottom);
     let picked = part.component.is_some() && part.component == look.selected;
     let solid_outward = !matches!(part.kind, PartKind::Body | PartKind::Lead);
@@ -314,6 +326,174 @@ fn make_tri(mesh: &BoardMesh, part: usize, nf: F3, look: &Look, mats: &Mats, rig
     }
 }
 
+/// View-only outline decoration: carved rings and the extruded band mesh.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ViewOutline<'a> {
+    pub band: Option<&'a MeshPart>,
+    pub top_rings: &'a [Vec<Point>],
+    pub thickness: f64,
+}
+
+/// Outward rim width for the view-only gold edge, in board millimetres.
+const EDGE_RIM_MM: f64 = 0.35;
+/// Cap miter extension so sharp corners and carved mouths cannot throw vertices far off the board.
+const EDGE_BAND_MITER_LIMIT: f64 = 3.0;
+
+fn push_band_quad(part: &mut MeshPart, corners: [[f64; 3]; 4], outward_up: bool) {
+    let base = part.positions.len() as u32;
+    for c in corners {
+        part.positions.push(c);
+    }
+    if outward_up {
+        part.indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    } else {
+        part.indices
+            .extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    }
+}
+
+/// Segment outward normal in the board plane for a counter-clockwise ring.
+fn segment_outward(a: Point, b: Point) -> Option<(f64, f64)> {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-9 {
+        return None;
+    }
+    Some((dy / len, -dx / len))
+}
+
+/// Mitered offset vertices for a counter-clockwise outer ring.
+fn offset_vertices_outward(ring: &[Point], distance: f64) -> Vec<[f64; 2]> {
+    let n = ring.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let prev = ring[(i + n - 1) % n];
+        let curr = ring[i];
+        let next = ring[(i + 1) % n];
+        let Some((n1x, n1y)) = segment_outward(prev, curr) else {
+            out.push([curr.x, curr.y]);
+            continue;
+        };
+        let Some((n2x, n2y)) = segment_outward(curr, next) else {
+            out.push([curr.x, curr.y]);
+            continue;
+        };
+        let mx = n1x + n2x;
+        let my = n1y + n2y;
+        let ml = (mx * mx + my * my).sqrt();
+        let (nx, ny) = if ml < 1e-12 {
+            (n1x, n1y)
+        } else {
+            (mx / ml, my / ml)
+        };
+        let dot = nx * n1x + ny * n1y;
+        let raw = if dot.abs() < 1e-9 {
+            distance
+        } else {
+            distance / dot
+        };
+        let scale = if dot < 0.5 {
+            distance
+        } else {
+            raw.min(distance * EDGE_BAND_MITER_LIMIT)
+        };
+        out.push([curr.x + nx * scale, curr.y + ny * scale]);
+    }
+    out
+}
+
+/// Outer-outline gold band for the view only: offset side walls plus top and bottom rims.
+pub(super) fn outline_edge_band_from_ring(ring: &[Point], thickness: f64) -> MeshPart {
+    let mut part = MeshPart {
+        kind: PartKind::Board,
+        name: "outline".into(),
+        component: None,
+        family: None,
+        height_source: None,
+        model: None,
+        color: None,
+        prototype: None,
+        instance: None,
+        materials: vec![],
+        authored_colors: vec![],
+        positions: vec![],
+        indices: vec![],
+    };
+    if ring.len() < 3 {
+        return part;
+    }
+    let offset = offset_vertices_outward(ring, EDGE_RIM_MM);
+    if offset.len() != ring.len() {
+        return part;
+    }
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        let oa = offset[i];
+        let ob = offset[(i + 1) % ring.len()];
+        push_band_quad(
+            &mut part,
+            [
+                [oa[0], oa[1], 0.0],
+                [ob[0], ob[1], 0.0],
+                [ob[0], ob[1], thickness],
+                [oa[0], oa[1], thickness],
+            ],
+            true,
+        );
+        push_band_quad(
+            &mut part,
+            [
+                [a.x, a.y, thickness],
+                [b.x, b.y, thickness],
+                [ob[0], ob[1], thickness],
+                [oa[0], oa[1], thickness],
+            ],
+            false,
+        );
+        push_band_quad(
+            &mut part,
+            [
+                [a.x, a.y, 0.0],
+                [b.x, b.y, 0.0],
+                [ob[0], ob[1], 0.0],
+                [oa[0], oa[1], 0.0],
+            ],
+            true,
+        );
+    }
+    part
+}
+
+/// One mesh holding every carved outer ring's edge walls.
+pub(super) fn merge_outline_bands(rings: &[Vec<Point>], thickness: f64) -> Option<MeshPart> {
+    let mut merged: Option<MeshPart> = None;
+    for ring in rings {
+        if ring.len() < 3 {
+            continue;
+        }
+        let piece = outline_edge_band_from_ring(ring, thickness);
+        if piece.indices.is_empty() {
+            continue;
+        }
+        match &mut merged {
+            None => merged = Some(piece),
+            Some(dest) => {
+                let base = dest.positions.len() as u32;
+                dest.positions.extend_from_slice(&piece.positions);
+                dest.indices
+                    .extend(piece.indices.into_iter().map(|i| i + base));
+            }
+        }
+    }
+    merged
+}
+
 /// Draw the mesh at `w` by `h` pixels.
 ///
 /// Why: a painter-ordered triangle soup cannot hold coplanar layers apart; a
@@ -333,6 +513,7 @@ pub(super) fn render(
     w: usize,
     h: usize,
     look: &Look,
+    outline: ViewOutline<'_>,
 ) -> egui::ColorImage {
     let ss = look.ss.max(1);
     let (sw, sh) = (w * ss, h * ss);
@@ -380,10 +561,151 @@ pub(super) fn render(
         }
     };
 
-    let mut table: Vec<(u32, F3)> = Vec::new();
-    let scene = prepare(mesh, basis, sw, sh, focal, cx, cy, ss);
-    let part_size = std::mem::size_of::<MeshPart>().max(1);
-    let parts_at = mesh.parts.as_ptr() as usize;
+    let edge_part = outline.band.filter(|p| !p.indices.is_empty());
+    let mut part_list: Vec<&MeshPart> = mesh.parts.iter().collect();
+    let mut scene = prepare(mesh, basis, sw, sh, focal, cx, cy, ss);
+    if let Some(edge) = edge_part {
+        part_list.push(edge);
+        // Before board solids so equal depth keeps the edge colour instead of FR4.
+        scene.drawables.insert(
+            0,
+            Drawable::Tris {
+                part: edge,
+                slice: TriSlice {
+                    positions: &edge.positions,
+                    indices: &edge.indices,
+                },
+            },
+        );
+    }
+    let view = DepthView {
+        sw,
+        sh,
+        focal,
+        cx,
+        cy,
+        ss,
+    };
+    let workers = workers();
+    // One thread draws each triangle as it is planned; bands need the whole list.
+    let table = if workers > 1 {
+        let mut planned = Vec::new();
+        let table = plan_depth(&scene, &part_list, basis, view, |tri| planned.push(tri));
+        draw_depth_parallel(
+            &planned,
+            sw,
+            workers,
+            &mut depth,
+            &mut ids,
+            &mut flags,
+            &|| {},
+        );
+        table
+    } else {
+        plan_depth(&scene, &part_list, basis, view, |tri| {
+            draw_triangle(&tri, sw, 0, &mut depth, &mut ids, &mut flags);
+        })
+    };
+
+    // Lit triangles are made once per visible face: most of the table is never seen.
+    let mut slot = vec![0u32; table.len()];
+    let mut lit: Vec<Tri> = Vec::new();
+    for &id in &ids {
+        let id = id as usize;
+        if id != 0 && slot[id - 1] == 0 {
+            let (pi, nf) = table[id - 1];
+            lit.push(make_tri(part_list[pi], nf, look, &mats, &rig));
+            slot[id - 1] = lit.len() as u32;
+        }
+    }
+    let shadow = contact_shadow(mesh, basis, w, h);
+    let board_shadow = board_drop_shadow(basis, &rig, w, h, outline.top_rings, outline.thickness);
+    let shade = Shade {
+        w,
+        h,
+        ss,
+        sw,
+        sh,
+        right: v3(basis.right),
+        up: v3(basis.up),
+        fwd: v3(basis.fwd),
+        ids: &ids,
+        flags: &flags,
+        shadow: &shadow,
+        board_shadow: &board_shadow,
+        rig: &rig,
+        slot: &slot,
+        lit: &lit,
+    };
+    let mut out = vec![egui::Color32::BLACK; w * h];
+    if workers > 1 {
+        shade.parallel(&mut out, &|| {});
+    } else {
+        shade.serial(&mut out);
+    }
+    egui::ColorImage::new([w, h], out)
+}
+
+/// Threads of the rayon pool the caller runs in; always 1 in the browser.
+fn workers() -> usize {
+    #[cfg(target_arch = "wasm32")]
+    {
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rayon::current_num_threads()
+    }
+}
+
+/// Supersampled frame size and projection shared by the depth steps.
+#[derive(Clone, Copy)]
+struct DepthView {
+    sw: usize,
+    sh: usize,
+    focal: f64,
+    cx: f64,
+    cy: f64,
+    ss: usize,
+}
+
+/// One screen triangle ready for the depth buffer.
+struct DepthTri {
+    id: u32,
+    is_mask: bool,
+    is_copper: bool,
+    is_silk: bool,
+    /// Screen x, screen y and 1/z of the three corners.
+    corners: [(f64, f64, f64); 3],
+    /// Change of 1/z per pixel to the right and down.
+    dx: f64,
+    dy: f64,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+}
+
+/// Project, cull and number every triangle of the scene, in scene order.
+///
+/// Hands each screen triangle to `emit` and returns, per id, the index into
+/// `parts` and the lit normal. A drawable whose part is not in `parts` is skipped.
+fn plan_depth(
+    scene: &Scene<'_>,
+    parts: &[&MeshPart],
+    basis: &Basis,
+    view: DepthView,
+    mut emit: impl FnMut(DepthTri),
+) -> Vec<(usize, F3)> {
+    let DepthView {
+        sw,
+        sh,
+        focal,
+        cx,
+        cy,
+        ss,
+    } = view;
+    let mut table: Vec<(usize, F3)> = Vec::new();
     for draw in &scene.drawables {
         // Instanced bodies and level-of-detail boxes become world-space triangles here.
         let owned_positions: Vec<[f64; 3]>;
@@ -410,7 +732,9 @@ pub(super) fn render(
                 (part, &owned_positions[..], &owned_indices[..])
             }
         };
-        let pi = (part as *const MeshPart as usize - parts_at) / part_size;
+        let Some(pi) = parts.iter().position(|p| std::ptr::eq(*p, part)) else {
+            continue;
+        };
         let is_mask = matches!(part.kind, PartKind::MaskTop | PartKind::MaskBottom);
         let is_copper = matches!(
             part.kind,
@@ -424,11 +748,12 @@ pub(super) fn render(
                 let world = flip(*p);
                 let rel = sub(world, basis.eye);
                 let z = dot(rel, basis.fwd);
-                (z > NEAR).then(|| {
-                    let x = dot(rel, basis.right);
-                    let y = dot(rel, basis.up);
-                    (cx + x / z * focal, cy - y / z * focal, 1.0 / z, world)
-                })
+                if z <= NEAR {
+                    return None;
+                }
+                let x = dot(rel, basis.right);
+                let y = dot(rel, basis.up);
+                Some((cx + x / z * focal, cy - y / z * focal, 1.0 / z, world))
             })
             .collect();
         for tri in indices.as_chunks::<3>().0.iter() {
@@ -467,92 +792,204 @@ pub(super) fn render(
             }
             let nf = v3(n);
             let id = table.len() as u32 + 1;
-            table.push((pi as u32, nf));
+            table.push((pi, nf));
             // Depth is linear in screen space once taken as 1/z: a plane.
             let dx = ((b.2 - a.2) * (c.1 - a.1) - (c.2 - a.2) * (b.1 - a.1)) / area;
             let dy = ((c.2 - a.2) * (b.0 - a.0) - (b.2 - a.2) * (c.0 - a.0)) / area;
-            let edges = [(a, b), (b, c), (c, a)];
-            for py in y0..=y1 {
-                let fy = py as f64 + 0.5;
-                let (mut xl, mut xr) = (f64::INFINITY, f64::NEG_INFINITY);
-                for (p, q) in edges {
-                    if (p.1 <= fy) != (q.1 <= fy) {
-                        let x = p.0 + (fy - p.1) / (q.1 - p.1) * (q.0 - p.0);
-                        xl = xl.min(x);
-                        xr = xr.max(x);
-                    }
-                }
-                if xl > xr {
+            emit(DepthTri {
+                id,
+                is_mask,
+                is_copper,
+                is_silk,
+                corners: [(a.0, a.1, a.2), (b.0, b.1, b.2), (c.0, c.1, c.2)],
+                dx,
+                dy,
+                x0,
+                x1,
+                y0,
+                y1,
+            });
+        }
+    }
+    table
+}
+
+/// Depth test one triangle into a band of whole rows that starts at row `band_y0`.
+///
+/// # Rules
+/// - Callers keep mesh order, so a band holds what a whole frame would.
+fn draw_triangle(
+    tri: &DepthTri,
+    sw: usize,
+    band_y0: usize,
+    depth: &mut [f32],
+    ids: &mut [u32],
+    flags: &mut [u8],
+) {
+    let Some(rows) = depth.len().checked_div(sw) else {
+        return;
+    };
+    let Some(band_last) = (band_y0 + rows).checked_sub(1) else {
+        return;
+    };
+    let [a, b, c] = tri.corners;
+    let edges = [(a, b), (b, c), (c, a)];
+    for py in tri.y0.max(band_y0)..=tri.y1.min(band_last) {
+        let fy = py as f64 + 0.5;
+        let (mut xl, mut xr) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (p, q) in edges {
+            if (p.1 <= fy) != (q.1 <= fy) {
+                let x = p.0 + (fy - p.1) / (q.1 - p.1) * (q.0 - p.0);
+                xl = xl.min(x);
+                xr = xr.max(x);
+            }
+        }
+        if xl > xr {
+            continue;
+        }
+        let first = ((xl - 0.5).ceil().max(tri.x0 as f64)) as usize;
+        let last = ((xr - 0.5).floor().min(tri.x1 as f64)) as usize;
+        if (xr - 0.5).floor() < first as f64 {
+            continue;
+        }
+        let row = (py - band_y0) * sw;
+        for px in first..=last {
+            let iz = (a.2 + tri.dx * (px as f64 + 0.5 - a.0) + tri.dy * (fy - a.1)) as f32;
+            let at = row + px;
+            if iz > depth[at] {
+                let old = flags[at];
+                // Ink never lies over an exposed pad: the mask opening clips it.
+                if tri.is_silk && old & F_COPPER != 0 {
                     continue;
                 }
-                let first = ((xl - 0.5).ceil().max(x0 as f64)) as usize;
-                let last = ((xr - 0.5).floor().min(x1 as f64)) as usize;
-                if (xr - 0.5).floor() < first as f64 {
-                    continue;
-                }
-                let row = py * sw;
-                for px in first..=last {
-                    let iz = (a.2 + dx * (px as f64 + 0.5 - a.0) + dy * (fy - a.1)) as f32;
-                    let at = row + px;
-                    if iz > depth[at] {
-                        let old = flags[at];
-                        // Ink never lies over an exposed pad: the mask opening clips it.
-                        if is_silk && old & F_COPPER != 0 {
-                            continue;
-                        }
-                        // Copper no deeper than the mask is thick shows through it.
-                        let covers = is_mask
-                            && old & F_COPPER != 0
-                            && depth[at] > 0.0
-                            && (1.0 / depth[at] as f64 - 1.0 / iz as f64) < 0.08;
-                        depth[at] = iz;
-                        ids[at] = id;
-                        flags[at] = if is_copper {
-                            F_COPPER
-                        } else if covers {
-                            F_COVERED
-                        } else {
-                            0
-                        };
-                    }
-                }
+                // Copper no deeper than the mask is thick shows through it.
+                let covers = tri.is_mask
+                    && old & F_COPPER != 0
+                    && depth[at] > 0.0
+                    && (1.0 / depth[at] as f64 - 1.0 / iz as f64) < 0.08;
+                depth[at] = iz;
+                ids[at] = tri.id;
+                flags[at] = if tri.is_copper {
+                    F_COPPER
+                } else if covers {
+                    F_COVERED
+                } else {
+                    0
+                };
             }
         }
     }
+}
 
-    // Lit triangles are made on first use: most of the table is never visible.
-    let mut slot = vec![0u32; table.len()];
-    let mut lit: Vec<Tri> = Vec::new();
-    let shadow = contact_shadow(mesh, basis, w, h);
-    // Shade: one pass over the samples, averaged into pixels in linear light.
-    let tan = FOV_TAN as f32;
-    let (right, up, fwd) = (v3(basis.right), v3(basis.up), v3(basis.fwd));
-    let mut out = Vec::with_capacity(w * h);
-    let mut flat: Option<(u32, u8, egui::Color32)> = None;
-    let inv = 1.0 / (ss * ss) as f32;
-    let (fw, fh) = (w as f32, h as f32);
-    for y in 0..h {
-        for x in 0..w {
+/// Rows per band: a few bands per worker, so a busy part of the frame is shared.
+fn band_rows(rows: usize, workers: usize) -> usize {
+    rows.div_ceil(workers.max(1) * 4).max(1)
+}
+
+/// [`draw_triangle`] over bands of rows in the current rayon pool.
+///
+/// `on_band` runs as each band starts, so a test can see bands overlap.
+fn draw_depth_parallel(
+    tris: &[DepthTri],
+    sw: usize,
+    workers: usize,
+    depth: &mut [f32],
+    ids: &mut [u32],
+    flags: &mut [u8],
+    on_band: &(dyn Fn() + Sync),
+) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        let Some(rows) = depth.len().checked_div(sw).filter(|&rows| rows > 0) else {
+            return;
+        };
+        let height = band_rows(rows, workers);
+        depth
+            .par_chunks_mut(height * sw)
+            .zip(ids.par_chunks_mut(height * sw))
+            .zip(flags.par_chunks_mut(height * sw))
+            .enumerate()
+            .for_each(|(band, ((depth, ids), flags))| {
+                on_band();
+                for tri in tris {
+                    draw_triangle(tri, sw, band * height, depth, ids, flags);
+                }
+            });
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (workers, on_band);
+        for tri in tris {
+            draw_triangle(tri, sw, 0, depth, ids, flags);
+        }
+    }
+}
+
+/// The last colour of a run inside one flat face: triangle id, flags and colour.
+type Flat = Option<(u32, u8, egui::Color32)>;
+
+/// Read-only inputs of the shade pass: samples averaged into pixels in linear light.
+struct Shade<'a> {
+    w: usize,
+    h: usize,
+    ss: usize,
+    sw: usize,
+    sh: usize,
+    right: F3,
+    up: F3,
+    fwd: F3,
+    ids: &'a [u32],
+    flags: &'a [u8],
+    /// Contact shadow of the parts on the board, per output pixel.
+    shadow: &'a [u8],
+    /// Soft shadow of the board on the backdrop, per output pixel.
+    board_shadow: &'a [u8],
+    rig: &'a Rig,
+    slot: &'a [u32],
+    lit: &'a [Tri],
+}
+
+impl Shade<'_> {
+    /// Whether every sample of the pixel is the same triangle; false at one sample.
+    fn uniform(&self, x: usize, y: usize) -> bool {
+        let (ss, sw) = (self.ss, self.sw);
+        let first = (y * ss) * sw + x * ss;
+        ss > 1
+            && (0..ss).all(|dy| {
+                (0..ss).all(|dx| {
+                    let at = (y * ss + dy) * sw + x * ss + dx;
+                    self.ids[at] == self.ids[first] && self.flags[at] == self.flags[first]
+                })
+            })
+    }
+
+    /// The face and flags of a pixel that may repeat its neighbour's colour;
+    /// `uniform` is what [`Shade::uniform`] said for it.
+    fn run_key(&self, x: usize, y: usize, uniform: bool) -> Option<(u32, u8)> {
+        let first = (y * self.ss) * self.sw + x * self.ss;
+        let id = self.ids[first];
+        (id != 0 && (self.ss == 1 || uniform) && self.shadow[y * self.w + x] == 0)
+            .then_some((id, self.flags[first]))
+    }
+
+    /// Shade row `y` into `out`, reusing and updating the colour carried in `flat`.
+    fn row(&self, y: usize, flat: &mut Flat, out: &mut [egui::Color32]) {
+        let (ss, sw, sh, w) = (self.ss, self.sw, self.sh, self.w);
+        let tan = FOV_TAN as f32;
+        let (right, up, fwd) = (self.right, self.up, self.fwd);
+        let inv = 1.0 / (ss * ss) as f32;
+        let (fw, fh) = (w as f32, self.h as f32);
+        for (x, pixel) in out.iter_mut().enumerate() {
             let mut sum = [0.0f32; 3];
             // Inside a face every sample of the pixel is the same triangle: shade once.
-            let first = (y * ss) * sw + x * ss;
-            let uniform = ss > 1
-                && (0..ss).all(|dy| {
-                    (0..ss).all(|dx| {
-                        let at = (y * ss + dy) * sw + x * ss + dx;
-                        ids[at] == ids[first] && flags[at] == flags[first]
-                    })
-                });
+            let uniform = self.uniform(x, y);
             // A flat, shadow-free run of one triangle repeats its last pixel.
-            let id0 = ids[first];
-            if (uniform || ss == 1)
-                && id0 != 0
-                && let Some((pid, pfl, px)) = flat
-                && pid == id0
-                && pfl == flags[first]
-                && shadow[y * w + x] == 0
+            let key = self.run_key(x, y, uniform);
+            if let (Some(key), Some((id, flags, colour))) = (key, *flat)
+                && key == (id, flags)
             {
-                out.push(px);
+                *pixel = colour;
                 continue;
             }
             let (rows, cols, weight) = if uniform {
@@ -566,23 +1003,24 @@ pub(super) fn render(
                 for dx in 0..cols {
                     let sx = x * ss + dx;
                     let at = sy * sw + sx;
-                    let id = ids[at] as usize;
+                    let id = self.ids[at] as usize;
                     let c = if id == 0 {
-                        backdrop(x as f32 / fw, y as f32 / fh)
-                    } else {
-                        if slot[id - 1] == 0 {
-                            let (pi, nf) = table[id - 1];
-                            lit.push(make_tri(mesh, pi as usize, nf, look, &mats, &rig));
-                            slot[id - 1] = lit.len() as u32;
+                        let mut c = backdrop(x as f32 / fw, y as f32 / fh);
+                        let dark = self.board_shadow[y * w + x];
+                        if dark > 0 {
+                            c = scale3(c, 1.0 - f32::from(dark) / 255.0);
                         }
-                        let t = &lit[slot[id - 1] as usize - 1];
-                        let mut c = if flags[at] & F_COVERED != 0 {
+                        c
+                    } else {
+                        let t = &self.lit[self.slot[id - 1] as usize - 1];
+                        let mut c = if self.flags[at] & F_COVERED != 0 {
                             t.covered
                         } else {
                             t.diffuse
                         };
                         if t.ground {
-                            c = scale3(c, 1.0 - f32::from(shadow[y * w + x]) / 255.0);
+                            let dark = self.shadow[y * w + x];
+                            c = scale3(c, 1.0 - f32::from(dark) / 255.0);
                         }
                         if t.shiny {
                             let ndc_x = ((sx as f32 + 0.5) / sw as f32 * 2.0 - 1.0)
@@ -601,7 +1039,7 @@ pub(super) fn render(
                                 2.0 * nv * t.n[2] - v[2],
                             ];
                             let k = 6.0 + (1.0 - t.rough).powi(3) * 400.0;
-                            let env = rig.environment(r, k);
+                            let env = self.rig.environment(r, k);
                             let fres = (1.0 - nv).powi(5);
                             let gloss = (1.0 - t.rough).max(0.04);
                             let f = [
@@ -628,17 +1066,67 @@ pub(super) fn render(
                 (px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
                 (px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
             );
-            flat = None;
-            if (uniform || ss == 1) && id0 != 0 && shadow[y * w + x] == 0 {
-                let at = slot[id0 as usize - 1] as usize;
-                if at > 0 && !lit[at - 1].shiny {
-                    flat = Some((id0, flags[first], colour));
-                }
-            }
-            out.push(colour);
+            *flat = key.and_then(|(id, flags)| {
+                let lit = &self.lit[self.slot[id as usize - 1] as usize - 1];
+                (!lit.shiny).then_some((id, flags, colour))
+            });
+            *pixel = colour;
         }
     }
-    egui::ColorImage::new([w, h], out)
+
+    /// Every row in order, the flat colour carried from one row to the next.
+    fn serial(&self, out: &mut [egui::Color32]) {
+        let mut flat = None;
+        for (y, row) in out.chunks_mut(self.w.max(1)).enumerate() {
+            self.row(y, &mut flat, row);
+        }
+    }
+
+    /// Rows in the current rayon pool, then the carry between rows put back.
+    ///
+    /// Why: [`Shade::serial`] may start a row with the last colour of the row
+    /// above. Only the leading run of one face can take it, so those pixels
+    /// are repainted in order afterwards and both paths give the same picture.
+    ///
+    /// `on_row` runs as each row starts, so a test can see rows overlap.
+    fn parallel(&self, out: &mut [egui::Color32], on_row: &(dyn Fn() + Sync)) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rayon::prelude::*;
+            let w = self.w.max(1);
+            let ends: Vec<Flat> = out
+                .par_chunks_mut(w)
+                .enumerate()
+                .map(|(y, row)| {
+                    on_row();
+                    let mut flat = None;
+                    self.row(y, &mut flat, row);
+                    flat
+                })
+                .collect();
+            let mut carried: Flat = None;
+            for (y, (row, end)) in out.chunks_mut(w).zip(ends).enumerate() {
+                if let Some((id, flags, colour)) = carried {
+                    let lead = (0..row.len())
+                        .take_while(|&x| {
+                            self.run_key(x, y, self.uniform(x, y)) == Some((id, flags))
+                        })
+                        .count();
+                    row[..lead].fill(colour);
+                    // A row that is all one face hands the same colour on.
+                    if lead == row.len() {
+                        continue;
+                    }
+                }
+                carried = end;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = on_row;
+            self.serial(out);
+        }
+    }
 }
 
 /// Near-black studio backdrop with a soft pool of light under the board and a
@@ -652,6 +1140,79 @@ fn backdrop(u: f32, v: f32) -> F3 {
         scale3(BG, vignette),
         scale3([0.0090, 0.0105, 0.0130], pool * pool),
     )
+}
+
+/// Soft shadow on the backdrop under the projected top outline, shifted opposite the key.
+fn board_drop_shadow(
+    basis: &Basis,
+    rig: &Rig,
+    w: usize,
+    h: usize,
+    top_rings: &[Vec<Point>],
+    z_top: f64,
+) -> Vec<u8> {
+    let mut map = vec![0u8; w * h];
+    if top_rings.is_empty() {
+        return map;
+    }
+    let focal = h as f64 / 2.0 / FOV_TAN;
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    let project = |p: V| -> Option<(f64, f64)> {
+        let world = flip(p);
+        let rel = sub(world, basis.eye);
+        let z = dot(rel, basis.fwd);
+        (z > NEAR).then(|| {
+            (
+                cx + dot(rel, basis.right) / z * focal,
+                cy - dot(rel, basis.up) / z * focal,
+            )
+        })
+    };
+    let along_right = f64::from(rig.key[0]) * basis.right[0]
+        + f64::from(rig.key[1]) * basis.right[1]
+        + f64::from(rig.key[2]) * basis.right[2];
+    let along_up = f64::from(rig.key[0]) * basis.up[0]
+        + f64::from(rig.key[1]) * basis.up[1]
+        + f64::from(rig.key[2]) * basis.up[2];
+    for ring in top_rings {
+        if ring.len() < 3 {
+            continue;
+        }
+        let mut screen: Vec<(f64, f64)> = Vec::with_capacity(ring.len());
+        let mut ok = true;
+        for p in ring {
+            let Some(s) = project([p.x, p.y, z_top]) else {
+                ok = false;
+                break;
+            };
+            screen.push(s);
+        }
+        if !ok {
+            continue;
+        }
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for &(sx, sy) in &screen {
+            min_x = min_x.min(sx);
+            min_y = min_y.min(sy);
+            max_x = max_x.max(sx);
+            max_y = max_y.max(sy);
+        }
+        let span_x = (max_x - min_x).max(1.0);
+        let span_y = (max_y - min_y).max(1.0);
+        let shift_x = -along_right * span_x * 0.06;
+        let shift_y = along_up * span_y * 0.05;
+        let shifted: Vec<(f64, f64)> = screen
+            .iter()
+            .map(|(x, y)| (x + shift_x, y + shift_y))
+            .collect();
+        fill_polygon(&mut map, w, h, &shifted, 72);
+    }
+    blur(&mut map, w, h);
+    blur(&mut map, w, h);
+    map
 }
 
 /// Soft contact shadow under part bodies: darkness 0..255 per output pixel.
@@ -733,6 +1294,52 @@ fn contact_shadow(mesh: &BoardMesh, basis: &Basis, w: usize, h: usize) -> Vec<u8
     map
 }
 
+/// Write `value` under every pixel centre inside a simple polygon (even-odd).
+fn fill_polygon(map: &mut [u8], w: usize, h: usize, points: &[(f64, f64)], value: u8) {
+    if points.len() < 3 {
+        return;
+    }
+    let y0 = points
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::INFINITY, f64::min)
+        .floor()
+        .max(0.0) as usize;
+    let y1 = (points
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .ceil()
+        .max(0.0) as usize)
+        .min(h.saturating_sub(1));
+    for py in y0..=y1 {
+        let fy = py as f64 + 0.5;
+        let mut xs: Vec<f64> = Vec::new();
+        let n = points.len();
+        for i in 0..n {
+            let a = points[i];
+            let b = points[(i + 1) % n];
+            if (a.1 <= fy) != (b.1 <= fy) {
+                let x = a.0 + (fy - a.1) / (b.1 - a.1) * (b.0 - a.0);
+                xs.push(x);
+            }
+        }
+        xs.sort_by(|left, right| left.total_cmp(right));
+        let mut i = 0;
+        while i + 1 < xs.len() {
+            let xl = xs[i];
+            let xr = xs[i + 1];
+            let first = (xl - 0.5).ceil().max(0.0) as usize;
+            let last = ((xr - 0.5).floor().max(-1.0) + 1.0).min(w as f64) as usize;
+            for px in first..last {
+                let at = py * w + px;
+                map[at] = map[at].max(value);
+            }
+            i += 2;
+        }
+    }
+}
+
 /// Write `value` into every pixel centre inside the triangle, keeping the larger.
 fn fill_triangle(
     map: &mut [u8],
@@ -790,6 +1397,605 @@ fn blur(map: &mut [u8], w: usize, h: usize) {
 #[cfg(test)]
 mod mark_tests {
     use super::*;
+    use crate::board3d::View3d;
+    use pcbcraft_doc::Project;
+    use pcbcraft_io::{MeshLayers, board_mesh};
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    /// Per-render note of which rayon workers ran a band or row.
+    ///
+    /// A worker that starts a piece of work waits there until a second worker has started one.
+    /// Parallel code always meets, however slow the machine; serial code runs out of time.
+    #[cfg(not(target_arch = "wasm32"))]
+    struct ParallelWitness {
+        started: pcbcraft_clock::Instant,
+        wrong_pool: AtomicBool,
+        worker_bits: AtomicUsize,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ParallelWitness {
+        fn new() -> Self {
+            Self {
+                started: pcbcraft_clock::instant_now(),
+                wrong_pool: AtomicBool::new(false),
+                worker_bits: AtomicUsize::new(0),
+            }
+        }
+
+        fn record(&self, cap: usize) {
+            if rayon::current_num_threads() != cap {
+                self.wrong_pool.store(true, Ordering::Relaxed);
+            }
+            if let Some(i) = rayon::current_thread_index()
+                && i < usize::BITS as usize
+            {
+                self.worker_bits.fetch_or(1usize << i, Ordering::Relaxed);
+            }
+            while self.workers() < 2 && self.started.elapsed() < std::time::Duration::from_secs(20)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+
+        fn workers(&self) -> u32 {
+            self.worker_bits.load(Ordering::Relaxed).count_ones()
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pool(threads: usize) -> Result<rayon::ThreadPool, String> {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn depth_bands_and_shade_rows_run_at_the_same_time() -> Result<(), String> {
+        let cap = 4;
+        let depth_wit = Arc::new(ParallelWitness::new());
+        // Enough rows that a four-thread pool spreads depth bands; 8 rows can finish on one worker.
+        let (sw, sh) = (8usize, 64usize);
+        let pixels = sw * sh;
+        let (mut depth, mut ids, mut flags) =
+            (vec![0.0f32; pixels], vec![0u32; pixels], vec![0u8; pixels]);
+        let on_band = {
+            let depth_wit = Arc::clone(&depth_wit);
+            move || depth_wit.record(cap)
+        };
+        pool(cap)?.install(|| {
+            draw_depth_parallel(&[], sw, cap, &mut depth, &mut ids, &mut flags, &on_band);
+        });
+        assert!(
+            !depth_wit.wrong_pool.load(Ordering::Relaxed),
+            "depth bands did not run on the capped pool"
+        );
+        assert!(depth_wit.workers() >= 2, "depth bands used only one worker");
+
+        let shade_wit = Arc::new(ParallelWitness::new());
+        // Enough rows that a four-thread pool spreads shade work; 8 rows can finish on one worker.
+        let (sw, sh) = (16usize, 128usize);
+        let pixels = sw * sh;
+        let shadow = vec![0u8; pixels];
+        let rig_at = [0.0f32, 0.0, 1.0];
+        let rig = Rig {
+            key: rig_at,
+            fill: rig_at,
+            rim: rig_at,
+            bounce: rig_at,
+            up: rig_at,
+            eye: rig_at,
+        };
+        let ids = vec![0u32; pixels];
+        let flags = vec![0u8; pixels];
+        let shade = Shade {
+            w: sw,
+            h: sh,
+            ss: 1,
+            sw,
+            sh,
+            right: rig_at,
+            up: rig_at,
+            fwd: rig_at,
+            ids: &ids,
+            flags: &flags,
+            shadow: &shadow,
+            board_shadow: &shadow,
+            rig: &rig,
+            slot: &[],
+            lit: &[],
+        };
+        let mut out = vec![egui::Color32::BLACK; pixels];
+        let on_row = {
+            let shade_wit = Arc::clone(&shade_wit);
+            move || shade_wit.record(cap)
+        };
+        pool(cap)?.install(|| shade.parallel(&mut out, &on_row));
+        assert!(
+            !shade_wit.wrong_pool.load(Ordering::Relaxed),
+            "shade rows did not run on the capped pool"
+        );
+        assert!(shade_wit.workers() >= 2, "shade rows used only one worker");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_flat_colour_is_carried_between_rows_at_any_thread_count() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 600.0;
+        project.board.height = 600.0;
+        let mesh = board_mesh(&project, MeshLayers::default())?;
+        // Close above the middle of a large board: one mask face fills whole rows.
+        let basis = View3d {
+            pitch: std::f64::consts::FRAC_PI_2 - 0.02,
+            dist: 8.0,
+            target: [300.0, 300.0, 0.0],
+            ..View3d::default()
+        }
+        .basis();
+        let look = Look {
+            gold: false,
+            edge: [180, 150, 90],
+            selected: None,
+            ss: 1,
+            mask: MASK_SRGB,
+            silk: SILK_SRGB,
+            show_mask: true,
+        };
+        let draw = || render(&mesh, &basis, 320, 120, &look, ViewOutline::default());
+        let one = pool(1)?.install(draw);
+        let four = pool(4)?.install(draw);
+        assert!(
+            one.pixels == four.pixels,
+            "rows shaded apart must repeat the flat colour of the row above"
+        );
+        Ok(())
+    }
+
+    fn board_slab_normal_z(
+        mesh: &BoardMesh,
+        basis: &Basis,
+        view: DepthView,
+    ) -> Result<Vec<f32>, String> {
+        let scene = prepare(
+            mesh, basis, view.sw, view.sh, view.focal, view.cx, view.cy, view.ss,
+        );
+        let parts: Vec<&MeshPart> = mesh.parts.iter().collect();
+        let table = plan_depth(&scene, &parts, basis, view, |_| {});
+        Ok(table
+            .iter()
+            .filter(|(part, _)| parts[*part].kind == PartKind::Board)
+            .map(|(_, normal)| normal[2])
+            .collect())
+    }
+
+    fn slab_test_view() -> DepthView {
+        DepthView {
+            sw: 128,
+            sh: 128,
+            focal: 64.0 / FOV_TAN,
+            cx: 64.0,
+            cy: 64.0,
+            ss: 1,
+        }
+    }
+
+    #[test]
+    fn the_far_face_of_the_board_slab_is_not_planned() -> Result<(), String> {
+        let mesh = board_mesh(&Project::default(), MeshLayers::default())?;
+        // Looking up at the underside: same path as [`render`], which plans then rasterises.
+        let basis = View3d {
+            pitch: -1.45,
+            dist: 80.0,
+            ..View3d::default()
+        }
+        .basis();
+        let slab = board_slab_normal_z(&mesh, &basis, slab_test_view())?;
+        assert!(slab.iter().any(|z| *z < -0.9), "the underside is drawn");
+        assert!(
+            !slab.iter().any(|z| *z > 0.9),
+            "the top of a closed slab cannot be seen from below"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_near_face_of_the_board_slab_is_planned_from_above() -> Result<(), String> {
+        let mesh = board_mesh(&Project::default(), MeshLayers::default())?;
+        let basis = View3d {
+            pitch: 1.45,
+            dist: 80.0,
+            ..View3d::default()
+        }
+        .basis();
+        let slab = board_slab_normal_z(&mesh, &basis, slab_test_view())?;
+        assert!(slab.iter().any(|z| *z > 0.9), "the top is drawn from above");
+        assert!(
+            !slab.iter().any(|z| *z < -0.9),
+            "the underside of a closed slab cannot be seen from above"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_edge_colour_comes_from_the_theme_token_in_both_themes() -> Result<(), String> {
+        use pcbcraft_doc::Project;
+        use pcbcraft_io::{MeshLayers, board_carved_outline_rings, board_mesh};
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = board_mesh(&project, MeshLayers::default())?;
+        let thickness = project.board.thickness;
+        let outline_rings = board_carved_outline_rings(&project)?;
+        let outline_band = merge_outline_bands(&outline_rings, thickness);
+        let mut view = crate::board3d::View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..crate::board3d::View3d::default()
+        };
+        view.fit();
+        let basis = view.basis();
+        let (_, mesh) = view.mesh.as_ref().ok_or("mesh")?;
+        let render_with = |edge: [u8; 3]| {
+            render(
+                mesh,
+                &basis,
+                200,
+                160,
+                &Look {
+                    gold: false,
+                    edge,
+                    selected: None,
+                    ss: 1,
+                    mask: MASK_SRGB,
+                    silk: SILK_SRGB,
+                    show_mask: true,
+                },
+                ViewOutline {
+                    band: view.outline_band.as_ref(),
+                    top_rings: &view.outline_rings,
+                    thickness,
+                },
+            )
+        };
+        for dark in [true, false] {
+            let canvas = if dark {
+                crate::theme::CanvasColors::DARK
+            } else {
+                crate::theme::CanvasColors::LIGHT
+            };
+            let edge = [
+                canvas.board_edge.r(),
+                canvas.board_edge.g(),
+                canvas.board_edge.b(),
+            ];
+            let other = [
+                edge[0].wrapping_add(80),
+                edge[1].wrapping_add(40),
+                edge[2].wrapping_add(20),
+            ];
+            let a = render_with(edge);
+            let b = render_with(other);
+            let changed = a
+                .pixels
+                .iter()
+                .zip(b.pixels.iter())
+                .filter(|(left, right)| left != right)
+                .count();
+            assert!(
+                changed > 40,
+                "the outline band should paint edge pixels that follow the theme token"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_backdrop_soft_shadow_darkens_pixels_beside_the_board() -> Result<(), String> {
+        use pcbcraft_doc::Project;
+        use pcbcraft_io::{MeshLayers, board_carved_outline_rings, board_mesh};
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = board_mesh(&project, MeshLayers::default())?;
+        let thickness = project.board.thickness;
+        let outline_rings = board_carved_outline_rings(&project)?;
+        let outline_band = merge_outline_bands(&outline_rings, thickness);
+        let mut view = crate::board3d::View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings: outline_rings.clone(),
+            ..crate::board3d::View3d::default()
+        };
+        view.fit();
+        let basis = view.basis();
+        let (_, mesh) = view.mesh.as_ref().ok_or("mesh")?;
+        let look = Look {
+            gold: false,
+            edge: [180, 150, 90],
+            selected: None,
+            ss: 1,
+            mask: MASK_SRGB,
+            silk: SILK_SRGB,
+            show_mask: true,
+        };
+        let full = render(
+            mesh,
+            &basis,
+            200,
+            160,
+            &look,
+            ViewOutline {
+                band: view.outline_band.as_ref(),
+                top_rings: &outline_rings,
+                thickness,
+            },
+        );
+        let none = render(
+            mesh,
+            &basis,
+            200,
+            160,
+            &look,
+            ViewOutline {
+                band: view.outline_band.as_ref(),
+                top_rings: &[],
+                thickness,
+            },
+        );
+        let gain = crate::board3d::backdrop_shadow_luminance_gain(&full, &none);
+        assert!(
+            gain > 3,
+            "a backdrop pixel beside the board should darken when the soft shadow is on"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_soft_shadow_does_not_fill_the_gap_of_a_concave_outline() {
+        let mut map = vec![0u8; 100 * 100];
+        let u = [
+            (10.0, 10.0),
+            (90.0, 10.0),
+            (90.0, 50.0),
+            (60.0, 50.0),
+            (60.0, 30.0),
+            (40.0, 30.0),
+            (40.0, 50.0),
+            (10.0, 50.0),
+        ];
+        fill_polygon(&mut map, 100, 100, &u, 100);
+        assert_eq!(
+            map[40 * 100 + 50],
+            0,
+            "a pixel in the mouth of a U outline should stay outside the shadow fill"
+        );
+        assert!(
+            map.iter().any(|value| *value > 0),
+            "the shadow fill should cover part of the backdrop"
+        );
+    }
+
+    #[test]
+    fn the_outline_band_faces_outward_on_a_rectangle() -> Result<(), String> {
+        use pcbcraft_doc::Project;
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let ring = pcbcraft_io::board_outer_ring(&project).ok_or("board outline")?;
+        let thickness = project.board.thickness;
+        let band = outline_edge_band_from_ring(&ring, thickness);
+        let mut cx = 0.0;
+        let mut cy = 0.0;
+        for p in &ring {
+            cx += p.x;
+            cy += p.y;
+        }
+        cx /= ring.len() as f64;
+        cy /= ring.len() as f64;
+        for tri in band.indices.as_chunks::<3>().0 {
+            let a = band.positions[tri[0] as usize];
+            let b = band.positions[tri[1] as usize];
+            let c = band.positions[tri[2] as usize];
+            let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let mut nrm = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let len = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt();
+            if len < 1e-12 {
+                return Err("band triangle has no normal".into());
+            }
+            nrm = [nrm[0] / len, nrm[1] / len, nrm[2] / len];
+            let at_top = |z: f64| (z - thickness).abs() < 1e-6;
+            let at_bottom = |z: f64| z.abs() < 1e-6;
+            if at_top(a[2]) && at_top(b[2]) && at_top(c[2]) {
+                assert!(nrm[2] > 0.7, "each top rim triangle should face up");
+            } else if at_bottom(a[2]) && at_bottom(b[2]) && at_bottom(c[2]) {
+                assert!(nrm[2] < -0.7, "each bottom rim triangle should face down");
+            } else {
+                let mid_x = (a[0] + b[0] + c[0]) / 3.0;
+                let mid_y = (a[1] + b[1] + c[1]) / 3.0;
+                let facing = nrm[0] * (mid_x - cx) + nrm[1] * (mid_y - cy);
+                assert!(
+                    facing > 0.0 && nrm[2].abs() < 0.5,
+                    "each side wall should face away from the board centre"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_view_outline_band_follows_every_side_of_a_notched_outline() -> Result<(), String> {
+        use pcbcraft_doc::Project;
+        use pcbcraft_geom::Point;
+        let mut project = Project::default();
+        project.board.outline = Some(vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 12.0),
+            Point::new(28.0, 12.0),
+            Point::new(28.0, 30.0),
+            Point::new(0.0, 30.0),
+        ]);
+        let ring = pcbcraft_io::board_outer_ring(&project).ok_or("board outline")?;
+        let band = outline_edge_band_from_ring(&ring, project.board.thickness);
+        assert_eq!(
+            band.indices.len() / 6,
+            ring.len() * 3,
+            "each outer segment gets a side wall and top and bottom rims"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_view_outline_band_runs_only_along_the_outer_ring() -> Result<(), String> {
+        use pcbcraft_doc::{Cutout, Project};
+        use pcbcraft_geom::Point;
+        use pcbcraft_io::board_carved_outline_rings;
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project
+            .board
+            .cutouts
+            .push(Cutout::circle(1, Point::new(20.0, 15.0), 4.0));
+        let rings = board_carved_outline_rings(&project)?;
+        assert_eq!(
+            rings.len(),
+            1,
+            "only the outer carved surface should produce a band ring"
+        );
+        let band = merge_outline_bands(&rings, project.board.thickness).ok_or("gold band")?;
+        let outer_edges = 4;
+        assert_eq!(
+            band.indices.len() / 6,
+            outer_edges * 3,
+            "only the rectangular outer rim gets the gold band, not hole rims"
+        );
+        Ok(())
+    }
+
+    /// Furthest in-plane distance from a band vertex to the outline ring it wraps.
+    fn max_in_plane_band_offset(ring: &[Point], band: &MeshPart) -> f64 {
+        let mut worst = 0.0f64;
+        for pos in &band.positions {
+            let (px, py) = (pos[0], pos[1]);
+            let mut best = f64::INFINITY;
+            let n = ring.len();
+            for i in 0..n {
+                let a = ring[i];
+                let b = ring[(i + 1) % n];
+                best = best.min(((px - a.x).powi(2) + (py - a.y).powi(2)).sqrt());
+                let dx = b.x - a.x;
+                let dy = b.y - a.y;
+                let len2 = dx * dx + dy * dy;
+                if len2 < 1e-18 {
+                    continue;
+                }
+                let t = ((px - a.x) * dx + (py - a.y) * dy) / len2;
+                let t = t.clamp(0.0, 1.0);
+                let qx = a.x + t * dx;
+                let qy = a.y + t * dy;
+                best = best.min(((px - qx).powi(2) + (py - qy).powi(2)).sqrt());
+            }
+            worst = worst.max(best);
+        }
+        worst
+    }
+
+    #[test]
+    fn the_edge_band_offset_stays_near_sharp_corners_and_carved_mouths() -> Result<(), String> {
+        use pcbcraft_doc::Project;
+        use pcbcraft_geom::Point;
+
+        let acute = {
+            let mut project = Project::default();
+            project.board.outline = Some(vec![
+                Point::new(0.0, 0.0),
+                Point::new(50.0, 0.0),
+                Point::new(49.0, 3.0),
+                Point::new(25.0, 28.0),
+                Point::new(1.0, 3.0),
+            ]);
+            let ring = pcbcraft_io::board_outer_ring(&project).ok_or("acute outline")?;
+            let band = outline_edge_band_from_ring(&ring, project.board.thickness);
+            (ring, band)
+        };
+        let carved = {
+            let mut project = Project::default();
+            project.board.outline = Some(vec![
+                Point::new(0.0, 0.0),
+                Point::new(40.0, 0.0),
+                Point::new(40.0, 14.0),
+                Point::new(26.0, 14.0),
+                Point::new(26.0, 20.0),
+                Point::new(14.0, 20.0),
+                Point::new(14.0, 14.0),
+                Point::new(0.0, 14.0),
+            ]);
+            let ring = pcbcraft_io::board_outer_ring(&project).ok_or("carved mouth outline")?;
+            let band = outline_edge_band_from_ring(&ring, project.board.thickness);
+            (ring, band)
+        };
+        let cap = EDGE_RIM_MM * EDGE_BAND_MITER_LIMIT + 0.05;
+        for (label, (ring, band)) in [("acute tip", acute), ("carved mouth", carved)] {
+            let spread = max_in_plane_band_offset(&ring, &band);
+            assert!(
+                spread <= cap,
+                "the {label} band should stay within {cap:.2} mm of the ring, got {spread:.2} mm"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_view_outline_ring_follows_a_cutout_that_crosses_the_board_edge() -> Result<(), String> {
+        use pcbcraft_doc::{Cutout, Project};
+        use pcbcraft_geom::Point;
+        use pcbcraft_io::board_carved_outline_rings;
+        let mut project = Project::default();
+        project.board.outline = Some(
+            [
+                (0.0, 0.0),
+                (40.0, 0.0),
+                (40.0, 20.0),
+                (20.0, 20.0),
+                (20.0, 30.0),
+                (0.0, 30.0),
+            ]
+            .map(|(x, y)| Point::new(x, y))
+            .to_vec(),
+        );
+        project
+            .board
+            .cutouts
+            .push(Cutout::circle(1, Point::new(20.0, 25.0), 3.0));
+        let rings = board_carved_outline_rings(&project)?;
+        let ring = rings.first().ok_or("carved outline")?;
+        assert!(
+            ring.len() > 4,
+            "a cut-out that notches the edge adds vertices to the outer ring"
+        );
+        let band = outline_edge_band_from_ring(ring, project.board.thickness);
+        assert_eq!(
+            band.indices.len() / 6,
+            ring.len() * 3,
+            "the band follows every segment of the carved outer ring"
+        );
+        Ok(())
+    }
 
     #[test]
     fn an_assembly_mark_stands_out_from_gold_and_tin_copper() {

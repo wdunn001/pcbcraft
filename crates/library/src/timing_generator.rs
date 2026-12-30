@@ -468,6 +468,7 @@ fn footprint_chip_four_pad(
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -494,6 +495,7 @@ fn footprint_hc49_can(name: &str) -> Result<FootprintDefinition, String> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -633,13 +635,19 @@ fn oscillator_symbol_for(
             .pad_for_logical(logical)
             .ok_or_else(|| format!("unknown logical pin {logical}"))?
             .to_owned();
+        let electrical_type = match logical {
+            "VDD" | "GND" => "power_in",
+            "OUT" => "output",
+            "EN" => "input",
+            _ => return Err(format!("unknown logical pin {logical}")),
+        };
         Ok(SymbolPin {
             number,
             name: logical.to_owned(),
             position: Point::new(x, y),
             angle,
             length: GRID,
-            electrical_type: "input".into(),
+            electrical_type: electrical_type.into(),
             unit: 1,
             body_style: 1,
             graphical_style: "line".into(),
@@ -815,6 +823,42 @@ mod tests {
         )?;
         assert_eq!(can.footprint.pads.len(), 2);
         assert_pins_match_pads(&can, CrystalPinout::CaseOn13, OscillatorPinout::VddOnPin1)?;
+        Ok(())
+    }
+
+    fn oscillator_pin_electrical_type(name: &str) -> Result<&'static str, String> {
+        match name {
+            "VDD" | "GND" => Ok("power_in"),
+            "OUT" => Ok("output"),
+            "EN" => Ok("input"),
+            other => Err(format!("unexpected oscillator pin {other}")),
+        }
+    }
+
+    #[test]
+    fn oscillator_symbol_pins_use_matching_electrical_types() -> Result<(), String> {
+        for pinout in OSCILLATOR_PINOUTS {
+            let part = generate_timing_part(
+                TimingKind::Oscillator,
+                25e6,
+                TimingPackage::Chip3225,
+                "",
+                "3.3 V",
+                CrystalPinout::CaseOn13,
+                pinout,
+            )?;
+            for pin in &part.symbol.pins {
+                let expected = oscillator_pin_electrical_type(&pin.name)?;
+                assert_eq!(
+                    pin.electrical_type.as_str(),
+                    expected,
+                    "pin {} on {:?} should be {}",
+                    pin.name,
+                    pinout,
+                    expected
+                );
+            }
+        }
         Ok(())
     }
 

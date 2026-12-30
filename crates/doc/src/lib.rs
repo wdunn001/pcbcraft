@@ -198,10 +198,12 @@ pub const MAX_PRESERVED_PROJECT_BYTES: usize = 8 * 1024 * 1024;
 /// Zone pour computation and keepout helpers for copper fills.
 pub mod fill;
 pub mod firmware_design;
+pub mod keepout;
 /// Re-exports used by rules and export when computing or inspecting zone pour.
 pub use fill::{
     KeepoutHit, KeepoutKind, ZoneFill, keepout_hits, layer_obstacles, zone_fill, zone_fills,
 };
+pub use keepout::{KeepoutShape, keepout_shapes, keepout_to_footprint};
 use pcbcraft_geom::{Point, point_segment, polygon_boundary_distance, positive};
 use pcbcraft_library::PadShape;
 use serde::de::{self, Visitor};
@@ -1559,7 +1561,7 @@ pub struct PadDrill {
 /// One copper or mechanical pad on a placed footprint.
 ///
 /// # Rules
-/// - Plated pads need a unique number, a valid offset and a positive diameter.
+/// - Plated pads need a number (several pads of one pin repeat it), a valid offset and a positive diameter.
 /// - Unplated pads may have an empty number and a zero diameter, and carry no net.
 /// - When `geometry` is set, its number and position must match this pad.
 ///
@@ -1567,7 +1569,7 @@ pub struct PadDrill {
 /// - crates/library/src/lib.rs
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Pad {
-    /// Pad number. Unique on the footprint when it is not empty.
+    /// Pad number: the pin it belongs to. Several pads may share one number.
     pub number: String,
     /// Pad centre in footprint-local millimetres.
     pub offset: Point,
@@ -1980,7 +1982,39 @@ impl Footprint {
         }
         points
     }
-    /// World position of the pad with this number, if the footprint defines it.
+    /// Every pad of one pin. A footprint may repeat a number (a split ground
+    /// pad, a connector shield); those pads are one pin and share its net.
+    pub fn pads_numbered<'a>(&'a self, number: &'a str) -> impl Iterator<Item = &'a Pad> {
+        self.pads.iter().filter(move |p| p.number == number)
+    }
+    /// The pad of this number whose centre is nearest to the board point `at`.
+    pub fn pad_nearest(&self, number: &str, at: Point) -> Option<&Pad> {
+        self.pads
+            .iter()
+            .filter(|p| p.number == number)
+            .min_by(|a, b| {
+                let gap = |p: &Pad| self.pad_world_position(p).distance(at);
+                gap(a).total_cmp(&gap(b))
+            })
+    }
+    /// How many pads before `index` carry the same number. It pairs a placed
+    /// pad with its library pad, since both lists keep the footprint's order.
+    pub fn pad_ordinal(&self, index: usize) -> usize {
+        let Some(number) = self.pads.get(index).map(|p| &p.number) else {
+            return 0;
+        };
+        self.pads
+            .iter()
+            .take(index)
+            .filter(|p| &p.number == number)
+            .count()
+    }
+    /// World position of the first pad with this number, if the footprint
+    /// defines it.
+    ///
+    /// # Do not
+    /// - Use it to find the pad being drawn, exported or checked; a number may
+    ///   repeat, so take [`Footprint::pad_world_position`] of that pad.
     pub fn pad_position(&self, number: &str) -> Option<Point> {
         self.pads
             .iter()
@@ -3015,6 +3049,40 @@ impl Project {
             }
         }
         Ok(())
+    }
+
+    /// Turns legacy `fab_drawing` records at `board.pdf` into `package` records
+    /// when their job still lists the `pdf` export kind.
+    ///
+    /// # Rules
+    /// - Only records linked to a job that names `pdf` change; edited paths on
+    ///   other kinds are untouched.
+    /// - A record whose path was edited away from `board.pdf` stays `fab_drawing`
+    ///   and does not stand in for `pdf`.
+    ///
+    /// # Dependencies
+    /// - `crates/io/src/generate.rs` `migrate_loaded_project` calls this on load.
+    ///
+    /// # Do not
+    /// - Rewrite records the user attached to a `fab_drawing` job kind alone.
+    pub fn migrate_legacy_pdf_fab_drawing_artifacts(&mut self) {
+        let pdf_jobs: std::collections::HashSet<String> = self
+            .output_jobs
+            .iter()
+            .filter(|job| job.kinds.iter().any(|kind| kind == "pdf"))
+            .map(|job| job.name.clone())
+            .collect();
+        for art in &mut self.artifacts {
+            if art.kind != "fab_drawing" || art.path != "board.pdf" {
+                continue;
+            }
+            let Some(job) = art.job.as_deref() else {
+                continue;
+            };
+            if pdf_jobs.contains(job) {
+                art.kind = "package".into();
+            }
+        }
     }
 }
 /// A net tie: two touching round pads that bridge exactly two nets at one
@@ -7576,14 +7644,14 @@ impl Project {
                 }
             }
             // A part may have no pins at all (hardware, a label-only BOM line).
-            if c.pins.len() > 256 {
+            if c.pins.len() > MAX_COMPONENT_PINS {
                 return Err("invalid pin count".into());
             }
             let mut numbers = BTreeSet::new();
             for p in &c.pins {
                 if p.number.is_empty()
                     || p.number.len() > 16
-                    || p.name.len() > 64
+                    || p.name.len() > MAX_PIN_NAME_BYTES
                     || !numbers.insert(&p.number)
                     || !p.offset.valid()
                     || p.direction
@@ -7883,7 +7951,6 @@ impl Project {
             {
                 return Err("invalid footprint".into());
             }
-            let mut numbers = BTreeSet::new();
             if let Some(library) = self
                 .component(f.component)
                 .and_then(|c| c.library_footprint.as_ref())
@@ -7926,10 +7993,7 @@ impl Project {
                     {
                         return Err("invalid pad or stale pad net; sync the PCB".into());
                     }
-                    if !p.number.is_empty() && !numbers.insert(&p.number) {
-                        return Err("invalid pad or stale pad net; sync the PCB".into());
-                    }
-                } else if !numbers.insert(&p.number)
+                } else if p.number.is_empty()
                     || !p.offset.valid()
                     || !positive(p.diameter)
                     || p.net.is_some_and(|n| !nets.contains(&n))
@@ -8114,6 +8178,11 @@ pub fn symbol_units(def: &pcbcraft_library::SymbolDefinition) -> Result<BTreeSet
     Ok(units)
 }
 
+/// Most pins one placed part may have.
+pub const MAX_COMPONENT_PINS: usize = 256;
+/// Longest pin name of a placed part. Microcontroller pins list every function they can take.
+pub const MAX_PIN_NAME_BYTES: usize = 256;
+
 /// Builds one schematic [`Pin`] row per distinct physical number, storing extra unit
 /// copies in [`Pin::appearances`].
 pub fn collapse_symbol_pins(
@@ -8164,8 +8233,16 @@ pub fn collapse_symbol_pins(
             });
         }
     }
-    if pins.len() > 64 {
-        return Err("symbol placement supports at most 64 distinct physical pin numbers".into());
+    if pins.len() > MAX_COMPONENT_PINS {
+        return Err(format!(
+            "symbol placement supports at most {MAX_COMPONENT_PINS} distinct physical pin numbers"
+        ));
+    }
+    if let Some(long) = pins.iter().find(|p| p.name.len() > MAX_PIN_NAME_BYTES) {
+        return Err(format!(
+            "the name of pin {} is longer than {MAX_PIN_NAME_BYTES} bytes",
+            long.number
+        ));
     }
     Ok(pins)
 }
@@ -8306,11 +8383,10 @@ pub fn validate_footprint_support(
     }) {
         return Err("footprint copper graphics require conductive geometry support; use numbered pads instead".into());
     }
-    let mut numbers = BTreeSet::new();
     for p in &definition.pads {
         if p.pad_type == "unplated" {
             if matches!(p.shape_kind(), PadShape::Unsupported) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             if p.layers
                 .iter()
@@ -8326,10 +8402,7 @@ pub fn validate_footprint_support(
             }
             let copper_present = p.size.x > 1e-9 && p.size.y > 1e-9;
             if copper_present && !drill_inside_pad(p) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
-            }
-            if !p.number.is_empty() && !numbers.insert(&p.number) {
-                return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+                return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
             }
             continue;
         }
@@ -8356,9 +8429,8 @@ pub fn validate_footprint_support(
             || !copper_ok
             || !drill_ok
             || p.number.is_empty()
-            || !numbers.insert(&p.number)
         {
-            return Err("placement supports unique numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
+            return Err("placement supports numbered front SMD or plated through-hole circle/rect/roundrect/oval/chamfered/custom-polygon pads with a drill strictly inside the pad; unnumbered mechanical holes and back SMD placement are planned".into());
         }
     }
     if definition.pads.is_empty() || definition.pads.len() > MAX_SUPPORTED_FOOTPRINT_PADS {
@@ -8664,6 +8736,58 @@ mod artifact_tests {
         project.validate()?;
         Ok(())
     }
+
+    #[test]
+    fn migrate_legacy_pdf_fab_drawing_record_becomes_package() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "look".into(),
+            kinds: vec!["pdf".into()],
+        });
+        project.artifacts.push(Artifact {
+            id: 1,
+            name: "look".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: serde_json::Value::Object(Default::default()),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("look".into()),
+        });
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "package");
+        project.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_legacy_pdf_fab_drawing_skips_unlinked_and_other_jobs() -> Result<(), String> {
+        let mut project = Project::default();
+        project.output_jobs.push(OutputJob {
+            name: "drawings".into(),
+            kinds: vec!["fab_drawing".into()],
+        });
+        project.artifacts.push(Artifact {
+            id: 1,
+            name: "fab".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: serde_json::Value::Object(Default::default()),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("drawings".into()),
+        });
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "fab_drawing");
+        project.artifacts[0].job = None;
+        project.migrate_legacy_pdf_fab_drawing_artifacts();
+        assert_eq!(project.artifacts[0].kind, "fab_drawing");
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -8744,6 +8868,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -8909,6 +9034,49 @@ mod drill_tests {
             unsupported: vec![],
             retained: vec![],
         }
+    }
+
+    #[test]
+    fn a_large_chip_with_long_pin_names_is_placed_and_a_larger_one_is_refused() -> Result<(), String>
+    {
+        let chip = |count: usize, name: usize| pcbcraft_library::SymbolDefinition {
+            name: "CHIP".into(),
+            reference: "U".into(),
+            pins: (1..=count)
+                .map(|n| pcbcraft_library::SymbolPin {
+                    number: n.to_string(),
+                    name: "F".repeat(name),
+                    position: Point::new(0.0, n as f64 * 2.54),
+                    angle: 0.0,
+                    length: 2.54,
+                    electrical_type: "bidirectional".into(),
+                    unit: 1,
+                    body_style: 1,
+                    graphical_style: "line".into(),
+                    visible: true,
+                })
+                .collect(),
+            value: String::new(),
+            description: String::new(),
+            keywords: String::new(),
+            footprint: String::new(),
+            set: String::new(),
+            graphics: Vec::new(),
+            extends: None,
+            raw_source: String::new(),
+            unsupported: Vec::new(),
+            retained: Vec::new(),
+        };
+        assert_eq!(collapse_symbol_pins(&chip(144, 90))?.len(), 144);
+        assert_eq!(
+            collapse_symbol_pins(&chip(MAX_COMPONENT_PINS, MAX_PIN_NAME_BYTES))?.len(),
+            MAX_COMPONENT_PINS
+        );
+        let many = collapse_symbol_pins(&chip(MAX_COMPONENT_PINS + 1, 4));
+        assert!(many.is_err_and(|e| e.contains("at most 256")));
+        let long = collapse_symbol_pins(&chip(2, MAX_PIN_NAME_BYTES + 1));
+        assert!(long.is_err_and(|e| e.contains("name of pin 1")));
+        Ok(())
     }
 
     #[test]
@@ -9520,6 +9688,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -9560,6 +9729,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],

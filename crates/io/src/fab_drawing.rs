@@ -1,290 +1,620 @@
-//! Fabrication drawing PDF: outline, stackup, drill chart, impedance and notes.
+//! Fabrication drawing: outline, drill map, stackup, drills and revision.
 use pcbcraft_doc::{Layer, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_geom::impedance as imp;
 use std::collections::BTreeSet;
 
-use crate::{drill_chart_csv, pdf_bytes_from_ops, stackup_text};
+use crate::fab_export::drill_tool_groups;
+use crate::{DrawPage, Hpgl, PdfPage, drill_chart_csv, pdf_bytes_from_ops, stackup_text};
 
-const DEFAULT_COPPER_MM: f64 = 0.035;
+const FAB_PAGE_W: f64 = 297.0;
+const FAB_PAGE_H: f64 = 210.0;
+const PDF_K: f64 = 72.0 / 25.4;
 const PDF_MAX_OPS: usize = 20_000;
+/// Legend columns across the sheet. Five columns of thirteen rows hold the 64
+/// tools a drill chart allows, and the first two end left of the text sections.
+const LEGEND_COLS: usize = 5;
+/// Text size of a legend row.
+const LEGEND_TEXT: f64 = 2.2;
+/// Row pitch of the legend. A row's text and its symbol are both under 2.3 mm
+/// tall, so this pitch keeps one row clear of the next.
+const LEGEND_ROW_H: f64 = 2.8;
+const MAX_DRILL_MARKS: usize = 50_000;
+/// Left edge of the outline panel. The space beside it holds the height
+/// dimension line and its value, so both stay on the page and off the board.
+const PANEL_X: f64 = 34.0;
+/// Foot of the outline panel. The space below it holds the width dimension
+/// line and its value, clear of the drill legend heading.
+const PANEL_Y: f64 = 72.0;
+/// Panel width, which ends left of the text sections that start at 118 mm.
+const PANEL_W: f64 = 81.0;
+const PANEL_H: f64 = 95.0;
+/// Distance from the outline to the height line, wide enough for the value
+/// text to sit between the two.
+const HEIGHT_DIM_GAP: f64 = 22.0;
+/// Distance from the outline to the width line, which carries its value above.
+const WIDTH_DIM_GAP: f64 = 10.0;
 const INK: [f64; 3] = [0.05, 0.05, 0.05];
+const MUTED: [f64; 3] = [0.35, 0.35, 0.35];
+
+/// Landscape A4 sheet bounds in millimetres for fitting vector exports.
+pub(crate) fn page_bounds() -> (Point, Point) {
+    (Point::new(0.0, 0.0), Point::new(FAB_PAGE_W, FAB_PAGE_H))
+}
+
+fn configure_fab_pdf(page: &mut PdfPage, page_w_pt: f64, page_h_pt: f64) {
+    let scale_w = page_w_pt / (FAB_PAGE_W * PDF_K);
+    let scale_h = page_h_pt / (FAB_PAGE_H * PDF_K);
+    page.scale = scale_w.min(scale_h).clamp(0.02, 4.0);
+    page.origin_x = 0.0;
+    page.origin_y = page_h_pt;
+}
+
+/// Maps sheet coordinates (y up from the foot of the page) into the y-down
+/// space [`PdfPage`] expects.
+struct FabYDown<'a, P: DrawPage + ?Sized> {
+    inner: &'a mut P,
+    page_h_mm: f64,
+}
+
+impl<P: DrawPage + ?Sized> FabYDown<'_, P> {
+    fn map(&self, p: Point) -> Point {
+        Point::new(p.x, self.page_h_mm - p.y)
+    }
+}
+
+/// Contract: crates/io/src/lib.rs
+impl<P: DrawPage + ?Sized> DrawPage for FabYDown<'_, P> {
+    fn path(&mut self, points: &[Point], rgb: [f64; 3], w: f64, fill: bool) -> Result<(), String> {
+        let mapped: Vec<Point> = points.iter().map(|pt| self.map(*pt)).collect();
+        self.inner.path(&mapped, rgb, w, fill)
+    }
+
+    fn circle(
+        &mut self,
+        center: Point,
+        radius: f64,
+        rgb: [f64; 3],
+        w: f64,
+        fill: bool,
+    ) -> Result<(), String> {
+        self.inner.circle(self.map(center), radius, rgb, w, fill)
+    }
+
+    fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String> {
+        self.inner.text(self.map(at), size, rgb, value)
+    }
+}
+
+/// Draws the fabrication sheet into any vector surface.
+pub(crate) fn draw(page: &mut impl DrawPage, p: &Project) -> Result<(), String> {
+    let title = project_title(p);
+    page.text(
+        Point::new(10.0, FAB_PAGE_H - 8.0),
+        4.5,
+        INK,
+        &format!("Fabrication drawing: {title}"),
+    )?;
+    draw_outline_panel(page, p)?;
+    draw_drill_legend(page, p)?;
+    let mut y = FAB_PAGE_H - 20.0;
+    y = write_section(page, y, "Layer stackup", stackup_section_lines(p)?)?;
+    y = write_section(page, y, "Drill chart", drill_section_lines(p)?)?;
+    y = write_section(page, y, "Controlled impedance", impedance_section_lines(p)?)?;
+    y = write_section(page, y, "Fabrication notes", notes_section_lines(p)?)?;
+    y = write_section(page, y, "Board class", board_class_lines(p)?)?;
+    let revision = revision_block_lines(p);
+    let foot = 14.0 + 3.8 * revision.len() as f64;
+    let _ = write_section(page, y.min(foot + 10.0), "Revision block", revision)?;
+    Ok(())
+}
 
 /// One-page fabrication drawing with extractable text for stackup, drills and revision.
 pub fn fab_drawing_pdf(p: &Project) -> Result<Vec<u8>, String> {
     p.validate()?;
-    let mut sheet = FabSheet::new();
-    sheet.op("1 1 1 rg 0 0 842 595 re f")?;
-    let title = project_title(p);
-    sheet.text(40.0, 560.0, 14.0, &format!("Fabrication drawing: {title}"))?;
-    draw_outline_panel(p, &mut sheet)?;
-    let mut y = 540.0;
-    y = write_section(p, &mut sheet, y, "Layer stackup", stackup_section_lines(p)?)?;
-    y = write_section(p, &mut sheet, y, "Drill chart", drill_section_lines(p)?)?;
-    y = write_section(
-        p,
-        &mut sheet,
-        y,
-        "Controlled impedance",
-        impedance_section_lines(p)?,
-    )?;
-    y = write_section(
-        p,
-        &mut sheet,
-        y,
-        "Fabrication notes",
-        notes_section_lines(p)?,
-    )?;
-    y = write_section(p, &mut sheet, y, "Board class", board_class_lines(p)?)?;
-    // The revision block sits at the foot of the sheet: it starts high enough
-    // that its last line still clears the bottom margin, however many lines
-    // the title block carries.
-    let revision = revision_block_lines(p);
-    let foot = 80.0 + 16.0 + 11.0 * revision.len() as f64;
-    let _ = write_section(p, &mut sheet, y.min(foot), "Revision block", revision)?;
-    pdf_bytes_from_ops(sheet.ops, 842.0, 595.0)
+    let mut page = PdfPage::new();
+    page.op("1 1 1 rg 0 0 842 595 re f")?;
+    configure_fab_pdf(&mut page, 842.0, 595.0);
+    let mut surface = FabYDown {
+        inner: &mut page,
+        page_h_mm: FAB_PAGE_H,
+    };
+    draw(&mut surface, p)?;
+    pdf_bytes_from_ops(page.ops, 842.0, 595.0)
 }
 
-/// One-page fabrication drawing as an SVG document with drill table and outline.
+/// One-page fabrication drawing as an SVG document with drill map and dimensions.
 pub fn fab_drawing_svg(p: &Project) -> Result<String, String> {
     p.validate()?;
+    let mut page = FabSvgPage::new();
+    draw(&mut page, p)?;
+    page.finish("fabrication drawing")
+}
+
+/// PostScript wrapper for the fabrication drawing view.
+pub(crate) fn fab_postscript(p: &Project) -> Result<String, String> {
+    p.validate()?;
+    let mut page = PdfPage::new();
+    page.pdf_font = false;
+    configure_fab_pdf(&mut page, 792.0, 612.0);
+    page.color([1.0, 1.0, 1.0], false)?;
+    page.op("0 0 792 612 re f")?;
+    let mut surface = FabYDown {
+        inner: &mut page,
+        page_h_mm: FAB_PAGE_H,
+    };
+    draw(&mut surface, p)?;
     let title = project_title(p);
-    let (bmin, bmax) = board_bounds(p);
-    let board_w = bmax.x - bmin.x;
-    let board_h = bmax.y - bmin.y;
-    let svg_w = 297.0;
-    let svg_h = 210.0;
-    let margin = 10.0;
-    let outline_x = margin + 5.0;
-    let outline_y = margin + 30.0;
-    let scale = 1.0;
-    let mut body = String::new();
-    body.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{svg_w}\" height=\"{svg_h}\" viewBox=\"0 0 {svg_w} {svg_h}\" font-family=\"sans-serif\">"
-    ));
-    body.push_str(&format!(
-        "<text x=\"10\" y=\"20\" font-size=\"14\">Fabrication drawing: {}</text>",
-        svg_escape(title)
-    ));
-    let transform = format!(
-        "<g transform=\"translate({}, {})\"",
-        num(outline_x),
-        num(outline_y)
-    );
-    body.push_str(&transform);
-    draw_svg_outline(p, &mut body, scale)?;
-    body.push_str("</g>");
-    body.push_str(&format!(
-        "<text x=\"10\" y=\"{}\" font-size=\"9\">Board outline</text>",
-        num(outline_y - 4.0)
-    ));
-    body.push_str(&format!(
-        "<text x=\"10\" y=\"{}\" font-size=\"9\">Width {:.3} mm</text>",
-        num(outline_y - 14.0),
-        board_w
-    ));
-    body.push_str(&format!(
-        "<text x=\"10\" y=\"{}\" font-size=\"9\">Height {:.3} mm</text>",
-        num(outline_y - 24.0),
-        board_h
-    ));
-    let table_x = margin + 100.0;
-    let table_y = margin + 30.0;
-    draw_svg_sections(p, &mut body, table_x, table_y)?;
-    body.push_str("</svg>");
-    Ok(body)
+    Ok(format!(
+        "%!PS-Adobe-3.0\n%%Title: PCBCraft fab view of {title}\n%%BoundingBox: 0 0 792 612\n%%Pages: 1\n%%EndComments\n%%Page: 1 1\n{}showpage\n%%EOF\n",
+        page.ops
+    ))
 }
 
-fn draw_svg_outline(p: &Project, body: &mut String, scale: f64) -> Result<(), String> {
+/// HP-GL wrapper for the fabrication drawing view.
+pub(crate) fn fab_hpgl(p: &Project) -> Result<String, String> {
+    p.validate()?;
+    let (min, max) = page_bounds();
+    let mut page = Hpgl::new();
+    page.fit(min, max);
+    draw(&mut page, p)?;
+    Ok(format!("IN;SP1;\n{}PU;\n", page.body))
+}
+
+struct OutlinePanel {
+    x0: f64,
+    y0: f64,
+    h: f64,
+    min_x: f64,
+    max_y: f64,
+    scale: f64,
+}
+
+impl OutlinePanel {
+    fn for_board(p: &Project) -> Self {
+        let edge = board_edge(p);
+        let (min_x, max_x, min_y, max_y) = edge.iter().fold(
+            (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(min_x, max_x, min_y, max_y), pt| {
+                (
+                    min_x.min(pt.x),
+                    max_x.max(pt.x),
+                    min_y.min(pt.y),
+                    max_y.max(pt.y),
+                )
+            },
+        );
+        let design_w = (max_x - min_x).max(0.001);
+        let design_h = (max_y - min_y).max(0.001);
+        let scale = (PANEL_W / design_w).min(PANEL_H / design_h);
+        Self {
+            x0: PANEL_X,
+            y0: PANEL_Y,
+            h: PANEL_H,
+            min_x,
+            max_y,
+            scale,
+        }
+    }
+
+    fn map(&self, pt: Point) -> Point {
+        Point::new(
+            self.x0 + (pt.x - self.min_x) * self.scale,
+            self.y0 + (self.max_y - pt.y) * self.scale,
+        )
+    }
+
+    fn drawn_w(&self, p: &Project) -> f64 {
+        self.design_w(p) * self.scale
+    }
+
+    fn drawn_h(&self, p: &Project) -> f64 {
+        self.design_h(p) * self.scale
+    }
+
+    fn design_w(&self, p: &Project) -> f64 {
+        let edge = board_edge(p);
+        let (min_x, max_x, _min_y, _max_y) = edge.iter().fold(
+            (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(min_x, max_x, min_y, max_y), pt| {
+                (
+                    min_x.min(pt.x),
+                    max_x.max(pt.x),
+                    min_y.min(pt.y),
+                    max_y.max(pt.y),
+                )
+            },
+        );
+        (max_x - min_x).max(0.001)
+    }
+
+    fn design_h(&self, p: &Project) -> f64 {
+        let edge = board_edge(p);
+        let (_min_x, _max_x, min_y, max_y) = edge.iter().fold(
+            (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(min_x, max_x, min_y, max_y), pt| {
+                (
+                    min_x.min(pt.x),
+                    max_x.max(pt.x),
+                    min_y.min(pt.y),
+                    max_y.max(pt.y),
+                )
+            },
+        );
+        (max_y - min_y).max(0.001)
+    }
+}
+
+fn draw_outline_panel(page: &mut impl DrawPage, p: &Project) -> Result<(), String> {
+    let panel = OutlinePanel::for_board(p);
+    page.text(
+        Point::new(panel.x0, panel.y0 + panel.h + 5.0),
+        3.2,
+        INK,
+        "Board outline",
+    )?;
     let edge = board_edge(p);
-    if edge.len() >= 2 {
-        let pts: Vec<String> = edge
+    let mut pts: Vec<Point> = edge.iter().map(|pt| panel.map(*pt)).collect();
+    if pts.len() >= 2 {
+        pts.push(pts[0]);
+        page.path(&pts, INK, 0.25, false)?;
+    }
+    let mut marks = 0usize;
+    let groups = drill_tool_groups(p)?;
+    for group in &groups {
+        let symbol = group.number - 1;
+        for hit in &group.hits {
+            marks += 1;
+            if marks > MAX_DRILL_MARKS {
+                return Err("the fabrication drawing has too many drill marks".into());
+            }
+            let centre = panel.map(Point::new(hit.x, hit.y));
+            let symbol_r = (1.2_f64).min(panel.scale * hit.d_um as f64 / 1_000.0 * 0.45);
+            draw_tool_symbol(page, symbol, centre, symbol_r.max(0.35))?;
+            if hit.span_um > 0 {
+                let ux = hit.ux * panel.scale;
+                let uy = -hit.uy * panel.scale;
+                let len = ux.hypot(uy);
+                if len > 1e-9 {
+                    let along = Point::new(ux / len, uy / len);
+                    let half = hit.span_um as f64 / 1_000.0 * panel.scale * 0.5;
+                    let a = Point::new(centre.x - along.x * half, centre.y - along.y * half);
+                    let b = Point::new(centre.x + along.x * half, centre.y + along.y * half);
+                    page.path(&[a, b], MUTED, 0.2, false)?;
+                }
+            }
+        }
+    }
+    let left = panel.x0;
+    let right = panel.x0 + panel.drawn_w(p);
+    let bottom = panel.y0;
+    let top = panel.y0 + panel.drawn_h(p);
+    let width_mm = panel.design_w(p);
+    let height_mm = panel.design_h(p);
+    draw_horizontal_dimension(page, left, right, bottom - WIDTH_DIM_GAP, width_mm)?;
+    draw_vertical_dimension(page, left - HEIGHT_DIM_GAP, bottom, top, height_mm)?;
+    Ok(())
+}
+
+fn draw_drill_legend(page: &mut impl DrawPage, p: &Project) -> Result<(), String> {
+    let groups = drill_tool_groups(p)?;
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let legend_top = 54.0;
+    let legend_foot = 12.0;
+    page.text(Point::new(10.0, legend_top), 3.0, INK, "Drill symbols")?;
+    let rows_per_col = ((legend_top - 4.0 - legend_foot) / LEGEND_ROW_H).floor() as usize;
+    let capacity = rows_per_col.saturating_mul(LEGEND_COLS);
+    if groups.len() > capacity {
+        return Err("fabrication drawing does not fit on one page".into());
+    }
+    let col_w = (FAB_PAGE_W - 20.0) / LEGEND_COLS as f64;
+    for (index, group) in groups.iter().enumerate() {
+        let col = index / rows_per_col;
+        let row = index % rows_per_col;
+        let x0 = 10.0 + col as f64 * col_w;
+        let y = legend_top - 4.0 - row as f64 * LEGEND_ROW_H;
+        let plated = if group.plated { "plated" } else { "unplated" };
+        let label = format!(
+            "T{} {:.3} mm slot {:.3} mm {plated}",
+            group.number,
+            group.d_um as f64 / 1_000.0,
+            group.span_um as f64 / 1_000.0,
+        );
+        draw_tool_symbol(page, group.number - 1, Point::new(x0 + 4.0, y), 0.85)?;
+        page.text(Point::new(x0 + 8.0, y - 0.6), LEGEND_TEXT, INK, &label)?;
+    }
+    Ok(())
+}
+
+fn draw_tool_symbol(
+    page: &mut impl DrawPage,
+    index: usize,
+    centre: Point,
+    radius: f64,
+) -> Result<(), String> {
+    let r = radius.max(0.3);
+    match index % 6 {
+        0 => page.circle(centre, r, INK, 0.2, false)?,
+        1 => {
+            let h = r * 1.2;
+            page.path(
+                &[
+                    Point::new(centre.x - h, centre.y - h),
+                    Point::new(centre.x + h, centre.y - h),
+                    Point::new(centre.x + h, centre.y + h),
+                    Point::new(centre.x - h, centre.y + h),
+                    Point::new(centre.x - h, centre.y - h),
+                ],
+                INK,
+                0.2,
+                false,
+            )?;
+        }
+        2 => {
+            let h = r * 1.3;
+            page.path(
+                &[
+                    Point::new(centre.x, centre.y + h),
+                    Point::new(centre.x - h, centre.y - h),
+                    Point::new(centre.x + h, centre.y - h),
+                    Point::new(centre.x, centre.y + h),
+                ],
+                INK,
+                0.2,
+                false,
+            )?;
+        }
+        3 => {
+            page.path(
+                &[
+                    Point::new(centre.x - r, centre.y),
+                    Point::new(centre.x + r, centre.y),
+                ],
+                INK,
+                0.25,
+                false,
+            )?;
+            page.path(
+                &[
+                    Point::new(centre.x, centre.y - r),
+                    Point::new(centre.x, centre.y + r),
+                ],
+                INK,
+                0.25,
+                false,
+            )?;
+        }
+        4 => {
+            page.path(
+                &[
+                    Point::new(centre.x - r, centre.y - r),
+                    Point::new(centre.x + r, centre.y + r),
+                ],
+                INK,
+                0.25,
+                false,
+            )?;
+        }
+        _ => {
+            page.path(
+                &[
+                    Point::new(centre.x - r, centre.y + r),
+                    Point::new(centre.x + r, centre.y - r),
+                ],
+                INK,
+                0.25,
+                false,
+            )?;
+        }
+    }
+    if index >= 6 {
+        let angle = (index as f64) * 0.85;
+        let mark = Point::new(
+            centre.x + r * 0.42 * angle.cos(),
+            centre.y + r * 0.42 * angle.sin(),
+        );
+        page.circle(mark, r * 0.18, INK, 0.15, true)?;
+    }
+    Ok(())
+}
+
+fn draw_horizontal_dimension(
+    page: &mut impl DrawPage,
+    x1: f64,
+    x2: f64,
+    y: f64,
+    value_mm: f64,
+) -> Result<(), String> {
+    page.path(&[Point::new(x1, y), Point::new(x2, y)], MUTED, 0.15, false)?;
+    for x in [x1, x2] {
+        page.path(
+            &[Point::new(x, y - 1.2), Point::new(x, y + 1.2)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+        let dir = if x == x1 { 1.0 } else { -1.0 };
+        page.path(
+            &[Point::new(x, y), Point::new(x + 1.8 * dir, y - 0.9)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+        page.path(
+            &[Point::new(x, y), Point::new(x + 1.8 * dir, y + 0.9)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+    }
+    let label = format!("{value_mm:.3} mm");
+    page.text(
+        Point::new((x1 + x2) / 2.0 - label.len() as f64 * 0.65, y + 1.8),
+        2.4,
+        MUTED,
+        &label,
+    )
+}
+
+fn draw_vertical_dimension(
+    page: &mut impl DrawPage,
+    x: f64,
+    y1: f64,
+    y2: f64,
+    value_mm: f64,
+) -> Result<(), String> {
+    page.path(&[Point::new(x, y1), Point::new(x, y2)], MUTED, 0.15, false)?;
+    for y in [y1, y2] {
+        page.path(
+            &[Point::new(x - 1.2, y), Point::new(x + 1.2, y)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+        let dir = if y == y1 { 1.0 } else { -1.0 };
+        page.path(
+            &[Point::new(x, y), Point::new(x - 0.9, y + 1.8 * dir)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+        page.path(
+            &[Point::new(x, y), Point::new(x + 0.9, y + 1.8 * dir)],
+            MUTED,
+            0.15,
+            false,
+        )?;
+    }
+    let label = format!("{value_mm:.3} mm");
+    page.text(Point::new(x + 2.5, (y1 + y2) / 2.0), 2.4, MUTED, &label)
+}
+
+struct FabSvgPage {
+    body: String,
+    ops: usize,
+}
+
+impl FabSvgPage {
+    fn new() -> Self {
+        Self {
+            body: String::new(),
+            ops: 0,
+        }
+    }
+    fn svg_y(y: f64) -> f64 {
+        FAB_PAGE_H - y
+    }
+    fn rgb(rgb: [f64; 3]) -> String {
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            (rgb[0] * 255.0).round() as u8,
+            (rgb[1] * 255.0).round() as u8,
+            (rgb[2] * 255.0).round() as u8
+        )
+    }
+    fn finish(self, name: &str) -> Result<String, String> {
+        Ok(format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{FAB_PAGE_W}\" height=\"{FAB_PAGE_H}\" viewBox=\"0 0 {FAB_PAGE_W} {FAB_PAGE_H}\" font-family=\"sans-serif\"><title>{}</title>{}</svg>",
+            svg_escape(name),
+            self.body
+        ))
+    }
+}
+
+/// Contract: crates/io/src/lib.rs
+impl DrawPage for FabSvgPage {
+    fn path(&mut self, points: &[Point], rgb: [f64; 3], w: f64, fill: bool) -> Result<(), String> {
+        self.ops += 1;
+        if self.ops > PDF_MAX_OPS {
+            return Err("the fabrication drawing is too complex for one SVG page".into());
+        }
+        if points.len() < 2 {
+            return Ok(());
+        }
+        let list: Vec<String> = points
             .iter()
-            .map(|pt| format!("{} {}", num(pt.x * scale), num(pt.y * scale)))
+            .map(|p| format!("{},{}", svg_num(p.x), svg_num(Self::svg_y(p.y))))
             .collect();
-        body.push_str(&format!(
-            "<polygon points=\"{}\" fill=\"none\" stroke=\"#333\" stroke-width=\"0.15\"/>",
-            pts.join(" ")
-        ));
-    }
-    for v in &p.board.vias {
-        if v.drill > 0.0 {
-            let r = (v.drill * scale * 0.5).max(0.5);
-            body.push_str(&format!(
-                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#333\"/>",
-                num(v.position.x * scale),
-                num(v.position.y * scale),
-                num(r)
+        let color = Self::rgb(rgb);
+        if fill && points.len() >= 3 {
+            self.body.push_str(&format!(
+                "<polygon points=\"{}\" fill=\"{color}\" stroke=\"{color}\" stroke-width=\"{}\"/>\n",
+                list.join(" "),
+                svg_num(w.max(0.05))
+            ));
+        } else {
+            self.body.push_str(&format!(
+                "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\"/>\n",
+                list.join(" "),
+                svg_num(w.max(0.05))
             ));
         }
+        Ok(())
     }
-    for h in &p.board.holes {
-        let center = if h.is_slot() { h.center() } else { h.position };
-        let r = (h.diameter * scale * 0.5).max(0.5);
-        body.push_str(&format!(
-            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"#666\"/>",
-            num(center.x * scale),
-            num(center.y * scale),
-            num(r)
+    fn circle(
+        &mut self,
+        center: Point,
+        radius: f64,
+        rgb: [f64; 3],
+        w: f64,
+        fill: bool,
+    ) -> Result<(), String> {
+        self.ops += 1;
+        if self.ops > PDF_MAX_OPS {
+            return Err("the fabrication drawing is too complex for one SVG page".into());
+        }
+        let color = Self::rgb(rgb);
+        self.body.push_str(&format!(
+            "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" stroke=\"{color}\" stroke-width=\"{}\"/>\n",
+            svg_num(center.x),
+            svg_num(Self::svg_y(center.y)),
+            svg_num(radius),
+            if fill { color.as_str() } else { "none" },
+            svg_num(w.max(0.05))
         ));
+        Ok(())
     }
-    Ok(())
+    fn text(&mut self, at: Point, size: f64, rgb: [f64; 3], value: &str) -> Result<(), String> {
+        if value.is_empty() {
+            return Ok(());
+        }
+        self.ops += 1;
+        if self.ops > PDF_MAX_OPS {
+            return Err("the fabrication drawing is too complex for one SVG page".into());
+        }
+        let color = Self::rgb(rgb);
+        self.body.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" font-size=\"{}\" fill=\"{color}\">{}</text>\n",
+            svg_num(at.x),
+            svg_num(Self::svg_y(at.y)),
+            svg_num(size.max(0.5)),
+            svg_escape(value)
+        ));
+        Ok(())
+    }
 }
 
-fn draw_svg_sections(p: &Project, body: &mut String, x: f64, y: f64) -> Result<(), String> {
-    let mut yy = y;
-    let stackup = stackup_section_lines(p)?;
-    if !stackup.is_empty() {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Layer stackup</text>",
-            num(x),
-            num(yy)
-        ));
-        yy += 4.0;
-        for line in &stackup {
-            body.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-                num(x),
-                num(yy),
-                svg_escape(line)
-            ));
-            yy += 3.5;
-        }
-    }
-    yy += 3.0;
-    let drills = drill_section_lines(p)?;
-    if !drills.is_empty() {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Drill chart</text>",
-            num(x),
-            num(yy)
-        ));
-        yy += 4.0;
-        for line in &drills {
-            body.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-                num(x),
-                num(yy),
-                svg_escape(line)
-            ));
-            yy += 3.5;
-        }
-    }
-    yy += 3.0;
-    let imp_lines = impedance_section_lines(p)?;
-    if !imp_lines.is_empty() {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Controlled impedance</text>",
-            num(x),
-            num(yy)
-        ));
-        yy += 4.0;
-        for line in &imp_lines {
-            body.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-                num(x),
-                num(yy),
-                svg_escape(line)
-            ));
-            yy += 3.5;
-        }
-    }
-    yy += 3.0;
-    let notes = notes_section_lines(p)?;
-    if !notes.is_empty() {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Fabrication notes</text>",
-            num(x),
-            num(yy)
-        ));
-        yy += 4.0;
-        for line in &notes {
-            body.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-                num(x),
-                num(yy),
-                svg_escape(line)
-            ));
-            yy += 3.5;
-        }
-    }
-    yy += 3.0;
-    let classes = board_class_lines(p)?;
-    if !classes.is_empty() {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Board class</text>",
-            num(x),
-            num(yy)
-        ));
-        yy += 4.0;
-        for line in &classes {
-            body.push_str(&format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-                num(x),
-                num(yy),
-                svg_escape(line)
-            ));
-            yy += 3.5;
-        }
-    }
-    yy += 3.0;
-    let revision = revision_block_lines(p);
-    body.push_str(&format!(
-        "<text x=\"{}\" y=\"{}\" font-size=\"9\" font-weight=\"bold\">Revision block</text>",
-        num(x),
-        num(yy)
-    ));
-    yy += 4.0;
-    for line in &revision {
-        body.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"8\">{}</text>",
-            num(x),
-            num(yy),
-            svg_escape(line)
-        ));
-        yy += 3.5;
-    }
-    Ok(())
-}
-
-fn board_bounds(p: &Project) -> (Point, Point) {
-    let edge = board_edge(p);
-    let mut min = Point::new(f64::INFINITY, f64::INFINITY);
-    let mut max = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for pt in edge {
-        min.x = min.x.min(pt.x);
-        min.y = min.y.min(pt.y);
-        max.x = max.x.max(pt.x);
-        max.y = max.y.max(pt.y);
-    }
-    if !min.x.is_finite() {
-        return (Point::default(), Point::new(p.board.width, p.board.height));
-    }
-    (min, max)
-}
-
-fn num(v: f64) -> String {
-    format!("{:.3}", v + 0.0)
-}
-
-fn svg_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn project_title(p: &Project) -> &str {
-    if p.name.trim().is_empty() {
-        "untitled board"
-    } else {
-        p.name.trim()
-    }
-}
+const DEFAULT_COPPER_MM: f64 = 0.035;
 
 fn write_section(
-    _p: &Project,
-    sheet: &mut FabSheet,
+    page: &mut impl DrawPage,
     mut y: f64,
     heading: &str,
     lines: Vec<String>,
@@ -292,19 +622,19 @@ fn write_section(
     if lines.is_empty() {
         return Ok(y);
     }
-    if y < 80.0 {
+    if y < 14.0 {
         return Err("fabrication drawing does not fit on one page".into());
     }
-    sheet.text(320.0, y, 11.0, heading)?;
-    y -= 16.0;
+    page.text(Point::new(118.0, y), 3.8, INK, heading)?;
+    y -= 4.5;
     for line in lines {
-        if y < 72.0 {
+        if y < 12.0 {
             return Err("fabrication drawing does not fit on one page".into());
         }
-        sheet.text(328.0, y, 9.0, &line)?;
-        y -= 11.0;
+        page.text(Point::new(120.0, y), 3.0, INK, &line)?;
+        y -= 3.5;
     }
-    y -= 6.0;
+    y -= 2.0;
     Ok(y)
 }
 
@@ -530,180 +860,137 @@ fn board_edge(p: &Project) -> Vec<Point> {
     }
 }
 
-fn draw_outline_panel(p: &Project, sheet: &mut FabSheet) -> Result<(), String> {
-    let edge = board_edge(p);
-    let (min_x, max_x, min_y, max_y) = edge.iter().fold(
-        (
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ),
-        |(min_x, max_x, min_y, max_y), pt| {
-            (
-                min_x.min(pt.x),
-                max_x.max(pt.x),
-                min_y.min(pt.y),
-                max_y.max(pt.y),
-            )
-        },
-    );
-    let design_w = (max_x - min_x).max(0.001);
-    let design_h = (max_y - min_y).max(0.001);
-    let panel_w = 260.0;
-    let panel_h = 220.0;
-    let x0 = 40.0;
-    let y0 = 280.0;
-    let scale = (panel_w / design_w).min(panel_h / design_h);
-    let map =
-        |pt: Point| -> (f64, f64) { (x0 + (pt.x - min_x) * scale, y0 + (pt.y - min_y) * scale) };
-    sheet.text(x0, y0 + panel_h + 14.0, 10.0, "Board outline")?;
-    let mut pts: Vec<(f64, f64)> = edge.iter().map(|p| map(*p)).collect();
-    if pts.len() >= 2 {
-        pts.push(pts[0]);
-        sheet.polyline(&pts, 0.6, INK, false)?;
+fn project_title(p: &Project) -> &str {
+    if p.name.trim().is_empty() {
+        "untitled board"
+    } else {
+        p.name.trim()
     }
-    for v in &p.board.vias {
-        if v.drill > 0.0 {
-            let (cx, cy) = map(v.position);
-            sheet.circle(cx, cy, (v.drill * scale * 0.5).max(1.0), INK, false)?;
-        }
-    }
-    for h in &p.board.holes {
-        let center = if h.is_slot() { h.center() } else { h.position };
-        let (cx, cy) = map(center);
-        let r = (h.diameter * scale * 0.5).max(1.0);
-        sheet.circle(cx, cy, r, INK, false)?;
-    }
-    let width_mm = design_w;
-    let height_mm = design_h;
-    sheet.text(x0, y0 - 12.0, 9.0, &format!("Width {width_mm:.3} mm"))?;
-    sheet.text(x0, y0 - 24.0, 9.0, &format!("Height {height_mm:.3} mm"))?;
-    Ok(())
 }
 
-struct FabSheet {
-    ops: String,
-    count: usize,
+fn svg_num(v: f64) -> String {
+    format!("{:.3}", v + 0.0)
 }
 
-impl FabSheet {
-    fn new() -> Self {
-        Self {
-            ops: String::new(),
-            count: 0,
-        }
-    }
-    fn n(v: f64) -> String {
-        format!("{:.3}", v + 0.0)
-    }
-    fn escape(s: &str) -> String {
-        let ascii: String = s
-            .chars()
-            .map(|c| {
-                if c.is_ascii_graphic() || c == ' ' {
-                    c
-                } else {
-                    '?'
-                }
-            })
-            .collect();
-        ascii
-            .replace('\\', r"\\")
-            .replace('(', r"\(")
-            .replace(')', r"\)")
-    }
-    fn op(&mut self, text: &str) -> Result<(), String> {
-        self.count += 1;
-        if self.count > PDF_MAX_OPS {
-            return Err("the fabrication drawing is too complex for one PDF page".into());
-        }
-        self.ops.push_str(text);
-        self.ops.push('\n');
-        Ok(())
-    }
-    fn text(&mut self, x: f64, y: f64, size: f64, value: &str) -> Result<(), String> {
-        if value.is_empty() {
-            return Ok(());
-        }
-        self.op(&format!(
-            "BT /F1 {} Tf {} {} Td ({}) Tj ET",
-            Self::n(size),
-            Self::n(x),
-            Self::n(y),
-            Self::escape(value)
-        ))
-    }
-    fn color(&mut self, rgb: [f64; 3], stroke: bool) -> Result<(), String> {
-        let [r, g, b] = rgb;
-        self.op(&format!(
-            "{} {} {} {}",
-            Self::n(r),
-            Self::n(g),
-            Self::n(b),
-            if stroke { "RG" } else { "rg" }
-        ))
-    }
-    fn polyline(
-        &mut self,
-        points: &[(f64, f64)],
-        w: f64,
-        rgb: [f64; 3],
-        fill: bool,
-    ) -> Result<(), String> {
-        if points.len() < 2 {
-            return Ok(());
-        }
-        self.color(rgb, true)?;
-        self.color(rgb, false)?;
-        self.op(&format!("{} w", Self::n(w)))?;
-        let (x, y) = points[0];
-        self.op(&format!("{} {} m", Self::n(x), Self::n(y)))?;
-        for (x, y) in &points[1..] {
-            self.op(&format!("{} {} l", Self::n(*x), Self::n(*y)))?;
-        }
-        self.op(if fill { "B" } else { "S" })
-    }
-    fn circle(
-        &mut self,
-        cx: f64,
-        cy: f64,
-        r: f64,
-        rgb: [f64; 3],
-        fill: bool,
-    ) -> Result<(), String> {
-        const C: f64 = 0.552_284_749_8;
-        self.color(rgb, true)?;
-        self.color(rgb, false)?;
-        self.op("0.4 w")?;
-        self.op(&format!("{} {} m", Self::n(cx - r), Self::n(cy)))?;
-        let k = r * C;
-        let arcs = [
-            (cx - r, cy + k, cx - k, cy + r, cx, cy + r),
-            (cx + k, cy + r, cx + r, cy + k, cx + r, cy),
-            (cx + r, cy - k, cx + k, cy - r, cx, cy - r),
-            (cx - k, cy - r, cx - r, cy - k, cx - r, cy),
-        ];
-        for (x1, y1, x2, y2, x3, y3) in arcs {
-            self.op(&format!(
-                "{} {} {} {} {} {} c",
-                Self::n(x1),
-                Self::n(y1),
-                Self::n(x2),
-                Self::n(y2),
-                Self::n(x3),
-                Self::n(y3)
-            ))?;
-        }
-        self.op("h")?;
-        self.op(if fill { "B" } else { "S" })
-    }
+fn svg_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use pcbcraft_doc::{LayerRecord, MachiningNotes, Net, Via};
+    use std::collections::BTreeMap;
+
+    fn drill_groups_from_csv(text: &str) -> BTreeMap<usize, (f64, f64, bool, usize)> {
+        let mut out = BTreeMap::new();
+        for line in text.lines() {
+            if !line.starts_with('T') || line.starts_with("TOTAL") || line.starts_with("TOOL,") {
+                continue;
+            }
+            let parts: Vec<&str> = line.split(',').collect();
+            if parts.len() < 5 {
+                continue;
+            }
+            let n: usize = parts[0].trim_start_matches('T').parse().unwrap_or(0);
+            let d: f64 = parts[1].parse().unwrap_or(0.0);
+            let span: f64 = parts[2].parse().unwrap_or(0.0);
+            let plated = parts[3] == "yes";
+            let count: usize = parts[4].parse().unwrap_or(0);
+            out.insert(n, (d, span, plated, count));
+        }
+        out
+    }
+
+    fn svg_shape_count(svg: &str) -> usize {
+        svg.matches("<polyline").count() + svg.matches("<circle").count()
+    }
+
+    fn hpgl_max_plot_y(body: &str) -> Option<i64> {
+        let mut max_y = i64::MIN;
+        let mut found = false;
+        for line in body.lines() {
+            for segment in line.split(';') {
+                let segment = segment.trim();
+                let Some(rest) = segment
+                    .strip_prefix("PU")
+                    .or_else(|| segment.strip_prefix("PD"))
+                else {
+                    continue;
+                };
+                let nums: Vec<i64> = rest.split(',').filter_map(|n| n.parse().ok()).collect();
+                for y in nums.iter().skip(1).step_by(2) {
+                    max_y = max_y.max(*y);
+                    found = true;
+                }
+            }
+        }
+        found.then_some(max_y)
+    }
+
+    /// Reads one quoted attribute from the text of an SVG element.
+    fn svg_attr<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+        element
+            .split_once(&format!(" {name}=\""))?
+            .1
+            .split('"')
+            .next()
+    }
+
+    /// Every polyline of the sheet in drawing order, with y up from the foot.
+    fn svg_lines(svg: &str) -> Vec<Vec<Point>> {
+        svg.split("<polyline")
+            .skip(1)
+            .filter_map(|element| svg_attr(element, "points"))
+            .map(|points| {
+                points
+                    .split_whitespace()
+                    .filter_map(|pair| {
+                        let (x, y) = pair.split_once(',')?;
+                        Some(Point::new(
+                            x.parse().ok()?,
+                            FAB_PAGE_H - y.parse::<f64>().ok()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Start point (y up from the foot) and font size of the text `value`.
+    fn svg_text_at(svg: &str, value: &str) -> Option<(Point, f64)> {
+        svg.split("<text").skip(1).find_map(|element| {
+            let shown = element.split_once('>')?.1.split('<').next()?;
+            if shown != value {
+                return None;
+            }
+            let x = svg_attr(element, "x")?.parse().ok()?;
+            let y: f64 = svg_attr(element, "y")?.parse().ok()?;
+            let size = svg_attr(element, "font-size")?.parse().ok()?;
+            Some((Point::new(x, FAB_PAGE_H - y), size))
+        })
+    }
+
+    fn drill_groups_from_tools(
+        tools: &[crate::cam_drill::DrillTool],
+    ) -> BTreeMap<usize, (f64, f64, bool, usize)> {
+        let mut out = BTreeMap::new();
+        for (index, group) in tools.iter().enumerate() {
+            out.insert(
+                index + 1,
+                (
+                    group.diameter_mm,
+                    group.slot_mm,
+                    group.plated,
+                    group.hits.len(),
+                ),
+            );
+        }
+        out
+    }
 
     #[test]
     fn fab_drawing_pdf_lists_stackup_drills_and_revision() -> Result<(), String> {
@@ -785,6 +1072,7 @@ mod tests {
         assert!(text.contains("Revision block"), "revision block stays");
         Ok(())
     }
+
     #[test]
     fn fab_drawing_svg_contains_dimensions_and_drill_table() -> Result<(), String> {
         let mut project = Project::default();
@@ -816,17 +1104,317 @@ mod tests {
         });
         project.validate()?;
         let svg = fab_drawing_svg(&project)?;
-        assert!(
-            svg.contains("Width 100.000 mm"),
-            "SVG must contain board width"
-        );
-        assert!(
-            svg.contains("Height 50.000 mm"),
-            "SVG must contain board height"
-        );
+        assert!(svg.contains("100.000 mm"), "SVG shows width dimension");
+        assert!(svg.contains("50.000 mm"), "SVG shows height dimension");
         assert!(
             svg.contains("T1,0.300"),
             "SVG must contain drill table row per tool"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fab_drawing_marks_every_hit_with_its_tool_symbol() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.vias.push(Via {
+            id: 1,
+            net: 1,
+            position: Point::new(5.0, 5.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        project.board.vias.push(Via {
+            id: 2,
+            net: 1,
+            position: Point::new(15.0, 8.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 3,
+            position: Point::new(20.0, 20.0),
+            diameter: 2.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project.nets.push(Net {
+            id: 4,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        project.board.vias[0].net = 4;
+        project.board.vias[1].net = 4;
+        project.validate()?;
+        let mut bare = project.clone();
+        bare.board.vias.clear();
+        bare.board.holes.clear();
+        bare.validate()?;
+        let baseline = svg_shape_count(&fab_drawing_svg(&bare)?);
+        let svg = fab_drawing_svg(&project)?;
+        let with_drills = svg_shape_count(&svg);
+        let groups = crate::fab_export::drill_tool_groups(&project)?;
+        let mark_shapes: usize = groups.iter().map(|g| g.hits.len()).sum();
+        assert!(
+            with_drills >= baseline + mark_shapes,
+            "each drill hit adds mark geometry (baseline {baseline}, with drills {with_drills}, hits {mark_shapes})"
+        );
+        assert!(
+            svg.contains("Drill symbols"),
+            "legend heading names the symbol list"
+        );
+        assert!(
+            svg.contains("T1") && svg.contains("T2"),
+            "legend lists each tool"
+        );
+        let mut rows = Vec::new();
+        for group in &groups {
+            let plated = if group.plated { "plated" } else { "unplated" };
+            let label = format!(
+                "T{} {:.3} mm slot {:.3} mm {plated}",
+                group.number,
+                group.d_um as f64 / 1_000.0,
+                group.span_um as f64 / 1_000.0,
+            );
+            rows.push(svg_text_at(&svg, &label).ok_or(format!("no legend row reads {label}"))?);
+        }
+        assert_eq!(rows.len(), 2, "the board has two drill tools");
+        let (first, size) = rows[0];
+        let (second, _) = rows[1];
+        assert!(
+            (first.x - second.x).abs() < 1e-9 && first.y - second.y >= size + 0.5,
+            "the second legend row sits a full text height below the first ({} then {}, text {size})",
+            first.y,
+            second.y
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fab_drawing_dimensions_the_outline() -> Result<(), String> {
+        let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+        // A wide board, a narrow one and one in between.
+        for (width, height) in [(80.0, 30.0), (20.0, 100.0), (60.0, 120.0)] {
+            let mut project = Project::default();
+            project.board.width = width;
+            project.board.height = height;
+            // Four tools, so the legend has rows for a stray line to cross.
+            for (id, diameter) in [(1, 0.5), (2, 0.6), (3, 0.7), (4, 0.8)] {
+                project.board.holes.push(pcbcraft_doc::Hole {
+                    id,
+                    position: Point::new(3.0 * id as f64, 5.0),
+                    diameter,
+                    end: None,
+                    screw_head_diameter: None,
+                    washer_diameter: None,
+                    standoff_diameter: None,
+                });
+            }
+            project.validate()?;
+            let svg = fab_drawing_svg(&project)?;
+            let lines = svg_lines(&svg);
+            assert!(
+                lines.iter().flatten().all(|pt| {
+                    (0.0..=FAB_PAGE_W).contains(&pt.x) && (0.0..=FAB_PAGE_H).contains(&pt.y)
+                }),
+                "every line of the {width} x {height} board stays on the page"
+            );
+
+            // The outline is the first line drawn on the sheet.
+            let outline = lines.first().ok_or("the outline is missing")?;
+            let left = outline.iter().map(|pt| pt.x).fold(f64::INFINITY, f64::min);
+            let right = outline
+                .iter()
+                .map(|pt| pt.x)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let bottom = outline.iter().map(|pt| pt.y).fold(f64::INFINITY, f64::min);
+            let top = outline
+                .iter()
+                .map(|pt| pt.y)
+                .fold(f64::NEG_INFINITY, f64::max);
+
+            let height_line_x = lines
+                .iter()
+                .find_map(|line| match line.as_slice() {
+                    [a, b]
+                        if near(a.x, b.x)
+                            && a.x < left - 1.0
+                            && near(a.y.min(b.y), bottom)
+                            && near(a.y.max(b.y), top) =>
+                    {
+                        Some(a.x)
+                    }
+                    _ => None,
+                })
+                .ok_or("no line beside the outline spans its drawn height")?;
+            let width_line_y = lines
+                .iter()
+                .find_map(|line| match line.as_slice() {
+                    [a, b]
+                        if near(a.y, b.y)
+                            && a.y < bottom - 1.0
+                            && near(a.x.min(b.x), left)
+                            && near(a.x.max(b.x), right) =>
+                    {
+                        Some(a.y)
+                    }
+                    _ => None,
+                })
+                .ok_or("no line below the outline spans its drawn width")?;
+
+            let height_label = format!("{height:.3} mm");
+            let (at, size) =
+                svg_text_at(&svg, &height_label).ok_or("the height value is missing")?;
+            // The HP-GL writer reserves 0.62 of the size for each character.
+            let label_right = at.x + 0.62 * size * height_label.len() as f64;
+            assert!(
+                at.x > height_line_x && label_right < left,
+                "the height value sits between its line and the board ({}..{label_right}, board at {left})",
+                at.x
+            );
+
+            let (heading, heading_size) =
+                svg_text_at(&svg, "Drill symbols").ok_or("the legend heading is missing")?;
+            assert!(
+                width_line_y > heading.y + heading_size,
+                "the width line at {width_line_y} runs clear above the drill legend"
+            );
+            let (at, size) =
+                svg_text_at(&svg, &format!("{width:.3} mm")).ok_or("the width value is missing")?;
+            assert!(
+                at.y > width_line_y && at.y + size < bottom,
+                "the width value sits between its line and the board"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fab_view_exports_to_all_four_formats() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 50.0;
+        project.board.height = 40.0;
+        project.board.vias.push(Via {
+            id: 1,
+            net: 1,
+            position: Point::new(10.0, 10.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        project.nets.push(Net {
+            id: 2,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        project.board.vias[0].net = 2;
+        project.validate()?;
+        let pdf = crate::pdf_document(&project, "fab")?;
+        assert!(pdf.starts_with(b"%PDF-1.4"), "fab PDF opens");
+        let svg = fab_drawing_svg(&project)?;
+        assert!(svg.starts_with("<svg"), "fab SVG opens");
+        let ps = crate::postscript(&project, "fab")?;
+        assert!(ps.starts_with("%!PS-Adobe-3.0"), "fab PostScript opens");
+        let hpgl = crate::hpgl_plot(&project, "fab")?;
+        assert!(hpgl.starts_with("IN;SP1;"), "fab HP-GL opens");
+        let max_y = hpgl_max_plot_y(hpgl.strip_prefix("IN;SP1;\n").unwrap_or(&hpgl))
+            .ok_or("fab HP-GL plot moves carry y coordinates")?;
+        assert!(
+            max_y > 500,
+            "fab HP-GL title stays near the top of the sheet (max plot y {max_y})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn drill_chart_and_drill_file_group_tools_alike() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.vias.push(Via {
+            id: 1,
+            net: 1,
+            position: Point::new(5.0, 5.0),
+            diameter: 0.6,
+            drill: 0.3,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        project.board.vias.push(Via {
+            id: 2,
+            net: 1,
+            position: Point::new(7.0, 5.0),
+            diameter: 0.6,
+            drill: 0.300_000_4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 3,
+            position: Point::new(1.5, 1.5),
+            diameter: 3.2,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 4,
+            position: Point::new(10.0, 10.0),
+            diameter: 1.0,
+            end: Some(Point::new(14.0, 10.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project.nets.push(Net {
+            id: 5,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        project.board.vias[0].net = 5;
+        project.board.vias[1].net = 5;
+        project.validate()?;
+        let chart = drill_groups_from_csv(&drill_chart_csv(&project)?);
+        let file = drill_groups_from_tools(&crate::cam_drill::drill_tools(&project)?);
+        assert_eq!(
+            chart.len(),
+            file.len(),
+            "chart and drill file count distinct tools alike"
+        );
+        assert!(
+            chart.values().any(|(_, _, _, hits)| *hits >= 2),
+            "0.3 mm and 0.3000004 mm vias share one um-rounded tool row"
+        );
+        assert_eq!(
+            chart, file,
+            "chart and drill file list the same tool groups"
         );
         Ok(())
     }

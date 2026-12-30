@@ -714,6 +714,42 @@ mod tests {
     }
 
     #[test]
+    fn site_feature_changeset_passes_when_docs_are_na() -> Result<(), String> {
+        const SLUG: &str = "cur-issue-1374";
+        const CHANGESET: &str = ".changes/cur-issue-1374.md";
+        const NA_DOCS: &str =
+            "docs: n/a: site feature list and yaml gate only; no path under docs/";
+        const OLD_DOCS: &str = "docs: [site/src/data/features.yaml, site/src/lib/features-core.js, .changes/docs-site-browser-statuses.md]";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text.contains(NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {NA_DOCS:?}",
+                path.display()
+            ));
+        }
+        let pr = files(&[
+            CHANGESET,
+            "site/src/data/features.yaml",
+            "site/src/lib/features-core.js",
+        ]);
+        let good = text.clone();
+        let read_good = move |p: &str| (p == CHANGESET).then(|| good.clone());
+        check(&pr, &[], &read_good)
+            .map_err(|e| format!("on-disk {CHANGESET} should pass check: {e}"))?;
+        let bad = text.replace(NA_DOCS, OLD_DOCS);
+        let read_bad = move |p: &str| (p == CHANGESET).then(|| bad.clone());
+        if check(&pr, &[], &read_bad).is_ok() {
+            return Err(format!(
+                "restored {OLD_DOCS:?} on {CHANGESET} should fail check"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn changelog_groups_by_area_and_type() -> Result<(), String> {
         let a = parse("a", GOOD).map_err(|e| format!("{}: {e:?}", "a"))?;
         let mut b = a.clone();
@@ -755,6 +791,34 @@ mod tests {
         Err(format!(
             "changeset {slug} not found at .changes/{slug}.md or .changes/released/*/{slug}.md"
         ))
+    }
+
+    #[test]
+    fn cur_issue_1287_changeset_ends_with_one_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, "cur-issue-1287")?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !bytes.ends_with(b"\n") {
+            return Err(format!(
+                "{} must end with one newline (issue #1417)",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_1603_changeset_ends_with_one_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, "cur-fix-main-52500571349")?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !bytes.ends_with(b"\n") {
+            return Err(format!(
+                "{} must end with one newline (issue #1603)",
+                path.display()
+            ));
+        }
+        Ok(())
     }
 
     #[test]

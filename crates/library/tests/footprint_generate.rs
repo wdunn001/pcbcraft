@@ -454,6 +454,7 @@ fn check_reports_overlapping_pads() -> Result<(), String> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],

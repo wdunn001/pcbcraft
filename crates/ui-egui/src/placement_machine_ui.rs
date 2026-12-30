@@ -436,6 +436,9 @@ impl App {
                         let names: Vec<&str> = machines.iter().map(|m| m.1.as_str()).collect();
                         ui.horizontal(|ui| {
                             ui.label(t!("machines.output.machine"));
+                            // A box wider than the row would push the whole aside wider and take
+                            // that width from the page beside it.
+                            let width = ui.available_width().min(260.0);
                             select(
                                 ui,
                                 "pnp-output-machine",
@@ -443,7 +446,7 @@ impl App {
                                 &names,
                                 &t!("machines.output.machine"),
                                 &t!("machines.output.machine.tip"),
-                                260.0,
+                                width,
                             );
                         });
                         let (id, _, in_project, has_writer) = machines[pick].clone();
@@ -543,13 +546,21 @@ impl App {
                     .show(ui, |ui| {
                         for n in &pp.nozzle {
                             ui.label(&n.id);
-                            ui.label(format!("{:.1} mm", n.diameter_mm));
+                            ui.label(t!(
+                                "machines.nozzle_diameter_mm",
+                                diameter = format!("{:.1}", n.diameter_mm)
+                            ));
                             ui.label(n.packages.join(", "));
                             ui.end_row();
                         }
                     });
                 for bank in &pp.feeders {
-                    ui.label(format!("{}: {} to {}", bank.name, bank.first, bank.last));
+                    ui.label(t!(
+                        "machines.feeder_bank",
+                        name = bank.name.as_str(),
+                        first = bank.first,
+                        last = bank.last
+                    ));
                 }
                 if pp.nozzle_slots > 0 {
                     ui.label(t!("machines.slots", count = pp.nozzle_slots));
@@ -851,7 +862,11 @@ impl App {
                         None,
                         Some(&t!("manufacture.cnc_preview.estimate.tip")),
                         |ui| {
-                            ui.label(format!("{sec:.1}"));
+                            ui.label(pcbcraft_text::numbers::fmt_ui(
+                                &pcbcraft_text::active_number_tag(),
+                                sec,
+                                1,
+                            ));
                         },
                     );
                 }

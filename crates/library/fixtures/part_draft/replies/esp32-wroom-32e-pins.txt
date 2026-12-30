@@ -1,0 +1,48 @@
+Here is the filled-in form.
+
+```json
+{
+ "package": "Module-38",
+ "pins": [
+  {"number": "1", "name": "GND", "kind": "power_in", "unit": 1, "page": 11},
+  {"number": "2", "name": "3V3", "kind": "power_in", "unit": 1, "page": 11},
+  {"number": "3", "name": "EN", "kind": "input", "unit": 1, "page": 11},
+  {"number": "4", "name": "SENSOR_VP", "kind": "input", "unit": 1, "page": 11},
+  {"number": "5", "name": "SENSOR_VN", "kind": "input", "unit": 1, "page": 11},
+  {"number": "6", "name": "IO34", "kind": "input", "unit": 1, "page": 11},
+  {"number": "7", "name": "IO35", "kind": "input", "unit": 1, "page": 11},
+  {"number": "8", "name": "IO32", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "9", "name": "IO33", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "10", "name": "IO25", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "11", "name": "IO26", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "12", "name": "IO27", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "13", "name": "IO14", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "14", "name": "IO12", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "15", "name": "GND", "kind": "power_in", "unit": 1, "page": 11},
+  {"number": "16", "name": "IO13", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "17", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "18", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "19", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "20", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "21", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "22", "name": "NC", "kind": "no_connect", "unit": 1, "page": 11},
+  {"number": "23", "name": "IO15", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "24", "name": "IO2", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "25", "name": "IO0", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "26", "name": "IO4", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "27", "name": "IO16", "kind": "bidirectional", "unit": 1, "page": 11},
+  {"number": "28", "name": "IO17", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "29", "name": "IO5", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "30", "name": "IO18", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "31", "name": "IO19", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "32", "name": "NC", "kind": "no_connect", "unit": 1, "page": 12},
+  {"number": "33", "name": "IO21", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "34", "name": "RXD0", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "35", "name": "TXD0", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "36", "name": "IO22", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "37", "name": "IO23", "kind": "bidirectional", "unit": 1, "page": 12},
+  {"number": "38", "name": "GND", "kind": "power_in", "unit": 1, "page": 12},
+  {"number": "39", "name": "GND", "kind": "power_in", "unit": 1, "page": 10}
+ ]
+}
+```

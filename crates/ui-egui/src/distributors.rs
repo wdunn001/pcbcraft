@@ -500,6 +500,7 @@ impl App {
                 .clicked()
         {
             self.open_library_sources();
+            self.libws.sources_scroll = Some(crate::library_workspace::sources::Section::Keys);
         }
         if self.distributors.sources.is_empty() {
             return Vec::new();
@@ -679,7 +680,11 @@ impl App {
             .show(ui, |ui| {
                 ui.label(egui::RichText::new(t!("library.dock.source.steps")).strong());
                 for (n, step) in setup.steps.iter().enumerate() {
-                    ui.label(format!("{}. {step}", n + 1));
+                    ui.label(t!(
+                        "library.dock.source.step_line",
+                        n = n + 1,
+                        step = step.as_str()
+                    ));
                 }
                 ui.hyperlink_to(
                     t!("library.dock.source.portal", name = name),

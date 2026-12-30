@@ -103,3 +103,29 @@ fn a_newcomer_makes_a_chip_tantalum_from_its_card_and_places_it() -> Result<(), 
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_makes_a_1000_microfarad_electrolytic_from_its_card_and_places_it()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
+    press(&ctx, &mut app, "Button 1000 uF")?;
+    let made = generate_electrolytic(1000e-6, "16 V", "P2.5", "positive_pad_1")?;
+    let value_label = app.dock.polar_cap.value_label();
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            &format!(
+                "Makes {}, {}, {}",
+                made.generic_name, value_label, made.voltage_rating
+            )
+        )?,
+        "the form shows the generic name, value and voltage"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    Ok(())
+}

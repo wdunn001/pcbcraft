@@ -1,0 +1,124 @@
+{
+ "manufacturer": "Texas Instruments",
+ "mpn": "INA180A1IDBVR",
+ "description": "Current sense amplifier, gain 20",
+ "sheet": {
+  "url": "https://www.ti.com/lit/ds/symlink/ina180.pdf",
+  "name": "INA180 datasheet, SBOS741H",
+  "sha256": "",
+  "pages": 53
+ },
+ "pins": [
+  {
+   "number": "1",
+   "name": "OUT",
+   "kind": "output",
+   "page": 4
+  },
+  {
+   "number": "2",
+   "name": "GND",
+   "kind": "power_in",
+   "page": 4
+  },
+  {
+   "number": "3",
+   "name": "IN+",
+   "kind": "input",
+   "page": 4
+  },
+  {
+   "number": "4",
+   "name": "IN-",
+   "kind": "input",
+   "page": 4
+  },
+  {
+   "number": "5",
+   "name": "VS",
+   "kind": "power_in",
+   "page": 4
+  }
+ ],
+ "package": {
+  "label": "SOT-23-5",
+  "family": {
+   "value": "sot",
+   "page": 4,
+   "quote": "SOT-23"
+  },
+  "pin_count": {
+   "value": 5,
+   "page": 4,
+   "quote": "5-Pin SOT-23"
+  },
+  "pitch": {
+   "value": {
+    "nom": 0.95
+   },
+   "page": 40
+  },
+  "body_x": {
+   "value": {
+    "min": 1.45,
+    "max": 1.75
+   },
+   "page": 40
+  },
+  "body_y": {
+   "value": {
+    "min": 2.75,
+    "max": 3.05
+   },
+   "page": 40
+  },
+  "height": {
+   "value": {
+    "min": 0.9,
+    "max": 1.45
+   },
+   "page": 40
+  },
+  "lead_span_x": {
+   "value": {
+    "min": 2.6,
+    "max": 3.0
+   },
+   "page": 40
+  },
+  "lead_length": {
+   "value": {
+    "min": 0.3,
+    "max": 0.6
+   },
+   "page": 40
+  },
+  "lead_width": {
+   "value": {
+    "min": 0.3,
+    "max": 0.5
+   },
+   "page": 40
+  }
+ },
+ "land": {
+  "span_x": {
+   "value": {
+    "nom": 2.6
+   },
+   "page": 41
+  },
+  "pad_length": {
+   "value": {
+    "nom": 1.1
+   },
+   "page": 41
+  },
+  "pad_width": {
+   "value": {
+    "nom": 0.6
+   },
+   "page": 41
+  }
+ }
+}

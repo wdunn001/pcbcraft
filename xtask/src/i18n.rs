@@ -4,6 +4,9 @@
 //! undefined-key and converted-function checks stay in `cargo xtask strings check`; this
 //! file adds what that leaves out. Docs: `docs/localization.md`.
 //! Local rules: counts live in `crates/text/strings/i18n-ratchet.txt` and only go down.
+//! A key a language lacks is listed and never fails: the app shows the English text.
+//! Unknown keys, unreadable lines and changed placeholders in a language file fail
+//! `cargo xtask strings check`.
 //! The pure functions take text so tests use fixtures.
 //!
 //! # Dependencies
@@ -12,7 +15,8 @@
 //! - crates/ui-egui/src/e2e/i18n.rs runs the pseudo-locale and font checks
 //!
 //! # Do not
-//! - Raise a count; translate the key, convert the call or remove the dead key.
+//! - Raise a count; convert the call or remove the dead key.
+//! - Make a missing translation fail.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,6 +50,18 @@ pub fn missing_keys(english: &[(String, String)], locale: &[(String, String)]) -
         .filter(|k| !have.contains(k))
         .map(str::to_owned)
         .collect()
+}
+
+/// The report of the keys one language lacks, one line per key; empty when it lacks none.
+pub fn missing_report(tag: &str, missing: &[String]) -> String {
+    if missing.is_empty() {
+        return String::new();
+    }
+    let mut report = format!("{tag}: {} keys show the English text\n", missing.len());
+    for key in missing {
+        report.push_str(&format!("  {key}\n"));
+    }
+    report
 }
 
 /// The `{name}` placeholders of a value with how often each occurs.
@@ -148,10 +164,10 @@ pub fn unused_keys(keys: &[String], sources: &[String]) -> Vec<String> {
 /// User-visible string literals handed straight to a text call, outside test code.
 /// A literal needs two letters in a row to count; a lone glyph such as "x" is not text.
 pub fn hardcoded_literals(source: &str) -> usize {
-    let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let code = pcbcraft_text::scan::without_cfg_test_items(source);
     let mut count = 0;
     for call in TEXT_CALLS {
-        let mut rest = code;
+        let mut rest = code.as_str();
         while let Some(at) = rest.find(call) {
             let after = rest[at + call.len()..].trim_start();
             if let Some(body) = after.strip_prefix('"') {
@@ -176,9 +192,9 @@ pub fn hardcoded_literals(source: &str) -> usize {
 
 /// `Window::new` titles that are still string literals (not `t!(…)`).
 pub fn hardcoded_window_titles(source: &str) -> usize {
-    let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let code = pcbcraft_text::scan::without_cfg_test_items(source);
     let mut count = 0;
-    let mut rest = code;
+    let mut rest = code.as_str();
     const PREFIX: &str = "Window::new(";
     while let Some(at) = rest.find(PREFIX) {
         let after = rest[at + PREFIX.len()..].trim_start();
@@ -223,10 +239,10 @@ fn balanced(text: &str, from: usize) -> &str {
 /// Places that join translated fragments: a `format!` call holding two catalog lookups, or a
 /// lookup added to another with `+`.
 pub fn concatenations(source: &str) -> usize {
-    let code = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let code = pcbcraft_text::scan::without_cfg_test_items(source);
     let mut count = 0;
     for (at, _) in code.match_indices("format!(") {
-        if lookups(balanced(code, at + "format!(".len())) >= 2 {
+        if lookups(balanced(&code, at + "format!(".len())) >= 2 {
             count += 1;
         }
     }
@@ -313,6 +329,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     let english = parse_json(ENGLISH).0;
     let mut now: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut problems = Vec::new();
+    let mut untranslated = String::new();
     let mut table = String::from("| Check | Scope | Count |\n| --- | --- | --- |\n");
     for language in pcbcraft_text::shipped_languages() {
         let tag = language.tag.as_str();
@@ -322,8 +339,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         let text = std::fs::read_to_string(strings.join(format!("{tag}.txt")))
             .map_err(|e| e.to_string())?;
         let locale = parse(&text).0;
-        let missing = missing_keys(&english, &locale).len();
-        now.insert(("missing".into(), tag.into()), missing);
+        untranslated.push_str(&missing_report(tag, &missing_keys(&english, &locale)));
         for key in placeholder_mismatches(&english, &locale) {
             problems.push(format!("{tag}: `{key}` has different placeholders than en"));
         }
@@ -378,9 +394,15 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
     )?;
     problems.extend(compare(&now, &ratchet));
     if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
-        let _ = std::fs::write(&path, format!("### Localization counts\n\n{table}\n"));
+        let _ = std::fs::write(
+            &path,
+            format!(
+                "### Localization counts\n\n{table}\n### Missing translations (allowed)\n\n```text\n{untranslated}```\n"
+            ),
+        );
     }
     println!("{table}");
+    print!("{untranslated}");
     if problems.is_empty() {
         println!("i18n: catalog checks clean (counts match the ratchet)");
         Ok(())
@@ -402,6 +424,16 @@ mod tests {
         let en = entries("a = A\nb = B\nc = C");
         let de = entries("a = x\nc = z");
         assert_eq!(missing_keys(&en, &de), vec!["b".to_owned()]);
+    }
+
+    #[test]
+    fn missing_keys_are_listed_by_name() {
+        let missing = vec!["b".to_owned(), "c".to_owned()];
+        assert_eq!(
+            missing_report("de", &missing),
+            "de: 2 keys show the English text\n  b\n  c\n"
+        );
+        assert_eq!(missing_report("de", &[]), "");
     }
 
     #[test]

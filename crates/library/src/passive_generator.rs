@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Package codes are imperial: 0402, 0603, 0805, 1206.
-//! - Part numbers use the EIA value code with R/K/M or P/N/U markers.
+//! - Part numbers use the EIA value code with R/K/M or P/N/U/M markers.
 //! - Resistors: 0 < value <= 1e12 ohms. Capacitors: 1e-13 <= value <= 1e-2 farads.
 //! - Tolerance is an integer percentage from 1 to 20.
 //!

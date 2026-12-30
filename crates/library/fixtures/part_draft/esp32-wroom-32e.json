@@ -1,0 +1,343 @@
+{
+ "manufacturer": "Espressif",
+ "mpn": "ESP32-WROOM-32E-N4",
+ "description": "Wi-Fi and Bluetooth module",
+ "sheet": {
+  "url": "https://www.espressif.com/sites/default/files/documentation/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.pdf",
+  "name": "ESP32-WROOM-32E datasheet v2.1",
+  "sha256": "",
+  "pages": 52
+ },
+ "pins": [
+  {
+   "number": "1",
+   "name": "GND",
+   "kind": "power_in",
+   "page": 11
+  },
+  {
+   "number": "2",
+   "name": "3V3",
+   "kind": "power_in",
+   "page": 11
+  },
+  {
+   "number": "3",
+   "name": "EN",
+   "kind": "input",
+   "page": 11
+  },
+  {
+   "number": "4",
+   "name": "SENSOR_VP",
+   "kind": "input",
+   "page": 11
+  },
+  {
+   "number": "5",
+   "name": "SENSOR_VN",
+   "kind": "input",
+   "page": 11
+  },
+  {
+   "number": "6",
+   "name": "IO34",
+   "kind": "input",
+   "page": 11
+  },
+  {
+   "number": "7",
+   "name": "IO35",
+   "kind": "input",
+   "page": 11
+  },
+  {
+   "number": "8",
+   "name": "IO32",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "9",
+   "name": "IO33",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "10",
+   "name": "IO25",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "11",
+   "name": "IO26",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "12",
+   "name": "IO27",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "13",
+   "name": "IO14",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "14",
+   "name": "IO12",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "15",
+   "name": "GND",
+   "kind": "power_in",
+   "page": 11
+  },
+  {
+   "number": "16",
+   "name": "IO13",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "17",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "18",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "19",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "20",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "21",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "22",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 11
+  },
+  {
+   "number": "23",
+   "name": "IO15",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "24",
+   "name": "IO2",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "25",
+   "name": "IO0",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "26",
+   "name": "IO4",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "27",
+   "name": "IO16",
+   "kind": "bidirectional",
+   "page": 11
+  },
+  {
+   "number": "28",
+   "name": "IO17",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "29",
+   "name": "IO5",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "30",
+   "name": "IO18",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "31",
+   "name": "IO19",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "32",
+   "name": "NC",
+   "kind": "no_connect",
+   "page": 12
+  },
+  {
+   "number": "33",
+   "name": "IO21",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "34",
+   "name": "RXD0",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "35",
+   "name": "TXD0",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "36",
+   "name": "IO22",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "37",
+   "name": "IO23",
+   "kind": "bidirectional",
+   "page": 12
+  },
+  {
+   "number": "38",
+   "name": "GND",
+   "kind": "power_in",
+   "page": 12
+  },
+  {
+   "number": "39",
+   "name": "GND",
+   "kind": "power_in",
+   "page": 10
+  }
+ ],
+ "package": {
+  "label": "Module-38",
+  "family": {
+   "value": "module",
+   "page": 11,
+   "quote": "module"
+  },
+  "pin_count": {
+   "value": 38,
+   "page": 11,
+   "quote": "The module has 38 pins"
+  },
+  "sides": {
+   "value": [
+    14,
+    10,
+    14,
+    0
+   ],
+   "page": 10
+  },
+  "pitch": {
+   "value": {
+    "nom": 1.27
+   },
+   "page": 43
+  },
+  "body_x": {
+   "value": {
+    "nom": 18.0
+   },
+   "page": 43
+  },
+  "body_y": {
+   "value": {
+    "nom": 25.5
+   },
+   "page": 43
+  },
+  "height": {
+   "value": {
+    "nom": 3.1
+   },
+   "page": 40
+  }
+ },
+ "land": {
+  "pad_length": {
+   "value": {
+    "nom": 1.5
+   },
+   "page": 43
+  },
+  "pad_width": {
+   "value": {
+    "nom": 0.9
+   },
+   "page": 43
+  },
+  "overhang": {
+   "value": {
+    "nom": 0.5
+   },
+   "page": 43
+  },
+  "first_pad": {
+   "value": {
+    "nom": 7.49
+   },
+   "page": 43
+  },
+  "exposed_x": {
+   "value": {
+    "nom": 3.7
+   },
+   "page": 43
+  },
+  "exposed_y": {
+   "value": {
+    "nom": 3.7
+   },
+   "page": 43
+  },
+  "exposed_left": {
+   "value": {
+    "nom": 7.5
+   },
+   "page": 43
+  },
+  "exposed_bottom": {
+   "value": {
+    "nom": 10.29
+   },
+   "page": 43
+  }
+ }
+}

@@ -107,6 +107,13 @@ impl Transcript {
             .count()
     }
 
+    /// Every open permission question counts as cancelled (the message stopped or the agent ended).
+    pub fn cancel_questions(&mut self) {
+        for index in 0..self.items.len() {
+            self.answer(index, None);
+        }
+    }
+
     /// Answer the agent's permission question at `index` (`None`: cancelled).
     pub fn answer(&mut self, index: usize, option: Option<&str>) {
         let Some(Item::Permission {

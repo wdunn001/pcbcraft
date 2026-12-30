@@ -9,7 +9,152 @@
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
+use super::export::confirm_fabrication_export_if_blocked;
 use super::support::*;
+use crate::plot_viewer::drill_tool_message;
+use std::collections::BTreeMap;
+
+/// Code, shape and size of one aperture table row from a `%ADD…%` block, worded as the plot
+/// viewer words them. The function that ends the row is left out.
+fn aperture_row_from_add_chunk(chunk: &str, inch: bool) -> Option<String> {
+    let chunk = chunk.trim().trim_end_matches('*').trim();
+    let chunk = chunk.strip_prefix("ADD")?;
+    let code_end = chunk.find(|c: char| !c.is_ascii_digit())?;
+    let code: u32 = chunk[..code_end].parse().ok()?;
+    let rest = &chunk[code_end..];
+    let scale = if inch { 25.4 } else { 1.0 };
+    if let Some(r) = rest.strip_prefix('C') {
+        let d: f64 = r.trim_start_matches(',').parse().ok()?;
+        let d = d * scale;
+        return Some(format!("D{code} · C · {d:.3}×{d:.3} mm"));
+    }
+    if let Some(r) = rest.strip_prefix('R') {
+        if rest.starts_with("R2") {
+            return None;
+        }
+        let parts: Vec<&str> = r.trim_start_matches(',').split('X').collect();
+        if parts.len() >= 2 {
+            let w = parts[0].parse::<f64>().ok()? * scale;
+            let h = parts[1].parse::<f64>().ok()? * scale;
+            return Some(format!("D{code} · R · {w:.3}×{h:.3} mm"));
+        }
+    }
+    if let Some(r) = rest.strip_prefix('O') {
+        let parts: Vec<&str> = r.trim_start_matches(',').split('X').collect();
+        if parts.len() >= 2 {
+            let w = parts[0].parse::<f64>().ok()? * scale;
+            let h = parts[1].parse::<f64>().ok()? * scale;
+            return Some(format!("D{code} · O · {w:.3}×{h:.3} mm"));
+        }
+    }
+    None
+}
+
+/// Split exported Gerber into statements the way `plot_read` does for `%ADD` lines.
+fn exported_gerber_statements(text: &str) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut extended = false;
+    let mut after_comment = false;
+    for ch in text.chars() {
+        if ch == '%' && after_comment {
+            after_comment = false;
+            continue;
+        }
+        after_comment = false;
+        match ch {
+            '%' => {
+                extended = !extended;
+                cur.clear();
+            }
+            '*' => {
+                let t = cur.trim();
+                if !t.is_empty() {
+                    after_comment = !extended && t.starts_with("G04");
+                    out.push((extended, t.to_owned()));
+                }
+                cur.clear();
+            }
+            '\r' | '\n' if extended => {}
+            _ => cur.push(ch),
+        }
+    }
+    out
+}
+
+/// Aperture rows for the tables, read from exported front copper text.
+fn aperture_rows_from_exported_gerber(text: &str) -> Vec<String> {
+    let inch = text.contains("MOIN") && !text.contains("MOMM");
+    let mut rows = Vec::new();
+    for (extended, stmt) in exported_gerber_statements(text) {
+        if !extended || !stmt.starts_with("ADD") {
+            continue;
+        }
+        if let Some(row) = aperture_row_from_add_chunk(&stmt, inch) {
+            rows.push(row);
+        }
+    }
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+/// Drill tool rows for the tables, read from exported Excellon text.
+fn drill_tool_rows_from_excellon(
+    text: &str,
+    catalog: &pcbcraft_text::Catalog,
+) -> Result<Vec<String>, String> {
+    let mut diameter: BTreeMap<u32, f64> = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(c_at) = line.find('C') else {
+            continue;
+        };
+        if !line.starts_with('T') || line.contains('X') {
+            continue;
+        }
+        let tool_part = &line[1..c_at];
+        let tool: u32 = tool_part
+            .parse()
+            .map_err(|_| format!("bad drill tool line {line}"))?;
+        let dia: f64 = line[c_at + 1..]
+            .parse()
+            .map_err(|_| format!("bad drill diameter on {line}"))?;
+        diameter.insert(tool, dia);
+    }
+    let mut hits: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut current = 0u32;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('T')
+            && line.len() > 1
+            && !line.contains('C')
+            && line[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            current = line[1..]
+                .parse()
+                .map_err(|_| format!("bad drill tool select {line}"))?;
+            continue;
+        }
+        if line.starts_with('X') && current != 0 {
+            *hits.entry(current).or_default() += 1;
+        }
+    }
+    Ok(diameter
+        .iter()
+        .map(|(tool, dia)| {
+            drill_tool_message(
+                catalog,
+                *tool,
+                *dia,
+                hits.get(tool).copied().unwrap_or(0) as u64,
+            )
+        })
+        .collect())
+}
+
+/// Front copper flash colour from the plot reader.
+const FRONT_COPPER_RGB: [u8; 3] = [184, 115, 51];
 
 #[test]
 fn a_newcomer_prints_a_drawing_of_the_board() -> Result<(), String> {
@@ -41,14 +186,14 @@ fn a_newcomer_prints_a_drawing_of_the_board() -> Result<(), String> {
     authoring::tests::open_page(&ctx, &mut app, "Settings")?;
     scrolled_to_at(&ctx, &mut app, "Printable drawing (PDF)", 700.0)?;
     authoring::tests::tap(&ctx, &mut app, "Printable drawing (PDF)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.pdf").is_file(),
         "one click leaves a printable drawing on disk: {}",
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Web drawing (SVG)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.svg").is_file(),
         "the web drawing lands next to the printable one: {}",
@@ -182,7 +327,7 @@ fn a_newcomer_writes_a_drill_map() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Drill map (CSV)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let map = folder.join("board-drill-tools.csv");
     let text = std::fs::read_to_string(&map)
         .map_err(|e| format!("the drill map should land in the make folder: {e}"))?;
@@ -227,14 +372,14 @@ fn a_newcomer_gets_a_3d_model_of_the_board() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "3D model (Step)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.step").is_file(),
         "one click leaves a Step model on disk: {}",
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "3D viewer file")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.wrl").is_file(),
         "the viewer file lands next to the model: {}",
@@ -348,7 +493,7 @@ fn a_newcomer_exports_a_two_by_two_panel_and_sees_four_placement_references() ->
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Export panel files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let placement_path = directory.join("panel-placement.txt");
     assert!(
         placement_path.is_file(),
@@ -402,12 +547,74 @@ fn a_newcomer_panel_settings_survive_save_and_reopen() -> Result<(), String> {
     Ok(())
 }
 
+fn fabrication_zip_from(directory: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "a plot file has no name".to_string())?
+            .to_owned();
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".gbr") || lower.ends_with(".drl") {
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            files.push((name, bytes));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let zip_bytes = pcbcraft_io::zip_entries(&files)?;
+    let zip_path = directory.with_file_name(format!("factory-{}.zip", std::process::id()));
+    std::fs::write(&zip_path, zip_bytes).map_err(|e| e.to_string())?;
+    Ok(zip_path)
+}
+
+fn plot_tap_world(
+    ctx: &egui::Context,
+    app: &mut App,
+    world: pcbcraft_geom::Point,
+) -> Result<(), String> {
+    // The whole page fits a tall screen, so the canvas is not below the fold.
+    let _tall = TallScope::enter();
+    for _ in 0..2 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    let rect = app
+        .plot_viewer
+        .test_canvas_rect()
+        .ok_or_else(|| "the plot canvas should have a size".to_string())?;
+    let screen = app.plot_viewer.screen_at(world, rect);
+    tap_at(ctx, app, screen)
+}
+
 #[test]
 fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
+    // The practice board's starter pads write no copper flashes or holes, so give it two vias.
+    let net = app
+        .project
+        .nets
+        .first()
+        .map(|n| n.id)
+        .ok_or("the practice design should have a net")?;
+    for x in [20.0, 36.0] {
+        assert!(
+            app.tool_call(
+                "via.place",
+                json!({"net": net, "position": {"x": x, "y": 30.0}, "diameter": 0.7, "drill": 0.3}),
+            ),
+            "a via should land on the practice board: {}",
+            app.message
+        );
+    }
+    app.refresh();
     let directory = std::env::temp_dir().join(format!("pcbcraft-fab-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     app.make_dir = directory.to_string_lossy().into_owned();
@@ -419,35 +626,133 @@ fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> 
         "the make files section offers the copper and drill files"
     );
     authoring::tests::tap(&ctx, &mut app, "Copper & drill files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "tab:Manufacture")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    app.plot_viewer.folder_path = directory.to_string_lossy().into_owned();
+    let front_copper_path = directory.join("pcb-F.Cu.gbr");
+    let drill_path = directory.join("pcb-Plated.drl");
+    assert!(
+        front_copper_path.is_file(),
+        "copper export should write front copper: {}",
+        app.message
+    );
+    assert!(
+        drill_path.is_file(),
+        "copper export should write plated drills: {}",
+        app.message
+    );
+    let front_copper_text =
+        std::fs::read_to_string(&front_copper_path).map_err(|e| e.to_string())?;
+    let drill_text = std::fs::read_to_string(&drill_path).map_err(|e| e.to_string())?;
+    let catalog = pcbcraft_text::Catalog::english();
+    let expected_apertures = aperture_rows_from_exported_gerber(&front_copper_text);
+    let expected_drills = drill_tool_rows_from_excellon(&drill_text, &catalog)?;
+    let zip_path = fabrication_zip_from(&directory)?;
+    app.plot_viewer.folder_path = zip_path.to_string_lossy().into_owned();
     authoring::tests::tap(&ctx, &mut app, "Load")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, "pcb-F.Cu.gbr")?,
+        paints_text_tall(&ctx, &mut app, "pcb-F.Cu.gbr")?,
         "front copper should appear in the layer list: {}",
         app.message
     );
     assert!(
-        paints_text(&ctx, &mut app, "pcb-B.Cu.gbr")?,
+        paints_text_tall(&ctx, &mut app, "pcb-B.Cu.gbr")?,
         "back copper should appear in the layer list: {}",
         app.message
     );
+    assert!(
+        !expected_apertures.is_empty(),
+        "the board's front copper should declare apertures to check"
+    );
+    for row in &expected_apertures {
+        assert!(
+            paints_text_tall(&ctx, &mut app, row)?,
+            "the aperture table should list {row}"
+        );
+    }
+    assert!(
+        !expected_drills.is_empty(),
+        "the board should declare drill tools to check"
+    );
+    for row in &expected_drills {
+        assert!(
+            paints_text_tall(&ctx, &mut app, row)?,
+            "the drill table should list {row}"
+        );
+    }
+    let front_circles_before = plot_canvas_filled_circles(&ctx, &mut app, FRONT_COPPER_RGB)?;
+    let front_d03_count = front_copper_text
+        .lines()
+        .filter(|line| line.trim().ends_with("D03*"))
+        .count();
+    assert_eq!(
+        front_circles_before, front_d03_count,
+        "canvas circles should match D03 flashes: {front_circles_before} circles, {front_d03_count} D03 lines"
+    );
     let visible_before = app.plot_viewer.visible_layer_count();
     assert!(visible_before >= 2, "at least two layers should show");
-    authoring::tests::tap(&ctx, &mut app, "pcb-F.Cu.gbr")?;
+    // The aperture list repeats the layer name, so press the check box by its role.
+    tap_named_holding(
+        &ctx,
+        &mut app,
+        "CheckBox pcb-F.Cu.gbr",
+        egui::Modifiers::NONE,
+    )?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        paints_text(&ctx, &mut app, "pcb-F.Cu.gbr (hidden)")?,
+        paints_text_tall(&ctx, &mut app, "pcb-F.Cu.gbr (hidden)")?,
         "turning a layer off should mark it hidden in the list"
     );
     assert!(
         app.plot_viewer.visible_layer_count() < visible_before,
-        "one fewer layer should be visible on the canvas"
+        "one fewer layer should stay visible in the list"
+    );
+    let front_circles_after = plot_canvas_filled_circles(&ctx, &mut app, FRONT_COPPER_RGB)?;
+    assert!(
+        front_circles_after < front_circles_before,
+        "hiding front copper should remove its circles from the canvas: {} before, {} after",
+        front_circles_before,
+        front_circles_after
+    );
+    authoring::tests::tap(&ctx, &mut app, "Fit view")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Measure")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.plot_viewer.measure_active(),
+        "Measure should stay on until Esc"
+    );
+    plot_tap_world(&ctx, &mut app, pcbcraft_geom::Point::new(0.0, 0.0))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    plot_tap_world(&ctx, &mut app, pcbcraft_geom::Point::new(10.0, 0.0))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Distance: 10.000 mm")?,
+        "two canvas clicks should show the distance in millimetres"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        egui::Modifiers::NONE,
+    );
+    assert!(
+        !app.plot_viewer.measure_active(),
+        "Esc should leave measure mode"
+    );
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "Distance: 10.000 mm")?,
+        "Esc should clear the painted distance"
     );
     let _ = std::fs::remove_dir_all(&directory);
+    let _ = std::fs::remove_file(&zip_path);
     Ok(())
 }
 
@@ -469,7 +774,7 @@ fn a_newcomer_makes_print_art_for_the_silkscreen() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Print art, top silkscreen")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("top-colour.png").is_file(),
         "one click leaves the colour picture on disk: {}",
@@ -654,7 +959,7 @@ fn a_newcomer_exports_silkscreen_layers_with_the_fabrication_files() -> Result<(
         "the make files section offers the copper and drill files"
     );
     authoring::tests::tap(&ctx, &mut app, "Copper & drill files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "tab:Manufacture")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.plot_viewer.folder_path = directory.to_string_lossy().into_owned();

@@ -13,8 +13,9 @@ What each menu entry does.
 | --- | --- |
 | {{ui:menu.file}} | Start, open, save, export and share this design. |
 | {{ui:menu.edit}} | Step back and forward, copy and paste, sync the board, and start the wiring over on one connection or the whole board. |
-| {{ui:menu.help}} | Shortcuts, tours, the command search and bug reports. |
+| {{ui:menu.help}} | Shortcuts, glossary, calculators, tours, the command search and bug reports. |
 | {{ui:menu.view}} | Open the checks and the rules, or put the panels back to how they started. |
+| {{ui:menu.library}} | Parts, library sources and file import. |
 
 ## File
 
@@ -31,6 +32,7 @@ What each menu entry does.
 | {{ui:menu.file.compare.run}} | Load the baseline file and highlight what changed in the open design. |
 | {{ui:menu.file.compare.show_report}} | Open a scrollable list of every change, for copying into a review note. |
 | {{ui:menu.file.compare.stop}} | Clear highlights and return to normal editing. |
+| {{ui:menu.file.compare.baseline}} | The saved design you want to diff against; your open design is the newer side. |
 | {{ui:menu.file.project_settings}} | Open the rules, stackup, net classes, machines and title block that travel with this design. |
 | {{ui:menu.file.design_block_save}} | Write one template schematic page and the library it needs to a portable archive file. |
 | {{ui:menu.file.design_block_insert}} | Read a design block archive as a new template page and place the first copy on the open schematic page. |
@@ -67,7 +69,14 @@ What each menu entry does.
 | {{ui:menu.view.reset_layout}} | Put the side panels and the bottom panel back to how they started. |
 | {{ui:menu.view.board_settings}} | Open the page for the board shape, copper pour, make files and panels. |
 | {{ui:menu.view.analyze}} | Open the Analyze tab: checks, signal and power analysis, instruments and rules. |
-| {{ui:menu.view.library_sources}} | Open the Library tab on its Sources page to switch, add and remove the folders that feed the part list. |
+
+## Library
+
+| Label | What it does |
+| --- | --- |
+| {{ui:menu.library.parts}} | Open the parts page of the Library tab. |
+| {{ui:menu.library.sources}} | See where parts come from, browse their symbols and footprints, and add folders. |
+| {{ui:menu.library.import}} | Add a symbol or footprint file from your computer to the library of this project. |
 
 ## Help
 
@@ -76,3 +85,5 @@ What each menu entry does.
 | {{ui:menu.help.tours}} | Walkthroughs that point at real controls; restart any of them here. |
 | {{ui:menu.help.shortcuts}} | Show every keyboard shortcut and mouse gesture in one list. |
 | {{ui:menu.help.commands}} | Search every command by name and run it, with its parameters explained. |
+| {{ui:menu.help.reference}} | Look up glossary terms and run read-only engineering calculators. |
+| {{ui:menu.help.connect_ai}} | Let OpenCode, Claude, Cursor and other AI assistants on this computer work on the open design. |

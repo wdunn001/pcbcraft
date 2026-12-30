@@ -1,10 +1,85 @@
-//! Engine-side [`FindingSet`] for the open session (board checks plus library).
+//! Engine-side [`FindingSet`] and fabrication export finding counts.
 
 use crate::Session;
+use pcbcraft_doc::Project;
 use pcbcraft_library::FindingSeverity;
-use pcbcraft_rules::FindingSet;
 use pcbcraft_rules::SeverityFilter;
-use serde_json::Value;
+use pcbcraft_rules::{Airwire, FindingSet};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+/// Errors, warnings and distinct nets still open, shown before fabrication export.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FabricationFindingCounts {
+    /// Board and library findings at error severity.
+    pub errors: usize,
+    /// Board and library findings at warning severity.
+    pub warnings: usize,
+    /// Distinct nets that still have an airwire.
+    pub unrouted_nets: usize,
+}
+
+impl FabricationFindingCounts {
+    /// True when the person must choose to export or go back.
+    pub fn needs_confirm(self) -> bool {
+        self.errors > 0 || self.unrouted_nets > 0
+    }
+
+    /// JSON object for command and MCP export results.
+    pub fn as_json(self) -> Value {
+        json!({
+            "errors": self.errors,
+            "warnings": self.warnings,
+            "unrouted_nets": self.unrouted_nets,
+        })
+    }
+}
+
+/// Counts for fabrication export from board checks and library findings.
+pub fn fabrication_finding_counts(
+    project: &Project,
+    drc: &[Value],
+    airwires: &[Airwire],
+) -> FabricationFindingCounts {
+    let checks = json!({
+        "erc": pcbcraft_rules::erc(project),
+        "drc": drc,
+        "airwires": airwires,
+    });
+    let mut library = Vec::new();
+    for def in &project.library.footprints {
+        let findings = pcbcraft_library::check_footprint(def);
+        if findings.is_empty() {
+            continue;
+        }
+        library.push((def.name.clone(), findings));
+    }
+    let refs: Vec<(&str, &[pcbcraft_library::FootprintFinding])> = library
+        .iter()
+        .map(|(name, rows)| (name.as_str(), rows.as_slice()))
+        .collect();
+    let set = FindingSet::build(&checks, &refs);
+    let counts = set.counts();
+    let mut nets = BTreeSet::new();
+    for wire in airwires {
+        nets.insert(wire.net);
+    }
+    FabricationFindingCounts {
+        errors: counts.errors,
+        warnings: counts.warnings,
+        unrouted_nets: nets.len(),
+    }
+}
+
+/// Merges `finding_counts` into an export command result.
+pub fn attach_finding_counts(project: &Project, mut body: Value) -> Value {
+    let ran = Session::compute_board_checks(project);
+    let counts = fabrication_finding_counts(project, &ran.findings, &ran.airwires);
+    if let Some(map) = body.as_object_mut() {
+        map.insert("finding_counts".into(), counts.as_json());
+    }
+    body
+}
 
 impl Session {
     /// Findings of the open design: wiring and board checks plus every project
@@ -16,7 +91,8 @@ impl Session {
         let checks = self.checks();
         let mut library = Vec::new();
         for def in &self.project.library.footprints {
-            let findings = pcbcraft_library::check_footprint(def);
+            let mut findings = pcbcraft_library::check_footprint(def);
+            findings.extend(pcbcraft_library::check_footprint_drawing_view(def));
             if findings.is_empty() {
                 continue;
             }
@@ -27,6 +103,12 @@ impl Session {
             .map(|(name, rows)| (name.as_str(), rows.as_slice()))
             .collect();
         FindingSet::build(&checks, &refs)
+    }
+
+    /// Errors, warnings and unrouted nets for fabrication export prompts and results.
+    pub fn fabrication_finding_counts(&self) -> FabricationFindingCounts {
+        let (drc, airwires) = self.board_check_results();
+        fabrication_finding_counts(&self.project, &drc, &airwires)
     }
 }
 
@@ -48,7 +130,9 @@ fn counts_by_hand(checks: &Value, project: &pcbcraft_doc::Project) -> (usize, us
         }
     }
     for def in &project.library.footprints {
-        for f in pcbcraft_library::check_footprint(def) {
+        let mut findings = pcbcraft_library::check_footprint(def);
+        findings.extend(pcbcraft_library::check_footprint_drawing_view(def));
+        for f in findings {
             match f.severity {
                 FindingSeverity::Error => c.0 += 1,
                 FindingSeverity::Warning => c.1 += 1,
@@ -181,6 +265,58 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn artifact_export_returns_the_finding_counts() -> Result<(), String> {
+        let path = examples_dir().join("showcase-with-findings.pcbcraft");
+        let mut s = load_session(&path)?;
+        let dir =
+            std::env::temp_dir().join(format!("pcbcraft-artifact-counts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let id = s
+            .execute(
+                "artifact.add",
+                json!({
+                    "name": "front copper",
+                    "kind": "copper_plot",
+                    "path": "pcb-F.Cu.gbr",
+                    "layers": ["F.Cu"],
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?["result"]["id"]
+            .as_u64()
+            .ok_or("artifact id")?;
+        let out = s
+            .execute(
+                "artifact.export",
+                json!({"id": id, "directory": dir.to_string_lossy()}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let counts = out["result"]["finding_counts"]
+            .as_object()
+            .ok_or("finding_counts object")?;
+        assert!(
+            counts["errors"].as_u64().is_some_and(|n| n >= 1),
+            "the sample carries errors"
+        );
+        let session_counts = s.fabrication_finding_counts();
+        assert_eq!(
+            counts["errors"].as_u64().map(|n| n as usize),
+            Some(session_counts.errors)
+        );
+        assert_eq!(
+            counts["warnings"].as_u64().map(|n| n as usize),
+            Some(session_counts.warnings)
+        );
+        assert_eq!(
+            counts["unrouted_nets"].as_u64().map(|n| n as usize),
+            Some(session_counts.unrouted_nets)
+        );
+        let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }
 

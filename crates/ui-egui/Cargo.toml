@@ -15,12 +15,15 @@ pcbcraft-library.workspace = true
 pcbcraft-doc.workspace = true
 pcbcraft-engine.workspace = true
 pcbcraft-io.workspace = true
+base64.workspace = true
 pcbcraft-rules.workspace = true
 pcbcraft-mcp.workspace = true
 pcbcraft-text.workspace = true
+pcbcraft-calc.workspace = true
 pcbcraft-assistant.workspace = true
 pcbcraft-datasheet.workspace = true
 egui.workspace = true
+egui_dock.workspace = true
 egui_extras.workspace = true
 eframe.workspace = true
 craft-ui.workspace = true
@@ -43,9 +46,13 @@ rayon.workspace = true
 [features]
 shots = ["dep:egui_kittest", "dep:egui-wgpu"]
 
+[[bin]]
+name = "acp_test_agent"
+test = true
+doc = false
+
 [dev-dependencies]
 pcbcraft-datasheet = { workspace = true, features = ["fixtures"] }
 pcbcraft-text = { workspace = true, features = ["fixture"] }
-base64.workspace = true
 tempfile.workspace = true
 skrifa = "0.44"
