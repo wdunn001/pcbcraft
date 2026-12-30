@@ -2841,6 +2841,7 @@ sheet.sim.plot.log_axis.tip = Mapea el eje horizontal en décadas cuando SIM-1-1
 sheet.sim.plot.legend = Mostrar leyenda
 sheet.sim.plot.legend.tip = Lista cada traza y su color cuando la gráfica de impedancia esté conectada.
 sheet.sim.plot.trace_limit = Límite de trazas: {limit}
+sheet.sim.plot.traces = {count} trazas
 sheet.sim.plot.empty = Sin datos de impedancia
 sheet.sim.plot.message = Ejecuta una simulación de impedancia del PDN para ver la curva.
 sheet.sim.rail = Raíl
