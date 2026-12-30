@@ -407,6 +407,11 @@ impl View3d {
         self.yaw = FIT_YAW;
         self.pitch = FIT_PITCH;
     }
+    /// Whether a mesh has been built, for end-to-end tests.
+    #[cfg(test)]
+    pub(crate) fn has_mesh(&self) -> bool {
+        self.mesh.is_some()
+    }
     /// Rebuild the mesh when the design changed or a model file finished
     /// loading. Model files are only asked for here, never waited on.
     fn refresh(&mut self, env: &mut Env<'_>) {
@@ -867,6 +872,27 @@ pub(crate) fn viewport(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>, 
     }
     if let Some(texture) = picture(view, ui.ctx(), rect, env, moving) {
         painter.image(
+            texture,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+}
+
+/// Paint a fitted still picture of the project into `rect`, for thumbnails.
+///
+/// # Rules
+/// - Takes no pointer input, so the row under it keeps its clicks, drags and scrolling.
+pub(crate) fn still(view: &mut View3d, ui: &egui::Ui, env: &mut Env<'_>, rect: Rect) {
+    view.refresh(env);
+    if view.models.pending() > 0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    view.rect = rect;
+    if let Some(texture) = picture(view, ui.ctx(), rect, env, false) {
+        ui.painter_at(rect).image(
             texture,
             rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),

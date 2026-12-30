@@ -363,6 +363,7 @@ pub(crate) fn tweak_compared_project_field(
         }
         "esd_max_distance_mm" => project.esd_max_distance_mm += 1.0,
         "stitch_distance_mm" => project.stitch_distance_mm += 1.0,
+        "testpoint_ground_distance_mm" => project.testpoint_ground_distance_mm += 1.0,
         "crosstalk_gap_widths" => project.crosstalk_gap_widths += 1.0,
         "crosstalk_edge_fraction" => project.crosstalk_edge_fraction += 0.01,
         "rule_severity" => {

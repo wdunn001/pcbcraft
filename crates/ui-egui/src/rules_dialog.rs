@@ -106,13 +106,18 @@ fn rule_codes() -> Vec<&'static str> {
     CHECK_CODES.iter().map(|(code, _)| *code).collect()
 }
 
-/// Rules tab rows grouped with signal integrity but not SI DRC codes in `SIGNAL_INTEGRITY_CODES`.
-const SIGNAL_INTEGRITY_GROUP_EXTRA: &[&str] =
-    &["peripheral_instance_conflict", "missing_companion"];
+/// Rules tab rows grouped with signal integrity but not listed in `SIGNAL_INTEGRITY_CODES`.
+const SIGNAL_INTEGRITY_GROUP_EXTRA: &[&str] = &[
+    "testpoint_ground",
+    "testpoint_expected_reading",
+    "testpoint_reading",
+    "peripheral_instance_conflict",
+    "missing_companion",
+];
 
 /// Every code shown under the Signal integrity heading on the Rules tab.
 fn signal_integrity_rule_rows() -> Vec<&'static str> {
-    let mut rows: Vec<&'static str> = SIGNAL_INTEGRITY_CODES.to_vec();
+    let mut rows: Vec<&'static str> = SIGNAL_INTEGRITY_CODES.iter().copied().collect();
     for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
         if !rows.contains(code) {
             rows.push(code);

@@ -56,6 +56,18 @@ impl App {
                 self.library.editor.draft = Some(Draft::Symbol(def));
                 self.library.editor.notice = Some(t!("libws.edit.built_in_note"));
             }
+            Card::Record(id) => {
+                if let Some(part) = self.project_part_record(*id)
+                    && let Some(sym) = self
+                        .project
+                        .library
+                        .symbols
+                        .iter()
+                        .find(|s| s.name == part.symbol)
+                {
+                    self.library.editor.draft = Some(Draft::Symbol(sym.clone()));
+                }
+            }
         }
     }
 

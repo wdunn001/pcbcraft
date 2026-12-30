@@ -42,6 +42,7 @@ mod pair_properties;
 mod parallel_crosstalk;
 mod peripheral;
 mod polarity_mark;
+mod regulator;
 mod return_path;
 mod same_net_gap;
 mod si_codes;
@@ -197,6 +198,9 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("parallel_crosstalk", "warning"),
     ("net_electrically_long", "warning"),
     ("testpoint_coverage", "warning"),
+    ("testpoint_ground", "warning"),
+    ("testpoint_expected_reading", "warning"),
+    ("testpoint_reading", "warning"),
     ("peripheral_instance_conflict", "error"),
     ("missing_companion", "warning"),
     ("acute_angle", "warning"),
@@ -205,6 +209,9 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("polarity_mark_missing", "warning"),
     ("polarity_mark_under_pad", "warning"),
     ("polarity_mark_under_body", "warning"),
+    ("regulator_overheat", "warning"),
+    ("regulator_overload", "warning"),
+    ("regulator_not_checked", "info"),
 ];
 
 #[derive(Clone, Debug, Serialize)]
@@ -1646,6 +1653,7 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         }
     }
     result.extend(decoupling::missing_decoupling(project));
+    result.extend(regulator::regulator_findings(project));
     result.extend(esd_device_far_findings(project));
     // Rules stored on the project. The built-in interface checks are not part of the live checks.
     if !project.companion_rules.is_empty() {
@@ -2494,6 +2502,8 @@ pub fn drc(project: &Project) -> Vec<Finding> {
     if testpoint::probe_check_requested(project) {
         result.extend(testpoint::coverage_findings(project));
     }
+    result.extend(testpoint::ground_findings(project));
+    result.extend(testpoint::expected_reading_format_findings(project));
     if !project.rule_disabled("net_too_long") {
         for class in &project.net_classes {
             let Some(max) = class.max_length else {

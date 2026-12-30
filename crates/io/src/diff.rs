@@ -1136,6 +1136,20 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
             Some(format!("{:.6}", new.stitch_distance_mm)),
         );
     }
+    if f64_changed(
+        old.testpoint_ground_distance_mm,
+        new.testpoint_ground_distance_mm,
+    ) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "test point ground distance".into(),
+            Some("testpoint_ground_distance_mm"),
+            Some(format!("{:.6}", old.testpoint_ground_distance_mm)),
+            Some(format!("{:.6}", new.testpoint_ground_distance_mm)),
+        );
+    }
     if f64_changed(old.crosstalk_gap_widths, new.crosstalk_gap_widths) {
         push_change(
             changes,

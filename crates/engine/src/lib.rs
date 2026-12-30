@@ -67,6 +67,7 @@ mod snapmaker;
 pub mod source_cache;
 mod summary;
 mod teardrop;
+mod testpoint;
 mod track_follow;
 mod track_round;
 mod tuning;
@@ -2383,6 +2384,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "rules.testpoint_ground_distance_mm",
+            "Set how close in millimetres a ground pad or via must sit to a test point for the testpoint_ground check; the default is 2",
+            schema(
+                json!({"distance_mm":{"type":"number","minimum":0.1,"maximum":50,"description":"test point to ground contact distance in millimetres"}}),
+                &["distance_mm"],
+            ),
+        ),
+        (
             "rules.crosstalk_limits",
             "Set the limits of the parallel crosstalk and electrically long checks: the gap between parallel tracks in trace widths (default 3) and the share of the rise-time edge length above which a run is long (default one sixth); give one or both",
             schema(
@@ -3759,6 +3768,7 @@ impl Session {
         findings.extend(custom_findings(project));
         findings.extend(height_findings(project));
         findings.extend(probe::findings(project));
+        findings.extend(testpoint::findings(project));
         BoardChecks {
             design: Self::board_check_design(project),
             findings,
@@ -7382,6 +7392,11 @@ struct RuleStitchMmParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RuleTestpointGroundMmParams {
+    distance_mm: f64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RuleCrosstalkParams {
     #[serde(default)]
     gap_widths: Option<f64>,
@@ -8609,6 +8624,12 @@ fn set_component_field(
         return Err(Error::Invalid(
             "field value must be at most 256 bytes".into(),
         ));
+    }
+    if key == pcbcraft_doc::EXPECTED_READING_FIELD
+        && component_is_test_point(component)
+        && let Some(text) = value
+    {
+        pcbcraft_doc::parse_expected_reading_volts(text).map_err(Error::Invalid)?;
     }
     let existing = component.fields.iter().position(|f| f.key == key);
     match (value, existing) {
@@ -12929,6 +12950,7 @@ fn run_command(
         | "rules.severity"
         | "rules.esd_max_distance_mm"
         | "rules.stitch_distance_mm"
+        | "rules.testpoint_ground_distance_mm"
         | "rules.crosstalk_limits" => {
             run_command_part_16(config, p, next, command, params, record_revision, mutating)
         }
@@ -22377,6 +22399,16 @@ fn run_command_part_16(
             }
             p.stitch_distance_mm = a.distance_mm;
             Ok(json!({"stitch_distance_mm": a.distance_mm}))
+        }
+        "rules.testpoint_ground_distance_mm" => {
+            let a: RuleTestpointGroundMmParams = parse(params)?;
+            if !a.distance_mm.is_finite() || a.distance_mm < 0.1 || a.distance_mm > 50.0 {
+                return Err(Error::Invalid(
+                    "test point ground distance must be 0.1 to 50 mm".into(),
+                ));
+            }
+            p.testpoint_ground_distance_mm = a.distance_mm;
+            Ok(json!({"testpoint_ground_distance_mm": a.distance_mm}))
         }
         "rules.crosstalk_limits" => {
             let a: RuleCrosstalkParams = parse(params)?;
