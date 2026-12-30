@@ -9,6 +9,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
+use super::export::confirm_fabrication_export_if_blocked;
 use super::support::*;
 
 #[test]
@@ -41,14 +42,14 @@ fn a_newcomer_prints_a_drawing_of_the_board() -> Result<(), String> {
     authoring::tests::open_page(&ctx, &mut app, "Settings")?;
     scrolled_to_at(&ctx, &mut app, "Printable drawing (PDF)", 700.0)?;
     authoring::tests::tap(&ctx, &mut app, "Printable drawing (PDF)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.pdf").is_file(),
         "one click leaves a printable drawing on disk: {}",
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Web drawing (SVG)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.svg").is_file(),
         "the web drawing lands next to the printable one: {}",
@@ -182,7 +183,7 @@ fn a_newcomer_writes_a_drill_map() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Drill map (CSV)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let map = folder.join("board-drill-tools.csv");
     let text = std::fs::read_to_string(&map)
         .map_err(|e| format!("the drill map should land in the make folder: {e}"))?;
@@ -227,14 +228,14 @@ fn a_newcomer_gets_a_3d_model_of_the_board() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "3D model (Step)")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.step").is_file(),
         "one click leaves a Step model on disk: {}",
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "3D viewer file")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("board.wrl").is_file(),
         "the viewer file lands next to the model: {}",
@@ -348,7 +349,7 @@ fn a_newcomer_exports_a_two_by_two_panel_and_sees_four_placement_references() ->
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Export panel files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let placement_path = directory.join("panel-placement.txt");
     assert!(
         placement_path.is_file(),
@@ -419,7 +420,7 @@ fn a_newcomer_opens_their_factory_zip_and_hides_a_layer() -> Result<(), String> 
         "the make files section offers the copper and drill files"
     );
     authoring::tests::tap(&ctx, &mut app, "Copper & drill files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "tab:Manufacture")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.plot_viewer.folder_path = directory.to_string_lossy().into_owned();
@@ -469,7 +470,7 @@ fn a_newcomer_makes_print_art_for_the_silkscreen() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Print art, top silkscreen")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         folder.join("top-colour.png").is_file(),
         "one click leaves the colour picture on disk: {}",
@@ -654,7 +655,7 @@ fn a_newcomer_exports_silkscreen_layers_with_the_fabrication_files() -> Result<(
         "the make files section offers the copper and drill files"
     );
     authoring::tests::tap(&ctx, &mut app, "Copper & drill files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "tab:Manufacture")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.plot_viewer.folder_path = directory.to_string_lossy().into_owned();

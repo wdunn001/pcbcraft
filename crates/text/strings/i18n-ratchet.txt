@@ -5,16 +5,16 @@
 # no source refers to). A count above this file fails; a count below it fails too, so lower
 # the number in the same change. Never raise one. Missing keys: #924. Literals and
 # concatenation: #925.
-literals | arrange.rs | 14
+literals | arrange.rs | 0
 literals | assistant/cards.rs | 0
-literals | authoring.rs | 7
-literals | datums.rs | 26
-literals | file_dialogs.rs | 17
-literals | footprint_wizard.rs | 12
-literals | impedance_panel.rs | 18
-literals | reference_panel.rs | 23
+literals | authoring.rs | 0
+literals | datums.rs | 0
+literals | file_dialogs.rs | 0
+literals | footprint_wizard.rs | 0
+literals | impedance_panel.rs | 0
+literals | reference_panel.rs | 0
 literals | sources.rs | 0
-literals | via_span.rs | 13
+literals | via_span.rs | 0
 missing | de | 0
 missing | es | 0
 missing | fr | 0

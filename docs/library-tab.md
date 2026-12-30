@@ -65,6 +65,8 @@ click the card. The part is placed with its pins, the package its symbol names, 
 when the symbol states them: Manufacturer, MPN, Datasheet and Description. A chip number also
 finds its family library, so the library name is not needed.
 
+A placed part may have up to 256 pins, and a pin name up to 256 bytes. A larger symbol is refused, and the message names the limit.
+
 On the Schematic tab a card places the part on the page that was open when the card was clicked.
 The placement commands `part.place` and `library.place_online` take a `sheet` page id for this.
 Without one the part goes on Main.

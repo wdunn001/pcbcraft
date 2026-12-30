@@ -1464,6 +1464,25 @@ pub(crate) fn press_on(ctx: &egui::Context, app: &mut App, row: &str, k: egui::K
     key(ctx, app, k);
 }
 
+/// Click painted text that reads exactly `label`, anywhere on screen.
+pub(crate) fn tap_label(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let at = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let c = t.pos + t.galley.size() / 2.0;
+                shape.clip_rect.contains(c).then_some(c)
+            }
+            _ => None,
+        })
+        .next_back()
+        .ok_or_else(|| format!("{label} is not on screen"))?;
+    tap_at(ctx, app, at)
+}
+
 /// Click the row of the left aside whose words read exactly `label`, ignoring
 /// the same words painted on the drawing (net names and part references
 /// appear in both places).

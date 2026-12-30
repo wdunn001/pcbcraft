@@ -803,11 +803,12 @@ impl App {
             "rules.protocol.nets",
             nets = self.protocol_template.nets.join(", ")
         ))
-        .on_hover_text(format!(
-            "{}\n{}",
-            t!("rules.protocol.title.tip"),
-            t!("rules.protocol.nets.tip")
-        ));
+        .on_hover_text({
+            let mut tip = t!("rules.protocol.title.tip");
+            tip.push('\n');
+            tip.push_str(&t!("rules.protocol.nets.tip"));
+            tip
+        });
         let labels: Vec<String> = TEMPLATES
             .iter()
             .map(|choice| pcbcraft_text::lookup(choice.label_key, &[]))

@@ -288,9 +288,9 @@ pub use neoden_yy1::{
 /// # Dependencies
 /// - crates/io/src/package.rs
 pub use package::{
-    MANIFEST_NAME, MAX_PACKAGE_FILES, MAX_PREVIOUS_PACKAGE_BYTES, PACKAGE_CREATION_DATE,
-    PackageEntry, attach_revision_notes_entry, package_manifest, package_revision_notes,
-    package_stored_zip_entries, package_zip, previous_bom_from_package,
+    ExportFindingCounts, MANIFEST_NAME, MAX_PACKAGE_FILES, MAX_PREVIOUS_PACKAGE_BYTES,
+    PACKAGE_CREATION_DATE, PackageEntry, attach_revision_notes_entry, package_manifest,
+    package_revision_notes, package_stored_zip_entries, package_zip, previous_bom_from_package,
 };
 /// Panel fabrication file and placement text generation.
 /// # Dependencies
@@ -1007,14 +1007,14 @@ pub fn design_block_read(bytes: &[u8]) -> Result<DesignBlock, String> {
 /// A small vector PDF writer: the drawing is collected as path and text
 /// operations in page space (PostScript points, origin bottom left) and
 /// assembled into a one-page document without any external dependency.
-struct PdfPage {
-    ops: String,
+pub(crate) struct PdfPage {
+    pub(crate) ops: String,
     count: usize,
     scale: f64,
     origin_x: f64,
     origin_y: f64,
     /// True emits PDF font resources; false emits PostScript font setup.
-    pdf_font: bool,
+    pub(crate) pdf_font: bool,
 }
 /// Any surface that can receive the shared view drawing: path outlines,
 /// circles and text, in millimetre design coordinates.
@@ -1023,6 +1023,7 @@ struct PdfPage {
 /// - crates/io/src/lib.rs
 /// - crates/io/src/drawing_frame.rs
 /// - crates/io/src/assembly_drawing.rs
+/// - crates/io/src/fab_drawing.rs
 pub trait DrawPage {
     fn path(&mut self, points: &[Point], rgb: [f64; 3], w: f64, fill: bool) -> Result<(), String>;
     fn circle(
@@ -1071,7 +1072,7 @@ impl PdfPage {
     fn fit(&mut self, min: Point, max: Point) {
         self.fit_to(842.0, 595.0, 28.0, min, max);
     }
-    fn fit_to(&mut self, page_w: f64, page_h: f64, margin: f64, min: Point, max: Point) {
+    pub(crate) fn fit_to(&mut self, page_w: f64, page_h: f64, margin: f64, min: Point, max: Point) {
         let design_w = (max.x - min.x).max(1.0);
         let design_h = (max.y - min.y).max(1.0);
         let fit_w = (page_w - 2.0 * margin) / (design_w * PDF_K);
@@ -1107,7 +1108,7 @@ impl PdfPage {
             .replace('(', r"\(")
             .replace(')', r"\)")
     }
-    fn op(&mut self, text: &str) -> Result<(), String> {
+    pub(crate) fn op(&mut self, text: &str) -> Result<(), String> {
         self.count += 1;
         if self.count > PDF_MAX_OPS {
             return Err("the drawing is too complex for one PDF page".into());
@@ -1116,7 +1117,7 @@ impl PdfPage {
         self.ops.push('\n');
         Ok(())
     }
-    fn color(&mut self, rgb: [f64; 3], stroke: bool) -> Result<(), String> {
+    pub(crate) fn color(&mut self, rgb: [f64; 3], stroke: bool) -> Result<(), String> {
         let [r, g, b] = rgb;
         self.op(&format!(
             "{} {} {} {}",
@@ -1692,7 +1693,7 @@ pub fn pdf_plain_text_document(body: &str) -> Result<Vec<u8>, String> {
 pub fn postscript(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
     if view == "fab" {
-        return Err("fab view is available as PDF and SVG only".into());
+        return fab_drawing::fab_postscript(p);
     }
     if !vector_plot_view_allowed(view) {
         return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
@@ -1751,15 +1752,15 @@ pub fn postscript(p: &Project, view: &str) -> Result<String, String> {
 /// one pen-down polyline in plotter units, circles become 32-segment
 /// polygons, fills plot as outlines and text becomes a box of its own
 /// approximate width so label positions still reach the paper.
-struct Hpgl {
-    body: String,
+pub(crate) struct Hpgl {
+    pub(crate) body: String,
     ops: usize,
     scale: f64,
     ox: f64,
     oy: f64,
 }
 impl Hpgl {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             body: String::new(),
             ops: 0,
@@ -1768,7 +1769,7 @@ impl Hpgl {
             oy: 0.0,
         }
     }
-    fn fit(&mut self, min: Point, max: Point) {
+    pub(crate) fn fit(&mut self, min: Point, max: Point) {
         let w = (max.x - min.x).max(0.001);
         let h = (max.y - min.y).max(0.001);
         self.scale = (950.0 / w).min(700.0 / h);
@@ -1843,7 +1844,7 @@ impl DrawPage for Hpgl {
 pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
     if view == "fab" {
-        return Err("fab view is available as PDF and SVG only".into());
+        return fab_drawing::fab_hpgl(p);
     }
     if !vector_plot_view_allowed(view) {
         return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
@@ -5824,15 +5825,7 @@ pub fn manufacturability_lines(p: &Project) -> Vec<String> {
 /// drill tolerance, so a drill press operator can pick tools at a glance.
 pub fn drill_chart_csv(p: &Project) -> Result<String, String> {
     p.validate()?;
-    const MAX_TOOLS: usize = 64;
-    let hits = project_drill_hits(p)?;
-    let mut tools: BTreeMap<(u64, u64, bool), usize> = BTreeMap::new();
-    for hit in hits {
-        *tools.entry((hit.d, hit.span, hit.plated)).or_default() += 1;
-    }
-    if tools.len() > MAX_TOOLS {
-        return Err("drill chart needs 64 or fewer distinct drill tools".into());
-    }
+    let tools = fab_export::drill_tool_counts(p)?;
     let total: usize = tools.values().sum();
     let title = if p.name.trim().is_empty() {
         "untitled board"
@@ -5851,7 +5844,7 @@ pub fn drill_chart_csv(p: &Project) -> Result<String, String> {
             *d as f64 / 1_000.0,
             *span as f64 / 1_000.0,
             if *plated { "yes" } else { "no" },
-            hits
+            hits,
         ));
     }
     out.push_str(&format!("TOTAL,,,,{total}\n"));
@@ -11232,8 +11225,10 @@ mod tests {
             let hpgl = hpgl_plot(&project, view)?;
             assert!(hpgl.starts_with("IN;SP1;"), "{view} HP-GL opens");
         }
-        assert!(postscript(&project, "fab").is_err());
-        assert!(hpgl_plot(&project, "fab").is_err());
+        let fab_ps = postscript(&project, "fab")?;
+        assert!(fab_ps.starts_with("%!PS-Adobe-3.0"), "fab PostScript opens");
+        let fab_hpgl = hpgl_plot(&project, "fab")?;
+        assert!(fab_hpgl.starts_with("IN;SP1;"), "fab HP-GL opens");
         assert!(pdf_document(&project, "layout").is_err());
         assert!(pdf_document(&Project::default(), "pcb")?.starts_with(b"%PDF-1.4"));
         Ok(())

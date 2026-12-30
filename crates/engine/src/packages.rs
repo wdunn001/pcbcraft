@@ -226,9 +226,24 @@ pub(super) fn run(
                 Some(path) => Some(read_previous_package(path)?),
                 None => None,
             };
-            let out =
-                build_package_with_previous(p, &def, a.variant.as_deref(), previous.as_deref())
-                    .map_err(Error::Invalid)?;
+            let export_counts = {
+                let ran = Session::compute_board_checks(p);
+                let c =
+                    crate::finding_set::fabrication_finding_counts(p, &ran.findings, &ran.airwires);
+                pcbcraft_io::ExportFindingCounts {
+                    errors: c.errors,
+                    warnings: c.warnings,
+                    unrouted_nets: c.unrouted_nets,
+                }
+            };
+            let out = build_package_with_previous(
+                p,
+                &def,
+                a.variant.as_deref(),
+                previous.as_deref(),
+                Some(export_counts),
+            )
+            .map_err(Error::Invalid)?;
             for f in &out.files {
                 pcbcraft_io::validate_fabrication_package_file("", &f.0, &f.1)
                     .map_err(Error::Invalid)?;
@@ -244,14 +259,17 @@ pub(super) fn run(
                 });
                 p.package_runs.sort_by(|x, y| x.package.cmp(&y.package));
             }
-            Ok(json!({
-                "id": def.id,
-                "directory": a.directory,
-                "written": out.files.iter().map(|(n, _)| n).collect::<Vec<_>>(),
-                "files": out.entries,
-                "hash": hash,
-                "revision": record_revision,
-            }))
+            Ok(crate::finding_set::attach_finding_counts(
+                p,
+                json!({
+                    "id": def.id,
+                    "directory": a.directory,
+                    "written": out.files.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+                    "files": out.entries,
+                    "hash": hash,
+                    "revision": record_revision,
+                }),
+            ))
         })(),
         _ => return None,
     })
@@ -305,6 +323,51 @@ fn write_output(out: &PackageOutput, directory: &Path) -> Result<String, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn the_package_manifest_holds_the_counts() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        let directory =
+            std::env::temp_dir().join(format!("pcbcraft-pkg-counts-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute(
+            "package.export",
+            json!({
+                "id": "fab_prototype",
+                "directory": directory.to_string_lossy()
+            }),
+            None,
+        )?;
+        let counts = s.fabrication_finding_counts();
+        let zip = directory.join("LED_indicator-fab-A.zip");
+        let bytes = std::fs::read(&zip).map_err(|e| Error::Invalid(e.to_string()))?;
+        let entries = pcbcraft_io::package_stored_zip_entries(&bytes).map_err(Error::Invalid)?;
+        let manifest = entries
+            .into_iter()
+            .find(|(name, _)| name == "manifest.json")
+            .map(|(_, body)| body)
+            .ok_or_else(|| Error::Invalid("manifest.json missing".into()))?;
+        let text = String::from_utf8_lossy(&manifest);
+        let parsed: Value =
+            serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))?;
+        let recorded = parsed["finding_counts"]
+            .as_object()
+            .ok_or_else(|| Error::Invalid("finding_counts missing".into()))?;
+        assert_eq!(
+            recorded["errors"].as_u64().map(|n| n as usize),
+            Some(counts.errors)
+        );
+        assert_eq!(
+            recorded["warnings"].as_u64().map(|n| n as usize),
+            Some(counts.warnings)
+        );
+        assert_eq!(
+            recorded["unrouted_nets"].as_u64().map(|n| n as usize),
+            Some(counts.unrouted_nets)
+        );
+        Ok(())
+    }
 
     #[test]
     fn fab_prototype_export_produces_files_and_hash() -> Result<(), Error> {

@@ -1080,10 +1080,11 @@ impl App {
         let symbol = matches!(draft, Draft::Symbol(_));
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_label(self.library.editor.tool == LibraryTool::Select, "Select")
-                .on_hover_text(
-                    "Pick pins, pads, or graphics. Drag to move. R rotates; Delete removes.",
+                .selectable_label(
+                    self.library.editor.tool == LibraryTool::Select,
+                    t!("library.authoring.canvas.select"),
                 )
+                .on_hover_text(t!("library.authoring.canvas.select.tip"))
                 .clicked()
             {
                 self.library.editor.tool = LibraryTool::Select;
@@ -1091,51 +1092,60 @@ impl App {
             }
             if symbol {
                 if ui
-                    .selectable_label(self.library.editor.tool == LibraryTool::Pin, "Pin")
-                    .on_hover_text("Click the canvas to place a pin on the 0.5 mm grid.")
+                    .selectable_label(
+                        self.library.editor.tool == LibraryTool::Pin,
+                        t!("library.authoring.canvas.pin"),
+                    )
+                    .on_hover_text(t!("library.authoring.canvas.pin.tip"))
                     .clicked()
                 {
                     self.library.editor.tool = LibraryTool::Pin;
                     self.library.editor.reset_draw();
                 }
             } else if ui
-                .selectable_label(self.library.editor.tool == LibraryTool::Pad, "Pad")
-                .on_hover_text("Click the canvas to place a pad on the 0.5 mm grid.")
+                .selectable_label(
+                    self.library.editor.tool == LibraryTool::Pad,
+                    t!("library.authoring.canvas.pad"),
+                )
+                .on_hover_text(t!("library.authoring.canvas.pad.tip"))
                 .clicked()
             {
                 self.library.editor.tool = LibraryTool::Pad;
                 self.library.editor.reset_draw();
             }
-            for (tool, label, tip) in [
+            for (tool, label_key, tip_key) in [
                 (
                     LibraryTool::Line,
-                    "Draw line",
-                    "First click sets the start; second click finishes the segment.",
+                    "library.authoring.canvas.line",
+                    "library.authoring.canvas.line.tip",
                 ),
                 (
                     LibraryTool::Rectangle,
-                    "Draw rectangle",
-                    "First click sets one corner; second click sets the opposite corner.",
+                    "library.authoring.canvas.rectangle",
+                    "library.authoring.canvas.rectangle.tip",
                 ),
                 (
                     LibraryTool::Circle,
-                    "Draw circle",
-                    "First click sets the center; second click sets a point on the rim.",
+                    "library.authoring.canvas.circle",
+                    "library.authoring.canvas.circle.tip",
                 ),
                 (
                     LibraryTool::Arc,
-                    "Draw arc",
-                    "Three clicks set the start, a point on the arc, and the end.",
+                    "library.authoring.canvas.arc",
+                    "library.authoring.canvas.arc.tip",
                 ),
                 (
                     LibraryTool::Polyline,
-                    "Draw polyline",
-                    "Each click adds a corner; click the first point or press Enter to close.",
+                    "library.authoring.canvas.polyline",
+                    "library.authoring.canvas.polyline.tip",
                 ),
             ] {
                 if ui
-                    .selectable_label(self.library.editor.tool == tool, label)
-                    .on_hover_text(tip)
+                    .selectable_label(
+                        self.library.editor.tool == tool,
+                        pcbcraft_text::lookup(label_key, &[]),
+                    )
+                    .on_hover_text(pcbcraft_text::lookup(tip_key, &[]))
                     .clicked()
                 {
                     self.library.editor.tool = tool;
@@ -1143,8 +1153,8 @@ impl App {
                 }
             }
             if ui
-                .button("Fit")
-                .on_hover_text("Zoom the canvas so the whole definition fits.")
+                .button(t!("library.authoring.canvas.fit"))
+                .on_hover_text(t!("library.authoring.canvas.fit.tip"))
                 .clicked()
             {
                 self.library.editor.needs_fit = true;
@@ -1154,25 +1164,25 @@ impl App {
             let units = pcbcraft_doc::symbol_units(def).unwrap_or_default();
             if units.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Preview unit");
+                    ui.label(t!("library.authoring.canvas.preview_unit"));
                     for unit in units {
                         ui.selectable_value(&mut self.library.preview_unit, unit, unit.to_string())
-                            .on_hover_text("Draw and edit this unit on the canvas.");
+                            .on_hover_text(t!("library.authoring.canvas.preview_unit.tip"));
                     }
                 });
             }
         }
-        let hint = match self.library.editor.tool {
-            LibraryTool::Select => "Select · drag to move · R rotate · Delete remove",
-            LibraryTool::Pin => "Pin · click to place",
-            LibraryTool::Pad => "Pad · click to place",
-            LibraryTool::Line => "Line · two clicks",
-            LibraryTool::Rectangle => "Rectangle · two clicks",
-            LibraryTool::Circle => "Circle · two clicks",
-            LibraryTool::Arc => "Arc · three clicks",
-            LibraryTool::Polyline => "Polyline · Enter or click first point to close",
+        let hint_key = match self.library.editor.tool {
+            LibraryTool::Select => "library.authoring.canvas.hint.select",
+            LibraryTool::Pin => "library.authoring.canvas.hint.pin",
+            LibraryTool::Pad => "library.authoring.canvas.hint.pad",
+            LibraryTool::Line => "library.authoring.canvas.hint.line",
+            LibraryTool::Rectangle => "library.authoring.canvas.hint.rectangle",
+            LibraryTool::Circle => "library.authoring.canvas.hint.circle",
+            LibraryTool::Arc => "library.authoring.canvas.hint.arc",
+            LibraryTool::Polyline => "library.authoring.canvas.hint.polyline",
         };
-        ui.label(hint);
+        ui.label(pcbcraft_text::lookup(hint_key, &[]));
         let height = 420.0_f32.max(ui.available_height());
         let (response, painter) = ui.allocate_painter(
             Vec2::new(ui.available_width(), height),

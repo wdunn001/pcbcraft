@@ -768,19 +768,18 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
         // What the mesh builder had to leave out, such as holes it could not cut.
         for line in view.mesh.iter().flat_map(|(_, mesh)| &mesh.warnings) {
             ui.label(
-                egui::RichText::new(format!("· {line}"))
+                egui::RichText::new(t!("board.board3d.mesh_warning", line = line.as_str()))
                     .font(crate::fonts::Role::Caption.font())
                     .color(env.muted),
             );
         }
         if kept.len() > 3 {
+            let bullet = t!("board.holes_section.text");
+            let missing = t!("board.board3d.models_missing", n = kept.len());
             ui.label(
-                egui::RichText::new(format!(
-                    "· {}",
-                    t!("board.board3d.models_missing", n = kept.len())
-                ))
-                .font(crate::fonts::Role::Caption.font())
-                .color(env.muted),
+                egui::RichText::new(format!("{0} {1}", bullet, missing))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(env.muted),
             );
             let label = if view.notes_open {
                 t!("board.board3d.models_hide")

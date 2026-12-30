@@ -2,6 +2,7 @@
 //! target impedance, and the Tune length action with its before and after.
 use super::*;
 use crate::a11y::Named;
+use pcbcraft_text::format_length_mm;
 
 /// What the last Tune length run reported, kept for display under the button.
 #[derive(Clone, Debug, Default)]
@@ -45,20 +46,21 @@ impl App {
     }
 
     pub(crate) fn impedance_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
+        let unit = self.project.unit.clone();
         ui.add_space(12.0);
-        ui.label(crate::fonts::section_caption("IMPEDANCE").color(self.muted()));
+        ui.label(crate::fonts::section_caption(t!("board.impedance.section")).color(self.muted()));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Target");
+            ui.label(t!("board.impedance.target"));
             ui.add(crate::number_entry::localized_active(
                 egui::DragValue::new(&mut self.impedance_ui.target_ohm)
                     .range(1.0..=1000.0)
                     .speed(0.5)
-                    .suffix(" ohm"), 2
-            )).named(&t!("settings.project.classes.impedance_target"))
-            .on_hover_text(
-                "The impedance this connection should have, for example 50 ohm for a radio line. The suggestion below is worked out for it.",
-            );
+                    .suffix(" ohm"),
+                2,
+            ))
+            .named(&t!("settings.project.classes.impedance_target"))
+            .on_hover_text(t!("board.impedance.target.tip"));
         });
         let target = self.impedance_ui.target_ohm;
         let row = self
@@ -69,28 +71,31 @@ impl App {
                 let num = |k: &str| r.get(k).and_then(Value::as_f64);
                 let width = num("width").unwrap_or(0.0);
                 let ohms = num("impedance_ohm").unwrap_or(0.0);
-                ui.label(format!("Now {ohms:.1} ohm at {width:.3} mm wide"))
-                    .on_hover_text(
-                        "Estimated from this connection's widest wire, the board thickness and dielectric constant you recorded, and the copper thickness.",
-                    );
+                ui.label(t!(
+                    "board.impedance.now_reading",
+                    ohms = format!("{ohms:.1}"),
+                    width = format_length_mm(width, unit.as_str())
+                ))
+                .on_hover_text(t!("board.impedance.now_reading.tip"));
                 match num("recommended_width") {
                     Some(w) => {
-                        ui.label(crate::fonts::strong(format!("Suggested width {w:.3} mm")))
-                        .on_hover_text(
-                            "The wire width that reaches the target on this board. Fabs usually hold plus or minus 10 percent, so allow that band.",
-                        );
+                        ui.label(crate::fonts::strong(t!(
+                            "board.impedance.suggested_width",
+                            width = format_length_mm(w, unit.as_str())
+                        )))
+                        .on_hover_text(t!("board.impedance.suggested_width.tip"));
                         let (lo, hi) = (target * 0.9, target * 1.1);
                         ui.label(
-                            crate::fonts::caption(format!(
-                                "Fab band {lo:.0} to {hi:.0} ohm (plus or minus 10 percent)"
+                            crate::fonts::caption(t!(
+                                "board.impedance.fab_band",
+                                lo = format!("{lo:.0}"),
+                                hi = format!("{hi:.0}")
                             ))
                             .color(self.muted()),
                         );
                         if ui
-                            .button("Use suggested width")
-                            .on_hover_text(
-                                "Set the width for new wires to the suggestion. Undo does not apply; it only changes the width box.",
-                            )
+                            .button(t!("board.impedance.use_suggested_width"))
+                            .on_hover_text(t!("board.impedance.use_suggested_width.tip"))
                             .clicked()
                         {
                             self.track_width = w;
@@ -100,30 +105,30 @@ impl App {
                         ui.label(
                             r.get("advice")
                                 .and_then(Value::as_str)
-                                .unwrap_or("No width reaches that target on this board."),
+                                .map(String::from)
+                                .unwrap_or_else(|| t!("board.impedance.no_width_reaches")),
                         );
                     }
                 }
-                let inputs = format!(
-                    "Inputs: dielectric {:.2} mm, er {:.2}, copper {:.3} mm ({}), effective er {:.2}",
-                    self.project.board.thickness,
-                    self.project.board.er,
-                    num("copper_mm").unwrap_or(0.0),
-                    r.get("copper_source")
+                let inputs = t!(
+                    "board.impedance.inputs_line",
+                    thickness = format_length_mm(self.project.board.thickness, unit.as_str()),
+                    er = format!("{:.2}", self.project.board.er),
+                    copper = format_length_mm(num("copper_mm").unwrap_or(0.0), unit.as_str()),
+                    copper_source = r
+                        .get("copper_source")
                         .and_then(Value::as_str)
                         .unwrap_or("default"),
-                    num("eeff").unwrap_or(0.0),
+                    eeff = format!("{:.2}", num("eeff").unwrap_or(0.0))
                 );
                 ui.label(crate::fonts::caption(inputs).color(self.muted()))
-                    .on_hover_text(
-                        "Every number the estimate used. Change the board thickness or dielectric constant in the stackup to change the answer.",
-                    );
+                    .on_hover_text(t!("board.impedance.inputs_line.tip"));
                 if let Some(note) = r.get("validity").and_then(Value::as_str) {
                     ui.label(crate::fonts::caption(note).color(self.muted()));
                 }
             }
             _ => {
-                ui.label("No estimate yet; this connection has no routed wire.");
+                ui.label(t!("board.impedance.no_estimate"));
             }
         }
         self.tune_section(ui, track, net);
@@ -140,19 +145,23 @@ impl App {
     }
 
     pub(crate) fn tune_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
+        let unit = self.project.unit.clone();
         ui.add_space(12.0);
-        ui.label(crate::fonts::section_caption("TUNE LENGTH").color(self.muted()));
+        ui.label(
+            crate::fonts::section_caption(t!("board.impedance.tune_section")).color(self.muted()),
+        );
         ui.add_space(4.0);
         let now = self.net_length(net);
         if self.impedance_ui.tune_target <= 0.0 {
             self.impedance_ui.tune_target = (now + 5.0).clamp(0.1, 10000.0);
         }
-        ui.label(format!("Connection is {now:.2} mm long"))
-            .on_hover_text(
-                "Total of all copper wires on this connection. Via barrels are not counted.",
-            );
+        ui.label(t!(
+            "board.impedance.connection_length",
+            length = format_length_mm(now, unit.as_str())
+        ))
+        .on_hover_text(t!("board.impedance.connection_length.tip"));
         ui.horizontal(|ui| {
-            ui.label("Target");
+            ui.label(t!("board.impedance.tune_target"));
             ui.add(crate::number_entry::localized_active(
                 egui::DragValue::new(&mut self.impedance_ui.tune_target)
                     .range(0.1..=10000.0)
@@ -161,30 +170,28 @@ impl App {
                 3,
             ))
             .named(&t!("a11y.tuning_target"))
-            .on_hover_text(
-                "Target length for the whole connection, from 0.1 to 10000 millimetres, so it matches its partners.",
-            );
+            .on_hover_text(t!("board.impedance.tune_target.tip"));
         });
         ui.horizontal(|ui| {
-            ui.label("Allowed miss");
+            ui.label(t!("board.impedance.allowed_miss"));
             ui.add(crate::number_entry::localized_active(
                 egui::DragValue::new(&mut self.impedance_ui.tune_tolerance)
                     .range(0.01..=10.0)
                     .speed(0.01)
-                    .suffix(" mm"), 3
+                    .suffix(" mm"),
+                3,
             ))
             .named(&t!("a11y.allowed_miss"))
-            .on_hover_text("Set how far the tuned result may land from the target, so tuning stops sooner. From 0.01 to 10 millimetres.");
+            .on_hover_text(t!("board.impedance.allowed_miss.tip"));
         });
-        ui.checkbox(&mut self.impedance_ui.tune_rounded, "Rounded bends")
-            .on_hover_text(
-                "Round the corners of the zigzag instead of cutting them at 45 degrees. Legs are kept at least 3 times the board thickness apart.",
-            );
+        ui.checkbox(
+            &mut self.impedance_ui.tune_rounded,
+            t!("board.impedance.rounded_bends"),
+        )
+        .on_hover_text(t!("board.impedance.rounded_bends.tip"));
         if ui
-            .button("Tune length")
-            .on_hover_text(
-                "Replace this straight wire with a zigzag so the whole connection reaches the target length. Nothing changes if there is no room. Undo puts the straight wire back in one step.",
-            )
+            .button(t!("board.impedance.tune_length"))
+            .on_hover_text(t!("board.impedance.tune_length.tip"))
             .clicked()
         {
             let params = json!({
@@ -215,16 +222,16 @@ impl App {
                             .get("warnings")
                             .and_then(Value::as_array)
                             .map(|a| {
-                                a.iter().filter_map(Value::as_str).map(String::from).collect()
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(String::from)
+                                    .collect()
                             })
                             .unwrap_or_default(),
-                        note: "Via barrels are not counted in the length.".into(),
+                        note: t!("board.impedance.via_barrels_note"),
                     });
                     self.message = "track.tune_length · committed".into();
-                    if let Some(first) = r
-                        .get("ids")
-                        .and_then(|i| i.get(0))
-                        .and_then(Value::as_u64)
+                    if let Some(first) = r.get("ids").and_then(|i| i.get(0)).and_then(Value::as_u64)
                     {
                         self.selected = Some(first);
                     }
@@ -238,14 +245,20 @@ impl App {
         }
         if let Some(rep) = self.impedance_ui.report.clone() {
             ui.add_space(4.0);
-            ui.label(format!(
-                "Before {:.2} mm, after {:.2} mm (target {:.2} mm)",
-                rep.before, rep.after, rep.target
+            ui.label(t!(
+                "board.impedance.tune_result",
+                before = format_length_mm(rep.before, unit.as_str()),
+                after = format_length_mm(rep.after, unit.as_str()),
+                target = format_length_mm(rep.target, unit.as_str())
             ));
             if let (Some(a), Some(b)) = (rep.delay_before, rep.delay_after) {
                 ui.label(
-                    crate::fonts::caption(format!("Delay {a:.1} ps to {b:.1} ps"))
-                        .color(self.muted()),
+                    crate::fonts::caption(t!(
+                        "board.impedance.delay_range",
+                        before = format!("{a:.1}"),
+                        after = format!("{b:.1}")
+                    ))
+                    .color(self.muted()),
                 );
             }
             for w in &rep.warnings {

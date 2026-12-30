@@ -37,10 +37,21 @@ Choose {{ui:menu.file}}, then {{ui:library.project_library.export}}.
 
 ## Compare with an older design
 
-1. Choose {{ui:menu.file}}, then {{ui:menu.file.compare}}.
-2. Give the older file, then click {{ui:menu.file.compare.run}}.
-3. Click {{ui:menu.file.compare.show_report}} to list every change.
-4. Click {{ui:menu.file.compare.stop}} to clear the marks.
+1. Choose {{ui:menu.file}}, then {{ui:menu.file.compare}} to open {{ui:menu.file.compare.window}}.
+2. {{ui:menu.file.compare.intro}}
+3. In a browser, pick the older file from the file chooser.
+4. On the desktop, set {{ui:menu.file.compare.baseline}} and press {{ui:menu.file.compare.run}}.
+5. {{ui:menu.file.compare.legend}}
+6. Press {{ui:menu.file.compare.show_report}} to open {{ui:menu.file.compare.report_window}} and list every change.
+7. Press {{ui:menu.file.compare.stop}} to clear the highlights.
+
+What each button does:
+
+- {{ui:menu.file.compare.run}}: {{ui:menu.file.compare.run.tip}}
+- {{ui:menu.file.compare.show_report}}: {{ui:menu.file.compare.show_report.tip}}
+- {{ui:menu.file.compare.stop}}: {{ui:menu.file.compare.stop.tip}}
+
+Before the first comparison the report says: {{ui:menu.file.compare.report_empty}}
 
 Added parts show in green and changed parts in amber. Removed items appear only in the text report.
 

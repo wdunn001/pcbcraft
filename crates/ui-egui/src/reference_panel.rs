@@ -3,51 +3,53 @@
 //! The form values live in the egui context so the app struct stays small.
 use super::*;
 use crate::a11y::Named;
+use pcbcraft_text::{lookup, plural_format};
 use std::collections::BTreeMap;
 
-use pcbcraft_text::{Catalog, plural_format};
+use pcbcraft_text::Catalog;
 
 /// Status text after tracing outlines, with the right plural for `added`.
-pub fn traced_outline_message(catalog: &Catalog, added: u64, target_label: &str) -> String {
+pub fn traced_outline_message(catalog: &Catalog, added: u64, target_label_key: &str) -> String {
     let count = added.to_string();
+    let target = lookup(target_label_key, &[]);
     plural_format(
         catalog,
         "settings.reference_image.traced",
         added,
-        &[("count", &count), ("target", target_label)],
+        &[("count", &count), ("target", &target)],
     )
 }
 
 const TARGETS: [(&str, &str, &str); 6] = [
     (
-        "Front silk",
+        "board.reference_panel.target.front_silk",
         "silk_front",
-        "Print the outline on the top silkscreen.",
+        "board.reference_panel.target.front_silk.tip",
     ),
     (
-        "Back silk",
+        "board.reference_panel.target.back_silk",
         "silk_back",
-        "Print the outline on the bottom silkscreen.",
+        "board.reference_panel.target.back_silk.tip",
     ),
     (
-        "Front mask",
+        "board.reference_panel.target.front_mask",
         "mask_front",
-        "Draw the outline on the top solder mask layer.",
+        "board.reference_panel.target.front_mask.tip",
     ),
     (
-        "Back mask",
+        "board.reference_panel.target.back_mask",
         "mask_back",
-        "Draw the outline on the bottom solder mask layer.",
+        "board.reference_panel.target.back_mask.tip",
     ),
     (
-        "Machine layer",
+        "board.reference_panel.target.machine_layer",
         "layer",
-        "Add the outline to a drawn layer you made, for example for engraving.",
+        "board.reference_panel.target.machine_layer.tip",
     ),
     (
-        "Copper",
+        "board.reference_panel.target.copper",
         "copper",
-        "Fill the outline with copper on the top layer, joined to a net.",
+        "board.reference_panel.target.copper.tip",
     ),
 ];
 
@@ -82,23 +84,21 @@ impl App {
     pub(crate) fn reference_image_section(&mut self, ui: &mut egui::Ui) {
         let key = egui::Id::new("reference-image-form");
         let mut form: Form = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
-        ui.label(crate::fonts::section_caption("REFERENCE IMAGE").color(self.muted()));
-        field_help(
-            ui,
-            "Show a picture under the board to copy from, such as a logo. It is only for tracing and never goes into any output file.",
-            self.muted(),
+        ui.label(
+            crate::fonts::section_caption(t!("board.reference_panel.section")).color(self.muted()),
         );
+        field_help(ui, "board.reference_panel.help", self.muted());
         ui.add_space(4.0);
         ui.add(
             crate::targets::text_field(&mut form.path)
-                .hint_text("PNG file path")
+                .hint_text(t!("board.reference_panel.path_hint"))
                 .desired_width(180.0),
         )
         .named(&t!("a11y.png_file_path"))
-        .on_hover_text("The path of a PNG picture on this computer, up to 4096 pixels on a side.");
+        .on_hover_text(t!("board.reference_panel.path.tip"));
         if ui
-            .button("Attach PNG")
-            .on_hover_text("Store the picture in this project and show it under the board.")
+            .button(t!("board.reference_panel.attach"))
+            .on_hover_text(t!("board.reference_panel.attach.tip"))
             .clicked()
         {
             let path = form.path.trim().to_string();
@@ -129,10 +129,14 @@ impl App {
         }
         for r in &pictures {
             ui.add_space(6.0);
-            ui.label(format!(
-                "{} · {}",
-                r.file,
-                if r.view == "pcb" { "board" } else { "sheet" }
+            ui.label(t!(
+                "board.reference_panel.file_line",
+                file = r.file.as_str(),
+                view = if r.view == "pcb" {
+                    t!("board.reference_panel.view_board")
+                } else {
+                    t!("board.reference_panel.view_sheet")
+                }
             ));
             let mut edit = *form
                 .edits
@@ -140,40 +144,47 @@ impl App {
                 .or_insert([r.opacity, r.scale, r.x, r.y]);
             let mut commit = false;
             ui.horizontal(|ui| {
-                ui.label("Opacity");
+                ui.label(t!("board.reference_panel.opacity"));
                 let resp = ui
-                    .add(egui::DragValue::new(&mut edit[0]).range(0.0..=1.0).speed(0.01)).named(&t!("a11y.picture_opacity"))
-                    .on_hover_text("How strongly the picture shows through, from 0 (hidden) to 1 (solid).");
+                    .add(
+                        egui::DragValue::new(&mut edit[0])
+                            .range(0.0..=1.0)
+                            .speed(0.01),
+                    )
+                    .named(&t!("a11y.picture_opacity"))
+                    .on_hover_text(t!("board.reference_panel.opacity.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
-                ui.label("Size");
+                ui.label(t!("board.reference_panel.size"));
                 let resp = ui
                     .add(
                         egui::DragValue::new(&mut edit[1])
                             .range(0.001..=100.0)
                             .speed(0.005)
                             .suffix(" mm/px"),
-                    ).named(&t!("a11y.picture_size"))
-                    .on_hover_text("Set how many millimetres one picture pixel covers; larger makes the picture bigger. From 0.001 to 100 millimetres per pixel.");
+                    )
+                    .named(&t!("a11y.picture_size"))
+                    .on_hover_text(t!("board.reference_panel.size.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
             });
             ui.horizontal(|ui| {
-                ui.label("Top-left");
-                for (slot, tip) in [
-                    (2, "Left edge of the picture, in millimetres."),
-                    (3, "Top edge of the picture, in millimetres."),
+                ui.label(t!("board.reference_panel.top_left"));
+                for (slot, tip_key) in [
+                    (2, "board.reference_panel.left_edge.tip"),
+                    (3, "board.reference_panel.top_edge.tip"),
                 ] {
+                    let name_key = if slot == 2 {
+                        "board.reference_panel.left_edge"
+                    } else {
+                        "board.reference_panel.top_edge"
+                    };
                     let resp = ui
                         .add(
                             egui::DragValue::new(&mut edit[slot])
                                 .speed(0.1)
                                 .suffix(" mm"),
                         )
-                        .named(if slot == 2 {
-                            "Picture left edge"
-                        } else {
-                            "Picture top edge"
-                        })
-                        .on_hover_text(tip);
+                        .named(&lookup(name_key, &[]))
+                        .on_hover_text(lookup(tip_key, &[]));
                     commit |= resp.drag_stopped() || resp.lost_focus();
                 }
             });
@@ -186,23 +197,26 @@ impl App {
                 );
             }
             ui.horizontal(|ui| {
-                if ui
-                    .button(if r.visible { "Hide" } else { "Show" })
-                    .on_hover_text(
-                        "Show or hide this picture on the canvas. It stays in the project.",
+                let (show_label, show_tip) = if r.visible {
+                    (
+                        t!("board.reference_panel.hide"),
+                        t!("board.reference_panel.hide.tip"),
                     )
-                    .clicked()
-                {
+                } else {
+                    (
+                        t!("board.reference_panel.show"),
+                        t!("board.reference_panel.show.tip"),
+                    )
+                };
+                if ui.button(show_label).on_hover_text(show_tip).clicked() {
                     self.run(
                         "reference_image.set",
                         json!({"id": r.id, "visible": !r.visible}),
                     );
                 }
                 if ui
-                    .button("Remove picture")
-                    .on_hover_text(
-                        "Stop showing this picture. Outlines already traced from it stay.",
-                    )
+                    .button(t!("board.reference_panel.remove_picture"))
+                    .on_hover_text(t!("board.reference_panel.remove_picture.tip"))
                     .clicked()
                 {
                     form.edits.remove(&r.id);
@@ -212,14 +226,13 @@ impl App {
         }
         if let Some(reference) = form.reference {
             ui.add_space(8.0);
-            ui.label(crate::fonts::section_caption("TRACE TO LAYER").color(self.muted()));
-            field_help(
-                ui,
-                "Turns the dark parts of the picture into editable outlines on a board layer.",
-                self.muted(),
+            ui.label(
+                crate::fonts::section_caption(t!("board.reference_panel.trace_section"))
+                    .color(self.muted()),
             );
+            field_help(ui, "board.reference_panel.trace_help", self.muted());
             if pictures.len() > 1 {
-                egui::ComboBox::from_label("Picture")
+                egui::ComboBox::from_label(t!("board.reference_panel.picture"))
                     .selected_text(
                         pictures
                             .iter()
@@ -232,18 +245,18 @@ impl App {
                         }
                     })
                     .response
-                    .on_hover_text("Which picture to trace.");
+                    .on_hover_text(t!("board.reference_panel.picture.tip"));
             }
-            egui::ComboBox::from_label("Target")
-                .selected_text(TARGETS[form.target].0)
+            egui::ComboBox::from_label(t!("board.reference_panel.target"))
+                .selected_text(lookup(TARGETS[form.target].0, &[]))
                 .show_ui(ui, |ui| {
-                    for (i, (label, _, tip)) in TARGETS.iter().enumerate() {
-                        ui.selectable_value(&mut form.target, i, *label)
-                            .on_hover_text(*tip);
+                    for (i, (label_key, _, tip_key)) in TARGETS.iter().enumerate() {
+                        ui.selectable_value(&mut form.target, i, lookup(label_key, &[]))
+                            .on_hover_text(lookup(tip_key, &[]));
                     }
                 })
                 .response
-                .on_hover_text("Where the traced outline goes.");
+                .on_hover_text(t!("board.reference_panel.target.combo.tip"));
             match TARGETS[form.target].1 {
                 "layer" => {
                     let layers: Vec<(Id, String)> = self
@@ -260,13 +273,9 @@ impl App {
                         form.layer = layers.first().map(|(l, _)| *l);
                     }
                     if layers.is_empty() {
-                        field_help(
-                            ui,
-                            "Add a drawn layer first to trace onto it.",
-                            self.muted(),
-                        );
+                        field_help(ui, "board.reference_panel.add_layer_first", self.muted());
                     }
-                    egui::ComboBox::from_label("Layer")
+                    egui::ComboBox::from_label(t!("board.reference_panel.layer"))
                         .selected_text(
                             layers
                                 .iter()
@@ -279,7 +288,7 @@ impl App {
                             }
                         })
                         .response
-                        .on_hover_text("The drawn layer that receives the outline.");
+                        .on_hover_text(t!("board.reference_panel.layer.tip"));
                 }
                 "copper" => {
                     let nets: Vec<(Id, String)> = self
@@ -295,13 +304,9 @@ impl App {
                         form.net = nets.first().map(|(n, _)| *n);
                     }
                     if nets.is_empty() {
-                        field_help(
-                            ui,
-                            "Make a net first; copper must belong to one.",
-                            self.muted(),
-                        );
+                        field_help(ui, "board.reference_panel.make_net_first", self.muted());
                     }
-                    egui::ComboBox::from_label("Net")
+                    egui::ComboBox::from_label(t!("board.reference_panel.net"))
                         .selected_text(
                             nets.iter()
                                 .find(|(n, _)| Some(*n) == form.net)
@@ -313,18 +318,16 @@ impl App {
                             }
                         })
                         .response
-                        .on_hover_text("The net the copper fill joins.");
+                        .on_hover_text(t!("board.reference_panel.net.tip"));
                 }
                 _ => {}
             }
             ui.horizontal(|ui| {
-                ui.label("Threshold");
+                ui.label(t!("board.reference_panel.threshold"));
                 ui.add(egui::DragValue::new(&mut form.threshold).range(0..=255))
                     .named(&t!("a11y.threshold"))
-                    .on_hover_text(
-                        "Pixels darker than this count as ink, from 0 to 255. Raise it to catch lighter greys.",
-                    );
-                ui.label("Smoothing");
+                    .on_hover_text(t!("board.reference_panel.threshold.tip"));
+                ui.label(t!("board.reference_panel.smoothing"));
                 ui.add(
                     egui::DragValue::new(&mut form.smooth)
                         .range(0.0..=10.0)
@@ -332,11 +335,11 @@ impl App {
                         .suffix(" mm"),
                 )
                 .named(&t!("a11y.smoothing"))
-                .on_hover_text("Round off pixel steps; larger gives fewer, straighter corners. From 0 to 10 millimetres.");
+                .on_hover_text(t!("board.reference_panel.smoothing.tip"));
             });
             if ui
-                .button("Trace to layer")
-                .on_hover_text("Trace the picture's dark parts onto the chosen target. Undo removes the outlines.")
+                .button(t!("board.reference_panel.trace"))
+                .on_hover_text(t!("board.reference_panel.trace.tip"))
                 .clicked()
             {
                 let target = TARGETS[form.target];
@@ -355,8 +358,7 @@ impl App {
                 let result = self.run_and_keep("image.trace", params);
                 self.refresh();
                 if let Some(added) = result.get("added").and_then(Value::as_u64) {
-                    self.message =
-                        traced_outline_message(&self.catalog, added, target.0);
+                    self.message = traced_outline_message(&self.catalog, added, target.0);
                 }
             }
         }

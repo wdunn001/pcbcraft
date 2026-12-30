@@ -31,6 +31,7 @@ What each menu entry does.
 | {{ui:menu.file.compare.run}} | Load the baseline file and highlight what changed in the open design. |
 | {{ui:menu.file.compare.show_report}} | Open a scrollable list of every change, for copying into a review note. |
 | {{ui:menu.file.compare.stop}} | Clear highlights and return to normal editing. |
+| {{ui:menu.file.compare.baseline}} | The saved design you want to diff against; your open design is the newer side. |
 | {{ui:menu.file.project_settings}} | Open the rules, stackup, net classes, machines and title block that travel with this design. |
 | {{ui:menu.file.design_block_save}} | Write one template schematic page and the library it needs to a portable archive file. |
 | {{ui:menu.file.design_block_insert}} | Read a design block archive as a new template page and place the first copy on the open schematic page. |

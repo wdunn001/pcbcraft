@@ -70,13 +70,19 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             ..
         } => {
             let word = match status {
-                Some(ToolStatus::Completed) => "done",
-                Some(ToolStatus::Failed) => "failed",
-                Some(ToolStatus::InProgress) => "running",
-                _ => "waiting",
+                Some(ToolStatus::Completed) => t!("assistant.tool.done"),
+                Some(ToolStatus::Failed) => t!("assistant.tool.failed"),
+                Some(ToolStatus::InProgress) => t!("assistant.tool.running"),
+                _ => t!("assistant.tool.waiting"),
             };
-            let response =
-                ui.label(crate::fonts::caption(format!("{title}  ·  {word}")).color(muted));
+            let response = ui.label(
+                crate::fonts::caption(t!(
+                    "assistant.tool.line",
+                    title = title.as_str(),
+                    status = word.as_str()
+                ))
+                .color(muted),
+            );
             if let Some(c) = content {
                 response.on_hover_text(c.chars().take(400).collect::<String>());
             }
@@ -84,14 +90,16 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         }
         Item::Plan(entries) => {
             for (step, state) in entries {
-                ui.label(crate::fonts::caption(format!("{state}: {step}")).color(muted));
+                ui.label(crate::fonts::caption(format!("{0}: {1}", state, step)).color(muted));
             }
             None
         }
         Item::Permission { title, answer, .. } => {
+            let waiting = t!("assistant.answer.waiting");
             ui.label(format!(
-                "{title}: {}",
-                answer.as_deref().unwrap_or("waiting")
+                "{0}: {1}",
+                title,
+                answer.as_deref().unwrap_or(waiting.as_str())
             ));
             None
         }
@@ -106,13 +114,20 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         Item::Step { .. } | Item::Suggestions(_) => None,
         Item::Sources(links) => {
             for (i, link) in links.iter().enumerate() {
-                ui.label(format!("Source {}: {}", i + 1, link.title));
+                ui.label(t!(
+                    "assistant.source_line",
+                    index = i + 1,
+                    title = link.title.as_str()
+                ));
             }
             None
         }
         Item::Queued { text } => {
-            ui.label(crate::fonts::caption(format!("Queued: {text}")).color(muted))
-                .on_hover_text(text::queued_tip());
+            ui.label(
+                crate::fonts::caption(t!("assistant.queued_line", text = text.as_str()))
+                    .color(muted),
+            )
+            .on_hover_text(text::queued_tip());
             None
         }
         Item::Note { text, error } => {

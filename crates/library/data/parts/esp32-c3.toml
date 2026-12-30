@@ -1,0 +1,199 @@
+schema = 1
+
+[datasheet]
+url = "https://www.espressif.com/sites/default/files/documentation/esp32-c3_datasheet_en.pdf"
+revision = "v2.4"
+retrieved = "2026-10-30"
+
+[part]
+id = "esp32-c3"
+manufacturer = "Espressif"
+mpn = "ESP32-C3"
+description = "32-bit RISC-V Wi-Fi and Bluetooth microcontroller"
+keywords = "ESP32 RISC-V Wi-Fi"
+dock_category = "ic_mcu"
+
+[[package]]
+id = "qfn32"
+label = "QFN-32 (5 mm)"
+pin_count = 33
+body_length_mm = 5.0
+body_width_mm = 5.0
+pinout = "Table 2-1 Pin Overview, page 16"
+drawing = "Figure 7-1 QFN32, page 66"
+
+[package.land]
+style = "quad"
+pitch_mm = 0.5
+span_mm = 4.8
+pad_width_mm = 0.25
+pad_length_mm = 0.6
+tab_width_mm = 3.2
+tab_length_mm = 3.2
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "LNA_IN"
+kind = "passive"
+
+[[package.pin]]
+number = "2"
+name = "VDD3P3"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "VDD3P3"
+kind = "power_in"
+
+[[package.pin]]
+number = "4"
+name = "XTAL_32K_P"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "XTAL_32K_N"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "GPIO2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "CHIP_EN"
+kind = "input"
+
+[[package.pin]]
+number = "8"
+name = "GPIO3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "MTMS"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "MTDI"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "VDD3P3_RTC"
+kind = "power_in"
+
+[[package.pin]]
+number = "12"
+name = "MTCK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "MTDO"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "GPIO8"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "GPIO9"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "GPIO10"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "VDD3P3_CPU"
+kind = "power_in"
+
+[[package.pin]]
+number = "18"
+name = "VDD_SPI"
+kind = "power_in"
+
+[[package.pin]]
+number = "19"
+name = "SPIHD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "20"
+name = "SPIWP"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "21"
+name = "SPICS0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "22"
+name = "SPICLK"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "23"
+name = "SPID"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "SPIQ"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "25"
+name = "GPIO18"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "26"
+name = "GPIO19"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "27"
+name = "U0RXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "28"
+name = "U0TXD"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "29"
+name = "XTAL_N"
+kind = "passive"
+
+[[package.pin]]
+number = "30"
+name = "XTAL_P"
+kind = "passive"
+
+[[package.pin]]
+number = "31"
+name = "VDDA"
+kind = "power_in"
+
+[[package.pin]]
+number = "32"
+name = "VDDA"
+kind = "power_in"
+
+[[package.pin]]
+number = "33"
+name = "GND"
+kind = "power_in"
+

@@ -596,9 +596,11 @@ impl App {
         );
         let dot_response = ui.allocate_rect(dot_rect, egui::Sense::hover());
         ui.painter().circle_filled(dot_rect.center(), 5.0, colour);
-        dot_response.on_hover_text(format!(
-            "{word} {}",
-            custom_heading(&self.project, &row.code)
+        let heading = custom_heading(&self.project, &row.code);
+        dot_response.on_hover_text(t!(
+            "sheet.finding_dot.tip",
+            severity = word.as_str(),
+            heading = heading.as_str()
         ));
         let chip_left = (words.right() - chip_width).max(words.left());
         let message_rect = egui::Rect::from_min_max(
