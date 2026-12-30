@@ -958,7 +958,11 @@ impl Drop for TallScope {
 /// Where the control the gate calls `id` (for example `spinbutton:Board
 /// width`) sits right now, found on a screen tall enough for the whole page
 /// so a control below the fold needs no scrolling.
-fn control_center(ctx: &egui::Context, app: &mut App, id: &str) -> Result<egui::Pos2, String> {
+pub(crate) fn control_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<egui::Pos2, String> {
     control_center_within(ctx, app, id, 0.0, f32::INFINITY)
 }
 
@@ -1285,6 +1289,17 @@ pub(crate) fn flips_to(
 /// Screen column right of which the Properties dock sits.
 pub(crate) const PROPERTIES_LEFT: f32 = 1000.0;
 
+/// Click Import in the Library tab part header, not on a dock card.
+pub(crate) fn tap_library_workspace_import(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<(), String> {
+    // Right of the dock cards; the Library tab header Import sits in the centre.
+    const MIN_X: f32 = 520.0;
+    let pos = control_center_within(ctx, app, "button:Import", MIN_X, f32::INFINITY)?;
+    tap_at(ctx, app, pos)
+}
+
 /// Centre of the top visible row in an open combo popup and that row's clip
 /// rect, used to aim wheel scrolling at the list instead of the page behind it.
 fn combo_popup_wheel_site(
@@ -1435,6 +1450,40 @@ pub(crate) fn tap_named_holding(
             ],
             modifiers,
         );
+    }
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+/// Two quick presses at `pos`, like a double click.
+pub(crate) fn double_click_at(
+    ctx: &egui::Context,
+    app: &mut App,
+    pos: egui::Pos2,
+) -> Result<(), String> {
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        );
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                egui::Modifiers::NONE,
+            );
+        }
     }
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())

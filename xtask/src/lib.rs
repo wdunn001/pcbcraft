@@ -620,6 +620,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "a_newcomer_",
                 "e2e_audit_walk",
                 "the_ui_suite_leaves_the_real_configuration_folder_untouched",
+                "the_library_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
         );
@@ -1427,9 +1428,11 @@ fn strings(mode: Option<&str>) -> Result<(), String> {
         }
         Some("check") => {
             let root = root()?;
+            let english_path = root.join("crates/text/strings/en.json");
+            let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
             let strings_dir = root.join("crates/text/strings");
             let ui_src = root.join("crates/ui-egui/src");
-            let count = check_strings_with(ENGLISH, &strings_dir, &ui_src)?;
+            let count = check_strings_with(&english_json, &strings_dir, &ui_src)?;
             println!("strings check: {count} keys, catalog clean");
             Ok(())
         }
@@ -1449,6 +1452,9 @@ fn extract_english_lines(english_json: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Compare locale files and `t!("…")` uses in ui-egui against one English catalog
+/// snapshot. `english_json` must be the on-disk `strings/en.json`, not the compile-time
+/// embed, so a cached `pcbcraft-text` build cannot drift from the catalog files.
 fn check_strings_with(
     english_json: &str,
     strings_dir: &Path,
@@ -1485,7 +1491,7 @@ fn check_strings_with(
     }
     let mut files = Vec::new();
     collect_rs(ui_src, ui_src, &mut files)?;
-    problems.extend(scan::problems(&files));
+    problems.extend(scan::problems(english_json, &files));
     if problems.is_empty() {
         Ok(english.len())
     } else {

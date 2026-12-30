@@ -8600,6 +8600,7 @@ impl App {
         self.browser_recovery_store_warning_banner(ui);
         self.footer(ui);
         self.renumber_window(&ctx);
+        self.dock_import_conflict_frame(&ctx);
         self.repeat_layout_window(&ctx);
         self.design_block_windows(&ctx);
         self.rules_dialog_window(&ctx);
@@ -9620,16 +9621,14 @@ mod tests {
     ///
     /// # Rules
     /// - A test session has no folder. Tests must not write the real config, cache or data folders.
-    /// - A child process runs the stories that `covered` names with empty sentinel folders.
-    /// - Each group of stories has a test of its own, so no single test runs them all and
-    ///   reaches the time limit of one test. The names of these tests share one start, which
-    ///   the test partition in `xtask` selects.
+    /// - A child process runs the stories of the `covered` name filters with empty sentinel folders.
+    /// - The library stories have a child of their own, so neither child has to run them all.
     /// - A source scan fails when a new file names those folders.
     ///
     /// # Do not
-    /// - Add a story that writes on disk without naming its module in one of these tests.
+    /// - Add a story that writes on disk without listing its module in one of the two tests below.
     fn stories_leave_the_real_folders_untouched(
-        group: &str,
+        part: &str,
         covered: &[&str],
     ) -> Result<(), String> {
         const INNER: &str = "PCBCRAFT_CONFIG_PROOF_INNER";
@@ -9650,7 +9649,7 @@ mod tests {
             }
         }
         let root =
-            std::env::temp_dir().join(format!("pcbcraft-sentinel-{}-{group}", std::process::id()));
+            std::env::temp_dir().join(format!("pcbcraft-sentinel-{}-{part}", std::process::id()));
         let sentinel = |name: &str| -> Result<std::path::PathBuf, String> {
             let folder = root.join(name);
             std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -9666,10 +9665,7 @@ mod tests {
         let run = std::process::Command::new(exe)
             .args(["--test-threads=8"])
             .args(covered)
-            .args([
-                "--skip",
-                "the_ui_suite_leaves_the_real_configuration_folder_untouched",
-            ])
+            .args(["--skip", "the_real_configuration_folder_untouched"])
             .env(INNER, "1")
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &config)
@@ -9711,41 +9707,24 @@ mod tests {
     #[test]
     fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
         stories_leave_the_real_folders_untouched(
-            "files",
-            &["e2e::files_home", "e2e::online", "e2e::tours_progress"],
+            "suite",
+            &[
+                "e2e::board3d",
+                "e2e::files_home",
+                "e2e::settings",
+                "e2e::datasheet",
+                "e2e::online",
+                "e2e::tours_progress",
+            ],
         )
     }
 
-    /// The filter ends in `::` so it leaves out `settings_freeze`. That module runs the full
-    /// board checks after every setting, takes minutes and writes no file.
     #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched_by_settings()
-    -> Result<(), String> {
-        stories_leave_the_real_folders_untouched("settings", &["e2e::settings::"])
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched_by_the_3d_view()
-    -> Result<(), String> {
-        stories_leave_the_real_folders_untouched("board3d", &["e2e::board3d"])
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched_by_the_library()
-    -> Result<(), String> {
-        stories_leave_the_real_folders_untouched("library", &["e2e::library::"])
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched_by_the_library_dock()
-    -> Result<(), String> {
-        stories_leave_the_real_folders_untouched("library-dock", &["e2e::library_dock"])
-    }
-
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched_by_datasheets()
-    -> Result<(), String> {
-        stories_leave_the_real_folders_untouched("datasheet", &["e2e::datasheet"])
+    fn the_library_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
+        stories_leave_the_real_folders_untouched(
+            "library",
+            &["e2e::library::", "e2e::library_dock"],
+        )
     }
 
     /// The folders of the real user are named in two places only: the open-library
