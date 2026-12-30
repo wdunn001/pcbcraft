@@ -1807,7 +1807,7 @@ mod mark_tests {
         let instance = [
             1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
-        let mut part = MeshPart {
+        let part = MeshPart {
             kind: PartKind::Body,
             name: "u1".into(),
             component: None,
@@ -1826,7 +1826,8 @@ mod mark_tests {
             parts: vec![part],
             warnings: vec![],
         };
-        let basis = BenchBasis::isometric([12.0, 10.0, 0.0], 40.0).inner();
+        let iso = BenchBasis::isometric([12.0, 10.0, 0.0], 40.0);
+        let basis = iso.inner();
         let shadow = contact_shadow(&mesh, basis, 120, 90);
         assert!(
             shadow.iter().any(|value| *value > 0),

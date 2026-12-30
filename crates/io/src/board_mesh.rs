@@ -158,10 +158,13 @@ pub struct ModelPlacement {
 /// - crates/io/src/parametric_body.rs
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyPrototype {
+    /// Vertex positions in local millimetres before [`apply_matrix`].
     pub positions: Vec<[f64; 3]>,
+    /// Triangle corner indices into [`Self::positions`].
     pub indices: Vec<u32>,
     /// Main package shell triangles before pin posts, for level-of-detail.
     pub shell_triangles: u32,
+    /// Diffuse colour 0..1 when the source had a single body colour.
     pub color: Option<[f32; 3]>,
     /// One material per triangle, in index order; empty when the source had none.
     pub materials: Vec<MaterialClass>,
