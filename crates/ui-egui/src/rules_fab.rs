@@ -632,7 +632,8 @@ mod tests {
     }
 
     #[test]
-    fn the_new_class_pair_gap_box_uses_parse_mm_field_not_the_default_parser() {
+    fn the_new_class_pair_gap_box_uses_parse_mm_field_not_the_default_parser() -> Result<(), String>
+    {
         assert_eq!(parse_mm_field("3,5 mm"), Some(3.5));
         assert!(
             "3,5".parse::<f64>().is_err(),
@@ -641,11 +642,12 @@ mod tests {
         let source = include_str!("rules_fab.rs");
         let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
         let marker = "egui::DragValue::new(&mut gap)";
-        let at = production.find(marker).expect("new pair gap DragValue");
+        let at = production.find(marker).ok_or("new pair gap DragValue")?;
         let slice = &production[at..at + marker.len() + 400];
         assert!(
             slice.contains(".custom_parser(parse_mm_field)"),
             "new pair gap must parse through parse_mm_field"
         );
+        Ok(())
     }
 }
