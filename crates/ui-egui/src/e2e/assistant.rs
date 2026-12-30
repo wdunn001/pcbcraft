@@ -1,7 +1,12 @@
 //! Stories for the Assistant pane, driven with a fake model (no network).
 use super::super::*;
 use super::support::*;
-use pcbcraft_assistant::{ChatBackend, Event, PromptPart, ToolRequest};
+use pcbcraft_assistant::{
+    ChatBackend, Event, HttpRequest, HttpResponse, PromptPart, RetrievalConfig, ToolRequest,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// A model that answers any message with one request to add a 10k resistor.
@@ -287,16 +292,16 @@ fn a_newcomer_adds_a_local_model_server_and_tests_it() -> Result<(), String> {
     settle(&ctx, &mut app);
     authoring::tests::tap(&ctx, &mut app, "Add connection")?;
     settle(&ctx, &mut app);
-    authoring::tests::tap(&ctx, &mut app, "Test")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Test")?;
     for _ in 0..30 {
         settle(&ctx, &mut app);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(
-        paints_text(&ctx, &mut app, "2 models")?,
+        paints_text_tall(&ctx, &mut app, "2 models")?,
         "the test result is shown"
     );
-    authoring::tests::tap(&ctx, &mut app, "Add")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Add")?;
     settle(&ctx, &mut app);
     assert_eq!(app.preferences.assistant_connections.len(), 1);
     assert_eq!(
@@ -340,7 +345,7 @@ fn a_key_is_stored_in_the_keychain_and_never_in_the_preferences_file() -> Result
     if let Some(d) = app.assistant.dialog.as_mut() {
         d.set_key("sk-secret-123");
     }
-    authoring::tests::tap(&ctx, &mut app, "Add")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Add")?;
     settle(&ctx, &mut app);
     let text = serde_json::to_string(&app.preferences).map_err(|e| e.to_string())?;
     assert!(
@@ -901,5 +906,218 @@ fn a_newcomer_picks_a_next_step_card() -> Result<(), String> {
             _ => None,
         });
     assert_eq!(last_user.as_deref(), Some("Add a capacitor"));
+    Ok(())
+}
+
+const STORY_KB_URL: &str = "http://127.0.0.1:7654/mcp";
+
+fn kb_hit_body() -> String {
+    json!([{
+        "title": "IEC 60664 clearance",
+        "excerpt": "3.5 mm for mains overvoltage category II",
+        "source": "https://example.com/iec-60664",
+    }])
+    .to_string()
+}
+
+fn mcp_retrieval_reply(req: &HttpRequest) -> Result<HttpResponse, String> {
+    let body: Value =
+        serde_json::from_slice(req.body.as_deref().unwrap_or(b"{}")).unwrap_or(Value::Null);
+    let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "initialize" => {
+            let mut h = HttpResponse::ok(
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}})
+                    .to_string()
+                    .into_bytes(),
+            );
+            h.headers
+                .push(("mcp-session-id".to_string(), "kb-sess".into()));
+            Ok(h)
+        }
+        "notifications/initialized" => Ok(HttpResponse::ok(
+            json!({"jsonrpc":"2.0","result":{}})
+                .to_string()
+                .into_bytes(),
+        )),
+        "tools/list" => Ok(HttpResponse::ok(
+            json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search_knowledge"}]}})
+                .to_string()
+                .into_bytes(),
+        )),
+        "tools/call" => Ok(HttpResponse::ok(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "result": {
+                    "content": [{"type": "text", "text": kb_hit_body()}],
+                },
+            })
+            .to_string()
+            .into_bytes(),
+        )),
+        _ => Ok(HttpResponse::ok(b"{}".to_vec())),
+    }
+}
+
+fn standards_story_http() -> pcbcraft_assistant::HttpFn {
+    let chat_turn = Arc::new(AtomicUsize::new(0));
+    Arc::new(move |req: &HttpRequest| {
+        if req.url.starts_with(STORY_KB_URL) {
+            return mcp_retrieval_reply(req);
+        }
+        // The model list asked for on connecting is not a chat turn and must not use one up.
+        if req.method == "GET" {
+            return Ok(HttpResponse::ok(
+                br#"{"data":[{"id":"small-model"}]}"#.to_vec(),
+            ));
+        }
+        let n = chat_turn.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            return Ok(HttpResponse::ok(
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": null,
+                            "tool_calls": [{
+                                "id": "call_sk",
+                                "type": "function",
+                                "function": {
+                                    "name": "search_knowledge",
+                                    "arguments": "{\"query\":\"mains clearance\",\"limit\":5}"
+                                }
+                            }]
+                        },
+                        "finish_reason": "tool_calls"
+                    }]
+                })
+                .to_string()
+                .into_bytes(),
+            ));
+        }
+        Ok(HttpResponse::ok(
+            json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "Use about 3.5 mm clearance for mains on this board."
+                    },
+                    "finish_reason": "stop"
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+        ))
+    })
+}
+
+fn app_with_knowledge(http: pcbcraft_assistant::HttpFn) -> App {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None).with_host(Host {
+        http: Some(http),
+        transport: None,
+        keys: Some(std::sync::Arc::new(FakeKeychain::default())),
+    });
+    app.refresh();
+    app.preferences.aside_lower_tab = 1;
+    app.preferences
+        .assistant_connections
+        .push(local_connection());
+    app.preferences.assistant_default = "api-1".into();
+    app.preferences.assistant_retrieval = Some(RetrievalConfig {
+        base_url: STORY_KB_URL.into(),
+        has_key: false,
+        tool_name: "search_knowledge".into(),
+    });
+    app
+}
+
+#[test]
+fn a_newcomer_asks_a_standards_question_and_sees_where_the_answer_came_from() -> Result<(), String>
+{
+    let mut app = app_with_knowledge(standards_story_http());
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "What clearance for mains?".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    assert!(
+        wait_for(&ctx, &mut app, "3.5 mm clearance")?,
+        "the answer paints"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "IEC 60664 clearance")?,
+        "a source title paints"
+    );
+    Ok(())
+}
+
+fn retrieval_test_http() -> pcbcraft_assistant::HttpFn {
+    Arc::new(|req: &HttpRequest| {
+        if req.url.contains("7654") || req.url.contains("9001") {
+            return mcp_retrieval_reply(req);
+        }
+        Ok(HttpResponse::ok(
+            br#"{"data":[{"id":"small-model"},{"id":"big-model"}]}"#.to_vec(),
+        ))
+    })
+}
+
+#[test]
+fn a_newcomer_sets_up_knowledge_in_settings_and_plain_http_hides_the_key() -> Result<(), String> {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let inner = retrieval_test_http();
+    let counted = calls.clone();
+    let http: pcbcraft_assistant::HttpFn = Arc::new(move |req: &HttpRequest| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        inner(req)
+    });
+    let mut app = settings_app(calls.clone(), std::sync::Arc::new(FakeKeychain::default()));
+    app.assistant.host.http = Some(http);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Knowledge")?,
+        "the Knowledge group is on screen"
+    );
+    tap_id(&ctx, &mut app, "textinput:Address")?;
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerGone,
+            egui::Event::Text(STORY_KB_URL.into()),
+        ],
+        egui::Modifiers::NONE,
+    );
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.preferences
+            .assistant_retrieval
+            .as_ref()
+            .map(|c| c.base_url.as_str()),
+        Some(STORY_KB_URL),
+        "the typed knowledge address is kept"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Test")?;
+    for _ in 0..40 {
+        settle(&ctx, &mut app);
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "search_knowledge")?,
+        "the test result names the tool"
+    );
+    if let Some(cfg) = &app.preferences.assistant_retrieval {
+        assert_eq!(cfg.tool_name, "search_knowledge");
+    }
+    if let Some(d) = app.preferences.assistant_retrieval.as_mut() {
+        d.base_url = "http://10.0.0.5:9001/mcp".into();
+    }
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "only sent over https")?,
+        "plain http to another computer hides the key field"
+    );
     Ok(())
 }

@@ -156,10 +156,13 @@ impl App {
             TAB_ASSISTANT => {
                 assistant::settings::connections_card(self, ui);
                 ui.add_space(theme::SPACE[3]);
+                // The form opens right under the button that opened it.
                 assistant::settings::add_form(self, ui);
                 if self.assistant.dialog.is_some() {
                     ui.add_space(theme::SPACE[3]);
                 }
+                assistant::settings::knowledge_card(self, ui);
+                ui.add_space(theme::SPACE[3]);
                 assistant::settings::behaviour_card(self, ui);
             }
             _ => {}

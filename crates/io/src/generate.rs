@@ -1986,6 +1986,42 @@ mod generate_tests {
     }
 
     #[test]
+    fn snapmaker_drill_artifact_refuses_board_with_no_holes() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let mut profile = crate::machine_profile::builtin_machine_profile(SNAPMAKER_A350T)?;
+        profile.mill.tool = vec![pcbcraft_doc::MillTool {
+            id: "drill-0.3".into(),
+            diameter_mm: 0.3,
+            feed_mm_min: 300.0,
+            plunge_mm_min: 100.0,
+            spindle_percent: 100.0,
+        }];
+        project.machine_profiles.push(profile);
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3"]
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("spindle"), "{err}");
+        Ok(())
+    }
+
+    #[test]
     fn snapmaker_drill_artifact_refuses_spindle_percent_below_range() -> Result<(), String> {
         let project = snapmaker_drill_project()?;
         let artifact = Artifact {

@@ -134,6 +134,10 @@ pub(super) fn no_http_body() -> String {
     t!("assistant.no_http_body")
 }
 
+pub(super) fn no_reading_model() -> String {
+    t!("part_draft.read.no_model")
+}
+
 pub(super) fn show() -> String {
     t!("assistant.show")
 }
@@ -264,6 +268,30 @@ pub(super) fn url() -> String {
 
 pub(super) fn url_tip() -> String {
     t!("assistant.url.tip")
+}
+
+pub(super) fn knowledge_title() -> String {
+    t!("assistant.knowledge")
+}
+
+pub(super) fn retrieval_url_tip() -> String {
+    t!("assistant.retrieval.url.tip")
+}
+
+pub(super) fn retrieval_test_tip() -> String {
+    t!("assistant.retrieval.test.tip")
+}
+
+pub(super) fn retrieval_remove_tip() -> String {
+    t!("assistant.retrieval.remove.tip")
+}
+
+pub(super) fn retrieval_ready(tool: &str) -> String {
+    t!("assistant.retrieval.ready", tool = tool)
+}
+
+pub(super) fn open_source(n: usize) -> String {
+    t!("assistant.open_source", n = n)
 }
 
 pub(super) fn model() -> String {

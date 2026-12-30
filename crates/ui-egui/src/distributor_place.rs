@@ -778,8 +778,18 @@ impl App {
         {
             params["part"] = json!(made.part);
         }
+        let mut fields = Vec::new();
         if let Some(price) = price_text(&draft.part) {
-            params["fields"] = json!([{"key": "Price", "value": price}]);
+            fields.push(json!({"key": "Price", "value": price}));
+        }
+        if draft.footprint == FootPick::Drafted
+            && let Some(made) = draft.drafted.as_ref().filter(|d| !d.body.is_empty())
+        {
+            // The 3D view and the exports read the body from this field.
+            fields.push(json!({"key": "body", "value": made.body}));
+        }
+        if !fields.is_empty() {
+            params["fields"] = json!(fields);
         }
         let before = self.project.components.len();
         self.run("library.place_online", params);
@@ -960,6 +970,7 @@ impl App {
             make_footprint(ui, &mut draft.wizard);
         }
         self.distributor_place_open_rows(ui, draft);
+        crate::part_service_ui::links(ui, &draft.part.mpn, muted);
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui

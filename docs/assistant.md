@@ -28,9 +28,16 @@ page; a server that does not shows the plain "did not answer" reason. Settings l
 "Local model in the browser (WebGPU)" and "WebMCP" as kinds that are not built yet.
 
 Left for later slices: Test for a browser connection (it needs the same transport),
-streaming replies in the browser (`fetch` body streams), the knowledge search tool,
-keys in IndexedDB wrapped with Web Crypto, and the two kinds above. Heavy work such as
-a local model belongs in a Web Worker so the page stays responsive.
+streaming replies in the browser (`fetch` body streams), keys in IndexedDB wrapped with
+Web Crypto, and the two kinds above. Heavy work such as a local model belongs in a Web
+Worker so the page stays responsive.
+
+## Knowledge retrieval
+
+Assistant preferences may hold one retrieval endpoint URL and a key in the keychain (id
+`retrieval`). Test must find `search_knowledge` on that server before the desktop API
+backend offers the tool. Answers can list sources; http(s) links open from the transcript.
+The browser provider backend does not call retrieval yet.
 
 ## Coding agent backend (ACP)
 

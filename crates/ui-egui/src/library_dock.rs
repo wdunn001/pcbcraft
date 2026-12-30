@@ -1148,6 +1148,8 @@ impl App {
         if let Some(text) = hint {
             self.dock_empty_state(ui, &text);
         }
+        // Under the cards, so the links never push a result out of the dock.
+        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
         self.dock_library_notices(ui);
     }
 

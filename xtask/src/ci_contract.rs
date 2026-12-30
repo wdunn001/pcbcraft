@@ -4,8 +4,10 @@
 //! - Every `cargo xtask` invocation in `ci.yml` and `nightly.yml` is named in `docs/ci.md`.
 //! - `ci.yml` ends with one aggregating job named `CI result`.
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
+//! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
 //!
 //! # Dependencies
+//! - ci/standalone-test-packages.txt
 //! - .github/workflows/ci.yml
 //! - .github/workflows/nightly.yml
 //! - .github/workflows/release.yml
@@ -51,6 +53,7 @@ pub fn check(root: &Path) -> Result<(), String> {
     nightly_screenshots(&nightly_yml)?;
     draft_tag_release(&release_yml)?;
     local_toolchain_lists_clippy(root)?;
+    standalone_test_packages_file(root)?;
 
     println!(
         "ci-contract: gate, nightly packages, screenshots, draft release and local toolchain match docs"
@@ -60,6 +63,30 @@ pub fn check(root: &Path) -> Result<(), String> {
 
 fn read(root: &Path, relative: &str) -> Result<String, String> {
     std::fs::read_to_string(root.join(relative)).map_err(|error| format!("{relative}: {error}"))
+}
+
+const STANDALONE_PACKAGES_FILE: &str = "ci/standalone-test-packages.txt";
+
+/// The standalone harness list must match what CI selection strips from nextest.
+fn standalone_test_packages_file(root: &Path) -> Result<(), String> {
+    let text = read(root, STANDALONE_PACKAGES_FILE)?;
+    let from_file: BTreeSet<String> = text
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or(line).trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let from_rust: BTreeSet<String> = crate::ci_select::STANDALONE_TEST_PACKAGES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    if from_file == from_rust {
+        Ok(())
+    } else {
+        Err(format!(
+            "{STANDALONE_PACKAGES_FILE} ({from_file:?}) must match ci_select::STANDALONE_TEST_PACKAGES ({from_rust:?})"
+        ))
+    }
 }
 
 fn gate_job(ci_yml: &str) -> Result<(), String> {

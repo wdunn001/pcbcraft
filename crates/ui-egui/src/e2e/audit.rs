@@ -193,6 +193,19 @@ pub(crate) fn record_touches_to(
     app: &App,
     events: &[egui::Event],
 ) {
+    // Most frames only move the pointer or let the page settle. Listing every control
+    // is slow, so it waits for an event that can touch one.
+    let can_touch = events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::PointerButton { pressed: true, .. }
+                | egui::Event::Text(_)
+                | egui::Event::Key { pressed: true, .. }
+        )
+    });
+    if !can_touch {
+        return;
+    }
     let found = controls(ctx, app);
     let mut ids = BTreeSet::new();
     for event in events {

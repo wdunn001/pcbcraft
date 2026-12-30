@@ -1419,6 +1419,36 @@ pub(crate) fn tap_id(ctx: &egui::Context, app: &mut App, id: &str) -> Result<(),
     tap_at(ctx, app, pos)
 }
 
+/// Click the topmost `id` below the tool bar when several match (the Add connection form and the
+/// Knowledge card under it both have Test).
+pub(crate) fn tap_id_below_toolbar(
+    ctx: &egui::Context,
+    app: &mut App,
+    id: &str,
+) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let pos = super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().y >= TOOL_BAR_BOTTOM
+                && c.id.as_deref() == Some(id)
+        })
+        .min_by(|a, b| a.rect.center().y.total_cmp(&b.rect.center().y))
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{id} is not on screen below the tool bar, or is switched off"))?;
+    tap_at(ctx, app, pos)
+}
+
 /// Click the control whose spoken name is exactly `name` (role first, digits kept, for
 /// example `CheckBox Pick R2`) while the given keys are held, like a hand holding Shift.
 /// Use it where several rows share one folded gate id.
