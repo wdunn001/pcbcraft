@@ -239,7 +239,7 @@ fn commit_field(
                         format!("{n:.3}{unit}")
                     }
                 })
-                .custom_parser(|s| parse_mm_field(s)),
+                .custom_parser(parse_mm_field),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -285,7 +285,7 @@ fn commit_decoupling_limit(
                 .speed(0.01)
                 .range(0.0..=high)
                 .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
-                .custom_parser(|s| parse_mm_field(s)),
+                .custom_parser(parse_mm_field),
         )
         .on_hover_text(tip);
     name_field(&response, name);
