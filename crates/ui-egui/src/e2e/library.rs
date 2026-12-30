@@ -2730,11 +2730,13 @@ fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(
     for _ in 0..2 {
         rest_on(&mut app, card);
     }
-    let import = super::audit::controls(&ctx, &app)
-        .into_iter()
-        .find(|c| c.enabled && c.id.as_deref() == Some("icon:library-card-import"))
-        .map(|c| c.rect.center())
-        .ok_or("a card under the pointer shows its Import button")?;
+    let import_button = |app: &App| {
+        super::audit::controls(&ctx, app)
+            .into_iter()
+            .find(|c| c.enabled && c.id.as_deref() == Some("icon:library-card-import"))
+            .ok_or("a card under the pointer shows its Import button")
+    };
+    let import = import_button(&app)?.rect.center();
     let hint_shown = (0..3).any(|_| {
         rest_on(&mut app, import).shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Text(text)
@@ -2742,6 +2744,20 @@ fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(
         })
     });
     assert!(hint_shown, "resting on Import explains what it copies");
+    // A picture may arrive between press and release. The button must stay the same widget
+    // with and without the spinner, or that click is lost.
+    assert!(
+        waits_until(&ctx, &mut app, |app| !app.dock_online_picture_busy()),
+        "the pictures of the online cards should finish loading"
+    );
+    let with_picture = import_button(&app)?.widget;
+    app.dock_forget_online_pictures();
+    rest_on(&mut app, import);
+    assert_eq!(
+        import_button(&app)?.widget,
+        with_picture,
+        "Import stays the same button while the card's picture loads"
+    );
     let before = app.project.library.symbols.len();
     tap_at(&ctx, &mut app, import)?;
     wait_online_worker(&ctx, &mut app);

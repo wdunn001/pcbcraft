@@ -782,12 +782,12 @@ fn view_tab_bucket(tab: Tab) -> usize {
 }
 
 /// The star in a row's corner.
-fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
+fn star_button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, starred: bool) -> egui::Response {
     let spot = Rect::from_min_size(
         egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
         egui::Vec2::splat(26.0),
     );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+    let mut child = ui.new_child(egui::UiBuilder::new().id(id).max_rect(spot));
     let (icon, name, tip) = if starred {
         (
             "star-filled",
@@ -1985,7 +1985,8 @@ impl App {
         }
         let mut over_star = false;
         let star_clicked = (hovered || starred) && {
-            let star = star_button(ui, rect, starred);
+            let star_id = response.id.with("library-card-star");
+            let star = star_button(ui, star_id, rect, starred);
             self.record_icon("library-card-star", star.rect);
             over_star = ui.rect_contains_pointer(star.rect);
             star.clicked()
@@ -2855,8 +2856,11 @@ impl App {
         );
         let mut action: Option<CardAction> = None;
         let mut over_button = false;
+        // Each button takes its id from the card. An automatic id counts the spinners and
+        // placeholder pictures drawn before it, so a picture that arrived between press and
+        // release would give the button a new id and lose the click.
         if hovered || starred {
-            let star = star_button(ui, rect, starred);
+            let star = star_button(ui, id.with("library-card-star"), rect, starred);
             self.record_icon("library-card-star", star.rect);
             over_button |= ui.rect_contains_pointer(star.rect);
             if star.clicked() {
@@ -2868,7 +2872,11 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 26.0 - 28.0, rect.top() + 4.0),
                 egui::Vec2::splat(26.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-open"))
+                    .max_rect(spot),
+            );
             let open_name = t!("library.dock.open_in_library");
             let open_tip = t!("library.dock.open_in_library.tip");
             let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
@@ -2883,7 +2891,11 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 132.0, rect.bottom() - 30.0),
                 egui::vec2(132.0, 24.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-add"))
+                    .max_rect(spot),
+            );
             let add = icons::icon_label_button(
                 &mut child,
                 "add",
@@ -2906,7 +2918,11 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 92.0, rect.bottom() - 30.0),
                 egui::vec2(92.0, 24.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-import"))
+                    .max_rect(spot),
+            );
             let import = icons::icon_label_button(
                 &mut child,
                 "import",
@@ -2931,7 +2947,11 @@ impl App {
             if hovered && facts.outside && online_importable {
                 spot = spot.translate(egui::vec2(-100.0, 0.0));
             }
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-place"))
+                    .max_rect(spot),
+            );
             let place = icons::icon_label_button(
                 &mut child,
                 "move",
@@ -3466,6 +3486,18 @@ impl App {
     #[cfg(test)]
     pub(crate) fn dock_worker_busy(&self) -> bool {
         self.dock.pending.is_some()
+    }
+
+    /// True while an online card's picture is still being read.
+    #[cfg(test)]
+    pub(crate) fn dock_online_picture_busy(&self) -> bool {
+        self.dock.online_request.is_some()
+    }
+
+    /// Forget every online card's picture, so the cards show their spinners and read again.
+    #[cfg(test)]
+    pub(crate) fn dock_forget_online_pictures(&mut self) {
+        self.dock.online.clear();
     }
 
     /// True while the import name clash window is waiting for a choice.
