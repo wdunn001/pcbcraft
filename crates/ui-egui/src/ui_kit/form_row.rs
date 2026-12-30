@@ -328,7 +328,9 @@ mod tests {
         let mut label_y = None::<f32>;
         let mut control_y = None::<f32>;
         for (_, node) in &update.nodes {
-            if node.label() == Some("Material")
+            // Plain text carries its words in the node value; controls carry them in the label.
+            if node.role() == egui::accesskit::Role::Label
+                && node.label().or_else(|| node.value()) == Some("Material")
                 && let Some(b) = node.bounds()
             {
                 label_y = Some((b.y0 + b.y1) as f32 / 2.0);
