@@ -242,11 +242,6 @@ fn mask_kind(rec: &pcbcraft_doc::LayerRecord) -> &str {
 }
 
 /// Extra mask-layer Gerber files from the recorded stack (variants and outward index).
-pub fn mask_stack_gerber_files(p: &Project) -> Result<BTreeMap<String, String>, String> {
-    mask_stack_gerber_files_at(p, &crate::gerber_job::now_utc())
-}
-
-/// Like [`mask_stack_gerber_files`], with the creation date pinned in every file header.
 pub fn mask_stack_gerber_files_at(
     p: &Project,
     creation: &str,

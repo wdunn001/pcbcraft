@@ -932,23 +932,7 @@ pub(crate) fn silk_strokes(p: &Project, layer: Layer) -> (Vec<Stroke>, usize) {
     (strokes, dropped_text)
 }
 
-/// Solder mask for one stack row, with an explicit `%TF.FileFunction` string.
-pub fn gerber_mask_for_stack_row(
-    p: &Project,
-    layer: Layer,
-    file_function: &str,
-    default_margin: f64,
-) -> Result<String, String> {
-    gerber_mask_for_stack_row_at(
-        p,
-        layer,
-        file_function,
-        default_margin,
-        &crate::gerber_job::now_utc(),
-    )
-}
-
-/// Like [`gerber_mask_for_stack_row`], with the creation date pinned in the X2 header.
+/// Mask for one stack row, with an explicit `%TF.FileFunction` and pinned creation date.
 pub fn gerber_mask_for_stack_row_at(
     p: &Project,
     layer: Layer,

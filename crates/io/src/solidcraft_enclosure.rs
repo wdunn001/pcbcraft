@@ -460,7 +460,7 @@ mod tests {
             !step.to_ascii_lowercase().contains("enclosure"),
             "step must not name enclosure bodies"
         );
-        let names = crate::fab_export::gerber_files(&project)?
+        let names = crate::fab_export::gerber_files_at(&project, crate::PACKAGE_CREATION_DATE)?
             .keys()
             .cloned()
             .collect::<Vec<_>>();
