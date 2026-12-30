@@ -61,7 +61,7 @@ fn usb_pair_missing_its_target(app: &mut App) -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     usb_pair_missing_its_target(&mut app)?;
     let ctx = egui::Context::default();
@@ -86,7 +86,7 @@ fn a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target() -> 
 #[test]
 fn a_newcomer_lists_only_the_signal_integrity_findings() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run("project.set_auto_sync", json!({"auto_sync": false}));
     for (reference, y) in [("R1", 20.0), ("R2", 34.0)] {
@@ -302,7 +302,7 @@ fn board_with_single_ended_impedance_miss(app: &mut App) -> Result<(Id, Id), Str
 #[test]
 fn a_newcomer_sees_the_signal_integrity_finding_and_its_net_properties() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let (sig, _track) = board_with_single_ended_impedance_miss(&mut app)?;
     let ctx = egui::Context::default();
@@ -358,7 +358,7 @@ fn a_newcomer_sees_the_signal_integrity_finding_and_its_net_properties() -> Resu
 #[test]
 fn a_newcomer_reads_the_pair_impedance_the_finding_was_judged_by() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     usb_pair_missing_its_target(&mut app)?;
     let sample = pcbcraft_rules::drc(&app.project)
@@ -389,7 +389,7 @@ fn a_newcomer_reads_the_pair_impedance_the_finding_was_judged_by() -> Result<(),
 #[test]
 fn a_newcomer_applies_the_suggested_width_to_fix_an_impedance_finding() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let (sig, track) = board_with_single_ended_impedance_miss(&mut app)?;
     app.run(

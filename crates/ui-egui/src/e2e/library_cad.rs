@@ -47,7 +47,7 @@ fn painted(ctx: &egui::Context, app: &mut App) -> String {
 fn a_newcomer_sees_companion_cad_actions_on_the_model_page() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()
@@ -271,7 +271,7 @@ fn a_newcomer_sees_companion_cad_actions_on_the_footprint_placement_panel() -> R
 fn a_newcomer_attaches_a_companion_project_through_use_file() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()
@@ -387,7 +387,7 @@ fn a_newcomer_attaches_a_companion_project_through_use_file() -> Result<(), Stri
 fn a_newcomer_alignment_edit_keeps_companion_body_id_and_part() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()
@@ -506,7 +506,7 @@ fn a_newcomer_alignment_edit_keeps_companion_body_id_and_part() -> Result<(), St
 fn a_newcomer_model_page_leaves_mirrored_scale_unchanged() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()
@@ -624,7 +624,7 @@ fn a_newcomer_model_page_leaves_mirrored_scale_unchanged() -> Result<(), String>
 fn a_newcomer_compares_parts_after_a_folder_relative_companion_export() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()
@@ -713,7 +713,7 @@ fn a_newcomer_compares_parts_after_a_folder_relative_companion_export() -> Resul
 #[test]
 fn a_newcomer_must_save_the_design_before_companion_export() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Library);
@@ -766,7 +766,7 @@ const LED_CARD: &str = "button:LED, Built in \u{b7} MIT OR Apache-#.#";
 fn a_newcomer_compares_parts_with_a_folder_relative_companion_model() -> Result<(), String> {
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let file = tmp
         .path()

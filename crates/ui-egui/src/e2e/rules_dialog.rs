@@ -8,7 +8,7 @@ use super::support::*;
 /// The sample board on the Layout tab, a few frames drawn.
 fn board() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -302,7 +302,7 @@ fn a_newcomer_is_told_how_to_fix_a_hole_too_close_to_copper() -> Result<(), Stri
 fn a_newcomer_uses_show_on_a_finding_in_a_narrow_window() -> Result<(), String> {
     let narrow = egui::Vec2::new(320.0, 640.0);
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -419,7 +419,7 @@ fn a_newcomer_finds_a_newly_added_check_in_the_off_list() -> Result<(), String> 
 #[test]
 fn a_newcomer_switches_the_companion_parts_check_off() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     {

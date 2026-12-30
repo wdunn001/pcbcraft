@@ -252,7 +252,7 @@ mod tests {
 
     fn browser_app() -> App {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.browser = true;
         app.refresh();
         app
@@ -308,7 +308,7 @@ mod tests {
         session
             .replace(project)
             .map_err(|e| format!("the recovery copy opens: {e}"))?;
-        let mut app = App::create(
+        let mut app = crate::e2e::support::create_app(
             pcbcraft_mcp::shared(session),
             Preferences::default(),
             None,
@@ -322,7 +322,7 @@ mod tests {
 
     fn sample_with_marker_in_storage(storage: &mut MemoryStorage) -> Result<App, String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.browser = true;
         app.refresh();
         app.tool_call("sample_design", json!({}));

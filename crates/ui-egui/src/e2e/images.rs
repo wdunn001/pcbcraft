@@ -8,7 +8,7 @@ fn a_newcomer_puts_a_logo_on_the_silk() -> Result<(), String> {
     let file = std::env::temp_dir().join(format!("pcbcraft-logo-{}.png", std::process::id()));
     std::fs::write(&file, LOGO).map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);

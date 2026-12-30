@@ -181,7 +181,7 @@ fn check_focus_order(ctx: &egui::Context, app: &mut App, node_count: usize) -> u
 
 pub(crate) fn practice() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

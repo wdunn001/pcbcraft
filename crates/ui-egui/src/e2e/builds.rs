@@ -13,7 +13,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_describes_a_build_that_leaves_a_part_off() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -93,7 +93,7 @@ fn a_newcomer_describes_a_build_that_leaves_a_part_off() -> Result<(), String> {
 #[test]
 fn a_newcomer_fits_a_part_in_another_package_for_one_build() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

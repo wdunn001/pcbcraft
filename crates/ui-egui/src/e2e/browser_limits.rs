@@ -57,7 +57,7 @@ impl eframe::Storage for RefusingRecoveryStorage {
 
 fn app_in(browser: bool) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.browser = browser;
     app.refresh();
     app
@@ -237,7 +237,7 @@ fn a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_desi
 #[test]
 fn a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.browser = true;
     app.refresh();
     app.tool_call("sample_design", json!({}));
@@ -306,7 +306,7 @@ fn a_newcomer_reloads_the_browser_page_and_finds_the_edit() -> Result<(), String
     session
         .replace(project)
         .map_err(|e| format!("the saved copy opens: {e}"))?;
-    let mut after = App::create(
+    let mut after = create_app(
         pcbcraft_mcp::shared(session),
         Preferences::default(),
         None,
@@ -332,7 +332,7 @@ fn app_after_reload(storage: &MemoryStorage) -> Result<App, String> {
     session
         .replace(project)
         .map_err(|e| format!("the saved copy opens: {e}"))?;
-    let mut app = App::create(
+    let mut app = create_app(
         pcbcraft_mcp::shared(session),
         Preferences::default(),
         None,
@@ -351,7 +351,7 @@ fn a_newcomer_is_not_told_their_last_session_came_back_from_garbage_storage() ->
     let demo = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
     let mut storage = MemoryStorage::default();
     storage.set_string("recovery", "not a design".into());
-    let mut app = App::create(
+    let mut app = create_app(
         pcbcraft_mcp::shared(demo),
         Preferences::default(),
         None,

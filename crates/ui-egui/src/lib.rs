@@ -2731,8 +2731,6 @@ impl App {
             Some("project-library") => app.libws.page = library_workspace::Page::Collections,
             _ => {}
         }
-        #[cfg(test)]
-        app.tour.set_unprompted_offers(false);
         app
     }
 
@@ -8740,7 +8738,7 @@ mod tests {
     fn source_round_trip(config: &pcbcraft_engine::user_config::UserConfig) -> Result<(), String> {
         let file = config.file("library-sources.json")?;
         let shared = e2e::support::session_with(config);
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.open_library_sources();
         app.refresh();
         let ctx = egui::Context::default();
@@ -8793,7 +8791,7 @@ mod tests {
     fn copy_plot_renders_the_current_view_for_the_clipboard() -> Result<(), String> {
         let session =
             pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
-        let mut app = App::create(session, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(session, Preferences::default(), None, None);
         app.refresh();
         let ctx = egui::Context::default();
         app.copy_plot_to_clipboard(&ctx);
@@ -8818,7 +8816,7 @@ mod tests {
             setup_wizard_seen: true,
             ..Preferences::default()
         };
-        let mut app = App::create(shared, preferences, None, None);
+        let mut app = e2e::support::create_app(shared, preferences, None, None);
         app.refresh();
         let file = std::env::temp_dir()
             .join(format!(
@@ -8890,7 +8888,7 @@ mod tests {
         )
         .map_err(|e| e.to_string())?;
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -8941,7 +8939,7 @@ mod tests {
     fn switching_a_layer_off_hides_it_on_the_sheet_without_touching_the_design()
     -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         let revision = {
@@ -8980,7 +8978,7 @@ mod tests {
     #[test]
     fn selection_grows_handles_and_the_old_button_bar_is_gone() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         let ctx = egui::Context::default();
@@ -9033,7 +9031,7 @@ mod tests {
     #[test]
     fn the_nets_tab_adds_names_and_shines_a_spotlight() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         let before = app.project.nets.len();
@@ -9084,7 +9082,7 @@ mod tests {
     #[test]
     fn the_make_files_section_writes_the_factory_folder() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         let directory = std::env::temp_dir().join(format!("pcbcraft-make-{}", std::process::id()));
@@ -9156,7 +9154,7 @@ mod tests {
     #[test]
     fn the_start_screen_is_the_first_thing_a_newcomer_sees() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.home_open = true;
         let ctx = egui::Context::default();
@@ -9186,7 +9184,7 @@ mod tests {
     fn the_start_screen_lists_designs_you_can_open_again() -> Result<(), String> {
         let (config, directory) = e2e::support::private_config("home-recents")?;
         let shared = e2e::support::session_with(&config);
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         let file = directory
             .join("flashlight.pcbcraft")
@@ -9234,7 +9232,7 @@ mod tests {
     #[test]
     fn the_library_split_pages_now_open_one_unified_page() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.open_library_collections();
         app.library.editor.mode = 1; // an old split-view selection
@@ -9274,7 +9272,7 @@ mod tests {
     #[test]
     fn the_libraries_tab_paints_the_unified_list_from_added_sources() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.open_library_collections();
         app.library.catalog = Some(json!({"symbol_libraries":[
@@ -9442,7 +9440,7 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared.clone(), Preferences::default(), None, None);
         app.refresh();
         assert!(
             !app.place_dropped_library(&json!({"kind": "footprint"}), Point::new(20.0, 15.0)),
@@ -9481,7 +9479,7 @@ mod tests {
         pcbcraft_engine::recents::record_recent_path(&config, "/designs/flashlight.board.json");
         pcbcraft_engine::recents::record_recent_path(&config, "/designs/radio.board.json");
         let shared = e2e::support::session_with(&config);
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         assert_eq!(
             app.recent_designs,
@@ -9764,7 +9762,7 @@ mod tests {
     #[test]
     fn the_nets_tab_reports_the_copper_each_net_carries() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.run(
@@ -9796,7 +9794,7 @@ mod tests {
     #[test]
     fn clicking_a_pad_starts_a_track_without_any_button() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.tab = Tab::Pcb;
@@ -9837,7 +9835,7 @@ mod tests {
     #[test]
     fn a_refused_route_says_why_on_the_drawing() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.tab = Tab::Pcb;
@@ -9872,7 +9870,7 @@ mod tests {
     #[test]
     fn an_escape_via_beside_its_pad_wins_the_click() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.tab = Tab::Pcb;
@@ -9915,7 +9913,7 @@ mod tests {
     #[test]
     fn clicking_a_via_starts_a_track_from_it() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.tab = Tab::Pcb;
@@ -9955,7 +9953,7 @@ mod tests {
     #[test]
     fn clicking_a_pin_starts_a_wire_without_any_button() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tab = Tab::Schematic;
         app.tool_call(
@@ -9998,7 +9996,7 @@ mod tests {
     #[test]
     fn an_idle_board_shows_no_mouse_legend() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         let ctx = egui::Context::default();
@@ -10118,7 +10116,7 @@ mod tests {
     #[test]
     fn a_beginners_first_session_places_two_parts_and_walks_every_tab() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared.clone(), Preferences::default(), None, None);
         app.refresh();
         let ctx = egui::Context::default();
         let key = |key, modifiers| egui::Event::Key {
@@ -10219,7 +10217,7 @@ mod tests {
     #[test]
     fn a_command_with_a_multi_line_parameter_box_still_runs() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared.clone(), Preferences::default(), None, None);
         app.refresh();
         app.command = "board.set_outline".into();
         app.params = "{\n  \"points\": [\n    { \"x\": 0.0, \"y\": 0.0 },\n    { \"x\": 80.0, \"y\": 0.0 },\n    { \"x\": 80.0, \"y\": 50.0 },\n    { \"x\": 0.0, \"y\": 50.0 }\n  ]\n}".into();
@@ -10242,7 +10240,7 @@ mod tests {
     fn tab_click_preserves_component_identity_and_rotation_undo_works() -> Result<(), String> {
         let session =
             pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
-        let mut app = App::create(session, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(session, Preferences::default(), None, None);
         app.refresh();
         app.select(Some(2));
         let ctx = egui::Context::default();
@@ -10287,7 +10285,7 @@ mod tests {
             .into_owned();
         let def = pcbcraft_engine::library::symbol(std::path::Path::new(&path), "R")?;
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared.clone(), Preferences::default(), None, None);
         app.refresh();
         app.tool = Tool::LibraryPlace(path, "R".into(), Box::new(def));
         let ctx = egui::Context::default();
@@ -10334,7 +10332,7 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.run(
             "component.place_library",
@@ -10371,7 +10369,7 @@ mod tests {
     fn agent_changes_refresh_the_displayed_document() -> Result<(), String> {
         let shared =
             pcbcraft_mcp::shared(pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?);
-        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared.clone(), Preferences::default(), None, None);
         app.refresh();
         let result =
             pcbcraft_mcp::call_tool(&shared, "component.value", &json!({"id":2,"value":"470 Ω"}));
@@ -10589,7 +10587,7 @@ mod tests {
     #[test]
     fn keyboard_cursor_steps_by_the_grid() {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.key_cursor = Some(Point::new(0.0, 0.0));
         app.keyboard_cursor_move(1, 0);
         assert_eq!(app.key_cursor, Some(Point::new(0.5, 0.0)));
@@ -10600,7 +10598,7 @@ mod tests {
     #[test]
     fn escape_cancels_a_half_route() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.tab = Tab::Pcb;
@@ -10675,7 +10673,7 @@ mod tests {
     #[test]
     fn keys_do_nothing_while_the_command_palette_is_open() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tab = Tab::Pcb;
         app.command_open = true;
@@ -10703,7 +10701,7 @@ mod tests {
     #[test]
     fn arrow_keys_do_not_nudge_while_the_layers_tree_has_focus() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.change_tab(Tab::Pcb);
@@ -10834,7 +10832,7 @@ mod tests {
     #[test]
     fn question_mark_starts_wire_with_switch_on() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         let chord = keymap::KeyChord {
             key: egui::Key::Questionmark,
@@ -10875,7 +10873,7 @@ mod tests {
     #[test]
     fn k_and_l_follow_the_single_key_shortcuts_preference() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tab = Tab::Pcb;
         app.preferences.single_key_shortcuts = false;

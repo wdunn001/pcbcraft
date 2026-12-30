@@ -14,7 +14,7 @@ use super::support::*;
 /// A board with one net and two joined tracks that meet at 45 degrees, plus the open Checks sheet.
 fn sharp_corner() -> Result<(egui::Context, App, [u64; 2]), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run("board.resize", json!({"width":100.0,"height":80.0}));
     app.run("net.create", json!({"name":"SIG"}));

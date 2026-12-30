@@ -8,7 +8,7 @@ use crate::schematic_port;
 
 fn start() -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tab = Tab::Schematic;
     app

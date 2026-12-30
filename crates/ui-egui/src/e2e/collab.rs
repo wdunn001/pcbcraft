@@ -11,7 +11,7 @@ fn app_with_roster() -> Result<(App, egui::Context), String> {
         setup_wizard_seen: true,
         ..Preferences::default()
     };
-    let mut app = App::create(shared, preferences, None, None);
+    let mut app = create_app(shared, preferences, None, None);
     app.set_room_presence_for_test(&[("alice", "Alice"), ("bob", "Bob")]);
     let ctx = egui::Context::default();
     crate::fonts::install(&ctx);

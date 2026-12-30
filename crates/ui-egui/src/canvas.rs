@@ -3498,7 +3498,7 @@ mod library_render_tests {
     #[test]
     fn bounds_filter_precedes_center_distance_for_large_symbol() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         let mut large =
             pcbcraft_doc::component_template("resistor", 1, "R1".into(), Point::default())
                 .ok_or("missing template")?;
@@ -3514,7 +3514,7 @@ mod library_render_tests {
     #[test]
     fn library_text_angle_and_filled_graphic_reach_painter() {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let app = App::create(shared, Preferences::default(), None, None);
+        let app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |root_ui| {
             egui::CentralPanel::default().show(root_ui, |ui| {
@@ -3637,7 +3637,7 @@ mod library_render_tests {
             pads,
         });
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let app = App::create(shared, Preferences::default(), None, None);
+        let app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         let camera = Camera {
             mirror: false,
             turns: 0,
@@ -3732,7 +3732,7 @@ mod library_render_tests {
             }],
         });
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         let labels = |app: &App| -> Vec<String> {
             let ctx = egui::Context::default();
             let mut output = ctx.run_ui(egui::RawInput::default(), |root_ui| {
@@ -3838,7 +3838,7 @@ mod tests {
 
     #[test]
     fn a_drag_held_at_the_edge_scrolls_the_view_and_stops_at_the_board() {
-        let mut app = App::create(
+        let mut app = crate::e2e::support::create_app(
             pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
             Preferences::default(),
             None,

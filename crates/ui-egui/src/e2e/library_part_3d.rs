@@ -16,7 +16,7 @@ const RESISTOR_CARD: &str = "button:Resistor, Built in \u{b7} MIT OR Apache-#.#"
 #[test]
 fn a_newcomer_opens_a_part_and_reads_its_3d_model() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Library);
@@ -75,7 +75,7 @@ fn solidcraft_scratch_file() -> Result<String, String> {
 fn a_newcomer_imports_a_solidcraft_part() -> Result<(), String> {
     let path = solidcraft_scratch_file()?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Library);

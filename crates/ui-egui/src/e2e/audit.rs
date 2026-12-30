@@ -222,7 +222,7 @@ pub(crate) fn record_touches_to(
 
 fn sample_app(tab: Option<&str>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, tab);
+    let mut app = create_app(shared, Preferences::default(), None, tab);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app

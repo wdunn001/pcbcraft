@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn show_selects_the_named_via_or_zone() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.run("project.set_auto_sync", json!({"auto_sync": false}));
         for (reference, x) in [("R1", 40.0), ("R2", 50.0)] {
@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn sync_replaces_stale_focus_text_and_markers_from_checks() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.checks = json!({
             "drc": [{
                 "code": "return_path",
@@ -637,7 +637,7 @@ mod tests {
     #[test]
     fn sync_keeps_the_focused_return_path_when_two_share_one_track() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.checks = json!({
             "drc": [
                 {
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn sync_keeps_focus_when_a_net_long_finding_routed_length_changes() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         let old = "N1 routed 40.000 mm; estimate treats tracks longer than 29.000 mm as electrically long for this rise time";
         let new = "N1 routed 55.000 mm; estimate treats tracks longer than 29.000 mm as electrically long for this rise time";
         app.checks = json!({
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn sync_keeps_properties_when_the_focused_finding_leaves_checks() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.checks = json!({"drc": []});
         app.si_focus = Some(SiFocus {
             code: "impedance".into(),
@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn mute_spots_cover_a_net_only_finding() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.run("project.set_auto_sync", json!({"auto_sync": false}));
         for (reference, x) in [("R1", 40.0), ("R2", 50.0)] {

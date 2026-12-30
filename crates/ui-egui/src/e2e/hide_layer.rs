@@ -9,7 +9,7 @@ use pcbcraft_doc::Layer;
 /// The sample board with a track, a drawn rectangle and the Layers tree open.
 fn layout_with_extras() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);

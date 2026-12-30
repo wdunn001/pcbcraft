@@ -273,7 +273,7 @@ fn browser_app_with_picker() -> (egui::Context, App, Rc<RefCell<Vec<Picked>>>) {
         staged: Rc::clone(&staged),
     };
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_project_host(Box::new(project_host));
     app.browser = true;
     app.datasheet.browser = true;

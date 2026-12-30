@@ -28,7 +28,7 @@ impl IsolatedRecents {
 /// The sample board saved as two projects, then a new app showing the Files tab.
 fn files_tab(recents: &IsolatedRecents) -> Result<(egui::Context, App, [String; 2]), String> {
     let shared = session_with(&recents.config);
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let files = [
@@ -582,7 +582,7 @@ fn a_newcomer_edits_the_project_properties_on_the_files_tab() -> Result<(), Stri
 #[test]
 fn a_newcomer_opens_the_design_file_of_a_project_that_has_no_file_yet() -> Result<(), String> {
     let recents = IsolatedRecents::new()?;
-    let mut app = App::create(
+    let mut app = create_app(
         session_with(&recents.config),
         Preferences::default(),
         None,
@@ -657,7 +657,7 @@ fn a_newcomer_opens_project_settings_from_the_files_page_and_visits_every_tab() 
 #[test]
 fn a_newcomer_with_no_recent_projects_is_offered_to_open_one() -> Result<(), String> {
     let recents = IsolatedRecents::new()?;
-    let mut app = App::create(
+    let mut app = create_app(
         session_with(&recents.config),
         Preferences::default(),
         None,

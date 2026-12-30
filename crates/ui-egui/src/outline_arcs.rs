@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn pick_finds_a_vertex_before_the_open_edge() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.run(
             "board.set_outline",
@@ -598,7 +598,7 @@ mod tests {
         use crate::ui_kit::testing::{self, frame};
 
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.change_tab(Tab::Pcb);
         app.run(

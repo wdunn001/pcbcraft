@@ -11,7 +11,7 @@ const ALLOWED: [f32; 5] = [11.0, 12.0, 13.0, 16.0, 22.0];
 
 fn sample_app(tab: Option<&str>) -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, tab);
+    let mut app = create_app(shared, Preferences::default(), None, tab);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app

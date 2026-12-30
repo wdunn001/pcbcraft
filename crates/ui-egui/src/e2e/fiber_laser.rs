@@ -6,7 +6,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_writes_the_fiber_laser_files() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     if !app.open_showcase() {
         return Err(format!("the showcase did not open: {}", app.message));

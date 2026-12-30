@@ -18,7 +18,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 #[test]
 fn a_newcomer_widens_a_symbol_whose_pin_names_collide() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     settle(&ctx, &mut app);

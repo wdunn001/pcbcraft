@@ -101,7 +101,7 @@ pub(super) fn seed_soic8_part_record(
 fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-BAD", true)?;
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Library);
     let ctx = egui::Context::default();

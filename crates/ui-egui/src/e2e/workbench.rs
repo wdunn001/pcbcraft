@@ -52,7 +52,7 @@ pub(crate) fn centre_of(
 
 pub(crate) fn fresh() -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app
 }
@@ -270,7 +270,7 @@ fn a_newcomer_opens_a_part_datasheet_from_properties() -> Result<(), String> {
 #[test]
 fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     let path = crate::datasheet_reader::fixture_pdf_path();
     app.datasheet.test_loader = Some(std::sync::Arc::new(move |source| {
         if source.contains("example.com") {
@@ -462,7 +462,7 @@ fn tabbing_through_the_docks_never_leaves_focus_under_a_floating_window() -> Res
         (Tab::Settings, false),
     ] {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.select(Some(app.project.components[0].id));

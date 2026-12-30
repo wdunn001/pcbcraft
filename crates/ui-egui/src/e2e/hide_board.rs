@@ -80,7 +80,7 @@ fn seen(ctx: &egui::Context, app: &mut App) -> Seen {
 /// The showcase board on the Layout tab with the Layers tree open.
 fn sample() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.home_open = true;
     let ctx = egui::Context::default();

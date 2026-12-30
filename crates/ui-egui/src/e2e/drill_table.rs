@@ -4,7 +4,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_reads_the_drill_table_in_manufacture() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let net = app

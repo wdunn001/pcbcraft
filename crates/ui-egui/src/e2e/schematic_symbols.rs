@@ -23,7 +23,7 @@ fn marks_near(output: &egui::FullOutput, at: egui::Pos2, reach: f32) -> usize {
 
 fn open_schematic(prefs: Preferences) -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, prefs, None, None);
+    let mut app = create_app(shared, prefs, None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.refresh();

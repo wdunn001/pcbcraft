@@ -22,7 +22,7 @@ const IMPORT: &str = "button:Import downloaded file";
 fn samtec_part() -> Result<(egui::Context, App, TallScope), String> {
     let tall = TallScope::enter();
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let resistor = app

@@ -21,7 +21,7 @@ fn pt(x: f64, y: f64) -> Point {
 /// An empty design with the items `build` asks for, shown on `tab`.
 fn bench(tab: Tab, build: &[(&str, serde_json::Value)]) -> Result<(App, egui::Context), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     for (command, params) in build {
         let before = app.revision;
@@ -609,7 +609,7 @@ fn a_newcomer_nudges_a_datum_linked_to_a_hole_and_the_hole_moves_with_it() -> Re
 #[test]
 fn a_newcomer_nudges_a_footprint_and_a_hole_with_one_arrow_key() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let hole_at = pt(45.0, 25.0);

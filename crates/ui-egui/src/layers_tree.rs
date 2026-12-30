@@ -4756,7 +4756,7 @@ mod tests {
 
     fn sample() -> Project {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, crate::Preferences::default(), None, None);
         app.tool_call("sample_design", serde_json::json!({}));
         app.project.clone()
     }
@@ -4957,7 +4957,7 @@ mod tests {
     fn every_row_kind_explains_itself() {
         // One of everything a row can stand for, so no builder escapes the walk.
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = crate::App::create(shared, crate::Preferences::default(), None, None);
+        let mut app = crate::e2e::support::create_app(shared, crate::Preferences::default(), None, None);
         app.tool_call("sample_design", serde_json::json!({}));
         app.tool_call(
             "graphic.add",

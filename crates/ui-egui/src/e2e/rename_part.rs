@@ -10,7 +10,7 @@ fn reference_of(app: &App, id: Id) -> Option<String> {
 fn a_newcomer_renames_a_part_in_properties_and_a_taken_name_is_refused() -> Result<(), String> {
     for tab in [Tab::Schematic, Tab::Pcb] {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = App::create(shared, Preferences::default(), None, None);
+        let mut app = create_app(shared, Preferences::default(), None, None);
         app.refresh();
         app.tool_call("sample_design", json!({}));
         app.change_tab(tab);

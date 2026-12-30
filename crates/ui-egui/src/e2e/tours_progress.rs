@@ -3,7 +3,7 @@ use super::support::*;
 
 fn fresh() -> App {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app
 }
@@ -38,7 +38,7 @@ fn a_newcomer_skips_a_tour_and_resumes_it_from_help() -> Result<(), String> {
     authoring::tests::tap(&ctx, &mut app, "Skip")?;
     let saved = prefs_round_trip(&app)?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, saved, None, None);
+    let mut app = create_app(shared, saved, None, None);
     app.refresh();
     authoring::tests::tap(&ctx, &mut app, "Help")?;
     authoring::tests::tap(&ctx, &mut app, "Tours")?;
@@ -64,7 +64,7 @@ fn a_newcomer_turns_off_tour_offers() -> Result<(), String> {
     let mut catalog = tour::state::e2e_fixture_catalog();
     catalog[0].trigger = tour::Trigger::FirstVisit;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.tour = tour::Controller::new(catalog);
     app.change_tab(Tab::Pcb);
     app.tour.test_quiet_tab_changes();
@@ -127,7 +127,7 @@ fn a_brand_new_person_is_offered_the_first_launch_tour_once() -> Result<(), Stri
         "the first launch is remembered in the preferences"
     );
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut second = App::create(shared, saved, None, None);
+    let mut second = create_app(shared, saved, None, None);
     second.refresh();
     second.tour.set_unprompted_offers(true);
     assert!(
@@ -155,7 +155,7 @@ fn a_newcomer_sees_version_bump_chip_once() -> Result<(), String> {
         ..Preferences::default()
     };
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, prefs, None, None);
+    let mut app = create_app(shared, prefs, None, None);
     app.tour = tour::Controller::new(catalog);
     app.tour.set_unprompted_offers(true);
     app.change_tab(Tab::Pcb);
@@ -187,7 +187,7 @@ fn a_newcomer_triggers_tour_from_tab_chip() -> Result<(), String> {
     let mut catalog = tour::state::e2e_fixture_catalog();
     catalog[0].trigger = tour::Trigger::FirstVisit;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.tour = tour::Controller::new(catalog);
     app.tour.set_unprompted_offers(true);
     app.change_tab(Tab::Pcb);
@@ -212,7 +212,7 @@ fn a_newcomer_triggers_tour_from_panel_question_mark() -> Result<(), String> {
     let mut catalog = tour::state::e2e_fixture_catalog();
     catalog[0].trigger = tour::Trigger::Hint;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.tour = tour::Controller::new(catalog);
     app.change_tab(Tab::Schematic);
     app.region().left_tab = "library".into();
@@ -229,7 +229,7 @@ fn a_newcomer_triggers_tour_from_panel_question_mark() -> Result<(), String> {
 #[test]
 fn a_newcomer_finds_tour_in_command_search() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.command_open = true;
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -269,7 +269,7 @@ fn a_newcomer_sees_no_duplicate_tour_in_session() -> Result<(), String> {
     let mut catalog = tour::state::e2e_fixture_catalog();
     catalog[0].trigger = tour::Trigger::FirstVisit;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.tour = tour::Controller::new(catalog);
     app.tour.set_unprompted_offers(true);
     app.change_tab(Tab::Pcb);

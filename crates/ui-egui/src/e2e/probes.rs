@@ -53,7 +53,7 @@ fn net_id(app: &App, name: &str) -> Result<Id, String> {
 /// A blank design on the Schematic tab holding a drawn divider: V1 across R1 and R2.
 fn divider() -> Result<Divider, String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tab = Tab::Schematic;
     let ctx = egui::Context::default();

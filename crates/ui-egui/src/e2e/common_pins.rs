@@ -87,7 +87,7 @@ fn tap_project_card(ctx: &egui::Context, app: &mut App, part: &str) -> Result<()
 #[test]
 fn a_newcomer_places_a_quad_amp_with_shared_supply_pins() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("library.symbol.upsert", json!({"definition": quad_amp()}));
     app.tool_call(

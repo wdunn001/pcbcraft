@@ -11,7 +11,7 @@ use super::support::*;
 /// The sample board on the Layout tab, a few frames drawn.
 fn board() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.change_tab(Tab::Pcb);
@@ -199,7 +199,7 @@ fn control_names(ctx: &egui::Context, app: &App) -> Vec<String> {
 /// An empty project on the Layout tab with an L shaped outline of six corners.
 fn l_board() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Pcb);
     let ctx = egui::Context::default();
@@ -500,7 +500,7 @@ fn a_newcomer_makes_a_net_class_and_puts_a_net_in_it() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_two_outputs_fighting() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -546,7 +546,7 @@ fn a_newcomer_sees_two_outputs_fighting() -> Result<(), String> {
 #[test]
 fn a_newcomer_lets_two_outputs_share_a_net() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     two_outputs_on_one_net(&mut app)?;
     pin_conflict_message(&app)?;

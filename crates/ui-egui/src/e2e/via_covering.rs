@@ -13,7 +13,7 @@ use super::support::*;
 #[test]
 fn a_newcomer_tents_one_via_and_the_fabrication_notes_say_so() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let net = app
@@ -74,7 +74,7 @@ fn a_newcomer_tents_one_via_and_the_fabrication_notes_say_so() -> Result<(), Str
 #[test]
 fn a_newcomer_tents_every_via_from_the_board_notes() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
@@ -107,7 +107,7 @@ fn a_newcomer_tents_every_via_from_the_board_notes() -> Result<(), String> {
 /// A practice board with one via per x position, none selected yet.
 fn app_with_vias(positions: &[f64]) -> Result<(App, Vec<Id>), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let net = app

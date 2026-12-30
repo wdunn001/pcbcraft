@@ -54,7 +54,7 @@ fn on_screen_names(ctx: &egui::Context, app: &App) -> Vec<String> {
 #[test]
 fn a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();

@@ -15,7 +15,7 @@ fn app_with_sample(browser: bool, name: &str) -> (App, egui::Context, String) {
         setup_wizard_seen: true,
         ..Preferences::default()
     };
-    let mut app = App::create(shared, preferences, None, None);
+    let mut app = create_app(shared, preferences, None, None);
     app.browser = browser;
     if browser {
         // The browser build saves through the host: a download, no file path.
@@ -197,7 +197,7 @@ fn status_strip_strings(ctx: &egui::Context, app: &mut App) -> Result<Vec<String
 #[test]
 fn a_newcomer_sees_no_developer_text_in_the_status_strip() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();

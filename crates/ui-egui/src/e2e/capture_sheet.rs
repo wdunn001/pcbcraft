@@ -4,7 +4,7 @@ use super::super::*;
 use super::support::*;
 
 fn design_with_named_pages(shared: &pcbcraft_mcp::SharedSession) -> Result<(Id, String), String> {
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.tab = Tab::Schematic;
     app.tool_call(
@@ -38,7 +38,7 @@ fn capture_with_sheet(
         std::process::id(),
         token.replace('/', "_")
     ));
-    let app = App::create(
+    let app = create_app(
         shared,
         Preferences::default(),
         Some(path.to_string_lossy().into_owned()),

@@ -38,7 +38,7 @@ fn parts_list() -> Result<(egui::Context, App), String> {
         .set(keys::MOUSER_API_KEY, "fake-mouser-key")
         .map_err(|e| e.to_string())?;
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
+    let mut app = create_app(shared, Preferences::default(), None, None)
         .with_distributors(Arc::new(Recorded), store);
     app.refresh();
     app.tool_call("sample_design", json!({}));

@@ -360,7 +360,7 @@ mod tests {
 
     fn wired() -> (App, std::sync::Arc<std::sync::Mutex<Vec<Job>>>) {
         let jobs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut app = crate::App::create(
+        let mut app = crate::e2e::support::create_app(
             pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
             crate::Preferences::default(),
             None,
@@ -442,7 +442,7 @@ mod tests {
         use craft_cloud::{Entry, EntryKind};
         use craft_ui::cloud::Origin;
 
-        let mut app = crate::App::create(
+        let mut app = crate::e2e::support::create_app(
             pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
             crate::Preferences::default(),
             None,
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn cloud_bytes_round_trip_marks_saved_revision() -> Result<(), String> {
-        let mut app = crate::App::create(
+        let mut app = crate::e2e::support::create_app(
             pcbcraft_mcp::shared(pcbcraft_engine::Session::default()),
             crate::Preferences::default(),
             None,

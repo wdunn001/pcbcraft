@@ -8,7 +8,7 @@ use pcbcraft_doc::{FIELD_ILOAD, FIELD_VIN};
 #[test]
 fn a_newcomer_enters_regulator_values_and_sees_the_warning_clear() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.run(
         "component.add",

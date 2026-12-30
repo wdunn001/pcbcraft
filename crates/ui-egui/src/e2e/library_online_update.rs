@@ -6,7 +6,7 @@ use pcbcraft_geom::Point;
 #[test]
 fn a_newcomer_sees_an_update_badge_and_keeps_placed_parts_until_confirming() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -75,7 +75,7 @@ fn a_newcomer_sees_an_update_badge_and_keeps_placed_parts_until_confirming() -> 
 #[test]
 fn a_newcomer_refreshes_placed_parts_in_one_undo_step() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -162,7 +162,7 @@ fn a_newcomer_refreshes_placed_parts_in_one_undo_step() -> Result<(), String> {
 #[test]
 fn a_newcomer_keeps_the_update_badge_when_a_replace_import_fails() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let mut app = create_app(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
@@ -210,7 +210,7 @@ fn a_newcomer_keeps_the_update_badge_when_a_replace_import_fails() -> Result<(),
 #[test]
 fn a_newcomer_sees_one_offline_note_not_per_card() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
+    let mut app = create_app(shared, Preferences::default(), None, None);
     app.refresh();
     app.region().left_tab = "library".to_owned();
     let ctx = egui::Context::default();
