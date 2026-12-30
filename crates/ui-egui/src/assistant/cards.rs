@@ -9,6 +9,7 @@
 //! Do not: change the design from here; return a `Pressed` and let the pane act.
 
 use super::{steps, text};
+use crate::a11y::Named;
 use crate::fonts;
 use crate::theme::{self, RADIUS_CARD, Tokens};
 use crate::ui_kit::button::{self, Size};
@@ -16,6 +17,11 @@ use crate::ui_kit::chip::{BadgeKind, badge};
 use crate::ui_kit::icons;
 use pcbcraft_assistant::{Item, StepState, Suggestion, ToolStatus};
 use pcbcraft_text::t;
+
+fn web_source(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
 
 /// What the user pressed on a card.
 pub(super) enum Pressed {
@@ -113,12 +119,28 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         // Steps are drawn together by `run`, suggestions by `suggestions`.
         Item::Step { .. } | Item::Suggestions(_) => None,
         Item::Sources(links) => {
+            ui.label(crate::fonts::caption(t!("assistant.sources")).color(muted));
             for (i, link) in links.iter().enumerate() {
                 ui.label(t!(
                     "assistant.source_line",
                     index = i + 1,
                     title = link.title.as_str()
                 ));
+                if web_source(&link.source) {
+                    let label = text::open_source(i + 1);
+                    let response = ui.add(
+                        egui::Button::new(crate::fonts::text(crate::fonts::Role::Body, &label))
+                            .frame(false),
+                    );
+                    let clicked = response.clicked();
+                    response.named(&label).on_hover_text(&link.source);
+                    if clicked {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(link.source.clone()));
+                    }
+                } else if !link.source.is_empty() {
+                    ui.label(link.source.as_str());
+                }
             }
             None
         }

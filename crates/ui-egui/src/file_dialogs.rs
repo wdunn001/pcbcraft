@@ -419,8 +419,8 @@ impl App {
         let Some(f) = spec(format) else { return };
         if self.host.takes_bytes() {
             self.webfs_pick_import(&accept(f));
-        } else if let Some(ext) = f.extensions.first().copied() {
-            self.open_chooser(crate::path_chooser::Purpose::ImportFile(ext));
+        } else {
+            self.open_chooser(crate::path_chooser::Purpose::ImportFile(f.extensions));
         }
     }
 
@@ -848,6 +848,17 @@ impl App {
 
     fn import_file(&mut self, f: &FormatSpec, d: &DialogState) -> bool {
         let path = d.path.trim();
+        if f.import == Some(Run::Engine("library.import_part_archive")) {
+            return self.import_archive_file(d.picked.as_ref(), path);
+        }
+        if let Some((name, bytes)) = &d.picked
+            && crate::library_drop::is_binary_library_file(name)
+        {
+            return self.import_binary_library(name, bytes, None);
+        }
+        if crate::library_drop::is_binary_library_file(path) && !self.host.takes_bytes() {
+            return self.import_binary_library_path(path);
+        }
         let (name, mut params) = if let Some((name, bytes)) = &d.picked {
             let Ok(text) = std::str::from_utf8(bytes) else {
                 self.message = t!("import.not_text", name = name);

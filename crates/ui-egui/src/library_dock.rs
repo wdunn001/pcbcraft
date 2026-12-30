@@ -33,6 +33,8 @@ use std::sync::mpsc::{Receiver, channel};
 
 /// Seconds the search box must rest before installed libraries are asked.
 const DEBOUNCE_SECONDS: f64 = 0.2;
+/// Clicks on one online card closer together than this are one gesture, such as a double click.
+const REPEAT_CLICK_SECONDS: f64 = 0.3;
 /// Requests allowed in flight; older ones are dropped, never applied.
 const MAX_INFLIGHT: usize = 4;
 /// Most keyword chips shown.
@@ -100,6 +102,16 @@ pub(crate) struct Installed {
     pub(crate) description: String,
     pub(crate) package: String,
     pub(crate) category: String,
+}
+
+/// `library.import_online` params waiting on Replace / Keep both / Cancel.
+#[derive(Clone)]
+struct ImportConflictPending {
+    sku: String,
+    params: Value,
+    /// Engine field: `symbol` or `footprint`.
+    clash_what: String,
+    clash_name: String,
 }
 
 /// Browser state: the filters, the last installed answer, and the drawings.
@@ -179,7 +191,13 @@ pub(crate) struct Dock {
     dragged: Option<Card>,
     /// Pointer position in world millimetres when the drag started, for angle snap.
     dragged_from: Option<Point>,
+    /// The online card clicked last and when, so a double click places one part.
+    online_clicked: Option<(egui::Id, f64)>,
     pending: Option<Pending>,
+    /// Parameters for `library.import_online`, waiting on a name clash choice.
+    import_conflict: Option<ImportConflictPending>,
+    /// Last successful `library.import_online` parameters per open-library sku.
+    pub(crate) online_import_params: BTreeMap<String, Value>,
     pub(super) online_update: crate::library_online_update::OnlineUpdateState,
 }
 
@@ -202,6 +220,8 @@ pub(crate) enum Intent {
         sheet: Option<Id>,
     },
     Import,
+    /// Add an online part with `library.import_online`; the worker's answer is its parameters.
+    OnlineImport,
     /// Place an online part with `library.place_online`; the worker's answer is its parameters.
     Online {
         target: String,
@@ -228,6 +248,7 @@ pub(crate) fn with_sheet(mut params: Value, sheet: Option<Id>) -> Value {
 pub(crate) struct Pending {
     pub(crate) intent: Intent,
     pub(crate) name: String,
+    pub(crate) sku: Option<String>,
     pub(crate) rx: Reply,
 }
 
@@ -285,7 +306,10 @@ impl Default for Dock {
             thumb_theme: [Color32::TRANSPARENT; 3],
             dragged: None,
             dragged_from: None,
+            online_clicked: None,
             pending: None,
+            import_conflict: None,
+            online_import_params: BTreeMap::new(),
             online_update: Default::default(),
         }
     }
@@ -1124,6 +1148,8 @@ impl App {
         if let Some(text) = hint {
             self.dock_empty_state(ui, &text);
         }
+        // Under the cards, so the links never push a result out of the dock.
+        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
         self.dock_library_notices(ui);
     }
 
@@ -1693,7 +1719,7 @@ impl App {
         }
         if let Some(pending) = self.dock.pending.take() {
             match pending.rx.try_recv() {
-                Ok(result) => self.dock_finish(pending.intent, &pending.name, result),
+                Ok(result) => self.dock_finish(pending.intent, &pending.name, pending.sku, result),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     self.dock.pending = Some(pending);
@@ -1921,6 +1947,7 @@ impl App {
             &what,
             &source,
             false,
+            false,
             None,
             &meta,
             None,
@@ -2023,6 +2050,7 @@ impl App {
                 meta: t!("library.dock.builtin.meta"),
                 licence: None,
                 outside: false,
+                imported: false,
                 armed: matches!(&self.tool, Tool::Place(k) if k == kind),
                 symbol: None,
             },
@@ -2051,6 +2079,7 @@ impl App {
                     meta: facts.join(" \u{b7} "),
                     licence: None,
                     outside: false,
+                    imported: false,
                     armed: matches!(&self.tool, Tool::CustomPlace(n, _) if *n == d.name),
                     symbol: Some(key),
                 }
@@ -2063,6 +2092,7 @@ impl App {
                     meta: String::new(),
                     licence: None,
                     outside: false,
+                    imported: false,
                     armed: false,
                     symbol: None,
                 };
@@ -2095,6 +2125,7 @@ impl App {
                     meta,
                     licence: None,
                     outside: false,
+                    imported: false,
                     armed: false,
                     symbol: sym.map(|_| key),
                 }
@@ -2127,6 +2158,7 @@ impl App {
                     source: library,
                     meta: i.package.clone(),
                     outside: true,
+                    imported: false,
                     armed: matches!(&self.tool, Tool::LibraryPlace(p, n, _) if *p == i.path && *n == i.name),
                     symbol: Some(key),
                 }
@@ -2187,6 +2219,7 @@ impl App {
                     meta = format!("{meta} \u{b7} {extra}");
                 }
                 let licence_name = credit.split(". ").next().unwrap_or_default();
+                let imported = from_open && self.online_part_imported(&p.sku, &p.mpn, def);
                 CardFacts {
                     name: p.mpn.clone(),
                     what: own.unwrap_or_else(|| {
@@ -2209,12 +2242,107 @@ impl App {
                     } else {
                         Some(credit.clone())
                     },
-                    outside: true,
+                    imported,
+                    outside: !imported,
                     armed: false,
                     symbol: def.map(|_| format!("online/{}", p.sku)),
                 }
             }
         }
+    }
+
+    /// True when the project library already holds this online part's definitions.
+    pub(crate) fn online_part_imported(
+        &self,
+        sku: &str,
+        _mpn: &str,
+        def: Option<&(SymbolDefinition, Option<FootprintDefinition>)>,
+    ) -> bool {
+        let packed = self
+            .dock
+            .online_import_params
+            .get(sku)
+            .and_then(Self::import_params_definitions)
+            .or_else(|| def.map(|(sym, fp)| (sym.clone(), fp.clone())))
+            .or_else(|| {
+                self.dock
+                    .online
+                    .get(sku)
+                    .and_then(|entry| entry.as_ref().map(|(sym, fp)| (sym.clone(), fp.clone())))
+            });
+        let Some((sym, fp_opt)) = packed else {
+            return false;
+        };
+        if !self
+            .project
+            .library
+            .symbols
+            .iter()
+            .any(|s| Self::symbol_same_content(s, &sym))
+        {
+            return false;
+        }
+        match fp_opt {
+            None => true,
+            Some(fp) => self
+                .project
+                .library
+                .footprints
+                .iter()
+                .any(|f| Self::footprint_same_content(f, &fp)),
+        }
+    }
+
+    /// Symbol and footprint from cached `library.import_online` params after a successful import.
+    fn import_params_definitions(
+        params: &Value,
+    ) -> Option<(SymbolDefinition, Option<FootprintDefinition>)> {
+        let sym = serde_json::from_value(params.get("symbol")?.clone()).ok()?;
+        let fp = match params.get("footprint") {
+            None | Some(Value::Null) => None,
+            Some(v) => serde_json::from_value(v.clone()).ok(),
+        };
+        Some((sym, fp))
+    }
+
+    /// True when the project library still holds what `params` imported, under the same names.
+    fn import_params_held(&self, params: &Value) -> bool {
+        let Some((sym, fp)) = Self::import_params_definitions(params) else {
+            return false;
+        };
+        let library = &self.project.library;
+        library
+            .symbols
+            .iter()
+            .any(|s| s.name == sym.name && Self::symbol_same_content(s, &sym))
+            && fp.is_none_or(|fp| {
+                library
+                    .footprints
+                    .iter()
+                    .any(|f| f.name == fp.name && Self::footprint_same_content(f, &fp))
+            })
+    }
+
+    /// Same symbol geometry and metadata as `other`, ignoring library names.
+    fn symbol_same_content(a: &SymbolDefinition, b: &SymbolDefinition) -> bool {
+        let mut a = a.clone();
+        let mut b = b.clone();
+        a.name.clear();
+        b.name.clear();
+        a.footprint.clear();
+        b.footprint.clear();
+        a == b
+    }
+
+    /// Same footprint geometry and metadata as `other`, ignoring library names.
+    fn footprint_same_content(a: &FootprintDefinition, b: &FootprintDefinition) -> bool {
+        let mut a = a.clone();
+        let mut b = b.clone();
+        a.name.clear();
+        b.name.clear();
+        a.model = None;
+        b.model = None;
+        a == b
     }
 
     /// The footprint picture of a card as a texture, drawing and caching it
@@ -2495,8 +2623,14 @@ impl App {
         let key = card.key();
         let starred = self.preferences.library_favourites.contains(&key);
         let width = ui.available_width();
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click_and_drag());
+        // The id comes from the part, not from its place in the list: a line that comes or goes
+        // above the cards while a search runs would otherwise close this card's open menu.
+        let id = match card {
+            Card::Online(p, _) => ui.id().with(("library-card", &key, &p.distributor, &p.sku)),
+            _ => ui.id().with(("library-card", &key)),
+        };
+        let (_, rect) = ui.allocate_space(egui::vec2(width, ROW_HEIGHT));
+        let response = ui.interact(rect, id, egui::Sense::click_and_drag());
         let enabled = response.enabled();
         let label = format!("{}, {}", facts.name, facts.source);
         response.widget_info(|| {
@@ -2691,6 +2825,7 @@ impl App {
             &facts.what,
             &facts.source,
             facts.outside,
+            facts.imported,
             update_badge.as_deref().map(|text| (text, badge_ink)),
             &facts.meta,
             Some(used.as_str()),
@@ -2735,6 +2870,28 @@ impl App {
                 action = Some(CardAction::Import);
             }
         }
+        let online_importable = matches!(
+            card,
+            Card::Online(p, _) if p.source == pcbcraft_library::open_library::SOURCE_NAME
+        );
+        if hovered && facts.outside && online_importable {
+            let spot = Rect::from_min_size(
+                egui::pos2(rect.right() - 12.0 - 92.0, rect.bottom() - 30.0),
+                egui::vec2(92.0, 24.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            if icons::icon_label_button(
+                &mut child,
+                "import",
+                &t!("library.dock.import_online"),
+                &t!("library.dock.import_online.tip"),
+                false,
+            )
+            .clicked()
+            {
+                action = Some(CardAction::Import);
+            }
+        }
         if self.tab != Tab::Library && (hovered || facts.armed) {
             let mut spot = Rect::from_min_size(
                 egui::pos2(rect.right() - 12.0 - 74.0, rect.bottom() - 30.0),
@@ -2742,6 +2899,9 @@ impl App {
             );
             if hovered && facts.outside && matches!(card, Card::Installed(_)) {
                 spot = spot.translate(egui::vec2(-140.0, 0.0));
+            }
+            if hovered && facts.outside && online_importable {
+                spot = spot.translate(egui::vec2(-100.0, 0.0));
             }
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
             if icons::icon_label_button(
@@ -2797,6 +2957,23 @@ impl App {
                         CardAction::Import,
                         t!("library.dock.add_to_project"),
                         t!("library.dock.add_to_project.tip"),
+                    )
+                    .icon(glyph::IMPORT)
+                    .into(),
+                );
+            }
+            if facts.outside
+                && matches!(
+                    card,
+                    Card::Online(p, _)
+                        if p.source == pcbcraft_library::open_library::SOURCE_NAME
+                )
+            {
+                edit.push(
+                    Item::new(
+                        CardAction::Import,
+                        t!("library.dock.import_online"),
+                        t!("library.dock.import_online.tip"),
                     )
                     .icon(glyph::IMPORT)
                     .into(),
@@ -2909,8 +3086,11 @@ impl App {
                 self.paint_library_dock_drag_pill(ui, &facts.name, accent);
             }
         }
+        let picks_online = self.tab != Tab::Library && matches!(card, Card::Online(..));
         if action.is_none() && response.double_clicked() && self.tab == Tab::Library {
             self.library_open_part(ui.ctx(), card);
+        } else if action.is_none() && response.clicked() && picks_online {
+            self.dock_pick_online_once(ui, id, card);
         } else if action.is_none() && response.double_clicked() {
             let tab_target = if self.tab == Tab::Pcb {
                 "board"
@@ -2922,7 +3102,9 @@ impl App {
             self.dock_pick(ui, card);
         }
         if let Some(action) = action {
-            if matches!(action, CardAction::Arm) {
+            if matches!(action, CardAction::Arm) && picks_online {
+                self.dock_pick_online_once(ui, id, card);
+            } else if matches!(action, CardAction::Arm) {
                 self.dock_pick(ui, card);
             } else {
                 self.dock_act(ui.ctx(), card, action);
@@ -2944,6 +3126,7 @@ impl App {
         what: &str,
         source: &str,
         outside: bool,
+        imported: bool,
         badge: Option<(&str, Color32)>,
         meta: &str,
         used_count: Option<&str>,
@@ -2969,7 +3152,8 @@ impl App {
                 self.muted(),
                 text_width,
             );
-            job.wrap.max_rows = 2;
+            // The Imported badge may need a line of its own, so its card keeps one for it.
+            job.wrap.max_rows = if imported { 1 } else { 2 };
             job.wrap.break_anywhere = false;
             job.wrap.overflow_character = Some('\u{2026}');
             let galley = painter.layout_job(job);
@@ -2983,10 +3167,16 @@ impl App {
             accent,
             text_width,
         );
-        let h = source_galley.size().y;
+        let mut line_height = source_galley.size().y;
         let source_width = source_galley.size().x;
         painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
-        let pill_text = if outside {
+        let pill_text = if imported {
+            Some((
+                t!("library.dock.imported"),
+                Color32::from_rgb(230, 180, 60),
+                Color32::from_rgb(230, 180, 60).gamma_multiply(0.8),
+            ))
+        } else if outside {
             Some((
                 t!("library.dock.not_in_project"),
                 self.muted(),
@@ -2997,8 +3187,16 @@ impl App {
         };
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
-            let left = text_left + source_width + 6.0;
-            if left + badge.size().x + 8.0 < rect.right() - 6.0 {
+            let beside = text_left + source_width + 6.0;
+            let fits = beside + badge.size().x + 8.0 < rect.right() - 6.0;
+            let left = if fits { beside } else { text_left };
+            // An open library card names its source and licence, which fills the line at the
+            // default dock width. The Imported badge then goes under it instead of vanishing.
+            if !fits && imported {
+                y += line_height + 2.0;
+                line_height = badge.size().y + 1.0;
+            }
+            if fits || imported {
                 let pill = Rect::from_min_size(
                     egui::pos2(left, y - 1.0),
                     badge.size() + egui::vec2(8.0, 2.0),
@@ -3012,7 +3210,7 @@ impl App {
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
             }
         }
-        y += h + 1.0;
+        y += line_height + 1.0;
         let caption = crate::fonts::Role::Caption.font();
         let muted = self.muted();
         let used_on_meta = used_count.filter(|s| !s.is_empty());
@@ -3072,6 +3270,24 @@ impl App {
         }
     }
 
+    /// Place an online card on the first of several quick clicks on it.
+    ///
+    /// # Rules
+    /// - One click already places the part, so a double or triple click must not add another.
+    /// - Clicks are timed per card. The toolkit's click count also counts a click made just
+    ///   before on another control, so it cannot tell which click on this card is the first.
+    fn dock_pick_online_once(&mut self, ui: &egui::Ui, id: egui::Id, card: &Card) {
+        let now = ui.input(|i| i.time);
+        let repeat = self
+            .dock
+            .online_clicked
+            .is_some_and(|(last, at)| last == id && now - at < REPEAT_CLICK_SECONDS);
+        self.dock.online_clicked = Some((id, now));
+        if !repeat {
+            self.dock_pick(ui, card);
+        }
+    }
+
     /// A click on a card: arm the placement tool, as before.
     fn dock_pick(&mut self, ui: &egui::Ui, card: &Card) {
         if self.tab == Tab::Library {
@@ -3126,11 +3342,11 @@ impl App {
                 };
                 self.dock_place(ctx, card, target, at);
             }
-            CardAction::Import => {
-                if let Card::Installed(i) = card {
-                    self.dock_fetch(ctx, i, Intent::Import);
-                }
-            }
+            CardAction::Import => match card {
+                Card::Installed(i) => self.dock_fetch(ctx, i, Intent::Import),
+                Card::Online(part, _) => self.dock_fetch_online_import(ctx, part),
+                _ => {}
+            },
             CardAction::Favourite => self.dock_toggle_favourite(card.key()),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
@@ -3199,9 +3415,21 @@ impl App {
         self.dock_act(ctx, card, CardAction::Place("schematic"));
     }
 
-    /// Copy an installed card's symbol and footprint into the project's own library.
+    /// Copy a card's symbol and footprint into the project's own library.
     pub(crate) fn dock_import_card(&mut self, ctx: &egui::Context, card: &Card) {
         self.dock_act(ctx, card, CardAction::Import);
+    }
+
+    /// True while a library card worker read has not finished yet.
+    #[cfg(test)]
+    pub(crate) fn dock_worker_busy(&self) -> bool {
+        self.dock.pending.is_some()
+    }
+
+    /// True while the import name clash window is waiting for a choice.
+    #[cfg(test)]
+    pub(crate) fn dock_import_conflict_open(&self) -> bool {
+        self.dock.import_conflict.is_some()
     }
 
     /// The symbol read for an online part, when it has been read.
@@ -3405,8 +3633,223 @@ impl App {
         self.dock.pending = Some(Pending {
             intent,
             name: part.name.clone(),
+            sku: None,
             rx: reply,
         });
+    }
+
+    /// Read an online part on a worker, then add it with `library.import_online`.
+    fn dock_fetch_online_import(&mut self, ctx: &egui::Context, part: &PartResult) {
+        if let Some(pending) = self.dock.import_conflict.as_ref() {
+            self.message = t!(
+                "library.dock.import_conflict.hint",
+                name = pending.clash_name.as_str()
+            );
+            return;
+        }
+        if part.source != pcbcraft_library::open_library::SOURCE_NAME {
+            self.message = t!("library.dock.distributor_no_cad", source = part.source);
+            return;
+        }
+        let Some(source) = self.part_sources.open() else {
+            self.message = t!("library.dock.online_off");
+            return;
+        };
+        let sku = part.sku.clone();
+        // The kept parameters carry the names this import was stored under. After an undo, an
+        // edit or another project those names mean nothing, so the part is read afresh.
+        if let Some(params) = self.dock.online_import_params.remove(&sku)
+            && self.import_params_held(&params)
+        {
+            self.dock_run_import_online(&sku, params);
+            return;
+        }
+        let fetch_3d = self.preferences.fetch_open_library_3d;
+        let reply = spawn_read(ctx, move || {
+            library_online::import_open(&source, &sku, fetch_3d)
+        });
+        self.dock.pending = Some(Pending {
+            intent: Intent::OnlineImport,
+            name: part.mpn.clone(),
+            sku: Some(part.sku.clone()),
+            rx: reply,
+        });
+    }
+
+    /// Paint the import name-clash window from the top-level frame loop.
+    pub(crate) fn dock_import_conflict_frame(&mut self, ctx: &egui::Context) {
+        self.dock_import_conflict_window(ctx);
+    }
+
+    /// Run `library.import_online`, or ask what to do when the name is taken.
+    fn dock_run_import_online(&mut self, sku: &str, mut params: Value) {
+        if let Some(map) = params.as_object_mut() {
+            // `import_open` shapes place params; only `library.place_online` reads `fields`.
+            map.remove("fields");
+        }
+        if self.main_refuses("library.import_online", &params) {
+            return;
+        }
+        let name = Self::dock_import_name(&params).to_owned();
+        let outcome = self
+            .session
+            .lock()
+            .map_err(|_| {
+                pcbcraft_engine::Error::Invalid(t!("dialogs.run_and_keep.session_unavailable"))
+            })
+            .and_then(|mut s| {
+                s.execute("library.import_online", params.clone(), Some(self.revision))
+            });
+        let result = match outcome {
+            Ok(v) => v.pointer("/result").cloned().unwrap_or(Value::Null),
+            Err(e) if e.import_name_conflict() => {
+                let Some((what, clash_name)) = e.import_name_conflict_detail() else {
+                    self.message = e.to_string();
+                    return;
+                };
+                self.dock.import_conflict = Some(ImportConflictPending {
+                    sku: sku.to_owned(),
+                    params,
+                    clash_what: what.to_owned(),
+                    clash_name: clash_name.to_owned(),
+                });
+                self.message = t!("library.dock.import_conflict.hint", name = clash_name);
+                return;
+            }
+            Err(e) => {
+                self.message = e.to_string();
+                return;
+            }
+        };
+        if result.is_null() {
+            self.message = t!(
+                "dialogs.run_and_keep.command_reported",
+                command = "library.import_online"
+            );
+            return;
+        }
+        self.refresh();
+        let cached = Self::dock_import_params_for_cache(params, &result);
+        self.dock
+            .online_import_params
+            .insert(sku.to_owned(), cached);
+        let resolved_name = result
+            .get("symbol")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name.as_str());
+        if result.get("unchanged").and_then(Value::as_bool) == Some(true) {
+            self.message = t!("library.dock.already_imported");
+        } else {
+            self.message = t!("library.dock.added", name = resolved_name);
+        }
+    }
+
+    /// Params to cache after a successful import: resolved names and no one-shot clash mode.
+    fn dock_import_params_for_cache(params: Value, result: &Value) -> Value {
+        let mut out = params;
+        if let Some(name) = result.get("symbol").and_then(Value::as_str)
+            && let Some(sym) = out.get_mut("symbol").and_then(Value::as_object_mut)
+        {
+            sym.insert("name".into(), json!(name));
+        }
+        if let Some(name) = result.get("footprint").and_then(Value::as_str)
+            && let Some(fp) = out.get_mut("footprint").and_then(Value::as_object_mut)
+        {
+            fp.insert("name".into(), json!(name));
+        }
+        if let Some(obj) = out.as_object_mut() {
+            obj.remove("on_conflict");
+        }
+        out
+    }
+
+    fn dock_import_name(params: &Value) -> &str {
+        params
+            .get("symbol")
+            .and_then(|s| s.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    /// The choice window when an import would overwrite another part with the same name.
+    fn dock_import_conflict_window(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.dock.import_conflict.clone() else {
+            return;
+        };
+        let body = if pending.clash_what == "footprint" {
+            t!(
+                "library.dock.import_conflict.body_footprint",
+                name = pending.clash_name
+            )
+        } else if pending.clash_what == "symbol" {
+            t!(
+                "library.dock.import_conflict.body_symbol",
+                name = pending.clash_name
+            )
+        } else {
+            t!(
+                "library.dock.import_conflict.body",
+                name = pending.clash_name
+            )
+        };
+        let sku = pending.sku;
+        let params = pending.params;
+        let mut picked = None::<&'static str>;
+        egui::Window::new(t!("library.dock.import_conflict.title"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(body);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if crate::ui_kit::button::secondary_button(
+                        ui,
+                        None,
+                        &t!("library.dock.import.cancel"),
+                        &t!("library.dock.import.cancel.tip"),
+                        crate::ui_kit::button::Size::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        picked = Some("cancel");
+                    }
+                    if crate::ui_kit::button::secondary_button(
+                        ui,
+                        None,
+                        &t!("library.dock.import.keep_both"),
+                        &t!("library.dock.import.keep_both.tip"),
+                        crate::ui_kit::button::Size::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        picked = Some("keep_both");
+                    }
+                    if crate::ui_kit::button::primary_button(
+                        ui,
+                        None,
+                        &t!("library.dock.import.replace"),
+                        &t!("library.dock.import.replace.tip"),
+                        crate::ui_kit::button::Size::Normal,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        picked = Some("replace");
+                    }
+                });
+            });
+        if picked == Some("cancel") {
+            self.dock.import_conflict = None;
+        } else if let Some(mode) = picked {
+            let mut retry = params;
+            retry["on_conflict"] = json!(mode);
+            self.dock.import_conflict = None;
+            self.dock_run_import_online(&sku, retry);
+        }
     }
 
     /// Read an online part on a worker, then place it with
@@ -3443,6 +3886,7 @@ impl App {
                 sheet,
             },
             name: part.mpn.clone(),
+            sku: None,
             rx: reply,
         });
     }
@@ -3482,11 +3926,6 @@ impl App {
         self.dock_fetch_online(ctx, part, target, at, sheet);
     }
 
-    #[cfg(test)]
-    pub(crate) fn dock_worker_busy(&self) -> bool {
-        self.dock.pending.is_some()
-    }
-
     /// Commits a fetched upstream copy as `library.import_online` replace, then
     /// optionally offers to refresh placed parts.
     fn finish_replace_online_import(
@@ -3524,7 +3963,13 @@ impl App {
     }
 
     /// A worker read finished: import or place the part.
-    fn dock_finish(&mut self, intent: Intent, name: &str, result: Result<Value, String>) {
+    fn dock_finish(
+        &mut self,
+        intent: Intent,
+        name: &str,
+        sku: Option<String>,
+        result: Result<Value, String>,
+    ) {
         let value = match result {
             Ok(v) => v,
             Err(e) => {
@@ -3532,6 +3977,11 @@ impl App {
                 return;
             }
         };
+        if let Intent::OnlineImport = intent {
+            let sku = sku.unwrap_or_default();
+            self.dock_run_import_online(&sku, value);
+            return;
+        }
         if let Intent::Online { target, at, sheet } = intent {
             let mut params = with_sheet(value, sheet);
             params["target"] = json!(if target == "board" {
@@ -3564,7 +4014,7 @@ impl App {
                 self.run("part.place", params);
                 self.dock_after_place(&target);
             }
-            Intent::Online { .. } | Intent::ReplaceOnline { .. } => {}
+            Intent::Online { .. } | Intent::OnlineImport | Intent::ReplaceOnline { .. } => {}
             Intent::Import => {
                 self.run("library.import_part", params);
                 self.message = t!("library.dock.added", name = name);
@@ -3582,6 +4032,8 @@ struct CardFacts {
     licence: Option<String>,
     /// Not in the project yet: shows the badge and the licence line.
     outside: bool,
+    /// Already copied into the project library from an online card.
+    imported: bool,
     armed: bool,
     /// Key of the symbol drawing in the cache.
     symbol: Option<String>,
@@ -3596,7 +4048,7 @@ const THUMB_PX: usize = 160;
 /// # Rules
 /// - Scaled to fit with a margin; a part is never drawn bigger than 120 px/mm.
 /// - Pads come from the same outlines the board draws, so shapes agree.
-fn footprint_image(
+pub(crate) fn footprint_image(
     def: &FootprintDefinition,
     copper: Color32,
     ink: Color32,

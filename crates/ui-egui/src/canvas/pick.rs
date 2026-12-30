@@ -364,7 +364,8 @@ impl App {
             .map(|g| g.id)
     }
 
-    /// Rule areas as dashed rectangles, so there is something to take hold of.
+    /// Rule areas as dashed rectangles, so there is something to take hold of, and the
+    /// keepouts that belong to parts as dashed outlines.
     pub(super) fn paint_rule_areas(
         &self,
         painter: &egui::Painter,
@@ -391,6 +392,27 @@ impl App {
                 self.accent()
             } else {
                 // Not silkscreen ink: a keepout is not printed on the board.
+                self.muted()
+            };
+            painter.extend(egui::Shape::dashed_line(
+                &corners,
+                egui::Stroke::new(1.2, colour),
+                6.0,
+                4.0,
+            ));
+        }
+        for area in pcbcraft_doc::keepout_shapes(p) {
+            // Part of its part: picked, moved and removed with it.
+            let Some(owner) = area.owner else { continue };
+            let corners: Vec<egui::Pos2> = area
+                .outline
+                .iter()
+                .chain(area.outline.first())
+                .map(|c| camera.screen(*c, rect))
+                .collect();
+            let colour = if self.selection().contains(&owner) {
+                self.accent()
+            } else {
                 self.muted()
             };
             painter.extend(egui::Shape::dashed_line(

@@ -511,7 +511,13 @@ impl App {
             }
             (CanvasAct::Properties, _) => self.load_properties(),
             (CanvasAct::StartRoute, CanvasMenuKind::Pad(id, pad)) => {
-                self.tool = Tool::Route(Some(route_drag::RouteEnd::Pad(*id, pad.clone())));
+                let at = self
+                    .edit
+                    .menu_at
+                    .or_else(|| self.project.footprint(*id)?.pad_position(pad));
+                if let Some(end) = at.and_then(|at| self.pad_end(*id, pad, at)) {
+                    self.tool = Tool::Route(Some(end));
+                }
             }
             (CanvasAct::AddPad, _) => {
                 if let (Some(id), Some(at)) = (id, self.edit.menu_at) {

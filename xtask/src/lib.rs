@@ -359,11 +359,12 @@ fn test(without_stories: bool) -> Result<(), String> {
     // standard reproducible-build setting, makes every test run see one time.
     let pinned = [SOURCE_DATE];
     // Only CI passes a plan; `cargo xtask test` without the flag runs everything.
-    let plan = if without_stories {
+    let mut plan = if without_stories {
         ci_plan()?
     } else {
         ci_select::Plan::full("local run")
     };
+    plan.strip_standalone_packages();
     if has_cargo_subcommand("nextest") {
         let filter = test_partition::unit_filter(&plan);
         let mut args = vec![
@@ -440,7 +441,10 @@ fn shots_tests() -> Result<(), String> {
 fn ci_plan() -> Result<ci_select::Plan, String> {
     match std::env::var("PCB_CI_PLAN") {
         Ok(text) if !text.trim().is_empty() => {
-            serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))
+            let mut plan: ci_select::Plan =
+                serde_json::from_str(&text).map_err(|e| format!("PCB_CI_PLAN: {e}"))?;
+            plan.strip_standalone_packages();
+            Ok(plan)
         }
         _ => Ok(ci_select::Plan::full("no plan given")),
     }
@@ -488,6 +492,8 @@ fn ci_select_run(args: &[String]) -> Result<(), String> {
             baseline.as_deref(),
         )
     };
+    let mut plan = plan;
+    plan.strip_standalone_packages();
     let text = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
     println!("{text}");
     if let Some(path) = std::env::var_os("GITHUB_OUTPUT") {
@@ -620,6 +626,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
                 "a_newcomer_",
                 "e2e_audit_walk",
                 "the_ui_suite_leaves_the_real_configuration_folder_untouched",
+                "the_library_stories_leave_the_real_configuration_folder_untouched",
             ],
             &envs,
         );
@@ -1427,9 +1434,11 @@ fn strings(mode: Option<&str>) -> Result<(), String> {
         }
         Some("check") => {
             let root = root()?;
+            let english_path = root.join("crates/text/strings/en.json");
+            let english_json = std::fs::read_to_string(&english_path).map_err(|e| e.to_string())?;
             let strings_dir = root.join("crates/text/strings");
             let ui_src = root.join("crates/ui-egui/src");
-            let count = check_strings_with(ENGLISH, &strings_dir, &ui_src)?;
+            let count = check_strings_with(&english_json, &strings_dir, &ui_src)?;
             println!("strings check: {count} keys, catalog clean");
             Ok(())
         }
@@ -1449,6 +1458,9 @@ fn extract_english_lines(english_json: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Compare locale files and `t!("…")` uses in ui-egui against one English catalog
+/// snapshot. `english_json` must be the on-disk `strings/en.json`, not the compile-time
+/// embed, so a cached `pcbcraft-text` build cannot drift from the catalog files.
 fn check_strings_with(
     english_json: &str,
     strings_dir: &Path,
@@ -1485,7 +1497,7 @@ fn check_strings_with(
     }
     let mut files = Vec::new();
     collect_rs(ui_src, ui_src, &mut files)?;
-    problems.extend(scan::problems(&files));
+    problems.extend(scan::problems(english_json, &files));
     if problems.is_empty() {
         Ok(english.len())
     } else {

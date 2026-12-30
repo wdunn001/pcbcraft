@@ -298,6 +298,27 @@ fn snapmaker_quick_swap_trims_y_work_area() -> Result<(), String> {
 }
 
 #[test]
+fn snapmaker_drill_on_a_board_with_no_holes_is_refused() -> Result<(), String> {
+    let s = settings(A350T)?;
+    let mut p = Project::default();
+    p.board.width = 40.0;
+    p.board.height = 30.0;
+    p.board.thickness = 1.6;
+    let options = DrillOptions {
+        tools: vec![drill_tool(1, 0.8)],
+        peck_mm: None,
+        order: DrillOrder::Nearest,
+        alignment_holes: vec![],
+        tool_change: ToolChange::NewFile,
+    };
+    let plain = drill_gcode(&p, &options, &mill_profile(&s))?;
+    assert_eq!(plain.len(), 1);
+    let err = snapmaker_files(plain, &s).err().ok_or("expected refusal")?;
+    assert!(err.contains("spindle"), "{err}");
+    Ok(())
+}
+
+#[test]
 fn snapmaker_drill_three_tool_sizes_yields_three_files_each_with_header_and_bounds()
 -> Result<(), String> {
     let s = settings(A350T)?;

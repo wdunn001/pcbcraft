@@ -1,0 +1,261 @@
+schema = 1
+
+[datasheet]
+url = "https://gct.co/files/drawings/usb4105.pdf"
+revision = "USB4105-B4"
+retrieved = "2026-12-29"
+
+[part]
+id = "usb4105-gf-a"
+manufacturer = "GCT"
+mpn = "USB4105-GF-A"
+description = "USB Type-C receptacle, USB 2.0, surface mount"
+keywords = "USB Type-C receptacle connector"
+dock_category = "connector"
+
+[[package]]
+id = "smt_top"
+label = "SMT top mount"
+pin_count = 16
+body_length_mm = 8.94
+body_width_mm = 7.35
+pinout = "Pin signal table, sheet 1"
+drawing = "Recommended PCB layout, sheet 1"
+
+# The layout is drawn from the component side with the solder tails at the top
+# and the board edge (the mouth) at the bottom. Pads 1 to 12 run left to right:
+# A1/B12, A4/B9, B8, A5, B7, A6, A7, B6, A8, B5, B4/A9, B1/A12.
+[package.land]
+style = "cited"
+basis = "maker"
+
+[[package.land.pad]]
+number = "1"
+pad_type = "smd"
+x_mm = -3.20
+y_mm = -3.68
+width_mm = 0.60
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "2"
+pad_type = "smd"
+x_mm = -2.40
+y_mm = -3.68
+width_mm = 0.60
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "3"
+pad_type = "smd"
+x_mm = -1.75
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "4"
+pad_type = "smd"
+x_mm = -1.25
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "5"
+pad_type = "smd"
+x_mm = -0.75
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "6"
+pad_type = "smd"
+x_mm = -0.25
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "7"
+pad_type = "smd"
+x_mm = 0.25
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "8"
+pad_type = "smd"
+x_mm = 0.75
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "9"
+pad_type = "smd"
+x_mm = 1.25
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "10"
+pad_type = "smd"
+x_mm = 1.75
+y_mm = -3.68
+width_mm = 0.30
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "11"
+pad_type = "smd"
+x_mm = 2.40
+y_mm = -3.68
+width_mm = 0.60
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "12"
+pad_type = "smd"
+x_mm = 3.20
+y_mm = -3.68
+width_mm = 0.60
+height_mm = 1.15
+
+[[package.land.pad]]
+number = "13"
+pad_type = "tht"
+shape = "oval"
+x_mm = -4.32
+y_mm = -3.105
+width_mm = 1.00
+height_mm = 2.10
+drill_mm = 0.60
+drill_height_mm = 1.70
+
+[[package.land.pad]]
+number = "14"
+pad_type = "tht"
+shape = "oval"
+x_mm = -4.32
+y_mm = 1.075
+width_mm = 1.00
+height_mm = 1.80
+drill_mm = 0.60
+drill_height_mm = 1.40
+
+[[package.land.pad]]
+number = "15"
+pad_type = "tht"
+shape = "oval"
+x_mm = 4.32
+y_mm = 1.075
+width_mm = 1.00
+height_mm = 1.80
+drill_mm = 0.60
+drill_height_mm = 1.40
+
+[[package.land.pad]]
+number = "16"
+pad_type = "tht"
+shape = "oval"
+x_mm = 4.32
+y_mm = -3.105
+width_mm = 1.00
+height_mm = 2.10
+drill_mm = 0.60
+drill_height_mm = 1.70
+
+# Locating pegs: 5.78 apart, 3.68 behind the front shell stakes.
+[[package.land.hole]]
+x_mm = 2.89
+y_mm = -2.605
+drill_mm = 0.65
+
+[[package.land.hole]]
+x_mm = -2.89
+y_mm = -2.605
+drill_mm = 0.65
+
+[[package.pin]]
+number = "1"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "VBUS"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "SBU2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "CC1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "D-"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "D+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "D-"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "8"
+name = "D+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "9"
+name = "SBU1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "10"
+name = "CC2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "11"
+name = "VBUS"
+kind = "power_in"
+
+[[package.pin]]
+number = "12"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "13"
+name = "SHIELD"
+kind = "mechanical"
+
+[[package.pin]]
+number = "14"
+name = "SHIELD"
+kind = "mechanical"
+
+[[package.pin]]
+number = "15"
+name = "SHIELD"
+kind = "mechanical"
+
+[[package.pin]]
+number = "16"
+name = "SHIELD"
+kind = "mechanical"

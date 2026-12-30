@@ -65,7 +65,7 @@ describe('state_pill_has_text_label', () => {
     for (const text of texts) {
       assert.ok(text.length > 0, 'a pill has no text label');
     }
-    for (const label of Object.values(STATE_LABELS)) {
+    for (const label of Object.values(STATE_LABELS).filter((l) => l !== STATE_LABELS.unlinked)) {
       assert.ok(texts.includes(label), `legend is missing the pill text ${label}`);
     }
   });
@@ -149,19 +149,27 @@ describe('badge_matches_status_page', () => {
     const shared = data.features.filter((feature) => listed.has(feature.id));
     assert.ok(shared.length > 0, 'status.json and features.yaml share no feature');
     for (const feature of shared) {
-      const { state, maturity } = badgeLabelsForFeature(feature);
+      const labels = Object.values(badgeLabelsForFeature(feature)).filter((label) => label !== null);
       const row = statusHtml.match(
         new RegExp(`<tr\\b[^>]*data-feature-id="${feature.id}"[\\s\\S]*?</tr>`),
       );
       assert.ok(row, `status table is missing feature ${feature.id}`);
-      assert.ok(row[0].includes(state), `status row for ${feature.id} is missing ${state}`);
-      assert.ok(row[0].includes(maturity), `status row for ${feature.id} is missing ${maturity}`);
       const badge = featuresHtml.match(
-        new RegExp(`data-feature-id="${feature.id}"[\\s\\S]*?</span>\\s*</span>`),
+        new RegExp(`<span\\b[^>]*data-feature-id="${feature.id}"[\\s\\S]*?</span>\\s*</span>`),
       );
-      assert.ok(badge, `features page is missing StatusBadge for ${feature.id}`);
-      assert.ok(badge[0].includes(state), `badge for ${feature.id} is missing ${state}`);
-      assert.ok(badge[0].includes(maturity), `badge for ${feature.id} is missing ${maturity}`);
+      assert.equal(Boolean(badge), labels.length > 0, `features page badge for ${feature.id}`);
+      assert.deepEqual(badge ? pillTexts(badge[0]) : [], labels, `badges for ${feature.id}`);
+      assert.deepEqual(pillTexts(row[0]), labels, `status row pills for ${feature.id}`);
+    }
+  });
+});
+
+describe('default_values_get_no_badge_on_built_pages', () => {
+  it('draws no Alpha or Unlinked pill anywhere', () => {
+    for (const page of [builtPage, builtFeatures, join(siteRoot, 'dist', 'index.html')]) {
+      const texts = pillTexts(readBuilt(page));
+      assert.ok(!texts.includes('Alpha'), `${page} draws an Alpha pill`);
+      assert.ok(!texts.includes(STATE_LABELS.unlinked), `${page} draws an Unlinked pill`);
     }
   });
 });

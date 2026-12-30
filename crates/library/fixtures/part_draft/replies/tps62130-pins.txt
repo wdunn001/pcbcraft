@@ -1,0 +1,26 @@
+Here is the filled-in form.
+
+```json
+{
+ "package": "VQFN-16",
+ "pins": [
+  {"number": "1", "name": "SW", "kind": "power_out", "unit": 1, "page": 3},
+  {"number": "2", "name": "SW", "kind": "power_out", "unit": 1, "page": 3},
+  {"number": "3", "name": "SW", "kind": "power_out", "unit": 1, "page": 3},
+  {"number": "4", "name": "PG", "kind": "open_drain", "unit": 1, "page": 3},
+  {"number": "5", "name": "FB", "kind": "input", "unit": 1, "page": 3},
+  {"number": "6", "name": "AGND", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "7", "name": "FSW", "kind": "input", "unit": 1, "page": 3},
+  {"number": "8", "name": "DEF", "kind": "input", "unit": 1, "page": 3},
+  {"number": "9", "name": "SS/TR", "kind": "input", "unit": 1, "page": 3},
+  {"number": "10", "name": "AVIN", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "11", "name": "PVIN", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "12", "name": "PVIN", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "13", "name": "EN", "kind": "input", "unit": 1, "page": 3},
+  {"number": "14", "name": "VOS", "kind": "input", "unit": 1, "page": 3},
+  {"number": "15", "name": "PGND", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "16", "name": "PGND", "kind": "power_in", "unit": 1, "page": 3},
+  {"number": "EP", "name": "Thermal Pad", "kind": "thermal", "unit": 1, "page": 3}
+ ]
+}
+```

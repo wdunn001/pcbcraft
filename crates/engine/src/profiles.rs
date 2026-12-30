@@ -13,7 +13,7 @@
 //! - crates/engine/src/user_config.rs
 //! - crates/io/src/lib.rs
 //! - crates/doc/src/lib.rs
-//! - crates/rules/src/net_pair_leg.rs (`pair_leg_matches_net`)
+//! - crates/rules/src/net_pair_leg.rs (`pair_leg_matches_net`, `profile_leg_matches_net`)
 use crate::user_config::UserConfig;
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
@@ -23,7 +23,7 @@ use pcbcraft_doc::{
 use pcbcraft_io::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
 };
-use pcbcraft_rules::pair_leg_matches_net;
+use pcbcraft_rules::{pair_leg_matches_net, profile_leg_matches_net};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -254,7 +254,7 @@ fn pair_leg_candidates_in_pool(
         }
         if *name == leg {
             exact.push((*name).to_owned());
-        } else if pair_leg_matches_net(leg, name) {
+        } else if profile_leg_matches_net(leg, name) {
             aliases.push((*name).to_owned());
         }
     }
@@ -1289,14 +1289,31 @@ fn resolve_nets_for_class(
     let filter: BTreeSet<&str> = nets_override
         .map(|v| v.iter().map(String::as_str).collect())
         .unwrap_or_default();
-    for name in &class.nets {
-        if !filter.is_empty() && !filter.contains(name.as_str()) {
-            continue;
+    let pool: Vec<&str> = if filter.is_empty() {
+        p.nets.iter().map(|n| n.name.as_str()).collect()
+    } else {
+        filter.iter().copied().collect()
+    };
+    for spec_name in &class.nets {
+        let mut found = false;
+        for &board_name in &pool {
+            if !profile_leg_matches_net(spec_name, board_name) {
+                continue;
+            }
+            if let Some(id) = net_id_by_name(p, board_name) {
+                ids.insert(id);
+                found = true;
+            }
         }
-        if let Some(id) = net_id_by_name(p, name) {
+        if !found
+            && (filter.is_empty() || filter.contains(spec_name.as_str()))
+            && let Some(id) = net_id_by_name(p, spec_name)
+        {
             ids.insert(id);
-        } else {
-            unmatched.push(name.clone());
+            found = true;
+        }
+        if !found {
+            unmatched.push(spec_name.clone());
         }
     }
     for pattern in &class.patterns {

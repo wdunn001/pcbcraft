@@ -1,0 +1,391 @@
+//! Stories for making a part from its datasheet. The distributor answer is written here, the
+//! datasheet is a drawn PDF that lists the facts of the INA180, and no story reaches a host.
+use super::super::*;
+use super::support::*;
+use crate::distributor_place::{FootPick, SymbolPick};
+use pcbcraft_assistant::{MemProvider, Protocol};
+use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
+use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use pcbcraft_library::part_draft::{PackageField, PartDraft, Section, Span};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const MPN: &str = "INA180A1IDBVR";
+const INA180: &str = include_str!("../../../library/fixtures/part_draft/ina180a1.json");
+
+const PINS_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/replies/ina180a1-pins.txt");
+const PACKAGE_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/replies/ina180a1-package.txt");
+
+/// Answers the Mouser search with one part no library here has.
+struct Recorded;
+
+/// Contract: crates/platform/src/http.rs
+impl HttpClient for Recorded {
+    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        if !request.url.starts_with("https://api.mouser.com/") {
+            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
+        }
+        let body = json!({"SearchResults": {"Parts": [{
+            "MouserPartNumber": "595-INA180A1IDBVR",
+            "ManufacturerPartNumber": MPN,
+            "Manufacturer": "Texas Instruments",
+            "Category": "Current Sense Amplifiers",
+            "Description": "Current Sense Amplifiers 26-V, 350-kHz",
+            "Availability": "1200 In Stock",
+            "DataSheetUrl": "https://example.invalid/ina180.pdf",
+            "PriceBreaks": [{"Quantity": 1, "Price": "$0.60", "Currency": "USD"}]
+        }]}});
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: body.to_string().into_bytes(),
+        })
+    }
+}
+
+pub(crate) fn ina180() -> Result<PartDraft, String> {
+    serde_json::from_str(INA180).map_err(|e| e.to_string())
+}
+
+/// A datasheet that prints every value of `draft` on the page it names.
+pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
+    let mut pages = vec![String::new(); draft.sheet.pages as usize];
+    let mut put = |page: Option<u32>, line: String| {
+        if let Some(text) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
+            text.push_str(&line);
+            text.push('\n');
+        }
+    };
+    let package = &draft.package;
+    put(package.family.page, package.family.quote.clone());
+    let leads = package.pin_count.value.unwrap_or(0);
+    put(package.pin_count.page, format!("{leads} pins"));
+    for pin in &draft.pins {
+        put(pin.page, format!("{}  {}", pin.number, pin.name));
+    }
+    for field in PackageField::PACKAGE.into_iter().chain(PackageField::LAND) {
+        let fact = draft.field(field);
+        let size = fact.value.map(|s| s.text()).unwrap_or_default();
+        if !size.is_empty() {
+            put(fact.page, format!("{}: {size}", field.label()));
+        }
+    }
+    // The headings a reader looks for, and what the package drawing repeats.
+    for (page, heading) in [
+        (4, "Pin Functions"),
+        (40, "PACKAGE OUTLINE SOT-23 5 leads"),
+        (41, "LAND PATTERN EXAMPLE"),
+    ] {
+        if let Some(text) = pages.get_mut(page - 1) {
+            text.insert_str(0, &format!("{heading}\n"));
+        }
+    }
+    pcbcraft_datasheet::fixtures::text_pages(&pages)
+}
+
+/// The sample design with the distributor's row on screen.
+pub(crate) fn found() -> Result<(egui::Context, App), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    store
+        .set(keys::MOUSER_API_KEY, "fake-mouser-key")
+        .map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_distributors(Arc::new(Recorded), store);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.dock.roots = Some(Vec::new());
+    app.region().left_tab = "library".to_owned();
+    let bytes = sheet_for(&ina180()?);
+    app.part_draft.test_loader = Some(Arc::new(move |_| Ok(bytes.clone())));
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.part_search = "ina180".into();
+    waits_until(&ctx, &mut app, |app| app.distributors_settled());
+    assert!(
+        waits_for_text(&ctx, &mut app, MPN)?,
+        "{}",
+        app.distributors_state()
+    );
+    Ok((ctx, app))
+}
+
+/// Click the row, which opens the place dialog.
+pub(crate) fn pick(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    // Once placed, the project's own symbol has the same name in a row above this one.
+    let mut below = 0.0;
+    for _ in 0..3 {
+        let at =
+            leftmost_painted_text_center_filtered(ctx, app, MPN, |c| c.y > below && c.x < 400.0)?
+                .ok_or("the row is not painted")?;
+        tap_at(ctx, app, at)?;
+        if app.distributor_place.draft.is_some() {
+            return Ok(());
+        }
+        key(ctx, app, egui::Key::Escape);
+        below = at.y + 1.0;
+    }
+    Err(format!("no row opens the dialog: {}", app.message))
+}
+
+/// Click the row and open the datasheet window, with the page text read.
+pub(crate) fn opened() -> Result<(egui::Context, App), String> {
+    let (ctx, mut app) = found()?;
+    pick(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Make from datasheet")?;
+    let ready = waits_until(&ctx, &mut app, |app| {
+        app.part_draft.open.as_ref().is_some_and(|o| o.text_ready())
+    });
+    assert!(ready, "the datasheet is read");
+    Ok((ctx, app))
+}
+
+pub(crate) fn window(app: &mut App) -> Result<&mut crate::part_draft::Open, String> {
+    app.part_draft
+        .open
+        .as_deref_mut()
+        .ok_or_else(|| "the datasheet window is closed".to_owned())
+}
+
+/// Fill in the recorded values, as a person copying them from the pages would.
+fn fill(app: &mut App) -> Result<(), String> {
+    let mut draft = ina180()?;
+    let open = window(app)?;
+    draft.sheet = open.draft.sheet.clone();
+    open.draft = draft;
+    Ok(())
+}
+
+/// Tick each page of the review through its own checkbox.
+pub(crate) fn compare_all(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    for (tab, tick) in [
+        ("Pins", "I compared the pins with the datasheet"),
+        ("Package", "I compared the package sizes with the datasheet"),
+        ("Pads", "I compared the pads with the datasheet"),
+    ] {
+        tap_id(ctx, app, &format!("tab:{tab}"))?;
+        tap_id(ctx, app, &format!("checkbox:{tick}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "an empty part is not saved"
+    );
+    fill(&mut app)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty() && app.part_draft.open.is_some(),
+        "nothing is saved before the pages are compared"
+    );
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    let before = app.project.components.len();
+    let place = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(place.symbol, SymbolPick::Drafted);
+    assert_eq!(place.footprint, FootPick::Drafted);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let placed = app.project.components.last().ok_or("no part")?;
+    assert_eq!(placed.pins.len(), 5);
+    assert!(placed.library_footprint.is_some());
+    let body: Value =
+        serde_json::from_str(placed.field("body").ok_or("no body")?).map_err(|e| e.to_string())?;
+    assert_eq!(body["family"], "sot");
+    assert_eq!(
+        body["height_mm"], 1.45,
+        "the 3D body has the datasheet's height"
+    );
+    let record = app
+        .project
+        .library
+        .parts
+        .iter()
+        .find(|p| Some(p.id) == placed.part)
+        .ok_or("the part record is linked")?;
+    assert_eq!(record.mpn, MPN);
+    assert_eq!(record.pins.len(), 5);
+    // The next time the same row is picked, the part is there already.
+    pick(&ctx, &mut app)?;
+    let place = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(place.symbol, SymbolPick::Drafted);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_must_find_a_value_the_page_text_does_not_hold() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    fill(&mut app)?;
+    window(&mut app)?.draft.package.height.value = Some(Span::exact(1.2));
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "a value not on its page blocks"
+    );
+    tap_id(&ctx, &mut app, "tab:Package")?;
+    assert!(paints_text_tall(
+        &ctx,
+        &mut app,
+        "The height is not in the text of page 40."
+    )?);
+    tap_id(&ctx, &mut app, "checkbox:I see Height on that page")?;
+    let open = window(&mut app)?;
+    assert!(
+        !open.review.is_ticked(&open.draft, Section::Package),
+        "the change reopens the page"
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the package sizes with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "tab:Pads")?;
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pads with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_types_a_pin_and_a_size_and_turns_to_their_pages() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    tap_id(&ctx, &mut app, "button:Add pin")?;
+    type_into(&ctx, &mut app, "textinput:Name in row #", "OUT")?;
+    let open = window(&mut app)?;
+    assert_eq!(open.draft.pins[0].name, "OUT");
+    fill(&mut app)?;
+    tap_id(&ctx, &mut app, "tab:Package")?;
+    type_into(&ctx, &mut app, "textinput:Height", "0.9 to 1.45")?;
+    let open = window(&mut app)?;
+    assert_eq!(
+        open.draft.package.height.value,
+        Some(Span::between(0.9, 1.45))
+    );
+    tap_id(&ctx, &mut app, "button:Show Height in the datasheet")?;
+    assert!(paints_text_tall(&ctx, &mut app, "of 53")?);
+    assert_eq!(window(&mut app)?.shown_page(), Some(40));
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_attaches_the_datasheet_in_the_browser() -> Result<(), String> {
+    let (ctx, app) = found()?;
+    let mut app = app.with_project_host(Box::new(pcbcraft_mcp::MemHost::new()));
+    app.part_draft.test_loader = Some(Arc::new(|_| Err("refused".into())));
+    pick(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Make from datasheet")?;
+    tap_id(&ctx, &mut app, "button:Attach PDF")?;
+    // The person picks the file while the window waits.
+    let mut host = pcbcraft_mcp::MemHost::new();
+    host.open_queue
+        .push(("ina180.pdf".into(), sheet_for(&ina180()?)));
+    app.host = Box::new(host);
+    let read = waits_until(&ctx, &mut app, |app| {
+        app.part_draft.open.as_ref().is_some_and(|o| o.text_ready())
+    });
+    assert!(read, "the picked file is read");
+    assert_eq!(window(&mut app)?.draft.sheet.name, "ina180.pdf");
+    Ok(())
+}
+
+#[test]
+fn saved_parts_survive_a_restart_and_unknown_entries_are_kept() -> Result<(), String> {
+    let mut state = crate::part_draft::State::default();
+    state.load(r#"[{"from": "a newer version"}]"#);
+    assert!(state.saved.is_empty());
+    let kept: Value = serde_json::from_str(&state.store()).map_err(|e| e.to_string())?;
+    assert_eq!(kept, json!([{"from": "a newer version"}]));
+    state.load("not json");
+    assert_eq!(kept.to_string(), state.store());
+    Ok(())
+}
+
+/// A model that gives the written answers, oldest first.
+fn model(replies: &[&str]) -> Arc<MemProvider> {
+    let replies = replies
+        .iter()
+        .map(|r| Ok(MemProvider::text_reply(r)))
+        .collect();
+    Arc::new(MemProvider::new(Protocol::OpenAi, replies))
+}
+
+#[test]
+fn a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    let asked = model(&[PINS_REPLY, PACKAGE_REPLY]);
+    app.part_draft.test_model = Some(asked.clone());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        tap_id(&ctx, &mut app, "button:Read with the assistant").is_err(),
+        "nothing is sent before the person agrees"
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(asked.requests(), 2);
+    let open = window(&mut app)?;
+    assert_eq!(open.draft.pins.len(), 5, "{}", open.note);
+    assert_eq!(open.draft.reader, "test model");
+    assert_eq!(open.shown_page(), Some(4), "the pin table is on screen");
+    assert_eq!(
+        open.draft.package.pitch.value,
+        Some(Span::exact(0.95)),
+        "{}",
+        open.note
+    );
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "an answer is never saved without the person"
+    );
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn an_answer_that_cannot_be_used_leaves_the_values_alone() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    fill(&mut app)?;
+    let before = window(&mut app)?.draft.pins.clone();
+    app.part_draft.test_model = Some(model(&["I cannot help with that."]));
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    assert!(paints_text_tall(
+        &ctx,
+        &mut app,
+        "The model's answer was not used"
+    )?);
+    assert_eq!(window(&mut app)?.draft.pins, before);
+    Ok(())
+}

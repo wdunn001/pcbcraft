@@ -156,10 +156,13 @@ impl App {
             TAB_ASSISTANT => {
                 assistant::settings::connections_card(self, ui);
                 ui.add_space(theme::SPACE[3]);
+                // The form opens right under the button that opened it.
                 assistant::settings::add_form(self, ui);
                 if self.assistant.dialog.is_some() {
                     ui.add_space(theme::SPACE[3]);
                 }
+                assistant::settings::knowledge_card(self, ui);
+                ui.add_space(theme::SPACE[3]);
                 assistant::settings::behaviour_card(self, ui);
             }
             _ => {}
@@ -182,6 +185,7 @@ impl App {
                 p.theme_system = fresh.theme_system;
                 p.accent = fresh.accent;
                 p.ui_scale = fresh.ui_scale;
+                p.high_contrast = fresh.high_contrast;
                 p.reduced_motion = fresh.reduced_motion;
                 p.grid = fresh.grid;
                 p.pad_labels = fresh.pad_labels;

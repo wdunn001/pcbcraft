@@ -64,12 +64,14 @@ pub enum GeneratedOutput {
 ///
 /// # Rules
 /// - Artifacts: runs only when `artifacts` is empty and `output_jobs` is not.
+/// - Pdf jobs: rewrites legacy `fab_drawing` records at `board.pdf` to `package`.
 /// - Sourcing: copies free-form `MPN`, `Manufacturer`, `Description` and supplier number
 ///   fields into the typed record (`Project::adopt_free_form_sourcing`); originals stay.
 /// - Ids start above the highest id in use.
 ///
 /// # Dependencies
-/// - `crates/doc/src/lib.rs` `Project::migrate_output_jobs_to_artifacts`.
+/// - `crates/doc/src/lib.rs` `Project::migrate_output_jobs_to_artifacts`,
+///   `Project::migrate_legacy_pdf_fab_drawing_artifacts`.
 ///
 /// # Do not
 /// - Call it after validation; `load` runs it before `validate`.
@@ -78,6 +80,7 @@ pub fn migrate_loaded_project(project: &mut Project) -> Result<(), String> {
         let mut next = project.ids().max().unwrap_or(0).saturating_add(1);
         project.migrate_output_jobs_to_artifacts(&mut next)?;
     }
+    project.migrate_legacy_pdf_fab_drawing_artifacts();
     project.adopt_free_form_sourcing();
     // Files from before component kinds were stored carry "library"; give
     // each part the kind its symbol and footprint imply.
@@ -1979,6 +1982,42 @@ mod generate_tests {
             err.contains("work area") || err.contains("outside"),
             "{err}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_board_with_no_holes() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let mut profile = crate::machine_profile::builtin_machine_profile(SNAPMAKER_A350T)?;
+        profile.mill.tool = vec![pcbcraft_doc::MillTool {
+            id: "drill-0.3".into(),
+            diameter_mm: 0.3,
+            feed_mm_min: 300.0,
+            plunge_mm_min: 100.0,
+            spindle_percent: 100.0,
+        }];
+        project.machine_profiles.push(profile);
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3"]
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("spindle"), "{err}");
         Ok(())
     }
 

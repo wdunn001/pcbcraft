@@ -11,6 +11,7 @@ mod http;
 mod prompt;
 mod provider;
 mod provider_backend;
+mod question;
 mod retrieval;
 mod script;
 mod steps;
@@ -50,8 +51,9 @@ pub use provider::{
     ModelProvider, ProviderKind, ThreadTransport, Transport,
 };
 pub use provider_backend::ProviderBackend;
+pub use question::ask;
 pub use retrieval::{
-    MODEL_TOOL_NAME, RETRIEVAL_KEY_ID, Retrieval, RetrievalConfig, SearchOutcome,
+    MODEL_TOOL_NAME, RETRIEVAL_KEY_ID, Retrieval, RetrievalConfig, SearchOutcome, activity_title,
     append_model_tool, pick_search_tool, register_tool_name, system_note_offered, test_retrieval,
 };
 pub use script::{CountingHttp, ScriptBackend};
