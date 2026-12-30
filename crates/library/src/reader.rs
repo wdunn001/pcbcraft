@@ -470,6 +470,7 @@ pub fn read_footprint(source: &str) -> Result<FootprintDefinition, Error> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: source[node.span.clone()].to_owned(),
         unsupported: Vec::new(),
         retained: Vec::new(),

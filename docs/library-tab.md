@@ -307,6 +307,26 @@ describe the files. **Shared part libraries** in the filter menu of the library 
 repository, or one archive in the browser. Nothing is sent. Add the folder with a pull request; it is marked
 `generated` until a person checks it there.
 
+## The circuit around a part
+
+A part can carry the circuit its datasheet asks for: a current-sense amplifier needs a shunt across its inputs and
+a capacitor at its supply. When such a part is placed on the schematic, the dialog lists those parts under **Parts to
+place with it**. Required ones are ticked, suggested ones are not. Type your own numbers, such as the largest
+current, and the sizes follow; the tooltip of a row shows its formula, and the row names the datasheet page.
+**Place** puts the part and the ticked parts on the page, connected to its pins.
+
+The chosen numbers stay with the part, so the checks work out the same sizes later. The checks report:
+
+- a required part that is missing, and one whose value does not fit;
+- a part farther from its pin than the datasheet asks;
+- sense tracks that carry other connections, or differ in length;
+- copper or parts in an area that must stay clear, such as under an antenna.
+
+The checks follow tracks, not filled areas, so a shunt joined to a wide pour is not judged. A part of a shared library
+gets its circuit from the open positions of its record. Only a position with one plain size between two pins can be
+placed; a range or a sentence stays text. The shunt of an amplifier with a known gain is sized from your current,
+the heat you allow and the output voltage.
+
 ## Part services
 
 Some services publish symbols, footprints and 3D models and do not let apps fetch them.

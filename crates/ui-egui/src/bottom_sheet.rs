@@ -763,7 +763,7 @@ impl App {
                 .find(|d| d.name == *name)
                 .cloned()
             {
-                self.library.editor.draft = Some(authoring::Draft::Footprint(def));
+                self.library.editor.draft = Some(authoring::Draft::footprint(def));
                 self.library_show_editor();
             }
             return;

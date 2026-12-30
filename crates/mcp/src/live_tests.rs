@@ -166,6 +166,34 @@ fn tools_that_change_the_shown_design_are_answered_by_the_window() -> Result<(),
 }
 
 #[test]
+fn a_picture_of_the_window_needs_a_window() -> Result<(), String> {
+    let dir = folder()?;
+    let (hub, link) = (private_hub()?, WindowLink::new(dir.path()));
+    let ask = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"screenshot","arguments":{"view":"window"}}});
+    let reply = link.handle(&hub, ask.clone()).ok_or("no reply")?;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(
+        reply
+            .to_string()
+            .contains("not connected to an open PCBCraft window")
+    );
+    let (_server, _session, calls) = window(dir.path())?;
+    let window = std::thread::spawn(move || {
+        let call = calls.recv_timeout(Duration::from_secs(20)).ok()?;
+        if !call.begin() {
+            return None;
+        }
+        let reply = crate::picture_result(b"png", "the window");
+        call.reply.send(reply).ok()?;
+        Some(call.name)
+    });
+    let reply = link.handle(&hub, ask).ok_or("no reply")?;
+    assert_eq!(window.join().ok().flatten().as_deref(), Some("screenshot"));
+    assert_eq!(reply["result"]["content"][0]["type"], "image", "{reply}");
+    Ok(())
+}
+
+#[test]
 fn a_file_left_by_a_window_that_crashed_is_skipped_and_cleaned_up() -> Result<(), String> {
     let dir = folder()?;
     let closed = {

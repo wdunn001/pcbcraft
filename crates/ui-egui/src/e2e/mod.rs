@@ -7,6 +7,7 @@ mod a11y_gate;
 mod acute_corner_drc;
 mod add_tool_preview;
 mod agent_access;
+mod ai_apps;
 mod analyze;
 mod artifact_rows;
 mod artifacts;

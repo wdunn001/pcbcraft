@@ -1,14 +1,13 @@
 //! Electrolytic and tantalum capacitor generators with polarity markings.
 //!
 //! # Rules
-//! - Electrolytic parts use radial two lead land patterns; tantalum uses chip two terminal.
+//! - Electrolytic parts use radial two lead land patterns; tantalum uses molded chip lands.
 //! - Pinouts are chosen by name; symbol pin numbers match the footprint pads you pick.
 //! - Voltage rating text is stored as entered; capacitance value is stored as farads internally.
 //! - Parts use generic names and keywords, not manufacturer part numbers.
 //!
 //! # Dependencies
 //! - crates/library/src/footprint_generate.rs (`generate_footprint`)
-//! - crates/library/src/ipc7351.rs (`generate_footprint_from_key`)
 //! - crates/library/src/passive_series.rs (`value_code`)
 //! - crates/library/src/pin_pad_map.rs (`auto_fill`, `validate_pin_pad_map`)
 //!
@@ -17,7 +16,6 @@
 
 use crate::footprint_check::expand_courtyard_to_fit;
 use crate::footprint_generate::{LandPatternDensity, LandPatternParams, generate_footprint};
-use crate::ipc7351::generate_footprint_from_key;
 use crate::passive_series::{PassiveKind, value_code};
 use crate::pin_pad_map::{auto_fill, validate_pin_pad_map};
 use crate::{
@@ -174,8 +172,14 @@ pub fn generate_tantalum(
     let volts = voltage_slug(&voltage)?;
     let pinout_slug = pinout.id;
     let generic_name = format!("GEN-TANT-{case_code}-{code}-{volts}V-{pinout_slug}");
+    let params = LandPatternParams {
+        name: generic_name.clone(),
+        body_length: key.body_length_mm,
+        body_width: key.body_width_mm,
+        ..LandPatternParams::default()
+    };
     let mut footprint =
-        generate_footprint_from_key(&key, LandPatternDensity::Nominal, &generic_name)?;
+        generate_footprint("tantalum_molded", LandPatternDensity::Nominal, &params)?;
     footprint.name.clone_from(&generic_name);
     apply_positive_mark(&mut footprint, pinout.positive_pad)?;
     let value_label = value_label_farads(value);

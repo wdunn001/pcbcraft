@@ -16,6 +16,10 @@
 | SolidCraft agent chat transcript | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/transcript.rs` and `turn.rs` |
 | SolidCraft agent chat test script backend | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/script.rs` |
 | SolidCraft window control for agents | https://github.com/bherbruck/solidcraft | ca999a7d; MIT OR Apache-2.0 | Adapted from `crates/control/src/auth.rs`, `apps/solidcraft/src/control_server.rs` and `crates/ui-egui/src/control_switch.rs` into `crates/mcp/src/live.rs` and `crates/ui-egui/src/agent_access.rs` |
+| SolidCraft assistant setup | https://github.com/bherbruck/solidcraft | ca999a7d; MIT OR Apache-2.0 | `crates/engine/src/agent_setup.rs` adapted into `crates/mcp/src/agent_setup.rs`; the command line launcher in `packaging/linux/AppRun` adapted into ours |
+| SolidCraft assistant window and start-up registration | https://github.com/bherbruck/solidcraft | ca999a7d; MIT OR Apache-2.0 | `crates/ui-egui/src/ai_connect.rs` and the Connect AI assistants window in `crates/ui-egui/src/help.rs` adapted into `crates/ui-egui/src/ai_apps.rs` |
+| SolidCraft short MCP tool list | https://github.com/bherbruck/solidcraft | ca999a7d; MIT OR Apache-2.0 | `crates/mcp/src/find.rs` and `CORE_TOOLS` in `crates/mcp/src/tools.rs` adapted into `crates/mcp/src/core_tools.rs` |
+| SolidCraft window picture for agents | https://github.com/bherbruck/solidcraft | ca999a7d; MIT OR Apache-2.0 | Settling and deadline behaviour of `crates/control-egui/src/screenshot.rs` adapted into `crates/ui-egui/src/agent_access.rs` |
 | SolidCraft agent chat API backend | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/api.rs` |
 | SolidCraft agent chat gate | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/gate.rs` |
 | SolidCraft agent chat ACP | https://github.com/bherbruck/solidcraft | 32558d0a; MIT OR Apache-2.0 | Adapted into `crates/assistant/src/acp/` |

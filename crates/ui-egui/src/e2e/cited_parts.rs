@@ -47,7 +47,12 @@ fn a_newcomer_places_rp2040_from_its_cited_card_on_the_schematic() -> Result<(),
         "the built-in part card opens its package choice"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    let spoken = t!("library.dock.part.place_at", mpn = "RP2040");
+    tap_id(
+        &ctx,
+        &mut app,
+        &format!("button:{}", super::audit::fold_label(&spoken)),
+    )?;
     settle(&ctx, &mut app);
     assert_eq!(
         app.project.components.len(),

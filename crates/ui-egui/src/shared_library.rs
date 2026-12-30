@@ -13,6 +13,7 @@
 //! - crates/ui-egui/src/sources.rs (transport and file store)
 //! - crates/ui-egui/src/path_chooser.rs
 use crate::a11y::Named;
+use crate::circuit_offer::Offer;
 use crate::library_dock::{Reply, spawn_read};
 use crate::path_chooser::Purpose;
 use crate::ui_kit::dialog::{self, Dialog, Outcome};
@@ -378,7 +379,12 @@ impl App {
 }
 
 /// What the place dialog says about the shared libraries' answer.
-pub(crate) fn answer_ui(ui: &mut egui::Ui, lookup: &Lookup, muted: egui::Color32) {
+pub(crate) fn answer_ui(
+    ui: &mut egui::Ui,
+    lookup: &Lookup,
+    offer: Option<&Offer>,
+    muted: egui::Color32,
+) {
     let line = |ui: &mut egui::Ui, text: String| {
         ui.add(egui::Label::new(crate::fonts::caption(text).color(muted)).wrap());
     };
@@ -413,7 +419,8 @@ pub(crate) fn answer_ui(ui: &mut egui::Ui, lookup: &Lookup, muted: egui::Color32
         let mut rows = part
             .positions
             .iter()
-            .filter(|p| p.required == required)
+            // The offer has its own row for a part that can be placed.
+            .filter(|p| p.required == required && !offer.is_some_and(|o| o.covers(&p.role)))
             .peekable();
         if rows.peek().is_some() {
             line(ui, heading);

@@ -72,6 +72,21 @@ impl App {
                         );
                     },
                 );
+                form_row(
+                    ui,
+                    FormWidth::Page,
+                    &t!("agents.apps.allow"),
+                    Some(&t!("agents.apps.allow.hint")),
+                    None,
+                    |ui| {
+                        checkbox(
+                            ui,
+                            &mut self.preferences.connect_ai_apps,
+                            &t!("agents.apps.allow"),
+                            &t!("agents.apps.allow.tip"),
+                        );
+                    },
+                );
                 let (words, colour) = match self.agent_access.status() {
                     Status::Off => (t!("agents.access.off"), t.muted),
                     Status::Listening => (t!("agents.access.on"), t.muted),
@@ -100,11 +115,29 @@ mod browser {
 mod desktop {
     use super::Status;
     use crate::{App, files_home};
-    use pcbcraft_mcp::{LiveServer, WindowCall, tool_reply};
+    use pcbcraft_mcp::{LiveServer, WindowCall, picture_result, tool_reply};
     use pcbcraft_text::t;
     use serde_json::{Value, json};
     use std::path::PathBuf;
-    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::Arc;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    /// Frames drawn before a picture is taken, so an edit made just before it is on screen.
+    const SETTLE_FRAMES: u32 = 3;
+    /// How long a picture may take. The channel itself waits longer, so this answer arrives.
+    const PICTURE_TIMEOUT: Duration = Duration::from_secs(8);
+    /// The longest side of a picture, in pixels; a larger window is scaled down to it.
+    const PICTURE_SIDE: u32 = 2000;
+
+    /// A picture of the window an agent waits for.
+    struct Picture {
+        reply: Sender<Value>,
+        asked: pcbcraft_clock::Instant,
+        frames: u32,
+        /// Marks the frame egui hands back as this one's.
+        mark: Arc<()>,
+    }
 
     /// The channel as the window holds it.
     #[derive(Default)]
@@ -117,6 +150,7 @@ mod desktop {
         error: Option<String>,
         /// The file and the revision in it that agents were last told.
         saved: (String, Option<u64>),
+        pictures: Vec<Picture>,
     }
 
     impl State {
@@ -133,6 +167,23 @@ mod desktop {
         pub(crate) fn port(&self) -> Option<u16> {
             self.running.as_ref().map(|(server, _)| server.port())
         }
+    }
+
+    /// The window's frame as a PNG no longer than [`PICTURE_SIDE`].
+    fn png(frame: &egui::ColorImage) -> Result<Vec<u8>, String> {
+        let side = |n: usize| u32::try_from(n).map_err(|e| e.to_string());
+        let (w, h) = (side(frame.size[0])?, side(frame.size[1])?);
+        let bytes = frame.pixels.iter().flat_map(|p| p.to_array()).collect();
+        let whole = image::RgbaImage::from_raw(w, h, bytes).ok_or("the frame is incomplete")?;
+        let mut picture = image::DynamicImage::from(whole);
+        if w.max(h) > PICTURE_SIDE {
+            picture = picture.thumbnail(PICTURE_SIDE, PICTURE_SIDE);
+        }
+        let mut out = std::io::Cursor::new(vec![]);
+        picture
+            .write_to(&mut out, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        Ok(out.into_inner())
     }
 
     impl App {
@@ -160,15 +211,75 @@ mod desktop {
                     Some((_, calls)) => calls.try_recv(),
                     None => return,
                 };
-                let Ok(call) = next else { return };
+                let Ok(call) = next else { break };
                 // Withdrawn while the window was busy: the agent was told it did not run.
                 if !call.begin() {
+                    continue;
+                }
+                if call.name == "screenshot" {
+                    self.agent_access.pictures.push(Picture {
+                        reply: call.reply,
+                        asked: pcbcraft_clock::instant_now(),
+                        frames: 0,
+                        mark: Arc::new(()),
+                    });
                     continue;
                 }
                 let answer = tool_reply(self.window_call(&call.name, &call.args));
                 self.tell_agents_the_file();
                 let _ = call.reply.send(answer);
             }
+            self.take_pictures(ctx);
+        }
+
+        /// Ask for the pictures that are due and answer the ones whose frame came.
+        ///
+        /// # Rules
+        /// - A minimised or covered window draws nothing, and the agent is told at once.
+        fn take_pictures(&mut self, ctx: &egui::Context) {
+            if self.agent_access.pictures.is_empty() {
+                return;
+            }
+            let (hidden, frames) = ctx.input(|i| {
+                let frames: Vec<_> = i
+                    .events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Screenshot {
+                            user_data, image, ..
+                        } => Some((user_data.data.clone()?, image.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                (i.viewport().visible() == Some(false), frames)
+            });
+            let revision = self.revision;
+            self.agent_access.pictures.retain_mut(|picture| {
+                let mine = frames.iter().find(|(mark, _)| {
+                    mark.downcast_ref::<Arc<()>>()
+                        .is_some_and(|m| Arc::ptr_eq(m, &picture.mark))
+                });
+                let answer = if let Some((_, image)) = mine {
+                    let caption = format!("the PCBCraft window; revision {revision}");
+                    match png(image) {
+                        Ok(bytes) => picture_result(&bytes, &caption),
+                        Err(e) => tool_reply(Err(e)),
+                    }
+                } else if hidden || picture.asked.elapsed() > PICTURE_TIMEOUT {
+                    tool_reply(Err("the PCBCraft window is minimised or covered, so it draws nothing to picture; use view schematic or pcb".into()))
+                } else {
+                    picture.frames += 1;
+                    if picture.frames == SETTLE_FRAMES {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                            egui::UserData::new(picture.mark.clone()),
+                        ));
+                    }
+                    return true;
+                };
+                let _ = picture.reply.send(answer);
+                false
+            });
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
 
         /// Pass on the window's file and saved revision when they changed.
@@ -201,6 +312,7 @@ mod desktop {
             self.agent_access.saved = Default::default();
             // Dropping the old one closes it and removes its file.
             self.agent_access.running = None;
+            self.agent_access.pictures.clear();
             if !wanted {
                 return;
             }

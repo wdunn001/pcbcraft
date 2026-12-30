@@ -7,9 +7,14 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`Session`, `commands()`)
 //! - crates/mcp/src/document_hub.rs (several open designs)
+//! - crates/mcp/src/agent_setup.rs (our entry in the assistants' own settings)
+//! - crates/mcp/src/core_tools.rs (the short tool list, find and call)
 //! - crates/mcp/src/live.rs (the open window's channel for outside agents)
 //! - crates/mcp/src/tool_files.rs (byte blobs for browser download)
 #![warn(missing_docs)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agent_setup;
+mod core_tools;
 mod document_hub;
 #[cfg(not(target_arch = "wasm32"))]
 mod gated_bridge;
@@ -17,6 +22,7 @@ mod gated_bridge;
 pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
+pub use core_tools::ToolSet;
 #[cfg(not(target_arch = "wasm32"))]
 pub use gated_bridge::{ToolRequest, start_gated_bridge};
 #[cfg(not(target_arch = "wasm32"))]
@@ -194,7 +200,7 @@ pub fn tool_list() -> Value {
         json!({"name":"open","description":"Open and validate a .pcbcraft project from the server host; replacement is undoable","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
         json!({"name":"save","description":"Atomically save the current project on the server host","inputSchema":object(json!({"path":{"type":"string"},"previous_path":{"type":"string"}}),&["path"])}),
         json!({"name":"export","description":"Export the supported PCB subset to a board interchange text file, or export a schematic/PCB preview as an SVG vector file or a PNG raster file","inputSchema":object(json!({"path":{"type":"string"},"format":{"type":"string","enum":["kicad_pcb","svg","png"]},"view":{"type":"string","enum":["schematic","pcb"]}}),&["path","format"])}),
-        json!({"name":"screenshot","description":"Return a PNG design preview from current session state (not a desktop UI screenshot)","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb"]}}),&["view"])}),
+        json!({"name":"screenshot","description":"Return a PNG picture. schematic and pcb draw the design and need no window; window is the open PCBCraft window as the person sees it","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb","window"]}}),&["view"])}),
     ];
     let mut engine_names = std::collections::HashSet::new();
     for tool in &tools {
@@ -316,6 +322,11 @@ fn title_for(name: &str) -> String {
 /// A successful tool result: the value as text and as structured content.
 pub(crate) fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+}
+/// A picture as a tool result, with a line of text beside it.
+pub fn picture_result(png: &[u8], caption: &str) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    json!({"content":[{"type":"image","mimeType":"image/png","data":data},{"type":"text","text":caption}],"isError":false})
 }
 /// A failed tool result that carries the reason as text.
 pub(crate) fn error_result(error: String) -> Value {
@@ -975,10 +986,12 @@ pub(crate) fn invoke_session(
         }
         "screenshot" => {
             let view = string(args, "view")?;
+            if view == "window" {
+                return Err("no window can be pictured here: this session is not connected to an open PCBCraft window. Turn on Let AI agents connect in Preferences, Assistant, or use view schematic or pcb".into());
+            }
             let bytes = pcbcraft_io::preview_png(&s.project, view)?;
-            return Ok(
-                json!({"content":[{"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(bytes)},{"type":"text","text":format!("{view} design preview; revision {}",s.revision)}],"isError":false}),
-            );
+            let caption = format!("{view} design preview; revision {}", s.revision);
+            return Ok(picture_result(&bytes, &caption));
         }
         command => s
             .execute_as(SessionActor::Agent, command, args.clone(), None)
@@ -1127,7 +1140,7 @@ pub fn handle_rpc(
             } else {
                 "2025-11-25"
             };
-            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Use inspect_design and list_commands before edits; batches are atomic. Check capability limits and checks.scope."})
+            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Read design.summary before edits; batches are atomic. Check capability limits and checks.scope."})
         }
         "ping" => json!({}),
         "tools/list" => tool_list(),
@@ -1237,8 +1250,21 @@ pub fn serve(
     connect: Option<&str>,
     bridge_token: Option<&str>,
 ) -> Result<(), String> {
+    serve_tools(reader, writer, hub, connect, bridge_token, ToolSet::All)
+}
+/// [`serve`], listing only the tools in `tools`.
+pub fn serve_tools(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    hub: &DocumentHub,
+    connect: Option<&str>,
+    bridge_token: Option<&str>,
+    tools: ToolSet,
+) -> Result<(), String> {
     serve_with(reader, writer, |request| {
-        handle_rpc(hub, request, connect, bridge_token)
+        tools.answer(request, |request| {
+            handle_rpc(hub, request, connect, bridge_token)
+        })
     })
 }
 /// The loop behind [`serve`]: `answer` gets each request once the session is initialized.

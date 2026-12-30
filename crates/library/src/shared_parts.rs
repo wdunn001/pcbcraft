@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+mod companions;
 mod repository;
 mod write;
 pub use repository::Repository;
@@ -399,6 +400,7 @@ impl SharedPart {
                 })
                 .collect(),
             layout_notes,
+            circuit: companions::circuit(&record, symbol),
             verification: Verification::default(),
             mpn_source: MpnSource::Library,
             attribution: vec![if generator.is_empty() {

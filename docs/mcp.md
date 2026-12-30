@@ -20,7 +20,55 @@ tool failures as `isError` responses. Messages are capped at 1 MiB. Until a
 successful `initialize`, the stdio server answers every request except `initialize` and
 `ping` with error -32002; notifications get no reply.
 
-Example client configuration after `cargo build -p pcbcraft-cli`:
+### Set up the assistants on this computer
+
+In the app: Help, **Connect AI assistants**. Each assistant found has a Connect button, which adds
+the `pcbcraft` entry and turns on **Let AI agents connect**, so the assistant works in the open
+window. Disconnect takes the entry out, and turns window access off when no other assistant is
+connected.
+
+The app also adds the entry by itself each time it starts, to every assistant found except those
+disconnected in that window. This gives an assistant the command only; window access stays off
+until it is turned on. Preferences, Assistant, **Make PCBCraft available to AI apps on this
+computer** turns this off and takes the entries out. A development build never does it.
+
+From a terminal:
+
+```sh
+pcbcraft-cli mcp setup             # every assistant found
+pcbcraft-cli mcp setup --dry-run   # say what would change, write nothing
+pcbcraft-cli mcp setup --client opencode
+pcbcraft-cli mcp setup --remove
+```
+
+This adds one entry named `pcbcraft`, with the path of this `pcbcraft-cli`, to each assistant whose
+settings folder exists:
+
+| `--client` | File |
+| --- | --- |
+| `opencode` | `~/.config/opencode/opencode.json`, or `opencode.jsonc` when only that exists |
+| `claude-desktop` | `claude_desktop_config.json` in the app's settings folder |
+| `claude-code` | `~/.claude.json` |
+| `cursor` | `~/.cursor/mcp.json` |
+| `codex` | `~/.codex/config.toml`, or in `CODEX_HOME` |
+| `gemini` | `~/.gemini/settings.json` |
+| `copilot` | `~/.copilot/mcp-config.json` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` |
+| `zed` | `~/.config/zed/settings.json` |
+| `vscode` | `mcp.json` in the user settings folder |
+| `muse` | `~/.config/muse/settings.json` |
+| `atomcode` | `~/.atomcode/mcp.json`, or in `ATOMCODE_HOME` |
+
+- Comments, other servers and other settings stay as they are. The version before the change is
+  kept beside the file as `NAME.bak`.
+- An entry that points at another copy of `pcbcraft-cli` is updated. An entry with other arguments
+  or another program is yours and is left alone, also by `--remove`.
+- A file that does not parse is reported and left alone, and an entry to paste is printed.
+- From the AppImage the entry names `~/.local/bin/pcbcraft-cli`, a small launcher the AppImage
+  writes when it starts. From the Flatpak it runs `flatpak run --command=pcbcraft-cli`. The Flatpak
+  cannot see the assistants' own folders, so there setup prints the entry to paste.
+
+Restart an assistant that is running for it to see the entry. To write the entry by hand:
 
 ```json
 {
@@ -46,6 +94,9 @@ change and can undo it.
 - A request without the token is refused with error `-32001` and runs nothing.
 - `open`, `save`, `new_design` and `sample_design` are answered by the window itself, so its title
   and file follow. The other tools also work while the window is minimised.
+- `screenshot` with `view: "window"` returns a PNG of the window as the person sees it, at most 2000
+  pixels on its longer side. A minimised window, or a session with no window, gets an error that
+  says so; `schematic` and `pcb` draw the design without a window.
 - With several windows, the one that turned the setting on last is used.
 - With no window, the tools work on a private design. Once that design has edits the session stays
   on it. Once a session has used a window and the window goes away, calls fail and say why, until a
@@ -306,6 +357,21 @@ follows `sim.dc`.
 `sim.tran` is listed with its parameters (`t_end`, `step`, `method`, `probes`) and their bounds,
 but it is not built yet (#482): a call inside the bounds returns an error that says so. No
 waveform is produced until then.
+
+## The tool list
+
+`pcbcraft-cli mcp` lists 15 tools, about 10 KB, instead of the full list of over 600 tools and
+400 KB, which would fill much of a model's memory. The 15 are the usual ones (`design.summary`,
+`inspect_design`, `checks`, `screenshot`, `batch`, `dry_run`, `undo`, `redo`, `new_design`, `open`,
+`save`, `export`, `help.term`) and two that reach everything else:
+
+- `find_commands {query, limit?}` gives the best matches for a few words, each with its name,
+  description and input schema. `limit` is 5 unless given, 25 at most.
+- `call_command {name, params}` runs one. It is turned into a plain call of that tool, so its own
+  checks apply, and the desktop assistant asks for approval by its real name.
+
+Any tool can still be called by its own name. `--all-tools`, or `PCBCRAFT_MCP_ALL_TOOLS=1`, lists
+them all. The same holds for `--connect` and `--http`. The code is `crates/mcp/src/core_tools.rs`.
 
 ## Limits
 

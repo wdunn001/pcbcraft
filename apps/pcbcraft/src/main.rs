@@ -100,6 +100,13 @@ fn sheet_capture_flags(args: &[String]) -> (bool, Option<String>) {
     (open_bottom, page)
 }
 
+/// The `pcbcraft-cli` beside this program: the command AI assistants are given.
+fn command_line_tool() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = exe.canonicalize().unwrap_or(exe);
+    exe.with_file_name(format!("pcbcraft-cli{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Parses the arguments, starts the control bridge when asked and runs the window.
 fn main() -> eframe::Result {
     system_language::apply_display_language_hint();
@@ -275,7 +282,12 @@ fn main() -> eframe::Result {
                     }))
                     .with_cloud_service(cloud, share);
             }
-            Ok(Box::new(app.with_host(host::host()).with_agent_access()))
+            let homes = pcbcraft_engine::user_config::ClientHomes::from_environment();
+            Ok(Box::new(
+                app.with_host(host::host())
+                    .with_agent_access()
+                    .with_ai_apps(homes, &command_line_tool(), !cfg!(debug_assertions)),
+            ))
         }),
     )
 }
