@@ -136,7 +136,7 @@ impl App {
                             group_name: Some(&group),
                         },
                     );
-                    let reset = |ui: &mut egui::Ui| {
+                    let mut reset = |ui: &mut egui::Ui| {
                         if button::secondary_button(
                             ui,
                             Some(icons::REFRESH),

@@ -14,7 +14,7 @@
 //! - Nest a card inside a card.
 use crate::fonts;
 use crate::theme::{self, RADIUS_CARD};
-use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Stroke, Ui, Vec2};
+use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Stroke, Ui};
 
 /// Height of a card header in points.
 pub const CARD_HEADER_HEIGHT: f32 = 44.0;
@@ -128,6 +128,7 @@ fn card_with_margin<R>(
 mod tests {
     use super::*;
     use crate::ui_kit::testing::{context, frame};
+    use egui::Vec2;
 
     /// The header is 44 high, so the card is at least that tall.
     #[test]
