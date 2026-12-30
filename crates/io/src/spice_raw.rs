@@ -92,17 +92,22 @@ pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
     parse_plot(header_text, payload)
 }
 
+const BINARY_MARKERS: &[&[u8]] = &[
+    b"\nBinary:\n",
+    b"\r\nBinary:\r\n",
+    b"\nBinary:\r\n",
+    b"\r\nBinary:\n",
+];
+
 fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
-    let needle = b"\nBinary:\n";
-    if let Some(at) = find_subslice(bytes, needle) {
-        let header = std::str::from_utf8(&bytes[..at])
+    if let Some((header_end, payload_start)) = find_binary_section(bytes) {
+        let header = std::str::from_utf8(&bytes[..header_end])
             .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
             .to_string();
-        let start = at + needle.len();
-        if start > bytes.len() {
+        if payload_start > bytes.len() {
             return Err("the raw file ends inside the Binary marker".to_string());
         }
-        return Ok((header, &bytes[start..]));
+        return Ok((header, &bytes[payload_start..]));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
@@ -111,6 +116,12 @@ fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn find_binary_section(bytes: &[u8]) -> Option<(usize, usize)> {
+    BINARY_MARKERS
+        .iter()
+        .find_map(|needle| find_subslice(bytes, needle).map(|at| (at, at + needle.len())))
 }
 
 fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
@@ -163,11 +174,16 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
             HeaderMode::Variables => {
                 if line.starts_with("Binary:") {
-                    return Err("Binary must start the payload section".to_string());
+                    return Err(
+                        "Binary belongs after the Variables table, not inside it".to_string()
+                    );
                 }
-                variables.push(parse_variable_line(line)?);
+                variables.push(parse_variable_line(line, variables.len())?);
             }
             HeaderMode::ValuesTail => {
+                if line.starts_with("Plotname:") || line.starts_with("Title:") {
+                    break;
+                }
                 let block = values_block.get_or_insert_with(String::new);
                 if !block.is_empty() {
                     block.push('\n');
@@ -202,13 +218,13 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
         }
         read_ascii_values(&text, n_vars, n_points, complex)?
     } else if !binary.is_empty() {
-        if binary.len() != need_bytes {
+        if binary.len() < need_bytes {
             return Err(format!(
                 "the raw binary payload is {} bytes but needs {need_bytes}",
                 binary.len()
             ));
         }
-        read_binary_columns(binary, n_vars, n_points, complex)?
+        read_binary_columns(&binary[..need_bytes], n_vars, n_points, complex)?
     } else {
         return Err("the raw file has no Values or Binary data".to_string());
     };
@@ -255,7 +271,7 @@ fn check_counts(n_vars: usize, n_points: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
+fn parse_variable_line(line: &str, expected_index: usize) -> Result<SpiceRawVariable, String> {
     let trimmed = line.trim();
     let mut parts = trimmed.split_whitespace();
     let index = parts
@@ -263,6 +279,11 @@ fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
         .ok_or("a variable line is empty".to_string())?
         .parse::<u32>()
         .map_err(|_| "a variable index is not an integer".to_string())?;
+    if index as usize != expected_index {
+        return Err(format!(
+            "variable index {index} is out of order; expected {expected_index}"
+        ));
+    }
     let name = parts
         .next()
         .ok_or("a variable line has no name".to_string())?
@@ -271,12 +292,26 @@ fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
     Ok(SpiceRawVariable { index, name, kind })
 }
 
+fn max_ascii_points_in_text(text: &str, n_vars: usize) -> usize {
+    if n_vars == 0 {
+        return 0;
+    }
+    let line_count = text.lines().filter(|line| !line.trim().is_empty()).count();
+    line_count / n_vars
+}
+
 fn read_ascii_values(
     text: &str,
     n_vars: usize,
     n_points: usize,
     complex: bool,
 ) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let max_fit = max_ascii_points_in_text(text, n_vars);
+    if n_points > max_fit {
+        return Err(format!(
+            "the Values section has room for at most {max_fit} points but the header names {n_points}"
+        ));
+    }
     let mut columns = vec![Vec::with_capacity(n_points); n_vars];
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     for point in 0..n_points {

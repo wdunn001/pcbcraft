@@ -172,6 +172,64 @@ fn a_large_ascii_values_section_reads_back() -> Result<(), String> {
 }
 
 #[test]
+fn a_binary_file_with_crlf_line_endings_is_read() -> Result<(), String> {
+    let bytes = load("op_point_binary.raw")?;
+    let crlf = bytes
+        .as_slice()
+        .windows(b"\nBinary:\n".len())
+        .position(|w| w == b"\nBinary:\n")
+        .ok_or("fixture has no Binary marker")?;
+    let mut with_crlf = Vec::new();
+    with_crlf.extend_from_slice(&bytes[..crlf]);
+    with_crlf.extend_from_slice(b"\r\nBinary:\r\n");
+    with_crlf.extend_from_slice(&bytes[crlf + b"\nBinary:\n".len()..]);
+    assert_plot_matches(&with_crlf, "Operating Point", false)?;
+    Ok(())
+}
+
+#[test]
+fn a_short_ascii_file_that_names_many_points_is_refused_early() -> Result<(), String> {
+    let text = "Title: tiny\nPlotname: Transient Analysis\nFlags: real forward\nNo. Variables: 1\nNo. Points: 1000000\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n";
+    let err = read_spice_raw(text.as_bytes()).unwrap_err();
+    if !err.contains("room for at most") {
+        return Err(format!("unexpected error: {err}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_with_two_plots_behaves_as_documented() -> Result<(), String> {
+    let first = load("op_point_values.raw")?;
+    let first_text = std::str::from_utf8(&first).map_err(|_| "utf8")?;
+    let second = load("tran_values.raw")?;
+    let second_text = std::str::from_utf8(&second).map_err(|_| "utf8")?;
+    let mut both = String::new();
+    both.push_str(first_text.trim_end());
+    both.push('\n');
+    both.push_str(second_text.trim_start());
+    let plot = read_spice_raw(both.as_bytes())?;
+    if plot.plot_name != "Operating Point" {
+        return Err(format!("wanted first plot, got {:?}", plot.plot_name));
+    }
+    if plot.point_count() != 1 {
+        return Err("first plot should have one point".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn variables_out_of_order_are_refused() -> Result<(), String> {
+    let bytes = load("op_point_values.raw")?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "fixture is not utf8")?;
+    let bad = text.replace("\t0\tv(1)", "\t1\tv(1)");
+    let err = read_spice_raw(bad.as_bytes()).unwrap_err();
+    if !err.contains("out of order") {
+        return Err(format!("unexpected error: {err}"));
+    }
+    Ok(())
+}
+
+#[test]
 fn an_oversized_header_is_refused() -> Result<(), String> {
     let mut lines = String::from("Title: big header\n");
     for k in 0..5000 {
