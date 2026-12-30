@@ -1937,10 +1937,19 @@ fn a_newcomer_sees_rulers_counting_up_from_zero() -> Result<(), String> {
     app.change_tab(Tab::Pcb);
     app.needs_fit = true;
     let ctx = egui::Context::default();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let zero = painted_text_at(&ctx, &mut app, "0")?
+    // The side panels settle over the first frames, and the canvas moves with them.
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    // Only the left ruler strip counts: the Layers tree and the top ruler paint numbers too.
+    let canvas = app.canvas_rect;
+    let ruler = crate::canvas::RULER_SIZE;
+    let on_left_ruler = |at: egui::Pos2| {
+        at.x >= canvas.left() && at.x <= canvas.left() + ruler && at.y > canvas.top() + ruler
+    };
+    let zero = leftmost_painted_text_center_filtered(&ctx, &mut app, "0", on_left_ruler)?
         .ok_or_else(|| format!("the left ruler shows a 0 tick label: {}", app.message))?;
-    let ten = painted_text_at(&ctx, &mut app, "10")?
+    let ten = leftmost_painted_text_center_filtered(&ctx, &mut app, "10", on_left_ruler)?
         .ok_or_else(|| format!("the left ruler shows a 10 tick label: {}", app.message))?;
     assert!(
         ten.y < zero.y,
