@@ -6106,6 +6106,7 @@ library.drop.note.tip = Se guarda con este proyecto junto a la pieza importada.
 library.drop.default_note = Añadido a mano desde una descarga; revisa las condiciones del proveedor
 library.drop.not_library = {file} no es un archivo de biblioteca. Suelta un archivo de símbolo o de huella.
 library.drop.unreadable = No se pudo leer {file}: {why}
+library.drop.more_notes = Otras notas: {count}.
 open.loading.name = Abriendo el proyecto
 open.loading.step.reading = Leyendo el archivo
 open.loading.step.building = Construyendo el diseño

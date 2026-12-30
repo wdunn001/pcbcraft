@@ -6043,6 +6043,7 @@ library.drop.note.tip = Conservée avec ce projet à côté du composant import�
 library.drop.default_note = Ajouté à la main depuis un téléchargement ; vérifiez les conditions du fournisseur
 library.drop.not_library = {file} n'est pas un fichier de bibliothèque. Déposez un fichier de symbole ou d'empreinte.
 library.drop.unreadable = Impossible de lire {file} : {why}
+library.drop.more_notes = Autres notes : {count}.
 open.loading.name = Ouverture du projet
 open.loading.step.reading = Lecture du fichier
 open.loading.step.building = Construction de la conception
