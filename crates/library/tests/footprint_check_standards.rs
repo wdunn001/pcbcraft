@@ -256,6 +256,19 @@ fn zigzag_header() -> FootprintDefinition {
     )
 }
 
+fn dpak_with_tab_numbered_two() -> FootprintDefinition {
+    let mut tab = smd_pad("2", 2.3, 0.0);
+    tab.size = Point::new(2.15, 3.25);
+    bare_footprint(
+        vec![
+            smd_pad("1", -2.3, -3.4),
+            tab,
+            smd_pad("3", -2.3, 3.4),
+        ],
+        vec![],
+    )
+}
+
 fn single_row_header() -> FootprintDefinition {
     bare_footprint(
         vec![
@@ -266,6 +279,14 @@ fn single_row_header() -> FootprintDefinition {
         ],
         vec![],
     )
+}
+
+#[test]
+fn a_dpak_with_the_tab_numbered_two_gives_no_order_warning() {
+    assert!(!has_code(
+        &check_footprint(&dpak_with_tab_numbered_two()),
+        "lib_pin_order_clockwise"
+    ));
 }
 
 #[test]
@@ -296,11 +317,14 @@ fn correct_packages_give_no_order_finding() -> Result<(), String> {
         ("sot", 0.95, 3, (2.9, 1.3), 0.0),
         ("qfp", 0.5, 48, (7.0, 7.0), 9.0),
     ] {
-        let def = generated_package(family, pitch, count, body, span)?;
-        assert!(
-            !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
-            "{family} must not warn"
-        );
+        for degrees in [0.0, 90.0, 180.0, 270.0] {
+            let mut def = generated_package(family, pitch, count, body, span)?;
+            rotate_pads(&mut def, degrees);
+            assert!(
+                !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
+                "{family} at {degrees} degrees must not warn"
+            );
+        }
     }
     for id in builtin_ids() {
         let file = load_builtin(id).map_err(|e| format!("{id}: {e}"))?;
@@ -314,6 +338,21 @@ fn correct_packages_give_no_order_finding() -> Result<(), String> {
                 package.id
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mirrored_six_pin_sot_warns_at_every_rotation() -> Result<(), String> {
+    let mut mirrored = generated_package("sot", 0.95, 6, (2.9, 1.6), 0.0)?;
+    mirror_x(&mut mirrored);
+    for degrees in [0.0, 90.0, 180.0, 270.0] {
+        let mut rotated = mirrored.clone();
+        rotate_pads(&mut rotated, degrees);
+        assert!(
+            has_code(&check_footprint(&rotated), "lib_pin_order_clockwise"),
+            "mirrored six pin sot at {degrees} degrees must warn"
+        );
     }
     Ok(())
 }

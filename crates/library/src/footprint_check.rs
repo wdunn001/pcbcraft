@@ -9,7 +9,7 @@
 //! - crates/library/src/footprint_pad_outline.rs `pad_outline_closed`, `pad_outlines_overlap`
 //! - crates/geom/src/lib.rs segment and polygon helpers
 use crate::footprint_pad_outline::{pad_outline_closed, pad_outlines_overlap};
-use crate::{FootprintDefinition, Graphic, Model3D};
+use crate::{FootprintDefinition, FootprintPad, Graphic, Model3D};
 use pcbcraft_geom::{Point, point_in_polygon, polygon_edges, segments_cross};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -297,6 +297,91 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
     );
 }
 
+fn pad_area(pad: &FootprintPad) -> f64 {
+    pad.size.x * pad.size.y
+}
+
+/// Skip clockwise pin-order checks for one tab beside a single lead row.
+///
+/// # Rules
+/// - Needs at least two smaller decimal pads in one line and one clearly larger tab
+///   pad offset from that line, judged from pad size and position.
+///
+/// # Do not
+/// - Treat a dual-row package or equal-sized pads as a tab row.
+fn is_single_lead_row_with_tab(def: &FootprintDefinition) -> bool {
+    let mut numbered: Vec<&FootprintPad> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for pad in &def.pads {
+        if pad.pad_type == "unplated" {
+            continue;
+        }
+        let Ok(value) = pad.number.parse::<u32>() else {
+            continue;
+        };
+        if value == 0 || !seen.insert(value) {
+            continue;
+        }
+        numbered.push(pad);
+    }
+    if numbered.len() < 3 {
+        return false;
+    }
+    let Some(tab) = numbered
+        .iter()
+        .copied()
+        .max_by(|a, b| pad_area(a).total_cmp(&pad_area(b)))
+    else {
+        return false;
+    };
+    let tab_area = pad_area(tab);
+    let leads: Vec<&FootprintPad> = numbered
+        .iter()
+        .copied()
+        .filter(|pad| pad.number != tab.number)
+        .collect();
+    if leads.len() < 2 {
+        return false;
+    }
+    let max_lead_area = leads
+        .iter()
+        .map(|pad| pad_area(pad))
+        .fold(0.0_f64, f64::max);
+    if tab_area < max_lead_area * 1.5 {
+        return false;
+    }
+    let pitch = numbered
+        .iter()
+        .map(|pad| pad.size.x.max(pad.size.y))
+        .fold(0.0_f64, f64::max)
+        .max(0.25);
+    let row_tol = pitch * 0.6;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pad in &leads {
+        min_x = min_x.min(pad.position.x);
+        max_x = max_x.max(pad.position.x);
+        min_y = min_y.min(pad.position.y);
+        max_y = max_y.max(pad.position.y);
+    }
+    let x_span = max_x - min_x;
+    let y_span = max_y - min_y;
+    let row_is_vertical = x_span <= row_tol && y_span > row_tol;
+    let row_is_horizontal = y_span <= row_tol && x_span > row_tol;
+    if !row_is_vertical && !row_is_horizontal {
+        return false;
+    }
+    if row_is_vertical {
+        let row_x = (min_x + max_x) * 0.5;
+        (tab.position.x - row_x).abs() >= pitch
+    } else {
+        let row_y = (min_y + max_y) * 0.5;
+        (tab.position.y - row_y).abs() >= pitch
+    }
+}
+
 /// Warn when decimal pad numbers wind clockwise around the body centre.
 ///
 /// # Rules
@@ -305,8 +390,8 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
 /// - Uses the first pad per decimal number, drops unplated pads and pads
 ///   near the centroid (typical exposed thermal pads).
 /// - Fires only when every step in number order turns clockwise and the
-///   steps add to one full turn, so zigzag headers, ball grids and short
-///   rows are skipped.
+///   steps add to one full turn, so zigzag headers, ball grids, short rows
+///   and one lead row plus a tab are skipped.
 ///
 /// # Dependencies
 /// - crates/library/src/lib.rs `FootprintDefinition`, `FootprintPad`
@@ -314,7 +399,8 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
 /// # Do not
 /// - Treat a non monotonic sequence as clockwise; partial turns stay silent.
 fn check_pin_order(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {
-    const TURN_SLACK: f64 = 0.35;
+    /// Rounding slack only; a full clockwise loop always sums to one turn.
+    const TURN_SLACK: f64 = 1e-3;
     let mut numbered: Vec<(u32, Point)> = Vec::new();
     let mut seen = BTreeSet::new();
     for pad in &def.pads {
@@ -331,6 +417,9 @@ fn check_pin_order(def: &FootprintDefinition, findings: &mut Vec<FootprintFindin
     }
     numbered.sort_by_key(|(n, _)| *n);
     if numbered.len() < 3 {
+        return;
+    }
+    if is_single_lead_row_with_tab(def) {
         return;
     }
     let count = numbered.len() as f64;
