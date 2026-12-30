@@ -3,6 +3,7 @@
 //! # Rules
 //! - Draw icons only through the helpers in this file.
 //! - `icon_button` requires a tooltip. The tooltip is the screen-reader name.
+//! - `icon_button_named` keeps a short spoken name and a longer hover tip.
 //!
 //! # Dependencies
 //! - assets/icons/ui (SVG files)
@@ -89,6 +90,7 @@ static ICONS: &[(&str, &[u8])] = &[
     icon!("rotate"),
     icon!("rotate-ccw"),
     icon!("view-top"),
+    icon!("view-bottom"),
     icon!("view-front"),
     icon!("view-side"),
     icon!("route"),
@@ -189,6 +191,18 @@ pub(crate) fn icon_button(ui: &mut Ui, name: &str, tip: &str, selected: bool) ->
     icon_button_sized(ui, name, tip, selected, 26.0)
 }
 
+/// Like [`icon_button`], but `name` is the short screen-reader label and `tip`
+/// is the longer hover text.
+pub(crate) fn icon_button_named(
+    ui: &mut Ui,
+    icon: &str,
+    name: &str,
+    tip: &str,
+    selected: bool,
+) -> Response {
+    icon_button_named_sized(ui, icon, name, tip, selected, 26.0)
+}
+
 /// An icon-only button of a given side, for dense rows of toggles. The side
 /// must stay at least `targets::MIN_TARGET`.
 pub(crate) fn icon_button_sized(
@@ -198,11 +212,22 @@ pub(crate) fn icon_button_sized(
     selected: bool,
     side: f32,
 ) -> Response {
-    let button = egui::Button::image(image(ui, name, ICON_SIZE, selected))
+    icon_button_named_sized(ui, name, tip, tip, selected, side)
+}
+
+pub(crate) fn icon_button_named_sized(
+    ui: &mut Ui,
+    icon: &str,
+    name: &str,
+    tip: &str,
+    selected: bool,
+    side: f32,
+) -> Response {
+    let button = egui::Button::image(image(ui, icon, ICON_SIZE, selected))
         .selected(selected)
         .min_size(Vec2::splat(side.max(crate::targets::MIN_TARGET)));
     let response = ui.add(button).on_hover_text(tip);
-    crate::a11y::name_control(&response, tip, Some(selected));
+    crate::a11y::name_control(&response, name, Some(selected));
     response
 }
 

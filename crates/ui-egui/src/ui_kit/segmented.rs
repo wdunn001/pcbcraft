@@ -58,13 +58,19 @@ impl<'a> Segment<'a> {
     }
 }
 
-/// Layout and accessibility options for [`segmented`].
+/// Layout and accessibility options for [`segmented_styled`].
+///
+/// Why: one control supports full-width filters, named radio groups, and no default selection.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SegmentedStyle<'a> {
     /// Stretch the track to the full width of the parent.
     pub full_width: bool,
     /// Screen-reader name for the radio group, for example "Show".
     pub group_name: Option<&'a str>,
+    /// When `selected` equals this, no item is drawn as chosen.
+    pub none_selected: Option<usize>,
+    /// Clicks on the item that is already selected still set `changed()`.
+    pub reselectable: bool,
 }
 
 /// The id of the whole control built with `salt` inside `ui`.
@@ -129,7 +135,10 @@ fn next_enabled(current: usize, items: &[Segment<'_>], step: i32) -> usize {
     if enabled.is_empty() {
         return current.min(items.len().saturating_sub(1));
     }
-    let pos = enabled.iter().position(|&i| i == current).unwrap_or(0);
+    let Some(pos) = enabled.iter().position(|&i| i == current) else {
+        // `none_selected`: treat any arrow as picking the first enabled item.
+        return enabled[0];
+    };
 
     if step >= 0 {
         enabled[(pos + 1).min(enabled.len() - 1)]
@@ -213,19 +222,35 @@ pub fn segmented_styled(
     if count == 0 {
         return ui.allocate_response(Vec2::ZERO, Sense::hover());
     }
-    *selected = (*selected).min(count - 1);
-    if items[*selected].disabled.is_some()
-        && let Some(&first) = enabled_indices(items).first()
-    {
-        *selected = first;
+    if style.none_selected.is_none() && *selected >= count {
+        *selected = count - 1;
     }
+    let none = style.none_selected.unwrap_or(count);
+    let highlighting = *selected < count;
+    if highlighting {
+        *selected = (*selected).min(count - 1);
+        if items[*selected].disabled.is_some()
+            && let Some(&first) = enabled_indices(items).first()
+        {
+            *selected = first;
+        }
+    } else if *selected != none {
+        *selected = none;
+    }
+    let paint_selected = if highlighting { *selected } else { none };
     // A full width track is as wide as the room it is given. That decides labels or icons.
     let panel_width = if style.full_width {
         ui.available_width()
     } else {
         ui.max_rect().width()
     };
-    let icons_only = panel_width < ICON_ONLY_BREAK && items.iter().all(|s| s.icon.is_some());
+    // A content sized track also drops to icons when its labels would not fit.
+    let too_wide = || {
+        let labelled = widths(ui, items, usize::MAX, false, panel_width, 0.0);
+        labelled.iter().sum::<f32>() + 2.0 * TRACK_PADDING > panel_width
+    };
+    let icons_only = items.iter().all(|s| s.icon.is_some())
+        && (panel_width < ICON_ONLY_BREAK || (!style.full_width && too_wide()));
     let total = if style.full_width {
         ui.available_width()
     } else {
@@ -235,7 +260,16 @@ pub fn segmented_styled(
     let id = group_id(ui, &salt);
     let (track, _track_slot) =
         ui.allocate_exact_size(Vec2::new(total.max(0.0), TRACK_HEIGHT), Sense::hover());
-    let w = widths(ui, items, *selected, icons_only, panel_width, track.width());
+    let w = widths(
+        ui,
+        items,
+        paint_selected,
+        icons_only,
+        panel_width,
+        track.width(),
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(id.with("seg_widths"), w.clone()));
     let mut rects = Vec::with_capacity(count);
     let mut x = track.min.x + TRACK_PADDING;
     for width in &w {
@@ -250,15 +284,25 @@ pub fn segmented_styled(
         id,
         Sense::click().union(Sense::focusable_noninteractive()),
     );
-    let group_label = style
-        .group_name
-        .map(str::to_owned)
-        .unwrap_or_else(|| items[*selected].label.to_owned());
+    let group_label = style.group_name.map(str::to_owned).unwrap_or_else(|| {
+        if highlighting {
+            items[*selected].label.to_owned()
+        } else {
+            items
+                .first()
+                .map(|item| item.label.to_owned())
+                .unwrap_or_default()
+        }
+    });
     outer.widget_info(|| {
         WidgetInfo::labeled(
             WidgetType::RadioButton,
             true,
-            format!("{group_label}, {} of {}", *selected + 1, count),
+            if highlighting {
+                format!("{group_label}, {} of {}", *selected + 1, count)
+            } else {
+                group_label.clone()
+            },
         )
     });
     if outer.has_focus() {
@@ -294,15 +338,24 @@ pub fn segmented_styled(
                 2 => enabled_indices(items).last().copied(),
                 -1 => Some(next_enabled(*selected, items, -1)),
                 1 => Some(next_enabled(*selected, items, 1)),
-                0 => Some(*selected),
+                0 => {
+                    if *selected < count {
+                        Some(*selected)
+                    } else {
+                        enabled_indices(items).first().copied()
+                    }
+                }
                 _ => None,
             };
             if let Some(i) = target
+                && i < count
                 && items[i].disabled.is_none()
-                && i != *selected
             {
-                *selected = i;
-                outer.mark_changed();
+                let reselect = step == 0 && style.reselectable;
+                if i != *selected || reselect {
+                    *selected = i;
+                    outer.mark_changed();
+                }
             }
         }
     }
@@ -310,9 +363,12 @@ pub fn segmented_styled(
         && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
     {
         for (i, rect) in rects.iter().enumerate() {
-            if rect.contains(pos) && items[i].disabled.is_none() && i != *selected {
-                *selected = i;
-                outer.mark_changed();
+            if rect.contains(pos) && items[i].disabled.is_none() {
+                let same = highlighting && i == *selected;
+                if !same || style.reselectable {
+                    *selected = i;
+                    outer.mark_changed();
+                }
                 break;
             }
         }
@@ -323,7 +379,7 @@ pub fn segmented_styled(
         track,
         &rects,
         items,
-        *selected,
+        paint_selected,
         pointer,
         icons_only,
         panel_width,
@@ -332,25 +388,28 @@ pub fn segmented_styled(
     if outer.has_focus() {
         focus::paint_ring(ui.painter(), track, theme::RADIUS_CONTROL, &t);
     }
-    let mut over: Option<(Response, &str)> = None;
-    for (i, (rect, item)) in rects.iter().zip(items).enumerate() {
-        let hover = ui.interact(*rect, id.with(("segment", i)), Sense::hover());
-        if hover.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            over = Some((hover, segment_tip(item)));
-        }
+    let segment_tip_at = pointer.and_then(|pos| {
+        rects
+            .iter()
+            .zip(items)
+            .find(|(rect, _)| rect.contains(pos))
+            .map(|(_, item)| segment_tip(item))
+    });
+    if outer.hovered() && pointer.is_some_and(|pos| rects.iter().any(|r| r.contains(pos))) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     // The group itself carries the tip, so a reader that hovers the whole track
     // (the middle of it, or one segment) gets the words of the segment under the
     // pointer, or of the one shown when the pointer is between them.
     if outer.hovered() {
-        let tip = over
-            .as_ref()
-            .map_or_else(|| segment_tip(&items[*selected]), |(_, tip)| tip);
+        let tip = segment_tip_at.unwrap_or_else(|| {
+            if highlighting {
+                segment_tip(&items[*selected])
+            } else {
+                items.first().map(segment_tip).unwrap_or("")
+            }
+        });
         return outer.on_hover_text(tip);
-    }
-    if let Some((hover, tip)) = over {
-        hover.on_hover_text(tip);
     }
     outer
 }
@@ -464,6 +523,84 @@ mod tests {
         assert_eq!(selected, 2, "stops at the last item");
         frame(&ctx, vec![], |ui| draw(ui, &mut selected));
         frame(&ctx, key(Key::Home), |ui| draw(ui, &mut selected));
+        assert_eq!(selected, 0);
+        Ok(())
+    }
+
+    /// A caller without `none_selected` never leaves the index past the last item.
+    #[test]
+    fn an_out_of_range_index_clamps_before_draw() -> Result<(), String> {
+        let ctx = context(true);
+        let mut selected = 9usize;
+        frame(&ctx, vec![], |ui| {
+            segmented(ui, "clamp", &mut selected, &ITEMS);
+        });
+        assert_eq!(selected, ITEMS.len() - 1);
+        Ok(())
+    }
+
+    /// Enter with no preset chosen picks the first item instead of indexing past the end.
+    #[test]
+    fn enter_with_no_selection_picks_the_first_item() -> Result<(), String> {
+        const NONE: usize = 3;
+        let ctx = context(true);
+        let mut selected = NONE;
+        let first = std::cell::Cell::new(None);
+        let draw = |ui: &mut Ui, selected: &mut usize| {
+            first.set(Some(group_id(ui, "angles")));
+            segmented_styled(
+                ui,
+                "angles",
+                selected,
+                &ITEMS,
+                SegmentedStyle {
+                    none_selected: Some(NONE),
+                    reselectable: true,
+                    ..Default::default()
+                },
+            )
+        };
+        frame(&ctx, vec![], |ui| {
+            draw(ui, &mut selected);
+        });
+        let id = first.get().ok_or("the frame did not draw the control")?;
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&ctx, key(Key::Enter), |ui| {
+            draw(ui, &mut selected);
+        });
+        assert_eq!(selected, 0);
+        Ok(())
+    }
+
+    /// Right arrow with no preset chosen picks the first item, like Enter and Left.
+    #[test]
+    fn right_arrow_with_no_selection_picks_the_first_item() -> Result<(), String> {
+        const NONE: usize = 3;
+        let ctx = context(true);
+        let mut selected = NONE;
+        let first = std::cell::Cell::new(None);
+        let draw = |ui: &mut Ui, selected: &mut usize| {
+            first.set(Some(group_id(ui, "angles")));
+            segmented_styled(
+                ui,
+                "angles",
+                selected,
+                &ITEMS,
+                SegmentedStyle {
+                    none_selected: Some(NONE),
+                    reselectable: true,
+                    ..Default::default()
+                },
+            )
+        };
+        frame(&ctx, vec![], |ui| {
+            draw(ui, &mut selected);
+        });
+        let id = first.get().ok_or("the frame did not draw the control")?;
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&ctx, key(Key::ArrowRight), |ui| {
+            draw(ui, &mut selected);
+        });
         assert_eq!(selected, 0);
         Ok(())
     }

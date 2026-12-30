@@ -767,6 +767,7 @@ fn open_library_cad_card(name: &str) -> PartResult {
         datasheet_url: String::new(),
         product_url: "https://example.invalid/cad".into(),
         retrieved_at: 1,
+        package: String::new(),
     }
 }
 

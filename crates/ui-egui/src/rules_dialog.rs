@@ -106,12 +106,15 @@ fn rule_codes() -> Vec<&'static str> {
 }
 
 /// Signal integrity checks listed as their own group on the Rules tab.
-const SIGNAL_INTEGRITY_RULES: [&str; 7] = [
+const SIGNAL_INTEGRITY_RULES: [&str; 10] = [
     "impedance_target",
     "return_path",
     "parallel_crosstalk",
     "stub_length",
     "testpoint_coverage",
+    "testpoint_ground",
+    "testpoint_expected_reading",
+    "testpoint_reading",
     "peripheral_instance_conflict",
     "missing_companion",
 ];
@@ -574,7 +577,7 @@ mod tests {
     /// subset. The function returns exactly the engine's CHECK_CODES, so any
     /// new check appears here without touching this window.
     #[test]
-    fn signal_integrity_group_lists_seven_rule_rows() -> Result<(), String> {
+    fn signal_integrity_group_lists_ten_rule_rows() -> Result<(), String> {
         assert_eq!(
             SIGNAL_INTEGRITY_RULES,
             [
@@ -583,6 +586,9 @@ mod tests {
                 "parallel_crosstalk",
                 "stub_length",
                 "testpoint_coverage",
+                "testpoint_ground",
+                "testpoint_expected_reading",
+                "testpoint_reading",
                 "peripheral_instance_conflict",
                 "missing_companion",
             ]

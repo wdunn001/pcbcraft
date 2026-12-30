@@ -679,6 +679,73 @@ fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String
 }
 
 #[test]
+fn a_newcomer_places_esp32_c3_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(Tab::Library, "ESP32-C3", "button:ESP#-C#, Espressif")?;
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "ESP32-C3 is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "ESP32-C3", "the part carries the MPN");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_the_esp32_chips_and_the_module_from_their_cards() -> Result<(), String> {
+    for (mpn, row_id, footprint, pads) in [
+        ("ESP32", "button:ESP#, Espressif", "ESP32_qfn48_5mm", 49),
+        (
+            "ESP32-S3",
+            "button:ESP#-S#, Espressif",
+            "ESP32-S3_qfn56",
+            57,
+        ),
+        (
+            "ESP32-S3-WROOM-1",
+            "button:ESP#-S#-WROOM-#, Espressif",
+            "ESP32-S3-WROOM-1_module",
+            41,
+        ),
+    ] {
+        let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
+        let before = app.project.components.len();
+        tap_id(&ctx, &mut app, "button:Place on schematic")?;
+        settle(&ctx, &mut app);
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "{mpn} is placed: {}",
+            app.message
+        );
+        let placed = app.project.components.last().ok_or("a part was placed")?;
+        assert_eq!(placed.value, mpn, "the part carries the maker part number");
+        let joined: Vec<_> = app
+            .project
+            .library
+            .footprints
+            .iter()
+            .filter(|f| f.name.contains(footprint))
+            .collect();
+        assert_eq!(
+            joined.len(),
+            1,
+            "the footprint of {mpn} joined the project library"
+        );
+        assert_eq!(
+            joined[0].pads.len(),
+            pads,
+            "{mpn} keeps every pad, the ground pad under the body included"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_built_in_microcontroller_on_the_board() -> Result<(), String> {
     let (ctx, mut app) = builtin_part_open(
         Tab::Pcb,

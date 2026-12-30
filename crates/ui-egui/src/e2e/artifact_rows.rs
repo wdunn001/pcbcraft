@@ -1,6 +1,7 @@
 //! Stories for artifact rows in the Layers tree: the files a layer makes sit
 //! under that layer, say when they are out of date, and open in Manufacture.
 use super::super::*;
+use super::export::confirm_fabrication_export_if_blocked;
 use super::layers::pcb_app;
 use super::support::*;
 use crate::selection::{Level, Selection};
@@ -126,7 +127,7 @@ fn stale_story() -> Result<(), String> {
         );
     }
     authoring::tests::tap(&ctx, &mut app, "Make this file")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     app.refresh();
     assert!(
         app.project
@@ -163,7 +164,7 @@ fn stale_story() -> Result<(), String> {
         app.message
     );
     authoring::tests::tap(&ctx, &mut app, "Make this file")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         scrolled_to(&ctx, &mut app, "Up to date")?,
         "making the file again clears the mark: {}",

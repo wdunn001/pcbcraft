@@ -651,7 +651,7 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
     );
     let _tall = TallScope::enter();
     show_tooltips_immediately(&ctx);
-    app.open_library_collections();
+    app.open_library_sources();
     app.library.editor.mode = 0;
     let mut badge_at = painted_quality_errors_badge_at(&ctx, &mut app)?;
     if badge_at.is_none() {
@@ -1439,12 +1439,12 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    app.open_library_collections();
+    app.open_library_sources();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.tab,
         Tab::Library,
-        "the Collections page is in the Library tab"
+        "the Sources page is in the Library tab"
     );
     tap_id(&ctx, &mut app, "button:New symbol")?;
     assert!(
@@ -1456,19 +1456,19 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
         library_workspace::Page::Edit,
         "New symbol opens the editor on the Edit page"
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
     assert_eq!(
         app.libws.page,
-        library_workspace::Page::Collections,
-        "the Collections tab comes back to browsing"
+        library_workspace::Page::Sources,
+        "the Sources tab comes back to browsing"
     );
     tap_id(&ctx, &mut app, "button:New footprint")?;
     assert!(
         matches!(app.library.editor.draft, Some(Draft::Footprint(_))),
         "New footprint starts a package draft"
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    app.library.editor.mode = 0;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    tap_id(&ctx, &mut app, "button:Built in parts")?;
     tap_id(&ctx, &mut app, "button:Original starter symbols")?;
     assert!(
         paints_text_tall(&ctx, &mut app, "Place in schematic >")?,
@@ -1478,26 +1478,45 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
 }
 
 #[test]
-fn a_newcomer_browses_component_libraries_from_the_library_tab() -> Result<(), String> {
+fn a_newcomer_reaches_parts_and_sources_from_the_library_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
-    app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     app.change_tab(Tab::Schematic);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.region().left_tab = "library".to_owned();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        scrolled_to_left(&ctx, &mut app, "Browse component libraries")?,
-        "the browse link is at the end of the list, below the connector series"
+        !scrolled_to_left(&ctx, &mut app, "Browse component libraries")?,
+        "the parts list has no browse link"
     );
-    tap_id(&ctx, &mut app, "button:Browse component libraries →")?;
-    assert_eq!(
-        app.tab,
-        Tab::Library,
-        "the browse link opens the Library tab, where the libraries are read and edited"
+    for (item, page) in [
+        ("Library sources", library_workspace::Page::Sources),
+        ("Library parts", library_workspace::Page::Overview),
+    ] {
+        app.change_tab(Tab::Schematic);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        authoring::tests::open_page(&ctx, &mut app, item)?;
+        assert!(
+            app.tab == Tab::Library && app.libws.page == page,
+            "Library > {item} opens that page"
+        );
+    }
+    app.change_tab(Tab::Schematic);
+    app.run("view.library_sources", json!({}));
+    assert!(
+        app.tab == Tab::Library && app.libws.page == library_workspace::Page::Sources,
+        "the command list opens Library sources too"
     );
+    for command in ["view.library_sources", "view.library_parts"] {
+        app.home_open = true;
+        app.run(command, json!({}));
+        assert!(
+            !app.home_open,
+            "{command} leaves the start screen, so its page is the one showing"
+        );
+    }
     Ok(())
 }
 
@@ -1516,10 +1535,10 @@ fn a_newcomer_exports_their_edited_part_to_a_file() -> Result<(), String> {
             "the edited symbol lives in the project library"
         );
     }
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     assert!(
         paints_text(&ctx, &mut app, "This project's definitions")?,
-        "the project library list is on the Collections page"
+        "the project library list is on the Sources page"
     );
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-newcomer-export-{}.kicad_sym",
@@ -1585,10 +1604,10 @@ fn a_newcomer_exports_a_part_with_unknown_nodes_and_loses_none_of_them() -> Resu
             .map_err(|e| e.to_string())?;
     }
     app.refresh();
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     // The page grows as the browser's folder read lands; type only once the
     // export box is painted and switched on.
-    waits_for_collections(&ctx, &mut app)?;
+    waits_for_sources(&ctx, &mut app)?;
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-lossless-symbol-{}.kicad_sym",
         std::process::id()
@@ -1628,11 +1647,11 @@ fn a_newcomer_exports_a_footprint_and_keeps_its_pad_details_and_extra_nodes() ->
             .map_err(|e| e.to_string())?;
     }
     app.refresh();
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     let folder = std::env::temp_dir().join(format!("pcbcraft-lossless-fp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    waits_for_collections(&ctx, &mut app)?;
+    waits_for_sources(&ctx, &mut app)?;
     authoring::tests::tap(&ctx, &mut app, "Export")?;
     assert!(app.chooser_open(), "Export opens the folder chooser");
     chooser_goes_to(&ctx, &mut app, &folder)?;
@@ -1656,6 +1675,19 @@ fn a_newcomer_exports_a_footprint_and_keeps_its_pad_details_and_extra_nodes() ->
 /// Draw frames until the collection browser has read its folders.
 fn waits_for_collections(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     waits_for_library_read(ctx, app)
+}
+
+/// Draw frames until the Sources page has listed its sources.
+fn waits_for_sources(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    let listed = waits_until(ctx, app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    if listed {
+        Ok(())
+    } else {
+        Err("the sources were never listed".into())
+    }
 }
 
 /// Keeps the folder list of a story away from the real user configuration:
@@ -1686,7 +1718,7 @@ fn libraries_page(
     let mut app = App::create(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
-    app.open_library_collections();
+    app.open_library_browse();
     waits_for_collections(&ctx, &mut app)?;
     Ok((own, shared, app, ctx))
 }
@@ -1711,7 +1743,7 @@ fn a_newcomer_adds_a_folder_picks_its_library_and_searches_it() -> Result<(), St
         "adding the folder reports back: {}",
         app.library.notice
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
+    tap_id(&ctx, &mut app, "button:fixtures")?;
     waits_for_collections(&ctx, &mut app)?;
     let (added_path, collection_name) = app
         .library
@@ -1732,7 +1764,7 @@ fn a_newcomer_adds_a_folder_picks_its_library_and_searches_it() -> Result<(), St
         .ok_or("the lm358 collection from the added folder is missing from the list")?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Library path"),
-        "Collections shows no typed library path box"
+        "Sources shows no typed library path box"
     );
     tap_id(&ctx, &mut app, "combobox:Library source")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -1785,7 +1817,7 @@ fn a_newcomer_narrows_the_shown_library_entries_and_clears_the_filter() -> Resul
 }
 
 /// A new empty folder under the temp folder, for a story that saves and picks files.
-fn story_folder(name: &str) -> Result<std::path::PathBuf, String> {
+pub(super) fn story_folder(name: &str) -> Result<std::path::PathBuf, String> {
     let folder = std::env::temp_dir().join(format!("pcbcraft-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -1805,7 +1837,7 @@ fn chooser_saves_export_file(
 }
 
 /// The chooser window shows `folder`: type it into the path box and press Go.
-fn chooser_goes_to(
+pub(super) fn chooser_goes_to(
     ctx: &egui::Context,
     app: &mut App,
     folder: &std::path::Path,
@@ -1828,8 +1860,8 @@ fn a_newcomer_saves_a_collection_file_and_loads_it_back() -> Result<(), String> 
     app.refresh();
     let ctx = egui::Context::default();
     authoring::tests::tap(&ctx, &mut app, "Save")?;
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Save library")?;
     assert!(app.chooser_open(), "Save library opens the chooser");
     chooser_goes_to(&ctx, &mut app, &folder)?;
@@ -1876,8 +1908,8 @@ fn a_newcomer_is_told_why_a_collection_file_would_not_load() -> Result<(), Strin
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     chooser_goes_to(&ctx, &mut app, &folder)?;
     tap_id(&ctx, &mut app, "button:broken.pcbcraft-lib")?;
@@ -1897,8 +1929,8 @@ fn a_newcomer_cancels_the_chooser_and_nothing_changes() -> Result<(), String> {
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     assert!(app.chooser_open());
     tap_id(&ctx, &mut app, "button:Cancel")?;
@@ -1916,8 +1948,8 @@ fn a_newcomer_closes_the_load_chooser_with_escape_from_the_path_field() -> Resul
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     assert!(
         app.chooser_open(),
@@ -1954,7 +1986,7 @@ fn a_newcomer_switches_the_collection_between_symbols_and_footprints_and_names_a
     tap_id(&ctx, &mut app, "button:Symbols")?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Footprint export folder"),
-        "Collections has no typed footprint export folder box"
+        "Sources has no typed footprint export folder box"
     );
     Ok(())
 }
@@ -1965,8 +1997,8 @@ fn a_newcomer_cancels_a_symbol_export_chooser_without_writing() -> Result<(), St
     authoring::tests::clear_symbol_draft(&mut app);
     type_into(&ctx, &mut app, "textinput:Name", "CancelExport")?;
     authoring::tests::tap(&ctx, &mut app, "Save")?;
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-cancel-export-{}.kicad_sym",
         std::process::id()
@@ -2003,11 +2035,11 @@ fn a_newcomer_exports_a_symbol_without_typing_a_path() -> Result<(), String> {
         let session = shared.lock().map_err(|_| "session unavailable")?;
         assert_eq!(session.project.library.symbols.len(), 1);
     }
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Symbol export file"),
-        "Collections has no typed symbol export path box"
+        "Sources has no typed symbol export path box"
     );
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-chooser-export-{}.kicad_sym",

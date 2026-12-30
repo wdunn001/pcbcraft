@@ -26,6 +26,7 @@ impl Stub {
             datasheet_url: String::new(),
             product_url: String::new(),
             retrieved_at: at,
+            package: String::new(),
         }
     }
 }

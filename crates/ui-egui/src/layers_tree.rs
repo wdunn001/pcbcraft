@@ -4562,7 +4562,10 @@ impl crate::App {
                 Action::Select(id) => {
                     self.follow_object_page(id);
                     self.select(Some(id));
-                    if !matches!(self.tab, crate::Tab::Pcb | crate::Tab::Schematic) {
+                    if !matches!(
+                        self.tab,
+                        crate::Tab::Pcb | crate::Tab::Schematic | crate::Tab::Board3d
+                    ) {
                         self.change_tab(crate::Tab::Pcb);
                     }
                 }

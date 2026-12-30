@@ -49,6 +49,8 @@ pub(crate) enum Purpose {
     RuleProfile,
     /// Pick the file the Import window reads, by its ending.
     ImportFile(&'static str),
+    /// Pick a symbol or footprint file to add to the project library.
+    LibraryPart,
 }
 
 /// What the chooser takes.
@@ -68,7 +70,7 @@ impl Purpose {
             Self::LoadLibrary | Self::ImportFile(_) => Kind::File,
             Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
             Self::AddSource | Self::ExportFootprint => Kind::Folder,
-            Self::PreviousPackage | Self::RuleProfile => Kind::File,
+            Self::PreviousPackage | Self::RuleProfile | Self::LibraryPart => Kind::File,
         }
     }
     /// The file name ending a file row must carry to be listed.
@@ -79,6 +81,7 @@ impl Purpose {
             Self::ExportFootprint => LIBRARY_EXTENSION,
             Self::RuleProfile => "toml",
             Self::ImportFile(ending) => ending,
+            Self::LibraryPart => "kicad_sym,kicad_mod",
             _ => LIBRARY_EXTENSION,
         }
     }
@@ -92,12 +95,14 @@ impl Purpose {
             Self::PreviousPackage => t!("chooser.title.previous_package"),
             Self::RuleProfile => t!("chooser.title.rule_profile"),
             Self::ImportFile(_) => t!("chooser.title.import"),
+            Self::LibraryPart => t!("chooser.title.library_part"),
         }
     }
     fn file_tip(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.package.tip"),
             Self::ExportSymbol => t!("chooser.export_symbol.file.tip"),
+            Self::LibraryPart => t!("chooser.library_part.file.tip"),
             _ => t!("chooser.file.tip"),
         }
     }
@@ -108,6 +113,7 @@ impl Purpose {
             Self::ExportFootprint => t!("chooser.export_footprint.empty"),
             Self::RuleProfile => t!("chooser.empty.profiles"),
             Self::ImportFile(_) => t!("chooser.empty.import"),
+            Self::LibraryPart => t!("chooser.empty.library_part"),
             _ => t!("chooser.empty"),
         }
     }
@@ -134,6 +140,10 @@ impl Purpose {
             Self::PreviousPackage => (
                 t!("chooser.choose_package"),
                 t!("chooser.choose_package.tip"),
+            ),
+            Self::LibraryPart => (
+                t!("chooser.library_part.choose"),
+                t!("chooser.library_part.choose.tip"),
             ),
             _ => (t!("chooser.choose_file"), t!("chooser.choose_file.tip")),
         }
@@ -187,7 +197,7 @@ fn list(dir: &Path, kind: Kind, extension: &str) -> Result<Vec<Entry>, String> {
             && Path::new(&name)
                 .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+                .is_some_and(|e| extension.split(',').any(|x| e.eq_ignore_ascii_case(x)))
         {
             files.push(Entry {
                 name,

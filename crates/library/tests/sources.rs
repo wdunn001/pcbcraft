@@ -102,6 +102,7 @@ fn cad_card(mpn: &str) -> PartResult {
         datasheet_url: String::new(),
         product_url: "https://example.invalid/cad".into(),
         retrieved_at: 1,
+        package: String::new(),
     }
 }
 

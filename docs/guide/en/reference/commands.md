@@ -485,6 +485,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `rules.profile_remove` | Remove one interface rule profile from the project library by id | `confirm` (optional), `id` |
 | `rules.severity` | Change how one check code reports: error, warning, info, or off to silence it; null or omitting severity restores its default | `code`, `severity` (optional) |
 | `rules.stitch_distance_mm` | Set how close in millimetres a ground stitching via must sit to a layer change on a fast net for the return_path check; the default is 2 | `distance_mm` |
+| `rules.testpoint_ground_distance_mm` | Set how close in millimetres a ground pad or via must sit to a test point for the testpoint_ground check; the default is 2 | `distance_mm` |
 | `schematic.cleanup` | Tidy the schematic in one undoable step: merge junctions that repeat the same net at the same point, drop vertices where a wire repeats itself or runs straight through, and leave any vertex a junction still depends on exactly where it is |  |
 | `schematic.export_design_block` | Write one template schematic page and the library it needs to a portable design block archive on disk | `path`, `sheet` |
 | `schematic.import_design_block` | Read a design block archive from disk as a new template page and place the first instance on a parent page | `entry`, `name` (optional), `parent`, `path`, `reference_offset` (optional) |

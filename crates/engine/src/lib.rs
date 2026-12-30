@@ -67,6 +67,7 @@ mod snapmaker;
 pub mod source_cache;
 mod summary;
 mod teardrop;
+mod testpoint;
 mod track_follow;
 mod track_round;
 mod tuning;
@@ -84,6 +85,7 @@ pub use collab::{
     resync_strategy, shareable_room_command, update_collab_seq_in_room,
 };
 pub use dry_run::{ChangeSummary, DryRun};
+pub use finding_set::FabricationFindingCounts;
 pub use legalize::{MAX_PASSES, Plan, plan_moves};
 use pcbcraft_doc::*;
 use pcbcraft_geom::{Point, positive, segment_distance};
@@ -2383,6 +2385,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "rules.testpoint_ground_distance_mm",
+            "Set how close in millimetres a ground pad or via must sit to a test point for the testpoint_ground check; the default is 2",
+            schema(
+                json!({"distance_mm":{"type":"number","minimum":0.1,"maximum":50,"description":"test point to ground contact distance in millimetres"}}),
+                &["distance_mm"],
+            ),
+        ),
+        (
             "rules.crosstalk_limits",
             "Set the limits of the parallel crosstalk and electrically long checks: the gap between parallel tracks in trace widths (default 3) and the share of the rise-time edge length above which a run is long (default one sixth); give one or both",
             schema(
@@ -3759,6 +3769,7 @@ impl Session {
         findings.extend(custom_findings(project));
         findings.extend(height_findings(project));
         findings.extend(probe::findings(project));
+        findings.extend(testpoint::findings(project));
         BoardChecks {
             design: Self::board_check_design(project),
             findings,
@@ -7382,6 +7393,11 @@ struct RuleStitchMmParams {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RuleTestpointGroundMmParams {
+    distance_mm: f64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RuleCrosstalkParams {
     #[serde(default)]
     gap_widths: Option<f64>,
@@ -8609,6 +8625,12 @@ fn set_component_field(
         return Err(Error::Invalid(
             "field value must be at most 256 bytes".into(),
         ));
+    }
+    if key == pcbcraft_doc::EXPECTED_READING_FIELD
+        && component_is_test_point(component)
+        && let Some(text) = value
+    {
+        pcbcraft_doc::parse_expected_reading_volts(text).map_err(Error::Invalid)?;
     }
     let existing = component.fields.iter().position(|f| f.key == key);
     match (value, existing) {
@@ -12929,6 +12951,7 @@ fn run_command(
         | "rules.severity"
         | "rules.esd_max_distance_mm"
         | "rules.stitch_distance_mm"
+        | "rules.testpoint_ground_distance_mm"
         | "rules.crosstalk_limits" => {
             run_command_part_16(config, p, next, command, params, record_revision, mutating)
         }
@@ -21598,7 +21621,10 @@ fn run_command_part_15(
             pcbcraft_io::atomic_write(&directory.join("panel-placement.txt"), placement.as_bytes())
                 .map_err(Error::Invalid)?;
             written.push("panel-placement.txt".into());
-            Ok(json!({"directory": a.directory, "files": written}))
+            Ok(crate::finding_set::attach_finding_counts(
+                p,
+                json!({"directory": a.directory, "files": written}),
+            ))
         }
         "board.set_finish" => {
             let a: FinishParams = parse(params)?;
@@ -22377,6 +22403,16 @@ fn run_command_part_16(
             }
             p.stitch_distance_mm = a.distance_mm;
             Ok(json!({"stitch_distance_mm": a.distance_mm}))
+        }
+        "rules.testpoint_ground_distance_mm" => {
+            let a: RuleTestpointGroundMmParams = parse(params)?;
+            if !a.distance_mm.is_finite() || a.distance_mm < 0.1 || a.distance_mm > 50.0 {
+                return Err(Error::Invalid(
+                    "test point ground distance must be 0.1 to 50 mm".into(),
+                ));
+            }
+            p.testpoint_ground_distance_mm = a.distance_mm;
+            Ok(json!({"testpoint_ground_distance_mm": a.distance_mm}))
         }
         "rules.crosstalk_limits" => {
             let a: RuleCrosstalkParams = parse(params)?;
@@ -23757,7 +23793,10 @@ fn run_command_part_19(
                 pcbcraft_io::atomic_write(&dir.join(name), bytes).map_err(Error::Invalid)?;
                 written.push(json!({"file": name, "bytes": bytes.len()}));
             }
-            Ok(json!({"files": written, "warnings": out.warnings}))
+            Ok(crate::finding_set::attach_finding_counts(
+                p,
+                json!({"files": written, "warnings": out.warnings}),
+            ))
         }
         "output_job.run" => {
             if !mutating {
@@ -23888,7 +23927,7 @@ fn run_command_part_19(
             if !failed.is_empty() {
                 body["failed"] = json!(failed);
             }
-            Ok(body)
+            Ok(crate::finding_set::attach_finding_counts(p, body))
         }
         "output_job.package" => {
             let a: OutputJobPackageParams = parse(params)?;
@@ -23964,18 +24003,37 @@ fn run_command_part_19(
                     });
                 }
             }
-            let bytes = pcbcraft_io::package_zip(p, &job, variant.as_deref(), &entries)?;
+            let export_counts = {
+                let ran = Session::compute_board_checks(p);
+                let c =
+                    crate::finding_set::fabrication_finding_counts(p, &ran.findings, &ran.airwires);
+                pcbcraft_io::ExportFindingCounts {
+                    errors: c.errors,
+                    warnings: c.warnings,
+                    unrouted_nets: c.unrouted_nets,
+                }
+            };
+            let bytes = pcbcraft_io::package_zip(
+                p,
+                &job,
+                variant.as_deref(),
+                &entries,
+                Some(export_counts),
+            )?;
             pcbcraft_io::atomic_write(std::path::Path::new(path), &bytes)
                 .map_err(Error::Invalid)?;
-            Ok(json!({
-                "path": path,
-                "job": job,
-                "variant": variant,
-                "files": entries.len(),
-                "bytes": bytes.len(),
-                "manifest": pcbcraft_io::MANIFEST_NAME,
-                "skipped": skipped,
-            }))
+            Ok(crate::finding_set::attach_finding_counts(
+                p,
+                json!({
+                    "path": path,
+                    "job": job,
+                    "variant": variant,
+                    "files": entries.len(),
+                    "bytes": bytes.len(),
+                    "manifest": pcbcraft_io::MANIFEST_NAME,
+                    "skipped": skipped,
+                }),
+            ))
         }
         "artifact.add" => {
             if !mutating {
@@ -24201,13 +24259,16 @@ fn run_command_part_20(
             let directory = std::path::Path::new(&a.directory);
             let (files, hash) =
                 artifacts::export_artifact_record(p, a.id, directory, record_revision)?;
-            Ok(json!({
-                "id": a.id,
-                "directory": a.directory,
-                "files": files,
-                "hash": hash,
-                "revision": record_revision,
-            }))
+            Ok(crate::finding_set::attach_finding_counts(
+                p,
+                json!({
+                    "id": a.id,
+                    "directory": a.directory,
+                    "files": files,
+                    "hash": hash,
+                    "revision": record_revision,
+                }),
+            ))
         }
         "artifact.stale" => {
             let a: ArtifactStaleParams = parse(params)?;

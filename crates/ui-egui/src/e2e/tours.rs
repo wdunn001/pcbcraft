@@ -519,6 +519,44 @@ fn a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip() -> 
     Ok(())
 }
 
+fn start_two_spotlight_cutout_probe(app: &mut App) {
+    app.change_tab(Tab::Schematic);
+    app.tours = data::Doc {
+        tour: vec![data::Tour {
+            id: "cutout_motion_probe".into(),
+            version: 1,
+            workspace: "schematic".into(),
+            trigger: "manual".into(),
+            steps: vec![
+                probe_step(
+                    "schematic_tab",
+                    "shell.tab.schematic",
+                    "tour.card.first_launch.title",
+                    "tour.card.first_launch.body",
+                ),
+                probe_step(
+                    "layout_tab",
+                    "shell.tab.layout",
+                    "tour.card.learn_more",
+                    "tour.card.first_launch.footer",
+                ),
+            ],
+        }],
+    };
+    app.tour = tour::Controller::new(vec![tour::state::TourMeta {
+        id: "cutout_motion_probe".into(),
+        version: 1,
+        trigger: tour::state::Trigger::Manual,
+        workspace: tour::WorkspaceId::Schematic,
+        step_count: 2,
+    }]);
+    app.tour.start_from_menu(
+        &mut app.preferences.tour_progress,
+        "cutout_motion_probe",
+        tour::state::MenuAction::Start,
+    );
+}
+
 fn start_keyboard_probe(app: &mut App) {
     app.change_tab(Tab::Schematic);
     app.tours = data::Doc {
@@ -721,22 +759,51 @@ fn reduced_motion_shows_overlay_in_one_frame() -> Result<(), String> {
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.preferences.reduced_motion = true;
-    start_keyboard_probe(&mut app);
+    start_two_spotlight_cutout_probe(&mut app);
     let ctx = egui::Context::default();
+    let target = "shell.tab.layout";
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let anchor_rect =
-        anchor::lookup(&ctx, "shell.tab.layout").ok_or("layout tab anchor should be registered")?;
-    let layout = tour::step_layout(
-        ctx.content_rect(),
-        "shell.tab.layout",
-        Some(anchor_rect),
-        "bottom",
+    assert!(
+        paints_text(&ctx, &mut app, "Step 1 of 2")?,
+        "step one counter"
     );
+    key(&ctx, &mut app, egui::Key::ArrowRight);
+    let anchor_rect =
+        anchor::lookup(&ctx, target).ok_or("layout tab anchor should be registered")?;
+    let layout = tour::step_layout(ctx.content_rect(), target, Some(anchor_rect), "bottom");
     let hole = tour::test_shown_hole(&ctx).ok_or("overlay should publish the hole")?;
     assert_eq!(
         hole,
-        layout.hole.ok_or("step one should have a hole")?,
-        "reduce motion shows the final hole in one frame"
+        layout.hole.ok_or("step two should have a hole")?,
+        "reduce motion snaps to the new cutout on the first painted frame after a step change"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Step 2 of 2")?,
+        "step two counter"
+    );
+    Ok(())
+}
+
+#[test]
+fn full_motion_does_not_snap_the_cutout_on_the_first_frame_after_a_step_change()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.preferences.reduced_motion = false;
+    start_two_spotlight_cutout_probe(&mut app);
+    let ctx = egui::Context::default();
+    let target = "shell.tab.layout";
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    key(&ctx, &mut app, egui::Key::ArrowRight);
+    let anchor_rect =
+        anchor::lookup(&ctx, target).ok_or("layout tab anchor should be registered")?;
+    let layout = tour::step_layout(ctx.content_rect(), target, Some(anchor_rect), "bottom");
+    let hole = tour::test_shown_hole(&ctx).ok_or("overlay should publish the hole")?;
+    let final_hole = layout.hole.ok_or("step two should have a hole")?;
+    assert_ne!(
+        hole, final_hole,
+        "full motion should still be gliding on the first frame after a step change"
     );
     Ok(())
 }

@@ -34,9 +34,10 @@ inclusion flags, bill of materials grouping.
 
 Front SMD and plated through-hole pads (circle, rectangle, roundrect, oval).
 Unplated footprint pads plus board mounting holes, routed slots and rectangular
-edge notches. Straight, two-segment orthogonal and arc tracks. Plated vias,
-including stitch grids. Teardrop copper grown where tracks meet pads and vias,
-removed in one pass, exported with other filled copper. Poured zones with
+edge notches. Straight, two-segment orthogonal and arc tracks. Vias, including
+stitch grids, follow plated holes, rivets or soldered wire from design rules.
+Teardrop copper grown where tracks meet pads and vias, removed in one pass,
+exported with other filled copper. Poured zones with
 cutouts; unfilled zones are outline only. Rectangular or polygonal outline,
 board cut-outs of any closed shape, Edge.Cuts export. Copper move, width and layer edits update
 clearance findings. Step-and-repeat arrays, placement locks, edge docking,
@@ -83,7 +84,7 @@ File > Export > More… > Compliance data report writes it into the make folder.
 
 ## Export
 
-RS-274X Gerber (front/back copper, outline with cutouts), Excellon (including
+RS-274X Gerber (every copper layer from the stack, outline with cutouts), Excellon (including
 plated/unplated split and oval slots), solder mask and paste, stencil SVG with
 pad apertures, drill map, fabrication readme, netlist, BOM CSV, DXF,
 pick-and-place and positive plots of drawn machine layers. Named output jobs

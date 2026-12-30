@@ -36,15 +36,69 @@ pub const BOX_SIZE: f32 = 16.0;
 /// # Do not
 /// - Pass an empty `name`.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, name: &str, tip: &str) -> Response {
-    let t = theme::tokens(ui.ctx());
-    let (target, mut response) =
-        ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), Sense::click());
+    let (target, mut response) = ui.allocate_exact_size(
+        Vec2::splat(CONTROL_HEIGHT),
+        Sense::click().union(Sense::focusable_noninteractive()),
+    );
+    toggle(ui, &mut response, checked, name);
+    paint_box(ui, &response, target, *checked);
+    response.on_hover_text(tip)
+}
+
+/// The width [`labeled_checkbox`] takes for `label`.
+pub fn labeled_width(ui: &Ui, label: &str) -> f32 {
+    CONTROL_HEIGHT + label_galley(ui, label).size().x
+}
+
+/// A checkbox with its label beside it, as one control: a click on the words
+/// toggles it too. For tool bars, where no form row carries the label.
+///
+/// # Rules
+/// - `label` is painted and is the accessible name.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/fonts.rs (`Role::Body`)
+///
+/// # Do not
+/// - Pass an empty `label`.
+pub fn labeled_checkbox(ui: &mut Ui, checked: &mut bool, label: &str, tip: &str) -> Response {
+    let galley = label_galley(ui, label);
+    let (whole, mut response) = ui.allocate_exact_size(
+        Vec2::new(CONTROL_HEIGHT + galley.size().x, CONTROL_HEIGHT),
+        Sense::click().union(Sense::focusable_noninteractive()),
+    );
+    toggle(ui, &mut response, checked, label);
+    let target = Rect::from_min_size(whole.min, Vec2::splat(CONTROL_HEIGHT));
+    paint_box(ui, &response, target, *checked);
+    let at = egui::pos2(target.right(), whole.center().y - galley.size().y / 2.0);
+    let text = theme::tokens(ui.ctx()).text;
+    ui.painter().galley(at, galley, text);
+    response.on_hover_text(tip)
+}
+
+/// The label of a [`labeled_checkbox`], laid out on one line in the text colour.
+fn label_galley(ui: &Ui, label: &str) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(
+        label.to_owned(),
+        crate::fonts::Role::Body.font(),
+        theme::tokens(ui.ctx()).text,
+    )
+}
+
+/// Flip on a click and report the state to the accessibility tree.
+fn toggle(ui: &Ui, response: &mut Response, checked: &mut bool, name: &str) {
     if response.clicked() {
         *checked = !*checked;
         response.mark_changed();
     }
     let value = *checked;
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, value, name));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, value, name));
+}
+
+/// The box, its tick and the focus ring, centred in `target`.
+fn paint_box(ui: &Ui, response: &Response, target: Rect, value: bool) {
+    let t = theme::tokens(ui.ctx());
     let rect = Rect::from_center_size(target.center(), Vec2::splat(BOX_SIZE));
     let radius = CornerRadius::same(theme::RADIUS_CONTROL);
     let painter = ui.painter();
@@ -68,8 +122,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, name: &str, tip: &str) -> Respo
             StrokeKind::Inside,
         );
     }
-    focus::focus_ring(ui, &response, theme::RADIUS_CONTROL);
-    response.on_hover_text(tip)
+    focus::focus_ring(ui, response, theme::RADIUS_CONTROL);
 }
 
 #[cfg(test)]
@@ -88,6 +141,22 @@ mod tests {
         });
         frame(&ctx, click(rect.center()), |ui| {
             checkbox(ui, &mut on, "Lock position", "Stop the part moving");
+        });
+        assert!(on);
+    }
+
+    /// The words beside a labelled box are part of its click target.
+    #[test]
+    fn clicking_the_label_toggles() {
+        let ctx = context(true);
+        let mut on = false;
+        let mut rect = Rect::NOTHING;
+        frame(&ctx, vec![], |ui| {
+            rect = labeled_checkbox(ui, &mut on, "Silk", "Show the ink").rect;
+        });
+        let on_the_words = egui::pos2(rect.right() - 4.0, rect.center().y);
+        frame(&ctx, click(on_the_words), |ui| {
+            labeled_checkbox(ui, &mut on, "Silk", "Show the ink");
         });
         assert!(on);
     }
