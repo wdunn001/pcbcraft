@@ -50,9 +50,9 @@ pub(crate) fn use_recorded_library(app: &mut App, name: &str) -> Result<(), Stri
 /// Builds an app for headless stories and unit tests, with unprompted tour
 /// offers off so a first-launch card does not cover the canvas.
 ///
-/// Stories that need unprompted offers call [`Controller::set_unprompted_offers`](super::super::tour::Controller::set_unprompted_offers)
-/// after this. Capture mode keeps offers off through shell wiring only; use
-/// [`App::create`] when testing that path.
+/// Stories that need unprompted offers call `set_unprompted_offers(true)` on the
+/// tour controller after this. Capture mode keeps offers off through shell
+/// wiring only; use `App::create` when testing that path.
 ///
 /// # Dependencies
 /// - crates/ui-egui/src/lib.rs (`App::create`)
