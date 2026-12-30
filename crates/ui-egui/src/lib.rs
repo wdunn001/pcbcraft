@@ -7404,7 +7404,14 @@ impl App {
         if self.tab == Tab::Analyze {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .show(ui, |ui| self.analyze_properties(ui));
+                .show(ui, |ui| {
+                    egui::Frame::NONE
+                        .inner_margin(theme::aside_margin())
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
+                            self.analyze_properties(ui);
+                        });
+                });
             return;
         }
         let manufacture_tab = self.tab == Tab::PlotFiles;

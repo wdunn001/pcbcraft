@@ -4693,8 +4693,9 @@ impl crate::App {
             .named(&t!("tree.stack.thickness"));
         ui.add_space(6.0);
         ui.label(t!("tree.stack.material"));
+        let field_w = ui.available_width();
         let m_resp = ui
-            .add(crate::targets::text_field(&mut material).desired_width(f32::INFINITY))
+            .add(crate::targets::text_field(&mut material).desired_width(field_w))
             .on_hover_text(t!("tree.stack.material.tip"))
             .named(&t!("tree.stack.material"));
         let commit = t_resp.drag_stopped() || t_resp.lost_focus() || m_resp.lost_focus();

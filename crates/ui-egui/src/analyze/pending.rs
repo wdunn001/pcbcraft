@@ -578,7 +578,7 @@ impl App {
                 });
             }
             if !section.buttons.is_empty() {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for button in section.buttons {
                         secondary_button(
                             ui,

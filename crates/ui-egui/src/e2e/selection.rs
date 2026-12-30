@@ -205,6 +205,25 @@ fn a_newcomer_clicks_a_track_and_the_tree_scrolls_to_its_net() -> Result<(), Str
 }
 
 #[test]
+fn a_newcomer_reads_every_copper_layer_setting_at_the_smallest_panel_width() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (mut app, ctx) = four_layer_app()?;
+    let window = Vec2::new(1440.0, 940.0);
+    let min = crate::aside::aside_widths(window.x, false).right_min;
+    settle_inspector_width(&ctx, &mut app, min, window);
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Layer # \u{b7} Top, shown, unlocked")?;
+    let panel = inspector_panel_rect(&ctx)?;
+    let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 32);
+    assert!(
+        spills.is_empty(),
+        "copper layer Properties at the minimum aside width spill past the panel: {spills:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_reads_a_layers_record_in_properties() -> Result<(), String> {
     let (mut app, ctx) = four_layer_app()?;
     app.run(
