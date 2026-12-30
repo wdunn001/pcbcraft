@@ -190,7 +190,10 @@ fn a_binary_file_with_crlf_line_endings_is_read() -> Result<(), String> {
 #[test]
 fn a_short_ascii_file_that_names_many_points_is_refused_early() -> Result<(), String> {
     let text = "Title: tiny\nPlotname: Transient Analysis\nFlags: real forward\nNo. Variables: 1\nNo. Points: 1000000\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n";
-    let err = read_spice_raw(text.as_bytes()).unwrap_err();
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("a short file naming many points was accepted".to_string()),
+    };
     if !err.contains("room for at most") {
         return Err(format!("unexpected error: {err}"));
     }
@@ -222,7 +225,10 @@ fn variables_out_of_order_are_refused() -> Result<(), String> {
     let bytes = load("op_point_values.raw")?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "fixture is not utf8")?;
     let bad = text.replace("\t0\tv(1)", "\t1\tv(1)");
-    let err = read_spice_raw(bad.as_bytes()).unwrap_err();
+    let err = match read_spice_raw(bad.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("variables out of order were accepted".to_string()),
+    };
     if !err.contains("out of order") {
         return Err(format!("unexpected error: {err}"));
     }
