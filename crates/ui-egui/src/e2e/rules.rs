@@ -711,16 +711,18 @@ fn a_newcomer_sees_decoupling_default_depends_on_capacitor_value() -> Result<(),
         app.project.decoupling.class_max_mm.is_empty(),
         "the sample starts without per-class decoupling limits"
     );
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    open_net_classes(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:New class")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let class_name = app
         .project
         .net_classes
         .first()
         .map(|c| c.name.clone())
-        .ok_or("the sample design has at least one net class")?;
-    let ctx = egui::Context::default();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
-    open_net_classes(&ctx, &mut app)?;
+        .ok_or("New class should leave one net class in the project")?;
     authoring::tests::tap(&ctx, &mut app, &class_name)?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
