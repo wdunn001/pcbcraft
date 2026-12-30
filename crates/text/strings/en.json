@@ -1466,6 +1466,7 @@
   "check.stub_length": "Stub length",
   "check.peripheral_instance_conflict": "Peripheral conflict",
   "check.missing_companion": "Companion parts present",
+  "check.missing_companion.tip": "Untick to stop stored companion rules and profile checks from reporting. Open-drain pull-up warnings use their own check row.",
   "check.keepout": "Keepout",
   "check.length_group_skew": "Length group skew",
   "check.mask_covers_pad": "Mask covers pad",
