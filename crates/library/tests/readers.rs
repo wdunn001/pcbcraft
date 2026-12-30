@@ -572,13 +572,13 @@ fn malformed_session_path_point_lists_are_refused() -> Result<(), Box<dyn std::e
         )
     };
     assert!(
-        read_session_routes(session_with_path("TOP 250000 1000000 2000000 5000000").as_bytes())
+        read_session_routes(session_with_path("TOP 250000 0 0 1000000 0 5000000").as_bytes())
             .is_err(),
         "positional form with a trailing coordinate is refused"
     );
     assert!(
         read_session_routes(
-            session_with_path("(layer TOP) (width 250000) 1000000 2000000 oops").as_bytes()
+            session_with_path("(layer TOP) (width 250000) 0 0 1000000 0 oops").as_bytes()
         )
         .is_err(),
         "layer form with a non-numeric atom is refused"
