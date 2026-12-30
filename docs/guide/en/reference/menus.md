@@ -15,6 +15,7 @@ What each menu entry does.
 | {{ui:menu.edit}} | Step back and forward, copy and paste, sync the board, and start the wiring over on one connection or the whole board. |
 | {{ui:menu.help}} | Shortcuts, tours, the command search and bug reports. |
 | {{ui:menu.view}} | Open the checks and the rules, or put the panels back to how they started. |
+| {{ui:menu.library}} | Parts, library sources and file import. |
 
 ## File
 
@@ -68,7 +69,14 @@ What each menu entry does.
 | {{ui:menu.view.reset_layout}} | Put the side panels and the bottom panel back to how they started. |
 | {{ui:menu.view.board_settings}} | Open the page for the board shape, copper pour, make files and panels. |
 | {{ui:menu.view.analyze}} | Open the Analyze tab: checks, signal and power analysis, instruments and rules. |
-| {{ui:menu.view.library_sources}} | Open the Library tab on its Sources page to switch, add and remove the folders that feed the part list. |
+
+## Library
+
+| Label | What it does |
+| --- | --- |
+| {{ui:menu.library.parts}} | Open the parts page of the Library tab. |
+| {{ui:menu.library.sources}} | See where parts come from, browse their symbols and footprints, and add folders. |
+| {{ui:menu.library.import}} | Add a symbol or footprint file from your computer to the library of this project. |
 
 ## Help
 

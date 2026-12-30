@@ -18,7 +18,17 @@ Online part sources start switched off. Click {{ui:library.dock.turn_on_open_lib
 
 ## Your own sources
 
-On the {{ui:docks.workbench_tabs.library}} tab, open {{ui:library.collection_browser.sources}}. {{ui:libws.sources.add_source}} adds a library. {{ui:libws.sources.update_all}} reads the library folders again.
+On the {{ui:docks.workbench_tabs.library}} tab, open {{ui:libws.view.sources}}. {{ui:libws.sources.add_source}} adds a library. {{ui:libws.sources.update_all}} reads the library folders again.
+
+## Library menu
+
+The {{ui:menu.library}} menu has three entries.
+
+- {{ui:menu.library.parts}}: {{ui:menu.library.parts.tip}}
+- {{ui:menu.library.sources}}: {{ui:menu.library.sources.tip}} Click a source to see what it holds.
+- {{ui:menu.library.import}} adds a symbol file or a footprint file you have to the project library.
+
+<!-- guide-coverage: {{ui:menu.library.tip}} {{ui:menu.library.import.tip}} -->
 
 ## Look at a part
 
@@ -32,7 +42,7 @@ Click {{ui:libws.place}} to use it.
 
 - {{ui:libws.new_part}} starts an empty one.
 - {{ui:libws.edit_symbol}} and {{ui:libws.edit_footprint}} open the editors.
-- {{ui:libws.import}} reads a symbol or footprint file.
+- {{ui:library.drop.button}} or {{ui:menu.library.import}} reads a symbol or footprint file.
 - {{ui:library.library_workspaces.generate_footprint}} builds pads from the numbers on a package drawing.
 
 Check every footprint against the maker's drawing before you order boards.

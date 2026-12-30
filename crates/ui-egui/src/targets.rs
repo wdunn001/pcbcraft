@@ -6,7 +6,7 @@
 //! both sides.
 //! Local rules: keep the look; only the hit size grows. The check that proves it
 //! is `e2e/shell.rs` `a_newcomer_never_meets_a_control_too_small_to_hit`.
-use egui::{Button, Response, RichText, TextEdit, Ui, Vec2, WidgetText};
+use egui::{Response, TextEdit, Ui, Vec2, WidgetText};
 
 /// The smallest side of a pointer target, in logical pixels.
 pub(crate) const MIN_TARGET: f32 = 24.0;
@@ -47,59 +47,4 @@ impl TapButton for Ui {
 /// - Use it for a field inside a table cell that must stay one text line high.
 pub(crate) fn text_field(text: &mut dyn egui::TextBuffer) -> TextEdit<'_> {
     TextEdit::singleline(text).min_size(Vec2::new(0.0, MIN_TARGET))
-}
-
-/// Links that look like hyperlinks but never shrink below the tap minimum.
-///
-/// # Implementations
-/// - `crates/ui-egui/src/targets.rs` `impl TapLink for egui::Ui`.
-pub(crate) trait TapLink {
-    /// A hyperlink-styled control at least 24 by 24 pixels.
-    ///
-    /// Why: `Ui::link` sizes to one text line, about 17 pixels.
-    ///
-    /// # Rules
-    /// - Same click behaviour as `Ui::link`; callers chain `.on_hover_text`.
-    ///
-    /// # Do not
-    /// - Use for an external URL; use `hyperlink_to` instead.
-    fn tap_link(&mut self, text: impl Into<WidgetText>) -> Response;
-}
-
-impl TapLink for Ui {
-    // Contract: this file, `TapLink`.
-    fn tap_link(&mut self, text: impl Into<WidgetText>) -> Response {
-        let color = self.visuals().hyperlink_color;
-        let label = text.into();
-        self.add(
-            Button::new(RichText::new(label.text()).color(color))
-                .frame(false)
-                .min_size(Vec2::splat(MIN_TARGET)),
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui_kit::testing;
-
-    #[test]
-    fn a_very_short_tap_link_meets_the_minimum_width_and_height() {
-        let ctx = testing::context(true);
-        let mut size = Vec2::ZERO;
-        testing::frame(&ctx, vec![], |ui| {
-            size = ui.tap_link("I").rect.size();
-        });
-        assert!(
-            size.x >= MIN_TARGET - 0.01,
-            "width was {}, need {MIN_TARGET}",
-            size.x
-        );
-        assert!(
-            size.y >= MIN_TARGET - 0.01,
-            "height was {}, need {MIN_TARGET}",
-            size.y
-        );
-    }
 }

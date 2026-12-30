@@ -5,7 +5,6 @@
 button:# electrical · # board > | spoken status line; shorten in a later wording pass
 button:# unrouted, #.# mm | footer routing summary; shorten in a later wording pass
 button:#-pin connector, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
-button:Browse component libraries → | library dock link; shorten in a later wording pass
 button:Board edge, shown, unlocked | layers tree row; shorten in a later wording pass
 button:Board shape, Rectangle, # corners | layers tree row; shorten in a later wording pass
 button:Capacitor, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
