@@ -606,3 +606,47 @@ fn an_oversized_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+const ANTENNA_MODULE: &str = include_str!("fixtures/footprint_keepout/Antenna_Module.kicad_mod");
+
+#[test]
+fn a_footprint_keepout_area_is_read_in_full() -> Result<(), Box<dyn std::error::Error>> {
+    let fp = read_footprint(ANTENNA_MODULE)?;
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let rules = fp.rules.ok_or("rules")?;
+    let area = rules.keepouts.first().ok_or("keepout")?;
+    assert_eq!(rules.keepouts.len(), 1);
+    assert_eq!(area.name, "antenna");
+    assert_eq!(area.layers, ["F.Cu", "B.Cu", "In1.Cu", "In2.Cu"]);
+    assert_eq!(area.outline.len(), 4);
+    assert!(area.tracks && area.vias && area.pads && area.copper_pour && area.footprints);
+    Ok(())
+}
+
+#[test]
+fn a_footprint_zone_that_cannot_be_kept_exactly_is_still_named()
+-> Result<(), Box<dyn std::error::Error>> {
+    let keepout = "(keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints not_allowed))";
+    let corners = "(xy -14 -7) (xy 10 -7) (xy 10 -15) (xy -14 -15)";
+    for (from, to) in [
+        // Copper of its own, not a keepout.
+        (keepout, ""),
+        // An outline that crosses itself.
+        (corners, "(xy 0 0) (xy 5 5) (xy 5 0) (xy 0 5)"),
+        // A curved side.
+        (
+            corners,
+            "(xy 0 0) (arc (start 0 0) (mid 2 1) (end 4 0)) (xy 4 5)",
+        ),
+    ] {
+        assert!(ANTENNA_MODULE.contains(from));
+        let fp = read_footprint(&ANTENNA_MODULE.replace(from, to))?;
+        assert_eq!(fp.unsupported, ["footprint expression zone"], "{to}");
+        assert!(fp.rules.is_none());
+    }
+    // Files from before a kind existed leave it out, which allows it.
+    let old = read_footprint(&ANTENNA_MODULE.replace(" (footprints not_allowed)", ""))?;
+    let rules = old.rules.ok_or("rules")?;
+    assert!(!rules.keepouts[0].footprints && rules.keepouts[0].tracks);
+    Ok(())
+}

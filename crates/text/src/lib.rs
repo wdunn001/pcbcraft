@@ -964,6 +964,28 @@ mod tests {
         }
     }
 
+    const SPANISH_DRAG_SHORTCUT_KEYS: [&str; 3] = [
+        "shortcut.keys.drag_on_empty_canvas",
+        "shortcut.keys.middle_drag",
+        "shortcut.keys.space_drag",
+    ];
+
+    #[test]
+    fn spanish_drag_shortcut_labels_name_the_gesture_with_arrastre() {
+        let catalog = parse(SPANISH_ES).0;
+        for key in SPANISH_DRAG_SHORTCUT_KEYS {
+            let value = catalog
+                .iter()
+                .find(|(k, _)| k.as_str() == key)
+                .map(|(_, v)| v.as_str());
+            assert!(
+                value.is_some_and(|value| value.starts_with("Arrastre")),
+                "es.txt key {key} should be defined and start with the noun Arrastre, got {:?}",
+                value
+            );
+        }
+    }
+
     #[test]
     fn spanish_catalog_uses_informal_address() {
         const BANNED: [&str; 59] = [
@@ -1064,8 +1086,8 @@ mod tests {
                 );
             }
             for token in BANNED {
-                // The shortcut label "Middle-drag" is the noun "arrastre".
-                if token == "Arrastre" && key == "shortcut.keys.middle_drag" {
+                // Drag shortcut labels name the gesture with the noun "arrastre".
+                if token == "Arrastre" && SPANISH_DRAG_SHORTCUT_KEYS.contains(&key.as_str()) {
                     continue;
                 }
                 let hit = if token == "librer" || token == "palabre" {
@@ -2273,7 +2295,8 @@ fn inspector(ui: &mut egui::Ui) {
     fn every_key_used_by_docks_exists() -> Result<(), String> {
         keys_exist(&[
             ("lib.rs", "dock_frame"),
-            ("lib.rs", "workbench_tabs"),
+            ("workbench_dock.rs", "doc_title"),
+            ("workbench_dock.rs", "doc_tip"),
             ("lib.rs", "builds_tab"),
             ("lib.rs", "shortcut_rows"),
             ("lib.rs", "command_tip"),

@@ -196,6 +196,65 @@ pub(crate) fn painted_text_at(
     Ok(None)
 }
 
+/// Board outline in screen points, matching [`board_line_segment_count`].
+pub(crate) fn layout_board_rect(app: &App) -> egui::Rect {
+    let canvas = app.canvas_rect;
+    let corner = |x: f64, y: f64| app.pcb.screen(pcbcraft_geom::Point::new(x, y), canvas);
+    egui::Rect::from_two_pos(
+        corner(0.0, 0.0),
+        corner(app.project.board.width, app.project.board.height),
+    )
+}
+
+/// True when `needle` is painted as text exactly on the layout board.
+pub(crate) fn paints_exact_text_on_board(
+    app: &App,
+    output: &egui::FullOutput,
+    needle: &str,
+) -> bool {
+    let board = layout_board_rect(app);
+    output.shapes.iter().any(|clipped| {
+        if let egui::Shape::Text(text) = &clipped.shape {
+            text.galley.text() == needle && board.contains(text.pos)
+        } else {
+            false
+        }
+    })
+}
+
+/// True when `cue` is painted on the colour swatch beside the tree row labelled
+/// `row_label` (exact text match).
+pub(crate) fn tree_swatch_cue_painted(
+    ctx: &egui::Context,
+    app: &mut App,
+    row_label: &str,
+    cue: &str,
+) -> Result<bool, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let mut label_top: Option<(f32, f32)> = None;
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape
+            && text.galley.text() == row_label
+        {
+            let mid_y = text.pos.y + text.galley.size().y * 0.5;
+            label_top = Some((text.pos.x, mid_y));
+            break;
+        }
+    }
+    let Some((label_x, mid_y)) = label_top else {
+        return Ok(false);
+    };
+    let swatch = egui::pos2(label_x - 14.0, mid_y);
+    let tol = 10.0f32;
+    Ok(output.shapes.iter().any(|clipped| {
+        if let egui::Shape::Text(text) = &clipped.shape {
+            text.galley.text() == cue && (text.pos.x - swatch.x).hypot(text.pos.y - swatch.y) <= tol
+        } else {
+            false
+        }
+    }))
+}
+
 /// The egui area of an open modal dialog registered with `dialog::show`.
 pub(crate) fn dialog_area_rect(ctx: &egui::Context, id: &str) -> Option<egui::Rect> {
     ctx.memory(|m| m.area_rect(egui::Id::new(("pcbcraft-dialog", id))))
@@ -592,6 +651,15 @@ pub(crate) fn pin_board_view(app: &mut App, ctx: &egui::Context) {
     });
 }
 
+/// Stop the schematic from auto-fitting so a story can keep a chosen zoom and centre.
+///
+/// Why: until a person moves the view, the canvas fits the whole sheet again each time its
+/// size changes. A story that sets the camera itself has to count as having moved it.
+pub(crate) fn pin_schematic_view(app: &mut App, ctx: &egui::Context) {
+    app.needs_fit = false;
+    ctx.data_mut(|d| d.remove_temp::<(i32, i32)>(egui::Id::new(("auto-fit", false))));
+}
+
 /// One frame at an explicit window size. [`frame`] keeps 1440 by 940 unless
 /// [`REPLAY_SCREEN`] is set; this helper sets it for one call.
 pub(crate) fn frame_at(
@@ -896,7 +964,7 @@ fn control_center(ctx: &egui::Context, app: &mut App, id: &str) -> Result<egui::
 
 /// Same, but only a control whose middle sits right of `min_x` and above
 /// `max_y` counts.
-fn control_center_within(
+pub(crate) fn control_center_within(
     ctx: &egui::Context,
     app: &mut App,
     id: &str,
@@ -1652,6 +1720,37 @@ pub(crate) fn box_select_by_drag(
     );
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())
+}
+
+/// Count line segments on the board canvas in one colour. Dashed copper draws
+/// many segments; solid copper draws one per run.
+pub(crate) fn board_line_segment_count(
+    app: &App,
+    output: &egui::FullOutput,
+    rgb: [u8; 3],
+) -> usize {
+    fn near(c: egui::Color32, rgb: [u8; 3]) -> bool {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        let close = |x: u8, y: u8| x.abs_diff(y) <= 3;
+        a > 0 && close(r, rgb[0]) && close(g, rgb[1]) && close(b, rgb[2])
+    }
+    let canvas = app.canvas_rect;
+    let corner = |x: f64, y: f64| app.pcb.screen(pcbcraft_geom::Point::new(x, y), canvas);
+    let board = Rect::from_two_pos(
+        corner(0.0, 0.0),
+        corner(app.project.board.width, app.project.board.height),
+    );
+    output
+        .shapes
+        .iter()
+        .filter(|clipped| {
+            if let egui::Shape::LineSegment { stroke, points } = &clipped.shape {
+                board.contains(points[0]) && near(stroke.color, rgb)
+            } else {
+                false
+            }
+        })
+        .count()
 }
 
 /// Filled circles on the Manufacture plot canvas in one colour (RGB within three steps).

@@ -101,6 +101,24 @@ fn rank_term(query: &str, term: &'static Term) -> Option<GlossaryHit> {
     None
 }
 
+/// Every glossary term for browse mode, capped by `limit` and sorted by display name.
+pub fn list_glossary(limit: usize) -> Vec<GlossaryHit> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut hits: Vec<GlossaryHit> = TERMS
+        .iter()
+        .map(|term| GlossaryHit {
+            term,
+            rank: 0,
+            matched_field: "browse",
+        })
+        .collect();
+    hits.sort_by(|a, b| a.term.term.cmp(b.term.term));
+    hits.truncate(limit);
+    hits
+}
+
 /// Search glossary entries; returns at most `limit` hits sorted by rank then term name.
 pub fn search_glossary(query: &str, limit: usize) -> Vec<GlossaryHit> {
     if limit == 0 {
@@ -134,6 +152,14 @@ mod tests {
     fn glossary_synonym_matches_term() {
         let hits = search_glossary("trace width", 20);
         assert!(hits.iter().any(|h| h.term.id == "track_width"));
+    }
+
+    #[test]
+    fn glossary_list_returns_every_term_up_to_limit() {
+        let list = list_glossary(10_000);
+        assert_eq!(list.len(), TERMS.len());
+        let browse = list_glossary(3);
+        assert_eq!(browse.len(), 3.min(TERMS.len()));
     }
 
     #[test]

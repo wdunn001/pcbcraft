@@ -1,0 +1,18 @@
+{
+  "PKG-LM358-N": {
+    "Category": "Amplifiers",
+    "Package / Case": "8-SOIC (0.154\", 3.90mm Width)"
+  },
+  "PKG-SN74HC595-W": {
+    "Category": "Logic",
+    "Package / Case": "16-SOIC (0.295\", 7.50mm Width)"
+  },
+  "PKG-SN74LV245": {
+    "Category": "Logic",
+    "Package / Case": "20-SSOP (0.209\", 5.30mm Width)"
+  },
+  "PKG-LM358-BARE": {
+    "Category": "Amplifiers",
+    "Package / Case": "8-SOIC"
+  }
+}

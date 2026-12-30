@@ -47,6 +47,10 @@ pub const BUILT_INS: &[BuiltinPart] = &[
     part!("esp32-s3", "esp32-s3.toml"),
     part!("esp32", "esp32.toml"),
     part!("esp32-s3-wroom-1", "esp32-s3-wroom-1.toml"),
+    part!("usb4105-gf-a", "usb4105-gf-a.toml"),
+    part!("cp2102n", "cp2102n.toml"),
+    part!("ft232rl", "ft232rl.toml"),
+    part!("ch340g", "ch340g.toml"),
 ];
 
 /// Ids of embedded cited parts, in catalog order.
@@ -75,6 +79,10 @@ pub fn builtin_ids() -> &'static [&'static str] {
         "esp32-s3",
         "esp32",
         "esp32-s3-wroom-1",
+        "usb4105-gf-a",
+        "cp2102n",
+        "ft232rl",
+        "ch340g",
     ]
 }
 

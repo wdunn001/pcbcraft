@@ -970,13 +970,14 @@ impl App {
             .unwrap_or(0)
             .min(items.len().saturating_sub(1));
         let was = current;
+        let mut pick = None;
         crate::ui_kit::tab_bar::tab_bar(
             ui,
             "library-ds-reader-tabs",
             &mut current,
             &items,
             crate::ui_kit::tab_bar::TabSize::Aside,
-            None,
+            crate::ui_kit::tab_bar::TabBarExtras::minimal(&mut pick),
         );
         if current != was
             && let Some(part_key) = open_keys.get(current)

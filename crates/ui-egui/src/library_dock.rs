@@ -3596,7 +3596,7 @@ const THUMB_PX: usize = 160;
 /// # Rules
 /// - Scaled to fit with a margin; a part is never drawn bigger than 120 px/mm.
 /// - Pads come from the same outlines the board draws, so shapes agree.
-fn footprint_image(
+pub(crate) fn footprint_image(
     def: &FootprintDefinition,
     copper: Color32,
     ink: Color32,
