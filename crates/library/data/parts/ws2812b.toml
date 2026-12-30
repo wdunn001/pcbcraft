@@ -30,10 +30,10 @@ drawing = "Solder pad layout, page 2"
 
 [package.land]
 style = "corner_quad"
-pitch_mm = 3.4
-span_mm = 4.2
+pitch_mm = 4.9
+span_mm = 3.2
 pad_width_mm = 1.5
-pad_length_mm = 0.9
+pad_length_mm = 1.0
 basis = "maker"
 
 [[package.pin]]

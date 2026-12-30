@@ -268,7 +268,7 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                 return wrong_count();
             }
             let hx = pitch / 2.0;
-            let hy = off / 2.0;
+            let hy = off;
             pads.push(smd(1, -hx, -hy, wide, long));
             pads.push(smd(2, -hx, hy, wide, long));
             pads.push(smd(3, hx, hy, wide, long));
