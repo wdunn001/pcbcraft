@@ -69,10 +69,13 @@ impl Default for State {
 }
 
 impl State {
+    /// Opens the wizard with the board size and default copper rules from `project`.
     pub fn open_for_project(project: &Project) -> Self {
         Self {
             width: project.board.width,
             height: project.board.height,
+            default_clearance: project.board.clearance,
+            default_width: project.board.track_width,
             open: true,
             ..Self::default()
         }
@@ -486,6 +489,23 @@ impl App {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn open_for_project_reads_board_clearance_and_track_width() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.clearance = 0.17;
+        project.board.track_width = 0.33;
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.default_clearance - 0.17).abs() < 1e-12,
+            "the wizard should show the board clearance"
+        );
+        assert!(
+            (state.default_width - 0.33).abs() < 1e-12,
+            "the wizard should show the board track width"
+        );
+        Ok(())
+    }
 
     #[test]
     fn finish_commands_record_default_track_width_on_the_board() -> Result<(), String> {

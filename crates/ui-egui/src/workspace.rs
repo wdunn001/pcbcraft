@@ -63,8 +63,12 @@ impl RegionLayout {
 /// - `center` draws everything between the toolbar and the bottom sheet.
 ///
 /// # Implementations
-/// - `crates/ui-egui/src/workspace.rs` holds `FilesWorkspace`, `LibraryWorkspace`, `SchematicWorkspace`,
-///   `LayoutWorkspace`, `AnalyzeWorkspace` and `ManufactureWorkspace`.
+/// - `crates/ui-egui/src/workspace.rs` for `FilesWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `LibraryWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `SchematicWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `LayoutWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `AnalyzeWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `ManufactureWorkspace`
 ///
 /// # Do not
 /// Put document logic here; call `App` methods.

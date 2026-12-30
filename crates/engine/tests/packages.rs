@@ -318,6 +318,37 @@ fn a_package_is_duplicated_under_a_new_id() -> Result<(), String> {
 }
 
 #[test]
+fn duplicating_a_package_with_a_refused_option_pair_is_refused() -> Result<(), String> {
+    let mut s = Session::sample().map_err(|e| e.to_string())?;
+    let plain_list = json!({"id":"plain_list","name":"Bad","audience":"test","container":"file",
+        "files":[{"kind":"bom","format":"bom_csv","name":"{project}-bom.{ext}",
+            "options":{"flavour":"plain","dnp":"list"}}]});
+    let legacy: pcbcraft_doc::PackageDef =
+        serde_json::from_value(plain_list).map_err(|e| e.to_string())?;
+    s.project.packages.push(legacy);
+    let before = s.project.packages.len();
+    let err = s
+        .execute(
+            "package.duplicate",
+            json!({"id": "plain_list", "new_id": "plain_copy"}),
+            None,
+        )
+        .err()
+        .ok_or("duplicate must refuse a record with a refused option pair")?
+        .to_string();
+    assert!(
+        err.contains("plain") && err.contains("list"),
+        "the refusal names the option pair: {err}"
+    );
+    assert_eq!(
+        s.project.packages.len(),
+        before,
+        "a refused duplicate does not add a package"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_workbook_package_writes_a_valid_spreadsheet_and_a_grouped_list() -> Result<(), String> {
     let mut s = Session::sample().map_err(|e| e.to_string())?;
     let dir = scratch("workbook");

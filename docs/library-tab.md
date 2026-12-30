@@ -347,6 +347,27 @@ The import reads current text symbol files, footprint files and STEP models from
 Older symbol and footprint forms beside them are ignored.
 The command is `library.import_part_archive`, with `path` or `data` (base64), and optional `service`, `part_number` and `notice`.
 
+## Your own part servers
+
+The Sources page has a card for Part-DB, InvenTree and a parts database, beside the distributor cards.
+Each takes the server's address and an access token, kept like a distributor key.
+The address starts with `https://`; `http://` is accepted for this computer and private network addresses only.
+Their parts show in the part list under the distributors' rows.
+
+| Card | Address | Interface used |
+| --- | --- | --- |
+| Part-DB | The server's base address | [Its REST interface](https://docs.part-db.de/api/intro.html), with a read-only token |
+| InvenTree | The server's base address | [Its REST interface](https://docs.inventree.org/en/latest/api/) |
+| Parts database | The interface root, ending in `v1` | [The HTTP parts library interface](https://dev-docs.kicad.org/en/apis-and-binding/http-libraries/), which a database web service can publish |
+
+A Part-DB or parts database server can name the symbol and footprint of a part.
+The Place a distributor part dialog shows those names and fills the footprint search; it fetches no drawing from the server.
+The parts database search lists up to 40 categories and filters them on this computer.
+In the web app the same cards work, with two conditions that each card states.
+The server must allow cross-origin requests from the app's page, including the `Authorization` header.
+The address is `https://`, or `http://` on this computer; browsers block plain `http` elsewhere.
+The token is sent only to requests under the address you saved, and the page follows no redirects.
+
 ## Making a part from its datasheet
 
 When no library holds a distributor part, **Make from datasheet** in the place window opens the
@@ -386,3 +407,11 @@ and modules with edge pads. Ball grids, power tabs and connectors are not covere
 
 The checks and the drawing are in `crates/library/src/part_draft/`, the window in
 `crates/ui-egui/src/part_draft.rs`.
+
+### The circuit tab
+
+The **Circuit** tab holds the parts the datasheet asks for around this one and its layout rules. **Read with the
+assistant** fills it in after the sizes; **Add support part** adds a row by hand. A row has two ends, each a pin
+name or `#` and a name for a point between two support parts, a size or a formula, a page and the words found there.
+A row whose words are not on its page needs your tick, a pin the part does not have stops the save, and the tab says
+how many rows of an answer could not be used. **Leave the circuit out** saves the part without one.

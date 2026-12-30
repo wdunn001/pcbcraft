@@ -1306,6 +1306,7 @@ mod knowledge_tests {
                 http: None,
                 transport: None,
                 keys: Some(keys),
+                clipboard: None,
             },
         )
     }

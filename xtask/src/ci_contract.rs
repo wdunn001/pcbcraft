@@ -5,6 +5,7 @@
 //! - `ci.yml` ends with one aggregating job named `CI result`.
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
+//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy`; comment lines do not count.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -170,9 +171,14 @@ fn nightly_screenshots(nightly_yml: &str) -> Result<(), String> {
     }
 }
 
+/// True when a non-comment line names the Clippy rustup component.
 fn toolchain_text_lists_clippy(toolchain: &str) -> bool {
     toolchain.lines().any(|line| {
-        let compact: String = line.split_whitespace().collect();
+        let active = line.split('#').next().unwrap_or(line).trim();
+        if active.is_empty() {
+            return false;
+        }
+        let compact: String = active.split_whitespace().collect();
         compact.contains("clippy")
     })
 }
@@ -277,7 +283,35 @@ mod tests {
     fn toolchain_text_detects_clippy_component() {
         let with = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
         let without = "[toolchain]\nchannel = \"1.99.1\"\n";
+        let commented = "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"clippy\"]\n";
         assert!(toolchain_text_lists_clippy(with));
         assert!(!toolchain_text_lists_clippy(without));
+        assert!(!toolchain_text_lists_clippy(commented));
+    }
+
+    #[test]
+    fn local_toolchain_without_clippy_is_refused_when_ci_and_docs_require_it() -> Result<(), String>
+    {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".github/workflows")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("docs")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join(".github/workflows/ci.yml"),
+            "steps:\n  - uses: rust\n    with:\n      components: clippy\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(root.join("docs/ci.md"), "Locals run Clippy like CI.\n")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"clippy\"]\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let Err(err) = local_toolchain_lists_clippy(root) else {
+            return Err("expected a refusal".into());
+        };
+        assert!(err.contains("clippy"), "{err}");
+        Ok(())
     }
 }

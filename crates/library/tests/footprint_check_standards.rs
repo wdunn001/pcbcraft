@@ -4,7 +4,7 @@ use pcbcraft_library::{
     FootprintDefinition, FootprintDrawingSource, FootprintDrawingView, FootprintPad, Graphic,
     LandPatternDensity, LandPatternParams, Model3D, SymbolDefinition, SymbolPin, builtin_ids,
     check_footprint, check_footprint_drawing_view, check_symbol, generate_builtin_part,
-    generate_footprint, load_builtin,
+    generate_footprint, load_builtin, read_footprint,
 };
 
 fn smd_pad(number: &str, x: f64, y: f64) -> FootprintPad {
@@ -330,6 +330,18 @@ fn zigzag_and_single_row_give_no_order_finding() {
         &check_footprint(&single_row_header()),
         "lib_pin_order_clockwise"
     ));
+}
+
+#[test]
+fn to252_lead_row_and_tab_give_no_order_finding() -> Result<(), String> {
+    let def = read_footprint(include_str!("fixtures/TO-252-3_TabPin2.kicad_mod"))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(def.pads.len(), 3);
+    assert!(
+        !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
+        "one lead column plus tab 2 must not warn"
+    );
+    Ok(())
 }
 
 #[test]

@@ -2348,8 +2348,10 @@ pub(crate) fn show(ui: &mut Ui, env: &Env, view: &mut TreeView) -> Vec<Action> {
 /// - Nets, stackup layers, machine layers and schematic pages other than Main.
 ///
 /// # Dependencies
-/// - `crates/engine/src/lib.rs` holds (`net.rename`, `board.stackup_rename_layer`,
-///   `board.layer_rename` and `schematic.rename_sheet`).
+/// - `crates/engine/src/lib.rs` for `net.rename`
+/// - `crates/engine/src/lib.rs` for `board.stackup_rename_layer`
+/// - `crates/engine/src/lib.rs` for `board.layer_rename`
+/// - `crates/engine/src/lib.rs` for `schematic.rename_sheet`
 ///
 /// # Do not
 /// - Add a kind here before it has a typed rename command.

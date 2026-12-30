@@ -52,6 +52,10 @@ pub trait HttpClient: Send + Sync {
     /// Sends one request and returns the response.
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError>;
 
+    /// Allow calls under `base`, the address of a server the person runs. A route with a
+    /// fixed host list adds it; others need nothing.
+    fn permit(&self, _base: &str) {}
+
     /// Whether this route can reach `host` at all.
     fn reaches(&self, _host: &str) -> bool {
         true

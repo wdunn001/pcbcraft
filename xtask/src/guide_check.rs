@@ -281,7 +281,9 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
             continue;
         }
         for sentence in split_sentences(t) {
-            let words = sentence.split_whitespace().count();
+            let words = strip_list_marker(sentence.trim())
+                .split_whitespace()
+                .count();
             if words > MAX_WORDS {
                 errors.push(format!(
                     "{rel}: sentence has {words} words (limit {MAX_WORDS}): {sentence}"
@@ -290,6 +292,33 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
         }
     }
     errors
+}
+
+/// Drops a leading markdown list marker so word counts cover prose only.
+fn strip_list_marker(text: &str) -> &str {
+    let t = text.trim_start();
+    let digit_end = t
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(t.len());
+    if digit_end > 0 {
+        let rest = &t[digit_end..];
+        if let Some(after_dot) = rest.strip_prefix('.') {
+            if after_dot.is_empty() {
+                return "";
+            }
+            if after_dot.chars().next().is_some_and(|c| c.is_whitespace()) {
+                return after_dot.trim_start();
+            }
+        }
+    }
+    for prefix in ["- ", "* ", "+ "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            return rest;
+        }
+    }
+    t
 }
 
 /// Splits prose into sentences for the word-count rule.
@@ -897,6 +926,24 @@ mod tests {
         };
         let bad = problems(&input);
         assert!(bad.iter().any(|m| m.contains("fancy dash forbidden")));
+    }
+
+    #[test]
+    fn a_list_marker_does_not_count_toward_the_word_limit() {
+        let words: String = (0..20)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("1. {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.is_empty(), "{errors:?}");
+        let long: String = (0..21)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let over = format!("- {long}.");
+        let errors = sentence_length_errors(&format!("{over}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
     }
 
     #[test]

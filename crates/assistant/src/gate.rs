@@ -8,6 +8,7 @@
 //! refused with the engine's reason. Every tool in the list gets a verdict in every mode.
 //! Do not: let a tool that writes a file or replaces the design into the read list.
 
+use pcbcraft_engine::Session;
 use serde_json::Value;
 
 /// How much the assistant may do without asking.
@@ -97,6 +98,19 @@ const READS: &[&str] = &[
     "library.samtec.manufacturer_page",
     "design.recents",
     "search_knowledge",
+];
+/// Engine commands that only read, sent through `execute` or `batch`.
+const READ_COMMANDS: &[&str] = &[
+    "design.summary",
+    "component.find",
+    "footprint.find",
+    "board.bounds",
+    "board.statistics",
+    "net.members",
+    "net.lengths",
+    "net.chain",
+    "schematic.net_pages",
+    "padstack.report",
 ];
 /// Tools that touch files or replace the whole design.
 const SESSION_ACTIONS: &[&str] = &[
@@ -191,38 +205,74 @@ fn command_needs_plugin_approval(command: &str) -> bool {
 }
 
 fn calls_plugin_approve(tool: &str, args: &Value) -> bool {
-    if tool == "execute" {
-        return args
-            .get("command")
-            .and_then(Value::as_str)
-            .is_some_and(command_needs_plugin_approval);
-    }
-    commands_of(tool, args).iter().any(|c| {
+    engine_commands(tool, args).iter().any(|c| {
         c.get("command")
             .and_then(Value::as_str)
             .is_some_and(command_needs_plugin_approval)
     })
 }
 
-fn commands_of(tool: &str, args: &Value) -> Vec<Value> {
+/// Whether the engine has a command of this name. The names are kept, as building the command
+/// list takes long for a check on every call.
+fn is_engine_command(name: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<&'static str>> =
+        std::sync::LazyLock::new(|| pcbcraft_engine::commands().iter().map(|c| c.id).collect());
+    NAMES.contains(name)
+}
+
+/// The engine commands in a call, each with its `command` and `params`: from `execute`, `batch`
+/// and `dry_run`, and from a command called as a tool of its own name.
+pub fn engine_commands(tool: &str, args: &Value) -> Vec<Value> {
     match tool {
-        "execute" => vec![args.clone()],
+        // Only the command itself: the call may also carry the revision it expects.
+        "execute" => vec![serde_json::json!({
+            "command": args.get("command"),
+            "params": args.get("params"),
+        })],
         "batch" | "dry_run" => args
             .get("commands")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default(),
+        name if is_engine_command(name) => {
+            vec![serde_json::json!({"command": name, "params": args})]
+        }
         _ => vec![],
     }
 }
 
+/// True when a call holds nothing but commands that read.
+fn only_reads(tool: &str, args: &Value) -> bool {
+    let commands = engine_commands(tool, args);
+    !commands.is_empty()
+        && commands.iter().all(|c| {
+            c.get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|name| READ_COMMANDS.contains(&name))
+        })
+}
+
 /// True when the call edits the design (the turn's change count and undo step).
-pub fn edits_design(tool: &str, _args: &Value) -> bool {
+pub fn edits_design(tool: &str, args: &Value) -> bool {
     match tool {
         "open" | "new_design" | "sample_design" | "undo" | "redo" => true,
         t if READS.contains(&t) || is_file_tool(t) || t == "dry_run" => false,
+        t if only_reads(t, args) => false,
         _ => true,
     }
+}
+
+/// True when a call names a file or folder, or writes into a library outside the design.
+fn files_or_library(tool: &str, args: &Value) -> bool {
+    is_file_tool(tool)
+        || engine_commands(tool, args).iter().any(|c| {
+            let name = c.get("command").and_then(Value::as_str).unwrap_or("");
+            is_file_tool(name)
+                || c.get("params").is_some_and(|p| {
+                    params_touch_files(p) || command_writes_folder_library(name, p)
+                })
+        })
+        || (!matches!(tool, "execute" | "batch") && params_touch_files(args))
 }
 
 /// Decide what happens to `tool` called with `args`.
@@ -243,16 +293,13 @@ pub fn request(
     if let Err(reason) = pcbcraft_mcp::check_args(tool, args) {
         return Verdict::Refuse(reason);
     }
-    if tool == "batch" && commands_of(tool, args).len() > BATCH_LIMIT {
+    if tool == "batch" && engine_commands(tool, args).len() > BATCH_LIMIT {
         return Verdict::Refuse(format!("a batch holds at most {BATCH_LIMIT} commands"));
     }
     if READS.contains(&tool) {
         return Verdict::Run { change: false };
     }
-    if tool == "dry_run"
-        || (tool == "execute"
-            && args.get("command").and_then(Value::as_str) == Some("design.summary"))
-    {
+    if tool == "dry_run" || only_reads(tool, args) {
         return Verdict::Run { change: false };
     }
     if tool == "undo" || tool == "redo" {
@@ -262,16 +309,7 @@ pub fn request(
             Verdict::Run { change: true }
         };
     }
-    let files = is_file_tool(tool)
-        || commands_of(tool, args).iter().any(|c| {
-            let name = c.get("command").and_then(Value::as_str).unwrap_or("");
-            is_file_tool(name)
-                || c.get("params").is_some_and(|p| {
-                    params_touch_files(p) || command_writes_folder_library(name, p)
-                })
-        })
-        || (!matches!(tool, "execute" | "batch") && params_touch_files(args));
-    if files {
+    if files_or_library(tool, args) {
         return if mode == Mode::All {
             Verdict::Run {
                 change: edits_design(tool, args),
@@ -300,15 +338,24 @@ pub fn tool_key(tool: &str, args: &Value) -> String {
     tool.to_string()
 }
 
-/// A plain title for the approval card.
-pub fn describe(tool: &str, args: &Value) -> String {
+/// A plain title for the approval card: what the call does, naming parts and nets as `design`
+/// knows them. A command without a title of its own, or one that points to something that is not
+/// in the design, keeps its plain name.
+pub fn describe(tool: &str, args: &Value, design: Option<&Session>) -> String {
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let one = |v: &Value| {
+        describe_command(
+            &text(v, "command").unwrap_or_default(),
+            v.get("params").unwrap_or(&Value::Null),
+            design,
+        )
+    };
     match tool {
-        "batch" => format!("Batch of {} commands", commands_of(tool, args).len()),
-        "execute" => describe_command(
-            &text(args, "command").unwrap_or_default(),
-            args.get("params").unwrap_or(&Value::Null),
-        ),
+        "batch" => match args.get("commands").and_then(Value::as_array) {
+            Some(list) if list.len() == 1 => list.iter().map(one).collect(),
+            _ => format!("Batch of {} commands", engine_commands(tool, args).len()),
+        },
+        "execute" => one(args),
         "undo" => "Undo the last change".into(),
         "redo" => "Redo the last change".into(),
         "new_design" => "Start a new empty design".into(),
@@ -323,21 +370,94 @@ pub fn describe(tool: &str, args: &Value) -> String {
             };
             format!("{verb} {name}")
         }
-        other => describe_command(other, args),
+        other => describe_command(other, args, design),
     }
 }
 
-fn describe_command(command: &str, params: &Value) -> String {
-    let get = |k: &str| params.get(k).and_then(Value::as_str);
+fn describe_command(command: &str, params: &Value, design: Option<&Session>) -> String {
+    let get = |k: &str| params.get(k).and_then(Value::as_str).map(short);
     if command == "component.add" {
-        let kind = get("kind").unwrap_or("part");
+        let kind = get("kind").unwrap_or_else(|| "part".into());
         return match (get("reference"), get("value")) {
             (Some(r), Some(v)) => format!("Add {kind} {r} ({v})"),
             (Some(r), None) => format!("Add {kind} {r}"),
             _ => format!("Add a {kind}"),
         };
     }
-    command.replace(['.', '_'], " ")
+    design
+        .and_then(|design| named_title(command, params, design))
+        .unwrap_or_else(|| command.replace(['.', '_'], " "))
+}
+
+/// The title of a common command, or `None` when it has none or names something unknown.
+fn named_title(command: &str, params: &Value, design: &Session) -> Option<String> {
+    let word = |k: &str| params.get(k).and_then(Value::as_str).map(short);
+    let number = |k: &str| params.get(k).and_then(Value::as_f64);
+    let id = |k: &str| params.get(k).and_then(Value::as_u64);
+    let project = &design.project;
+    let part = |id: u64| project.component(id).map(|c| short(&c.reference));
+    let placed = |id: u64| project.footprint(id).and_then(|f| part(f.component));
+    let net = |id: u64| {
+        let found = project.nets.iter().find(|n| n.id == id)?;
+        Some(short(&found.name))
+    };
+    let pins = || {
+        let list = params.get("pins")?.as_array()?;
+        if list.len() > 3 {
+            return Some(format!("{} pins", list.len()));
+        }
+        let names: Option<Vec<String>> = list
+            .iter()
+            .map(|pin| {
+                let part = part(pin.get("component")?.as_u64()?)?;
+                let pin = short(pin.get("pin")?.as_str()?);
+                Some(format!("{part} pin {pin}"))
+            })
+            .collect();
+        names.filter(|n| !n.is_empty()).map(|n| n.join(", "))
+    };
+    Some(match command {
+        "component.value" => format!("Set {} to {}", part(id("id")?)?, word("value")?),
+        "component.reference" => format!("Rename {} to {}", part(id("id")?)?, word("reference")?),
+        "component.move" => format!("Move {} on the schematic", part(id("id")?)?),
+        "component.rotate" => format!(
+            "Turn {} to {}° on the schematic",
+            part(id("id")?)?,
+            number("degrees")?
+        ),
+        "footprint.move" => format!("Move {} on the board", placed(id("id")?)?),
+        "footprint.rotate" => format!(
+            "Turn {} to {}° on the board",
+            placed(id("id")?)?,
+            number("degrees")?
+        ),
+        "net.create" => format!("Add net {}", word("name")?),
+        "net.rename" => format!("Rename net {} to {}", net(id("id")?)?, word("name")?),
+        "net.connect" => format!("Connect {} to {}", pins()?, net(id("net")?)?),
+        "net.disconnect" => format!("Disconnect {} from {}", pins()?, net(id("net")?)?),
+        "track.add" => format!("Add a track on {}", net(id("net")?)?),
+        "board.resize" => format!(
+            "Make the board a {} x {} mm rectangle",
+            number("width")?,
+            number("height")?
+        ),
+        _ => return None,
+    })
+}
+
+/// A name or value on one line and at most 40 characters, so that it cannot hide the rest of the
+/// title.
+fn short(text: &str) -> String {
+    const MOST: usize = 40;
+    let line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if line.chars().count() <= MOST {
+        return line;
+    }
+    let cut: String = line.chars().take(MOST - 1).collect();
+    format!("{cut}…")
 }
 
 #[cfg(test)]
@@ -555,12 +675,116 @@ mod tests {
     #[test]
     fn the_card_title_names_the_part() {
         let a = add("R1");
-        assert_eq!(describe("execute", &a), "Add resistor R1 (10k)");
+        assert_eq!(describe("execute", &a, None), "Add resistor R1 (10k)");
         assert_eq!(tool_key("execute", &a), "component.add");
         assert_eq!(
-            describe("batch", &json!({"commands":[{},{}]})),
+            describe("batch", &json!({"commands":[{},{}]}), None),
             "Batch of 2 commands"
         );
+    }
+
+    #[test]
+    fn the_commands_of_every_call_are_engine_commands() -> Result<(), String> {
+        let value = json!({"id": 1, "value": "1k"});
+        let one = json!({"command": "component.value", "params": value});
+        let mut expecting = one.clone();
+        expecting["expected_revision"] = json!(3);
+        for (tool, args) in [
+            ("execute", expecting),
+            ("batch", json!({"commands": [one], "expected_revision": 3})),
+            ("component.value", value.clone()),
+        ] {
+            let list = Value::Array(engine_commands(tool, &args));
+            let list: Vec<pcbcraft_engine::Command> =
+                serde_json::from_value(list).map_err(|e| format!("{tool}: {e}"))?;
+            assert_eq!(list.len(), 1, "{tool}");
+            assert_eq!(list[0].command, "component.value", "{tool}");
+            assert_eq!(list[0].params, value, "{tool}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_called_by_its_own_name_gets_the_verdict_it_gets_through_execute() {
+        let kinds = [
+            json!({}),
+            json!({"target": "shared"}),
+            json!({"path": "/tmp/a.txt"}),
+        ];
+        for command in pcbcraft_engine::commands() {
+            let name = command.id;
+            if READS.contains(&name) {
+                continue;
+            }
+            for params in &kinds {
+                let through = json!({"command": name, "params": params});
+                // An export is not counted as a change when it is called by its own name.
+                if !is_file_tool(name) {
+                    assert_eq!(
+                        edits_design(name, params),
+                        edits_design("execute", &through),
+                        "{name}"
+                    );
+                }
+                assert_eq!(
+                    files_or_library(name, params),
+                    files_or_library("execute", &through),
+                    "{name} {params}"
+                );
+            }
+        }
+        let find = json!({"reference": "R*"});
+        assert_eq!(
+            request("component.find", &find, Mode::Ask, 0, &[]),
+            Verdict::Run { change: false }
+        );
+    }
+
+    #[test]
+    fn the_card_title_says_what_a_common_command_does() -> Result<(), String> {
+        let design = Session::sample().map_err(|e| e.to_string())?;
+        let r1 = design
+            .project
+            .components
+            .iter()
+            .find(|c| c.reference == "R1")
+            .ok_or("the example has no R1")?
+            .id;
+        let net = design.project.nets.first().ok_or("no net")?;
+        let title = |command: &str, params: Value| {
+            let args = json!({"command": command, "params": params});
+            describe("execute", &args, Some(&design))
+        };
+        let value = json!({"id": r1, "value": "470 ohm"});
+        assert_eq!(title("component.value", value.clone()), "Set R1 to 470 ohm");
+        assert_eq!(
+            title("net.rename", json!({"id": net.id, "name": "SUPPLY"})),
+            format!("Rename net {} to SUPPLY", net.name)
+        );
+        assert_eq!(
+            title(
+                "net.connect",
+                json!({"net": net.id, "pins": [{"component": r1, "pin": "1"}]})
+            ),
+            format!("Connect R1 pin 1 to {}", net.name)
+        );
+        let single = json!({"commands": [{"command": "component.value", "params": value}]});
+        assert_eq!(
+            describe("batch", &single, Some(&design)),
+            "Set R1 to 470 ohm"
+        );
+        let long = title(
+            "component.value",
+            json!({"id": r1, "value": "1\n".repeat(90)}),
+        );
+        assert!(!long.contains('\n') && long.chars().count() < 60, "{long}");
+        // No title of its own, and a part that is not in the design.
+        assert_eq!(title("zone.pour", json!({})), "zone pour");
+        assert_eq!(
+            title("component.value", json!({"id": 999_999, "value": "1k"})),
+            "component value"
+        );
+        Ok(())
     }
 
     #[test]
@@ -579,5 +803,41 @@ mod tests {
             request("execute", &approve, Mode::All, 0, &[]),
             Verdict::Run { change: true }
         );
+    }
+
+    #[test]
+    fn commands_that_only_read_run_without_asking_and_change_nothing() -> Result<(), String> {
+        let mut session = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
+        let part = session.project.components.first().ok_or("no part")?;
+        let (component, pin) = (part.id, part.pins.first().ok_or("no pin")?.number.clone());
+        let net = session.project.nets.first().ok_or("no net")?.id;
+        let mut reads = Vec::new();
+        for name in READ_COMMANDS {
+            let params = match *name {
+                "component.find" | "footprint.find" => json!({"reference": "R*"}),
+                "net.members" | "schematic.net_pages" => json!({"net": net}),
+                "net.chain" => json!({"component": component, "pin": pin}),
+                _ => json!({}),
+            };
+            let call = json!({"command": name, "params": params});
+            let run = Verdict::Run { change: false };
+            assert_eq!(request("execute", &call, Mode::Ask, 0, &[]), run, "{name}");
+            let before = (session.revision, json!(session.project));
+            session
+                .execute(name, params, None)
+                .map_err(|e| format!("{name}: {e}"))?;
+            assert_eq!(before, (session.revision, json!(session.project)), "{name}");
+            reads.push(call);
+        }
+        assert_eq!(
+            request("batch", &json!({"commands": reads}), Mode::Ask, 0, &[]),
+            Verdict::Run { change: false }
+        );
+        reads.push(add("R9"));
+        assert!(matches!(
+            request("batch", &json!({"commands": reads}), Mode::Ask, 0, &[]),
+            Verdict::Ask(_)
+        ));
+        Ok(())
     }
 }

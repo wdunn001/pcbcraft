@@ -71,6 +71,7 @@ pub mod pin_pad_map;
 pub mod rate_limit;
 mod reader;
 pub mod schlib;
+pub mod server_sources;
 mod sexpr;
 pub mod shared_parts;
 pub mod source_errors;
@@ -1113,5 +1114,6 @@ pub use test_point_generator::{
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

@@ -125,11 +125,62 @@ fn an_ac_sweep_reads_complex_values() -> Result<(), String> {
 }
 
 #[test]
+fn a_crlf_binary_header_reads_back() -> Result<(), String> {
+    let bytes = load("op_point_binary.raw")?;
+    let marker = b"\nBinary:\n";
+    let at = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .ok_or("the binary fixture has no Binary marker")?;
+    let header_end = at + marker.len();
+    let header = &bytes[..header_end];
+    let payload = &bytes[header_end..];
+    let header_crlf: Vec<u8> = header
+        .iter()
+        .flat_map(|b| {
+            if *b == b'\n' {
+                b"\r\n"
+            } else {
+                std::slice::from_ref(b)
+            }
+        })
+        .copied()
+        .collect();
+    let mut crlf = header_crlf;
+    crlf.extend_from_slice(payload);
+    assert_plot_matches(&crlf, "Operating Point", false)?;
+    let plot = read_spice_raw(&crlf)?;
+    if plot.point_count() != 1 {
+        return Err("the CRLF binary file should hold one point".to_string());
+    }
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) in the CRLF binary file is {v1}"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_truncated_file_is_refused() -> Result<(), String> {
     let mut bytes = load("tran_values.raw")?;
     bytes.truncate(bytes.len() / 2);
     if read_spice_raw(&bytes).is_ok() {
         return Err("a truncated file was accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_variable_index_out_of_order_or_repeated_is_refused() -> Result<(), String> {
+    let bytes = load("op_point_values.raw")?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "fixture is not utf8")?;
+    let out_of_order = text.replace("\t0\tv(1)\tvoltage", "\t1\tv(1)\tvoltage");
+    if read_spice_raw(out_of_order.as_bytes()).is_ok() {
+        return Err("an out of order variable index was accepted".to_string());
+    }
+    let repeated = text.replace("\t1\tv(2)\tvoltage", "\t0\tv(2)\tvoltage");
+    if read_spice_raw(repeated.as_bytes()).is_ok() {
+        return Err("a repeated variable index was accepted".to_string());
     }
     Ok(())
 }
@@ -167,6 +218,74 @@ fn a_large_ascii_values_section_reads_back() -> Result<(), String> {
     let last = real(time[n_points - 1])?;
     if (last - (n_points - 1) as f64).abs() > 1e-12 {
         return Err("the last time sample does not match".to_string());
+    }
+    Ok(())
+}
+
+fn append_second_plot_ascii(base: &[u8]) -> Vec<u8> {
+    let mut out = base.to_vec();
+    out.extend_from_slice(
+        b"Title: second plot\nPlotname: Second\nFlags: real\nNo. Variables: 1\nNo. Points: 1\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n",
+    );
+    out
+}
+
+#[test]
+fn a_second_ascii_plot_is_ignored() -> Result<(), String> {
+    let bytes = append_second_plot_ascii(&load("op_point_values.raw")?);
+    let plot = read_spice_raw(&bytes)?;
+    assert_plot_matches(&bytes, "Operating Point", false)?;
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) is {v1} after a second plot suffix"));
+    }
+    Ok(())
+}
+
+#[test]
+fn extra_binary_bytes_without_a_plot_header_are_refused() -> Result<(), String> {
+    let mut bytes = load("op_point_binary.raw")?;
+    bytes.extend_from_slice(b"\x00\x00junk");
+    if read_spice_raw(&bytes).is_ok() {
+        return Err("extra binary bytes without a plot header were accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_binary_plot_is_ignored() -> Result<(), String> {
+    let mut bytes = load("op_point_binary.raw")?;
+    bytes.extend_from_slice(b"Title: trailing\nPlotname: Second\n");
+    let plot = read_spice_raw(&bytes)?;
+    assert_plot_matches(&bytes, "Operating Point", false)?;
+    if plot.point_count() != 1 {
+        return Err("the first binary plot should still have one point".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_binary_marker_inside_variables_names_the_bad_line() -> Result<(), String> {
+    let text = "\
+Title: generated\n\
+Plotname: Transient Analysis\n\
+Flags: real forward\n\
+No. Variables: 2\n\
+No. Points: 1\n\
+Variables:\n\
+\t0\ttime\ttime\n\
+Binary: misplaced\n\
+Values:\n\
+0\t0.0\n\
+\t1.0\n";
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("expected parse to fail for a Binary marker in Variables".into()),
+    };
+    if !err.contains("Binary: misplaced") {
+        return Err(format!(
+            "expected the bad variable line in the error, got: {err}"
+        ));
     }
     Ok(())
 }

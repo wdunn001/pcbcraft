@@ -132,6 +132,10 @@ pub(crate) struct Draft {
     pub(crate) installed_footprints: Vec<FootprintDefinition>,
     library_search: Option<Reply>,
     footprint_search: Option<Reply>,
+    /// The symbol and footprint names the person's server holds for this part.
+    server_names: Option<Reply>,
+    /// Set while the web app's page is still waiting for the server.
+    server_names_waiting: bool,
     pub(crate) note: String,
     error: String,
     /// The part made from the datasheet, when the person has one.
@@ -238,6 +242,8 @@ impl Draft {
             installed_footprints: Vec::new(),
             library_search: None,
             footprint_search: None,
+            server_names: None,
+            server_names_waiting: false,
             note: String::new(),
             error: String::new(),
             drafted: None,
@@ -572,6 +578,8 @@ impl App {
             }?;
             serde_json::to_value(found).map_err(|e| e.to_string())
         }));
+        // A server the person runs may name the symbol and footprint of this part.
+        self.distributor_place_read_names(ctx, &mut draft);
         if let Some(source) = self.distributor_place_source() {
             draft.online_search = Some(search_open(ctx, source, draft.wanted.clone()));
         }
@@ -588,6 +596,27 @@ impl App {
             draft.package_text(),
         );
         self.distributor_place.draft = Some(draft);
+    }
+
+    /// Ask the part's server for its symbol and footprint names. A null answer means the
+    /// web app's page has sent a request that has no reply yet.
+    fn distributor_place_read_names(&self, ctx: &egui::Context, draft: &mut Draft) {
+        let (Some(source), Some(route)) = (
+            self.distributor_source(&draft.part.source),
+            self.distributor_route(),
+        ) else {
+            return;
+        };
+        let mpn = draft.part.mpn.clone();
+        draft.server_names_waiting = false;
+        draft.server_names = Some(spawn_read(ctx, move || {
+            let before = route.pending_served();
+            let names = source.attributes(&mpn);
+            if route.pending_served() != before {
+                return Ok(Value::Null);
+            }
+            serde_json::to_value(names).map_err(|e| e.to_string())
+        }));
     }
 
     /// Pick the part just made from its datasheet in the open dialog.
@@ -715,6 +744,41 @@ impl App {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.library_search = None,
             }
         }
+        if let Some(rx) = &draft.server_names {
+            match rx.try_recv() {
+                Ok(Ok(Value::Null)) => {
+                    draft.server_names = None;
+                    draft.server_names_waiting = true;
+                    ctx.request_repaint();
+                }
+                Ok(found) => {
+                    let names: std::collections::BTreeMap<String, String> = found
+                        .ok()
+                        .and_then(|v| serde_json::from_value(v).ok())
+                        .unwrap_or_default();
+                    // Names are written as library:name; the name alone is searched for.
+                    let short = |key: &str| {
+                        names
+                            .get(key)
+                            .map(|n| n.rsplit(':').next().unwrap_or(n).to_owned())
+                    };
+                    if let Some(footprint) = short("Footprint") {
+                        draft.note = t!(
+                            "library.place.server_names",
+                            symbol = short("Symbol").unwrap_or_default(),
+                            footprint = footprint
+                        );
+                        draft.installed_name = footprint;
+                    }
+                    draft.server_names = None;
+                    ctx.request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.server_names = None,
+            }
+        }
         if let Some(rx) = &draft.footprint_search {
             match rx.try_recv() {
                 Ok(found) => {
@@ -753,6 +817,13 @@ impl App {
             return;
         };
         Self::distributor_place_poll(ctx, &mut draft);
+        if draft.server_names_waiting {
+            if self.distributor_route().is_some_and(|r| r.waiting() == 0) {
+                self.distributor_place_read_names(ctx, &mut draft);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         let (maker, mpn) = (draft.part.manufacturer.clone(), draft.part.mpn.clone());
         if self.shared_poll(ctx, &mut draft.shared, &maker, &mpn) {
             draft.use_shared();

@@ -8,8 +8,8 @@
 //! # Dependencies
 //! - `crates/doc/src/lib.rs` `place_local`
 //! - `crates/io/src/board_import.rs`
-//! - `crates/geom/src/view.rs` `board_view_screen` matches the board
-//!   [`Camera::screen`] (`crates/ui-egui/src/lib.rs`, y up, no mirror or quarter turns).
+//! - `crates/geom/src/view.rs` `board_view_screen`
+//! - `crates/ui-egui/src/lib.rs` [`Camera::screen`] (y up, no mirror or quarter turns)
 //! - `crates/ui-egui/src/e2e/view_side.rs` keeps that mapping tied to the canvas camera.
 use gerber_parser::gerber_types::{Command, DCode, FunctionCode, Operation};
 use pcbcraft_doc::{LibraryFootprint, Pin};

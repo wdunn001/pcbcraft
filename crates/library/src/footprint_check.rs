@@ -308,8 +308,8 @@ fn check_pin1_quadrant(def: &FootprintDefinition, findings: &mut Vec<FootprintFi
 /// - Uses the first pad per decimal number, drops unplated pads and pads
 ///   near the centroid (typical exposed thermal pads).
 /// - Fires only when every step in number order turns clockwise and the
-///   steps add to one full turn, so zigzag headers, ball grids and short
-///   rows are skipped.
+///   steps add to one full turn, so zigzag headers, ball grids, short
+///   rows and one lead row plus a tab are skipped.
 ///
 /// # Dependencies
 /// - crates/library/src/lib.rs `FootprintDefinition`, `FootprintPad`
@@ -353,6 +353,9 @@ fn check_pin_order(def: &FootprintDefinition, findings: &mut Vec<FootprintFindin
     if numbered.len() < 3 {
         return;
     }
+    if is_lead_row_plus_tab(&numbered, max_r) {
+        return;
+    }
     let angles: Vec<f64> = numbered
         .iter()
         .map(|(_, p)| (p.y - centroid.y).atan2(p.x - centroid.x))
@@ -379,6 +382,69 @@ fn check_pin_order(def: &FootprintDefinition, findings: &mut Vec<FootprintFindin
         "Pins run clockwise seen from above; the drawing may show the bottom of the package",
         "Renumber pads counterclockwise from pin 1 seen from the top, or mirror the footprint if the drawing is from below",
     );
+}
+
+/// Whether pads form one lead row or column with a numbered tab pad between pin 1 and the last pin.
+///
+/// # Rules
+/// - Needs at least three pads after centroid filtering.
+/// - Along x or y, pads fall in exactly two groups with one group of size one.
+/// - The lone pad is numbered between the lowest and highest pin, as with tab pad 2 on a three-lead
+///   package. A single pin on the far row at the highest number, as on SOT-23, is not a tab layout.
+///
+/// # Do not
+/// - Treat dual-row packages as tab layouts; both rows must hold at least two pads.
+fn is_lead_row_plus_tab(numbered: &[(u32, Point)], max_r: f64) -> bool {
+    if numbered.len() < 3 {
+        return false;
+    }
+    let min_n = numbered.first().map(|(n, _)| *n).unwrap_or(0);
+    let max_n = numbered.last().map(|(n, _)| *n).unwrap_or(0);
+    let eps = (max_r * 0.15).max(0.05);
+    numbered_interior_tab_along(numbered, eps, min_n, max_n, |p| p.x)
+        || numbered_interior_tab_along(numbered, eps, min_n, max_n, |p| p.y)
+}
+
+fn numbered_interior_tab_along(
+    numbered: &[(u32, Point)],
+    eps: f64,
+    min_n: u32,
+    max_n: u32,
+    along: impl Fn(&Point) -> f64,
+) -> bool {
+    let singleton = singleton_cluster_numbers(numbered, eps, along);
+    singleton.len() == 1 && singleton[0] > min_n && singleton[0] < max_n
+}
+
+fn singleton_cluster_numbers(
+    numbered: &[(u32, Point)],
+    eps: f64,
+    along: impl Fn(&Point) -> f64,
+) -> Vec<u32> {
+    let mut clusters: Vec<(f64, Vec<u32>)> = Vec::new();
+    for (n, p) in numbered {
+        let v = along(p);
+        let mut placed = false;
+        for (centre, nums) in &mut clusters {
+            if (v - *centre).abs() <= eps {
+                nums.push(*n);
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            clusters.push((v, vec![*n]));
+        }
+    }
+    if clusters.len() != 2 {
+        return Vec::new();
+    }
+    clusters.sort_by_key(|a| a.1.len());
+    if clusters[0].1.len() == 1 && clusters[1].1.len() >= 2 {
+        clusters[0].1.clone()
+    } else {
+        Vec::new()
+    }
 }
 
 fn check_courtyard(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {
@@ -1202,5 +1268,34 @@ mod tests {
                 .iter()
                 .any(|f| f.code == "lib_drill_outside_pad")
         );
+    }
+
+    #[test]
+    fn lead_row_plus_tab_is_detected_on_either_axis() {
+        let left_tab = [
+            (1_u32, Point::new(-5.0, -2.0)),
+            (2, Point::new(1.0, 0.0)),
+            (3, Point::new(-5.0, 2.0)),
+        ];
+        assert!(is_lead_row_plus_tab(&left_tab, 6.0));
+        let top_tab = [
+            (1_u32, Point::new(-2.0, -3.0)),
+            (2, Point::new(0.0, 1.0)),
+            (3, Point::new(2.0, -3.0)),
+        ];
+        assert!(is_lead_row_plus_tab(&top_tab, 5.0));
+        let sot_three = [
+            (1_u32, Point::new(-0.95, -1.0)),
+            (2, Point::new(0.95, -1.0)),
+            (3, Point::new(0.0, 1.0)),
+        ];
+        assert!(!is_lead_row_plus_tab(&sot_three, 2.0));
+        let dual_row = [
+            (1_u32, Point::new(-2.0, -1.0)),
+            (2, Point::new(2.0, -1.0)),
+            (3, Point::new(-2.0, 1.0)),
+            (4, Point::new(2.0, 1.0)),
+        ];
+        assert!(!is_lead_row_plus_tab(&dual_row, 3.0));
     }
 }
