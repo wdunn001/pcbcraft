@@ -14,7 +14,9 @@
 //! - Nest a card inside a card.
 use crate::fonts;
 use crate::theme::{self, RADIUS_CARD};
-use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Stroke, Ui};
+use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Stroke, Ui, Vec2};
+
+const HEADER_SIDE_INSET: f32 = 16.0;
 
 /// Height of a card header in points.
 pub const CARD_HEADER_HEIGHT: f32 = 44.0;
@@ -79,24 +81,34 @@ fn card_with_margin<R>(
         .show(ui, |ui| {
             let width = ui.available_width();
             ui.spacing_mut().item_spacing.y = 0.0;
-            let header = ui.scope(|ui| {
-                ui.set_min_width(width);
-                ui.set_max_width(width);
-                ui.set_min_height(CARD_HEADER_HEIGHT);
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(16.0);
-                    actions(ui);
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.set_max_width(ui.available_width().max(0.0));
-                        ui.spacing_mut().item_spacing.y = theme::SPACE[1];
-                        ui.label(fonts::title(title).color(t.text));
-                        if let Some(caption) = caption {
-                            ui.add(egui::Label::new(fonts::caption(caption).color(t.muted)).wrap());
-                        }
+            let header = ui.allocate_ui_with_layout(
+                Vec2::new(width, CARD_HEADER_HEIGHT),
+                Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_min_width(width);
+                    ui.set_max_width(width);
+                    ui.set_min_height(CARD_HEADER_HEIGHT);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(CARD_HEADER_HEIGHT);
+                        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(HEADER_SIDE_INSET);
+                            actions(ui);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(ui.available_width().max(0.0));
+                                ui.spacing_mut().item_spacing.y = theme::SPACE[1];
+                                ui.label(fonts::title(title).color(t.text));
+                                if let Some(caption) = caption {
+                                    ui.add(
+                                        egui::Label::new(fonts::caption(caption).color(t.muted))
+                                            .wrap(),
+                                    );
+                                }
+                            });
+                            ui.add_space(HEADER_SIDE_INSET);
+                        });
                     });
-                });
-            });
+                },
+            );
             let rect = header.response.rect;
             header
                 .response
@@ -150,9 +162,9 @@ mod tests {
         assert!(size.x > 700.0, "{size:?}");
     }
 
-    /// A title-only header still reserves 44 points before the body.
+    /// A short title-only header reserves 44 points, not the rest of the card.
     #[test]
-    fn body_starts_at_or_below_the_reserved_header_on_a_title_only_card() {
+    fn body_starts_within_the_reserved_header_on_a_title_only_card() {
         let ctx = context(true);
         let mut body_top = f32::INFINITY;
         let mut card_top = 0.0f32;
@@ -168,9 +180,73 @@ mod tests {
             );
             card_top = card_response.response.rect.min.y;
         });
+        let header_bottom = card_top + CARD_HEADER_HEIGHT;
         assert!(
-            body_top >= card_top + CARD_HEADER_HEIGHT - 0.5,
-            "body at {body_top}, card top {card_top}"
+            body_top >= header_bottom - 0.5,
+            "body at {body_top}, expected at least {header_bottom}"
+        );
+        assert!(
+            body_top <= header_bottom + 1.0,
+            "body at {body_top}, expected near {header_bottom}"
+        );
+    }
+
+    /// A header action must not inflate the header to the full card height.
+    #[test]
+    fn body_starts_within_the_reserved_header_when_a_header_action_is_present() {
+        let ctx = context(true);
+        let mut body_top = f32::INFINITY;
+        let mut card_top = 0.0f32;
+        frame(&ctx, vec![], |ui| {
+            ui.set_height(200.0);
+            let card_response = card(
+                ui,
+                "With action",
+                None,
+                |ui| {
+                    let _ = ghost_button(ui, None, "Reset", "Restore defaults", Size::Small, true);
+                },
+                |ui| {
+                    body_top = ui.label("Body marker").rect.min.y;
+                },
+            );
+            card_top = card_response.response.rect.min.y;
+        });
+        let header_bottom = card_top + CARD_HEADER_HEIGHT;
+        assert!(
+            body_top >= header_bottom - 0.5,
+            "body at {body_top}, expected at least {header_bottom}"
+        );
+        assert!(
+            body_top <= header_bottom + 1.0,
+            "body at {body_top}, expected near {header_bottom}"
+        );
+    }
+
+    /// Title text sits 16 points inside the card border on the left.
+    #[test]
+    fn title_starts_sixteen_points_inside_the_card() {
+        let ctx = context(true);
+        let title = "Header inset check";
+        let mut card_min_x = 0.0f32;
+        let mut title_min_x = None::<f32>;
+        let out = frame(&ctx, vec![], |ui| {
+            let card_response = card(ui, title, None, |_| {}, |_| {});
+            card_min_x = card_response.response.rect.min.x;
+        });
+        if let Some(update) = out.platform_output.accesskit_update {
+            for (_, node) in &update.nodes {
+                if node.label() == Some(title) {
+                    if let Some(b) = node.bounds() {
+                        title_min_x = Some(b.x0 as f32);
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(
+            matches!(title_min_x, Some(x) if x >= card_min_x + HEADER_SIDE_INSET - 0.5),
+            "title bounds {title_min_x:?}, card min x {card_min_x}"
         );
     }
 
