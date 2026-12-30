@@ -211,11 +211,12 @@ fn a_newcomer_reads_every_copper_layer_setting_at_default_and_minimum_panel_widt
     let (mut app, ctx) = four_layer_app()?;
     let window = Vec2::new(1440.0, 940.0);
     let rule = crate::aside::aside_widths(window.x, false);
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // Press the row once: a second press on a picked layer row clears the pick.
+    tap_id(&ctx, &mut app, "button:Layer # \u{b7} Top, shown, unlocked")?;
     for width in [rule.right_default, rule.right_min] {
         settle_inspector_width(&ctx, &mut app, width, window);
-        app.change_tab(Tab::Pcb);
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-        tap_id(&ctx, &mut app, "button:Layer # \u{b7} Top, shown, unlocked")?;
         assert!(
             matches!(
                 app.tree.selected_key.as_deref(),

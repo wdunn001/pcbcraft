@@ -811,9 +811,13 @@ fn a_newcomer_reads_the_whole_right_panel_on_the_reflections_and_rf_pages() -> R
     for width in [rule.right_default, rule.right_min] {
         let (ctx, mut app) = analyze_open();
         settle_inspector_width(&ctx, &mut app, width, window);
-        for (label, entry) in [
-            ("Reflections and levels", analyze::Entry::Reflections),
-            ("RF", analyze::Entry::Rf),
+        for (label, entry, row) in [
+            (
+                "Reflections and levels",
+                analyze::Entry::Reflections,
+                "Driver output resistance",
+            ),
+            ("RF", analyze::Entry::Rf, "Transmit power"),
         ] {
             press(&ctx, &mut app, label)?;
             assert_eq!(
@@ -829,8 +833,8 @@ fn a_newcomer_reads_the_whole_right_panel_on_the_reflections_and_rf_pages() -> R
                 "{label} Properties should show the unbacked settings note"
             );
             assert!(
-                paints_text(&ctx, &mut app, "Driver output resistance")?,
-                "{label} Properties should show the line settings rows"
+                paints_text(&ctx, &mut app, row)?,
+                "{label} Properties should show its {row} row"
             );
             let panel = inspector_panel_rect(&ctx)?;
             let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 28);
