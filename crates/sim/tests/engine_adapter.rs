@@ -148,13 +148,13 @@ fn dc_cap_alone() -> Result<Netlist, String> {
 }
 
 #[test]
-fn dc_fixtures_pass_through_the_adapter() -> Result<(), String> {
+fn a_newcomer_gets_exact_dc_voltages_through_the_adapter() -> Result<(), String> {
     let divider = dc_cap_is_open_divider()?;
     near(
         "divider node 2",
         Dune.operating_point(&divider).map_err(text)?.node_volts[2],
         5.0,
-        1e-6,
+        1e-9,
     )?;
     match Dune.operating_point(&dc_cap_alone()?) {
         Err(SimError::Circuit(message)) if message.contains("C2") && message.contains("node 2") => {
@@ -166,7 +166,7 @@ fn dc_fixtures_pass_through_the_adapter() -> Result<(), String> {
         vec![v("V1", 1, 10.0), l("L1", 1, 2, 1e-3), r("R1", 2, 0, 1000.0)],
     )?;
     let solution = Dune.operating_point(&short).map_err(text)?;
-    near("inductor node 2", solution.node_volts[2], 10.0, 1e-6)?;
+    near("inductor node 2", solution.node_volts[2], 10.0, 1e-9)?;
     let through = solution
         .source_currents
         .iter()
@@ -364,7 +364,40 @@ fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let mut pulse = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
     pulse.set_wave("V1", SourceWave::parse("pulse 0 3.3 0 10n 10n 500n 0")?)?;
     circuit_refusal(Dune.transient(&pulse, 2_000, 1_000_000).map(|_| ()), "V1")?;
+    let mut crowded = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
+    crowded.set_wave("V1", SourceWave::parse("pulse 0 1 0 10n 10n 10n 100n")?)?;
+    circuit_refusal(
+        Dune.transient(&crowded, US, 3_000_000_000).map(|_| ()),
+        "corners",
+    )?;
     Ok(())
+}
+
+#[test]
+fn a_newcomer_is_told_a_source_has_too_many_corners() -> Result<(), String> {
+    let mut net = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
+    net.set_wave("V1", SourceWave::parse("pulse 0 1 0 10n 10n 10n 100n")?)?;
+    circuit_refusal(
+        Dune.transient(&net, US, 3_000_000_000).map(|_| ()),
+        "corners",
+    )
+}
+
+/// Planning limits step count; the engine can still accept more time rows than `MAX_STEPS` when a
+/// pulse repeats often enough inside a longest allowed run.
+#[test]
+fn a_newcomer_is_told_a_run_stored_too_many_points() -> Result<(), String> {
+    let mut net = build(2, vec![v("V1", 1, 9.0), r("R1", 1, 0, 1000.0)])?;
+    net.set_wave("V1", SourceWave::parse("pulse 0 1 0 1u 1u 500n 2.5u")?)?;
+    let end_ps = 20_000_000_000;
+    let step_ps = 100_000;
+    let mut run = Dune.transient(&net, step_ps, end_ps).map_err(text)?;
+    match run.advance_to(end_ps) {
+        Err(SimError::TooLong) => Ok(()),
+        other => Err(format!(
+            "wanted SimError::TooLong while advancing: {other:?}"
+        )),
+    }
 }
 
 #[test]
