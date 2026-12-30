@@ -198,6 +198,9 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("parallel_crosstalk", "warning"),
     ("net_electrically_long", "warning"),
     ("testpoint_coverage", "warning"),
+    ("testpoint_ground", "warning"),
+    ("testpoint_expected_reading", "warning"),
+    ("testpoint_reading", "warning"),
     ("peripheral_instance_conflict", "error"),
     ("missing_companion", "warning"),
     ("acute_angle", "warning"),
@@ -2499,6 +2502,8 @@ pub fn drc(project: &Project) -> Vec<Finding> {
     if testpoint::probe_check_requested(project) {
         result.extend(testpoint::coverage_findings(project));
     }
+    result.extend(testpoint::ground_findings(project));
+    result.extend(testpoint::expected_reading_format_findings(project));
     if !project.rule_disabled("net_too_long") {
         for class in &project.net_classes {
             let Some(max) = class.max_length else {

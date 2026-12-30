@@ -320,6 +320,129 @@ fn stitch(g: &mut Gen) -> Res<()> {
     Ok(())
 }
 
+fn signal_test_pad(g: &Gen, component: u64) -> Option<Point> {
+    let gnd = g.nets.get("GND").copied()?;
+    let fp =
+        g.s.project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == component)?;
+    let pad = fp
+        .pads
+        .iter()
+        .find(|p| p.net.is_some_and(|n| n != gnd && n != 0))?;
+    Some(fp.place(pad.offset))
+}
+
+fn capacitor_ground_pad(g: &Gen, component: u64) -> Option<Point> {
+    let gnd = g.nets.get("GND").copied()?;
+    let fp =
+        g.s.project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == component)?;
+    let pad = fp.pads.iter().find(|p| p.net == Some(gnd))?;
+    Some(fp.place(pad.offset))
+}
+
+/// Candidate centres for a ground stitch next to a pad, closest first.
+fn ground_via_offsets(at: Point) -> [Point; 18] {
+    let ox = [0.75, 1.0, 1.25, 1.5, 1.75, 1.85, -0.75, -1.0, -1.25];
+    let oy = [0.0, 0.5, -0.5, 0.75, -0.75, 1.0, 1.75];
+    [
+        Point::new(at.x + ox[0], at.y),
+        Point::new(at.x + ox[1], at.y),
+        Point::new(at.x + ox[2], at.y),
+        Point::new(at.x + ox[4], at.y),
+        Point::new(at.x + ox[5], at.y),
+        Point::new(at.x + ox[6], at.y),
+        Point::new(at.x + ox[0], at.y + oy[1]),
+        Point::new(at.x + ox[0], at.y + oy[2]),
+        Point::new(at.x + ox[1], at.y + oy[1]),
+        Point::new(at.x + ox[3], at.y),
+        Point::new(at.x + ox[7], at.y),
+        Point::new(at.x + ox[0], at.y + oy[3]),
+        Point::new(at.x + ox[0], at.y + oy[6]),
+        Point::new(at.x + ox[1], at.y + oy[5]),
+        Point::new(at.x + ox[2], at.y + oy[1]),
+        Point::new(at.x + ox[8], at.y),
+        Point::new(at.x + ox[1], at.y + oy[3]),
+        Point::new(at.x + ox[6], at.y + oy[1]),
+    ]
+}
+
+fn place_ground_via(g: &mut Gen, gnd: u64, beside: Point, max_center_mm: f64) -> Res<bool> {
+    for p in ground_via_offsets(beside) {
+        if p.distance(beside) > max_center_mm + 1e-9 {
+            continue;
+        }
+        if board::stub_why_margin(g, gnd, p, p, 0.45).is_none() {
+            g.cmd(
+                "via.place",
+                json!({"net": gnd, "position": pt(p.x, p.y), "diameter": board::VIA, "drill": board::DRILL}),
+            )?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Ground stitches beside test points that still fail `testpoint_ground` after pours and stitching.
+pub fn battery_testpoint_ground(g: &mut Gen) -> Res<()> {
+    let gnd = g.nets["GND"];
+    let limit = g.s.project.testpoint_ground_distance_mm;
+    for _ in 0..8 {
+        let sites: Vec<Point> = pcbcraft_rules::testpoint::ground_findings(&g.s.project)
+            .iter()
+            .filter_map(|f| f.objects.first().and_then(|&id| signal_test_pad(g, id)))
+            .collect();
+        if sites.is_empty() {
+            return Ok(());
+        }
+        let mut progress = false;
+        for at in &sites {
+            if place_ground_via(g, gnd, *at, limit)? {
+                progress = true;
+            }
+        }
+        if !progress {
+            return Err("no room for a ground via beside a test point".into());
+        }
+    }
+    Err("test point ground stitches did not clear after 8 rounds".into())
+}
+
+/// Ground vias beside capacitor return pads that still fail `decoupling_ground_via`.
+pub fn decoupling_ground_vias(g: &mut Gen) -> Res<()> {
+    let gnd = g.nets["GND"];
+    const MAX_CENTER_MM: f64 = 0.85;
+    for _ in 0..8 {
+        let caps: Vec<u64> = pcbcraft_rules::drc(&g.s.project)
+            .iter()
+            .filter(|f| f.code == "decoupling_ground_via")
+            .flat_map(|f| f.objects.iter().copied())
+            .collect();
+        if caps.is_empty() {
+            return Ok(());
+        }
+        let mut progress = false;
+        for cid in caps {
+            let Some(at) = capacitor_ground_pad(g, cid) else {
+                continue;
+            };
+            if place_ground_via(g, gnd, at, MAX_CENTER_MM)? {
+                progress = true;
+            }
+        }
+        if !progress {
+            return Err("no room for a decoupling ground via".into());
+        }
+    }
+    Err("decoupling ground vias did not clear after 8 rounds".into())
+}
+
 /// Silkscreen, the logo layer and the cut line.
 pub fn artwork(g: &mut Gen) -> Res<()> {
     for (text, x, y, size) in [

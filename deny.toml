@@ -11,6 +11,7 @@ ignore = [
     # zbus / zvariant: keyring 3.6.3 still pulls zbus 4.4.0, which has no patched
     # release. The egui stack uses zbus 5.19.2+ in Cargo.lock. Remove with issue 1119.
     "RUSTSEC-2026-0724",
+    # keyring still pulls zbus 4.x with no patched release; lockfile carries 5.19.2 elsewhere.
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
 ]

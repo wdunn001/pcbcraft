@@ -1,7 +1,7 @@
 {
   "artifacts": [
     {
-      "id": 1083,
+      "id": 1084,
       "job": "Fabrication",
       "kind": "drill_map",
       "name": "Fabrication drill_chart",
@@ -9,7 +9,7 @@
       "settings": {}
     },
     {
-      "id": 1084,
+      "id": 1085,
       "job": "Fabrication",
       "kind": "package",
       "name": "Fabrication gerbers",
@@ -17,7 +17,7 @@
       "settings": {}
     },
     {
-      "id": 1085,
+      "id": 1086,
       "job": "Fabrication",
       "kind": "package",
       "name": "Fabrication ipc356",
@@ -25,7 +25,7 @@
       "settings": {}
     },
     {
-      "id": 1086,
+      "id": 1087,
       "job": "Fabrication",
       "kind": "package",
       "name": "Fabrication stackup",
@@ -33,7 +33,7 @@
       "settings": {}
     },
     {
-      "id": 1087,
+      "id": 1088,
       "job": "Assembly",
       "kind": "bom",
       "name": "Assembly bom",
@@ -41,7 +41,7 @@
       "settings": {}
     },
     {
-      "id": 1088,
+      "id": 1089,
       "job": "Assembly",
       "kind": "package",
       "name": "Assembly netlist",
@@ -49,7 +49,7 @@
       "settings": {}
     },
     {
-      "id": 1089,
+      "id": 1090,
       "job": "Assembly",
       "kind": "placement",
       "name": "Assembly placement",
@@ -57,7 +57,7 @@
       "settings": {}
     },
     {
-      "id": 1090,
+      "id": 1091,
       "job": "Documents",
       "kind": "package",
       "name": "Documents pdf",
@@ -65,7 +65,7 @@
       "settings": {}
     },
     {
-      "id": 1091,
+      "id": 1092,
       "job": "Documents",
       "kind": "package",
       "name": "Documents report",
@@ -73,7 +73,7 @@
       "settings": {}
     },
     {
-      "id": 1092,
+      "id": 1093,
       "job": "Documents",
       "kind": "package",
       "name": "Documents stats",
@@ -81,7 +81,7 @@
       "settings": {}
     },
     {
-      "id": 1093,
+      "id": 1094,
       "job": "Documents",
       "kind": "package",
       "name": "Documents svg",
@@ -12407,6 +12407,16 @@
         "position": {
           "x": 67.5,
           "y": 6.0
+        }
+      },
+      {
+        "diameter": 0.45,
+        "drill": 0.2,
+        "id": 1077,
+        "net": 120,
+        "position": {
+          "x": 5.75,
+          "y": 16.0
         }
       }
     ],
@@ -45041,7 +45051,7 @@
         "max": 5.25,
         "min": 4.75
       },
-      "id": 1077,
+      "id": 1078,
       "label": "USB supply",
       "net": 150
     },
@@ -45050,7 +45060,7 @@
         "max": 4.255,
         "min": 3.145
       },
-      "id": 1078,
+      "id": 1079,
       "label": "Battery",
       "net": 149
     },
@@ -45059,7 +45069,7 @@
         "max": 3.465,
         "min": 3.135
       },
-      "id": 1079,
+      "id": 1080,
       "label": "3V3 rail",
       "net": 113
     },
@@ -45068,7 +45078,7 @@
         "max": 3.465,
         "min": 3.135
       },
-      "id": 1080,
+      "id": 1081,
       "label": "Sensor rail",
       "net": 114
     },
@@ -45077,7 +45087,7 @@
         "max": 3.63,
         "min": 2.97
       },
-      "id": 1081,
+      "id": 1082,
       "label": "I2C clock idle",
       "net": 121
     },
@@ -45086,7 +45096,7 @@
         "max": 3.63,
         "min": 2.97
       },
-      "id": 1082,
+      "id": 1083,
       "label": "Reset line",
       "net": 135
     }

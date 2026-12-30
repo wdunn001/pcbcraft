@@ -16,6 +16,11 @@ mod backdrill;
 pub use backdrill::{BACKDRILL_MAX_MM, BackDrill, BackDrillFrom};
 mod probe;
 pub use probe::{MAX_PROBE_LABEL, MAX_PROBE_VOLTS, MAX_PROBES, Probe, ProbeExpect, plain_volts};
+mod test_point;
+pub use test_point::{
+    EXPECTED_READING_FIELD, component_is_test_point, is_test_point_kind,
+    parse_expected_reading_volts,
+};
 mod compliance;
 mod compliance_list;
 mod component_kind;
@@ -4878,6 +4883,14 @@ pub struct Project {
         skip_serializing_if = "is_default_stitch_mm"
     )]
     pub stitch_distance_mm: f64,
+    /// How close a ground pad or via must sit to a test point for the
+    /// `testpoint_ground` check, in millimetres. The default of 2 mm stays out of the saved file
+    /// until it is changed.
+    #[serde(
+        default = "default_testpoint_ground_distance_mm",
+        skip_serializing_if = "is_default_testpoint_ground_mm"
+    )]
+    pub testpoint_ground_distance_mm: f64,
     /// How many trace widths apart (edge to edge) two parallel tracks must be for the
     /// `parallel_crosstalk` check to leave them alone, 1 to 10. The default of 3 stays out of
     /// the saved file until it is changed.
@@ -4985,6 +4998,14 @@ fn default_stitch_distance_mm() -> f64 {
 
 fn is_default_stitch_mm(v: &f64) -> bool {
     v.is_finite() && (*v - default_stitch_distance_mm()).abs() < 1e-9
+}
+
+fn default_testpoint_ground_distance_mm() -> f64 {
+    2.0
+}
+
+fn is_default_testpoint_ground_mm(v: &f64) -> bool {
+    v.is_finite() && (*v - default_testpoint_ground_distance_mm()).abs() < 1e-9
 }
 
 fn default_crosstalk_gap_widths() -> f64 {
@@ -5297,6 +5318,7 @@ impl Default for Project {
             constraints: vec![],
             esd_max_distance_mm: default_esd_max_distance_mm(),
             stitch_distance_mm: default_stitch_distance_mm(),
+            testpoint_ground_distance_mm: default_testpoint_ground_distance_mm(),
             crosstalk_gap_widths: default_crosstalk_gap_widths(),
             crosstalk_edge_fraction: default_crosstalk_edge_fraction(),
             rule_severity: Default::default(),
@@ -6844,6 +6866,12 @@ impl Project {
         {
             return Err("stitching distance must be 0.1 to 50 mm".into());
         }
+        if !self.testpoint_ground_distance_mm.is_finite()
+            || self.testpoint_ground_distance_mm < 0.1
+            || self.testpoint_ground_distance_mm > 50.0
+        {
+            return Err("test point ground distance must be 0.1 to 50 mm".into());
+        }
         if !(1.0..=10.0).contains(&self.crosstalk_gap_widths) {
             return Err("crosstalk gap must be 1 to 10 trace widths".into());
         }
@@ -7471,6 +7499,15 @@ impl Project {
                     || !field_keys.insert(f.key.as_str())
                 {
                     return Err("invalid component field".into());
+                }
+                if f.key == EXPECTED_READING_FIELD
+                    && component_is_test_point(c)
+                    && parse_expected_reading_volts(&f.value).is_err()
+                {
+                    return Err(format!(
+                        "{} {} is not a voltage in volts",
+                        c.reference, EXPECTED_READING_FIELD
+                    ));
                 }
             }
             if let Some(part_id) = c.part
@@ -8441,6 +8478,24 @@ mod esd_settings_tests {
         let p = Project::default();
         assert!((p.esd_max_distance_mm - 10.0).abs() < 1e-9);
         p.validate()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod testpoint_ground_settings_tests {
+    use super::*;
+
+    #[test]
+    fn testpoint_ground_distance_defaults_to_two_millimetres() -> Result<(), String> {
+        let p = Project::default();
+        assert!((p.testpoint_ground_distance_mm - 2.0).abs() < 1e-9);
+        p.validate()?;
+        let text = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+        assert!(
+            !text.contains("testpoint_ground_distance_mm"),
+            "the default is not written to the saved file"
+        );
         Ok(())
     }
 }
