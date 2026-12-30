@@ -3,6 +3,6 @@ type: test
 area: layout
 issues: [1291]
 user_visible: false
-docs: n/a: test and named constants only; audit behaviour unchanged
-summary: A test ties showcase label audit text width to measured board label sizes.
+docs: n/a: test ties ui measurement to audit constants at fitted zoom
+summary: Ui test imports showcase audit label width constants and checks them at fitted zoom.
 ---

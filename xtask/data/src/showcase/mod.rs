@@ -16,7 +16,7 @@ mod board;
 mod copper;
 mod design;
 mod finish;
-mod layout;
+pub mod layout;
 mod parts;
 mod routes;
 mod schematic;

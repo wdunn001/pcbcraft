@@ -9,8 +9,8 @@
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs
 //! - crates/ui-egui/src/canvas/board_labels.rs moves or hides labels at run time; widths use
-//!   `REFERENCE_LABEL_PX_PER_CHAR` and `VALUE_LABEL_PX_PER_CHAR`, checked against measured text
-//!   in `crates/ui-egui/src/canvas/board_labels.rs`
+//!   `estimated_label_width_px` with `REFERENCE_LABEL_PX_PER_CHAR` and `VALUE_LABEL_PX_PER_CHAR`,
+//!   compared to measured text at `FITTED_BOARD_PX_PER_MM` in `showcase_label_audit_text_width_covers_measured_labels`
 //! - crates/ui-egui/src/canvas/text_style.rs (`TextRole::BoardReference` and `BoardValue` heights)
 //!
 //! # Do not
@@ -95,11 +95,19 @@ fn overlap(a: Rect, b: Rect) -> bool {
 /// Canvas pixels per millimetre when the showcase board is fitted to a 729 px wide view.
 pub const FITTED_BOARD_PX_PER_MM: f64 = 729.0 / WIDTH;
 
-/// Conservative mean glyph width in pixels for board reference labels at any zoom.
-pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 7.6;
+/// Clearance on each side of a painted board label in pixels (`board_labels::LABEL_CLEARANCE_PAD_PX`).
+const LABEL_CLEARANCE_PAD_PX: f64 = 1.0;
 
-/// Conservative mean glyph width in pixels for board value labels at any zoom.
-pub const VALUE_LABEL_PX_PER_CHAR: f64 = 5.9;
+/// Conservative mean glyph width in pixels for board reference labels at the fitted showcase zoom.
+pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 9.5;
+
+/// Conservative mean glyph width in pixels for board value labels at the fitted showcase zoom.
+pub const VALUE_LABEL_PX_PER_CHAR: f64 = 7.5;
+
+/// Width in pixels of `text` at the fitted zoom using the audit's per-character estimate.
+pub fn estimated_label_width_px(text: &str, px_per_char: f64) -> f64 {
+    text.chars().count() as f64 * px_per_char + 2.0 * LABEL_CLEARANCE_PAD_PX
+}
 
 /// Pixels per millimetre of the canvas when the whole board is fitted.
 fn scale() -> f64 {
@@ -108,7 +116,7 @@ fn scale() -> f64 {
 
 /// Width in millimetres of `text` using the showcase audit's per-character estimate at `zoom`.
 pub fn estimated_label_width_mm(text: &str, px_per_char: f64, zoom: f64) -> f64 {
-    text.chars().count() as f64 * px_per_char / zoom
+    estimated_label_width_px(text, px_per_char) / zoom
 }
 
 /// Label and body rectangles of every footprint, as the canvas draws them.

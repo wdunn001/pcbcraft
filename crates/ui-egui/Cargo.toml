@@ -44,6 +44,7 @@ rayon.workspace = true
 shots = ["dep:egui_kittest", "dep:egui-wgpu"]
 
 [dev-dependencies]
+xtask-data = { path = "../../xtask/data" }
 pcbcraft-datasheet = { workspace = true, features = ["fixtures"] }
 pcbcraft-text = { workspace = true, features = ["fixture"] }
 base64.workspace = true

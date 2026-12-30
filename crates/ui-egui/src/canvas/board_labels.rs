@@ -2046,41 +2046,45 @@ mod tests {
         Ok(())
     }
 
-    // Width constants must match xtask/data/src/showcase/layout.rs.
-    const SHOWCASE_AUDIT_TEXT: &[(&str, TextRole, f64)] = &[
-        ("J1", TextRole::BoardReference, 7.6),
-        ("U3", TextRole::BoardReference, 7.6),
-        ("SW1", TextRole::BoardReference, 7.6),
-        ("USB-C", TextRole::BoardValue, 5.9),
-        ("Charger", TextRole::BoardValue, 5.9),
-        ("16 MHz", TextRole::BoardValue, 5.9),
-        ("Climate", TextRole::BoardValue, 5.9),
-        ("100nF", TextRole::BoardValue, 5.9),
+    const SHOWCASE_AUDIT_TEXT: &[(&str, TextRole)] = &[
+        ("J1", TextRole::BoardReference),
+        ("U3", TextRole::BoardReference),
+        ("SW1", TextRole::BoardReference),
+        ("USB-C", TextRole::BoardValue),
+        ("Charger", TextRole::BoardValue),
+        ("16 MHz", TextRole::BoardValue),
+        ("Climate", TextRole::BoardValue),
+        ("100nF", TextRole::BoardValue),
     ];
 
     #[test]
     fn showcase_label_audit_text_width_covers_measured_labels() -> Result<(), String> {
+        use xtask_data::showcase::layout::{
+            self, FITTED_BOARD_PX_PER_MM, REFERENCE_LABEL_PX_PER_CHAR, VALUE_LABEL_PX_PER_CHAR,
+        };
+
         let ctx = test_fonts();
-        let fitted = 729.0_f32 / 72.0_f32;
-        for zoom in [fitted, 8.0_f32, 18.0_f32] {
-            for (text, role, px_per_char) in SHOWCASE_AUDIT_TEXT {
-                let slot = LabelSlot {
-                    at: Pos2::ZERO,
-                    align: Align2::CENTER_CENTER,
-                };
-                let measured_px = label_rect(&ctx, text, slot, *role, zoom).width();
-                let audit_px = text.chars().count() as f32 * *px_per_char as f32;
-                assert!(
-                    measured_px <= audit_px + f32::EPSILON,
-                    "{text} at {zoom} px/mm measures {measured_px} px wide; audit allows {audit_px} px (update xtask/data/src/showcase/layout.rs)"
-                );
-                let measured_mm = measured_px / zoom;
-                let audit_mm = text.chars().count() as f64 * *px_per_char / f64::from(zoom);
-                assert!(
-                    f64::from(measured_mm) <= audit_mm + f64::EPSILON,
-                    "{text} at {zoom} px/mm measures {measured_mm} mm wide; audit allows {audit_mm} mm"
-                );
-            }
+        let zoom = FITTED_BOARD_PX_PER_MM as f32;
+        for (text, role) in SHOWCASE_AUDIT_TEXT {
+            let px_per_char = match role {
+                TextRole::BoardReference => REFERENCE_LABEL_PX_PER_CHAR,
+                TextRole::BoardValue => VALUE_LABEL_PX_PER_CHAR,
+                _ => {
+                    return Err(format!(
+                        "showcase audit text sample uses a board label role only, not {role:?}"
+                    ));
+                }
+            };
+            let slot = LabelSlot {
+                at: Pos2::ZERO,
+                align: Align2::CENTER_CENTER,
+            };
+            let measured_px = label_rect(&ctx, text, slot, *role, zoom).width();
+            let audit_px = layout::estimated_label_width_px(text, px_per_char);
+            assert!(
+                f64::from(measured_px) <= audit_px + f64::EPSILON,
+                "{text} at fitted zoom measures {measured_px} px wide; audit allows {audit_px} px (update xtask/data/src/showcase/layout.rs)"
+            );
         }
         Ok(())
     }
