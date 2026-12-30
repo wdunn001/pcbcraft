@@ -1807,9 +1807,21 @@ mod mark_tests {
         let instance = [
             1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         ];
-        let mut part = MeshPart::new(PartKind::Body, "u1".into());
-        part.prototype = Some(Arc::new(proto));
-        part.instance = Some(instance);
+        let mut part = MeshPart {
+            kind: PartKind::Body,
+            name: "u1".into(),
+            component: None,
+            family: None,
+            height_source: None,
+            model: None,
+            color: None,
+            prototype: Some(Arc::new(proto)),
+            instance: Some(instance),
+            materials: vec![],
+            authored_colors: vec![],
+            positions: vec![],
+            indices: vec![],
+        };
         let mesh = BoardMesh {
             parts: vec![part],
             warnings: vec![],
