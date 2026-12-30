@@ -92,17 +92,17 @@ fn load_plot_folder(
 fn a_newcomer_keeps_load_and_clear_on_one_row_at_a_wide_window() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
     let out = settled_at(&ctx, &mut app, WIDE);
-    let folder_y =
-        text_top(&out, "Plot folder").ok_or("Plot folder should be visible on the plot viewer")?;
+    let folder_y = text_top(&out, "Plot folder or zip")
+        .ok_or("Plot folder or zip should be visible on the plot viewer")?;
     let load_y = text_top(&out, "Load").ok_or("Load should be visible on the plot viewer")?;
     let clear_y = text_top(&out, "Clear").ok_or("Clear should be visible on the plot viewer")?;
     assert!(
         (load_y - folder_y).abs() < LOAD_ROW_Y_TOL,
-        "Load should sit on the same row as Plot folder: folder at {folder_y}, Load at {load_y}"
+        "Load should sit on the same row as the path label: label at {folder_y}, Load at {load_y}"
     );
     assert!(
         (clear_y - folder_y).abs() < LOAD_ROW_Y_TOL,
-        "Clear should sit on the same row as Plot folder: folder at {folder_y}, Clear at {clear_y}"
+        "Clear should sit on the same row as the path label: label at {folder_y}, Clear at {clear_y}"
     );
     Ok(())
 }
@@ -112,9 +112,11 @@ fn a_newcomer_keeps_load_and_clear_on_one_row_at_a_wide_window() -> Result<(), S
 fn a_newcomer_sees_the_empty_plot_viewer_message_centred() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
     let out = settled_at(&ctx, &mut app, WIDE);
-    let delta =
-        horizontal_centre_delta(&out, "Load a folder of plot files to inspect layers here.")
-            .ok_or("the empty plot viewer message should be on screen")?;
+    let delta = horizontal_centre_delta(
+        &out,
+        "Load a folder or zip of plot files to inspect layers here.",
+    )
+    .ok_or("the empty plot viewer message should be on screen")?;
     assert!(
         delta < 24.0,
         "the empty state text should sit near the horizontal centre of its panel: offset {delta}"
