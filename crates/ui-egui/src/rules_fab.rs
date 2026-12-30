@@ -195,6 +195,19 @@ fn name_field(response: &egui::Response, name: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, enabled, name));
 }
 
+/// Read a millimetre value from a fabrication or class limit field.
+///
+/// # Rules
+/// Strips a trailing unit suffix then uses the same entry rule as other
+/// numeric boxes ([`crate::number_entry::parse_box`]).
+///
+/// # Do not
+/// Call `f64::parse` here; it rejects a decimal comma.
+fn parse_mm_field(text: &str) -> Option<f64> {
+    let body = text.trim().trim_end_matches("mm").trim();
+    crate::number_entry::parse_box(body).ok()
+}
+
 /// A millimetre field that commits once, when the drag ends or the typed
 /// number is accepted, so one edit is one undo step. An unset value reads
 /// "not set". Returns the new number when it should be written.
@@ -226,7 +239,7 @@ fn commit_field(
                         format!("{n:.3}{unit}")
                     }
                 })
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(|s| parse_mm_field(s)),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -272,7 +285,7 @@ fn commit_decoupling_limit(
                 .speed(0.01)
                 .range(0.0..=high)
                 .custom_formatter(move |n, _| format!("{n:.3}{unit}"))
-                .custom_parser(|s| s.trim().trim_end_matches("mm").trim().parse::<f64>().ok()),
+                .custom_parser(|s| parse_mm_field(s)),
         )
         .on_hover_text(tip);
     name_field(&response, name);
@@ -596,5 +609,24 @@ impl App {
             d.insert_temp(gap_id, gap);
         });
         ui.add_space(8.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comma_decimal_in_a_fabrication_limit_field_parses_like_other_boxes() {
+        assert_eq!(parse_mm_field("3,5"), Some(3.5));
+        assert_eq!(parse_mm_field("3,5 mm"), Some(3.5));
+        assert_eq!(parse_mm_field("  0,125mm  "), Some(0.125));
+        assert_eq!(parse_mm_field("2.5"), Some(2.5));
+    }
+
+    #[test]
+    fn garbage_in_a_fabrication_limit_field_is_refused() {
+        assert_eq!(parse_mm_field(""), None);
+        assert_eq!(parse_mm_field("abc"), None);
     }
 }
