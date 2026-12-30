@@ -380,6 +380,15 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     }
 }
 
+/// Press Place on schematic and wait until the project holds one more component.
+fn place_on_schematic(ctx: &egui::Context, app: &mut App, before: usize) -> Result<(), String> {
+    tap_id(ctx, app, "button:Place on schematic")?;
+    if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
+        return Ok(());
+    }
+    Err(format!("one part is placed: {}", app.message))
+}
+
 const CONNECTOR_CHIP: &str = "button:Show only connectors and headers. Click again to clear.";
 
 #[test]
@@ -625,14 +634,7 @@ fn a_newcomer_places_the_usb_serial_bridges_from_their_cards() -> Result<(), Str
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        tap_id(&ctx, &mut app, "button:Place on schematic")?;
-        settle(&ctx, &mut app);
-        assert_eq!(
-            app.project.components.len(),
-            before + 1,
-            "{mpn} is placed: {}",
-            app.message
-        );
+        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
         let joined: Vec<_> = app
@@ -660,14 +662,7 @@ fn a_newcomer_places_a_dual_op_amp_from_the_builtin_catalog() -> Result<(), Stri
         "the op amp opens its package choices"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "LM358",
@@ -693,14 +688,7 @@ fn a_newcomer_places_a_fixed_regulator_from_the_builtin_catalog() -> Result<(), 
         "the regulator opens its package choices"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "LM7805",
@@ -941,8 +929,9 @@ fn a_newcomer_still_finds_a_placed_chip_with_the_integrated_circuit_chip_on() ->
         ),
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
-        tap_id(&ctx, &mut app, "button:Place on schematic")?;
-        settle(&ctx, &mut app);
+        let before = app.project.components.len();
+        place_on_schematic(&ctx, &mut app, before)
+            .map_err(|e| format!("{mpn} stays in the project list under the IC chip: {e}"))?;
         // Hide the built in cards, so only the project's own copy can answer.
         tap_id(
             &ctx,
