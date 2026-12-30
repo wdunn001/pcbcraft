@@ -13,12 +13,9 @@ use craft_cloud::{Capability, Entry, EntryKind, Share, ShareTarget};
 use craft_ui::share::{Answer, Replier, Request, ShareBackend};
 use pcbcraft_io::save_bytes;
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-/// Matches craft_ui::cloud::save when the open cloud entry is read-only.
-const READ_ONLY_CLOUD_SAVE_REFUSAL: &str =
-    "this document was shared with you for reading only. Save As keeps a copy of your own.";
 
 fn sample_bytes() -> Result<Vec<u8>, String> {
     save_bytes(
@@ -33,9 +30,24 @@ fn sample_bytes() -> Result<Vec<u8>, String> {
 struct CloudLog {
     jobs: Arc<Mutex<Vec<Job>>>,
     server_shares: Arc<Mutex<Vec<Entry>>>,
+    /// Etag per cloud path on the fake service. A save is refused when the open
+    /// copy's etag no longer matches.
+    server_etags: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl CloudLog {
+    /// Simulates another editor saving first so the next local save conflicts.
+    fn advance_server_copy(&self, path: &str) {
+        if let Ok(mut etags) = self.server_etags.lock() {
+            let next = match etags.get(path) {
+                Some("v1") => "v2".to_owned(),
+                Some(tag) => format!("{tag}-next"),
+                None => "v2".to_owned(),
+            };
+            etags.insert(path.to_owned(), next);
+        }
+    }
+
     fn push_share_on_server(&self, target: &ShareTarget) {
         let path = match target {
             ShareTarget::Email(addr) => format!("/shared/for-{addr}/design.pcbcraft"),
@@ -72,16 +84,41 @@ impl CloudBackend for CloudLog {
                 .lock()
                 .map(|rows| rows.clone())
                 .unwrap_or_default()))),
-            Job::Read { entry, into } => Some(Event::Read {
-                entry: entry.clone(),
-                into: *into,
-                bytes: sample_bytes().map_err(Fault::Refused),
-            }),
+            Job::Read { entry, into } => {
+                let mut stored = entry.clone();
+                if let Ok(mut etags) = self.server_etags.lock() {
+                    let server_etag = etags
+                        .entry(entry.path.clone())
+                        .or_insert_with(|| entry.etag.clone().unwrap_or_else(|| "v1".to_owned()));
+                    stored.etag = Some(server_etag.clone());
+                }
+                Some(Event::Read {
+                    entry: stored,
+                    into: *into,
+                    bytes: sample_bytes().map_err(Fault::Refused),
+                })
+            }
             Job::Write { uid, entry, .. } => {
-                let saved = if entry.writable {
-                    Ok(entry.clone())
-                } else {
+                let saved = if !entry.writable {
                     Err(Fault::Refused("reading only".to_owned()))
+                } else if self.server_etags.lock().ok().is_some_and(|etags| {
+                    etags
+                        .get(&entry.path)
+                        .is_some_and(|server| Some(server) != entry.etag.as_ref())
+                }) {
+                    Err(Fault::Conflict)
+                } else if let Ok(mut etags) = self.server_etags.lock() {
+                    let next = match etags.get(&entry.path) {
+                        Some("v1") => "v2".to_owned(),
+                        Some(tag) => format!("{tag}-saved"),
+                        None => "v2".to_owned(),
+                    };
+                    etags.insert(entry.path.clone(), next.clone());
+                    let mut stored = entry.clone();
+                    stored.etag = Some(next);
+                    Ok(stored)
+                } else {
+                    Ok(entry.clone())
                 };
                 Some(Event::Saved {
                     uid: *uid,
@@ -385,12 +422,11 @@ fn a_read_only_shared_design_saves_as_a_copy() -> Result<(), String> {
     if craft_ui::cloud::has_target(&app) {
         return Err("Save should not target a read-only share".into());
     }
-    let refused = save(&mut app);
-    if refused.is_ok() {
-        return Err("a read-only shared design must not save in place".into());
-    }
+    let refusal = save(&mut app)
+        .err()
+        .ok_or("a read-only shared design must not save in place".to_string())?;
     press_save_shortcut(&ctx, &mut app);
-    if app.message != READ_ONLY_CLOUD_SAVE_REFUSAL {
+    if app.message != refusal {
         return Err(format!(
             "Save on a read-only share should show the cloud refusal once: {}",
             app.message
@@ -447,11 +483,14 @@ fn a_read_only_share_save_tool_offers_save_as_a_copy() -> Result<(), String> {
     let theirs = entry("/shared/team.pcbcraft", false, Some("Owner"));
     open_entry(&mut app, theirs, None);
     pumped(&mut app, &ctx);
+    let refusal = save(&mut app)
+        .err()
+        .ok_or("a read-only shared design must not save in place".to_string())?;
     let path = app.path.clone();
     if app.tool_call("save", serde_json::json!({"path": path})) {
         return Err("the save tool must not succeed on a read-only cloud share".into());
     }
-    if app.message != READ_ONLY_CLOUD_SAVE_REFUSAL {
+    if app.message != refusal {
         return Err(format!(
             "the save tool on a read-only share should show the cloud refusal: {}",
             app.message
@@ -519,6 +558,88 @@ fn a_read_only_share_on_close_offers_save_as_a_copy() -> Result<(), String> {
         )
     }) {
         return Err("Close must not write the read-only share path in place".into());
+    }
+    Ok(())
+}
+
+fn tap_painted_label(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    let top_left =
+        painted_text_at(ctx, app, label)?.ok_or_else(|| format!("{label} is not on screen"))?;
+    tap_at(ctx, app, top_left + egui::vec2(40.0, 10.0))
+}
+
+#[test]
+fn a_newcomer_reloads_after_a_conflict_and_saves_to_the_same_entry() -> Result<(), String> {
+    let (mut app, ctx, _share, cloud) = app_with_cloud()?;
+    let mine = entry("/mine/owned.pcbcraft", true, None);
+    open_entry(&mut app, mine, None);
+    for _ in 0..6 {
+        pumped(&mut app, &ctx);
+    }
+    let origin =
+        craft_ui::cloud::origin(&app).ok_or("the open design should remember its cloud entry")?;
+    let entry_id = origin.entry.id.clone();
+    let entry_path = origin.entry.path.clone();
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","position":{"x":10.0,"y":10.0}}),
+    );
+    pumped(&mut app, &ctx);
+    cloud.advance_server_copy(&entry_path);
+    save(&mut app)?;
+    for _ in 0..8 {
+        pumped(&mut app, &ctx);
+    }
+    let report = status(&app);
+    if report["conflict"]["name"].as_str() != Some("owned.pcbcraft") {
+        return Err(format!(
+            "a stale etag should put up the save conflict modal: {report}"
+        ));
+    }
+    tap_painted_label(&ctx, &mut app, "Reload from the cloud")?;
+    for _ in 0..12 {
+        pumped(&mut app, &ctx);
+    }
+    let reloaded = craft_ui::cloud::origin(&app)
+        .ok_or("reload should leave a cloud target on the open design")?;
+    if reloaded.entry.id != entry_id || reloaded.entry.path != entry_path {
+        return Err("reload should keep the same cloud entry, not a fork".into());
+    }
+    if status(&app)
+        .get("conflict")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err("reload should clear the conflict prompt".into());
+    }
+    app.tool_call(
+        "component.add",
+        json!({"kind":"resistor","position":{"x":20.0,"y":10.0}}),
+    );
+    if let Ok(mut jobs) = cloud.jobs.lock() {
+        jobs.clear();
+    }
+    save(&mut app)?;
+    for _ in 0..12 {
+        pumped(&mut app, &ctx);
+    }
+    let jobs = cloud
+        .jobs
+        .lock()
+        .map_err(|_| "cloud job log unavailable".to_string())?;
+    let wrote_same_path = jobs.iter().any(|job| {
+        matches!(
+            job,
+            Job::Write { entry, .. }
+                if entry.path == entry_path && entry.writable
+        )
+    });
+    if !wrote_same_path {
+        return Err("after reload, Save should write back to the same cloud path".into());
+    }
+    let saved_origin = craft_ui::cloud::origin(&app)
+        .ok_or("a successful save should still anchor the design to the cloud entry")?;
+    if saved_origin.entry.id != entry_id || saved_origin.entry.path != entry_path {
+        return Err("save after reload must not move the design to a new cloud entry".into());
     }
     Ok(())
 }
