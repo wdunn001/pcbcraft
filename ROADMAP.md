@@ -161,7 +161,7 @@ User-interface work that cuts across milestones. These lines carry
 - [x] Assistant pane backed by the typed command surface (#172), working in the browser with a key kept in that browser
 - [ ] Assistant epic: bring the assistant structure of a sibling Craft app into PCBCraft (#185) (core crate, API backends, settings, edit gate, context and offline stories are in; knowledge retrieval #197, transcript #198, coding agent backend #200 and shared home decision #201 remain open)
 - [x] Move the end-to-end stories out of the UI crate's lib.rs into `crates/ui-egui/tests/e2e/<area>.rs` (#219)
-- [ ] Help reference: electrical engineering terms, formulas and calculators inside the app (issue to be filed; related to #174; `help.glossary` and `help.term` exist)
+- [x] Help reference: electrical engineering terms, formulas and calculators inside the app (#70; Help > Help Reference and F1)
 - Not planned: several designs open at once with a tab each. The owner decided on 2026-11-03 to keep one project open at a time; the schematic holds several pages. Reuse comes from importing a project as a block (#1330).
 
 ## Analyze tab

@@ -209,6 +209,18 @@
   status: available
   issues: []
   evidence: [test:a_newcomer_drills_a_slot_and_reads_how_long_it_is, test:a_newcomer_draws_a_notched_pad]
+- area: layout
+  name: Footprint keepout areas
+  summary: Place a footprint that carries a keepout, such as around a radio antenna, and see pours and checks respect it.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_finds_a_radio_module_by_name_and_sees_its_keepout]
+- area: layout
+  name: Document dock tabs
+  summary: Schematic and layout views open as tabs you close with a right click and reopen from the View menu.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_documents_open_as_dock_tabs, test:a_newcomer_reopens_a_closed_document_from_the_view_menu]
 
 # ---------- Libraries and part search ----------
 - area: libraries
@@ -317,6 +329,18 @@
   status: available
   issues: []
   evidence: [test:a_newcomer_searches_a_datasheet_and_steps_through_the_results, test:a_newcomer_selects_datasheet_text_and_copies_it, test:a_newcomer_clicks_a_datasheet_value_and_sees_where_it_was_read]
+- area: libraries
+  name: Make a part from its datasheet
+  summary: Build a symbol and footprint beside the PDF when no library has the part, check each value on its page, and keep it in the project library.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again, test:a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it]
+- area: libraries
+  name: Part verification on the record
+  summary: Read whether a library part is verified, open its thumbnail, and jump to its datasheet from the Library tab or Properties.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_sees_why_a_part_is_not_verified]
 - area: libraries
   name: Parts grid
   summary: Sort, filter and edit every part in a table, with layout columns for side, rotation, lock and position.
@@ -510,10 +534,16 @@
   evidence: [command:output_job.run]
 - area: outputs
   name: Assembly and fabrication drawings
-  summary: Write assembly drawings for the top and bottom and a fabrication drawing as PDF or SVG, from an output job or the Documentation package.
+  summary: Write assembly drawings for the top and bottom and a fabrication drawing with a drill map, outline dimensions and export as PDF, SVG, PostScript or HP-GL, from an output job or the Documentation package.
   status: available
   issues: []
-  evidence: [command:output_job.package, test:a_newcomer_exports_the_documentation_package_with_assembly_drawings]
+  evidence: [command:output_job.package, test:a_newcomer_exports_the_documentation_package_with_assembly_drawings, file:crates/io/src/fab_drawing.rs]
+- area: outputs
+  name: Check findings before export
+  summary: Count errors and unrouted nets before file export, open Findings from the prompt, or export anyway when you accept the risk.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_sees_fabrication_confirm_over_the_export_dialog]
 - area: outputs
   name: Netlist
   summary: Export every net with its pins, and import a netlist table back in.
@@ -660,10 +690,22 @@
   evidence: [test:reduced_motion_survives_a_preferences_round_trip]
 - area: access
   name: Your language
-  summary: Interface text comes from a catalog, and the app can switch to another language.
+  summary: Pick German, Spanish, French or Brazilian Portuguese in Settings under Language, or keep English.
   status: browser
   issues: []
-  evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.json]
+  evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/pt-BR.txt]
+- area: access
+  name: High contrast theme
+  summary: Raise text and focus contrast in Edit > Preferences > Appearance without leaving dark mode.
+  status: browser
+  issues: []
+  evidence: [test:a_newcomer_turns_on_high_contrast_in_preferences]
+- area: access
+  name: Help Reference
+  summary: Open glossary terms and read-only calculators from Help or F1; search narrows the list.
+  status: available
+  issues: []
+  evidence: [test:a_newcomer_looks_up_a_term]
 - area: access
   name: Your own tool keys
   summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.

@@ -110,7 +110,7 @@ this issue covers. Workbench docking of the main tabs is tracked in [#203](https
 WCAG talks about browsers. The desktop app uses these platform equivalents.
 
 - **Screen reader.** The desktop build compiles the AccessKit adapter. Narrator on Windows and VoiceOver on macOS can read named controls. Linux screen reader support is not claimed. Nothing is sent until a screen reader asks. Headless tests turn AccessKit on and read `FullOutput.platform_output.accesskit_update`.
-- **High contrast, reduced motion, text scale.** egui does not read those OS settings by itself. For a new profile the app reads Linux `enable-animations` through gsettings, macOS `reduceMotion` through defaults, and on Windows the client-area animation bit of `UserPreferencesMask` through reg query. The browser build follows `prefers-reduced-motion`. Reduce motion can still be set in Settings, and the interface scales from 75 to 200 percent. A high-contrast theme is still #133.
+- **High contrast, reduced motion, text scale.** egui does not read those OS settings by itself. For a new profile the app reads Linux `enable-animations` through gsettings, macOS `reduceMotion` through defaults, and on Windows the client-area animation bit of `UserPreferencesMask` through reg query. The browser build follows `prefers-reduced-motion`. Reduce motion and a high-contrast theme are switches in Edit > Preferences > Appearance, and the interface scales from 75 to 200 percent.
 - **Keyboard focus.** egui keeps focus. The app paints a ring on the focused control. Dialogs that already call `request_focus` keep that call. The workbench tab walk in `crates/ui-egui/src/e2e/workbench.rs` checks that focus is not fully hidden under a higher layer.
 
 ## Browser build
