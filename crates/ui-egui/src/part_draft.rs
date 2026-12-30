@@ -1008,14 +1008,11 @@ impl Open {
                 let texture =
                     ui.ctx()
                         .load_texture("part-draft-footprint", image, TextureOptions::LINEAR);
-                let pic = egui::vec2(size.y, size.y);
-                let (rect, response) = ui.allocate_exact_size(pic, Sense::hover());
-                ui.painter_at(rect).image(
-                    texture.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::Vec2::splat(size.y), Sense::hover());
+                let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter_at(rect)
+                    .image(texture.id(), rect, whole, Color32::WHITE);
                 a11y::name_control(&response, &t!("part_draft.footprint_picture"), None);
                 let how = if derive::uses_maker_land(&self.draft) {
                     t!("part_draft.land_from_maker")

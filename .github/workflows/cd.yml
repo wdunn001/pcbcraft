@@ -101,6 +101,10 @@ jobs:
       - name: Build the site
         if: steps.target.outputs.configured == 'true'
         working-directory: site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # A deploy keeps the last good site rather than publish a download page without files.
+          RELEASES_REQUIRED: '1'
         run: |
           npm ci --no-audit --no-fund
           npm run build

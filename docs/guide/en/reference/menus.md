@@ -86,3 +86,4 @@ What each menu entry does.
 | {{ui:menu.help.shortcuts}} | Show every keyboard shortcut and mouse gesture in one list. |
 | {{ui:menu.help.commands}} | Search every command by name and run it, with its parameters explained. |
 | {{ui:menu.help.reference}} | Look up glossary terms and run read-only engineering calculators. |
+| {{ui:menu.help.connect_ai}} | Let OpenCode, Claude, Cursor and other AI assistants on this computer work on the open design. |

@@ -7,15 +7,28 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`Session`, `commands()`)
 //! - crates/mcp/src/document_hub.rs (several open designs)
+//! - crates/mcp/src/agent_setup.rs (our entry in the assistants' own settings)
+//! - crates/mcp/src/core_tools.rs (the short tool list, find and call)
+//! - crates/mcp/src/live.rs (the open window's channel for outside agents)
 //! - crates/mcp/src/tool_files.rs (byte blobs for browser download)
 #![warn(missing_docs)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod agent_setup;
+mod core_tools;
 mod document_hub;
 #[cfg(not(target_arch = "wasm32"))]
 mod gated_bridge;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
+mod live;
+pub use core_tools::ToolSet;
+#[cfg(not(target_arch = "wasm32"))]
 pub use gated_bridge::{ToolRequest, start_gated_bridge};
+#[cfg(not(target_arch = "wasm32"))]
+pub use live::{
+    LiveError, LiveServer, WINDOW_TOOLS, WindowCall, WindowLink, serve_window, tool_reply,
+};
 mod project_host;
 mod prompts;
 mod resources;
@@ -187,7 +200,7 @@ pub fn tool_list() -> Value {
         json!({"name":"open","description":"Open and validate a .pcbcraft project from the server host; replacement is undoable","inputSchema":object(json!({"path":{"type":"string"}}),&["path"])}),
         json!({"name":"save","description":"Atomically save the current project on the server host","inputSchema":object(json!({"path":{"type":"string"},"previous_path":{"type":"string"}}),&["path"])}),
         json!({"name":"export","description":"Export the supported PCB subset to a board interchange text file, or export a schematic/PCB preview as an SVG vector file or a PNG raster file","inputSchema":object(json!({"path":{"type":"string"},"format":{"type":"string","enum":["kicad_pcb","svg","png"]},"view":{"type":"string","enum":["schematic","pcb"]}}),&["path","format"])}),
-        json!({"name":"screenshot","description":"Return a PNG design preview from current session state (not a desktop UI screenshot)","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb"]}}),&["view"])}),
+        json!({"name":"screenshot","description":"Return a PNG picture. schematic and pcb draw the design and need no window; window is the open PCBCraft window as the person sees it","inputSchema":object(json!({"view":{"type":"string","enum":["schematic","pcb","window"]}}),&["view"])}),
     ];
     let mut engine_names = std::collections::HashSet::new();
     for tool in &tools {
@@ -309,6 +322,11 @@ fn title_for(name: &str) -> String {
 /// A successful tool result: the value as text and as structured content.
 pub(crate) fn text_result(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+}
+/// A picture as a tool result, with a line of text beside it.
+pub fn picture_result(png: &[u8], caption: &str) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    json!({"content":[{"type":"image","mimeType":"image/png","data":data},{"type":"text","text":caption}],"isError":false})
 }
 /// A failed tool result that carries the reason as text.
 pub(crate) fn error_result(error: String) -> Value {
@@ -968,10 +986,12 @@ pub(crate) fn invoke_session(
         }
         "screenshot" => {
             let view = string(args, "view")?;
+            if view == "window" {
+                return Err("no window can be pictured here: this session is not connected to an open PCBCraft window. Turn on Let AI agents connect in Preferences, Assistant, or use view schematic or pcb".into());
+            }
             let bytes = pcbcraft_io::preview_png(&s.project, view)?;
-            return Ok(
-                json!({"content":[{"type":"image","mimeType":"image/png","data":base64::engine::general_purpose::STANDARD.encode(bytes)},{"type":"text","text":format!("{view} design preview; revision {}",s.revision)}],"isError":false}),
-            );
+            let caption = format!("{view} design preview; revision {}", s.revision);
+            return Ok(picture_result(&bytes, &caption));
         }
         command => s
             .execute_as(SessionActor::Agent, command, args.clone(), None)
@@ -1120,7 +1140,7 @@ pub fn handle_rpc(
             } else {
                 "2025-11-25"
             };
-            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Use inspect_design and list_commands before edits; batches are atomic. Check capability limits and checks.scope."})
+            json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false},"resources":{"subscribe":false,"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"pcbcraft","version":env!("CARGO_PKG_VERSION")},"instructions":"100% Rust EDA engine. Read design.summary before edits; batches are atomic. Check capability limits and checks.scope."})
         }
         "ping" => json!({}),
         "tools/list" => tool_list(),
@@ -1192,16 +1212,20 @@ pub fn handle_rpc(
 
 /// Reads one line of at most `MAX_MESSAGE` bytes. `None` means the input ended.
 fn read_message(reader: &mut impl BufRead) -> Result<Option<String>, String> {
+    read_line(reader, MAX_MESSAGE)
+}
+/// Reads one line of at most `limit` bytes. `None` means the input ended.
+fn read_line(reader: &mut impl BufRead, limit: u64) -> Result<Option<String>, String> {
     let mut bytes = vec![];
     let count = reader
-        .take(MAX_MESSAGE + 1)
+        .take(limit + 1)
         .read_until(b'\n', &mut bytes)
         .map_err(|e| e.to_string())?;
     if count == 0 {
         return Ok(None);
     }
-    if count as u64 > MAX_MESSAGE {
-        return Err("message exceeds 1 MiB".into());
+    if count as u64 > limit {
+        return Err(format!("message exceeds {} MiB", limit / (1024 * 1024)));
     }
     String::from_utf8(bytes)
         .map(Some)
@@ -1226,6 +1250,29 @@ pub fn serve(
     connect: Option<&str>,
     bridge_token: Option<&str>,
 ) -> Result<(), String> {
+    serve_tools(reader, writer, hub, connect, bridge_token, ToolSet::All)
+}
+/// [`serve`], listing only the tools in `tools`.
+pub fn serve_tools(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    hub: &DocumentHub,
+    connect: Option<&str>,
+    bridge_token: Option<&str>,
+    tools: ToolSet,
+) -> Result<(), String> {
+    serve_with(reader, writer, |request| {
+        tools.answer(request, |request| {
+            handle_rpc(hub, request, connect, bridge_token)
+        })
+    })
+}
+/// The loop behind [`serve`]: `answer` gets each request once the session is initialized.
+pub(crate) fn serve_with(
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+    mut answer: impl FnMut(Value) -> Option<Value>,
+) -> Result<(), String> {
     let mut initialized = false;
     while let Some(line) = read_message(reader)? {
         let response = match serde_json::from_str::<Value>(&line) {
@@ -1237,7 +1284,7 @@ pub fn serve(
                         .map(|id| rpc_error(id.clone(), -32002, "initialize the MCP session first"))
                 } else {
                     let initialize = method == Some("initialize");
-                    let response = handle_rpc(hub, request, connect, bridge_token);
+                    let response = answer(request);
                     if initialize && response.as_ref().is_some_and(|r| r.get("result").is_some()) {
                         initialized = true;
                     }
@@ -1265,6 +1312,10 @@ fn loopback(address: &str) -> Result<std::net::SocketAddr, String> {
     }
     Ok(address)
 }
+/// Largest reply a client reads from the desktop, in bytes: 64 MiB. A picture or a full design is
+/// much larger than any request.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REPLY: u64 = 64 * 1024 * 1024;
 /// Sends one request to a running desktop and returns its reply.
 ///
 /// # Rules
@@ -1278,6 +1329,21 @@ pub fn forward(
     request: &Value,
     bridge_token: Option<&str>,
 ) -> Result<Value, String> {
+    let reply_wait = if request.get("method").and_then(Value::as_str) == Some("tools/call") {
+        gated_bridge::TOOL_TIMEOUT + std::time::Duration::from_secs(10)
+    } else {
+        std::time::Duration::from_secs(15)
+    };
+    forward_within(address, request, bridge_token, reply_wait)
+}
+/// [`forward`], giving up when the reply takes longer than `patience`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forward_within(
+    address: &str,
+    request: &Value,
+    bridge_token: Option<&str>,
+    patience: std::time::Duration,
+) -> Result<Value, String> {
     let mut payload = request.clone();
     if let Some(token) = bridge_token
         && let Some(obj) = payload.as_object_mut()
@@ -1290,21 +1356,16 @@ pub fn forward(
         std::time::Duration::from_secs(3),
     )
     .map_err(|e| e.to_string())?;
-    let reply_wait = if request.get("method").and_then(Value::as_str) == Some("tools/call") {
-        gated_bridge::TOOL_TIMEOUT + std::time::Duration::from_secs(10)
-    } else {
-        std::time::Duration::from_secs(15)
-    };
     stream
-        .set_read_timeout(Some(reply_wait))
+        .set_read_timeout(Some(patience))
         .map_err(|e| e.to_string())?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(3)))
         .map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut stream, &payload).map_err(|e| e.to_string())?;
     stream.write_all(b"\n").map_err(|e| e.to_string())?;
-    let text =
-        read_message(&mut BufReader::new(stream))?.ok_or("bridge closed without a response")?;
+    let text = read_line(&mut BufReader::new(stream), MAX_REPLY)?
+        .ok_or("bridge closed without a response")?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 /// Serves `hub` on a loopback port from a background thread.

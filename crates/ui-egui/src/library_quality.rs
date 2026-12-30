@@ -60,7 +60,9 @@ impl App {
             if def.validate().is_err() {
                 continue;
             }
-            for f in pcbcraft_library::check_footprint(def) {
+            let mut rows = pcbcraft_library::check_footprint(def);
+            rows.extend(pcbcraft_library::check_footprint_drawing_view(def));
+            for f in rows {
                 findings.push(QualityFinding {
                     footprint: def.name.clone(),
                     code: f.code,

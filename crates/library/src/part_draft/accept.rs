@@ -192,6 +192,7 @@ fn build(draft: &PartDraft) -> Result<DraftedPart, String> {
         limits: Default::default(),
         requirements: Vec::new(),
         layout_notes: Vec::new(),
+        circuit: None,
         verification: Verification::default(),
         mpn_source: MpnSource::Distributor,
         attribution: vec![origin],

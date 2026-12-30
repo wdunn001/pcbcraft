@@ -26,20 +26,20 @@ impl Fetcher for OnePart {
     }
 }
 
-/// The repository, holding the part under `number`.
-fn repository(number: &str) -> Box<OnePart> {
+/// The repository, holding the part under `number`, with its record changed by `edit`.
+fn repository(number: &str, edit: impl FnOnce(&mut Value)) -> Result<Box<OnePart>, String> {
+    let mut record: Value = serde_json::from_str(RECORD).map_err(|e| e.to_string())?;
+    record["part_number"] = number.into();
+    edit(&mut record);
     let folder = "parts/texas-instruments/one";
     let index = json!({"version": 1, "parts": [{
         "manufacturer": "Texas Instruments", "part_number": number,
         "packages": ["SOT-23-5"], "state": "generated", "path": folder,
         "symbol": "one.kicad_sym", "footprint": "one.kicad_mod", "sha256": "1",
     }]});
-    Box::new(OnePart(BTreeMap::from([
+    Ok(Box::new(OnePart(BTreeMap::from([
         (format!("{LIBRARY}/index.json"), index.to_string()),
-        (
-            format!("{LIBRARY}/{folder}/part.json"),
-            RECORD.replace("SM-OPA1", number),
-        ),
+        (format!("{LIBRARY}/{folder}/part.json"), record.to_string()),
         (
             format!("{LIBRARY}/{folder}/one.kicad_sym"),
             SYMBOL.to_owned(),
@@ -48,13 +48,17 @@ fn repository(number: &str) -> Box<OnePart> {
             format!("{LIBRARY}/{folder}/one.kicad_mod"),
             FOOTPRINT.to_owned(),
         ),
-    ])))
+    ]))))
 }
 
 /// The place dialog for the INA180 with the shared library's answer in.
 fn asked(number: &str) -> Result<(egui::Context, App), String> {
+    asked_with(number, |_| {})
+}
+
+fn asked_with(number: &str, edit: impl FnOnce(&mut Value)) -> Result<(egui::Context, App), String> {
     let (ctx, mut app) = found()?;
-    app.use_open_source(repository(number), None);
+    app.use_open_source(repository(number, edit)?, None);
     pick(&ctx, &mut app)?;
     waits_until(&ctx, &mut app, |app| {
         app.distributor_place
@@ -91,11 +95,63 @@ fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Resu
         "checkbox:I compared the pins with the datasheet",
     )?;
     tap_id(&ctx, &mut app, "button:Place")?;
-    let placed = app.project.components.last().ok_or("not placed")?;
-    assert_eq!(app.project.components.len(), parts + 1, "{}", app.message);
+    // The part itself, and the one part its record says it needs.
+    assert_eq!(app.project.components.len(), parts + 2, "{}", app.message);
+    let placed = &app.project.components[parts];
     assert!(placed.library_footprint.is_some());
     let record = app.project.library.parts.last().ok_or("no part record")?;
     assert_eq!(record.requirements.len(), 2, "what it needs stays with it");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_an_amplifier_with_a_shunt_sized_for_their_current() -> Result<(), String> {
+    let (ctx, mut app) = asked_with("INA180A1IDBVR", |record| {
+        record["structure"]["positions"] = json!([
+            {"id": "shunt", "role": "current shunt", "quantity": 1, "required": true,
+             "requirement": {"class": "resistor.shunt"}, "pins": ["IN+", "IN-"],
+             "value": "full scale / largest current", "page": 22},
+            {"id": "bypass", "role": "bypass capacitor", "quantity": 1, "required": true,
+             "requirement": {"class": "capacitor"}, "pins": ["VS", "GND"],
+             "value": "100 nF", "page": 21},
+            {"id": "filter", "role": "output capacitor", "quantity": 1, "required": false,
+             "requirement": {"class": "capacitor"}, "pins": ["OUT", "GND"],
+             "value": "10 nF", "page": 21},
+        ]);
+    })?;
+    assert!(waits_for_text(&ctx, &mut app, "Parts to place with it")?);
+    assert!(
+        scrolled_to_at(&ctx, &mut app, "bypass capacitor: 100nF", 560.0)?,
+        "the offer sizes the bypass capacitor from the record"
+    );
+    let draft = app.distributor_place.draft.as_mut().ok_or("no dialog")?;
+    let offer = draft.circuit.as_mut().ok_or("no circuit is offered")?;
+    assert_eq!(offer.picked.len(), 2, "only the required parts are ticked");
+    offer.typed.insert("i_max".into(), 10.0);
+    offer.typed.insert("p_max".into(), 0.5);
+    assert!(
+        scrolled_to_at(&ctx, &mut app, "current shunt: 0.005 ohm", 560.0)?,
+        "the shunt size follows the entered current and heat"
+    );
+    let parts = app.project.components.len();
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), parts + 3, "{}", app.message);
+    let shunt = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.field("Purpose") == Some("current shunt"))
+        .ok_or("no shunt")?;
+    assert_eq!(shunt.value, "0.005");
+    assert!(
+        shunt.pins.iter().all(|p| p.net.is_some()),
+        "it is connected"
+    );
     Ok(())
 }
 
@@ -142,7 +198,7 @@ fn a_newcomer_keeps_an_imported_archive_when_a_shared_part_arrives_later() -> Re
         app.message
     );
     // Now a library that does have the part answers.
-    app.use_open_source(repository("INA180A1IDBVR"), None);
+    app.use_open_source(repository("INA180A1IDBVR", |_| {})?, None);
     let lookup = app.shared_ask(&ctx, "Texas Instruments", "INA180A1IDBVR", String::new());
     app.distributor_place
         .draft

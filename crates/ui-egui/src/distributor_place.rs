@@ -22,6 +22,7 @@
 //! - crates/ui-egui/src/footprint_wizard.rs (`Wizard`, for a footprint made here)
 use super::*;
 use crate::a11y::Named;
+use crate::circuit_offer::Offer;
 use crate::file_dialogs::Mode;
 use crate::footprint_wizard::{FAMILIES, Wizard};
 use crate::library_dock::spawn_read;
@@ -137,6 +138,8 @@ pub(crate) struct Draft {
     pub(crate) drafted: Option<DraftedPart>,
     /// What the shared libraries hold for this part.
     pub(crate) shared: Lookup,
+    /// The parts its datasheet circuit asks for.
+    pub(crate) circuit: Option<Offer>,
 }
 
 #[derive(Default)]
@@ -239,7 +242,16 @@ impl Draft {
             error: String::new(),
             drafted: None,
             shared: Lookup::default(),
+            circuit: None,
         }
+    }
+
+    /// The circuit, when the part it belongs to is what will be placed on the schematic.
+    fn offers_circuit(&self) -> bool {
+        self.circuit.is_some()
+            && self.target != "board"
+            && self.symbol == SymbolPick::Drafted
+            && self.footprint == FootPick::Drafted
     }
 
     /// The package as the distributor's text gives it, empty when it names none.
@@ -250,6 +262,7 @@ impl Draft {
 
     /// Offer a part made from the datasheet, picked for both the symbol and the footprint.
     fn use_drafted(&mut self, made: DraftedPart) {
+        self.circuit = Offer::new(made.part.circuit.as_ref());
         self.drafted = Some(made);
         self.symbol = SymbolPick::Drafted;
         self.footprint = FootPick::Drafted;
@@ -495,6 +508,11 @@ impl Draft {
         let found = self.definitions(project)?;
         if self.needs_check() && !self.checked {
             return Err(t!("library.place.need_check"));
+        }
+        if self.offers_circuit()
+            && let Some(why) = self.circuit.as_ref().and_then(Offer::trouble)
+        {
+            return Err(why);
         }
         Ok(found)
     }
@@ -860,13 +878,31 @@ impl App {
         }
         if let Some(placed) = self.project.components.last() {
             let (id, reference) = (placed.id, placed.reference.clone());
+            let circuit = draft
+                .circuit
+                .as_ref()
+                .filter(|_| draft.offers_circuit())
+                .and_then(|offer| offer.params(id));
+            let mut around = 0;
+            let mut trouble = None;
+            if let Some(params) = circuit {
+                let before = self.project.components.len();
+                self.run("library.add_circuit", params);
+                around = self.project.components.len().saturating_sub(before);
+                trouble = (around == 0).then(|| self.message.clone());
+            }
             self.selected = Some(id);
             self.selected_unit = 1;
-            self.message = t!(
-                "library.place.done",
-                reference = reference,
-                mpn = draft.part.mpn
-            );
+            self.message = match (trouble, around) {
+                // The chip is on the drawing either way, so the reason goes with that news.
+                (Some(why), _) => t!("library.circuit.failed", reference = reference, why = why),
+                (None, 0) => t!(
+                    "library.place.done",
+                    reference = reference,
+                    mpn = draft.part.mpn
+                ),
+                (None, count) => t!("library.circuit.done", reference = reference, count = count),
+            };
         }
         self.dock_after_place(&draft.target);
         true
@@ -911,7 +947,7 @@ impl App {
         } else {
             small(ui, t!("library.place.matched", what = matched.join(", ")));
         }
-        crate::shared_library::answer_ui(ui, &draft.shared, muted);
+        crate::shared_library::answer_ui(ui, &draft.shared, draft.circuit.as_ref(), muted);
         ui.add_space(8.0);
 
         ui.label(t!("library.place.symbol"));
@@ -1074,6 +1110,11 @@ impl App {
 
         draft.touched_symbol |= before.0 != draft.symbol;
         draft.touched_footprint |= before.1 != draft.footprint;
+        if draft.offers_circuit()
+            && let Some(offer) = &mut draft.circuit
+        {
+            offer.ui(ui);
+        }
         if before != (draft.symbol.clone(), draft.footprint.clone(), draft.order) {
             draft.checked = false;
             draft.error.clear();
