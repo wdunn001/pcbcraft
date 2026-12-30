@@ -348,10 +348,9 @@ fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String>
     for (i, ch) in SUFFIX.chars().enumerate() {
         web.push_search_char(ch)?;
         if i == 0 {
-            keyword_hold.release()?;
-        }
-        if i == 3 {
             web.answer_matching(|r| r.url.ends_with("/search/keyword"))?;
+            keyword_hold.release()?;
+            web.frames(4);
             assert!(
                 !paints_text_tall(&web.ctx, &mut web.app, "Waiting for the reply.")?,
                 "a stale partial answer does not leave the dock on a wait note"
