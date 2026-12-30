@@ -1871,12 +1871,16 @@ fn a_newcomer_expands_a_track_run_and_picks_one_segment() -> Result<(), String> 
         "the run row selects every segment: {}",
         app.message
     );
+    // Control ids fold digits to `#`, so J1.1 is listed as J#.#.
+    let folded = super::audit::fold_label(&run_label);
     flips_to(
         &ctx,
         &mut app,
-        &format!("button:Expand {}", run_label),
-        &format!("button:Collapse {}", run_label),
+        &format!("button:Expand {folded}"),
+        &format!("button:Collapse {folded}"),
     )?;
+    // Back to the normal window height, so the tree scrolls to the segment row by that height.
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let one = *segments.last().ok_or("a segment id")?;
     let seg_key = {
         let env = crate::layers_tree::Env {
