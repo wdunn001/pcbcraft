@@ -66,6 +66,17 @@ fn online_card_favourite_hit(favourites: &[String], part: &PartResult) -> bool {
     current != legacy && favourites.contains(&legacy)
 }
 
+/// Star or unstar one online row, clearing a legacy key when the row is unstared.
+fn online_favourite_toggle(favourites: &mut Vec<String>, part: &PartResult) {
+    let key = online_card_key(part);
+    let legacy = online_card_key_legacy(part);
+    if online_card_favourite_hit(favourites, part) {
+        favourites.retain(|k| k != &key && k != &legacy);
+    } else {
+        favourites.push(key);
+    }
+}
+
 /// True when a saved favourite still matches this card.
 fn card_favourite_hit(favourites: &[String], card: &Card) -> bool {
     match card {
@@ -1997,7 +2008,12 @@ impl App {
             ui.ctx().request_repaint();
         }
         if (hovered || starred) && star_button(ui, rect, starred) {
-            self.dock_toggle_favourite(key);
+            let all = &mut self.preferences.library_favourites;
+            if let Some(at) = all.iter().position(|k| *k == key) {
+                all.remove(at);
+            } else {
+                all.push(key);
+            }
         } else if response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
@@ -3127,12 +3143,15 @@ impl App {
         let picks_online = self.tab != Tab::Library && matches!(card, Card::Online(..));
         if action.is_none() && response.double_clicked() && self.tab == Tab::Library {
             self.library_open_part(ui.ctx(), card);
+        } else if action.is_none() && response.double_clicked() && picks_online {
+            let tab_target = if self.tab == Tab::Pcb {
+                "board"
+            } else {
+                "schematic"
+            };
+            action = Some(CardAction::Place(tab_target));
         } else if action.is_none() && response.clicked() && picks_online {
-            if let Card::Online(part, _) = card
-                && part.source == pcbcraft_library::open_library::SOURCE_NAME
-            {
-                self.dock_pick_online_once(ui, id, card);
-            }
+            self.dock_pick_online_once(ui, id, card);
         } else if action.is_none() && response.double_clicked() {
             let tab_target = if self.tab == Tab::Pcb {
                 "board"
@@ -3145,18 +3164,7 @@ impl App {
         }
         if let Some(action) = action {
             if matches!(action, CardAction::Arm) && picks_online {
-                if let Card::Online(part, _) = card {
-                    if part.source == pcbcraft_library::open_library::SOURCE_NAME {
-                        self.dock_pick_online_once(ui, id, card);
-                    } else {
-                        let (target, at) = if self.tab == Tab::Pcb {
-                            ("board", self.pcb.center)
-                        } else {
-                            ("schematic", self.schematic.center)
-                        };
-                        self.dock_place(ui.ctx(), card, target, at);
-                    }
-                }
+                self.dock_pick_online_once(ui, id, card);
             } else if matches!(action, CardAction::Arm) {
                 self.dock_pick(ui, card);
             } else {
@@ -3314,12 +3322,19 @@ impl App {
         }
     }
 
-    fn dock_toggle_favourite(&mut self, key: String) {
+    /// Star or unstar one card, including legacy online keys saved before SKUs on rows.
+    fn dock_toggle_favourite(&mut self, card: &Card) {
         let all = &mut self.preferences.library_favourites;
-        if let Some(at) = all.iter().position(|k| *k == key) {
-            all.remove(at);
-        } else {
-            all.push(key);
+        match card {
+            Card::Online(part, _) => online_favourite_toggle(all, part),
+            _ => {
+                let key = card.key();
+                if let Some(at) = all.iter().position(|k| *k == key) {
+                    all.remove(at);
+                } else {
+                    all.push(key);
+                }
+            }
         }
     }
 
@@ -3369,15 +3384,13 @@ impl App {
                 });
                 self.dock.placing = Some((path, name, reply));
             }
-            Card::Online(part, _) => {
-                if part.source == pcbcraft_library::open_library::SOURCE_NAME {
-                    let (target, at) = if self.tab == Tab::Pcb {
-                        ("board", self.pcb.center)
-                    } else {
-                        ("schematic", self.schematic.center)
-                    };
-                    self.dock_place(ui.ctx(), card, target, at);
-                }
+            Card::Online(..) => {
+                let (target, at) = if self.tab == Tab::Pcb {
+                    ("board", self.pcb.center)
+                } else {
+                    ("schematic", self.schematic.center)
+                };
+                self.dock_place(ui.ctx(), card, target, at);
             }
             Card::Record(_) => self.library_open_part(ui.ctx(), card),
         }
@@ -3402,7 +3415,7 @@ impl App {
                 Card::Online(part, _) => self.dock_fetch_online_import(ctx, part),
                 _ => {}
             },
-            CardAction::Favourite => self.dock_toggle_favourite(card.key()),
+            CardAction::Favourite => self.dock_toggle_favourite(card),
             CardAction::Datasheet(url) => {
                 self.open_datasheet(ctx, url);
             }
@@ -4241,5 +4254,12 @@ mod online_card_key_tests {
             &favourites,
             &part("296-NE555PE3-ND")
         ));
+    }
+
+    #[test]
+    fn unstarring_clears_a_legacy_favourite_key_for_that_mpn() {
+        let mut favourites = vec![online_card_key_legacy(&part("296-NE555P-ND"))];
+        online_favourite_toggle(&mut favourites, &part("296-NE555P-ND"));
+        assert!(favourites.is_empty());
     }
 }

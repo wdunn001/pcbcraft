@@ -211,11 +211,7 @@ impl DigiKeySource {
             SourceError::Unavailable(format!("the search answer was not valid: {e}"))
         })?;
         let now = self.now();
-        Ok(parsed
-            .Products
-            .into_iter()
-            .flat_map(|p| parts_from_product(p, now))
-            .collect())
+        Ok(flatten_search_within_cap(parsed.Products, now, MAX_RESULTS))
     }
 
     fn fetch_live(&self, mpn: &str) -> Result<PartResult, SourceError> {
@@ -253,8 +249,7 @@ impl PartSource for DigiKeySource {
     }
     fn search(&self, query: &str) -> Result<Vec<PartResult>, SourceError> {
         let q = check_query(query)?;
-        let mut results = self.search_live(q)?;
-        results.truncate(MAX_RESULTS);
+        let results = self.search_live(q)?;
         crate::source_log::query_summary(SOURCE_ID, q.len(), results.len());
         Ok(results)
     }
@@ -421,6 +416,49 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
     parts_from_product(p, retrieved_at).into_iter().next()
 }
 
+/// Expand each product to rows but keep at least one row per product within the cap.
+fn flatten_search_within_cap(
+    products: Vec<ProductJson>,
+    retrieved_at: u64,
+    max: usize,
+) -> Vec<PartResult> {
+    let per_product: Vec<Vec<PartResult>> = products
+        .into_iter()
+        .map(|p| parts_from_product(p, retrieved_at))
+        .filter(|rows| !rows.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for rows in &per_product {
+        if out.len() >= max {
+            break;
+        }
+        if let Some(first) = rows.first() {
+            out.push(first.clone());
+        }
+    }
+    let mut extra = 1usize;
+    loop {
+        if out.len() >= max {
+            break;
+        }
+        let mut added = false;
+        for rows in &per_product {
+            if out.len() >= max {
+                break;
+            }
+            if extra < rows.len() {
+                out.push(rows[extra].clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+        extra += 1;
+    }
+    out
+}
+
 /// One search row per variation so the stored SKU matches the row the user picked.
 fn parts_from_product(p: ProductJson, retrieved_at: u64) -> Vec<PartResult> {
     if p.ManufacturerProductNumber.is_empty() {
@@ -526,6 +564,50 @@ fn url_encode_path(s: &str) -> String {
 
 fn escape_json_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod search_cap_tests {
+    use super::*;
+
+    fn sample_product(mpn: &str, skus: &[&str]) -> ProductJson {
+        ProductJson {
+            ManufacturerProductNumber: mpn.into(),
+            Manufacturer: ManufacturerJson { Name: "TI".into() },
+            Description: DescriptionJson::default(),
+            QuantityAvailable: 1,
+            ProductUrl: String::new(),
+            DatasheetUrl: String::new(),
+            ProductStatus: StatusJson::default(),
+            StandardPricing: Vec::new(),
+            Category: None,
+            ProductVariations: Some(
+                skus.iter()
+                    .map(|sku| VariationJson {
+                        DigiKeyProductNumber: Some((*sku).into()),
+                    })
+                    .collect(),
+            ),
+            Parameters: None,
+        }
+    }
+
+    #[test]
+    fn every_product_keeps_a_row_before_extra_variations_fill_the_cap() {
+        let products: Vec<_> = (0..20)
+            .map(|i| sample_product(&format!("MPN-{i:02}"), &["a", "b", "c"]))
+            .collect();
+        let out = flatten_search_within_cap(products, 0, MAX_RESULTS);
+        assert_eq!(out.len(), MAX_RESULTS);
+        let mpns: Vec<&str> = out.iter().map(|p| p.mpn.as_str()).collect();
+        for i in 0..20 {
+            let want = format!("MPN-{i:02}");
+            assert!(
+                mpns.contains(&want.as_str()),
+                "missing at least one row for {want}: {mpns:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
