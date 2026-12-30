@@ -1743,6 +1743,7 @@ a11y.library_source = Source de bibliothèque
 a11y.board_edge_corner_radius = Rayon d'angle du bord
 a11y.path_to_copper_and_drill_files = Chemin vers cuivre et perçage
 a11y.part_unit = Unité de la pièce
+a11y.plot_viewer_canvas = Canevas d'aperçu du plot
 a11y.png_file_path = Chemin du fichier PNG
 a11y.picture_opacity = Opacité de l'image
 a11y.picture_size = Taille de l'image

@@ -183,9 +183,7 @@ pub(crate) fn plane_pour_aperture_flashes(
             if !f.pad_on_copper(pad, zone.layer) {
                 continue;
             }
-            let Some(at) = f.pad_position(&pad.number) else {
-                continue;
-            };
+            let at = f.pad_world_position(pad);
             if !inside(at) {
                 continue;
             }

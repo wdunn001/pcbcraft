@@ -9891,7 +9891,11 @@ mod tests {
             ),
             (Tool::Route(None), "first pad"),
             (
-                Tool::Route(Some(route_drag::RouteEnd::Pad(1, "1".into()))),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(
+                    1,
+                    "1".into(),
+                    Point::default(),
+                ))),
                 "second pad",
             ),
             (Tool::Move, "drop"),
@@ -9963,7 +9967,7 @@ mod tests {
         app.canvas_click(from, 1.0);
         assert!(
             matches!(&app.tool,
-                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad))) if *id == 10 && pad == "1"),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad, _))) if *id == 10 && pad == "1"),
             "clicking a pad starts a track: {:?}",
             app.tool
         );
@@ -10089,7 +10093,7 @@ mod tests {
         // Press on the pad and the pad still wins, so nothing regressed.
         assert!(
             matches!(app.pick_route_end(pad, 8.0),
-                Some(route_drag::RouteEnd::Pad(id, ref n)) if id == 10 && n == "1"),
+                Some(route_drag::RouteEnd::Pad(id, ref n, _)) if id == 10 && n == "1"),
             "the nearer pad still wins: {:?}",
             app.pick_route_end(pad, 8.0)
         );

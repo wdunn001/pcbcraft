@@ -613,6 +613,19 @@ fn quote(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// The pin name of one pad in a design file. Router files need a name per pad,
+/// so a repeat of a number is written `39@1`, `39@2` and so on.
+fn specctra_pin(footprint: &pcbcraft_doc::Footprint, index: usize) -> String {
+    let number = footprint
+        .pads
+        .get(index)
+        .map_or("", |pad| pad.number.as_str());
+    match footprint.pad_ordinal(index) {
+        0 => number.to_owned(),
+        repeat => format!("{number}@{repeat}"),
+    }
+}
+
 fn specctra_layer_id(p: &Project, layer: pcbcraft_doc::Layer) -> String {
     p.layer_name(layer)
 }
@@ -3335,6 +3348,29 @@ fn f64s(v: f64) -> String {
     if r == 0.0 { "0".into() } else { format!("{r}") }
 }
 
+/// Layer rows for the note layers the placed footprints draw on. A board that uses none
+/// lists none.
+fn kicad_note_layers(p: &Project) -> String {
+    let used: BTreeSet<&str> = p
+        .board
+        .footprints
+        .iter()
+        .filter_map(|f| p.component(f.component)?.library_footprint.as_ref())
+        .flat_map(|l| l.definition.graphics.iter())
+        .map(board_import::graphic_layer)
+        .collect();
+    [
+        (40, "Dwgs.User"),
+        (41, "Cmts.User"),
+        (42, "Eco1.User"),
+        (43, "Eco2.User"),
+    ]
+    .iter()
+    .filter(|(_, name)| used.contains(name))
+    .map(|(row, name)| format!(" ({row} \"{name}\" user)"))
+    .collect()
+}
+
 /// Export the board as a KiCad PCB file, with nets, pads, tracks, vias,
 /// silkscreen, solder mask, paste, and courtyard geometry.
 pub fn kicad_board(p: &Project) -> Result<String, String> {
@@ -3343,7 +3379,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
     // Board files are y down; footprint-local geometry is already in that space.
     let down = |point: Point| Point::new(point.x, b.height - point.y);
     let mut s = format!(
-        "(kicad_pcb (version 20240108) (generator \"pcbcraft\")\n (general (thickness {})){}\n (layers{} (34 \"B.Paste\" user) (35 \"F.Paste\" user) (36 \"B.SilkS\" user \"b.silkscreen\") (37 \"F.SilkS\" user \"f.silkscreen\") (38 \"B.Mask\" user) (39 \"F.Mask\" user) (44 \"Edge.Cuts\" user) (46 \"B.CrtYd\" user) (47 \"F.CrtYd\" user) (48 \"B.Fab\" user) (49 \"F.Fab\" user))\n (setup{} (pad_to_mask_clearance 0))\n (net 0 \"\")\n",
+        "(kicad_pcb (version 20240108) (generator \"pcbcraft\")\n (general (thickness {})){}\n (layers{} (34 \"B.Paste\" user) (35 \"F.Paste\" user) (36 \"B.SilkS\" user \"b.silkscreen\") (37 \"F.SilkS\" user \"f.silkscreen\") (38 \"B.Mask\" user) (39 \"F.Mask\" user){} (44 \"Edge.Cuts\" user) (46 \"B.CrtYd\" user) (47 \"F.CrtYd\" user) (48 \"B.Fab\" user) (49 \"F.Fab\" user))\n (setup{} (pad_to_mask_clearance 0))\n (net 0 \"\")\n",
         f64s(b.thickness),
         // A page size kept from the source file is written back by the
         // preserved nodes below; only a fresh board gets the default.
@@ -3353,6 +3389,7 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
             " (paper \"A4\")"
         },
         kicad_copper_layers(p),
+        kicad_note_layers(p),
         kicad_stackup(p)
     );
     write_preserved(&mut s, &b.preserved);
@@ -3420,6 +3457,13 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
                 }
                 if let Some(v) = r.paste_margin {
                     s.push_str(&format!(" (solder_paste_margin {v})\n"));
+                }
+                // A board file holds these corners in board space, not in footprint space.
+                for area in &r.keepouts {
+                    let outline: Vec<Point> =
+                        f.keepout_outline(area).into_iter().map(down).collect();
+                    let layers = f.keepout_layers(area, p.copper_layer_count());
+                    s.push_str(&keepout_node(area, &layers, &outline));
                 }
             }
             for graphic in &library.definition.graphics {
@@ -3586,15 +3630,22 @@ pub fn kicad_board(p: &Project) -> Result<String, String> {
             Some(l) => format!("(layer {})", quote(&p.layer_name(l))),
             None => "(layers \"F&B.Cu\")".to_string(),
         };
-        let r = &a.region;
+        let Some(corners) = p.rule_area_board_corners(a) else {
+            continue;
+        };
+        let corners: Vec<String> = corners
+            .into_iter()
+            .rev()
+            .map(|c| format!("(xy {} {})", c.x, down(c).y))
+            .collect();
         s.push_str(&format!(
-            " (zone (net 0) (net_name \"\") {layer} (uuid {}) (hatch edge 0.508) (keepout (tracks {}) (vias {}) (pads {}) (copperpour {}) (footprints allowed))\n  (polygon (pts (xy {} {}) (xy {} {}) (xy {} {}) (xy {} {}))))\n",
+            " (zone (net 0) (net_name \"\") {layer} (uuid {}) (hatch edge 0.508) (keepout (tracks {}) (vias {}) (pads {}) (copperpour {}) (footprints allowed))\n  (polygon (pts {})))\n",
             quote(&uuid(a.id, 3)),
             allowed(k.tracks),
             allowed(k.vias),
             allowed(k.pads),
             allowed(k.zones),
-            r.x, b.height - r.y - r.height, r.x + r.width, b.height - r.y - r.height, r.x + r.width, b.height - r.y, r.x, b.height - r.y
+            corners.join(" ")
         ));
     }
     match &b.outline {
@@ -6885,7 +6936,8 @@ pub use idf::{idf_board, idf_library};
 /// Board as a Specctra-style board file for external autorouters: the board
 /// boundary, layer stack with a through via type, net classes, every net with
 /// its pins, component and pin placements, track wires (arcs sampled into
-/// segments), vias, zone pours and rectangular rule areas as keepouts.
+/// segments), vias, zone pours, rectangular rule areas as keepouts and the keepout
+/// outlines that belong to placed parts.
 /// Coordinates are whole micrometres at a resolution of 1000 per millimetre.
 pub fn specctra_dsn(p: &Project) -> Result<String, String> {
     p.validate()?;
@@ -6936,9 +6988,13 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
             let c = refs
                 .get(&f.component)
                 .ok_or("footprint references an unknown component")?;
-            for pad in &f.pads {
+            for (index, pad) in f.pads.iter().enumerate() {
                 if pad.net == Some(net.id) {
-                    pins.push(format!("{}.{}", quote(&c.reference), quote(&pad.number)));
+                    pins.push(format!(
+                        "{}.{}",
+                        quote(&c.reference),
+                        quote(&specctra_pin(f, index))
+                    ));
                 }
             }
         }
@@ -7010,13 +7066,13 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
             f.rotation.rem_euclid(360.0),
             point(&f.position)?
         ));
-        for pad in &f.pads {
+        for (index, pad) in f.pads.iter().enumerate() {
             bump(&mut count)?;
             let world = f.place(pad.offset);
             out.push_str(&format!(
                 "    (pin (name {}.{}) (length 0) (at {}) (shape (circle (path (0 0)) (width {}))) (number {}))\n",
                 quote(&c.reference),
-                quote(&pad.number),
+                quote(&specctra_pin(f, index)),
                 point(&world)?,
                 um(pad.diameter.max(0.1))?,
                 quote(&pad.number)
@@ -7068,7 +7124,34 @@ pub fn specctra_dsn(p: &Project) -> Result<String, String> {
             path?.join(" ")
         ));
     }
-    for area in &p.board.rule_areas {
+    // Areas that move with a part are outlines at any angle, in board space.
+    for area in pcbcraft_doc::keepout_shapes(p) {
+        if area.owner.is_none() {
+            continue;
+        }
+        let kind = match (area.keepout.tracks, area.keepout.vias) {
+            (true, true) => "keepout",
+            (true, false) => "wire_keepout",
+            (false, true) => "via_keepout",
+            // The file has no word for an area that only stops pours or pads.
+            (false, false) => continue,
+        };
+        let path: Result<Vec<String>, String> = area.outline.iter().map(point).collect();
+        let path = path?.join(" ");
+        for layer in &area.layers {
+            bump(&mut count)?;
+            out.push_str(&format!(
+                "    ({kind} (layer {}) (net 0) (polygon {path}))\n",
+                p.layer_name(*layer)
+            ));
+        }
+    }
+    for area in p
+        .board
+        .rule_areas
+        .iter()
+        .filter(|a| a.footprint_ref.is_none())
+    {
         bump(&mut count)?;
         let layers: Vec<String> = match area.layer {
             Some(l) => vec![p.layer_name(l)],
@@ -9321,6 +9404,37 @@ fn model_source_is_current(model: &pcbcraft_library::Model3D) -> bool {
     a == b
 }
 
+/// One keepout area of a footprint as a source node, with the given layer names and corners.
+fn keepout_node(
+    area: &pcbcraft_library::FootprintKeepout,
+    layers: &[String],
+    outline: &[Point],
+) -> String {
+    let rule = |forbidden: bool| if forbidden { "not_allowed" } else { "allowed" };
+    // A turned part leaves noise in the last digits; a nanometre is enough. `+ 0.0` drops -0.
+    let fine = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+    let layers: Vec<String> = layers.iter().map(|l| lib_text(l)).collect();
+    let name = if area.name.is_empty() {
+        String::new()
+    } else {
+        format!(" (name {})", lib_text(&area.name))
+    };
+    let corners: Vec<String> = outline
+        .iter()
+        .map(|p| format!("(xy {} {})", fine(p.x), fine(p.y)))
+        .collect();
+    format!(
+        "  (zone (layers {}){name} (hatch full 0.508) (connect_pads (clearance 0)) (min_thickness 0.254) (keepout (tracks {}) (vias {}) (pads {}) (copperpour {}) (footprints {})) (fill (thermal_gap 0.508) (thermal_bridge_width 0.508)) (polygon (pts {})))\n",
+        layers.join(" "),
+        rule(area.tracks),
+        rule(area.vias),
+        rule(area.pads),
+        rule(area.copper_pour),
+        rule(area.footprints),
+        corners.join(" ")
+    )
+}
+
 /// Format one footprint definition as a footprint library text file. The
 /// result re-parses to the same pads, artwork, model reference and rule
 /// overrides; placed footprint and board state are untouched. Pads and the
@@ -9418,6 +9532,9 @@ pub fn footprint_library_text(
         }
         if let Some(value) = rules.paste_margin {
             out.push_str(&format!("  (solder_paste_margin {value})\n"));
+        }
+        for area in &rules.keepouts {
+            out.push_str(&keepout_node(area, &area.layers, &area.outline));
         }
     }
     append_retained_nodes(&mut out, &footprint.retained, "  ");
@@ -19538,6 +19655,7 @@ mod tests {
                         clearance: None,
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
+                        keepouts: Vec::new(),
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -19629,6 +19747,7 @@ mod tests {
                         clearance: None,
                         mask_margin: Some(0.1),
                         paste_margin: Some(-0.02),
+                        keepouts: Vec::new(),
                     }),
                     raw_source: String::new(),
                     unsupported: vec![],
@@ -19683,6 +19802,7 @@ mod tests {
                 clearance: None,
                 mask_margin: Some(0.1),
                 paste_margin: None,
+                keepouts: Vec::new(),
             });
         }
         project2.validate()?;

@@ -1794,6 +1794,7 @@ a11y.library_source = Bibliotheksquelle
 a11y.board_edge_corner_radius = Eckenradius des Plattenrands
 a11y.path_to_copper_and_drill_files = Pfad zu Kupfer- und Bohrdateien
 a11y.part_unit = Bauteil-Einheit
+a11y.plot_viewer_canvas = Plot-Vorschau-Leinwand
 a11y.png_file_path = PNG-Dateipfad
 a11y.picture_opacity = Bilddeckkraft
 a11y.picture_size = Bildgröße

@@ -1127,16 +1127,36 @@ pub fn align_pin1_silk_mark(fp: &mut FootprintDefinition) {
 }
 
 pub(crate) fn th_pad(number: &str, x: f64, y: f64, size: f64, drill: f64) -> FootprintPad {
+    th_pad_sized(number, x, y, size, size, drill, drill)
+}
+
+/// Build a through-hole pad with independent copper size and round or slot drill.
+pub(crate) fn th_pad_sized(
+    number: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    drill_w: f64,
+    drill_h: f64,
+) -> FootprintPad {
+    let pad_w = width.max(drill_w);
+    let pad_h = height.max(drill_h);
+    let (dw, dh) = if drill_h > drill_w + 1e-9 {
+        (drill_w, drill_h)
+    } else {
+        (drill_w, drill_w)
+    };
     FootprintPad {
         number: number.to_owned(),
         pad_type: "thru_hole".into(),
         shape: "circle".into(),
         position: Point::new(x, y),
         rotation: 0.0,
-        size: Point::new(size, size),
+        size: Point::new(pad_w, pad_h),
         layers: vec!["*.Cu".into(), "*.Mask".into()],
         drill: Some(Drill {
-            size: Point::new(drill, drill),
+            size: Point::new(dw, dh),
             offset: Point::default(),
         }),
         roundrect_ratio: None,

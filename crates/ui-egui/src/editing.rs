@@ -1023,9 +1023,8 @@ impl App {
                 .filter(|f| self.part_pads_shown(f))
             {
                 for pad in &f.pads {
-                    if let Some(at) = f.pad_position(&pad.number) {
-                        consider(at);
-                    }
+                    let at = f.pad_world_position(pad);
+                    consider(at);
                 }
             }
         } else {

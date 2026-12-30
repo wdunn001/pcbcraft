@@ -420,10 +420,9 @@ pub(crate) fn selection_bounds(project: &Project, id: Id) -> Option<(Point, Poin
         let mut lo = f.position;
         let mut hi = f.position;
         for pad in &f.pads {
-            if let Some(pos) = f.pad_position(&pad.number) {
-                lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
-                hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
-            }
+            let pos = f.pad_world_position(pad);
+            lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
+            hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
         }
         let pad = 1.0;
         return Some((
@@ -525,10 +524,9 @@ fn board_net_bounds(project: &Project, net_id: Id) -> Option<(Point, Point)> {
             if pad.net != Some(net_id) {
                 continue;
             }
-            if let Some(pos) = fp.pad_position(&pad.number) {
-                let reach = pad.diameter * 0.5;
-                acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
-            }
+            let pos = fp.pad_world_position(pad);
+            let reach = pad.diameter * 0.5;
+            acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
         }
     }
     acc
@@ -2203,7 +2201,8 @@ impl App {
             let f = self.project.footprint(fp)?;
             let mut on_partner = f.pads.iter().filter(|p| p.net == Some(partner));
             let first = on_partner.next()?;
-            if on_partner.next().is_some() {
+            // Several pads of one pin are still one partner.
+            if on_partner.any(|p| p.number != first.number) {
                 return None;
             }
             Some(first.number.clone())
@@ -2218,13 +2217,20 @@ impl App {
             .iter()
             .filter(|f| self.part_pads_shown(f))
         {
-            for pad in &f.pads {
-                if f.pad_position(&pad.number).is_some_and(|p| {
-                    p.distance(pos) * (zoom as f64)
-                        < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64
-                }) {
-                    return Some((f.id, pad.number.clone()));
-                }
+            // The nearest of the pads in reach: the pads of a split ground
+            // pad lie closer together than the reach of a click.
+            let reach = |pad: &&pcbcraft_doc::Pad| {
+                let gap = f.pad_world_position(pad).distance(pos);
+                (gap * (zoom as f64) < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64)
+                    .then_some(gap)
+            };
+            let nearest = f
+                .pads
+                .iter()
+                .filter_map(|pad| Some((reach(&pad)?, pad)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, pad)) = nearest {
+                return Some((f.id, pad.number.clone()));
             }
         }
         None

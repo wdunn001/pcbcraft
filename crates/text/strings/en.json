@@ -6362,6 +6362,7 @@
   "a11y.board_edge_corner_radius": "Board edge corner radius",
   "a11y.path_to_copper_and_drill_files": "Path to copper and drill files",
   "a11y.part_unit": "Part unit",
+  "a11y.plot_viewer_canvas": "Plot preview canvas",
   "a11y.png_file_path": "PNG file path",
   "a11y.picture_opacity": "Picture opacity",
   "a11y.picture_size": "Picture size",

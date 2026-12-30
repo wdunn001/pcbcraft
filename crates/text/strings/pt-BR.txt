@@ -6001,6 +6001,7 @@ a11y.library_source = Fonte da biblioteca
 a11y.board_edge_corner_radius = Raio dos cantos da borda da placa
 a11y.path_to_copper_and_drill_files = Caminho dos arquivos de cobre e furação
 a11y.part_unit = Unidade da peça
+a11y.plot_viewer_canvas = Área de desenho da prévia de plotagem
 a11y.png_file_path = Caminho do arquivo PNG
 a11y.picture_opacity = Opacidade da imagem
 a11y.picture_size = Tamanho da imagem
