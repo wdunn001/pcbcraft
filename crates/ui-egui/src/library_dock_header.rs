@@ -117,8 +117,11 @@ pub(crate) fn header_cards(query: &str) -> Vec<HeaderConnectorKind> {
     ] {
         if q.is_empty()
             || word.contains(&q)
+            || q.contains(word)
             || q.contains("header generator")
             || q.contains("connector generator")
+            || q.contains("generator")
+            || "generator".contains(&q)
         {
             cards.push(kind);
         }
@@ -425,5 +428,12 @@ mod tests {
     fn a_search_keeps_headers_when_the_word_matches() {
         assert_eq!(header_cards("header").len(), 1);
         assert_eq!(header_cards("").len(), 2);
+    }
+
+    #[test]
+    fn generator_search_finds_header_and_socket_cards() {
+        assert_eq!(header_cards("generator").len(), 2);
+        assert!(header_cards("socket generator").contains(&HeaderConnectorKind::Socket));
+        assert!(header_cards("socket generator").contains(&HeaderConnectorKind::PinHeader));
     }
 }
