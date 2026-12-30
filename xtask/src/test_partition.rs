@@ -20,10 +20,10 @@ use std::path::Path;
 /// The `ui-egui` tests that drive the window like a user.
 const STORY_TESTS: &str = "test(a_newcomer_) | test(e2e_audit_walk)";
 
-/// Runs the story modules again against sentinel configuration folders. It takes
-/// minutes, so it runs with the stories.
+/// The tests that run the story modules again against sentinel configuration folders,
+/// one test per group of modules. They take minutes, so they run with the stories.
 const CONFIG_PROOF: &str =
-    "test(=tests::the_ui_suite_leaves_the_real_configuration_folder_untouched)";
+    "test(/^tests::the_ui_suite_leaves_the_real_configuration_folder_untouched/)";
 
 fn module_tests<'a>(modules: impl Iterator<Item = &'a String>) -> String {
     let names: Vec<&str> = modules.map(String::as_str).collect();
