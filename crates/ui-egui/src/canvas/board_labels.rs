@@ -2045,4 +2045,43 @@ mod tests {
         }
         Ok(())
     }
+
+    // Width constants must match xtask/data/src/showcase/layout.rs.
+    const SHOWCASE_AUDIT_TEXT: &[(&str, super::text_style::TextRole, f64)] = &[
+        ("J1", super::text_style::TextRole::BoardReference, 7.6),
+        ("U3", super::text_style::TextRole::BoardReference, 7.6),
+        ("SW1", super::text_style::TextRole::BoardReference, 7.6),
+        ("USB-C", super::text_style::TextRole::BoardValue, 5.9),
+        ("Charger", super::text_style::TextRole::BoardValue, 5.9),
+        ("16 MHz", super::text_style::TextRole::BoardValue, 5.9),
+        ("Climate", super::text_style::TextRole::BoardValue, 5.9),
+        ("100nF", super::text_style::TextRole::BoardValue, 5.9),
+    ];
+
+    #[test]
+    fn showcase_label_audit_text_width_covers_measured_labels() -> Result<(), String> {
+        let ctx = test_fonts();
+        let fitted = 729.0_f32 / 72.0_f32;
+        for zoom in [fitted, 8.0_f32, 18.0_f32] {
+            for (text, role, px_per_char) in SHOWCASE_AUDIT_TEXT {
+                let slot = LabelSlot {
+                    at: Pos2::ZERO,
+                    align: Align2::CENTER_CENTER,
+                };
+                let measured_px = label_rect(&ctx, text, slot, *role, zoom).width();
+                let audit_px = text.chars().count() as f32 * *px_per_char as f32;
+                assert!(
+                    measured_px <= audit_px + f32::EPSILON,
+                    "{text} at {zoom} px/mm measures {measured_px} px wide; audit allows {audit_px} px (update xtask/data/src/showcase/layout.rs)"
+                );
+                let measured_mm = measured_px / zoom;
+                let audit_mm = text.chars().count() as f64 * *px_per_char / f64::from(zoom);
+                assert!(
+                    measured_mm <= audit_mm + f64::EPSILON,
+                    "{text} at {zoom} px/mm measures {measured_mm} mm wide; audit allows {audit_mm} mm"
+                );
+            }
+        }
+        Ok(())
+    }
 }

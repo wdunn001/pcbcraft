@@ -8,8 +8,10 @@
 //!
 //! # Dependencies
 //! - xtask/data/src/showcase/design.rs
-//! - crates/ui-egui/src/canvas/board_labels.rs moves or hides labels at run time; the fixed
-//!   offsets below are a spacing rule for placement, not the painted positions
+//! - crates/ui-egui/src/canvas/board_labels.rs moves or hides labels at run time; widths use
+//!   `REFERENCE_LABEL_PX_PER_CHAR` and `VALUE_LABEL_PX_PER_CHAR`, checked against measured text
+//!   in `crates/ui-egui/src/canvas/board_labels.rs`
+//! - crates/ui-egui/src/canvas/text_style.rs (`TextRole::BoardReference` and `BoardValue` heights)
 //!
 //! # Do not
 //! - Move a part after routing has started.
@@ -90,9 +92,23 @@ fn overlap(a: Rect, b: Rect) -> bool {
     a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
 }
 
+/// Canvas pixels per millimetre when the showcase board is fitted to a 729 px wide view.
+pub const FITTED_BOARD_PX_PER_MM: f64 = 729.0 / WIDTH;
+
+/// Conservative mean glyph width in pixels for board reference labels at any zoom.
+pub const REFERENCE_LABEL_PX_PER_CHAR: f64 = 7.6;
+
+/// Conservative mean glyph width in pixels for board value labels at any zoom.
+pub const VALUE_LABEL_PX_PER_CHAR: f64 = 5.9;
+
 /// Pixels per millimetre of the canvas when the whole board is fitted.
 fn scale() -> f64 {
-    729.0 / WIDTH
+    FITTED_BOARD_PX_PER_MM
+}
+
+/// Width in millimetres of `text` using the showcase audit's per-character estimate at `zoom`.
+pub fn estimated_label_width_mm(text: &str, px_per_char: f64, zoom: f64) -> f64 {
+    text.chars().count() as f64 * px_per_char / zoom
 }
 
 /// Label and body rectangles of every footprint, as the canvas draws them.
@@ -123,8 +139,8 @@ pub fn audit(project: &pcbcraft_doc::Project) -> Vec<String> {
         let body = (f.position.x + x0, top + y0, f.position.x + x1, top + y1);
         bodies.push((c.reference.clone(), body));
         let cx = f.position.x + (x0 + x1) / 2.0;
-        let rw = c.reference.chars().count() as f64 * 7.6 / s;
-        let vw = c.value.chars().count() as f64 * 5.9 / s;
+        let rw = estimated_label_width_mm(&c.reference, REFERENCE_LABEL_PX_PER_CHAR, s);
+        let vw = estimated_label_width_mm(&c.value, VALUE_LABEL_PX_PER_CHAR, s);
         labels.push((
             format!("{} label", c.reference),
             (
@@ -154,7 +170,9 @@ pub fn audit(project: &pcbcraft_doc::Project) -> Vec<String> {
                 out.push(format!("{na} overlaps {nb}"));
             }
         }
-        let owner = na.split(' ').next().unwrap_or("");
+        let Some(owner) = na.split(' ').next() else {
+            continue;
+        };
         for (nb, b) in &bodies {
             if nb != owner && overlap(*a, *b) {
                 out.push(format!("{na} covers part {nb}"));
