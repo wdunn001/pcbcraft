@@ -555,7 +555,7 @@ impl App {
 
     /// Start a new symbol in the editor on the Edit page.
     pub(crate) fn library_new_part(&mut self) {
-        self.library.editor.draft = Some(authoring::Draft::Symbol(authoring::new_symbol()));
+        self.library.editor.draft = Some(authoring::Draft::symbol(authoring::new_symbol()));
         self.library.editor.notice = None;
         self.library.editor.needs_fit = true;
         self.libws.page = Page::Edit;

@@ -74,14 +74,16 @@ pub fn listing_for(id: &str) -> Result<BuiltinPartListing, String> {
 
 /// Library listings for `library.list` and search.
 pub fn library_listings() -> Result<Vec<PartListing>, String> {
-    Ok(catalog_listings()?
+    catalog_listings()?
         .iter()
         .cloned()
         .map(part_listing)
-        .collect())
+        .collect()
 }
 
-fn part_listing(row: BuiltinPartListing) -> PartListing {
+fn part_listing(row: BuiltinPartListing) -> Result<PartListing, String> {
+    let file = load_builtin(&row.id)?;
+    let (lifecycle, lifecycle_raw) = lifecycle_from_cited(&file);
     let (category, source_category) = match row.dock_category.as_str() {
         "ic_regulator" => (Category::IcRegulator, "regulator"),
         "ic_analog" => (Category::IcAnalog, "analog"),
@@ -89,7 +91,7 @@ fn part_listing(row: BuiltinPartListing) -> PartListing {
         "connector" => (Category::Connector, "connector"),
         _ => (Category::IcMcu, "microcontroller"),
     };
-    PartListing {
+    Ok(PartListing {
         source: ListingSource::Generated,
         source_id: "builtin-part".into(),
         source_ref: row.id,
@@ -113,8 +115,8 @@ fn part_listing(row: BuiltinPartListing) -> PartListing {
         min_order_qty: None,
         order_multiple: None,
         packaging: None,
-        lifecycle: Lifecycle::Active,
-        lifecycle_raw: String::new(),
+        lifecycle,
+        lifecycle_raw,
         rohs: None,
         reach: None,
         halogen_free: None,
@@ -124,5 +126,39 @@ fn part_listing(row: BuiltinPartListing) -> PartListing {
         footprint: None,
         model3d: None,
         attribution: None,
+    })
+}
+
+fn lifecycle_from_cited(file: &PartFile) -> (Lifecycle, String) {
+    let raw = file.part.lifecycle.trim();
+    if raw.is_empty() {
+        return (Lifecycle::Unknown, String::new());
+    }
+    (crate::listing::lifecycle_from(raw), raw.to_string())
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use crate::listing::Lifecycle;
+
+    #[test]
+    fn lifecycle_stays_unknown_when_part_data_omits_it() -> Result<(), String> {
+        let file = load_builtin("cp2102n")?;
+        assert_eq!(
+            lifecycle_from_cited(&file),
+            (Lifecycle::Unknown, String::new())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn lifecycle_maps_when_part_data_cites_a_phrase() -> Result<(), String> {
+        let mut file = load_builtin("cp2102n")?;
+        file.part.lifecycle = "Not recommended for new designs".into();
+        let (lifecycle, raw) = lifecycle_from_cited(&file);
+        assert_eq!(lifecycle, Lifecycle::Nrnd);
+        assert_eq!(raw, "Not recommended for new designs");
+        Ok(())
     }
 }

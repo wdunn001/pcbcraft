@@ -42,6 +42,38 @@ fn library_open() -> (egui::Context, App) {
     library_open_with_aside(400.0)
 }
 
+/// Accessible gate id of the built-in part place-on-schematic button for one MPN.
+fn builtin_place_on_schematic_id(mpn: &str) -> String {
+    let spoken = t!("library.dock.part.place_at", mpn = mpn);
+    format!("button:{}", super::audit::fold_label(&spoken))
+}
+
+/// The gate id of the built-in part place button for one maker part number.
+fn tap_builtin_place(ctx: &egui::Context, app: &mut App, mpn: &str) -> Result<(), String> {
+    tap_id(ctx, app, &builtin_place_on_schematic_id(mpn))
+}
+
+/// The gate id of a package choice on an open built-in part card.
+fn tap_builtin_package(
+    ctx: &egui::Context,
+    app: &mut App,
+    mpn: &str,
+    label: &str,
+) -> Result<(), String> {
+    let spoken = t!("library.dock.part.package_at", mpn = mpn, label = label);
+    let id = format!("button:{}", super::audit::fold_label(&spoken));
+    tap_id(ctx, app, &id)
+}
+
+fn builtin_place_on_board_id(mpn: &str) -> String {
+    let spoken = t!("library.dock.part.place_board_at", mpn = mpn);
+    format!("button:{}", super::audit::fold_label(&spoken))
+}
+
+fn tap_builtin_place_board(ctx: &egui::Context, app: &mut App, mpn: &str) -> Result<(), String> {
+    tap_id(ctx, app, &builtin_place_on_board_id(mpn))
+}
+
 fn library_view_strip(ctx: &egui::Context, app: &App) -> Result<Rect, String> {
     let control = audit::controls(ctx, app)
         .into_iter()
@@ -71,6 +103,25 @@ fn hover_at(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
     }
 }
 
+fn library_card_icon_rect(app: &App, kind: &str, card_key: &str) -> Result<Rect, String> {
+    let id = format!("library-card-{kind}-{card_key}");
+    app.icon_rects()
+        .get(&id)
+        .copied()
+        .ok_or_else(|| format!("{id} is not on screen"))
+}
+
+fn card_row_rect(ctx: &egui::Context, app: &App, label_needle: &str) -> Result<Rect, String> {
+    audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.starts_with("button:") && id.contains(label_needle))
+        })
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("no library card row matches {label_needle:?}"))
+}
+
 fn set_library_aside_width(ctx: &egui::Context, width: f32) {
     let saved = egui::containers::panel::PanelState {
         outer_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0)),
@@ -85,6 +136,39 @@ fn paints_count_on_symbols(ctx: &egui::Context, app: &mut App) -> Result<bool, S
         }
     }
     Ok(false)
+}
+
+#[test]
+fn a_newcomer_hovering_two_cards_gets_the_star_of_each_card() -> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    let resistor_key = "built-in/resistor";
+    let led_key = "built-in/led";
+    app.preferences
+        .library_favourites
+        .push(resistor_key.to_owned());
+    app.preferences.library_favourites.push(led_key.to_owned());
+    settle(&ctx, &mut app);
+    library_card_icon_rect(&app, "star", resistor_key)?;
+    library_card_icon_rect(&app, "star", led_key)?;
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    let led_row = card_row_rect(&ctx, &app, "LED,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let resistor_star = library_card_icon_rect(&app, "star", resistor_key)?;
+    assert!(
+        resistor_row.contains(resistor_star.center()),
+        "the resistor star sits on the resistor card"
+    );
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_star = library_card_icon_rect(&app, "star", led_key)?;
+    assert!(
+        led_row.contains(led_star.center()),
+        "the LED star sits on the LED card"
+    );
+    assert!(
+        (resistor_star.center() - led_star.center()).length() > 10.0,
+        "the two stars are not the same control"
+    );
+    Ok(())
 }
 
 #[test]
@@ -391,6 +475,21 @@ fn place_on_schematic(ctx: &egui::Context, app: &mut App, before: usize) -> Resu
     Err(format!("one part is placed: {}", app.message))
 }
 
+/// Press the built-in place-on-schematic control for one MPN and wait for one more component.
+fn place_builtin_on_schematic(
+    ctx: &egui::Context,
+    app: &mut App,
+    mpn: &str,
+    before: usize,
+) -> Result<(), String> {
+    waits_for_control(ctx, app, &builtin_place_on_schematic_id(mpn))?;
+    tap_builtin_place(ctx, app, mpn)?;
+    if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
+        return Ok(());
+    }
+    Err(format!("one part is placed: {}", app.message))
+}
+
 const CONNECTOR_CHIP: &str = "button:Show only connectors and headers. Click again to clear.";
 
 #[test]
@@ -559,7 +658,7 @@ fn builtin_part_open(
     settle(&ctx, &mut app);
     type_into(&ctx, &mut app, "textinput:Keyword or part number", mpn)?;
     let steady = waits_until(&ctx, &mut app, |app| {
-        app.dock.applied == app.dock.requests_sent
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
     assert!(steady, "the dock finished searching for {mpn}");
     // The list draws only the rows in view, so the row can take a few frames to appear.
@@ -592,7 +691,7 @@ fn a_newcomer_places_a_usb_type_c_connector_from_the_builtin_catalog() -> Result
         "the connector opens its package choices"
     );
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)
+    place_builtin_on_schematic(&ctx, &mut app, "USB4105-GF-A", before)
         .map_err(|e| format!("one connector is placed: {e}"))?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
@@ -623,7 +722,8 @@ fn a_newcomer_places_the_usb_serial_bridges_from_their_cards() -> Result<(), Str
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
+        place_builtin_on_schematic(&ctx, &mut app, mpn, before)
+            .map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
         let joined: Vec<_> = app
@@ -651,7 +751,7 @@ fn a_newcomer_places_a_dual_op_amp_from_the_builtin_catalog() -> Result<(), Stri
         "the op amp opens its package choices"
     );
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)?;
+    place_builtin_on_schematic(&ctx, &mut app, "LM358", before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "LM358",
@@ -677,7 +777,7 @@ fn a_newcomer_places_a_fixed_regulator_from_the_builtin_catalog() -> Result<(), 
         "the regulator opens its package choices"
     );
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)?;
+    place_builtin_on_schematic(&ctx, &mut app, "LM7805", before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "LM7805",
@@ -702,14 +802,14 @@ fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String
         paints_text(&ctx, &mut app, "ATtiny85 as PDIP-8")?,
         "the card starts on the first package"
     );
-    tap_id(&ctx, &mut app, "button:SOIC-# (# mil)")?;
+    tap_builtin_package(&ctx, &mut app, "ATtiny85", "SOIC-8 (208 mil)")?;
     settle(&ctx, &mut app);
     assert!(
         paints_text(&ctx, &mut app, "ATtiny85 as SOIC-8 (208 mil)")?,
         "choosing a package changes what will be placed"
     );
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)?;
+    place_builtin_on_schematic(&ctx, &mut app, "ATtiny85", before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ATtiny85", "the part carries the MPN");
     assert_eq!(
@@ -724,7 +824,8 @@ fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String
 fn a_newcomer_places_esp32_c3_from_the_builtin_catalog() -> Result<(), String> {
     let (ctx, mut app) = builtin_part_open(Tab::Library, "ESP32-C3", "button:ESP#-C#, Espressif")?;
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("ESP32-C3 is placed: {e}"))?;
+    place_builtin_on_schematic(&ctx, &mut app, "ESP32-C3", before)
+        .map_err(|e| format!("ESP32-C3 is placed: {e}"))?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ESP32-C3", "the part carries the MPN");
     Ok(())
@@ -749,7 +850,8 @@ fn a_newcomer_places_the_esp32_chips_and_the_module_from_their_cards() -> Result
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
+        place_builtin_on_schematic(&ctx, &mut app, mpn, before)
+            .map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
         let joined: Vec<_> = app
@@ -781,7 +883,7 @@ fn a_newcomer_places_a_built_in_microcontroller_on_the_board() -> Result<(), Str
         "button:ATmega#P, Microchip Technology",
     )?;
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on board")?;
+    tap_builtin_place_board(&ctx, &mut app, "ATmega328P")?;
     settle(&ctx, &mut app);
     assert_eq!(
         app.project.components.len(),
@@ -805,7 +907,7 @@ fn a_newcomer_places_an_atmega168pa_from_the_builtin_catalog() -> Result<(), Str
         "button:ATmega#PA, Microchip Technology",
     )?;
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)?;
+    place_builtin_on_schematic(&ctx, &mut app, "ATmega168PA", before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ATmega168PA", "the part carries the MPN");
     assert_eq!(
@@ -825,7 +927,7 @@ fn a_newcomer_places_a_pic_microcontroller_from_the_builtin_catalog() -> Result<
         "the microcontroller opens its package choices"
     );
     let before = app.project.components.len();
-    place_on_schematic(&ctx, &mut app, before)?;
+    place_builtin_on_schematic(&ctx, &mut app, "PIC16F628A", before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "PIC16F628A",
@@ -848,7 +950,8 @@ fn a_newcomer_places_the_other_built_in_parts_from_their_cards() -> Result<(), S
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
+        place_builtin_on_schematic(&ctx, &mut app, mpn, before)
+            .map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
     }
@@ -877,7 +980,7 @@ fn a_newcomer_still_finds_a_placed_chip_with_the_integrated_circuit_chip_on() ->
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        place_on_schematic(&ctx, &mut app, before)
+        place_builtin_on_schematic(&ctx, &mut app, mpn, before)
             .map_err(|e| format!("{mpn} stays in the project list under the IC chip: {e}"))?;
         // Hide the built in cards, so only the project's own copy can answer.
         tap_id(
@@ -1145,6 +1248,7 @@ fn a_newcomer_sees_geometry_in_a_project_part_thumbnail() -> Result<(), String> 
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],

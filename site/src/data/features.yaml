@@ -700,10 +700,10 @@
   evidence: [mcp:sample_design]
 - area: browser
   name: Edits survive a reload
-  summary: The browser keeps a copy of the project as you work, opens it again after a reload and tells you that it did, including when recovery storage is off or an older copy may load.
+  summary: The browser keeps a copy of the project as you work and opens it again after a reload when recovery storage saved one, and tells you that it did. The app warns you when recovery storage is off or an older copy may load.
   status: browser
   issues: []
-  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back]
+  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back, test:a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design, test:a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large]
 - area: browser
   name: Project archive
   summary: Write the whole design with its attached files to one archive a colleague can open.

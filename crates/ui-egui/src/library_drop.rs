@@ -45,12 +45,14 @@ fn import_command(name: &str) -> Option<&'static str> {
         Some("library.import_symbol_file")
     } else if lower.ends_with(".kicad_mod") || lower.ends_with(BINARY_FOOTPRINTS) {
         Some("library.import_footprint_file")
+    } else if lower.ends_with(".zip") && !lower.ends_with(".pcbcraft.zip") {
+        Some("library.import_part_archive")
     } else {
         None
     }
 }
 
-/// True when the file name is a symbol or footprint library file to add to the library.
+/// True when the file name is a symbol file, a footprint file, or a part archive to add to the library.
 pub(crate) fn is_library_file(name: &str) -> bool {
     import_command(name).is_some()
 }
@@ -238,6 +240,17 @@ impl App {
             Some(note) => note.to_owned(),
             None => t!("library.drop.default_note").to_string(),
         };
+        if command == "library.import_part_archive" {
+            match bytes {
+                Ok(bytes) => {
+                    let _ = self.import_part_archive(name, &bytes, Some(&note));
+                }
+                Err(why) => {
+                    self.message = t!("library.drop.unreadable", file = name, why = why);
+                }
+            }
+            return;
+        }
         let bytes = match bytes {
             Ok(bytes) if is_binary_library_file(name) => {
                 self.import_binary_library(name, &bytes, Some(&note));

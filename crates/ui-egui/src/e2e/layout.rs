@@ -275,6 +275,7 @@ fn practice_at(size: Vec2) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
+    app.assistant.agent_detection = Some(super::a11y_gate::no_agent());
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);

@@ -312,7 +312,10 @@ fn connection_rows(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     if let Some(id) = make_default {
-        app.preferences.assistant_default = id;
+        app.preferences.assistant_default = id.clone();
+        app.assistant.agent_pick = None;
+        app.assistant.agent_prefs.backend = pcbcraft_assistant::AssistantBackend::Connection { id };
+        app.assistant_save_agent_prefs();
         app.assistant_reconnect();
     }
     if let Some(c) = test
@@ -432,7 +435,7 @@ fn connection_details(
                     &text::make_default(),
                     &text::make_default_tip(),
                     Size::Small,
-                    !current,
+                    !current || app.assistant_uses_agent(),
                 )
                 .clicked()
                 {

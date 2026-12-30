@@ -89,6 +89,7 @@ impl App {
                 Ok(bytes) => self.part_draft_take_file(&file_label(&pick.path), bytes),
                 Err(why) => self.message = why.to_string(),
             },
+            Purpose::SharedPart => self.shared_write(&pick.path),
             Purpose::RuleProfile => self.preview_profile(json!({"path": pick.path})),
             Purpose::LibraryPart => self.import_library_path(&pick.path),
         }

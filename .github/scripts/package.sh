@@ -51,6 +51,8 @@ case "$platform" in
     app="$stage/PCBCraft.app"
     mkdir -p "$app/Contents/MacOS"
     cp "$bin/pcbcraft" "$app/Contents/MacOS/pcbcraft"
+    # The coding agent backend starts the CLI from the app's own folder.
+    cp "$bin/pcbcraft-cli" "$app/Contents/MacOS/pcbcraft-cli"
     # The app reads fonts from fonts/ next to its executable.
     cp -r "$stage/fonts" "$app/Contents/MacOS/fonts"
     cat > "$app/Contents/Info.plist" <<PLIST

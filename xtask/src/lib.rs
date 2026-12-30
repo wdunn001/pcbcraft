@@ -41,6 +41,7 @@ mod guide_check;
 mod guide_reference;
 mod i18n;
 mod lint;
+mod package_helpers;
 mod packaging_id;
 mod release_signing;
 mod status_data;
@@ -357,7 +358,15 @@ fn test(without_stories: bool) -> Result<(), String> {
     // Exports stamp the creation time to the second, so tests that compare two
     // exports fail when the clock ticks between them. A fixed source date, the
     // standard reproducible-build setting, makes every test run see one time.
-    let pinned = [SOURCE_DATE];
+    let programs = if without_stories {
+        None
+    } else {
+        Some(build_story_programs()?)
+    };
+    let mut pinned = vec![SOURCE_DATE];
+    if let Some(programs) = &programs {
+        pinned.push((STORY_PROGRAMS, programs.as_str()));
+    }
     // Only CI passes a plan; `cargo xtask test` without the flag runs everything.
     let mut plan = if without_stories {
         ci_plan()?
@@ -592,6 +601,39 @@ fn e2e(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Names the folder [`build_story_programs`] filled, for the story that starts them.
+const STORY_PROGRAMS: &str = "PCBCRAFT_STORY_PROGRAMS";
+
+/// Builds the two programs the coding agent story starts and returns their folder.
+///
+/// # Rules
+/// - Every run that includes the assistant stories calls this first and passes the folder
+///   on as [`STORY_PROGRAMS`]. `cargo test` builds no program of another package.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/e2e/assistant.rs
+pub(crate) fn build_story_programs() -> Result<String, String> {
+    // Both programs are named: `--bin` filters over all the selected packages.
+    cargo(&[
+        "build",
+        "--locked",
+        "-p",
+        "pcbcraft-cli",
+        "-p",
+        "pcbcraft-ui-egui",
+        "--bin",
+        "pcbcraft-cli",
+        "--bin",
+        "acp_test_agent",
+    ])?;
+    let root = root()?;
+    let target = match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => root.join(dir),
+        None => root.join("target"),
+    };
+    Ok(target.join("debug").to_string_lossy().into_owned())
+}
+
 /// Runs the stories of the plan, or the `k/n` part of them.
 fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), String> {
     let dir = root()?.join("target").join("e2e");
@@ -602,7 +644,7 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
     let _ = std::fs::remove_file(&walk);
     let touch_log = touch.to_string_lossy();
     let walk_log = walk.to_string_lossy();
-    let envs = [
+    let mut envs = vec![
         SOURCE_DATE,
         ("PCBCRAFT_E2E_TOUCH_LOG", &*touch_log),
         ("PCBCRAFT_E2E_WALK_LOG", &*walk_log),
@@ -611,6 +653,17 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         println!("e2e: this change needs no story");
         return Ok(());
     };
+    let programs = if ["assistant", "assistant_agents"]
+        .iter()
+        .any(|module| test_partition::runs_story_module(plan, module))
+    {
+        Some(build_story_programs()?)
+    } else {
+        None
+    };
+    if let Some(programs) = &programs {
+        envs.push((STORY_PROGRAMS, programs.as_str()));
+    }
     if !has_cargo_subcommand("nextest") {
         if shard.is_some() {
             return Err("--shard needs cargo-nextest".into());

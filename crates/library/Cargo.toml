@@ -25,6 +25,7 @@ flate2 = "1.1"
 ureq = { workspace = true, optional = true }
 keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"], optional = true }
 toml.workspace = true
+miniz_oxide = "0.8"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time.workspace = true
