@@ -314,6 +314,21 @@ pub struct AttachRecords {
     pub orderable: OrderablePartRecord,
 }
 
+/// Distributor facts copied onto an orderable when a part is attached from a search.
+#[derive(Clone, Debug, Default)]
+pub struct AttachSourceListing<'a> {
+    /// Short line shown on the part card.
+    pub description: &'a str,
+    /// Lifecycle string from the source, parsed into [`Lifecycle`] on the orderable.
+    pub lifecycle: &'a str,
+    /// Product page at the distributor.
+    pub product_url: &'a str,
+    /// Units in stock when the source was queried.
+    pub stock: u64,
+    /// Quantity-priced rows copied into the first stock snapshot.
+    pub price_breaks: &'a [PriceBreak],
+}
+
 /// Build component and orderable records from attach-source fields and links.
 #[allow(clippy::too_many_arguments)]
 pub fn records_from_attach(
@@ -329,6 +344,7 @@ pub fn records_from_attach(
     distributor: &str,
     sku: &str,
     fetched_at: u64,
+    source_listing: AttachSourceListing<'_>,
 ) -> AttachRecords {
     let source_name = if distributor.trim().is_empty() {
         "Attached source".into()
@@ -354,27 +370,27 @@ pub fn records_from_attach(
         BTreeMap::new(),
         Some(provenance.clone()),
     );
-    let mut listing = listing_from_result(
+    let mut part_listing = listing_from_result(
         &PartResult {
             source: provenance.source_id.clone(),
             mpn: mpn.trim().to_string(),
             manufacturer: manufacturer.trim().to_string(),
-            description: String::new(),
+            description: source_listing.description.trim().to_string(),
             kind: kind.to_string(),
             distributor: distributor.trim().to_string(),
             sku: sku.trim().to_string(),
-            stock: 0,
-            price_breaks: vec![],
-            lifecycle: String::new(),
+            stock: source_listing.stock,
+            price_breaks: source_listing.price_breaks.to_vec(),
+            lifecycle: source_listing.lifecycle.trim().to_string(),
             datasheet_url: datasheet.trim().to_string(),
-            product_url: String::new(),
+            product_url: source_listing.product_url.trim().to_string(),
             retrieved_at: fetched_at,
+            package: String::new(),
         },
         &BTreeMap::new(),
     );
-    listing.source = ListingSource::Project;
-    listing.lifecycle = Lifecycle::Unknown;
-    let orderable = orderable_from_listing(&listing, &component.id, provenance);
+    part_listing.source = ListingSource::Project;
+    let orderable = orderable_from_listing(&part_listing, &component.id, provenance);
     AttachRecords {
         component,
         orderable,

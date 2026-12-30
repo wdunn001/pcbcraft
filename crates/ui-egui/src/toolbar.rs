@@ -54,6 +54,7 @@ enum Act {
     Measure,
     Probe,
     Arrange,
+    ShortenRoutes,
     CleanupTracks,
     OpenArray,
     RoundCorners,
@@ -417,6 +418,15 @@ impl App {
                 false,
             );
             push(
+                "tool-shorten-routes",
+                "route",
+                t!("toolbar.shorten_routes"),
+                t!("toolbar.shorten_routes.tip"),
+                false,
+                Act::ShortenRoutes,
+                false,
+            );
+            push(
                 "tool-cleanup",
                 "trash",
                 t!("menu.edit.cleanup"),
@@ -748,6 +758,7 @@ impl App {
                 self.tool = Tool::Probe;
             }
             Act::Arrange => self.arrange_parts(),
+            Act::ShortenRoutes => self.shorten_selected_routes(),
             Act::CleanupTracks => self.cleanup_tracks(),
             Act::OpenArray => self.open_array_dialog(),
             Act::RoundCorners => self.open_round_corners_dialog(),
@@ -773,6 +784,38 @@ impl App {
         if let Some(text) = result.get("message").and_then(Value::as_str) {
             self.message = text.to_owned();
         }
+        self.refresh();
+    }
+
+    /// Replace the selected tracks with a shorter path between the same ends.
+    ///
+    /// # Rules
+    /// - Layout tab only; needs at least one selected track.
+    /// - One engine command, one undo step.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/route_auto.rs for `route.improve`
+    fn shorten_selected_routes(&mut self) {
+        let tracks: Vec<Id> = self
+            .selection()
+            .into_iter()
+            .filter(|id| self.project.board.tracks.iter().any(|t| t.id == *id))
+            .collect();
+        if tracks.is_empty() {
+            self.message = t!("status.shorten_routes.need_selection");
+            return;
+        }
+        let before: f64 = self.project.board.tracks.iter().map(|t| t.length()).sum();
+        let result = self.run_and_keep("route.improve", json!({"tracks": tracks}));
+        if result.is_null() {
+            return;
+        }
+        let after: f64 = self.project.board.tracks.iter().map(|t| t.length()).sum();
+        self.message = t!(
+            "status.shorten_routes.done",
+            before = format!("{before:.2}"),
+            after = format!("{after:.2}")
+        );
         self.refresh();
     }
 

@@ -57,6 +57,7 @@ mod assumption;
 mod package_def;
 mod panel;
 mod placement_machine;
+pub mod regulator;
 mod sheet_instances;
 mod sourcing;
 mod track_shape;
@@ -120,6 +121,7 @@ pub use panel::{
     panel_layout, panel_layout_from_grid, panel_layout_with_settings,
 };
 pub use placement_machine::*;
+pub use regulator::*;
 pub use sheet_instances::{
     MAX_INSTANCE_NAME, MAX_REFERENCE_OFFSET, MAX_SHEET_INSTANCES, SheetInstance, allocate_id,
     collapse_instance, expand_instance, reference_with_offset, validate_sheet_instances,

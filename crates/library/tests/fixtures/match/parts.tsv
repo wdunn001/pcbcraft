@@ -1,0 +1,37 @@
+# Columns: id, source of the text (sourced = seen on a public distributor page; made = written for this table), description, package attribute, part number, standard package, expected footprint (pick: when the text leaves a choice), expected symbol
+r0402	made	Thick Film Resistors - SMD 10K OHM 1% 0402		RC0402FR-0710KL	0402	Resistor_SMD/R_0402_1005Metric	-
+r0603	made	RES SMD 4.7K OHM 1% 1/10W 0603	0603 (1608 Metric)	RC0603FR-074K7L	0603	Resistor_SMD/R_0603_1608Metric	-
+c0603	made	Multilayer Ceramic Capacitors MLCC - SMD/SMT 16V 0.1uF X7R 0603 10%		CL10B104KO8NNNC	0603	Capacitor_SMD/C_0603_1608Metric	-
+c0805	made	CAP CER 10UF 25V X5R 0805	0805 (2012 Metric)	GRM21BR61E106KA73L	0805	Capacitor_SMD/C_0805_2012Metric	-
+l0805	made	Fixed Inductors 4.7uH 1A 0805		LQM21PN4R7MGRD	0805	Inductor_SMD/L_0805_2012Metric	-
+led0603	made	Standard LEDs - SMD Red 0603 (1608 metric)		LTST-C190KRKT	0603	LED_SMD/LED_0603_1608Metric	-
+ldo235	made	LDO Voltage Regulators 3.3V 600mA LDO SOT-23-5		AP2112K-3.3TRG1	SOT-23-5	Package_TO_SOT_SMD/SOT-23-5	Regulator_Linear/AP2112K-3.3
+ldo25	made	IC REG LINEAR 3.3V 250MA SOT25		XC6206P332MR	SOT-23-5	Package_TO_SOT_SMD/SOT-23-5	-
+ldo223	made	LDO Voltage Regulators 3.3V 1A SOT-223		AMS1117-3.3	SOT-223	pick:Package_TO_SOT_SMD/SOT-223-3_TabPin2	Regulator_Linear/AMS1117-3.3
+fet23	made	MOSFET N-CH 30V 5.8A SOT-23		AO3400A	SOT-23-3	Package_TO_SOT_SMD/SOT-23	-
+dio123	made	Schottky Diodes & Rectifiers 40V 1A SOD-123		MBR140SFT1G	SOD-123	Diode_SMD/D_SOD-123	-
+dio123f	made	DIODE SCHOTTKY 40V 1A SOD123F		PMEG4010CEH	SOD-123F	Diode_SMD/D_SOD-123F	-
+diosma	made	Rectifiers 1A 1000V DO-214AC (SMA)		M7	SMA	Diode_SMD/D_SMA	-
+opamp	sourced	IC OPAMP GP 2 CIRCUIT 8SOIC	8-SOIC (0.154", 3.90mm Width)	LM358DR2G	SOIC-8	Package_SO/SOIC-8_3.9x4.9mm_P1.27mm	Amplifier_Operational/LM358
+opampL	sourced	Operational Amplifiers - Op Amps	SOIC-8	LM358DR	SOIC-8	Package_SO/SOIC-8_3.9x4.9mm_P1.27mm	Amplifier_Operational/LM358
+shift	sourced	IC SHIFT REGISTER 8BIT 16SOIC	16-SOIC (0.295", 7.50mm Width)	SN74HC595DWR	SOIC-16	pick:Package_SO/SOIC-16W_7.5x10.3mm_P1.27mm	-
+ssop	sourced	IC TXRX NON-INVERT 3.6V 20SSOP	20-SSOP (0.209", 5.30mm Width)	SN74LV245ADBR	SSOP-20	Package_SO/SSOP-20_5.3x7.2mm_P0.65mm	-
+flash	sourced	NOR Flash 8Mbit SPI	SOIC-8-208mil	W25Q80DVSSIG	SOIC-8	pick:Package_SO/SOIC-8_5.3x5.3mm_P1.27mm	-
+tssop	made	8-bit shift registers TSSOP-16		74HC595PW	TSSOP-16	Package_SO/TSSOP-16_4.4x5mm_P0.65mm	-
+tssop14	made	Operational Amplifiers - Op Amps Quad TSSOP-14		LM324PWR	TSSOP-14	Package_SO/TSSOP-14_4.4x5mm_P0.65mm	Amplifier_Operational/LM324
+qfn32	made	USB Interface IC QFN-32 5x5mm 0.5mm pitch		SAMPLE-QFN32	QFN-32	pick:Package_DFN_QFN/QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm	-
+lqfp48	made	ARM Microcontrollers - MCU 72MHz 64KB LQFP-48		STM32F103C8T6	LQFP-48	Package_QFP/LQFP-48_7x7mm_P0.5mm	MCU_ST_STM32F1/STM32F103C8Tx
+lqfp48s	made	IC MCU 32BIT 64KB FLASH 48LQFP	48-LQFP (7x7)	STM32F103C8T6TR	LQFP-48	Package_QFP/LQFP-48_7x7mm_P0.5mm	MCU_ST_STM32F1/STM32F103C8Tx
+avr	made	8-bit Microcontrollers - MCU 32KB TQFP-32		ATMEGA328P-AU	TQFP-32	pick:Package_QFP/TQFP-32_7x7mm_P0.8mm	MCU_Microchip_ATmega/ATmega328P-A
+rp2040	made	ARM Microcontrollers - MCU Dual-core QFN-56		RP2040	QFN-56	pick:Package_DFN_QFN/QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm	MCU_RaspberryPi/RP2040
+usbc	made	USB Connectors USB TYPE C RECEPTACLE 16P SMT		USB4105-GF-A	USB-C	Connector_USB/USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal	-
+usbc2	made	CONN RCPT USB TYPE-C 16POS SMD		SAMPLE-TYPEC	USB-C	pick:Connector_USB/USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal	-
+hdr	made	Headers & Wire Housings 6P VERT HEADER SINGLE 2.54MM		61300611121	Header 1x6 2.54 mm	Connector_PinHeader_2.54mm/PinHeader_1x06_P2.54mm_Vertical	-
+hdr2	made	CONN HEADER VERT 2X5 2.54MM		SAMPLE-HDR	Header 2x5 2.54 mm	Connector_PinHeader_2.54mm/PinHeader_2x05_P2.54mm_Vertical	-
+xtal	made	Crystals 8MHz 20pF SMD 3.2x2.5mm		ABM8-8.000MHZ	Crystal 3225	pick:Crystal/Crystal_SMD_3225-4Pin_3.2x2.5mm	-
+esp32e	sourced	RF TXRX MODULE BT TRACE ANT SMD		ESP32-WROOM-32E-N4	-	RF_Module/ESP32-WROOM-32E	RF_Module/ESP32-WROOM-32E
+esp32s3m	sourced	WiFi 802.11a/b/g/n, Bluetooth v5.0 Transceiver Module 2.4GHz PCB Trace		ESP32-S3-WROOM-1-N8R2	-	RF_Module/ESP32-S3-WROOM-1	RF_Module/ESP32-S3-WROOM-1
+esp32c3m	made	Multiprotocol Modules SMD module, ESP32-C3, 4 MB flash		ESP32-C3-WROOM-02-N4	-	RF_Module/ESP32-C3-WROOM-02	RF_Module/ESP32-C3-WROOM-02
+esp32wrover	made	WiFi Modules - 802.11 SMD module		ESP32-S2-WROVER-I	-	RF_Module/ESP32-S2-WROVER	RF_Module/ESP32-S2-WROVER-I
+esp32c3	made	RF System on a Chip - SoC QFN-32 4MB flash		ESP32-C3FH4	QFN-32	pick:Package_DFN_QFN/QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm	MCU_Espressif/ESP32-C3
+esp32s3	made	RF System on a Chip - SoC QFN-56		ESP32-S3R8	QFN-56	pick:Package_DFN_QFN/QFN-56-1EP_7x7mm_P0.4mm_EP4x4mm	MCU_Espressif/ESP32-S3

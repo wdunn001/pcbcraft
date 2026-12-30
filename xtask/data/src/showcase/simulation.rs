@@ -30,6 +30,18 @@ const MODELS: &[(&str, &str, &str, Option<&str>)] = &[
 ];
 
 /// Probed net, label, and the voltage it should read with its tolerance in percent.
+/// Thermal inputs for the showcase LDO: a light load so ERC reports no regulator warning.
+const REGULATOR_THERMAL: &[(&str, &str)] = &[
+    ("reg.vin", "4.0"),
+    ("reg.vout", "3.3"),
+    ("reg.iload", "0.05"),
+    ("reg.iq", "0.00005"),
+    ("reg.ambient", "25"),
+    ("reg.theta_ja", "65"),
+    ("reg.tj_max", "125"),
+    ("reg.iout_max", "0.15"),
+];
+
 const PROBES: &[(&str, &str, f64, f64)] = &[
     ("VBUS", "USB supply", 5.0, 5.0),
     ("VBAT", "Battery", 3.7, 15.0),
@@ -55,6 +67,12 @@ pub fn add(g: &mut Gen) -> Res<()> {
                 )?;
             }
         }
+    }
+    for (key, value) in REGULATOR_THERMAL {
+        g.cmd(
+            "component.field",
+            json!({"reference": "U2", "key": key, "value": value}),
+        )?;
     }
     for (net, label, target, tolerance) in PROBES {
         let net = g

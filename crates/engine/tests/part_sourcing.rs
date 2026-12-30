@@ -299,6 +299,139 @@ fn attaching_a_source_part_fills_the_typed_record() -> Result<(), Error> {
 }
 
 #[test]
+fn attach_source_appears_in_ungrouped_parts_table_csv() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Yageo","mpn":"RC0603","datasheet":"https://example.test/d.pdf",
+               "distributor":"Mouser","sku":"603-RC0603"}),
+        None,
+    )?;
+    let csv = pcbcraft_io::parts_table_csv(
+        &s.project,
+        &[
+            "Manufacturer".into(),
+            "MPN".into(),
+            "Datasheet".into(),
+            "Supplier:Mouser".into(),
+        ],
+        None,
+        false,
+    )
+    .map_err(Error::Invalid)?;
+    assert!(csv.contains("Yageo"), "manufacturer column: {csv}");
+    assert!(csv.contains("RC0603"), "mpn column: {csv}");
+    assert!(
+        csv.contains("https://example.test/d.pdf"),
+        "datasheet column: {csv}"
+    );
+    assert!(csv.contains("603-RC0603"), "supplier column: {csv}");
+    Ok(())
+}
+
+#[test]
+fn exports_follow_make_orderable_and_make_generic_after_an_attach() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    // Attaching part B first leaves its orderable record in the project library.
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Beta Parts","mpn":"B-200","datasheet":"https://example.test/b.pdf",
+               "distributor":"Depot","sku":"DEP-B","lifecycle":"Obsolete"}),
+        None,
+    )?;
+    let orderable_id = s
+        .project
+        .library
+        .orderable_parts
+        .iter()
+        .find(|o| o.mpn == "B-200")
+        .map(|o| o.id.clone())
+        .ok_or_else(missing)?;
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Alpha Parts","mpn":"A-100","datasheet":"https://example.test/a.pdf",
+               "distributor":"Mouser","sku":"MOU-A","lifecycle":"Active","stock":4200,
+               "retrieved_at":1_790_000_000u64,"checked_at":1_790_000_600u64}),
+        None,
+    )?;
+    let attached = sourcing_of(&s, id)?;
+    let export = |s: &Session| {
+        let columns = [
+            "Manufacturer",
+            "MPN",
+            "Datasheet",
+            "Suppliers",
+            "Lifecycle",
+            "Stock",
+        ]
+        .map(String::from);
+        pcbcraft_io::parts_table_csv(&s.project, &columns, None, false).map_err(Error::Invalid)
+    };
+    let of_a = ["Alpha Parts", "A-100", "a.pdf", "MOU-A", "active", "4200"];
+    let of_b = ["Beta Parts", "B-200", "b.pdf", "Depot: DEP-B", "obsolete"];
+    let csv = export(&s)?;
+    for text in of_a {
+        assert!(csv.contains(text), "{text} is exported after attach: {csv}");
+    }
+
+    s.execute(
+        "part.make_orderable",
+        json!({"id":id,"orderable_id":orderable_id}),
+        None,
+    )?;
+    let csv = export(&s)?;
+    for text in of_b {
+        assert!(csv.contains(text), "{text} is exported for part B: {csv}");
+    }
+    for text in of_a {
+        assert!(!csv.contains(text), "{text} of part A is gone: {csv}");
+    }
+    s.undo()?;
+    assert_eq!(
+        sourcing_of(&s, id)?,
+        attached,
+        "one undo brings part A back"
+    );
+    s.redo()?;
+
+    s.execute("part.make_generic", json!({"id":id}), None)?;
+    let csv = export(&s)?;
+    for text in of_a.into_iter().chain(of_b) {
+        assert!(!csv.contains(text), "{text} is gone when generic: {csv}");
+    }
+    assert!(sourcing_of(&s, id)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn attach_source_expands_bound_board_text_tokens() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Yageo","mpn":"RC0603","distributor":"Mouser","sku":"603-RC0603"}),
+        None,
+    )?;
+    let text_id = s.execute(
+        "text.place",
+        json!({"text":"${MPN}","position":{"x":1.0,"y":1.0},"size":1.0}),
+        None,
+    )?["result"]["id"]
+        .as_u64()
+        .ok_or_else(missing)?;
+    s.execute("text.bind", json!({"id":text_id,"component":id}), None)?;
+    s.execute("text.expand", json!({}), None)?;
+    let text = s
+        .project
+        .board
+        .texts
+        .iter()
+        .find(|t| t.id == text_id)
+        .ok_or_else(missing)?;
+    assert_eq!(text.text, "RC0603");
+    Ok(())
+}
+
+#[test]
 fn attaching_a_source_keeps_stock_and_both_dates() -> Result<(), Error> {
     let (mut s, id) = session_with_part()?;
     s.execute(
@@ -367,5 +500,98 @@ fn unset_stock_and_dates_stay_out_of_the_saved_record() -> Result<(), Error> {
     let old: pcbcraft_doc::Sourcing =
         serde_json::from_str(&saved).map_err(|e| Error::Invalid(e.to_string()))?;
     assert_eq!(old, sourcing, "a record without them still loads");
+    Ok(())
+}
+
+#[test]
+fn attach_source_writes_typed_part_fields() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Yageo","mpn":"RC0603","datasheet":"https://example.test/d.pdf",
+               "distributor":"Mouser","sku":"603-RC0603","lifecycle":"Active",
+               "retrieved_at":1_790_000_000u64,"checked_at":1_790_000_100u64}),
+        None,
+    )?;
+    let c = s.project.component(id).ok_or_else(missing)?;
+    assert!(c.fields.is_empty(), "attach writes typed facts only");
+    assert_eq!(c.sourcing.manufacturer, "Yageo");
+    assert_eq!(c.sourcing.mpn, "RC0603");
+    assert_eq!(
+        c.sourcing.datasheet_url.as_deref(),
+        Some("https://example.test/d.pdf")
+    );
+    assert_eq!(c.sourcing.retrieved_at, Some(1_790_000_000));
+    assert_eq!(c.sourcing.checked_at, Some(1_790_000_100));
+    assert_eq!(
+        c.sourcing.lifecycle,
+        Some(pcbcraft_library::listing::Lifecycle::Active)
+    );
+    assert_eq!(c.sourcing.supplier_number("Mouser"), Some("603-RC0603"));
+    let orderable = &s.project.library.orderable_parts[0];
+    assert_eq!(orderable.manufacturer, "Yageo");
+    assert_eq!(orderable.mpn, "RC0603");
+    assert_eq!(orderable.datasheet_url, "https://example.test/d.pdf");
+    assert_eq!(orderable.supplier_skus[0].distributor, "Mouser");
+    assert_eq!(orderable.supplier_skus[0].sku, "603-RC0603");
+    Ok(())
+}
+
+#[test]
+fn old_property_style_projects_load_into_typed_fields() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    s.execute(
+        "component.field",
+        json!({"id":id,"key":"Manufacturer","value":"Yageo"}),
+        None,
+    )?;
+    s.execute(
+        "component.field",
+        json!({"id":id,"key":"MPN","value":"RC0603"}),
+        None,
+    )?;
+    s.execute(
+        "component.field",
+        json!({"id":id,"key":"Mouser SKU","value":"603-RC"}),
+        None,
+    )?;
+    assert!(sourcing_of(&s, id)?.is_empty());
+    pcbcraft_io::migrate_loaded_project(&mut s.project).map_err(Error::Invalid)?;
+    let sourcing = sourcing_of(&s, id)?;
+    assert_eq!(sourcing.manufacturer, "Yageo");
+    assert_eq!(sourcing.mpn, "RC0603");
+    assert_eq!(sourcing.supplier_number("Mouser"), Some("603-RC"));
+    assert_eq!(
+        s.project
+            .component(id)
+            .ok_or_else(missing)?
+            .field("Manufacturer"),
+        Some("Yageo"),
+        "the original fields stay for old files"
+    );
+    Ok(())
+}
+
+#[test]
+fn attach_source_undoes_in_one_step() -> Result<(), Error> {
+    let (mut s, id) = session_with_part()?;
+    let before = s.inspect()["history"]["undo"].as_u64().unwrap_or(0);
+    s.execute(
+        "part.attach_source",
+        json!({"id":id,"manufacturer":"Yageo","mpn":"RC0603","distributor":"Mouser","sku":"603-RC0603"}),
+        None,
+    )?;
+    assert_eq!(
+        s.inspect()["history"]["undo"].as_u64().unwrap_or(0),
+        before + 1
+    );
+    let attached = sourcing_of(&s, id)?.clone();
+    assert!(!attached.is_empty());
+    s.undo()?;
+    assert!(sourcing_of(&s, id)?.is_empty());
+    assert!(s.project.library.orderable_parts.is_empty());
+    assert!(!s.project.part_links.contains_key(&id));
+    s.redo()?;
+    assert_eq!(sourcing_of(&s, id)?, attached);
     Ok(())
 }

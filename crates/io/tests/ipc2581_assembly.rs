@@ -188,6 +188,59 @@ fn placed_board() -> Result<Project, String> {
 }
 
 #[test]
+fn typed_sourcing_without_free_form_fields_reaches_ipc2581() -> Result<(), String> {
+    let mut p = placed_board()?;
+    let c = p
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "R1")
+        .ok_or("R1 missing")?;
+    c.fields.clear();
+    c.sourcing.manufacturer = "Acme".into();
+    c.sourcing.mpn = "R0603-10K".into();
+    c.sourcing.moisture_level = Some(3);
+    c.sourcing
+        .set_supplier("Shop", Some("123-ABC"), None)
+        .map_err(|e| e.to_string())?;
+    let text = ipc2581_text(&p)?;
+    assert!(text.contains("Acme"), "manufacturer in IPC-2581: {text}");
+    assert!(text.contains("R0603-10K"), "mpn in IPC-2581");
+    assert!(text.contains("123-ABC"), "supplier number in IPC-2581");
+    Ok(())
+}
+
+#[test]
+fn a_supplier_held_as_typed_value_and_field_is_listed_once() -> Result<(), String> {
+    let mut p = placed_board()?;
+    p.adopt_free_form_sourcing();
+    let c = p
+        .components
+        .iter_mut()
+        .find(|c| c.reference == "R1")
+        .ok_or("R1 missing")?;
+    assert_eq!(c.sourcing.supplier_number("Shop"), Some("123-ABC"));
+    assert_eq!(c.field("Shop PN"), Some("123-ABC"));
+    for (key, value) in [("SHOP SKU", "123-ABC"), ("Depot PN", "D-77")] {
+        c.fields.push(ComponentField {
+            key: key.into(),
+            value: value.into(),
+        });
+    }
+    let text = ipc2581_text(&p)?;
+    assert_eq!(
+        text.matches("<AvlMpn name=\"123-ABC\"").count(),
+        1,
+        "a supplier in both places is written once: {text}"
+    );
+    assert_eq!(
+        text.matches("<AvlMpn name=\"D-77\"").count(),
+        1,
+        "a supplier held only as a field is still written: {text}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_output_with_assembly_data_validates_against_the_schema() -> Result<(), String> {
     let p = placed_board()?;
     let text = ipc2581_text(&p)?;

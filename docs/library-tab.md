@@ -124,20 +124,34 @@ own card.
   Prices are cached values and may have changed since their date.
 - The web app keeps answers in memory only, until the page is closed. See the next section.
 - A distributor card lists stock and price and has no drawing of its own. Placing one (click, drag,
-  double-click or the card menu) opens a dialog. It shows what was matched from the category and
-  description: a symbol shape, a package and a pin count, and the value. Each can be changed, and a
-  symbol or footprint from the project, from the installed libraries (by name), from an imported file
-  or from typed package dimensions can be used instead. A part with nothing matched opens the same
-  dialog with nothing chosen.
+  double-click or the card menu) opens a dialog. It shows what was read from the part's package
+  attributes, category and description: a symbol shape, a package and a pin count, and the value.
+  Each can be changed, and a symbol or footprint from the project, from the installed libraries, from
+  the app, from the open library, from an imported file or from typed package dimensions can be used
+  instead. A part with nothing matched opens the same dialog with nothing chosen.
 - A pin order is never chosen for you. Diodes, LEDs, polarised capacitors and transistors wait for one,
   and every part other than a resistor, unpolarised capacitor or inductor waits for the tick that the
   pins were compared with the datasheet.
 - Place runs `library.place_online` once. The part carries the maker, the maker's part number, the
   distributor's number and link, the datasheet link, stock, the value, and a Price field with the unit
   price at the smallest quantity.
-- Matching is in `crates/library/src/distributor_place.rs`. Footprints are generated for chip sizes,
-  SOT-23, SOD-123, SOD-323, narrow SOIC up to 16 pins, TSSOP, MSOP, DIP and pin headers whose rows and
-  pitch are stated. Other packages are named and left to you.
+- Matching looks in the project, the installed libraries, the parts the app ships and the open
+  library. A part number matches a symbol of the same name, a name with `x` wildcards, or a name the
+  part number extends by an ordering code (`ESP32-WROOM-32E-N4` takes `ESP32-WROOM-32E`). A module
+  never takes the symbol of the chip it carries. A footprint matches by the package: chip size, pin
+  count, pitch, body size and exposed pad, or by the footprint the matched symbol names.
+- A library match is preselected only when nothing the text leaves open separates it from another
+  plain footprint. Otherwise the candidates are listed, best first, and Place waits for your choice on
+  the board. A wide SOIC with no body length, a QFN with no exposed pad size and a module with no
+  library entry are of this kind.
+- The open library is only listed when the dialog opens. A file is fetched when you press its Get
+  button, and it brings its licence notice with it. When the open library is switched off, the dialog
+  has a button that switches it on.
+- With no library match, footprints are made for chip sizes, SOT-23, SOD-123, SOD-323, narrow SOIC
+  up to 16 pins, TSSOP, MSOP, DIP and pin headers whose rows and pitch are stated.
+- The package reader is `crates/library/src/package_text.rs` and the ranking is
+  `crates/library/src/part_match.rs`. The match table of common parts is
+  `crates/library/tests/fixtures/match/parts.tsv`.
 - The sources are built by `configured_sources` in `crates/ui-egui/src/distributors.rs`, which is
   where the other distributors join the list.
 

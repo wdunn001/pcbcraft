@@ -537,7 +537,8 @@ impl App {
             json!({"id":component,"manufacturer":part.manufacturer,"mpn":part.mpn,
                    "datasheet":part.datasheet_url,"distributor":part.distributor,"sku":part.sku,
                    "description":part.description,"lifecycle":part.lifecycle,
-                   "product_url":part.product_url}),
+                   "product_url":part.product_url,"stock":part.stock,
+                   "retrieved_at":part.retrieved_at}),
         );
     }
 }

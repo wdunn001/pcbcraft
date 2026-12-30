@@ -16,7 +16,7 @@ use crate::{Error, allocate};
 use pcbcraft_doc::{Id, Layer, Project, Track};
 use pcbcraft_geom::hull::octagon;
 use pcbcraft_geom::{Point, segment_distance};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// Most tracks one command may push.
 pub const SHOVE_ITERATIONS: usize = 250;
@@ -267,10 +267,59 @@ pub fn push(
     })
 }
 
+/// Sample a point at distance `at` mm along a polyline.
+fn point_at(pts: &[Point], at: f64) -> Point {
+    let mut left = at.max(0.0);
+    for w in pts.windows(2) {
+        let seg = w[0].distance(w[1]);
+        if left <= seg + 1e-9 {
+            let t = if seg < 1e-9 { 0.0 } else { left / seg };
+            return Point::new(
+                w[0].x + t * (w[1].x - w[0].x),
+                w[0].y + t * (w[1].y - w[0].y),
+            );
+        }
+        left -= seg;
+    }
+    *pts.last().unwrap_or(&pts[0])
+}
+
+/// Split `pts` into exactly `segments` straight pieces with evenly spaced joints.
+fn resample_segments(pts: &[Point], segments: usize) -> Vec<Point> {
+    if segments == 0 || pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let total = length(pts);
+    if total < 1e-9 {
+        let p = pts[0];
+        return vec![p; segments + 1];
+    }
+    (0..=segments)
+        .map(|k| point_at(pts, total * (k as f64 / segments as f64)))
+        .collect()
+}
+
 /// Write a line into the project. Existing ids are reused in order, extra
 /// segments get new ids and unused ids are deleted. Returns the ids now used.
-pub fn apply(p: &mut Project, next: &mut Id, line: &Line, layer: Layer) -> Result<Vec<Id>, Error> {
-    let segments: Vec<(Point, Point)> = line.pts.windows(2).map(|w| (w[0], w[1])).collect();
+///
+/// Ids listed in `protected` are never deleted; the polyline is resampled so
+/// every protected id keeps one segment.
+pub fn apply(
+    p: &mut Project,
+    next: &mut Id,
+    line: &Line,
+    layer: Layer,
+    protected: &BTreeSet<Id>,
+) -> Result<Vec<Id>, Error> {
+    let keep_ids = !line.ids.is_empty()
+        && line.ids.iter().any(|id| protected.contains(id))
+        && line.ids.len() > line.pts.len().saturating_sub(1);
+    let pts = if keep_ids {
+        resample_segments(&line.pts, line.ids.len())
+    } else {
+        line.pts.clone()
+    };
+    let segments: Vec<(Point, Point)> = pts.windows(2).map(|w| (w[0], w[1])).collect();
     let mut used = vec![];
     for (k, (start, end)) in segments.iter().enumerate() {
         match line.ids.get(k) {
@@ -298,7 +347,23 @@ pub fn apply(p: &mut Project, next: &mut Id, line: &Line, layer: Layer) -> Resul
             }
         }
     }
-    let dropped: Vec<Id> = line.ids.iter().skip(segments.len()).copied().collect();
+    let dropped: Vec<Id> = line
+        .ids
+        .iter()
+        .skip(segments.len())
+        .copied()
+        .filter(|id| !protected.contains(id))
+        .collect();
+    if line
+        .ids
+        .iter()
+        .skip(segments.len())
+        .any(|id| protected.contains(id))
+    {
+        return Err(Error::Invalid(
+            "shove would delete existing copper that must be kept; move the part or route without shove".into(),
+        ));
+    }
     p.board.tracks.retain(|t| !dropped.contains(&t.id));
     Ok(used)
 }

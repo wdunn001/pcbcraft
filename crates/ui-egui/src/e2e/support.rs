@@ -972,6 +972,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             "tool-measure" => "Measure",
             "tool-probe" => "Probe",
             "tool-arrange" => "Arrange",
+            "tool-shorten-routes" => "Shorten routes",
             other => return Err(format!("{other} has no known name")),
         }
         .to_owned(),

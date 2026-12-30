@@ -197,6 +197,7 @@ mod tests {
             datasheet_url: String::new(),
             product_url: String::new(),
             retrieved_at: 1_792_540_800,
+            package: String::new(),
         }
     }
 

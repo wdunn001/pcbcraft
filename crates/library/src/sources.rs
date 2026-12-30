@@ -75,6 +75,9 @@ pub struct PartResult {
     pub product_url: String,
     /// Seconds since the Unix epoch when the source gave this answer.
     pub retrieved_at: u64,
+    /// The source's own package attributes; empty when it sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package: String,
 }
 
 /// What a person has to do before a live source works for them.

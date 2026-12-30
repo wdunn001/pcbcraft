@@ -17168,6 +17168,38 @@
         {
           "key": "sim.pins",
           "value": "5,2"
+        },
+        {
+          "key": "reg.vin",
+          "value": "4.0"
+        },
+        {
+          "key": "reg.vout",
+          "value": "3.3"
+        },
+        {
+          "key": "reg.iload",
+          "value": "0.05"
+        },
+        {
+          "key": "reg.iq",
+          "value": "0.00005"
+        },
+        {
+          "key": "reg.ambient",
+          "value": "25"
+        },
+        {
+          "key": "reg.theta_ja",
+          "value": "65"
+        },
+        {
+          "key": "reg.tj_max",
+          "value": "125"
+        },
+        {
+          "key": "reg.iout_max",
+          "value": "0.15"
         }
       ],
       "id": 27,

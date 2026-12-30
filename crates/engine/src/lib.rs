@@ -499,9 +499,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "part.attach_source",
-            "Record where a part came from on a placed component in one step: manufacturer, part number, datasheet link and the distributor's own order number are written as named properties (Manufacturer, MPN, Datasheet, and one property per distributor ending in SKU), and copied component and orderable records are stored on the project library",
+            "Record where a part came from on a placed component in one step: the typed sourcing record and matching component and orderable library records get manufacturer, part number, description, lifecycle, stock, supplier numbers, datasheet link, and snapshot times",
             schema(
-                json!({"id":id_schema(),"manufacturer":{"type":"string","maxLength":256},"mpn":{"type":"string","maxLength":256},"datasheet":{"type":"string","maxLength":256},"distributor":{"type":"string","maxLength":48},"sku":{"type":"string","maxLength":256},"stock":{"type":"integer","minimum":0,"maximum":1000000000000u64},"retrieved_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64},"checked_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64}}),
+                json!({"id":id_schema(),"manufacturer":{"type":"string","maxLength":256},"mpn":{"type":"string","maxLength":256},"datasheet":{"type":"string","maxLength":256},"distributor":{"type":"string","maxLength":48},"sku":{"type":"string","maxLength":256},"description":{"type":"string","maxLength":256},"lifecycle":{"type":"string","maxLength":64},"product_url":{"type":"string","maxLength":512},"stock":{"type":"integer","minimum":0,"maximum":1000000000000u64},"retrieved_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64},"checked_at":{"type":"integer","minimum":978307200u64,"maximum":4102444800u64}}),
                 &["id", "manufacturer", "mpn"],
             ),
         ),
@@ -8640,7 +8640,7 @@ fn set_component_field(
 ///
 /// # Rules
 /// - Manufacturer and MPN must be non-empty after trim; string fields have documented byte limits without control characters.
-/// - Writes named component fields and adds library records for the source part.
+/// - Writes the typed sourcing record and adds library records for the source part.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -9689,6 +9689,32 @@ fn expand_tokens(text: &str, component: &pcbcraft_doc::Component) -> String {
         let token = format!("${{{}}}", field.key);
         if out.contains(&token) {
             out = out.replace(&token, &field.value);
+        }
+    }
+    for key in [
+        "Manufacturer",
+        "MPN",
+        "Description",
+        "Datasheet",
+        "Lifecycle",
+        "Suppliers",
+        "Moisture level",
+        "RoHS",
+        "REACH",
+        "Halogen free",
+        "Packaging",
+        "Stock",
+    ] {
+        let token = format!("${{{key}}}");
+        if out.contains(&token) {
+            out = out.replace(&token, &component.bom_value(key));
+        }
+    }
+    for sp in &component.sourcing.suppliers {
+        let key = format!("Supplier:{}", sp.supplier);
+        let token = format!("${{{key}}}");
+        if out.contains(&token) {
+            out = out.replace(&token, sp.part_number.as_str());
         }
     }
     out
@@ -14373,32 +14399,14 @@ fn run_command_part_3(
                     .iter_mut()
                     .find(|c| c.id == a.id)
                     .ok_or_else(missing)?;
-                let mut written: Vec<String> = vec![];
-                let mut put = |key: String, value: &str| -> Result<(), Error> {
-                    if value.is_empty() {
-                        return Ok(());
-                    }
-                    set_component_field(component, &key, Some(value))?;
-                    written.push(key);
-                    Ok(())
-                };
-                put("Manufacturer".into(), a.manufacturer.trim())?;
-                put("MPN".into(), a.mpn.trim())?;
-                put("Datasheet".into(), &a.datasheet)?;
-                if !a.sku.is_empty() {
-                    let key = if a.distributor.trim().is_empty() {
-                        "SKU".to_string()
-                    } else {
-                        format!("{} SKU", a.distributor.trim())
-                    };
-                    put(key, &a.sku)?;
-                }
-                // The typed record gets the same facts, plus what only the typed record keeps.
                 let mut next = component.sourcing.clone();
                 next.manufacturer = a.manufacturer.trim().to_owned();
                 next.mpn = a.mpn.trim().to_owned();
                 if !a.description.trim().is_empty() {
                     next.description = a.description.trim().to_owned();
+                }
+                if !a.datasheet.trim().is_empty() {
+                    next.datasheet_url = Some(a.datasheet.trim().to_owned());
                 }
                 if !a.lifecycle.trim().is_empty() {
                     let kind = pcbcraft_library::listing::lifecycle_from(&a.lifecycle);
@@ -14425,16 +14433,24 @@ fn run_command_part_3(
                 }
                 next.validate().map_err(Error::Invalid)?;
                 component.sourcing = next;
-                written
+                vec!["sourcing".to_string()]
             };
             let records = part_records::attach_source_records(
                 p,
                 a.id,
-                a.manufacturer.trim(),
-                a.mpn.trim(),
-                &a.datasheet,
-                &a.distributor,
-                &a.sku,
+                part_records::AttachSourceInput {
+                    manufacturer: a.manufacturer.trim(),
+                    mpn: a.mpn.trim(),
+                    datasheet: &a.datasheet,
+                    distributor: &a.distributor,
+                    sku: &a.sku,
+                    description: a.description.trim(),
+                    lifecycle: a.lifecycle.trim(),
+                    product_url: a.product_url.trim(),
+                    stock: a.stock,
+                    price_breaks: &[],
+                    retrieved_at: a.retrieved_at,
+                },
             )?;
             Ok(json!({
                 "id": a.id,
@@ -19029,7 +19045,7 @@ fn run_command_part_11(
                 match key {
                     "reference" => c.reference.clone(),
                     "value" => c.value.clone(),
-                    other => c.field(other).unwrap_or("").to_string(),
+                    other => c.bom_value(other),
                 }
             };
             let mut rows: Vec<Vec<String>> = p
@@ -25335,7 +25351,17 @@ fn run_command_part_22(
                 ));
             }
             if a.mode != route::Mode::Orthogonal {
-                return route::run(p, next, start, end, net, width, start_layer, a.mode);
+                return route::run(
+                    p,
+                    next,
+                    start,
+                    end,
+                    net,
+                    width,
+                    start_layer,
+                    a.mode,
+                    &BTreeSet::new(),
+                );
             }
             let bend = Point::new(end.x, start.y);
             let mut ids = vec![];
@@ -39639,11 +39665,14 @@ mod tests {
         let after = s.inspect()["history"]["undo"].as_u64().unwrap_or(0);
         assert_eq!(after, before + 1, "one undo step");
         let c = s.project.component(r1).ok_or_else(missing)?;
-        assert_eq!(c.field("Manufacturer"), Some("Example Components"));
-        assert_eq!(c.field("MPN"), Some("SAMPLE-R-10K"));
-        assert_eq!(c.field("Datasheet"), Some("https://example.invalid/d.pdf"));
-        assert_eq!(c.field("Datasheet"), Some("https://example.invalid/d.pdf"));
-        assert_eq!(c.field("Sample Shop SKU"), Some("SS-1"));
+        assert_eq!(c.sourcing.manufacturer, "Example Components");
+        assert_eq!(c.sourcing.mpn, "SAMPLE-R-10K");
+        assert_eq!(
+            c.sourcing.datasheet_url.as_deref(),
+            Some("https://example.invalid/d.pdf")
+        );
+        assert_eq!(c.sourcing.supplier_number("Sample Shop"), Some("SS-1"));
+        assert!(c.fields.is_empty());
         assert_eq!(s.project.library.orderable_parts.len(), 1);
         assert!(s.project.part_links.contains_key(&r1));
         let text = serde_json::to_string(&s.project).map_err(|e| Error::Invalid(e.to_string()))?;
@@ -39660,13 +39689,9 @@ mod tests {
             .is_err()
         );
         s.undo()?;
-        assert!(
-            s.project
-                .component(r1)
-                .ok_or_else(missing)?
-                .fields
-                .is_empty()
-        );
+        let cleared = s.project.component(r1).ok_or_else(missing)?;
+        assert!(cleared.fields.is_empty());
+        assert!(cleared.sourcing.is_empty());
         assert!(s.project.library.orderable_parts.is_empty());
         Ok(())
     }

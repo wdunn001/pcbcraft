@@ -1231,6 +1231,160 @@ fn a_newcomer_lets_the_app_place_a_decoupling_capacitor_next_to_its_pin() -> Res
     Ok(())
 }
 
+fn shorten_routes_session() -> Result<(pcbcraft_engine::Session, u64, u64), String> {
+    let mut s = pcbcraft_engine::Session::default();
+    s.project.auto_sync = false;
+    s.execute("board.resize", json!({"width":60,"height":40}), None)
+        .map_err(|e| e.to_string())?;
+    let id = |v: serde_json::Value| -> Result<u64, String> {
+        v["result"]["id"].as_u64().ok_or_else(|| "no id".to_owned())
+    };
+    let n_long = s
+        .execute("net.create", json!({"name":"N_LONG"}), None)
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    let n_block = s
+        .execute("net.create", json!({"name":"N_BLOCK"}), None)
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    let mut add = |reference: &str, net: u64| -> Result<u64, String> {
+        let v = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":reference,"position":{"x":10,"y":10}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let part = id(v)?;
+        s.execute(
+            "net.connect",
+            json!({"net":net,"pins":[{"component":part,"pin":"1"},{"component":part,"pin":"2"}]}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(part)
+    };
+    add("R1", n_long)?;
+    add("R2", n_block)?;
+    let r3 = s
+        .execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R3","position":{"x":30,"y":26}}),
+            None,
+        )
+        .map_err(|e| e.to_string())
+        .and_then(id)?;
+    s.execute(
+        "net.connect",
+        json!({"net":n_block,"pins":[{"component":r3,"pin":"1"},{"component":r3,"pin":"2"}]}),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    s.execute("board.sync", json!({}), None)
+        .map_err(|e| e.to_string())?;
+    for f in s.project.board.footprints.iter_mut() {
+        f.position = pcbcraft_geom::Point::new(0.0, 0.0);
+        let reference = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.id == f.component)
+            .map(|c| c.reference.clone())
+            .unwrap_or_default();
+        for pad in &mut f.pads {
+            match reference.as_str() {
+                "R1" if pad.number == "1" => pad.offset = pcbcraft_geom::Point::new(8.0, -20.0),
+                "R1" if pad.number == "2" => pad.offset = pcbcraft_geom::Point::new(52.0, -20.0),
+                "R2" if pad.number == "1" => {
+                    pad.offset = pcbcraft_geom::Point::new(30.0, -14.0);
+                    pad.diameter = 2.5;
+                }
+                "R2" if pad.number == "2" => {
+                    pad.offset = pcbcraft_geom::Point::new(30.0, -26.0);
+                    pad.diameter = 2.5;
+                }
+                "R3" if pad.number == "1" => pad.offset = pcbcraft_geom::Point::new(42.0, -20.0),
+                "R3" if pad.number == "2" => pad.offset = pcbcraft_geom::Point::new(48.0, -20.0),
+                _ => {}
+            }
+        }
+    }
+    // A long way round drawn by hand, so there is always a detour to remove.
+    for (from, to) in [
+        ((8.0, 20.0), (8.0, 34.0)),
+        ((8.0, 34.0), (52.0, 34.0)),
+        ((52.0, 34.0), (52.0, 20.0)),
+    ] {
+        s.execute(
+            "track.add",
+            json!({
+                "net":n_long,
+                "start":{"x":from.0,"y":from.1},
+                "end":{"x":to.0,"y":to.1},
+                "width":0.25
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let long_net_track = s
+        .project
+        .board
+        .tracks
+        .iter()
+        .find(|t| t.net == n_long)
+        .map(|t| t.id)
+        .ok_or_else(|| "expected a track on the long net".to_owned())?;
+    Ok((s, long_net_track, n_long))
+}
+
+#[test]
+fn a_newcomer_shortens_selected_tracks() -> Result<(), String> {
+    let (session, track, n_long) = shorten_routes_session()?;
+    let before_len: f64 = session
+        .project
+        .board
+        .tracks
+        .iter()
+        .map(|t| t.length())
+        .sum();
+    let shared = pcbcraft_mcp::shared(session);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Pcb);
+    app.selected = Some(track);
+    let ctx = egui::Context::default();
+    tap_strip(&ctx, &mut app, "icon:tool-shorten-routes")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.refresh();
+    let after_len: f64 = app.project.board.tracks.iter().map(|t| t.length()).sum();
+    assert!(
+        after_len + 0.5 < before_len,
+        "shorten routes should reduce total length: {after_len} vs {before_len}: {}",
+        app.message
+    );
+    assert!(
+        pcbcraft_rules::airwires(&app.project)
+            .iter()
+            .all(|w| w.net != n_long),
+        "the long net must stay connected after shorten: {}",
+        app.message
+    );
+    assert!(
+        app.tool_call("undo", json!({})),
+        "one undo is available: {}",
+        app.message
+    );
+    app.refresh();
+    let undone_len: f64 = app.project.board.tracks.iter().map(|t| t.length()).sum();
+    assert!(
+        (undone_len - before_len).abs() < 0.01,
+        "undo should restore the previous route length: {undone_len} vs {before_len}: {}",
+        app.message
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String> {
     let (session, ids) = arrange_session()?;

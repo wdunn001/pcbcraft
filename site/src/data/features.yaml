@@ -224,7 +224,7 @@
   status: browser
   maturity: alpha
   issues: []
-  evidence: [command:route.auto, test:route_auto_one_undo_reverses_whole_run]
+  evidence: [command:route.auto, command:route.improve, test:improvement_removes_the_detour_left_by_the_fixed_order, test:a_newcomer_shortens_selected_tracks]
 - area: layout
   name: Arrange unlocked parts
   summary: An Arrange button moves the unlocked parts into a better placement in one undo step, and locked parts stay put.
@@ -554,7 +554,7 @@
 # ---------- Outputs and fabrication ----------
 - area: outputs
   name: Gerber and drill files
-  summary: Write RS-274X copper and outline layers and an Excellon drill file.
+  summary: Write RS-274X copper for every layer in the stack, outline layers and an Excellon drill file.
   status: available
   key: true
   maturity: alpha

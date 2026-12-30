@@ -402,3 +402,44 @@ fn a_newcomer_who_types_a_wrong_folder_is_told_so() -> Result<(), String> {
     assert!(!app.chooser_open());
     Ok(())
 }
+
+#[test]
+fn a_newcomer_on_the_browser_build_sees_why_sources_are_missing() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.browser = true;
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let line = crate::library_workspace::sources::sources_section_text(true);
+    assert!(
+        !line.is_empty(),
+        "the browser build has an explanation line"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, &line)?,
+        "the Sources page shows the explanation: {line}"
+    );
+    for title in ["Distributor keys", "Add a source", "Fetching"] {
+        assert!(
+            !paints_text_tall(&ctx, &mut app, title)?,
+            "the browser build does not show the source card: {title}"
+        );
+    }
+    assert!(
+        !paints_text(&ctx, &mut app, "desktop app")?,
+        "the line does not send people to the desktop app"
+    );
+    Ok(())
+}
+
+#[test]
+fn sources_section_text_is_empty_on_desktop() {
+    assert!(crate::library_workspace::sources::sources_section_text(false).is_empty());
+}
