@@ -39,6 +39,11 @@ pub(super) fn kicad_graphic(g: &Graphic, rotation: f64) -> Result<String, String
                 | "F.CrtYd"
                 | "B.CrtYd"
                 | "Edge.Cuts"
+                // Notes for the reader, such as the label of a keepout; never fabricated.
+                | "Dwgs.User"
+                | "Cmts.User"
+                | "Eco1.User"
+                | "Eco2.User"
         ) {
             return Err(format!("unsupported footprint graphic layer {layer}"));
         }

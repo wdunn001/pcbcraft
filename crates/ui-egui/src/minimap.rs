@@ -200,10 +200,9 @@ fn footprint_box(f: &pcbcraft_doc::Footprint) -> (Point, Point) {
     let mut lo = f.position;
     let mut hi = f.position;
     for pad in &f.pads {
-        if let Some(p) = f.pad_position(&pad.number) {
-            lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
-            hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
-        }
+        let p = f.pad_world_position(pad);
+        lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
     }
     (
         Point::new(lo.x - 1.0, lo.y - 1.0),

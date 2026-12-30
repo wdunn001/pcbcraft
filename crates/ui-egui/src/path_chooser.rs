@@ -47,8 +47,8 @@ pub(crate) enum Purpose {
     PreviousPackage,
     /// Pick an interface rule profile file to preview.
     RuleProfile,
-    /// Pick the file the Import window reads, by its ending.
-    ImportFile(&'static str),
+    /// Pick the file the Import window reads, by the endings it may have.
+    ImportFile(&'static [&'static str]),
     /// Pick a symbol or footprint file to add to the project library.
     LibraryPart,
 }
@@ -73,16 +73,16 @@ impl Purpose {
             Self::PreviousPackage | Self::RuleProfile | Self::LibraryPart => Kind::File,
         }
     }
-    /// The file name ending a file row must carry to be listed.
-    fn extension(self) -> &'static str {
+    /// The file name endings of which a file row must carry one to be listed.
+    fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::PreviousPackage => PACKAGE_EXTENSION,
-            Self::ExportSymbol => "kicad_sym",
-            Self::ExportFootprint => LIBRARY_EXTENSION,
-            Self::RuleProfile => "toml",
-            Self::ImportFile(ending) => ending,
-            Self::LibraryPart => "kicad_sym,kicad_mod",
-            _ => LIBRARY_EXTENSION,
+            Self::PreviousPackage => &[PACKAGE_EXTENSION],
+            Self::ExportSymbol => &["kicad_sym"],
+            Self::ExportFootprint => &[LIBRARY_EXTENSION],
+            Self::RuleProfile => &["toml"],
+            Self::ImportFile(endings) => endings,
+            Self::LibraryPart => &["kicad_sym", "kicad_mod", "schlib", "pcblib"],
+            _ => &[LIBRARY_EXTENSION],
         }
     }
     fn title(self) -> String {
@@ -181,7 +181,7 @@ pub(crate) struct Pick {
 }
 
 /// List a folder: folders first, then the files this kind shows, both sorted by name.
-fn list(dir: &Path, kind: Kind, extension: &str) -> Result<Vec<Entry>, String> {
+fn list(dir: &Path, kind: Kind, extensions: &[&str]) -> Result<Vec<Entry>, String> {
     let read = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     let mut folders = Vec::new();
     let mut files = Vec::new();
@@ -197,7 +197,7 @@ fn list(dir: &Path, kind: Kind, extension: &str) -> Result<Vec<Entry>, String> {
             && Path::new(&name)
                 .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| extension.split(',').any(|x| e.eq_ignore_ascii_case(x)))
+                .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
         {
             files.push(Entry {
                 name,
@@ -223,8 +223,10 @@ impl State {
     /// Show a folder and its rows; an unreadable folder keeps the old one and says why.
     fn enter(&mut self, dir: PathBuf) {
         let kind = self.purpose.map_or(Kind::Folder, Purpose::kind);
-        let extension = self.purpose.map_or(LIBRARY_EXTENSION, Purpose::extension);
-        match list(&dir, kind, extension) {
+        let extensions = self
+            .purpose
+            .map_or(&[LIBRARY_EXTENSION][..], Purpose::extensions);
+        match list(&dir, kind, extensions) {
             Ok(entries) => {
                 self.typed = dir.to_string_lossy().into_owned();
                 self.dir = dir;

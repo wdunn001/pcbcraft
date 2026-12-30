@@ -1,5 +1,6 @@
 ---
 // State pill: colour plus the state word. Never colour alone.
+// `unlinked` means no issue is linked, which is the default, so it draws nothing.
 import { STATE_LABELS, STATE_TONES, type StateId } from '../../data/status-definitions';
 
 interface Props {
@@ -11,7 +12,7 @@ const label = STATE_LABELS[id] ?? state;
 const tone = STATE_TONES[id] ?? 'muted';
 ---
 
-<span class={`pill tone-${tone}`} title={`Delivery state: ${label}`}>{label}</span>
+{id !== 'unlinked' && <span class={`pill tone-${tone}`} title={`Delivery state: ${label}`}>{label}</span>}
 
 <style>
   .pill {

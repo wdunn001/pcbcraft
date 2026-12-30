@@ -14,11 +14,12 @@ mod parse;
 pub use builtins::{builtin_ids, load_builtin};
 pub use generate::{GeneratedBuiltinPart, generate_builtin_part};
 pub use parse::{
-    LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile, parse_part_file,
-    validate_part_file,
+    CitedHole, CitedPad, LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile,
+    parse_part_file, validate_part_file,
 };
 
 use crate::listing::{Category, Lifecycle, ListingSource, PartListing};
+use std::sync::OnceLock;
 
 /// Summary row for library search and the dock.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,12 +43,14 @@ pub struct BuiltinPartListing {
 }
 
 /// Every embedded part the catalog exposes.
-pub fn catalog_listings() -> Result<Vec<BuiltinPartListing>, String> {
-    let mut rows = Vec::new();
-    for id in builtin_ids() {
-        rows.push(listing_for(id)?);
+///
+/// The part files are parsed once per run: the library dock reads this list on every frame.
+pub fn catalog_listings() -> Result<&'static [BuiltinPartListing], String> {
+    static CACHE: OnceLock<Result<Vec<BuiltinPartListing>, String>> = OnceLock::new();
+    match CACHE.get_or_init(|| builtin_ids().iter().map(|id| listing_for(id)).collect()) {
+        Ok(rows) => Ok(rows),
+        Err(message) => Err(message.clone()),
     }
-    Ok(rows)
 }
 
 /// One part summary for `id`.
@@ -68,13 +71,19 @@ pub fn listing_for(id: &str) -> Result<BuiltinPartListing, String> {
 
 /// Library listings for `library.list` and search.
 pub fn library_listings() -> Result<Vec<PartListing>, String> {
-    Ok(catalog_listings()?.into_iter().map(part_listing).collect())
+    Ok(catalog_listings()?
+        .iter()
+        .cloned()
+        .map(part_listing)
+        .collect())
 }
 
 fn part_listing(row: BuiltinPartListing) -> PartListing {
     let (category, source_category) = match row.dock_category.as_str() {
         "ic_regulator" => (Category::IcRegulator, "regulator"),
         "ic_analog" => (Category::IcAnalog, "analog"),
+        "ic_logic" => (Category::IcLogic, "logic"),
+        "connector" => (Category::Connector, "connector"),
         _ => (Category::IcMcu, "microcontroller"),
     };
     PartListing {
