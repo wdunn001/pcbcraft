@@ -603,10 +603,16 @@ mod tests {
                 "the Signal integrity group must list engine SI code {code}"
             );
         }
-        for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
+        for code in [
+            "testpoint_ground",
+            "testpoint_expected_reading",
+            "testpoint_reading",
+            "peripheral_instance_conflict",
+            "missing_companion",
+        ] {
             assert!(
-                rows.contains(code),
-                "the Signal integrity group must list companion or test point row {code}"
+                rows.contains(&code),
+                "the Signal integrity group must list {code}"
             );
         }
         for code in &rows {
