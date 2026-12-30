@@ -16,7 +16,7 @@ use crate::theme;
 use crate::ui_kit::{
     button::{Size, primary_button, secondary_button},
     form_row::{FormWidth, form_row},
-    tab_bar::{TabItem, TabSize, tab_bar},
+    tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar},
 };
 use library_dock::Card;
 use pcbcraft_library::sources::{PartResult, PartSource};
@@ -564,6 +564,14 @@ impl App {
         }
     }
 
+    /// True when the Library tab may run open-library Import, including idempotent re-import.
+    fn library_online_import_enabled(&self, card: &Card) -> bool {
+        matches!(
+            card,
+            Card::Online(p, _) if p.source == pcbcraft_library::open_library::SOURCE_NAME
+        )
+    }
+
     /// The card of the part the centre is showing, if one is.
     pub(crate) fn library_showing(&self) -> Option<Card> {
         match self.libws.active {
@@ -668,13 +676,14 @@ impl App {
         };
         let was = current;
         ui.allocate_ui(egui::vec2(VIEW_TABS_WIDTH, TabSize::Aside.height()), |ui| {
+            let mut pick = None;
             tab_bar(
                 ui,
                 "library-view-tabs",
                 &mut current,
                 &items,
                 TabSize::Aside,
-                None,
+                TabBarExtras::minimal(&mut pick),
             );
         });
         if current != was {
@@ -717,13 +726,14 @@ impl App {
             ui.add_space(8.0);
             let width = (ui.available_width() - 44.0).max(120.0);
             ui.allocate_ui(egui::vec2(width, TabSize::Aside.height()), |ui| {
+                let mut pick = None;
                 let r = tab_bar(
                     ui,
                     "library-part-tabs",
                     &mut current,
                     &items,
                     TabSize::Aside,
-                    None,
+                    TabBarExtras::minimal(&mut pick),
                 );
                 let _ = r;
             });
@@ -823,6 +833,25 @@ impl App {
                 {
                     self.dock_import_card(ui.ctx(), &card);
                 }
+                if matches!(
+                    &card,
+                    Card::Online(p, _)
+                        if p.source == pcbcraft_library::open_library::SOURCE_NAME
+                ) {
+                    let can_import = self.library_online_import_enabled(&card);
+                    if secondary_button(
+                        ui,
+                        None,
+                        &t!("library.dock.import_online"),
+                        &t!("library.dock.import_online.tip"),
+                        Size::Large,
+                        can_import,
+                    )
+                    .clicked()
+                    {
+                        self.dock_import_card(ui.ctx(), &card);
+                    }
+                }
                 if primary_button(
                     ui,
                     None,
@@ -874,13 +903,14 @@ impl App {
             .position(|(p, ..)| *p == self.libws.page)
             .unwrap_or(0);
         let was = current;
+        let mut pick = None;
         tab_bar(
             ui,
             "library-page-tabs",
             &mut current,
             &items,
             TabSize::Aside,
-            None,
+            TabBarExtras::minimal(&mut pick),
         );
         if current != was {
             self.libws.page = pages[current].0;
@@ -980,6 +1010,25 @@ impl App {
                             .clicked()
                         {
                             self.dock_import_card(ui.ctx(), &card);
+                        }
+                        if matches!(
+                            &card,
+                            Card::Online(p, _)
+                                if p.source == pcbcraft_library::open_library::SOURCE_NAME
+                        ) {
+                            let can_import = self.library_online_import_enabled(&card);
+                            if secondary_button(
+                                ui,
+                                None,
+                                &t!("library.dock.import_online"),
+                                &t!("library.dock.import_online.tip"),
+                                Size::Normal,
+                                can_import,
+                            )
+                            .clicked()
+                            {
+                                self.dock_import_card(ui.ctx(), &card);
+                            }
                         }
                     }
                 }

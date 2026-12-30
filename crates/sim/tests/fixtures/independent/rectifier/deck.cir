@@ -1,0 +1,7 @@
+* Half wave rectifier, independent reference deck
+.include diode.lib
+V1 a 0 SIN(0 5 1k)
+D1 a out DXT4148
+R1 out 0 10k
+C1 out 0 1u
+.end

@@ -1,7 +1,8 @@
-//! Read-only fabrication plot viewer: load a folder, overlay layers, measure.
+//! Read-only fabrication plot viewer: load a folder or zip, overlay layers, measure.
 //!
 //! # Rules
-//! - Load reads the folder through `load_plot_folder`; a failed load clears the package.
+//! - Load reads a folder through `load_plot_folder` or a zip through `load_plot_zip`.
+//! - A failed load clears the package.
 //! - Hidden layers stay in the package; drawing and the visible count skip them.
 //! - Measure keeps at most two world points; Esc leaves measure mode.
 //!
@@ -15,7 +16,9 @@
 use crate::a11y::Named;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use pcbcraft_geom::Point;
-use pcbcraft_io::{PlotPackage, distance_mm, layer_bounds, load_plot_folder};
+use pcbcraft_io::{
+    PlotPackage, distance_mm, layer_bounds, load_plot_folder, load_plot_zip, read_bytes,
+};
 use pcbcraft_text::{Catalog, plural_format, t};
 
 /// Maximum width of the plot folder path field so Load and Clear stay on one row.
@@ -24,12 +27,41 @@ const PATH_FIELD_MAX: f32 = 220.0;
 const SIDE_LIST_MAX: f32 = 180.0;
 /// Aperture list column width cap in the loaded-package layout.
 const APERTURE_LIST_MAX: f32 = 200.0;
+/// Minimum aperture column width in the side-by-side layout so rows stay readable.
+const APERTURE_LIST_MIN: f32 = 130.0;
 /// Minimum plot canvas height when a package is loaded.
 const CANVAS_MIN_HEIGHT: f32 = 180.0;
 /// Below this panel width the layer list, canvas and aperture list stack vertically.
 const LOADED_STACK_BELOW: f32 = 520.0;
 /// Maximum canvas width in the side-by-side loaded layout.
 const CANVAS_MAX_WIDTH: f32 = 560.0;
+
+/// Returns the stable egui id for the loaded-package area, as wide as the panel content.
+fn plot_panel_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-panel"))
+}
+
+/// Returns the stable egui id for the plot canvas widget.
+fn plot_canvas_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-canvas"))
+}
+
+/// Returns the stable egui id for the apertures column layout widget.
+fn plot_apertures_column_id() -> egui::Id {
+    egui::Id::new(("manufacture", "plot-apertures-column"))
+}
+
+/// Horizontal space to leave after the canvas: item gap, separator, item gap, aperture column.
+fn aperture_column_reserve_x(ui: &egui::Ui) -> f32 {
+    let separator = ui
+        .style()
+        .separator_style(
+            &egui::widget_style::Classes::default(),
+            egui::widget_style::WidgetState::default(),
+        )
+        .spacing;
+    APERTURE_LIST_MIN + 2.0 * ui.spacing().item_spacing.x + separator
+}
 
 /// Width for the path field from the space left on the load row.
 fn path_field_desired_width(available: f32) -> f32 {
@@ -94,6 +126,9 @@ pub struct State {
     hint_banner: Option<String>,
     /// When false the Manufacture centre hides the plot viewer card.
     pub(crate) show_preview: bool,
+    /// Last canvas rect from `paint_canvas`; set for end-to-end measure clicks.
+    #[cfg(test)]
+    test_canvas_rect: Option<Rect>,
 }
 
 impl Default for State {
@@ -113,7 +148,23 @@ impl Default for State {
             needs_fit: true,
             hint_banner: None,
             show_preview: true,
+            #[cfg(test)]
+            test_canvas_rect: None,
         }
+    }
+}
+
+/// Read plot files from a folder or a zip path on disk.
+fn load_plot_path(path: &std::path::Path) -> Result<PlotPackage, String> {
+    let zip = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if zip {
+        let bytes = read_bytes(path).map_err(|e| format!("could not read zip: {e}"))?;
+        load_plot_zip(&bytes)
+    } else {
+        load_plot_folder(path)
     }
 }
 
@@ -147,6 +198,24 @@ impl State {
                     .count()
             })
             .unwrap_or(0)
+    }
+
+    /// Canvas rect after the last `ui` pass; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn test_canvas_rect(&self) -> Option<Rect> {
+        self.test_canvas_rect
+    }
+
+    /// Map a board point to screen space for the last canvas rect.
+    #[cfg(test)]
+    pub(crate) fn screen_at(&self, world: Point, rect: Rect) -> Pos2 {
+        self.camera.screen(world, rect)
+    }
+
+    /// Whether measure mode is active; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn measure_active(&self) -> bool {
+        self.measure_mode
     }
 }
 
@@ -234,7 +303,7 @@ pub fn ui(
             .clicked()
         {
             let path = std::path::Path::new(state.folder_path.trim());
-            match load_plot_folder(path) {
+            match load_plot_path(path) {
                 Ok(pkg) => {
                     state.hidden_layers.clear();
                     state.measure_pts.clear();
@@ -327,11 +396,17 @@ pub fn ui(
 
     let panel_w = ui.available_width();
     let stack = panel_w < LOADED_STACK_BELOW;
+    let canvas_h = ui.available_height().max(CANVAS_MIN_HEIGHT);
+    let panel_rect = Rect::from_min_size(
+        ui.available_rect_before_wrap().min,
+        egui::vec2(panel_w, canvas_h),
+    );
+    ui.interact(panel_rect, plot_panel_id(), egui::Sense::hover());
     if stack {
         ui.vertical(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
-            canvas_block(ui, state, &package, &theme, panel_w, CANVAS_MIN_HEIGHT);
+            canvas_block(ui, state, &package, &theme, panel_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
         });
@@ -339,8 +414,12 @@ pub fn ui(
         ui.horizontal_wrapped(|ui| {
             layers_column(ui, state, &package, catalog, theme.muted);
             ui.separator();
-            let canvas_w = ui.available_width().clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
-            canvas_block(ui, state, &package, &theme, canvas_w, CANVAS_MIN_HEIGHT);
+            // In a wrapping row `available_width` is the width of a whole new row, not what is
+            // left beside the layers column.
+            let row_left = ui.available_size_before_wrap().x;
+            let canvas_w =
+                (row_left - aperture_column_reserve_x(ui)).clamp(SIDE_LIST_MAX, CANVAS_MAX_WIDTH);
+            canvas_block(ui, state, &package, &theme, canvas_w, canvas_h);
             ui.separator();
             apertures_column(ui, state, &package, catalog, theme.muted);
         });
@@ -391,7 +470,7 @@ fn layers_column(
 /// Draw the aperture scroll list and drill-tool table for a loaded package.
 ///
 /// # Rules
-/// - Caps width at [`APERTURE_LIST_MAX`].
+/// - Keeps width between [`APERTURE_LIST_MIN`] and [`APERTURE_LIST_MAX`], but never wider than the space left in the row.
 fn apertures_column(
     ui: &mut egui::Ui,
     state: &mut State,
@@ -399,8 +478,10 @@ fn apertures_column(
     catalog: &Catalog,
     muted: Color32,
 ) {
-    ui.vertical(|ui| {
-        ui.set_max_width(APERTURE_LIST_MAX);
+    let column = ui.vertical(|ui| {
+        let width = ui.available_width().min(APERTURE_LIST_MAX);
+        ui.set_max_width(width);
+        ui.set_min_width(width.min(APERTURE_LIST_MIN));
         ui.label(crate::fonts::caption(t!("manufacture.plot_viewer.apertures")).color(muted))
             .on_hover_text(t!("manufacture.plot_viewer.apertures.tip"));
         egui::ScrollArea::vertical()
@@ -436,6 +517,11 @@ fn apertures_column(
             ));
         }
     });
+    ui.interact(
+        column.response.rect,
+        plot_apertures_column_id(),
+        egui::Sense::hover(),
+    );
 }
 
 /// Allocate a fixed-size rect and paint the plot canvas inside it.
@@ -454,8 +540,10 @@ fn canvas_block(
         ui.set_min_height(height);
         let w = width.max(80.0);
         let h = height.max(CANVAS_MIN_HEIGHT);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click_and_drag());
-        paint_canvas(ui, state, package, rect, theme);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        let response = ui.interact(rect, plot_canvas_id(), egui::Sense::click_and_drag());
+        response.clone().named(&t!("a11y.plot_viewer_canvas"));
+        paint_canvas(ui, state, package, rect, theme, response);
     });
 }
 
@@ -474,8 +562,12 @@ fn paint_canvas(
     package: &PlotPackage,
     rect: Rect,
     theme: &Theme,
+    response: egui::Response,
 ) {
-    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+    #[cfg(test)]
+    {
+        state.test_canvas_rect = Some(rect);
+    }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme.surface);
 
@@ -574,8 +666,6 @@ fn paint_canvas(
             painter.line_segment([a, b], Stroke::new(1.5, theme.accent));
         }
     }
-
-    ui.allocate_rect(rect, egui::Sense::hover());
 }
 
 #[cfg(test)]

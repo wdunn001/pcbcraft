@@ -1,0 +1,158 @@
+schema = 1
+
+[datasheet]
+url = "https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf"
+revision = "1.5"
+retrieved = "2026-12-29"
+
+[part]
+id = "cp2102n"
+manufacturer = "Silicon Labs"
+mpn = "CP2102N-A02-GQFN24"
+description = "USB to UART bridge, QFN-24"
+keywords = "CP2102N USB serial UART"
+dock_category = "ic_logic"
+
+[[package]]
+id = "gqfn24"
+label = "QFN-24"
+pin_count = 25
+body_length_mm = 4.0
+body_width_mm = 4.0
+pinout = "Table 5.2 QFN24 pin definitions, page 29"
+drawing = "Figure 7.2 PCB land pattern, page 39"
+
+[package.land]
+style = "quad"
+pitch_mm = 0.5
+span_mm = 3.90
+pad_width_mm = 0.30
+pad_length_mm = 0.85
+tab_width_mm = 2.55
+tab_length_mm = 2.55
+basis = "maker"
+
+[[package.pin]]
+number = "1"
+name = "RI/CLK"
+kind = "input"
+
+[[package.pin]]
+number = "2"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "3"
+name = "D+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "4"
+name = "D-"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "5"
+name = "VIO"
+kind = "power_in"
+
+[[package.pin]]
+number = "6"
+name = "VDD"
+kind = "power_in"
+
+[[package.pin]]
+number = "7"
+name = "VREGIN"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "VBUS"
+kind = "input"
+
+[[package.pin]]
+number = "9"
+name = "~RST"
+kind = "input"
+
+[[package.pin]]
+number = "10"
+name = "NC"
+kind = "no_connect"
+
+[[package.pin]]
+number = "11"
+name = "GPIO.3/WAKEUP"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "12"
+name = "GPIO.2/RS485"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "GPIO.1/RXT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "GPIO.0/TXT"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "SUSPENDb"
+kind = "output"
+
+[[package.pin]]
+number = "16"
+name = "NC"
+kind = "no_connect"
+
+[[package.pin]]
+number = "17"
+name = "SUSPEND"
+kind = "output"
+
+[[package.pin]]
+number = "18"
+name = "CTS"
+kind = "input"
+
+[[package.pin]]
+number = "19"
+name = "RTS"
+kind = "output"
+
+[[package.pin]]
+number = "20"
+name = "RXD"
+kind = "input"
+
+[[package.pin]]
+number = "21"
+name = "TXD"
+kind = "output"
+
+[[package.pin]]
+number = "22"
+name = "DSR"
+kind = "input"
+
+[[package.pin]]
+number = "23"
+name = "DTR"
+kind = "output"
+
+[[package.pin]]
+number = "24"
+name = "DCD"
+kind = "input"
+
+[[package.pin]]
+number = "25"
+name = "GND"
+kind = "power_in"

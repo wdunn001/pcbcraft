@@ -887,49 +887,16 @@ fn add_free(
     )
 }
 
-fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
-    if p.is_locked(a.id) {
-        return Err(invalid(
-            "that footprint is locked against placement changes",
-        ));
-    }
-    if let Some(net) = a.net {
-        if a.release_net {
-            return Err(invalid("give a net or release_net, not both"));
-        }
-        if !p.nets.iter().any(|n| n.id == net) {
-            return Err(invalid("unknown net"));
-        }
-    }
-    let f = p
-        .board
-        .footprints
-        .iter()
-        .find(|f| f.id == a.id)
-        .ok_or_else(missing)?
-        .clone();
-    let component = f.component;
-    let c = p.component(component).ok_or_else(missing)?.clone();
-    if !f.pads.iter().any(|q| q.number == a.pad) {
-        return Err(Error::Invalid(format!("the part has no pad {}", a.pad)));
-    }
-    let mut definition = definition_of(&c, &f);
-    let index = definition
-        .pads
-        .iter()
-        .position(|q| q.number == a.pad)
-        .ok_or_else(missing)?;
-    let old = definition.pads[index].clone();
-    let number = a.number.clone().unwrap_or_else(|| old.number.clone());
-    check_number(&number)?;
-    if number != old.number
-        && (definition.pads.iter().any(|q| q.number == number)
-            || c.pins.iter().any(|q| q.number == number))
-    {
-        return Err(Error::Invalid(format!("pad {number} already exists")));
-    }
+/// One pad of an edit: what `old` becomes under `a`, and the side it then sits
+/// on. A field the request leaves out keeps the pad's own value.
+fn edited_pad(
+    a: &EditParams,
+    f: &Footprint,
+    old: &FootprintPad,
+    number: &str,
+) -> Result<(FootprintPad, Side), Error> {
     let old_kind = old.kind();
-    let old_extent = copper_extent(&old);
+    let old_extent = copper_extent(old);
     let width = check_size(a.width.unwrap_or(old_extent.x), "the width")?;
     let height = check_size(a.height.unwrap_or(old_extent.y), "the height")?;
     let was_through = old.drill.is_some();
@@ -1033,10 +1000,73 @@ fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
         _ => None,
     };
     let mut style = style;
-    style.finish = finish_of(Some(&old), a.rotation, a.corner_ratio, a.drill_height)?;
+    style.finish = finish_of(Some(old), a.rotation, a.corner_ratio, a.drill_height)?;
     let offset = a.offset.unwrap_or(old.position);
     check_point(offset, "the offset")?;
-    let rebuilt = build_pad(&number, &shape, width, height, drill, offset, &style)?;
+    let rebuilt = build_pad(number, &shape, width, height, drill, offset, &style)?;
+    Ok((rebuilt, side))
+}
+
+fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
+    if p.is_locked(a.id) {
+        return Err(invalid(
+            "that footprint is locked against placement changes",
+        ));
+    }
+    if let Some(net) = a.net {
+        if a.release_net {
+            return Err(invalid("give a net or release_net, not both"));
+        }
+        if !p.nets.iter().any(|n| n.id == net) {
+            return Err(invalid("unknown net"));
+        }
+    }
+    let f = p
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.id == a.id)
+        .ok_or_else(missing)?
+        .clone();
+    let component = f.component;
+    let c = p.component(component).ok_or_else(missing)?.clone();
+    if !f.pads.iter().any(|q| q.number == a.pad) {
+        return Err(Error::Invalid(format!("the part has no pad {}", a.pad)));
+    }
+    let mut definition = definition_of(&c, &f);
+    // The pads of one pin are renumbered and reshaped together; each keeps
+    // its own place.
+    let indices: Vec<usize> = definition
+        .pads
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.number == a.pad)
+        .map(|(i, _)| i)
+        .collect();
+    let first = *indices.first().ok_or_else(missing)?;
+    let number = a.number.clone().unwrap_or_else(|| a.pad.clone());
+    check_number(&number)?;
+    if number != a.pad
+        && (definition.pads.iter().any(|q| q.number == number)
+            || c.pins.iter().any(|q| q.number == number))
+    {
+        return Err(Error::Invalid(format!("pad {number} already exists")));
+    }
+    if a.offset.is_some() && indices.len() > 1 {
+        return Err(Error::Invalid(format!(
+            "several pads are numbered {}; change their places in the footprint",
+            a.pad
+        )));
+    }
+    let mut side = Side::Through;
+    for &index in &indices {
+        let old = definition.pads[index].clone();
+        let (rebuilt, wanted) = edited_pad(&a, &f, &old, &number)?;
+        if index == first {
+            side = wanted;
+        }
+        definition.pads[index] = rebuilt;
+    }
     let mut new_side = f.side;
     if matches!(side, Side::Top | Side::Bottom) {
         let wanted = if side == Side::Top {
@@ -1053,7 +1083,6 @@ fn edit(p: &mut Project, a: EditParams) -> Result<Value, Error> {
             new_side = (wanted == Layer::Back).then_some(Layer::Back);
         }
     }
-    definition.pads[index] = rebuilt;
     definition
         .validate()
         .map_err(|e| Error::Invalid(e.to_string()))?;

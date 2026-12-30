@@ -23,7 +23,7 @@ pcbcraft-publication = 116
 # Traits and registries that do not have a contract block yet.
 # The doc pass for each one deletes its line.
 [guide_coverage]
-unmentioned = 100
+unmentioned = 99
 
 [pending_traits]
 KeyStore = true

@@ -256,3 +256,156 @@ pub(super) fn box_corners(min: V, max: V) -> [V; 8] {
         [min[0], max[1], max[2]],
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board3d::{FOV_TAN, View3d};
+    use pcbcraft_doc::Id;
+    use pcbcraft_io::{MeshLayers, bench_project_600_parts, board_mesh};
+
+    /// First bench resistor at (8, 8) mm on the grid origin.
+    const NEAR_BENCH_CHIP: Id = 100;
+    /// Last bench resistor at (182, 122) mm on the far corner.
+    const FAR_BENCH_CHIP: Id = 699;
+    const BENCH_COLS: usize = 30;
+    const BENCH_ORIGIN_X: f64 = 8.0;
+    const BENCH_ORIGIN_Y: f64 = 8.0;
+    const BENCH_PITCH_MM: f64 = 6.0;
+    const TEST_SW: usize = 800;
+    const TEST_SH: usize = 600;
+    const TEST_SS: usize = 2;
+
+    fn bench_footprint_xy(component: Id) -> Result<V, String> {
+        let index = component
+            .checked_sub(100)
+            .ok_or_else(|| format!("unexpected bench component id {component}"))?
+            as usize;
+        let row = index / BENCH_COLS;
+        let col = index % BENCH_COLS;
+        Ok([
+            BENCH_ORIGIN_X + BENCH_PITCH_MM * col as f64,
+            BENCH_ORIGIN_Y + BENCH_PITCH_MM * row as f64,
+            0.0,
+        ])
+    }
+
+    fn instanced_body_indices(scene: &Scene<'_>, component: Id) -> Option<(usize, usize)> {
+        for draw in &scene.drawables {
+            let Drawable::Instanced { part, index_len } = *draw else {
+                continue;
+            };
+            if part.kind != PartKind::Body || part.component != Some(component) {
+                continue;
+            }
+            let proto = part.prototype.as_ref()?;
+            return Some((proto.indices.len(), index_len));
+        }
+        None
+    }
+
+    fn bench_mesh() -> Result<BoardMesh, String> {
+        board_mesh(&bench_project_600_parts(), MeshLayers::default())
+    }
+
+    fn view_basis(dist: f64, target: V) -> Basis {
+        View3d {
+            dist,
+            target,
+            ..View3d::default()
+        }
+        .basis()
+    }
+
+    fn prepare_like_raster<'a>(mesh: &'a BoardMesh, basis: &Basis) -> Scene<'a> {
+        let focal = TEST_SH as f64 / 2.0 / FOV_TAN;
+        let (cx, cy) = (TEST_SW as f64 / 2.0, TEST_SH as f64 / 2.0);
+        prepare(mesh, basis, TEST_SW, TEST_SH, focal, cx, cy, TEST_SS)
+    }
+
+    fn scene_at(dist: f64) -> Result<(BoardMesh, Basis), String> {
+        let mesh = bench_mesh()?;
+        Ok((mesh, view_basis(dist, [100.0, 100.0, 0.0])))
+    }
+
+    #[test]
+    fn lod_selects_box_for_distant_parts() -> Result<(), String> {
+        let (mesh, basis) = scene_at(8000.0)?;
+        let scene = prepare(&mesh, &basis, 160, 120, 80.0, 80.0, 60.0, 2);
+        assert!(
+            scene
+                .drawables
+                .iter()
+                .any(|d| matches!(d, Drawable::Box { .. })),
+            "distant bodies fall back to boxes"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn lod_selects_full_body_for_close_parts() -> Result<(), String> {
+        let mesh = bench_mesh()?;
+        let near_target = bench_footprint_xy(NEAR_BENCH_CHIP)?;
+        let near_scene = prepare_like_raster(&mesh, &view_basis(45.0, near_target));
+        let Some((near_proto, near_drawn)) = instanced_body_indices(&near_scene, NEAR_BENCH_CHIP)
+        else {
+            return Err("expected the grid-origin chip to draw as an instanced body".into());
+        };
+        assert_eq!(
+            near_drawn, near_proto,
+            "a close view of the grid-origin chip must draw every prototype triangle"
+        );
+        let far_target = bench_footprint_xy(FAR_BENCH_CHIP)?;
+        let far_scene = prepare_like_raster(&mesh, &view_basis(600.0, far_target));
+        let Some((far_proto, far_drawn)) = instanced_body_indices(&far_scene, FAR_BENCH_CHIP)
+        else {
+            return Err("expected the far-corner chip to draw as an instanced body".into());
+        };
+        assert!(
+            far_drawn < far_proto,
+            "a distant view of the far-corner chip must fall back to lite detail with fewer triangles than full"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn frustum_culling_skips_offscreen_parts() -> Result<(), String> {
+        let (mesh, basis) = scene_at(280.0)?;
+        let bodies = mesh
+            .parts
+            .iter()
+            .filter(|p| p.kind == PartKind::Body)
+            .count();
+        let centred = prepare_like_raster(&mesh, &basis);
+        let on_screen = centred
+            .drawables
+            .iter()
+            .filter(|d| matches!(d, Drawable::Box { .. } | Drawable::Instanced { .. }))
+            .count();
+        assert!(
+            on_screen > 0 && on_screen <= bodies,
+            "a centred frame still draws board bodies"
+        );
+        let focal = TEST_SH as f64 / 2.0 / FOV_TAN;
+        let off_frame = prepare(
+            &mesh,
+            &basis,
+            TEST_SW,
+            TEST_SH,
+            focal,
+            -600.0,
+            TEST_SH as f64 / 2.0,
+            TEST_SS,
+        );
+        let drawn = off_frame
+            .drawables
+            .iter()
+            .filter(|d| matches!(d, Drawable::Box { .. } | Drawable::Instanced { .. }))
+            .count();
+        assert!(
+            drawn < on_screen,
+            "shifting the projection culls parts that stay visible when centred"
+        );
+        Ok(())
+    }
+}

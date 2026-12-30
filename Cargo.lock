@@ -1321,6 +1321,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "duplicate"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97af9b5f014e228b33e77d75ee0e6e87960124f0f4b16337b586a6bec91867b1"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "proc-macro2-diagnostics",
+]
+
+[[package]]
 name = "dyn-stack"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1446,6 +1457,19 @@ dependencies = [
  "smithay-clipboard",
  "web-time",
  "winit",
+]
+
+[[package]]
+name = "egui_dock"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d9f668eb59ff0ab130c8bce71a513135e1d3017fb3103fb8758e9eea99d759f"
+dependencies = [
+ "duplicate",
+ "egui",
+ "paste",
+ "serde",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -4060,6 +4084,7 @@ dependencies = [
 name = "pcbcraft-library"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hayro",
  "hmac",
  "keyring",
@@ -4182,6 +4207,7 @@ version = "0.1.0"
 dependencies = [
  "dune-core",
  "dune-netlist",
+ "sha2",
  "thiserror 2.0.24",
  "wasm-bindgen-test",
 ]
@@ -4208,10 +4234,12 @@ dependencies = [
  "eframe",
  "egui",
  "egui-wgpu",
+ "egui_dock",
  "egui_extras",
  "egui_kittest",
  "image",
  "pcbcraft-assistant",
+ "pcbcraft-calc",
  "pcbcraft-clock",
  "pcbcraft-datasheet",
  "pcbcraft-doc",
@@ -4555,6 +4583,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "proc-macro2-diagnostics"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "version_check",
+ "yansi",
 ]
 
 [[package]]
@@ -7228,6 +7269,12 @@ dependencies = [
  "pcbcraft-rules",
  "serde_json",
 ]
+
+[[package]]
+name = "yansi"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
 
 [[package]]
 name = "yoke"

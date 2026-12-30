@@ -170,28 +170,31 @@ fn nearest_cap_by_copper<'a>(
     let net = pin.net?;
     let power_footprint = footprint_of(project, part.id)?;
     let power_pad = board_pad_number(project, part, &pin.number, net)?;
-    let from = copper_index(project, items, power_footprint, &power_pad)?;
+    let sources = copper_indices(project, items, power_footprint, &power_pad);
     let mut targets: BTreeMap<usize, CapPath<'a>> = BTreeMap::new();
     for cap in caps {
         let Some(footprint) = footprint_of(project, cap.part.id) else {
             continue;
         };
         for pad in &cap.pads {
-            let Some(index) = copper_index(project, items, footprint, pad) else {
-                continue;
-            };
-            targets.insert(
-                index,
-                CapPath {
-                    part: cap.part,
-                    ground_pad: other_board_pad(project, cap.part, pad, net),
-                    mm: 0.0,
-                },
-            );
+            for index in copper_indices(project, items, footprint, pad) {
+                targets.insert(
+                    index,
+                    CapPath {
+                        part: cap.part,
+                        ground_pad: other_board_pad(project, cap.part, pad, net),
+                        mm: 0.0,
+                    },
+                );
+            }
         }
     }
     let wanted: BTreeSet<usize> = targets.keys().copied().collect();
-    let (index, mm) = copper_path(items, neighbours, from, &wanted, project.board.thickness)?;
+    // A pin with several pads is served by whichever of them lies closest.
+    let (index, mm) = sources
+        .into_iter()
+        .filter_map(|from| copper_path(items, neighbours, from, &wanted, project.board.thickness))
+        .min_by(|a, b| a.1.total_cmp(&b.1))?;
     let mut best = targets.remove(&index)?;
     best.mm = mm;
     Some(best)
@@ -258,17 +261,20 @@ fn other_board_pad(project: &Project, cap: &Component, power_pad: &str, net: Id)
         .unwrap_or_default()
 }
 
-/// Index in `items` of the copper of pad `number` of footprint `footprint`.
-fn copper_index(project: &Project, items: &[Copper], footprint: Id, number: &str) -> Option<usize> {
-    let at = project
-        .board
-        .footprints
-        .iter()
-        .find(|f| f.id == footprint)?
-        .pad_position(number)?;
-    items
-        .iter()
-        .position(|item| item.pad && item.id == footprint && item.start.distance(at) < 1e-6)
+/// Indices in `items` of the copper of every pad `number` of footprint
+/// `footprint`, one per pad.
+fn copper_indices(project: &Project, items: &[Copper], footprint: Id, number: &str) -> Vec<usize> {
+    let Some(f) = project.board.footprints.iter().find(|f| f.id == footprint) else {
+        return Vec::new();
+    };
+    f.pads_numbered(number)
+        .filter_map(|pad| {
+            let at = f.pad_world_position(pad);
+            items
+                .iter()
+                .position(|item| item.pad && item.id == footprint && item.start.distance(at) < 1e-6)
+        })
+        .collect()
 }
 
 /// Shortest copper path in millimetres from item `from` to the first of
@@ -382,16 +388,21 @@ fn ground_return_gap(project: &Project, items: &[Copper], cap: &CapPath<'_>) -> 
         return None;
     }
     let footprint = footprint_of(project, cap.part.id)?;
-    let index = copper_index(project, items, footprint, &cap.ground_pad)?;
-    let pad = items.get(index)?;
-    if pad.bridge.is_some() {
+    let pads: Vec<&Copper> = copper_indices(project, items, footprint, &cap.ground_pad)
+        .into_iter()
+        .filter_map(|index| items.get(index))
+        .collect();
+    // A drilled pad of the pin reaches the other layers by itself.
+    if pads.is_empty() || pads.iter().any(|pad| pad.bridge.is_some()) {
         return None;
     }
     let mut best = f64::INFINITY;
-    for item in items
-        .iter()
-        .filter(|item| item.net == ground && item.id != footprint)
-    {
+    for (pad, item) in pads.iter().flat_map(|pad| {
+        items
+            .iter()
+            .filter(|item| item.net == ground && item.id != footprint)
+            .map(move |item| (*pad, item))
+    }) {
         let plated_via = item.bridge.as_ref().is_some_and(|(_, kind)| kind == "via");
         // A pour is return copper on its own layer only, and another part's
         // pad never is, whatever shape it has.

@@ -1,25 +1,25 @@
 ---
-// Delivery state and maturity for one feature id. Reads status.json so pages never type a state word.
-import { loadStatusData } from '../../lib/status';
+// Pills for one feature id, from status.json so pages never type a state word.
+// Rules: a default value gets no pill (see badgeLabelsForFeature); with nothing to say, render nothing.
+import { badgeLabelsForFeature, loadStatusData } from '../../lib/status';
 import StateBadge from './StateBadge.astro';
 import MaturityBadge from './MaturityBadge.astro';
-import { MATURITY_LABELS, type MaturityId } from '../../data/status-definitions';
 
 interface Props {
   id: string;
 }
 const { id } = Astro.props;
 const feature = loadStatusData().features.find((row) => row.id === id);
-const maturity = feature?.maturity ?? 'alpha';
-const state = feature?.state ?? 'unlinked';
-const maturityLabel =
-  maturity in MATURITY_LABELS ? MATURITY_LABELS[maturity as MaturityId] : maturity;
+const labels = badgeLabelsForFeature(feature);
 ---
 
-<span class="status-badge" data-feature-id={id} title={`${maturityLabel} · delivery state`}>
-  <MaturityBadge value={maturity} />
-  <StateBadge state={state} />
-</span>
+{(labels.maturity || labels.state || labels.proof) && (
+  <span class="status-badge" data-feature-id={id}>
+    {labels.maturity && <MaturityBadge value={feature!.maturity} />}
+    {labels.state && <StateBadge state={feature!.state} />}
+    {labels.proof && <MaturityBadge value={feature!.proof} />}
+  </span>
+)}
 
 <style>
   .status-badge {
