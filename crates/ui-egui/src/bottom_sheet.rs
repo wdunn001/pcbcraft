@@ -930,7 +930,7 @@ impl App {
     fn sheet_simulation(&mut self, ui: &mut egui::Ui) {
         let muted = self.muted();
         let simulation = &mut self.sheet.simulation;
-        simulation_tab::simulation_tab_frame_ui(ui, simulation, muted, self.catalog.as_ref());
+        simulation_tab::simulation_tab_frame_ui(ui, simulation, muted);
     }
 }
 
