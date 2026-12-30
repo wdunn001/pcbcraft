@@ -1269,6 +1269,26 @@ mod tests {
     }
 
     #[test]
+    fn two_row_header_chips_use_a_plural_label_in_every_shipped_catalog() {
+        let base = "library.dock.header.rows.n";
+        let english = Catalog::english();
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        let spanish = Catalog::english().with_language("es", SPANISH_ES);
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        for catalog in [&english, &german, &spanish, &french] {
+            assert_ne!(
+                catalog.plural(base, 1),
+                catalog.plural(base, 2),
+                "two rows must not read like one row"
+            );
+        }
+        assert_eq!(english.plural(base, 2), "2 rows");
+        assert_eq!(german.plural(base, 2), "2 Reihen");
+        assert_eq!(spanish.plural(base, 2), "2 filas");
+        assert_eq!(french.plural(base, 2), "2 rangées");
+    }
+
+    #[test]
     fn french_uses_the_one_form_for_zero_and_one() {
         let french = Catalog::english().with_language("fr", FIXTURE);
         let forms: Vec<String> = [0, 1, 2, 5, 11, 21, 101]

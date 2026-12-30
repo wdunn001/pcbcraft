@@ -59,7 +59,7 @@ fn a_newcomer_makes_a_dual_row_pin_header_from_its_card_and_places_it_on_the_sch
         )?,
         "the card opens on the common single-row choice"
     );
-    press_named(&ctx, &mut app, "Button 2 row")?;
+    press_named(&ctx, &mut app, "Button 2 rows")?;
     press_named(&ctx, &mut app, "Button Dual interleaved")?;
     let made = generate_header(&HeaderGeneratorInput {
         kind: HeaderConnectorKind::PinHeader,
