@@ -245,9 +245,18 @@ fn a_newcomer_on_a_narrow_window_can_reach_the_last_bill_column() -> Result<(), 
         settle_short(&ctx, &mut app);
         file_export(&ctx, &mut app, "Bill of materials")?;
         settled_bom_export_preview(&ctx, &mut app);
-        file_dialog_probe(&ctx)
+        let initial = file_dialog_probe(&ctx);
+        let inner = initial
             .bom_preview_inner
             .ok_or("the bill preview should record its viewport at narrow size")?;
+        assert!(
+            initial.bom_preview_content_width > inner.width() + 0.5,
+            "the bill columns should be wider than the preview at narrow size"
+        );
+        assert!(
+            initial.bom_preview_horizontal_bar,
+            "a solid horizontal scroll bar should reserve space under the preview: {initial:?}"
+        );
         let mut reached = false;
         for step in 0..160 {
             let probe = file_dialog_probe(&ctx);
