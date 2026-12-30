@@ -425,7 +425,7 @@ fn parts_from_product(p: ProductJson, retrieved_at: u64) -> Vec<PartResult> {
     if p.ManufacturerProductNumber.is_empty() {
         return Vec::new();
     }
-    let price_breaks = p
+    let price_breaks: Vec<PriceBreak> = p
         .StandardPricing
         .into_iter()
         .map(|b| PriceBreak {
