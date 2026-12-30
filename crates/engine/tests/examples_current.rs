@@ -234,7 +234,8 @@ fn collect_unguarded(
 
 #[test]
 fn every_example_file_is_covered() -> Result<(), String> {
-    for rel in unguarded_example_paths(&examples())? {
+    let unguarded = unguarded_example_paths(&examples())?;
+    if let Some(rel) = unguarded.into_iter().next() {
         return Err(format!(
             "examples/{rel} has no guard; add it to {}",
             file!()
