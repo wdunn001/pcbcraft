@@ -9,6 +9,7 @@
 //! - crates/ui-egui/src/plot/legend.rs
 
 use egui::Ui;
+use pcbcraft_text::{active_number_tag, lookup, plural_category};
 
 pub(crate) mod axis;
 pub(crate) mod legend;
@@ -40,16 +41,18 @@ impl Default for PlotState {
 /// Draws the simulation plot frame.
 pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String> {
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
-    ui.label(
-        egui::RichText::new(format!(
-            "{} traces",
-            state.trace_limit.max(state.legend.entry_count())
-        ))
-        .weak(),
-    );
+    let trace_count = state.trace_limit.max(state.legend.entry_count());
+    ui.label(egui::RichText::new(trace_count_caption(trace_count)).weak());
     let _ = map_log_axis(1_000_000.0, state.x_axis.min, state.x_axis.max);
     let _ = log_ticks(state.x_axis.min, state.x_axis.max);
     Err(NOT_BUILT.to_owned())
+}
+
+fn trace_count_caption(count: usize) -> String {
+    let count = count as u64;
+    let suffix = plural_category(&active_number_tag(), count).suffix();
+    let key = format!("sheet.sim.plot.traces.{suffix}");
+    lookup(&key, &[("count", &count.to_string())])
 }
 
 /// Maps a value onto the normalized log axis range.
