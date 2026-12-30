@@ -223,13 +223,8 @@ fn placing_past_the_part_record_cap_says_why() -> Result<(), String> {
         )
         .map_err(|e| e.to_string());
     assert!(
-        error.is_err(),
-        "expected the part record cap to refuse placement"
-    );
-    let message = error.unwrap_err();
-    assert!(
-        message.contains("256 part records"),
-        "expected a clear cap message, got {message}"
+        error.is_err_and(|message| message.contains("256 part records")),
+        "expected the part record cap to refuse placement with a clear cap message"
     );
     assert_eq!(s.project.components.len(), before_components);
     assert_eq!(s.project.library.symbols.len(), before_symbols);
