@@ -661,8 +661,7 @@ fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<()
 #[test]
 fn a_newcomer_in_a_shell_with_no_way_to_send_is_told_so_in_plain_words() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app =
-        create_app(shared, Preferences::default(), None, None).with_host(Host::default());
+    let mut app = create_app(shared, Preferences::default(), None, None).with_host(Host::default());
     app.refresh();
     app.preferences.aside_lower_tab = 1;
     let ctx = egui::Context::default();

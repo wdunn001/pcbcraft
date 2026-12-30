@@ -6,7 +6,7 @@ use super::super::browser::{
 };
 use super::super::library_workspace::Page;
 use super::super::*;
-use super::support::{WORKER_ANSWER_LIMIT, frame, waits_for_text};
+use super::support::{WORKER_ANSWER_LIMIT, create_app, frame, waits_for_text};
 use super::workbench::centre_of;
 use eframe::Storage as _;
 use pcbcraft_datasheet::{BrowserCacheError, browser_cache::CACHE_CAP_BYTES, fixture_pdf, gate};

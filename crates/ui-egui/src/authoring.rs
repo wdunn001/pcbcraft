@@ -2525,7 +2525,12 @@ pub(crate) mod tests {
         kind: &str,
     ) -> Result<(pcbcraft_mcp::SharedSession, App, egui::Context), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-        let mut app = crate::e2e::support::create_app(shared.clone(), Preferences::default(), None, Some(kind));
+        let mut app = crate::e2e::support::create_app(
+            shared.clone(),
+            Preferences::default(),
+            None,
+            Some(kind),
+        );
         app.refresh();
         // The Library tab has more chrome than the old page: give the editor a tall screen.
         crate::e2e::support::TALL_SCREEN.with(|tall| tall.set(true));

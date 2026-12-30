@@ -1,5 +1,5 @@
 use super::super::*;
-use super::support::{frame, paints_text};
+use super::support::{create_app, frame, paints_text};
 use serde_json::json;
 
 #[test]

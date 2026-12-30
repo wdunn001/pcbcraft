@@ -1,7 +1,7 @@
 //! Collaborative room presence in the shell.
 
 use super::super::{App, Preferences};
-use super::support::{TallScope, frame, interactive_rects};
+use super::support::{TallScope, create_app, frame, interactive_rects};
 
 fn app_with_roster() -> Result<(App, egui::Context), String> {
     let _tall = TallScope::enter();

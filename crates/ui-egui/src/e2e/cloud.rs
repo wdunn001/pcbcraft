@@ -2,8 +2,8 @@
 
 use super::super::{App, Preferences};
 use super::support::{
-    TallScope, frame, painted_text_at, paints_text, tap_at, tap_named_holding, type_into,
-    waits_until,
+    TallScope, create_app, frame, painted_text_at, paints_text, tap_at, tap_named_holding,
+    type_into, waits_until,
 };
 use crate::cloud::{
     Account, CloudBackend, Event, Fault, Job, Post, open_entry, save, start, status,

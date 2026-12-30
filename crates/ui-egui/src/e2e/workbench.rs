@@ -2,7 +2,7 @@
 //! breathing room around every dock and tab body.
 use super::super::*;
 use super::support::{
-    frame, paints_text, paints_text_tall, scrolled_to, type_into, waits_for_text,
+    create_app, frame, paints_text, paints_text_tall, scrolled_to, type_into, waits_for_text,
 };
 
 const SCREEN: Vec2 = Vec2::new(1440.0, 940.0);

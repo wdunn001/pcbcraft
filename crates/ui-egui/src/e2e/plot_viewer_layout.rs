@@ -1,7 +1,7 @@
 //! Plot viewer layout at wide and reflow widths (issue #1363).
 
 use super::super::*;
-use super::support::{frame, frame_at, paints_text, scrolled_to_at_size};
+use super::support::{create_app, frame, frame_at, paints_text, scrolled_to_at_size};
 
 const REFLOW: egui::Vec2 = egui::Vec2::new(320.0, 640.0);
 const REFLOW_SCROLL_X: f32 = REFLOW.x / 2.0;

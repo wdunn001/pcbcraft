@@ -1,5 +1,5 @@
 use super::super::*;
-use super::support::frame;
+use super::support::{create_app, frame};
 use crate::keymap::KeyAction;
 use egui::Key;
 use serde_json::json;
