@@ -802,8 +802,16 @@ fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(),
     let clearance = app.project.board.clearance;
     let track_width = app.project.board.track_width;
     let layers = app.project.board.layer_records.len();
+    if !app.tool_call(
+        "netclass.add",
+        json!({"name": "Power", "clearance": 0.2, "width": 0.4, "nets": []}),
+    ) {
+        return Err(format!(
+            "precreate Power so the wizard finish batch refuses a duplicate: {}",
+            app.message
+        ));
+    }
     let classes = app.project.net_classes.len();
-    app.revision = app.revision.wrapping_add(1);
     authoring::tests::tap(&ctx, &mut app, "Finish")?;
     settled(&ctx, &mut app);
     assert!(
