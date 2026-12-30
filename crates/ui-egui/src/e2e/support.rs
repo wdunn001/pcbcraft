@@ -592,6 +592,15 @@ pub(crate) fn pin_board_view(app: &mut App, ctx: &egui::Context) {
     });
 }
 
+/// Stop the schematic from auto-fitting so a story can keep a chosen zoom and centre.
+///
+/// Why: until a person moves the view, the canvas fits the whole sheet again each time its
+/// size changes. A story that sets the camera itself has to count as having moved it.
+pub(crate) fn pin_schematic_view(app: &mut App, ctx: &egui::Context) {
+    app.needs_fit = false;
+    ctx.data_mut(|d| d.remove_temp::<(i32, i32)>(egui::Id::new(("auto-fit", false))));
+}
+
 /// One frame at an explicit window size. [`frame`] keeps 1440 by 940 unless
 /// [`REPLAY_SCREEN`] is set; this helper sets it for one call.
 pub(crate) fn frame_at(
@@ -1652,6 +1661,37 @@ pub(crate) fn box_select_by_drag(
     );
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())
+}
+
+/// Filled circles on the Manufacture plot canvas in one colour (RGB within three steps).
+pub(crate) fn plot_canvas_filled_circles(
+    ctx: &egui::Context,
+    app: &mut App,
+    rgb: [u8; 3],
+) -> Result<usize, String> {
+    // Paint first: the canvas rect must belong to the frame whose shapes are counted.
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let rect = app
+        .plot_viewer
+        .test_canvas_rect()
+        .ok_or_else(|| "the plot canvas should have a size".to_string())?;
+    fn near(c: egui::Color32, rgb: [u8; 3]) -> bool {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        let close = |x: u8, y: u8| x.abs_diff(y) <= 3;
+        a > 0 && close(r, rgb[0]) && close(g, rgb[1]) && close(b, rgb[2])
+    }
+    fn walk(shape: &egui::Shape, rect: Rect, rgb: [u8; 3], n: &mut usize) {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, rect, rgb, n)),
+            egui::Shape::Circle(c) if near(c.fill, rgb) && rect.contains(c.center) => *n += 1,
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    for clipped in &output.shapes {
+        walk(&clipped.shape, rect, rgb, &mut n);
+    }
+    Ok(n)
 }
 
 /// Alpha of every line, outline or text painted inside the board on the Layout canvas in one
