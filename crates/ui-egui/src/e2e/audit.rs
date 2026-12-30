@@ -193,6 +193,18 @@ pub(crate) fn record_touches_to(
     app: &App,
     events: &[egui::Event],
 ) {
+    // Listing the controls is slow on a full page, and most frames press nothing.
+    let acts = events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::PointerButton { pressed: true, .. }
+                | egui::Event::Text(_)
+                | egui::Event::Key { pressed: true, .. }
+        )
+    });
+    if !acts {
+        return;
+    }
     let found = controls(ctx, app);
     let mut ids = BTreeSet::new();
     for event in events {
@@ -234,18 +246,34 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-/// Hover the control for two frames and say whether a tooltip appeared.
-/// The control is looked up again after the pointer leaves, because panels
-/// can still be moving when the page is first listed. The hover runs on a
+/// Hover the control and say whether a tooltip appeared. The hover runs on a
 /// screen tall enough for the whole page, so a control below the usual fold
 /// still has an area to hover (#520).
+///
+/// A frame of a whole page is slow and the walk hovers thousands of controls,
+/// so it first moves straight to the listed place. Only a control that shows
+/// no tooltip there gets the longer look, and only that look can say no.
 fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     TALL_SCREEN.with(|tall| tall.set(true));
-    let shown = hovers_to_a_tooltip(ctx, app, control);
+    let shown =
+        shows_tooltip_where_listed(ctx, app, control) || hovers_to_a_tooltip(ctx, app, control);
     TALL_SCREEN.with(|tall| tall.set(false));
     shown
 }
 
+/// The quick look: at most two frames at the place the control was listed.
+/// The first frame can still belong to the tooltip of the control before.
+/// A yes is certain, because tooltips are looked up by widget. A no is not:
+/// the control may have moved or may be covered.
+fn shows_tooltip_where_listed(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    (0..2).any(|_| {
+        hover(ctx, app, control.rect.center());
+        has_tooltip(ctx, control)
+    })
+}
+
+/// The longer look: the pointer leaves first, then the control is looked up
+/// again, because panels can still be moving when the page is first listed.
 fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
@@ -748,6 +776,43 @@ fn e2e_audit_walk() -> Result<(), String> {
         walk(Path::new(&path));
     }
     Ok(())
+}
+
+/// The walk trusts a yes of the quick look, so the longer look must agree, and
+/// the quick look must answer for most controls or the walk runs out of time.
+#[test]
+fn the_quick_tooltip_look_agrees_with_the_longer_one() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Board3d;
+    let listed: Vec<Control> = listed_walk_controls(&ctx, &mut app, "3d")
+        .into_iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .collect();
+    let _tall = super::support::TallScope::enter();
+    let quick: Vec<&Control> = listed
+        .iter()
+        .filter(|c| shows_tooltip_where_listed(&ctx, &mut app, c))
+        .collect();
+    if quick.len() * 2 <= listed.len() {
+        return Err(format!(
+            "the quick look found a tooltip on only {} of the {} controls of the 3D page",
+            quick.len(),
+            listed.len()
+        ));
+    }
+    let wrong: Vec<_> = quick
+        .into_iter()
+        .filter(|c| !hovers_to_a_tooltip(&ctx, &mut app, c))
+        .map(|c| c.id.clone())
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the quick look saw a tooltip the longer look does not see: {wrong:?}"
+        ))
+    }
 }
 
 fn control_ids_from_docs_inventory() -> Result<BTreeSet<String>, String> {
