@@ -291,16 +291,13 @@ fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) ->
     if rect.width() < 1.0 || rect.height() < 1.0 {
         return false;
     }
-    for _ in 0..2 {
-        hover(ctx, app, rect.center());
-    }
-    if has_tooltip(ctx, control) {
-        return true;
-    }
+    // Every frame counts, as in the quick look. Most hints show in the first.
     // A button drawn only under the pointer exists after the first frame and
     // is hovered in the second, so its hint needs a third.
-    hover(ctx, app, rect.center());
-    has_tooltip(ctx, control)
+    (0..3).any(|_| {
+        hover(ctx, app, rect.center());
+        has_tooltip(ctx, control)
+    })
 }
 
 fn hover(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
@@ -790,22 +787,25 @@ fn the_quick_tooltip_look_agrees_with_the_longer_one() -> Result<(), String> {
         .filter(|c| c.enabled && c.id.is_some())
         .collect();
     let _tall = super::support::TallScope::enter();
-    let quick: Vec<&Control> = listed
-        .iter()
-        .filter(|c| shows_tooltip_where_listed(&ctx, &mut app, c))
-        .collect();
-    if quick.len() * 2 <= listed.len() {
+    // Both looks at one control run back to back: part models load on a worker
+    // thread, so the page can change between the first control and the last.
+    let mut quick = 0usize;
+    let mut wrong = Vec::new();
+    for control in &listed {
+        if !shows_tooltip_where_listed(&ctx, &mut app, control) {
+            continue;
+        }
+        quick += 1;
+        if !hovers_to_a_tooltip(&ctx, &mut app, control) {
+            wrong.push(control.id.clone());
+        }
+    }
+    if quick * 2 <= listed.len() {
         return Err(format!(
-            "the quick look found a tooltip on only {} of the {} controls of the 3D page",
-            quick.len(),
+            "the quick look found a tooltip on only {quick} of the {} controls of the 3D page",
             listed.len()
         ));
     }
-    let wrong: Vec<_> = quick
-        .into_iter()
-        .filter(|c| !hovers_to_a_tooltip(&ctx, &mut app, c))
-        .map(|c| c.id.clone())
-        .collect();
     if wrong.is_empty() {
         Ok(())
     } else {
