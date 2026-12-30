@@ -743,9 +743,10 @@ fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
         2,
         "the box stores its corners on the sheet"
     );
+    let rect_corners = [rect.points[0], rect.points[1]];
     tap_strip(&ctx, &mut app, "icon:tool-text")?;
-    let lo_x = rect.points[0].x.min(rect.points[1].x);
-    let lo_y = rect.points[0].y.min(rect.points[1].y);
+    let lo_x = rect_corners[0].x.min(rect_corners[1].x);
+    let lo_y = rect_corners[0].y.min(rect_corners[1].y);
     let note_at = Point::new(lo_x, lo_y - 2.0);
     let at = screen_of(&app, note_at);
     click(&ctx, &mut app, at, egui::Modifiers::NONE);
@@ -759,7 +760,7 @@ fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
     assert_eq!(text.layer, "schematic");
     let heading_anchor = text.points[0];
     let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for corner in &rect.points {
+    for corner in &rect_corners {
         let on_canvas = screen_of(&app, *corner);
         assert!(
             marks_near(&output, on_canvas, 12.0) > 0,
