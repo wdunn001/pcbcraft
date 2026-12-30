@@ -2732,6 +2732,7 @@
   "sheet.sim.plot.legend": "Show legend",
   "sheet.sim.plot.legend.tip": "List each trace and its colour when the impedance plot is wired.",
   "sheet.sim.plot.trace_limit": "Trace limit: {limit}",
+  "sheet.sim.plot.trace_count": "{count} traces",
   "sheet.sim.plot.empty": "No impedance data",
   "sheet.sim.plot.message": "Run a PDN impedance simulation to see the curve.",
   "sheet.sim.rail": "Rail",
