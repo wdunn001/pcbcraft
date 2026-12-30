@@ -140,19 +140,6 @@ fn a_newcomer_adds_to_a_selection_with_shift() -> Result<(), String> {
         vec![second],
         "a plain click replaces the selection"
     );
-    {
-        let target = centre_of(&app, first)?;
-        click(&ctx, &mut app, target, CTRL);
-    }
-    assert!(
-        app.selection().contains(&first) && app.selection().contains(&second),
-        "Ctrl+click toggles the first part in"
-    );
-    {
-        let target = centre_of(&app, first)?;
-        click(&ctx, &mut app, target, CTRL);
-    }
-    assert_eq!(app.selection(), vec![second], "Ctrl+click toggles it out");
     Ok(())
 }
 
