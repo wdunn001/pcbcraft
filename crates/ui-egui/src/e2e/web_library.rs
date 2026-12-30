@@ -305,7 +305,10 @@ fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String>
         if i + 1 < suffix_len {
             assert!(
                 waits_until(&web.ctx, &mut web.app, |_| {
-                    keywords.lock().ok().as_ref() == Some(&vec![PREFIX.to_owned()])
+                    keywords
+                        .lock()
+                        .ok()
+                        .is_some_and(|q| *q == vec![PREFIX.to_owned()])
                 }),
                 "no keyword search goes out for a half-typed part number"
             );
@@ -314,7 +317,7 @@ fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String>
     let want = vec![PREFIX.to_owned(), FINISHED.to_owned()];
     assert!(
         waits_until(&web.ctx, &mut web.app, |_| {
-            keywords.lock().ok().as_ref() == Some(&want)
+            keywords.lock().ok().is_some_and(|q| *q == want)
         }),
         "only the prefix and the finished part number were searched"
     );
