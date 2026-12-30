@@ -47,8 +47,12 @@ pub(crate) enum Purpose {
     PreviousPackage,
     /// Pick an interface rule profile file to preview.
     RuleProfile,
-    /// Pick the file the Import window reads, by its ending.
-    ImportFile(&'static str),
+    /// Pick the file the Import window reads, by the endings it may have.
+    ImportFile(&'static [&'static str]),
+    /// Pick the datasheet a part is made from.
+    PartSheet,
+    /// Pick a symbol or footprint file to add to the project library.
+    LibraryPart,
 }
 
 /// What the chooser takes.
@@ -68,18 +72,22 @@ impl Purpose {
             Self::LoadLibrary | Self::ImportFile(_) => Kind::File,
             Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
             Self::AddSource | Self::ExportFootprint => Kind::Folder,
-            Self::PreviousPackage | Self::RuleProfile => Kind::File,
+            Self::PreviousPackage | Self::RuleProfile | Self::PartSheet | Self::LibraryPart => {
+                Kind::File
+            }
         }
     }
-    /// The file name ending a file row must carry to be listed.
-    fn extension(self) -> &'static str {
+    /// The file name endings of which a file row must carry one to be listed.
+    fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::PreviousPackage => PACKAGE_EXTENSION,
-            Self::ExportSymbol => "kicad_sym",
-            Self::ExportFootprint => LIBRARY_EXTENSION,
-            Self::RuleProfile => "toml",
-            Self::ImportFile(ending) => ending,
-            _ => LIBRARY_EXTENSION,
+            Self::PreviousPackage => &[PACKAGE_EXTENSION],
+            Self::ExportSymbol => &["kicad_sym"],
+            Self::ExportFootprint => &[LIBRARY_EXTENSION],
+            Self::RuleProfile => &["toml"],
+            Self::ImportFile(endings) => endings,
+            Self::PartSheet => &["pdf"],
+            Self::LibraryPart => &["kicad_sym", "kicad_mod", "schlib", "pcblib"],
+            _ => &[LIBRARY_EXTENSION],
         }
     }
     fn title(self) -> String {
@@ -92,12 +100,15 @@ impl Purpose {
             Self::PreviousPackage => t!("chooser.title.previous_package"),
             Self::RuleProfile => t!("chooser.title.rule_profile"),
             Self::ImportFile(_) => t!("chooser.title.import"),
+            Self::PartSheet => t!("chooser.title.part_sheet"),
+            Self::LibraryPart => t!("chooser.title.library_part"),
         }
     }
     fn file_tip(self) -> String {
         match self {
             Self::PreviousPackage => t!("chooser.package.tip"),
             Self::ExportSymbol => t!("chooser.export_symbol.file.tip"),
+            Self::LibraryPart => t!("chooser.library_part.file.tip"),
             _ => t!("chooser.file.tip"),
         }
     }
@@ -108,6 +119,8 @@ impl Purpose {
             Self::ExportFootprint => t!("chooser.export_footprint.empty"),
             Self::RuleProfile => t!("chooser.empty.profiles"),
             Self::ImportFile(_) => t!("chooser.empty.import"),
+            Self::PartSheet => t!("chooser.empty.part_sheet"),
+            Self::LibraryPart => t!("chooser.empty.library_part"),
             _ => t!("chooser.empty"),
         }
     }
@@ -134,6 +147,10 @@ impl Purpose {
             Self::PreviousPackage => (
                 t!("chooser.choose_package"),
                 t!("chooser.choose_package.tip"),
+            ),
+            Self::LibraryPart => (
+                t!("chooser.library_part.choose"),
+                t!("chooser.library_part.choose.tip"),
             ),
             _ => (t!("chooser.choose_file"), t!("chooser.choose_file.tip")),
         }
@@ -171,7 +188,7 @@ pub(crate) struct Pick {
 }
 
 /// List a folder: folders first, then the files this kind shows, both sorted by name.
-fn list(dir: &Path, kind: Kind, extension: &str) -> Result<Vec<Entry>, String> {
+fn list(dir: &Path, kind: Kind, extensions: &[&str]) -> Result<Vec<Entry>, String> {
     let read = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
     let mut folders = Vec::new();
     let mut files = Vec::new();
@@ -187,7 +204,7 @@ fn list(dir: &Path, kind: Kind, extension: &str) -> Result<Vec<Entry>, String> {
             && Path::new(&name)
                 .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+                .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
         {
             files.push(Entry {
                 name,
@@ -213,8 +230,10 @@ impl State {
     /// Show a folder and its rows; an unreadable folder keeps the old one and says why.
     fn enter(&mut self, dir: PathBuf) {
         let kind = self.purpose.map_or(Kind::Folder, Purpose::kind);
-        let extension = self.purpose.map_or(LIBRARY_EXTENSION, Purpose::extension);
-        match list(&dir, kind, extension) {
+        let extensions = self
+            .purpose
+            .map_or(&[LIBRARY_EXTENSION][..], Purpose::extensions);
+        match list(&dir, kind, extensions) {
             Ok(entries) => {
                 self.typed = dir.to_string_lossy().into_owned();
                 self.dir = dir;
@@ -272,11 +291,12 @@ impl App {
         let mut open = true;
         let mut confirm: Option<String> = None;
         let mut cancel = false;
-        let order = if self.prefs_ui.open || self.project_settings.open {
-            egui::Order::Tooltip
-        } else {
-            egui::Order::Foreground
-        };
+        let order =
+            if self.prefs_ui.open || self.project_settings.open || self.part_draft.open.is_some() {
+                egui::Order::Tooltip
+            } else {
+                egui::Order::Foreground
+            };
         egui::Window::new(purpose.title())
             .id(egui::Id::new("path-chooser"))
             .collapsible(false)

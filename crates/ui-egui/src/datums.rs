@@ -21,6 +21,17 @@ pub(super) fn is_datum(project: &Project, id: Id) -> bool {
 }
 
 impl App {
+    fn hole_label(&self, id: Id) -> String {
+        match self.project.board.holes.iter().find(|h| h.id == id) {
+            Some(h) => t!(
+                "board.datum.hole_at",
+                x = format!("{:.1}", h.position.x),
+                y = format!("{:.1}", h.position.y)
+            ),
+            None => t!("board.datum.free_point"),
+        }
+    }
+
     /// Cross-hair and name for each datum on the board drawing.
     pub(super) fn paint_datums(
         &self,
@@ -56,53 +67,54 @@ impl App {
         }
     }
 
-    fn hole_label(&self, id: Id) -> String {
-        match self.project.board.holes.iter().find(|h| h.id == id) {
-            Some(h) => format!("Hole at {:.1}, {:.1}", h.position.x, h.position.y),
-            None => "Free point".to_owned(),
-        }
-    }
-
     /// The DATUMS group of the board tree: an add row and one row per datum.
     pub(super) fn datums_section(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label(crate::fonts::section_caption("DATUMS").color(self.muted()))
-            .on_hover_text("Named reference points an enclosure can be lined up to.");
+        ui.label(crate::fonts::section_caption(t!("board.datum.section")).color(self.muted()))
+            .on_hover_text(t!("board.datum.section.tip"));
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.add(
                         crate::targets::text_field(&mut self.datum_ui.add_name)
-                            .hint_text("Datum name")
+                            .hint_text(t!("board.datum.name_hint"))
                             .desired_width(90.0),
-                    ).named(&t!("a11y.datum_name"))
-                    .on_hover_text(
-                        "Letters, digits, dash or underscore, up to 32 characters. Each name is used once.",
-                    );
+                    )
+                    .named(&t!("a11y.datum_name"))
+                    .on_hover_text(t!("board.datum.add_name.tip"));
                     let selected = self
                         .datum_ui
                         .add_hole
-                        .map_or_else(|| "Free point".to_owned(), |h| self.hole_label(h));
+                        .map_or_else(|| t!("board.datum.free_point"), |h| self.hole_label(h));
                     egui::ComboBox::from_id_salt("datum-add-hole")
                         .selected_text(selected)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.datum_ui.add_hole, None, "Free point")
-                                .on_hover_text("Place the datum at the middle of the board.");
+                            ui.selectable_value(
+                                &mut self.datum_ui.add_hole,
+                                None,
+                                t!("board.datum.free_point"),
+                            )
+                            .on_hover_text(t!("board.datum.free_point_add.tip"));
                             for h in self.project.board.holes.clone() {
+                                let label = t!(
+                                    "board.datum.hole_at",
+                                    x = format!("{:.1}", h.position.x),
+                                    y = format!("{:.1}", h.position.y)
+                                );
                                 ui.selectable_value(
                                     &mut self.datum_ui.add_hole,
                                     Some(h.id),
-                                    format!("Hole at {:.1}, {:.1}", h.position.x, h.position.y),
+                                    label,
                                 )
-                                .on_hover_text("The datum sits at this hole and follows it.");
+                                .on_hover_text(t!("board.datum.hole_follow.tip"));
                             }
                         })
                         .response.named(&t!("a11y.add_datum_at"))
-                        .on_hover_text("Where the new datum goes: on a drilled hole, or free.");
+                        .on_hover_text(t!("board.datum.add_at.tip"));
                     if ui
-                        .button("Add datum")
-                        .on_hover_text("Adds the datum. Undo takes it away again.")
+                        .button(t!("board.datum.add"))
+                        .on_hover_text(t!("board.datum.add.tip"))
                         .clicked()
                     {
                         let name = self.datum_ui.add_name.trim().to_owned();
@@ -121,8 +133,7 @@ impl App {
                 });
                 if self.project.board.datums.is_empty() {
                     ui.label(
-                        crate::fonts::caption("No datums yet. Name one and press Add datum.")
-                            .color(self.muted()),
+                        crate::fonts::caption(t!("board.datum.empty")).color(self.muted()),
                     );
                 }
                 for d in self.project.board.datums.clone() {
@@ -133,14 +144,14 @@ impl App {
                                 self.selected == Some(d.id),
                                 format!("{} · {:.1}, {:.1}", d.name, pos.x, pos.y),
                             )
-                            .on_hover_text("Select this datum to edit it in Properties.")
+                            .on_hover_text(t!("board.datum.row_select.tip"))
                             .clicked()
                         {
                             self.select(Some(d.id));
                         }
                         if ui
                             .tap_button("\u{d7}")
-                            .on_hover_text("Take this datum off the board.")
+                            .on_hover_text(t!("board.datum.row_remove.tip"))
                             .clicked()
                         {
                             self.run("board.datum_remove", json!({"id": d.id}));
@@ -170,35 +181,44 @@ impl App {
             self.datum_ui.y = pos.y;
         }
         ui.label(crate::fonts::title(&d.name));
-        ui.label(crate::fonts::caption(format!("Datum · stable ID {id}")).color(self.muted()));
+        ui.label(
+            crate::fonts::caption(t!("board.datum.stable_id", id = id.to_string()))
+                .color(self.muted()),
+        );
         ui.add_space(8.0);
-        ui.label("Name");
+        ui.label(t!("board.datum.name"));
         ui.add(crate::targets::text_field(&mut self.datum_ui.name))
             .named(&t!("a11y.datum_name"))
-            .on_hover_text("The name written into the enclosure files.");
+            .on_hover_text(t!("board.datum.name_files.tip"));
         if ui
-            .button("Rename")
-            .on_hover_text("Gives the datum the name typed above.")
+            .button(t!("board.datum.rename"))
+            .on_hover_text(t!("board.datum.rename.tip"))
             .clicked()
         {
             let name = self.datum_ui.name.trim().to_owned();
             self.run("board.datum_rename", json!({"id": id, "name": name}));
         }
         ui.add_space(8.0);
-        ui.label("Position · mm");
+        ui.label(t!("board.datum.position_heading"));
         ui.horizontal(|ui| {
-            ui.label("X");
-            ui.add(crate::number_entry::localized_active(egui::DragValue::new(&mut self.datum_ui.x).speed(0.1), 3))
-                .named(&t!("a11y.datum_x"))
-                .on_hover_text("Set where the datum sits across the board, in millimetres. It must stay on the board.");
-            ui.label("Y");
-            ui.add(crate::number_entry::localized_active(egui::DragValue::new(&mut self.datum_ui.y).speed(0.1), 3))
-                .named(&t!("a11y.datum_y"))
-                .on_hover_text("Set where the datum sits up the board, in millimetres. It must stay on the board.");
+            ui.label(t!("board.datum.x"));
+            ui.add(crate::number_entry::localized_active(
+                egui::DragValue::new(&mut self.datum_ui.x).speed(0.1),
+                3,
+            ))
+            .named(&t!("a11y.datum_x"))
+            .on_hover_text(t!("board.datum.x.tip"));
+            ui.label(t!("board.datum.y"));
+            ui.add(crate::number_entry::localized_active(
+                egui::DragValue::new(&mut self.datum_ui.y).speed(0.1),
+                3,
+            ))
+            .named(&t!("a11y.datum_y"))
+            .on_hover_text(t!("board.datum.y.tip"));
         });
         if ui
-            .button("Move")
-            .on_hover_text("Puts the datum at the position typed above and lets go of any hole.")
+            .button(t!("board.datum.move"))
+            .on_hover_text(t!("board.datum.move.tip"))
             .clicked()
         {
             let (x, y) = (self.datum_ui.x, self.datum_ui.y);
@@ -208,28 +228,29 @@ impl App {
             );
         }
         ui.add_space(8.0);
-        ui.label("Follow hole");
+        ui.label(t!("board.datum.follow_hole"));
         let mut pick = d.hole;
         egui::ComboBox::from_id_salt("datum-follow-hole")
             .selected_text(
                 d.hole
-                    .map_or_else(|| "Free point".to_owned(), |h| self.hole_label(h)),
+                    .map_or_else(|| t!("board.datum.free_point"), |h| self.hole_label(h)),
             )
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut pick, None, "Free point")
-                    .on_hover_text("Keep the datum where it is, tied to nothing.");
+                ui.selectable_value(&mut pick, None, t!("board.datum.free_point"))
+                    .on_hover_text(t!("board.datum.free_point_inspector.tip"));
                 for h in self.project.board.holes.clone() {
-                    ui.selectable_value(
-                        &mut pick,
-                        Some(h.id),
-                        format!("Hole at {:.1}, {:.1}", h.position.x, h.position.y),
-                    )
-                    .on_hover_text("Move the datum to this hole's centre and follow it.");
+                    let label = t!(
+                        "board.datum.hole_at",
+                        x = format!("{:.1}", h.position.x),
+                        y = format!("{:.1}", h.position.y)
+                    );
+                    ui.selectable_value(&mut pick, Some(h.id), label)
+                        .on_hover_text(t!("board.datum.hole_inspector.tip"));
                 }
             })
             .response
             .named(&t!("a11y.follow_hole"))
-            .on_hover_text("Tie the datum to a drilled hole so it moves with the hole.");
+            .on_hover_text(t!("board.datum.follow_hole.tip"));
         if pick != d.hole {
             match pick {
                 Some(hole) => {
@@ -245,8 +266,8 @@ impl App {
         }
         ui.add_space(10.0);
         if ui
-            .button("Remove")
-            .on_hover_text("Takes this datum off the board. Undo brings it back.")
+            .button(t!("board.datum.remove"))
+            .on_hover_text(t!("board.datum.remove.tip"))
             .clicked()
         {
             self.run("board.datum_remove", json!({"id": id}));

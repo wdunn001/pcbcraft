@@ -233,6 +233,38 @@ pub fn drill_tool_counts(p: &Project) -> Result<BTreeMap<(u64, u64, bool), usize
     Ok(tools)
 }
 
+/// One drill chart tool with every hit at that diameter, span and plating.
+pub(crate) struct DrillToolGroup {
+    /// Chart tool number starting at one.
+    pub number: usize,
+    pub d_um: u64,
+    pub span_um: u64,
+    pub plated: bool,
+    pub hits: Vec<DrillHit>,
+}
+
+/// Groups drill hits the same way as the drill chart CSV and the drill file writer.
+pub(crate) fn drill_tool_groups(p: &Project) -> Result<Vec<DrillToolGroup>, String> {
+    let hits = collect_drill_hits(p)?;
+    let counts = drill_tool_counts(p)?;
+    let mut groups = Vec::with_capacity(counts.len());
+    for (index, ((d_um, span_um, plated), _)) in counts.iter().enumerate() {
+        let tool_hits: Vec<DrillHit> = hits
+            .iter()
+            .copied()
+            .filter(|h| h.d_um == *d_um && h.span_um == *span_um && h.plated == *plated)
+            .collect();
+        groups.push(DrillToolGroup {
+            number: index + 1,
+            d_um: *d_um,
+            span_um: *span_um,
+            plated: *plated,
+            hits: tool_hits,
+        });
+    }
+    Ok(groups)
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Ap {
     Circle(u64),
@@ -1439,6 +1471,7 @@ fn mask_paste_project() -> Result<Project, String> {
                     clearance: None,
                     mask_margin: Some(0.1),
                     paste_margin: Some(-0.02),
+                    keepouts: Vec::new(),
                 }),
                 raw_source: String::new(),
                 unsupported: vec![],

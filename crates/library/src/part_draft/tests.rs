@@ -1,0 +1,281 @@
+//! Drafts of four real parts, with facts copied from their public datasheets.
+//!
+//! # Rules
+//! - The page text here is a list of the facts, not the makers' text.
+//!
+//! # Dependencies
+//! - crates/library/fixtures/part_draft/
+use super::{
+    AcceptError, DraftFamily, IssueLevel, PackageField as F, PartDraft, Review, Section, SheetText,
+    Span, accept, check, draft_footprint, preview, uses_maker_land,
+};
+use crate::{FootprintDefinition, PinKind};
+
+type Outcome = Result<(), String>;
+
+const INA180: &str = include_str!("../../fixtures/part_draft/ina180a1.json");
+const LM358: &str = include_str!("../../fixtures/part_draft/lm358.json");
+const TPS62130: &str = include_str!("../../fixtures/part_draft/tps62130.json");
+const WROOM: &str = include_str!("../../fixtures/part_draft/esp32-wroom-32e.json");
+
+fn read(json: &str) -> Result<PartDraft, String> {
+    serde_json::from_str(json).map_err(|e| e.to_string())
+}
+
+/// Page text that holds exactly the facts of a draft on the pages it names.
+fn facts(draft: &PartDraft) -> SheetText {
+    let mut pages = vec![String::new(); draft.sheet.pages as usize];
+    let mut put = |page: Option<u32>, text: String| {
+        if let Some(slot) = page.and_then(|p| pages.get_mut(p as usize - 1)) {
+            slot.push_str(&text);
+            slot.push('\n');
+        }
+    };
+    for pin in &draft.pins {
+        put(pin.page, format!("{} {}", pin.number, pin.name));
+    }
+    put(
+        draft.package.family.page,
+        draft.package.family.quote.clone(),
+    );
+    put(
+        draft.package.pin_count.page,
+        format!("{} pins", draft.package.pin_count.value.unwrap_or(0)),
+    );
+    for field in F::PACKAGE.into_iter().chain(F::LAND) {
+        let fact = draft.field(field);
+        let words: Vec<String> = fact
+            .value
+            .iter()
+            .flat_map(Span::numbers)
+            .map(|n| n.to_string())
+            .collect();
+        put(fact.page, words.join(" "));
+    }
+    SheetText::new(pages)
+}
+
+fn all_ticked(draft: &PartDraft) -> Review {
+    let mut review = Review::default();
+    for section in Section::ALL {
+        review.set(draft, section, true);
+    }
+    review
+}
+
+fn blocks(draft: &PartDraft, text: &SheetText) -> Vec<&'static str> {
+    check(draft, text)
+        .into_iter()
+        .filter(|i| i.level == IssueLevel::Block)
+        .map(|i| i.code)
+        .collect()
+}
+
+fn pad(footprint: &FootprintDefinition, number: &str) -> Result<(f64, f64, f64, f64), String> {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    footprint
+        .pads
+        .iter()
+        .find(|p| p.number == number)
+        .map(|p| {
+            (
+                round(p.position.x),
+                round(p.position.y),
+                round(p.size.x),
+                round(p.size.y),
+            )
+        })
+        .ok_or_else(|| format!("no pad {number}"))
+}
+
+/// Drop the maker's land pattern, so the pads are worked out.
+fn without_land(mut draft: PartDraft) -> PartDraft {
+    draft.land = Default::default();
+    draft
+}
+
+#[test]
+fn four_real_parts_pass_every_check_and_are_accepted() -> Outcome {
+    for (json, pads) in [(INA180, 5), (LM358, 8), (TPS62130, 17), (WROOM, 39)] {
+        let draft = read(json)?;
+        let text = facts(&draft);
+        let issues = check(&draft, &text);
+        assert!(issues.is_empty(), "{}: {issues:#?}", draft.mpn);
+        let part = accept(&draft, &text, &all_ticked(&draft)).map_err(|e| e.to_string())?;
+        assert_eq!(part.footprint.pads.len(), pads);
+        assert_eq!(part.symbol.pins.len(), pads);
+        assert_eq!(part.part.footprint, part.footprint.name);
+        let mut numbered = part.part.clone();
+        numbered.id = 1;
+        numbered.validate().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[test]
+fn maker_patterns_land_where_the_drawings_put_them() -> Outcome {
+    let sot = draft_footprint(&read(INA180)?)?;
+    assert_eq!(pad(&sot, "1")?, (-1.3, -0.95, 1.1, 0.6));
+    assert_eq!(pad(&sot, "3")?, (-1.3, 0.95, 1.1, 0.6));
+    assert_eq!(pad(&sot, "4")?, (1.3, 0.95, 1.1, 0.6));
+    assert_eq!(pad(&sot, "5")?, (1.3, -0.95, 1.1, 0.6));
+    let soic = draft_footprint(&read(LM358)?)?;
+    assert_eq!(pad(&soic, "4")?, (-2.7, 1.905, 1.55, 0.6));
+    assert_eq!(pad(&soic, "8")?, (2.7, -1.905, 1.55, 0.6));
+    let qfn = draft_footprint(&read(TPS62130)?)?;
+    assert_eq!(pad(&qfn, "5")?, (-0.75, 1.4, 0.24, 0.6));
+    assert_eq!(pad(&qfn, "13")?, (0.75, -1.4, 0.24, 0.6));
+    assert_eq!(pad(&qfn, "EP")?, (0.0, 0.0, 1.68, 1.68));
+    // The drawing states 17.5 mm between the columns, 16.51 mm along them and 3.285 mm from the
+    // left edge to the first bottom pad.
+    let module = draft_footprint(&read(WROOM)?)?;
+    assert_eq!(pad(&module, "1")?, (-8.75, -5.26, 1.5, 0.9));
+    assert_eq!(pad(&module, "14")?, (-8.75, 11.25, 1.5, 0.9));
+    assert_eq!(pad(&module, "15")?, (3.285 - 9.0, 12.5, 0.9, 1.5));
+    assert_eq!(pad(&module, "25")?, (8.75, 11.25, 1.5, 0.9));
+    assert_eq!(pad(&module, "38")?, (8.75, -5.26, 1.5, 0.9));
+    assert_eq!(pad(&module, "39")?, (-1.5, 2.46, 3.7, 3.7));
+    Ok(())
+}
+
+#[test]
+fn a_missing_land_pattern_is_worked_out_close_to_the_makers() -> Outcome {
+    for (json, outer) in [(INA180, 3.7), (LM358, 6.95), (TPS62130, 3.4)] {
+        let draft = without_land(read(json)?);
+        assert!(!uses_maker_land(&draft));
+        let issues = check(&draft, &facts(&draft));
+        assert!(issues.is_empty(), "{}: {issues:#?}", draft.mpn);
+        let (x, _, length, width) = pad(&draft_footprint(&draft)?, "1")?;
+        let reach = 2.0 * x.abs() + length;
+        assert!((reach - outer).abs() < 0.35, "{} {reach}", draft.mpn);
+        assert!(width >= 0.2, "{} {width}", draft.mpn);
+    }
+    Ok(())
+}
+
+#[test]
+fn nothing_is_accepted_before_every_section_is_ticked() -> Outcome {
+    let mut draft = read(INA180)?;
+    let text = facts(&draft);
+    assert!(matches!(
+        accept(&draft, &text, &Review::default()),
+        Err(AcceptError::NotReviewed(open)) if open.len() == 3
+    ));
+    let review = all_ticked(&draft);
+    // A change after the tick reopens that section and the pads that follow from it.
+    draft.package.body_x.quote = "changed".into();
+    assert!(matches!(
+        accept(&draft, &text, &review),
+        Err(AcceptError::NotReviewed(open)) if open == [Section::Package, Section::Land]
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_value_without_a_page_or_not_on_its_page_blocks() -> Outcome {
+    let mut draft = read(INA180)?;
+    let text = facts(&draft);
+    draft.package.pitch.page = None;
+    assert!(blocks(&draft, &text).contains(&"no_page"));
+    let mut draft = read(INA180)?;
+    draft.package.pitch.value = Some(Span::exact(0.9));
+    draft.package.pitch.page = Some(41);
+    assert_eq!(blocks(&draft, &text), ["not_on_page"]);
+    // A person who has looked can overrule the text search; the note stays.
+    draft.package.pitch.confirmed = true;
+    assert!(blocks(&draft, &text).is_empty());
+    assert_eq!(check(&draft, &text).len(), 1);
+    draft.package.pitch.page = Some(99);
+    assert_eq!(blocks(&draft, &text), ["page_missing"]);
+    Ok(())
+}
+
+#[test]
+fn pins_that_disagree_with_the_package_block() -> Outcome {
+    let mut draft = read(INA180)?;
+    let text = facts(&draft);
+    let last = draft.pins.pop().ok_or("pins")?;
+    assert!(blocks(&draft, &text).contains(&"pin_count"));
+    draft.pins.push(last.clone());
+    draft.pins.push(last);
+    assert!(blocks(&draft, &text).contains(&"pin_twice"));
+    let mut draft = read(TPS62130)?;
+    draft.pins.pop();
+    let text = facts(&draft);
+    assert!(blocks(&draft, &text).contains(&"no_exposed_pin"));
+    Ok(())
+}
+
+#[test]
+fn sizes_that_contradict_each_other_block() -> Outcome {
+    let wrong = |json: &str, field: F, value: f64| -> Result<Vec<&'static str>, String> {
+        let mut draft = read(json)?;
+        draft.field_mut(field).value = Some(Span::exact(value));
+        Ok(blocks(&draft, &facts(&draft)))
+    };
+    assert!(wrong(LM358, F::Pitch, 2.54)?.contains(&"pitch_too_long"));
+    assert!(wrong(LM358, F::LeadSpanX, 3.0)?.contains(&"span_inside_body"));
+    assert!(wrong(LM358, F::LandSpanX, 3.0)?.contains(&"pads_miss_leads"));
+    assert!(wrong(LM358, F::PadWidth, 1.4)?.contains(&"footprint"));
+    assert!(wrong(TPS62130, F::LandExposedX, 3.2)?.contains(&"exposed_too_big"));
+    assert!(wrong(TPS62130, F::Height, 0.0)?.contains(&"bad_size"));
+    Ok(())
+}
+
+#[test]
+fn a_ground_pin_marked_as_input_is_pointed_out() -> Outcome {
+    let mut draft = read(INA180)?;
+    draft.pins[1].kind = PinKind::Input;
+    let issues = check(&draft, &facts(&draft));
+    assert_eq!(issues.len(), 1);
+    assert_eq!((issues[0].code, issues[0].pin), ("power_kind", Some(1)));
+    Ok(())
+}
+
+#[test]
+fn a_dip_gets_holes_that_fit_its_leads() -> Outcome {
+    let mut draft = without_land(read(LM358)?);
+    draft.package.family.value = Some(DraftFamily::Dip);
+    for (field, size) in [
+        (F::Pitch, 2.54),
+        (F::BodyX, 6.35),
+        (F::BodyY, 9.6),
+        (F::LeadSpanX, 7.62),
+        (F::LeadWidth, 0.53),
+    ] {
+        draft.field_mut(field).value = Some(Span::exact(size));
+    }
+    let issues = check(&draft, &facts(&draft));
+    assert!(issues.is_empty(), "{issues:#?}");
+    let footprint = draft_footprint(&draft)?;
+    assert_eq!(pad(&footprint, "1")?, (-3.81, -3.81, 1.4, 1.4));
+    assert_eq!(
+        footprint.pads[0].drill.as_ref().map(|d| d.size.x),
+        Some(0.8)
+    );
+    Ok(())
+}
+
+#[test]
+fn an_empty_draft_previews_nothing_and_does_not_fail() {
+    let draft = PartDraft::default();
+    assert_eq!(preview(&draft), (None, None));
+    assert!(!blocks(&draft, &SheetText::default()).is_empty());
+}
+
+#[test]
+fn a_typed_size_reads_back_as_it_is_shown() {
+    for (typed, shown) in [
+        ("0.95", "0.95"),
+        ("1,45 - 1,75", "1.45 to 1.75"),
+        ("up to 1.75", "up to 1.75"),
+        ("1.75 max", "up to 1.75"),
+        ("0.8 / 0.9 / 1", "0.8 to 0.9 to 1"),
+    ] {
+        let span = Span::parse(typed);
+        assert_eq!(span.map(|s| s.text()).as_deref(), Some(shown), "{typed}");
+        assert_eq!(Span::parse(shown), span);
+    }
+    assert_eq!(Span::parse("wide"), None);
+    assert_eq!(Span::parse("1 2 3 4"), None);
+}

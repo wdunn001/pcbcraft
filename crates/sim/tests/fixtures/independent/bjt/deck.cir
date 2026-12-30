@@ -1,0 +1,7 @@
+* NPN bias point, independent reference deck
+.include bjt.lib
+V1 vcc 0 10
+RB vcc b 1MEG
+RC vcc c 1k
+Q1 c b 0 QXT3904
+.end

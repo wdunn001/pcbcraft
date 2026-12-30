@@ -1,6 +1,19 @@
 use super::super::*;
 use super::support::*;
 
+fn open_preferences_appearance(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    authoring::tests::tap(ctx, app, "Edit")?;
+    authoring::tests::tap(ctx, app, "Preferences")?;
+    for _ in 0..3 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    Ok(())
+}
+
+fn pick_theme_segment(ctx: &egui::Context, app: &mut App, slot: usize) -> Result<(), String> {
+    tap_dialog_segment(ctx, app, "Theme", slot, 3)
+}
+
 fn open_3d() -> Result<(egui::Context, App, Id), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
@@ -161,10 +174,43 @@ fn a_newcomer_clicks_a_part_in_3d_and_sees_its_properties() -> Result<(), String
         );
     }
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    assert_eq!(app.selected, Some(j1), "a click on J1 selects J1");
+    let j1_fp = app
+        .project
+        .board
+        .footprints
+        .iter()
+        .find(|f| f.component == j1)
+        .map(|f| f.id)
+        .ok_or("J1 should have a footprint on the practice board")?;
+    assert_eq!(
+        app.selected,
+        Some(j1_fp),
+        "a click on J1 in the viewport keeps the footprint id so the tree can mark its row"
+    );
     assert!(
         paints_text(&ctx, &mut app, "5V input")?,
         "the inspector shows J1's value"
+    );
+    let row = format!("components/fp:{j1_fp}");
+    assert!(
+        app.tree.expanded.contains("components"),
+        "the Parts branch opens when J1 is picked in 3D: {:?}",
+        app.tree.expanded
+    );
+    assert_eq!(
+        app.tree.cursor.as_deref(),
+        Some(row.as_str()),
+        "the tree cursor rests on J1's row after a 3D pick"
+    );
+    assert!(
+        app.view3d.has_cached_picture(),
+        "the 3D viewport should paint a cached frame after the pick"
+    );
+    assert_eq!(
+        app.view3d.cached_picture_selection(),
+        Some(j1),
+        "the cached frame should highlight J1 by component id while app.selected stays the footprint id {:?}",
+        app.selected
     );
     Ok(())
 }
@@ -184,6 +230,18 @@ fn a_newcomer_picks_a_part_from_the_layers_tree_in_3d() -> Result<(), String> {
         Some("J1"),
         "a Parts row selects the part in 3D too (J1 is {j1}, selected {:?})",
         app.selected
+    );
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.view3d.has_cached_picture(),
+        "the 3D viewport should paint a cached frame after a tree pick"
+    );
+    assert_eq!(
+        app.view3d.cached_picture_selection(),
+        Some(j1),
+        "the cached frame should highlight J1 by component id after a Layers row click"
     );
     Ok(())
 }
@@ -544,21 +602,17 @@ fn a_newcomer_with_many_missing_models_still_sees_the_board() -> Result<(), Stri
 fn a_newcomer_looks_from_the_top_and_resets_the_3d_view() -> Result<(), String> {
     let (ctx, mut app, _j1) = open_3d()?;
     app.view3d.yaw = 0.3;
-    tap_id(
-        &ctx,
-        &mut app,
-        "button:Top view. Look straight down at the board.",
-    )?;
+    super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, 1, 4)?;
     assert!(
-        (app.view3d.yaw + std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+        (app.view3d.yaw - crate::board3d::VIEW_CARDINAL_YAW).abs() < 1e-9,
         "Top view looks straight down at the board"
     );
+    assert!(
+        (app.view3d.pitch - crate::board3d::VIEW_TOP_PITCH).abs() < 1e-9,
+        "Top view pitch matches the preset"
+    );
     app.view3d.yaw = 0.9;
-    tap_id(
-        &ctx,
-        &mut app,
-        "button:Reset view. Fit the whole board in the window again.",
-    )?;
+    tap_id(&ctx, &mut app, "icon:board3d-fit")?;
     assert!(
         (app.view3d.yaw - 0.9).abs() > 1e-9,
         "Reset view frames the board again"
@@ -810,7 +864,7 @@ fn make_j1_a_marked_ic(app: &mut App, j1: Id) -> Result<(), String> {
     Ok(())
 }
 
-const PART_MARKING: &str = "button:Show or hide the part number or value printed on the top of ";
+const PART_MARKING: &str = "button:Marking";
 
 #[test]
 fn a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off() -> Result<(), String> {
@@ -935,11 +989,77 @@ fn a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d() -> Result<(), S
     Ok(())
 }
 
+fn board3d_env<'a>(app: &'a App) -> crate::board3d::Env<'a> {
+    let highlight = app
+        .selected
+        .map(|id| app.project.footprint(id).map(|f| f.component).unwrap_or(id));
+    crate::board3d::Env {
+        project: &app.project,
+        revision: app.revision,
+        selected: highlight,
+        bg: app.surface(),
+        muted: app.muted(),
+        design_dir: None,
+        message: None,
+    }
+}
+
+/// Sum of per-channel distances from an sRGB triplet after tone mapping.
+fn colour_distance(p: egui::Color32, rgb: [u8; 3]) -> u32 {
+    let [r, g, b, _] = p.to_array();
+    u32::from(r.abs_diff(rgb[0])) + u32::from(g.abs_diff(rgb[1])) + u32::from(b.abs_diff(rgb[2]))
+}
+
+/// Default soldermask and FR4 colours from the 3D raster (`board3d/raster.rs`).
+const DEFAULT_MASK_SRGB: [u8; 3] = [23, 86, 52];
+const FR4_BOARD_SRGB: [u8; 3] = [186, 158, 102];
+
+/// How many pixels change when the view-only outline band is painted on.
+fn edge_band_pixel_gain(app: &App, ctx: &egui::Context) -> Result<usize, String> {
+    let env = board3d_env(app);
+    let with = app
+        .view3d
+        .themed_picture(ctx, &env, [400, 400], true, true)
+        .ok_or("the 3D view has no board")?;
+    let without = app
+        .view3d
+        .themed_picture(ctx, &env, [400, 400], true, false)
+        .ok_or("the 3D view has no board")?;
+    Ok(with
+        .pixels
+        .iter()
+        .zip(without.pixels.iter())
+        .filter(|(left, right)| left != right)
+        .count())
+}
+
+/// How much a fixed backdrop pixel darkens when the soft ground shadow is on.
+fn backdrop_shadow_gain(app: &App, ctx: &egui::Context) -> Result<i32, String> {
+    let env = board3d_env(app);
+    let with = app
+        .view3d
+        .themed_picture(ctx, &env, [240, 200], true, true)
+        .ok_or("the 3D view has no board")?;
+    let without = app
+        .view3d
+        .themed_picture(ctx, &env, [240, 200], false, true)
+        .ok_or("the 3D view has no board")?;
+    Ok(crate::board3d::backdrop_shadow_luminance_gain(
+        &with, &without,
+    ))
+}
+
 /// How many pixels of the current 3D picture are painted in the assembly mark colour.
 fn mark_pixels(app: &App) -> Result<usize, String> {
+    let edge = [
+        crate::theme::CanvasColors::DARK.board_edge.r(),
+        crate::theme::CanvasColors::DARK.board_edge.g(),
+        crate::theme::CanvasColors::DARK.board_edge.b(),
+    ];
+    let thickness = app.project.board.thickness;
     let picture = app
         .view3d
-        .still_picture(400, 400)
+        .still_picture(400, 400, edge, thickness)
         .ok_or("the 3D view has no board")?;
     Ok(picture
         .pixels
@@ -1044,6 +1164,477 @@ fn a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view() -> Result<(), String> {
     assert!(
         !slab_covers(&app, far_end)?,
         "the board is open along the whole slot"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opens_3d_and_sees_the_outline_band_and_ground_shadow() -> Result<(), String> {
+    let (ctx, app, _) = open_3d()?;
+    assert!(
+        app.view3d.outline_band_triangles() > 0,
+        "opening the 3D tab should build the view-only gold outline band"
+    );
+    assert!(
+        !app.view3d.outline_rings.is_empty(),
+        "opening the 3D tab should fill carved outline rings for the ground shadow"
+    );
+    assert!(
+        edge_band_pixel_gain(&app, &ctx)? > 30,
+        "the painted board should show more theme edge pixels when the outline band is on"
+    );
+    assert!(
+        backdrop_shadow_gain(&app, &ctx)? > 3,
+        "the soft shadow should darken a backdrop pixel beside the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_switches_theme_on_the_3d_tab_and_the_outline_edge_changes() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let dark_token = theme::CanvasColors::DARK.board_edge;
+    let dark_pic = {
+        let env = board3d_env(&app);
+        app.view3d
+            .themed_picture(&ctx, &env, [400, 400], true, true)
+            .ok_or("the 3D view has no board")?
+    };
+    let dark = edge_band_pixel_gain(&app, &ctx)?;
+    assert!(dark > 30, "the dark theme should paint the edge band");
+    open_preferences_appearance(&ctx, &mut app)?;
+    pick_theme_segment(&ctx, &mut app, 1)?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.change_tab(Tab::Board3d);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let light_token = theme::CanvasColors::LIGHT.board_edge;
+    assert!(!theme::tokens(&ctx).is_dark(), "the theme is now light");
+    assert_ne!(
+        dark_token, light_token,
+        "the edge token should change with the theme"
+    );
+    let light = edge_band_pixel_gain(&app, &ctx)?;
+    assert!(
+        light > 30,
+        "the light theme should still paint more edge pixels when the band is on"
+    );
+    let light_pic = {
+        let env = board3d_env(&app);
+        app.view3d
+            .themed_picture(&ctx, &env, [400, 400], true, true)
+            .ok_or("the 3D view has no board")?
+    };
+    let theme_diff = dark_pic
+        .pixels
+        .iter()
+        .zip(light_pic.pixels.iter())
+        .filter(|(left, right)| left != right)
+        .count();
+    assert!(
+        theme_diff > 30,
+        "the edge frame should look different in light and dark themes"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_at_a_wide_window_sees_a_compact_angle_strip_on_the_top_row() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Board3d);
+    let ctx = egui::Context::default();
+    let size = egui::Vec2::new(1400.0, 900.0);
+    for _ in 0..5 {
+        super::support::frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let viewport = app.view3d.rect;
+    let angle = ctx
+        .memory(|m| m.area_rect(egui::Id::new("layout-3d-view-angle-card")))
+        .ok_or("the angle preset card should be on screen")?;
+    let toggles = ctx
+        .memory(|m| m.area_rect(egui::Id::new("layout-view-toggles")))
+        .ok_or("the view toggle card should be on screen")?;
+    assert!(
+        angle.width() < viewport.width() * 0.55,
+        "the preset strip should float compact at the upper left, not span the viewport"
+    );
+    assert!(
+        !angle.intersects(toggles),
+        "the preset strip and view card must not overlap at a wide window size"
+    );
+    assert!(
+        (toggles.min.y - angle.min.y).abs() < 6.0,
+        "the view card should stay on the top row when the presets are compact"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_isometric_top_bottom_and_front_from_one_control() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let default = (app.view3d.yaw, app.view3d.pitch);
+    for (slot, pitch) in [
+        (1, crate::board3d::VIEW_TOP_PITCH),
+        (2, crate::board3d::VIEW_BOTTOM_PITCH),
+        (3, crate::board3d::VIEW_FRONT_PITCH),
+        (0, default.1),
+    ] {
+        super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, slot, 4)?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        if slot == 0 {
+            assert!(
+                (app.view3d.yaw - default.0).abs() < 0.02
+                    && (app.view3d.pitch - default.1).abs() < 0.02,
+                "Isometric returns to the default angle"
+            );
+        } else {
+            assert!(
+                (app.view3d.yaw - crate::board3d::VIEW_CARDINAL_YAW).abs() < 0.02,
+                "cardinal view {slot} sets yaw"
+            );
+            assert!(
+                (app.view3d.pitch - pitch).abs() < 0.02,
+                "cardinal view {slot} sets pitch"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_hides_the_parts_in_3d_and_sees_only_the_bare_board() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    assert!(
+        app.view3d.body_part_count() > 0,
+        "the practice board starts with part bodies"
+    );
+    tap_id(&ctx, &mut app, "checkbox:Parts")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.view3d.body_part_count(),
+        0,
+        "turning Parts off removes component bodies from the mesh"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_turns_four_times_and_the_isometric_preset_still_matches() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    app.view3d.fit();
+    let (yaw0, pitch0) = (app.view3d.yaw, app.view3d.pitch);
+    assert_eq!(
+        app.view3d.view_angle_preset(),
+        Some(0),
+        "the default fitted view is isometric"
+    );
+    for _ in 0..4 {
+        tap_id(&ctx, &mut app, "icon:board3d-turn")?;
+        for _ in 0..2 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+    }
+    let yaw_same = {
+        let mut d = (app.view3d.yaw - yaw0).rem_euclid(std::f64::consts::TAU);
+        if d > std::f64::consts::PI {
+            d -= std::f64::consts::TAU;
+        }
+        d.abs() < 0.02
+    };
+    assert!(
+        yaw_same && (app.view3d.pitch - pitch0).abs() < 0.02,
+        "four quarter turns return the same camera angle"
+    );
+    assert_eq!(
+        app.view3d.view_angle_preset(),
+        Some(0),
+        "the isometric preset still highlights after a full turn"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_zooms_the_3d_view_from_the_corner_fab() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let before = app.view3d.dist;
+    tap_id(&ctx, &mut app, "icon:board3d-zoom-in")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let after_in = app.view3d.dist;
+    assert!(
+        after_in < before,
+        "Zoom in moves the camera closer to the board"
+    );
+    tap_id(&ctx, &mut app, "icon:board3d-zoom-out")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.view3d.dist > after_in,
+        "Zoom out moves the camera farther from the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_toggles_silk_copper_and_mask_in_3d() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let labels = ["Silk", "Copper", "Mask"];
+    for (i, label) in labels.iter().enumerate() {
+        let kind = match *label {
+            "Silk" => pcbcraft_io::PartKind::SilkTop,
+            "Copper" => pcbcraft_io::PartKind::CopperTop,
+            "Mask" => pcbcraft_io::PartKind::MaskTop,
+            _ => continue,
+        };
+        assert!(
+            app.view3d.mesh_includes_layer(kind),
+            "the practice board should show {label} before it is toggled"
+        );
+        if *label == "Mask" {
+            super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, 1, 4)?;
+            for _ in 0..3 {
+                frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+            }
+            let env = board3d_env(&app);
+            let picture = app
+                .view3d
+                .themed_picture(&ctx, &env, [400, 400], false, false)
+                .ok_or("the board should paint from the Top preset")?;
+            let centre = 200 * 400 + 200;
+            let top = picture.pixels[centre];
+            assert!(
+                colour_distance(top, DEFAULT_MASK_SRGB) < colour_distance(top, FR4_BOARD_SRGB),
+                "with Mask on the bare board top should read solder mask, not FR4"
+            );
+        }
+        let before = [
+            app.view3d.show_silk,
+            app.view3d.show_copper,
+            app.view3d.show_mask,
+        ][i];
+        tap_id(&ctx, &mut app, &format!("checkbox:{label}"))?;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        let after = [
+            app.view3d.show_silk,
+            app.view3d.show_copper,
+            app.view3d.show_mask,
+        ][i];
+        assert_ne!(
+            before, after,
+            "tapping {label} toggles whether that layer is shown"
+        );
+        assert_eq!(
+            app.view3d.mesh_includes_layer(kind),
+            after,
+            "the rebuilt mesh {label} visibility matches the checkbox"
+        );
+        if *label == "Mask" && !after {
+            for _ in 0..3 {
+                frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+            }
+            let env = board3d_env(&app);
+            let picture = app
+                .view3d
+                .themed_picture(&ctx, &env, [400, 400], false, false)
+                .ok_or("the board should repaint after Mask is turned off")?;
+            let centre = 200 * 400 + 200;
+            let top = picture.pixels[centre];
+            assert!(
+                colour_distance(top, FR4_BOARD_SRGB) < colour_distance(top, DEFAULT_MASK_SRGB),
+                "with Mask off the bare board top should read FR4, not solder mask"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reads_the_3d_hint_until_the_first_drag() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    assert!(
+        paints_text(&ctx, &mut app, "Drag to turn the board.")?,
+        "the drag hint shows before the first orbit"
+    );
+    let centre = app.view3d.rect.center();
+    drag(&ctx, &mut app, centre, egui::vec2(40.0, 0.0));
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.view3d.hint_seen,
+        "the first drag dismisses the hint for this session"
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "Drag to turn the board.")?,
+        "the drag hint text is gone after the first orbit"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_can_return_to_isometric_after_orbiting_the_board() -> Result<(), String> {
+    let (ctx, mut app, _) = open_3d()?;
+    let default = (app.view3d.yaw, app.view3d.pitch);
+    let centre = app.view3d.rect.center();
+    drag(&ctx, &mut app, centre, egui::vec2(80.0, 40.0));
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        (app.view3d.yaw - default.0).abs() > 0.05 || (app.view3d.pitch - default.1).abs() > 0.05,
+        "the drag leaves a non-preset angle"
+    );
+    super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, 0, 4)?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        (app.view3d.yaw - default.0).abs() < 0.02 && (app.view3d.pitch - default.1).abs() < 0.02,
+        "Isometric applies again after a free orbit"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_never_sees_overlap_between_preset_and_view_cards_across_window_widths()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Board3d);
+    let ctx = egui::Context::default();
+    let angle_id = egui::Id::new("layout-3d-view-angle-card");
+    let toggles_id = egui::Id::new("layout-view-toggles");
+    let none = egui::Modifiers::NONE;
+    for width in (1000u16..=1400).step_by(16) {
+        let size = egui::Vec2::new(f32::from(width), 680.0);
+        for _ in 0..5 {
+            super::support::frame_at(&ctx, &mut app, size, vec![], none);
+        }
+        let angle = ctx
+            .memory(|m| m.area_rect(angle_id))
+            .ok_or_else(|| format!("the angle preset card should be on screen at width {width}"))?;
+        let toggles = ctx
+            .memory(|m| m.area_rect(toggles_id))
+            .ok_or_else(|| format!("the view toggle card should be on screen at width {width}"))?;
+        assert!(
+            !angle.intersects(toggles),
+            "the preset strip and view card must not overlap at width {width}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_at_the_minimum_window_size_clicks_every_3d_angle_preset_without_overlap()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Board3d);
+    let ctx = egui::Context::default();
+    let size = egui::Vec2::new(1000.0, 680.0);
+    for _ in 0..5 {
+        super::support::frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let angle_id = egui::Id::new("layout-3d-view-angle-card");
+    let toggles_id = egui::Id::new("layout-view-toggles");
+    let angle = ctx
+        .memory(|m| m.area_rect(angle_id))
+        .ok_or("the angle preset card should be on screen")?;
+    let toggles = ctx
+        .memory(|m| m.area_rect(toggles_id))
+        .ok_or("the view toggle card should be on screen")?;
+    assert!(
+        !angle.intersects(toggles),
+        "the preset strip and view card must not overlap at the minimum window size"
+    );
+    for slot in 0..4 {
+        super::support::tap_segment(&ctx, &mut app, "3D view", 0.0, f32::INFINITY, slot, 4)?;
+        for _ in 0..2 {
+            super::support::frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+        }
+        assert_eq!(
+            app.view3d.view_angle_preset(),
+            Some(slot),
+            "preset slot {slot} should apply at the minimum window size"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_a_narrow_window_toggles_silk_from_the_show_menu() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Board3d);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let size = egui::Vec2::new(320.0, 900.0);
+    let mut click = |name: &str| -> Result<(), String> {
+        let none = egui::Modifiers::NONE;
+        for _ in 0..3 {
+            super::support::frame_at(&ctx, &mut app, size, vec![], none);
+        }
+        let out = super::support::frame_at(&ctx, &mut app, size, vec![], none);
+        let bounds = out
+            .platform_output
+            .accesskit_update
+            .and_then(|update| {
+                update
+                    .nodes
+                    .into_iter()
+                    .find(|(_, node)| node.label() == Some(name))
+                    .and_then(|(_, node)| node.bounds())
+            })
+            .ok_or_else(|| format!("{name} should be on the narrow screen"))?;
+        assert!(
+            bounds.x1 <= f64::from(size.x),
+            "{name} should be inside the narrow window"
+        );
+        let at = egui::pos2(
+            ((bounds.x0 + bounds.x1) / 2.0) as f32,
+            ((bounds.y0 + bounds.y1) / 2.0) as f32,
+        );
+        super::support::frame_at(
+            &ctx,
+            &mut app,
+            size,
+            vec![egui::Event::PointerMoved(at)],
+            none,
+        );
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: none,
+            };
+            super::support::frame_at(&ctx, &mut app, size, vec![press], none);
+        }
+        Ok(())
+    };
+    click("Show")?;
+    click("Silk")?;
+    assert!(
+        !app.view3d.show_silk,
+        "the menu switches the silk layer off"
     );
     Ok(())
 }

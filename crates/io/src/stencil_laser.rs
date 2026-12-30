@@ -129,9 +129,8 @@ fn board_content_bounds(p: &Project) -> (Point, Point) {
     };
     for fp in &p.board.footprints {
         for pad in &fp.pads {
-            if let Some(pos) = fp.pad_position(&pad.number) {
-                extend(&mut min, &mut max, pos);
-            }
+            let pos = fp.pad_world_position(pad);
+            extend(&mut min, &mut max, pos);
         }
     }
     for t in &p.board.tracks {

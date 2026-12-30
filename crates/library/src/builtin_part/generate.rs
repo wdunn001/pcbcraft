@@ -111,6 +111,8 @@ fn symbol_keywords(file: &PartFile) -> String {
         "ic_mcu" => "microcontroller",
         "ic_regulator" => "regulator",
         "led" => "led",
+        "ic_logic" => "logic",
+        "connector" => "connector",
         _ => "",
     };
     [file.part.keywords.as_str(), file.part.mpn.as_str(), kind]

@@ -8,6 +8,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/e2e/support.rs
 use super::super::*;
+use super::board::right_click;
 use super::support::*;
 use crate::authoring::Draft;
 use pcbcraft_library::Graphic;
@@ -651,7 +652,7 @@ fn a_newcomer_sees_a_quality_badge_beside_each_project_footprint() -> Result<(),
     );
     let _tall = TallScope::enter();
     show_tooltips_immediately(&ctx);
-    app.open_library_collections();
+    app.open_library_sources();
     app.library.editor.mode = 0;
     let mut badge_at = painted_quality_errors_badge_at(&ctx, &mut app)?;
     if badge_at.is_none() {
@@ -856,6 +857,356 @@ fn a_newcomer_gives_a_footprint_a_3d_box_body() -> Result<(), String> {
     assert!(
         !box_body(&app)?,
         "clearing Box body removes the 3D box body"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drags_a_drawing_shape_and_its_handle() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Draw rectangle")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, -1.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let before = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing from the draft")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-0.5, -1.0))?;
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(-0.5, -1.0),
+        Point::new(0.5, 0.0),
+    )?;
+    let after_body = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging the body")?;
+    assert_eq!(
+        after_body.0,
+        before.0.offset(Point::new(1.0, 1.0)),
+        "dragging the shape moves both corners together"
+    );
+    assert_eq!(
+        after_body.1,
+        before.1.offset(Point::new(1.0, 1.0)),
+        "dragging the shape moves both corners together"
+    );
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(after_body.1.x, after_body.1.y),
+        Point::new(after_body.1.x + 1.0, after_body.1.y),
+    )?;
+    let after_handle = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging a handle")?;
+    assert_eq!(after_handle.0, after_body.0);
+    assert_eq!(
+        after_handle.1,
+        after_body.1.offset(Point::new(1.0, 0.0)),
+        "dragging the opposite-corner handle stretches the rectangle"
+    );
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(-3.0, -2.0),
+        Point::new(-2.0, -2.0),
+    )?;
+    let after_empty_drag = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging from empty canvas")?;
+    assert_eq!(
+        after_empty_drag,
+        (
+            after_handle.0.offset(Point::new(1.0, 0.0)),
+            after_handle.1.offset(Point::new(1.0, 0.0)),
+        ),
+        "dragging from empty canvas still moves the selected shape"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_selects_a_pad_on_the_canvas_and_sees_its_fields() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    app.preferences.reduced_motion = true;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    let pad_pos = app
+        .library
+        .editor
+        .draft
+        .as_ref()
+        .and_then(|d| match d {
+            Draft::Footprint(f) => f.pads.first().map(|p| p.position),
+            _ => None,
+        })
+        .ok_or("default footprint pad missing")?;
+    authoring::tests::library_world_click(&ctx, &mut app, pad_pos)?;
+    assert!(
+        paints_text(&ctx, &mut app, "Copper size")?,
+        "clicking a pad on the canvas opens its form fields without tapping the row"
+    );
+    let output = authoring::tests::frame(&ctx, &mut app, vec![]);
+    assert!(
+        output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text() == "Pad 1 · Plated through-hole"
+                && t.galley.job.sections.first().is_some_and(|x|
+                    x.format.color == egui::Color32::from_rgb(255, 214, 102)))),
+        "the selected pad's row is highlighted"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Pad 1 · Plated through-hole")?;
+    assert!(
+        !paints_text(&ctx, &mut app, "Copper size")?,
+        "tapping the row header collapses the canvas-revealed pad row"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_draws_library_shapes_with_rubber_band_preview() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Draw line")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let baseline = authoring::tests::library_canvas_line_segments(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, 0.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, 0.0))?;
+    let preview = authoring::tests::library_canvas_line_segments(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the line tool paints a rubber-band preview before the second click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, 0.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft.graphics.iter().any(|g| matches!(
+            g.primitive,
+            Graphic::Line {
+                start,
+                end,
+                ..
+            } if start == Point::new(-2.0, 0.0) && end == Point::new(2.0, 0.0)
+        )),
+        "the second click commits the line"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw circle")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, -3.0))?;
+    let baseline = authoring::tests::library_canvas_circle_strokes(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, -3.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, -3.0))?;
+    let preview = authoring::tests::library_canvas_circle_strokes(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the circle tool paints a rubber-band preview before the second click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, -3.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Circle { center, radius, .. }
+                if *center == Point::new(0.0, -3.0) && (*radius - 2.0).abs() < 1e-6
+        )),
+        "two clicks commit a circle"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw arc")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(-3.0, 1.0))?;
+    let baseline = authoring::tests::library_canvas_open_paths(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-3.0, 1.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-1.0, 2.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let preview = authoring::tests::library_canvas_open_paths(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the arc tool paints a path preview before the third click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Arc {
+                start,
+                mid,
+                end,
+                ..
+            } if *start == Point::new(-3.0, 1.0)
+                && *mid == Point::new(-1.0, 2.0)
+                && *end == Point::new(1.0, 1.0)
+        )),
+        "three clicks commit an arc with the chosen points"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw polyline")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let baseline = authoring::tests::library_canvas_open_paths(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, 4.0))?;
+    let preview = authoring::tests::library_canvas_open_paths(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the polyline tool paints a path preview before the next click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, 4.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, 4.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Polyline { points, .. }
+                if points.as_slice()
+                    == [
+                        Point::new(0.0, 3.0),
+                        Point::new(2.0, 4.0),
+                        Point::new(-2.0, 4.0),
+                    ]
+        )),
+        "clicking the first point again closes the polyline"
+    );
+    Ok(())
+}
+
+fn draft_symbol_graphics(
+    draft: &pcbcraft_library::SymbolDefinition,
+) -> impl Iterator<Item = &Graphic> {
+    draft.graphics.iter().map(|g| &g.primitive)
+}
+
+#[test]
+fn a_newcomer_rotates_and_deletes_pins_and_pads_from_the_canvas() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Pin")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let angle_before = authoring::tests::draft_symbol(&app)?.pins[0].angle;
+    authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    key(&ctx, &mut app, egui::Key::R);
+    let angle_after = authoring::tests::draft_symbol(&app)?.pins[0].angle;
+    assert_eq!(
+        angle_after,
+        (angle_before + 90.0).rem_euclid(360.0),
+        "R rotates the selected pin ninety degrees"
+    );
+    authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert!(
+        authoring::tests::draft_symbol(&app)?.pins.is_empty(),
+        "Delete removes the selected pin"
+    );
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    let pad_pos = app
+        .library
+        .editor
+        .draft
+        .as_ref()
+        .and_then(|d| match d {
+            Draft::Footprint(f) => f.pads.first().map(|p| p.position),
+            _ => None,
+        })
+        .ok_or("pad missing")?;
+    authoring::tests::library_world_click(&ctx, &mut app, pad_pos)?;
+    authoring::tests::library_world_hover(&ctx, &mut app, pad_pos)?;
+    let rot_before = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads[0].rotation,
+        _ => return Err("footprint draft missing".into()),
+    };
+    key(&ctx, &mut app, egui::Key::R);
+    let rot_after = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads[0].rotation,
+        _ => return Err("footprint draft missing".into()),
+    };
+    assert_eq!(
+        rot_after,
+        (rot_before + 90.0).rem_euclid(360.0),
+        "R rotates the selected pad ninety degrees"
+    );
+    let pads_before = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads.len(),
+        _ => return Err("footprint draft missing".into()),
+    };
+    authoring::tests::library_world_hover(&ctx, &mut app, pad_pos)?;
+    key(&ctx, &mut app, egui::Key::Delete);
+    let pads_after = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads.len(),
+        _ => return Err("footprint draft missing".into()),
+    };
+    assert_eq!(
+        pads_after,
+        pads_before.saturating_sub(1),
+        "Delete removes the selected pad"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_pans_zooms_and_fits_the_library_editor_canvas() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    let zoom_fit = app.library.editor.camera.zoom;
+    let center_fit = app.library.editor.camera.center;
+    authoring::tests::library_canvas_wheel(&ctx, &mut app, 12.0)?;
+    assert!(
+        (app.library.editor.camera.zoom - zoom_fit).abs() > 0.01,
+        "scrolling over the canvas changes the zoom"
+    );
+    let rect = app.library.editor.canvas_rect.ok_or("canvas missing")?;
+    authoring::tests::library_canvas_middle_drag(
+        &ctx,
+        &mut app,
+        rect.center(),
+        rect.center() + egui::vec2(40.0, -25.0),
+    )?;
+    assert!(
+        (app.library.editor.camera.center.x - center_fit.x).abs() > 1e-6
+            || (app.library.editor.camera.center.y - center_fit.y).abs() > 1e-6,
+        "middle drag pans the canvas"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    assert!(
+        (app.library.editor.camera.zoom - zoom_fit).abs() < 0.05,
+        "Fit restores the fitted zoom after pan and scroll"
+    );
+    assert!(
+        (app.library.editor.camera.center.x - center_fit.x).abs() < 1e-6
+            && (app.library.editor.camera.center.y - center_fit.y).abs() < 1e-6,
+        "Fit restores the view centre after a pan"
     );
     Ok(())
 }
@@ -1439,12 +1790,12 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    app.open_library_collections();
+    app.open_library_sources();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert_eq!(
         app.tab,
         Tab::Library,
-        "the Collections page is in the Library tab"
+        "the Sources page is in the Library tab"
     );
     tap_id(&ctx, &mut app, "button:New symbol")?;
     assert!(
@@ -1456,19 +1807,19 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
         library_workspace::Page::Edit,
         "New symbol opens the editor on the Edit page"
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
     assert_eq!(
         app.libws.page,
-        library_workspace::Page::Collections,
-        "the Collections tab comes back to browsing"
+        library_workspace::Page::Sources,
+        "the Sources tab comes back to browsing"
     );
     tap_id(&ctx, &mut app, "button:New footprint")?;
     assert!(
         matches!(app.library.editor.draft, Some(Draft::Footprint(_))),
         "New footprint starts a package draft"
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    app.library.editor.mode = 0;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    tap_id(&ctx, &mut app, "button:Built in parts")?;
     tap_id(&ctx, &mut app, "button:Original starter symbols")?;
     assert!(
         paints_text_tall(&ctx, &mut app, "Place in schematic >")?,
@@ -1478,26 +1829,45 @@ fn a_newcomer_switches_between_the_library_and_the_editor() -> Result<(), String
 }
 
 #[test]
-fn a_newcomer_browses_component_libraries_from_the_library_tab() -> Result<(), String> {
+fn a_newcomer_reaches_parts_and_sources_from_the_library_menu() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
-    app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     app.change_tab(Tab::Schematic);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.region().left_tab = "library".to_owned();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
-        scrolled_to_left(&ctx, &mut app, "Browse component libraries")?,
-        "the browse link is at the end of the list, below the connector series"
+        !scrolled_to_left(&ctx, &mut app, "Browse component libraries")?,
+        "the parts list has no browse link"
     );
-    tap_id(&ctx, &mut app, "button:Browse component libraries →")?;
-    assert_eq!(
-        app.tab,
-        Tab::Library,
-        "the browse link opens the Library tab, where the libraries are read and edited"
+    for (item, page) in [
+        ("Library sources", library_workspace::Page::Sources),
+        ("Library parts", library_workspace::Page::Overview),
+    ] {
+        app.change_tab(Tab::Schematic);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        authoring::tests::open_page(&ctx, &mut app, item)?;
+        assert!(
+            app.tab == Tab::Library && app.libws.page == page,
+            "Library > {item} opens that page"
+        );
+    }
+    app.change_tab(Tab::Schematic);
+    app.run("view.library_sources", json!({}));
+    assert!(
+        app.tab == Tab::Library && app.libws.page == library_workspace::Page::Sources,
+        "the command list opens Library sources too"
     );
+    for command in ["view.library_sources", "view.library_parts"] {
+        app.home_open = true;
+        app.run(command, json!({}));
+        assert!(
+            !app.home_open,
+            "{command} leaves the start screen, so its page is the one showing"
+        );
+    }
     Ok(())
 }
 
@@ -1516,10 +1886,10 @@ fn a_newcomer_exports_their_edited_part_to_a_file() -> Result<(), String> {
             "the edited symbol lives in the project library"
         );
     }
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     assert!(
         paints_text(&ctx, &mut app, "This project's definitions")?,
-        "the project library list is on the Collections page"
+        "the project library list is on the Sources page"
     );
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-newcomer-export-{}.kicad_sym",
@@ -1585,10 +1955,10 @@ fn a_newcomer_exports_a_part_with_unknown_nodes_and_loses_none_of_them() -> Resu
             .map_err(|e| e.to_string())?;
     }
     app.refresh();
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     // The page grows as the browser's folder read lands; type only once the
     // export box is painted and switched on.
-    waits_for_collections(&ctx, &mut app)?;
+    waits_for_sources(&ctx, &mut app)?;
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-lossless-symbol-{}.kicad_sym",
         std::process::id()
@@ -1628,11 +1998,11 @@ fn a_newcomer_exports_a_footprint_and_keeps_its_pad_details_and_extra_nodes() ->
             .map_err(|e| e.to_string())?;
     }
     app.refresh();
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
     let folder = std::env::temp_dir().join(format!("pcbcraft-lossless-fp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    waits_for_collections(&ctx, &mut app)?;
+    waits_for_sources(&ctx, &mut app)?;
     authoring::tests::tap(&ctx, &mut app, "Export")?;
     assert!(app.chooser_open(), "Export opens the folder chooser");
     chooser_goes_to(&ctx, &mut app, &folder)?;
@@ -1656,6 +2026,19 @@ fn a_newcomer_exports_a_footprint_and_keeps_its_pad_details_and_extra_nodes() ->
 /// Draw frames until the collection browser has read its folders.
 fn waits_for_collections(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     waits_for_library_read(ctx, app)
+}
+
+/// Draw frames until the Sources page has listed its sources.
+fn waits_for_sources(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    let listed = waits_until(ctx, app, |app| {
+        app.library.sources.is_some() && app.library.pending.is_none()
+    });
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    if listed {
+        Ok(())
+    } else {
+        Err("the sources were never listed".into())
+    }
 }
 
 /// Keeps the folder list of a story away from the real user configuration:
@@ -1686,7 +2069,7 @@ fn libraries_page(
     let mut app = App::create(shared.clone(), Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
-    app.open_library_collections();
+    app.open_library_browse();
     waits_for_collections(&ctx, &mut app)?;
     Ok((own, shared, app, ctx))
 }
@@ -1711,7 +2094,7 @@ fn a_newcomer_adds_a_folder_picks_its_library_and_searches_it() -> Result<(), St
         "adding the folder reports back: {}",
         app.library.notice
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
+    tap_id(&ctx, &mut app, "button:fixtures")?;
     waits_for_collections(&ctx, &mut app)?;
     let (added_path, collection_name) = app
         .library
@@ -1732,7 +2115,7 @@ fn a_newcomer_adds_a_folder_picks_its_library_and_searches_it() -> Result<(), St
         .ok_or("the lm358 collection from the added folder is missing from the list")?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Library path"),
-        "Collections shows no typed library path box"
+        "Sources shows no typed library path box"
     );
     tap_id(&ctx, &mut app, "combobox:Library source")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -1785,7 +2168,7 @@ fn a_newcomer_narrows_the_shown_library_entries_and_clears_the_filter() -> Resul
 }
 
 /// A new empty folder under the temp folder, for a story that saves and picks files.
-fn story_folder(name: &str) -> Result<std::path::PathBuf, String> {
+pub(super) fn story_folder(name: &str) -> Result<std::path::PathBuf, String> {
     let folder = std::env::temp_dir().join(format!("pcbcraft-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -1805,7 +2188,7 @@ fn chooser_saves_export_file(
 }
 
 /// The chooser window shows `folder`: type it into the path box and press Go.
-fn chooser_goes_to(
+pub(super) fn chooser_goes_to(
     ctx: &egui::Context,
     app: &mut App,
     folder: &std::path::Path,
@@ -1828,8 +2211,8 @@ fn a_newcomer_saves_a_collection_file_and_loads_it_back() -> Result<(), String> 
     app.refresh();
     let ctx = egui::Context::default();
     authoring::tests::tap(&ctx, &mut app, "Save")?;
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Save library")?;
     assert!(app.chooser_open(), "Save library opens the chooser");
     chooser_goes_to(&ctx, &mut app, &folder)?;
@@ -1876,8 +2259,8 @@ fn a_newcomer_is_told_why_a_collection_file_would_not_load() -> Result<(), Strin
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     chooser_goes_to(&ctx, &mut app, &folder)?;
     tap_id(&ctx, &mut app, "button:broken.pcbcraft-lib")?;
@@ -1897,8 +2280,8 @@ fn a_newcomer_cancels_the_chooser_and_nothing_changes() -> Result<(), String> {
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     assert!(app.chooser_open());
     tap_id(&ctx, &mut app, "button:Cancel")?;
@@ -1916,8 +2299,8 @@ fn a_newcomer_closes_the_load_chooser_with_escape_from_the_path_field() -> Resul
     let mut app = App::create(shared, Preferences::default(), None, Some("symbol-editor"));
     app.refresh();
     let ctx = egui::Context::default();
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "tab:Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Load library")?;
     assert!(
         app.chooser_open(),
@@ -1954,7 +2337,7 @@ fn a_newcomer_switches_the_collection_between_symbols_and_footprints_and_names_a
     tap_id(&ctx, &mut app, "button:Symbols")?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Footprint export folder"),
-        "Collections has no typed footprint export folder box"
+        "Sources has no typed footprint export folder box"
     );
     Ok(())
 }
@@ -1965,8 +2348,8 @@ fn a_newcomer_cancels_a_symbol_export_chooser_without_writing() -> Result<(), St
     authoring::tests::clear_symbol_draft(&mut app);
     type_into(&ctx, &mut app, "textinput:Name", "CancelExport")?;
     authoring::tests::tap(&ctx, &mut app, "Save")?;
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-cancel-export-{}.kicad_sym",
         std::process::id()
@@ -2003,11 +2386,11 @@ fn a_newcomer_exports_a_symbol_without_typing_a_path() -> Result<(), String> {
         let session = shared.lock().map_err(|_| "session unavailable")?;
         assert_eq!(session.project.library.symbols.len(), 1);
     }
-    authoring::tests::tap(&ctx, &mut app, "Collections")?;
-    waits_for_collections(&ctx, &mut app)?;
+    authoring::tests::tap(&ctx, &mut app, "Sources")?;
+    waits_for_sources(&ctx, &mut app)?;
     assert!(
         !on_screen(&ctx, &mut app, "textinput:Symbol export file"),
-        "Collections has no typed symbol export path box"
+        "Sources has no typed symbol export path box"
     );
     let export_file = std::env::temp_dir().join(format!(
         "pcbcraft-chooser-export-{}.kicad_sym",
@@ -2133,5 +2516,686 @@ fn a_newcomer_publishes_a_part_and_installs_it_from_a_registry_folder() -> Resul
     );
     let _ = std::fs::remove_dir_all(&registry);
     let _ = std::fs::remove_dir_all(&dest);
+    Ok(())
+}
+
+fn open_online_library(
+    recorded: &str,
+    sample_design: bool,
+) -> Result<(pcbcraft_mcp::SharedSession, App, egui::Context), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    if sample_design {
+        app.tool_call("sample_design", json!({}));
+    }
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Turn on Open library")?;
+    use_recorded_library(&mut app, recorded)?;
+    Ok((shared, app, ctx))
+}
+
+fn wait_online_worker(ctx: &egui::Context, app: &mut App) {
+    waits_until(ctx, app, |app| !app.dock_worker_busy());
+}
+
+const R_SMALL_CARD: &str = "button:R_Small, Open library \u{b7} CC-BY-SA #.#";
+
+/// Import an open-library card from its context menu Import row.
+fn import_open_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<(), String> {
+    pick_from_card_menu(ctx, app, card_gate_id, "button:Import")
+}
+
+/// Right-click a library card and press the row `row_gate_id` of its menu.
+///
+/// Only a control on the menu's own layer counts: the Library tab has an Import button of its
+/// own, which acts on the part that is open there and not on this card.
+fn pick_from_card_menu(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+    row_gate_id: &str,
+) -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let pos = control_center(ctx, app, card_gate_id)?;
+    right_click(ctx, app, pos);
+    let row_pos = super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.layer.order == egui::Order::Foreground
+                && c.rect.height() >= 1.0
+                && c.id.as_deref() == Some(row_gate_id)
+        })
+        .min_by(|a, b| {
+            let da = (a.rect.center() - pos).length_sq();
+            let db = (b.rect.center() - pos).length_sq();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|c| c.rect.center())
+        .ok_or_else(|| format!("{row_gate_id} is not in the menu of {card_gate_id}"))?;
+    tap_at(ctx, app, row_pos)
+}
+
+/// True when the card itself carries the Imported badge. Licence notices under the list also
+/// start with that word, so only the exact badge text on the card's own row counts.
+fn card_shows_imported(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_gate_id: &str,
+) -> Result<bool, String> {
+    const HALF_ROW: f32 = 48.0;
+    let _tall = TallScope::enter();
+    let card = control_center(ctx, app, card_gate_id)?;
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let badge = egui::Rect::from_min_size(text.pos, text.galley.size());
+            text.galley.text() == "Imported"
+                && shape.clip_rect.contains_rect(badge)
+                && (badge.center().y - card.y).abs() < HALF_ROW
+        } else {
+            false
+        }
+    }))
+}
+
+/// Open the R_Small card in the Library tab and press the Import that acts on the open part.
+///
+/// Searches by the exact name: that tab lists footprints too, and "resistor" finds so many
+/// of them that this card falls below the visible part of the list.
+fn import_r_small_from_library_tab(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    app.change_tab(Tab::Library);
+    app.region().left_tab = "library".to_owned();
+    search_open_library(ctx, app, "R_Small")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let pos = control_center(ctx, app, R_SMALL_CARD)?;
+    double_click_at(ctx, app, pos)?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    tap_library_workspace_import(ctx, app)?;
+    wait_online_worker(ctx, app);
+    Ok(())
+}
+
+fn search_open_library(ctx: &egui::Context, app: &mut App, query: &str) -> Result<(), String> {
+    app.part_search = query.into();
+    assert!(
+        waits_until(ctx, app, |app| app.online_settled()),
+        "the open library search should finish: {}",
+        app.part_sources_state()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_finds_a_resistor_online_and_places_it_on_the_layout() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("layout-resistor", false)?;
+    let none = egui::Modifiers::NONE;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.dock.hide_project = true;
+    frame(&ctx, &mut app, vec![], none);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    frame(&ctx, &mut app, vec![], none);
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "online cards show source and licence: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Open library")?,
+        "the source name is on the card"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "CC-BY-SA")?,
+        "the licence is on the card"
+    );
+    let pos = control_center(
+        &ctx,
+        &mut app,
+        "button:R_Small, Open library \u{b7} CC-BY-SA #.#",
+    )?;
+    double_click_at(&ctx, &mut app, pos)?;
+    wait_online_worker(&ctx, &mut app);
+    let session = shared.lock().map_err(|_| "session")?;
+    assert_eq!(
+        session.project.board.footprints.len(),
+        1,
+        "double click on the layout places the footprint: {}",
+        app.message
+    );
+    assert_eq!(
+        session.project.components.len(),
+        1,
+        "the schematic gains the part too"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clicks_an_online_card_three_times_quickly_and_gets_one_part() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("layout-triple-click", false)?;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.dock.hide_project = true;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    let pos = control_center(&ctx, &mut app, R_SMALL_CARD)?;
+    double_click_at(&ctx, &mut app, pos)?;
+    tap_at(&ctx, &mut app, pos)?;
+    wait_online_worker(&ctx, &mut app);
+    let session = shared.lock().map_err(|_| "session")?;
+    assert_eq!(
+        session.project.board.footprints.len(),
+        1,
+        "three quick clicks on one card place one footprint: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_part_and_sees_where_its_licence_is_recorded() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-licence", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "the online list answers: {}",
+        app.message
+    );
+    let before: std::collections::BTreeSet<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let added: Vec<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .filter(|s| !before.contains(&s.name))
+        .collect();
+    assert_eq!(
+        added.len(),
+        1,
+        "import adds one symbol to the project library"
+    );
+    assert_eq!(
+        added[0].name, "R",
+        "the R_Small online card imports the R symbol definition"
+    );
+    assert!(
+        app.project
+            .library
+            .notices
+            .iter()
+            .any(|n| n.contains("CC-BY-SA")),
+        "the licence is recorded with the part: {:?}",
+        app.project.library.notices
+    );
+    app.part_search = "resistor".into();
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.online_settled()),
+        "the open library search should finish: {}",
+        app.part_sources_state()
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the card then shows Imported"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_works_offline_with_parts_already_imported() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("offline-import", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    // Save the chip's folder listing while online, but not its file: asking the source
+    // directly draws no card, and a drawn card would fetch the file for its picture.
+    let source = app
+        .part_sources
+        .open()
+        .ok_or("the open library should be on")?;
+    let chips = pcbcraft_library::sources::PartSource::search(source.as_ref(), "STM32F103R8")
+        .map_err(|e| e.to_string())?;
+    assert!(
+        chips.iter().any(|p| p.mpn == "STM32F103R8Tx"),
+        "the open library knows the chip while online"
+    );
+    let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let dir = std::env::temp_dir().join(format!(
+        "pcbcraft-open-{}-offline-import",
+        std::process::id()
+    ));
+    app.use_open_source(Box::new(sources::CacheOnly), Some(dir));
+    app.part_sources_offline_for_test(flag.clone());
+    app.part_search = "resistor".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    assert!(
+        on_screen(&ctx, &mut app, R_SMALL_CARD),
+        "cached parts still list offline"
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the cached card shows Imported after the first import"
+    );
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "re-importing from the Library tab says it is already in the library"
+    );
+    app.part_search = "zeppelin_nonexistent_xyz".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    app.part_search = "STM32F103R8".into();
+    waits_until(&ctx, &mut app, |app| app.online_settled());
+    assert!(
+        waits_for_text(&ctx, &mut app, "STM32F103R8Tx")?,
+        "the offline cache should still list the STM32 part"
+    );
+    const STM32_CARD: &str = "button:STM#F#R#Tx, Open library \u{b7} CC-BY-SA #.#";
+    import_open_library_card(&ctx, &mut app, STM32_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert_eq!(
+        app.message,
+        "no connection to the open library, and MCU_ST_STM32F1.kicad_symdir/STM32F103R8Tx.kicad_sym is not saved on this computer yet (Online parts are read from this computer only for now.)",
+        "importing a part that is not cached offline reports the open-library offline error"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_both_when_a_part_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("keep-both", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    assert!(
+        !card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "a different part with the same symbol name is not treated as imported"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a taken name opens the choice window"
+    );
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.message.contains("R_2"),
+        "the status line names the symbol the engine stored: {}",
+        app.message
+    );
+    let names: Vec<_> = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    assert!(
+        names.iter().any(|n| n == "R_2"),
+        "keep both adds the part under a new name: {names:?}"
+    );
+    let count = app.project.library.symbols.len();
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "a second import from the Library tab is idempotent"
+    );
+    assert_eq!(
+        app.project.library.symbols.len(),
+        count,
+        "re-import does not add another symbol"
+    );
+    assert!(
+        card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "after keep both the online card shows Imported, not Not in project"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_is_asked_again_after_undoing_keep_both() -> Result<(), String> {
+    let (_shared, mut app, ctx) = open_online_library("keep-both-undo", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    let library_before = app.project.library.clone();
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    assert_ne!(
+        app.project.library, library_before,
+        "keep both adds the part: {}",
+        app.message
+    );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.library, library_before,
+        "one undo takes the imported part out again"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "the name is still taken, so the choice window opens again: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.library, library_before,
+        "nothing is added before a choice is made"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_replaces_a_part_when_importing_over_a_taken_name() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("replace-clash", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.description = "placeholder".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Replace")?;
+    wait_online_worker(&ctx, &mut app);
+    let r = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("the library should still hold R")?;
+    assert_ne!(
+        r.description, "placeholder",
+        "replace overwrites the existing symbol"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_footprint_clash_copy_when_a_footprint_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a different footprint with the same name opens the choice window"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "Another footprint")?,
+        "the dialog names a footprint clash for {fp_name}"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let saved = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the footprint should stay in the library after cancel")?;
+    assert_eq!(
+        saved.description, "Different package",
+        "cancel leaves the edited footprint in the library"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_replaces_a_footprint_when_import_clashes() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash-replace", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Replace")?;
+    wait_online_worker(&ctx, &mut app);
+    let saved = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the footprint name should stay after replace")?;
+    assert_ne!(
+        saved.description, "Different package",
+        "replace overwrites the edited footprint"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_both_footprints_when_import_clashes() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("footprint-clash-keep", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let fp = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name.starts_with("R_"))
+        .ok_or("import should add a resistor footprint")?
+        .clone();
+    let fp_name = fp.name.clone();
+    let mut changed = fp;
+    changed.description = "Different package".into();
+    app.run("library.footprint.upsert", json!({"definition": changed}));
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(app.dock_import_conflict_open());
+    tap_id(&ctx, &mut app, "button:Keep both")?;
+    wait_online_worker(&ctx, &mut app);
+    let kept = app
+        .project
+        .library
+        .footprints
+        .iter()
+        .find(|f| f.name == fp_name)
+        .ok_or("the original footprint name should remain")?;
+    assert_eq!(
+        kept.description, "Different package",
+        "keep both leaves the edited footprint alone"
+    );
+    assert!(
+        app.project.library.footprints.len() >= 2,
+        "keep both should add another footprint"
+    );
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("the R symbol should remain")?;
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == sym.footprint),
+        "the symbol should point at a stored footprint after keep both"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_an_imported_part_with_its_footprint() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-then-place", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    let sym = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "R")
+        .ok_or("import should add the R symbol")?;
+    let fp_name = sym.footprint.clone();
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name == fp_name),
+        "the symbol footprint field must name a stored footprint"
+    );
+    // Place on board is in a card's menu on the Layout tab only.
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    app.part_search.clear();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    pick_from_card_menu(
+        &ctx,
+        &mut app,
+        "button:R, From this project",
+        "button:Place on board",
+    )?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let session = shared.lock().map_err(|_| "session")?;
+    let c = session
+        .project
+        .components
+        .last()
+        .ok_or("placing from the project card should add a part")?;
+    assert!(
+        c.library_footprint.is_some(),
+        "placing from the project card must attach the library footprint"
+    );
+    assert_eq!(session.project.board.footprints.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_again_after_an_online_update_without_a_clash_window() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("import-after-update", false)?;
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.online_update_settled()),
+        "the online update check should finish"
+    );
+    // The notice names the upstream file, R_Small, which is what the update check goes by.
+    app.online_update_force_available("R_Small", "Device/R_Small");
+    app.start_online_part_update(&ctx, "R_Small", None);
+    assert!(
+        app.dock_worker_busy(),
+        "the update should fetch the part again: {}",
+        app.message
+    );
+    wait_online_worker(&ctx, &mut app);
+    // An imported card has no Import row, so the repeat import goes through the Library tab.
+    import_r_small_from_library_tab(&ctx, &mut app)?;
+    assert!(
+        !app.dock_import_conflict_open(),
+        "a repeat import after an update must not open the clash window: {}",
+        app.message
+    );
+    assert_eq!(
+        app.message, "This part is already in the project library.",
+        "the repeat import finds the updated part in the library"
+    );
+    let _ = shared;
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_cancels_import_when_a_part_name_is_taken() -> Result<(), String> {
+    let (shared, mut app, ctx) = open_online_library("cancel-clash", false)?;
+    let mut other = authoring::new_symbol();
+    other.name = "R".into();
+    other.description = "stays".into();
+    other.pins = vec![];
+    app.run("library.symbol.upsert", json!({"definition": other}));
+    let library_before = app.project.library.clone();
+    search_open_library(&ctx, &mut app, "resistor")?;
+    assert!(waits_for_text(&ctx, &mut app, "R_Small")?);
+    assert!(
+        !card_shows_imported(&ctx, &mut app, R_SMALL_CARD)?,
+        "the placeholder is not the same part as the online card"
+    );
+    import_open_library_card(&ctx, &mut app, R_SMALL_CARD)?;
+    wait_online_worker(&ctx, &mut app);
+    assert!(
+        app.dock_import_conflict_open(),
+        "a taken name opens the choice window: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        app.project.library, library_before,
+        "cancel leaves the project library unchanged"
+    );
+    let _ = shared;
     Ok(())
 }

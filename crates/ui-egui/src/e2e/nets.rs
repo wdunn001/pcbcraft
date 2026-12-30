@@ -246,6 +246,11 @@ fn a_newcomer_hardens_the_junctions_for_the_etcher() -> Result<(), String> {
 }
 #[test]
 fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
+    assert_eq!(
+        pcbcraft_text::format_length_mm(0.127, "mm"),
+        "0.127 mm",
+        "mil-grade widths need a third decimal in millimetres"
+    );
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
@@ -268,7 +273,11 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
     app.select(Some(track));
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let usual = format!("{width:.3} mm · the usual width for Power");
+    let usual = t!(
+        "schematic.object_detail_rows.width_mm_the_usual_width",
+        width = pcbcraft_text::format_length_mm(width, &app.project.unit),
+        name = "Power"
+    );
     assert!(
         paints_text(&ctx, &mut app, &usual)?,
         "the properties panel should say the width came from the net class ({usual}): {}",
@@ -279,17 +288,25 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"id": track, "width": width + 0.1}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let own = format!(
-        "{:.3} mm · chosen for this wire, not the usual {:.3} mm for Power",
-        width + 0.1,
-        width
+    let own = t!(
+        "schematic.object_detail_rows.width_mm_chosen_for_this",
+        width = pcbcraft_text::format_length_mm(width + 0.1, &app.project.unit),
+        width2 = pcbcraft_text::format_length_mm(width, &app.project.unit),
+        name = "Power"
     );
     assert!(
         paints_text(&ctx, &mut app, &own)?,
         "after widening one wire the panel should say it is no longer the class default ({own}): {}",
         app.message
     );
-    let equal = "0.200 mm · the board's usual gap, Power asks no more".to_string();
+    let equal = t!(
+        "schematic.object_detail_rows.value_mm_source",
+        value = pcbcraft_text::format_length_mm(0.2, &app.project.unit),
+        source = t!(
+            "schematic.object_detail_rows.the_board_s_usual_gap",
+            name = "Power"
+        )
+    );
     assert!(
         paints_text(&ctx, &mut app, &equal)?,
         "a class that asks no more than the board should say the gap is the board's ({equal}): {}",
@@ -307,7 +324,14 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"class": class_id, "clearance": 0.35}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let usual_gap = "0.350 mm · the usual gap for Power".to_string();
+    let usual_gap = t!(
+        "schematic.object_detail_rows.value_mm_source",
+        value = pcbcraft_text::format_length_mm(0.35, &app.project.unit),
+        source = t!(
+            "schematic.object_detail_rows.the_usual_gap_for_name",
+            name = "Power"
+        )
+    );
     assert!(
         paints_text(&ctx, &mut app, &usual_gap)?,
         "a stricter class should own the gap note ({usual_gap}): {}",
@@ -325,7 +349,11 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"net_a": net, "net_b": other_id, "clearance": 0.5}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let special = format!("0.500 mm away from {other_name}");
+    let special = t!(
+        "schematic.object_detail_rows.clearance_mm_away_from_v1",
+        clearance = pcbcraft_text::format_length_mm(0.5, &app.project.unit),
+        v1 = other_name.as_str()
+    );
     assert!(
         paints_text(&ctx, &mut app, &special)?,
         "a rule between two named nets should be listed beside the wire ({special}): {}",

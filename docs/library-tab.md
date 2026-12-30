@@ -8,14 +8,29 @@ of the Schematic and Layout tabs for finding and placing parts. Issues #695, #69
 
 - **Left aside:** the same Library browser as everywhere else (search, source and kind filters,
   cards), a little wider. Picking a card, or pressing the open button that shows on a card in
-  the other tabs, opens that part here. The "Browse component libraries" link at the end of the
-  list opens this tab.
+  the other tabs, opens that part here. The menu bar item Library > Library parts opens this page
+  from anywhere.
 - **Centre:** one tab per open part (up to eight) and a Compare tab when two or more are open.
   A part has five pages: Overview, Datasheet, Vendors, 3D model and Edit.
 - **Right aside:** the part's Properties. A part placed in the project edits its manufacturer,
   part number, lifecycle, compliance and supplier numbers there, one undo step per edit. A part
   that is not in the project is read-only and says how to make it editable.
-- **Tool bar:** New part, Edit symbol, Edit footprint, Import, Refresh prices.
+- **Tool bar:** New part, Edit symbol, Edit footprint, Import symbol/footprint file, Generate
+  footprint, Refresh prices. A part from an installed library is copied into the project with
+  Add to project in the part header, and a part from the open library with Import there.
+
+## Sources
+
+The page tabs at the top are Parts and Sources. The menu bar item Library > Library sources opens
+Sources from anywhere. The table lists where parts come from, each with an On switch. Choosing a
+source by its name shows its symbols and footprints under the table:
+
+| Source | What shows |
+| --- | --- |
+| This project | New symbol, New footprint, Generate footprint, Load library, Save library, and the saved definitions with Edit, Place, Export and Remove. |
+| Built in parts | The starter symbols, each with Place in schematic. |
+| Installed libraries, a linked folder | Pick a library, search, filter, preview, Place in schematic, Assign to the selected part, Edit a copy. |
+| Open library, a distributor | A line saying to search it from the parts list on the left. |
 
 ## Pages
 
@@ -61,7 +76,13 @@ beside the old file when needed so folder-relative companion model paths still r
 ## Parts from the open library
 
 With Open library switched on, type a chip number such as STM32F103R8 in the part search and
-click the card. The part is placed with its pins, the package its symbol names, and these fields
+click the card, or use Import on a card to copy the symbol, footprint and 3D model into the
+project library with source and licence notices. Imported cards show an Imported badge. When
+another part already holds the same name, choose Replace, Keep both or Cancel. Import rewrites
+the symbol's linked footprint field to the footprint name stored in the project library so
+later placement from the project card can find the footprint.
+
+The part is placed with its pins, the package its symbol names, and these fields
 when the symbol states them: Manufacturer, MPN, Datasheet and Description. A chip number also
 finds its family library, so the library name is not needed.
 
@@ -243,8 +264,49 @@ A Reflow oven records its soldering area (the work area), rated power, top tempe
 In Manufacture, the Pick and place file row has a Machine dropdown fed by the library. Write job file is available when the machine's declared output dialect has a writer; it does not depend on a machine name. The commands behind all of this are `machine.library_list`, `machine.add`, `machine.install`, `machine.duplicate`, `machine.update_from_library`, `machine.library_save`, `machine.library_hide` and `machine.library_remove`; the job file command is `placement_job.export` (`placement_yy1.export` still works for one release).
 
 
-## Add downloaded file
+## Import a symbol or footprint file
 
-Some sites do not allow apps to fetch their files. Download the symbol or footprint file yourself, open the Library tab of the left aside, and drop the file there. The file joins the project library with the licence note shown under "Add downloaded file" (change it before dropping if you wish), and one undo removes it. PCBCraft contacts no provider.
+**Import symbol/footprint file** on the Library tool bar, or Library > Import symbol or footprint
+file in the menu bar, adds a file you have to this project's library. It works with no part open.
+The dialog holds the licence note, which is kept with the project next to the imported part
+(change it before you choose the file if you wish). Choose file then picks a symbol file or a
+footprint file. A file dropped anywhere on the Library tab, or beside a drawing while the parts
+list shows, is added the same way with the same note. One undo removes it. This is the way in for
+sites that do not allow apps to fetch their files: download the file yourself, then import it.
+PCBCraft contacts no provider.
 
-From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path` or `text` (the file contents, at most 8 MiB) and an optional `notice`.
+The file can be a text symbol or footprint file, or a binary `.SchLib` symbol library or `.PcbLib` footprint library. A binary library may hold many parts; all of them are added in one step.
+
+- Pins keep their number, name, electrical type, unit and place. A pin that the file draws twice under two names becomes one pin with both names.
+- Pads keep their number, shape, size, hole, slot, turn and side. Free pad outlines come across as custom pads.
+- Solid copper drawn over the pads of one number becomes part of that pad. Copper on another layer under it is left out. Copper that belongs to no pad stays a drawing, and such a footprint cannot be placed on the board yet.
+- Solder mask and paste margins become footprint margins when all pads agree.
+- A mechanical layer becomes a courtyard or an assembly drawing only when the file says what the layer is for. Other mechanical layers become plain drawings.
+- The STEP model inside a footprint file is stored with the footprint. The browser build leaves the model out.
+- Vias under a part, keepout shapes, pictures, text frames and symbol text parameters are left out. The message after the import names what was left out.
+
+From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.
+
+## Making a part from its datasheet
+
+When no library holds a distributor part, **Make from datasheet** in the place window opens the
+datasheet beside the values a symbol and a footprint need. The desktop app fetches the file from the
+part's datasheet link. In the browser, or when the link fails, attach the PDF or drop it on the window.
+
+- Three pages hold the values: **Pins**, **Package** and **Pads**. Each value has the datasheet page it
+  came from, and **Show** turns to that page and boxes it.
+- A value with no page cannot be saved. A value that is not in the text of its page needs the **I see it**
+  tick, because drawings and scans can hold numbers the text does not.
+- The checks compare the pieces: every pin is listed once and matches the lead count, the row of leads fits
+  the body, the pads reach the leads, no pads overlap, and a pad under the part has a pin row.
+- With no recommended pattern in the datasheet, leave **Pads** empty. They are worked out from the lead sizes
+  and tolerances by the usual land pattern method.
+- **Save part** works only when nothing is open and all three pages are ticked as compared. A later change drops
+  the tick of that page.
+- Saved parts stay on this computer, or in this browser, and are picked first the next time the same part is placed.
+
+Packages covered: SOT with 3 to 8 leads, leads on two or four sides, no-lead packages, two-row through hole
+and modules with edge pads. Ball grids, power tabs and connectors are not covered.
+
+The checks and the drawing are in `crates/library/src/part_draft/`, the window in
+`crates/ui-egui/src/part_draft.rs`.

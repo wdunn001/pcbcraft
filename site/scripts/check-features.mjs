@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseFeatures } from '../src/lib/features-core.js';
+import { badgeLabelsForFeature } from '../src/lib/status-core.js';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const yaml = readFileSync(here('../src/data/features.yaml'), 'utf8');
@@ -43,4 +44,20 @@ test('browser_status_cannot_claim_design_changes_without_a_browser_story', () =>
   evidence: [test:a_newcomer_asks_the_assistant_to_add_a_resistor, test:a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser]
 `;
   assert.throws(() => parseFeatures(bad, opts), /design changes without a browser story/);
+});
+
+test('a_default_value_gets_no_badge', () => {
+  const none = { state: null, maturity: null, proof: null };
+  assert.deepEqual(badgeLabelsForFeature({ state: 'unlinked', maturity: 'alpha', proof: 'no-test' }), none);
+  assert.deepEqual(badgeLabelsForFeature(undefined), none);
+  assert.deepEqual(badgeLabelsForFeature({ state: 'built', maturity: 'beta', proof: 'tested' }), {
+    state: 'Built',
+    maturity: 'Beta',
+    proof: 'Tested',
+  });
+});
+
+test('no_entry_fills_in_the_default_maturity', () => {
+  const filled = parseFeatures(yaml, opts).filter((e) => e.maturity !== undefined && !['beta', 'stable'].includes(e.maturity));
+  assert.deepEqual(filled.map((e) => e.name), [], 'leave maturity out unless the owner set beta or stable');
 });

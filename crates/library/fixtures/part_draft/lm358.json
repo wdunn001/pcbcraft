@@ -1,0 +1,146 @@
+{
+ "manufacturer": "Texas Instruments",
+ "mpn": "LM358DR",
+ "description": "Dual operational amplifier",
+ "sheet": {
+  "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+  "name": "LM358 datasheet, SLOS068AB",
+  "sha256": "",
+  "pages": 68
+ },
+ "pins": [
+  {
+   "number": "1",
+   "name": "OUT1",
+   "kind": "output",
+   "page": 3
+  },
+  {
+   "number": "2",
+   "name": "IN1-",
+   "kind": "input",
+   "page": 3
+  },
+  {
+   "number": "3",
+   "name": "IN1+",
+   "kind": "input",
+   "page": 3
+  },
+  {
+   "number": "4",
+   "name": "V-",
+   "kind": "power_in",
+   "page": 3,
+   "unit": 3
+  },
+  {
+   "number": "5",
+   "name": "IN2+",
+   "kind": "input",
+   "page": 3,
+   "unit": 2
+  },
+  {
+   "number": "6",
+   "name": "IN2-",
+   "kind": "input",
+   "page": 3,
+   "unit": 2
+  },
+  {
+   "number": "7",
+   "name": "OUT2",
+   "kind": "output",
+   "page": 3,
+   "unit": 2
+  },
+  {
+   "number": "8",
+   "name": "V+",
+   "kind": "power_in",
+   "page": 3,
+   "unit": 3
+  }
+ ],
+ "package": {
+  "label": "SOIC-8",
+  "family": {
+   "value": "dual_lead",
+   "page": 3,
+   "quote": "SOIC"
+  },
+  "pin_count": {
+   "value": 8,
+   "page": 3,
+   "quote": "8-Pin SOIC"
+  },
+  "pitch": {
+   "value": {
+    "nom": 1.27
+   },
+   "page": 54
+  },
+  "body_x": {
+   "value": {
+    "min": 3.81,
+    "max": 3.98
+   },
+   "page": 54
+  },
+  "body_y": {
+   "value": {
+    "min": 4.81,
+    "max": 5.0
+   },
+   "page": 54
+  },
+  "height": {
+   "value": {
+    "max": 1.75
+   },
+   "page": 54
+  },
+  "lead_span_x": {
+   "value": {
+    "min": 5.8,
+    "max": 6.19
+   },
+   "page": 54
+  },
+  "lead_length": {
+   "value": {
+    "min": 0.41,
+    "max": 1.27
+   },
+   "page": 54
+  },
+  "lead_width": {
+   "value": {
+    "min": 0.31,
+    "max": 0.51
+   },
+   "page": 54
+  }
+ },
+ "land": {
+  "span_x": {
+   "value": {
+    "nom": 5.4
+   },
+   "page": 55
+  },
+  "pad_length": {
+   "value": {
+    "nom": 1.55
+   },
+   "page": 55
+  },
+  "pad_width": {
+   "value": {
+    "nom": 0.6
+   },
+   "page": 55
+  }
+ }
+}
