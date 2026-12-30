@@ -77,12 +77,12 @@ impl Simulator for Dune {
     ) -> Result<Box<dyn Transient>, SimError> {
         check(net).map_err(SimError::Circuit)?;
         let (step, end) = (step_ps as f64 * PICO, end_ps as f64 * PICO);
-        plan(net, step, end).map_err(SimError::Circuit)?;
         for element in net.elements() {
             if let Some(wave) = net.wave(element.name()) {
                 wave.breakpoints(end).map_err(SimError::Circuit)?;
             }
         }
+        plan(net, step, end).map_err(SimError::Circuit)?;
         let options = Options {
             max_tran_steps: Some(MAX_STEPS),
             ..Options::default()
