@@ -1532,46 +1532,12 @@ impl App {
         }
     }
 
-    /// The Collections page of the Library tab: new item buttons, the folder collections and the
-    /// definitions saved in this project, the datasheet reader and the starter symbols.
-    ///
-    /// # Rules
-    /// - Mode 1 shows the datasheet reader while one is open; every other mode shows the lists.
-    /// - New symbol, New footprint and Generate footprint open the editor on the Edit page.
-    /// - Folders are added and removed on the Sources page, not here.
-    ///
-    /// # Dependencies
-    /// - crates/ui-egui/src/library_workspace/mod.rs (`Page::Edit`)
-    /// - crates/text/strings/en.json for library.library_workspaces string keys
-    ///
-    /// # Do not
-    /// - Draw the editor here; the Edit page owns it.
-    pub(crate) fn library_collections_page(&mut self, ui: &mut egui::Ui) {
-        self.library_new_item_buttons(ui);
-        ui.separator();
-        match self.library.editor.mode {
-            1 if self.datasheet.open => {
-                self.datasheet.ui(
-                    ui,
-                    self.accent(),
-                    self.muted(),
-                    &mut self.library.editor.mode,
-                );
-            }
-            _ => {
-                self.library.editor.mode = 0;
-                self.unified_library(ui);
-                self.library_starter_symbols(ui);
-            }
-        }
-    }
-
     /// True when the library collections reader is visible (link-out attach allowed).
     pub(crate) fn library_link_out_on_screen(&self) -> bool {
         !self.import_window_open()
             && !self.home_open
             && self.tab == Tab::Library
-            && self.libws.page == library_workspace::Page::Collections
+            && self.libws.page == library_workspace::Page::Sources
             && self.library.editor.mode == 1
             && self.datasheet.open
     }
@@ -1621,27 +1587,11 @@ impl App {
             self.change_tab(Tab::Library);
         }
     }
-    /// One library page: the definitions this project can edit, then every
-    /// collection from every added or installed source, in one scroll.
-    ///
-    /// Combines the collection browser and project library into a single
-    /// scrollable view for browsing and managing all library content.
-    ///
-    /// # Rules
-    /// - Project definitions are listed first, then collections.
-    /// - A separator divides the two sections.
-    ///
-    /// # Dependencies
-    /// - crates/ui-egui/src/authoring.rs (collection_browser, project_library)
+    /// The definitions saved in this project, shown when This project is the chosen source.
     ///
     /// # Do not
-    /// - Change the order of project library vs collection browser; the stories scroll only a little.
-    pub(super) fn unified_library(&mut self, ui: &mut egui::Ui) {
-        self.project_library(ui);
-        ui.separator();
-        self.collection_browser(ui);
-    }
-    fn project_library(&mut self, ui: &mut egui::Ui) {
+    /// - Draw the editor here; the Edit page owns it.
+    pub(super) fn project_library(&mut self, ui: &mut egui::Ui) {
         ui.label(crate::fonts::title(t!(
             "library.project_library.this_project_s_definitions"
         )));
@@ -2357,16 +2307,24 @@ pub(crate) mod tests {
         Ok(())
     }
     /// Opens a page the way a person does now that the pages live in menus:
-    /// Settings is View > Board settings, Rules and Checks are in View too.
+    /// Settings is View > Board settings, Rules and Checks are in View too, and the Library
+    /// pages are in the Library menu.
     pub(crate) fn open_page(ctx: &egui::Context, app: &mut App, page: &str) -> Result<(), String> {
         let (menu, item) = match page {
             "Settings" => ("View", "Board settings"),
             "Rules" => ("View", "Rules"),
             "Checks" => ("View", "Checks"),
-            "Library sources" => ("View", "Library sources\u{2026}"),
+            "Library sources" => ("Library", "Library sources"),
+            "Library parts" => ("Library", "Library parts"),
             other => return Err(format!("{other} is not a page in a menu")),
         };
-        tap(ctx, app, menu)?;
+        // The Library tab and the parts list share the menu's word, so the menu is found
+        // as a button.
+        if menu == "Library" {
+            crate::e2e::support::tap_id(ctx, app, "button:Library")?;
+        } else {
+            tap(ctx, app, menu)?;
+        }
         frame(ctx, app, vec![]);
         tap(ctx, app, item)
     }
@@ -2625,14 +2583,14 @@ pub(crate) mod tests {
     {
         let (shared, mut app, ctx) = editor("symbol-editor")?;
         tap(&ctx, &mut app, "Save")?;
-        tap(&ctx, &mut app, "Collections")?;
+        tap(&ctx, &mut app, "Sources")?;
         tap(&ctx, &mut app, "Edit")?;
         assert_eq!(
             draft_symbol(&app)?.name,
             "NewSymbol",
             "Edit reopens the very definition that was saved"
         );
-        tap(&ctx, &mut app, "Collections")?;
+        tap(&ctx, &mut app, "Sources")?;
         tap(&ctx, &mut app, "Remove")?;
         let session = shared.lock().map_err(|_| "session unavailable")?;
         assert!(

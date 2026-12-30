@@ -21,7 +21,7 @@ In a browser, {{ui:menu.file.open}} picks a file and saving downloads it.
 
 ## Import
 
-Choose {{ui:menu.file}}, then {{ui:libws.import}}.
+Open the {{ui:docks.workbench_tabs.files}} tab and click {{ui:files.tool.import}}.
 
 ![The Import page with board, schematic, drawing, symbol and footprint files.](shot:files-import)
 
@@ -52,6 +52,8 @@ What each button does:
 - {{ui:menu.file.compare.stop}}: {{ui:menu.file.compare.stop.tip}}
 
 Before the first comparison the report says: {{ui:menu.file.compare.report_empty}}
+
+<!-- guide-coverage: {{ui:menu.file.compare.run.tip}} {{ui:menu.file.compare.show_report.tip}} {{ui:menu.file.compare.stop.tip}} -->
 
 Added parts show in green and changed parts in amber. Removed items appear only in the text report.
 

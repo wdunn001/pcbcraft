@@ -443,7 +443,11 @@ fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
         ));
         settle(ctx, app);
     }
-    if name == "library-sources" || name == "preferences-libraries" {
+    if name == "library-collections" {
+        app.open_library_browse();
+    }
+    if name == "library-sources" || name == "preferences-libraries" || name == "library-collections"
+    {
         let _ = super::support::waits_until(ctx, app, |app| {
             app.library.sources.is_some() && app.library.pending.is_none()
         });

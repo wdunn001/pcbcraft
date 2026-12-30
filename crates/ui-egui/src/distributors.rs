@@ -500,6 +500,7 @@ impl App {
                 .clicked()
         {
             self.open_library_sources();
+            self.libws.sources_scroll = Some(crate::library_workspace::sources::Section::Keys);
         }
         if self.distributors.sources.is_empty() {
             return Vec::new();

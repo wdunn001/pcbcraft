@@ -4,7 +4,7 @@ Status: accepted by the maintainer. Page by page layouts are in [page-layouts.md
 
 The app is a dockable workbench with one frame for every page:
 
-1. menu bar (brand, File, Edit, View, Help)
+1. menu bar (brand, File, Edit, View, Library, Help)
 2. tab nav, work areas only: Files, Schematic, Layout, Analyze, Manufacture, Library (3D is the 2D | 3D toggle in the Layout view card, not a tab)
 3. tool bar, one row, changes per tab
 4. left aside: Layers | Library tabs on Schematic and Layout, Outputs | Machines on Manufacture, Layers | Library on Files
@@ -230,6 +230,8 @@ Menu panel: `panel` fill, 1 px `edge` border, radius 4, items 28 high with 12 px
 - Import (submenu) brings things into the project. Export (submenu) makes things from the project (bill of materials, plot files, PDF, STEP, packages). Copy picture puts a PNG snapshot of the current schematic or board view on the clipboard. Generate fabrication files makes every stale fabrication output in the make folder.
 - Import and Export submenus list Recent (up to five, remembering the format and its options), then Common, then More…. Every entry opens the same dialog; a specific entry opens it preconfigured. The format lists come from the one format registry in `crates/io/src/formats.rs`, so never add a menu item per format. Packages (named multi-format bundles for a vendor or fab) are a group inside Export.
 - Project settings, Close project.
+
+**Library menu:** Library parts, Library sources, Import symbol or footprint file.
 
 **Edit menu:** Undo, Redo, Cut, Copy, Paste, Delete, Renumber parts, Rules and checks (Ctrl+Shift+R), Update layout from schematic, Preferences.
 

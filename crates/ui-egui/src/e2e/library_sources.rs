@@ -125,15 +125,10 @@ fn a_newcomer_finds_the_sources_page_in_the_library_tab() -> Result<(), String> 
         Some("online"),
         "picking a row shows it in Properties"
     );
-    tap_id(&ctx, &mut app, "tab:Collections")?;
-    assert_eq!(
-        app.libws.page,
-        Page::Collections,
-        "Collections is the third page"
+    assert!(
+        !on_screen(&ctx, &mut app, "tab:Collections"),
+        "there is one page for sources and their parts"
     );
-    tap_id(&ctx, &mut app, "tab:Sources")?;
-    let back = waits_until(&ctx, &mut app, |app| app.libws.page == Page::Sources);
-    assert!(back, "Sources comes back after Collections");
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
@@ -147,6 +142,8 @@ fn a_newcomer_switches_a_source_off_and_its_parts_leave_the_list() -> Result<(),
     app.refresh();
     app.part_search = "zebra".into();
     app.preferences.left_tab = 1;
+    // Another source, so the project's definitions are not on the page as well as in the list.
+    tap_id(&ctx, &mut app, "button:Built in parts")?;
     assert!(
         paints_text_tall(&ctx, &mut app, "Zebra part")?,
         "the project part is listed while This project is on"
@@ -247,17 +244,123 @@ fn a_newcomer_adds_a_folder_sees_its_counts_switches_it_and_removes_it() -> Resu
 }
 
 #[test]
-fn a_newcomer_opens_library_sources_from_the_view_menu() -> Result<(), String> {
-    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None);
-    app.refresh();
-    let ctx = egui::Context::default();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    crate::authoring::tests::open_page(&ctx, &mut app, "Library sources")?;
+fn a_newcomer_chooses_a_source_and_sees_its_parts() -> Result<(), String> {
+    let (folder, _config, mut app, ctx) = sources_open("choose")?;
+    let shelf = shelf()?;
     assert!(
-        app.tab == Tab::Library && app.libws.page == Page::Sources,
-        "View > Library sources opens Library > Sources"
+        paints_text_tall(&ctx, &mut app, "Symbols and footprints: This project")?,
+        "the project's own parts show first"
     );
+    add_shelf(&ctx, &mut app, &shelf)?;
+    tap_id(&ctx, &mut app, "button:fixtures")?;
+    waits_for_library_read(&ctx, &mut app)?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "Symbols and footprints: fixtures")?,
+        "choosing the folder names it above its parts"
+    );
+    assert!(
+        app.library.path.starts_with(&shelf),
+        "its libraries are the ones browsed: {}",
+        app.library.path
+    );
+    tap_id(&ctx, &mut app, "button:Open library")?;
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            "Search this source from the Parts list on the left."
+        )?,
+        "a source with no folder says where to search it"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+/// True when the browser lists at least one entry and every entry is from `folder`.
+fn lists_only_from(app: &App, folder: &str) -> bool {
+    app.library
+        .results
+        .as_ref()
+        .and_then(|found| found.get("entries"))
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            !entries.is_empty()
+                && entries.iter().all(|entry| {
+                    entry
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .is_some_and(|path| path.starts_with(folder))
+                })
+        })
+}
+
+#[test]
+fn a_newcomer_tells_two_folders_of_the_same_name_apart() -> Result<(), String> {
+    let (folder, _config, mut app, ctx) = sources_open("twin-folders")?;
+    let root = std::fs::canonicalize(super::library::story_folder("twin-shelves")?)
+        .map_err(|e| e.to_string())?;
+    let part = format!("{}/lm358.kicad_sym", shelf()?);
+    let mut shelves = Vec::new();
+    for owner in ["first", "second"] {
+        let parts = root.join(owner).join("parts");
+        std::fs::create_dir_all(&parts).map_err(|e| e.to_string())?;
+        std::fs::copy(&part, parts.join("lm358.kicad_sym")).map_err(|e| e.to_string())?;
+        let path = parts.to_string_lossy().into_owned();
+        add_shelf(&ctx, &mut app, &path)?;
+        shelves.push(path);
+    }
+    for path in &shelves {
+        // Both rows read "parts", so the row is chosen by its key.
+        app.libws.sources_selected = Some(format!("folder:{path}"));
+        waits_for_library_read(&ctx, &mut app)?;
+        assert!(
+            lists_only_from(&app, path),
+            "choosing {path} lists the parts inside it: {:?}",
+            app.library.results
+        );
+    }
+    tap_id(&ctx, &mut app, "button:Update all")?;
+    waits_for_library_read(&ctx, &mut app)?;
+    assert!(
+        shelves
+            .last()
+            .is_some_and(|path| lists_only_from(&app, path)),
+        "after Update all the chosen folder lists its parts again: {:?}",
+        app.library.results
+    );
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sent_to_the_project_footprints_can_still_scroll_the_page() -> Result<(), String> {
+    let (folder, _config, mut app, ctx) = sources_open("assign-own")?;
+    app.tool_call(
+        "library.footprint.upsert",
+        json!({"definition": crate::authoring::new_footprint()}),
+    );
+    app.refresh();
+    assert!(
+        !app.project.library.footprints.is_empty(),
+        "the project has a footprint of its own: {}",
+        app.message
+    );
+    app.open_library_browse();
+    app.library.kind = true;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        app.libws.sources_selected.as_deref(),
+        Some("project"),
+        "the project's own footprints are the ones offered"
+    );
+    assert!(
+        app.libws.sources_scroll.is_none(),
+        "the page scrolls to the footprints once and then leaves scrolling to the person"
+    );
+    let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }
 
