@@ -429,7 +429,9 @@ fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String>
             while_clock_runs(&ctx, &mut app, PAUSE, |_| {
                 let mid = route.searches.lock().map_err(|e| e.to_string())?.len();
                 if mid != 0 {
-                    return Err("a search went out while the part number was still being typed".into());
+                    return Err(
+                        "a search went out while the part number was still being typed".into(),
+                    );
                 }
                 Ok(())
             })?;
