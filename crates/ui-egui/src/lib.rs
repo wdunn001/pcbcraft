@@ -3079,6 +3079,7 @@ impl App {
         {
             return false;
         }
+        let known = board_side::footprint_ids(&self.project);
         let outcome = self
             .session
             .lock()
@@ -3087,13 +3088,39 @@ impl App {
                 s.batch(commands, Some(self.revision))
                     .map_err(|e| e.to_string())
             });
-        let done = outcome.is_ok();
-        if let Err(e) = outcome {
-            self.canvas_refusal = Some(e.clone());
-            self.message = e;
+        match outcome {
+            Ok(v) => {
+                self.canvas_refusal = None;
+                self.message = t!("dialogs.run.command_committed", command = "batch");
+                let mut last_component: Option<pcbcraft_doc::Id> = None;
+                if let Some(results) = v.get("results").and_then(Value::as_array) {
+                    for (result, cmd) in results.iter().zip(commands.iter()) {
+                        if cmd.command != "component.add" {
+                            continue;
+                        }
+                        if let Some(id) = result.get("id").and_then(Value::as_u64) {
+                            last_component = Some(id);
+                        }
+                    }
+                }
+                if let Some(id) = last_component {
+                    if self.selected != Some(id) {
+                        self.selected_unit = 1;
+                    }
+                    self.selected = Some(id);
+                    self.attach_pending_source(id);
+                }
+                self.refresh();
+                self.adopt_active_layer(&known);
+                true
+            }
+            Err(e) => {
+                self.canvas_refusal = Some(e.clone());
+                self.message = e;
+                self.refresh();
+                false
+            }
         }
-        self.refresh();
-        done
     }
     /// Runs one engine command, sets the status line, and returns `/result`, or null on error.
     ///
@@ -9968,6 +9995,41 @@ mod tests {
             app.canvas_refusal.is_none(),
             "a command that works clears the refusal: {:?}",
             app.canvas_refusal
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_successful_batch_command_clears_an_earlier_canvas_refusal() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        app.run(
+            "track.route",
+            json!({"from":{"footprint":10,"pad":"1"},
+                   "to":{"x":-500.0,"y":-500.0},
+                   "layer":"F.Cu","mode":"octilinear"}),
+        );
+        assert!(
+            app.canvas_refusal.is_some(),
+            "a refused route should leave a canvas reason"
+        );
+        let before = app.project.components.len();
+        let ok = app.run_together(&[pcbcraft_engine::Command {
+            command: "component.add".into(),
+            params: json!({"kind":"resistor","position":{"x":12.0,"y":12.0}}),
+        }]);
+        assert!(ok, "the batch should commit: {}", app.message);
+        assert!(
+            app.canvas_refusal.is_none(),
+            "success clears the old refusal: {:?}",
+            app.canvas_refusal
+        );
+        assert!(
+            app.project.components.len() > before,
+            "the batch still adds the part"
         );
         Ok(())
     }
