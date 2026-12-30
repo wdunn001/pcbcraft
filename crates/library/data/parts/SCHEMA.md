@@ -16,8 +16,10 @@ Validation refuses a file when `url` or `revision` is empty.
 
 - `[part]`: `id`, `manufacturer`, `mpn`, optional `description`, `keywords`, and `dock_category` (`ic_mcu` when omitted; op amps use `ic_analog`)
 - `[[package]]`: one row per placeable package variant: `id`, `label`, `pin_count`, `body_length_mm` (x), `body_width_mm` (y), optional `body_offset_y_mm` (body centre y from the pad origin, y down, for `module_u` and `explicit` modules whose antenna end reaches past the pads), `pinout` (figure or table and page), `drawing` (package drawing and page)
-- `[package.land]`: `style` (`dip`, `dual`, `quad`, `single`, `sot223`, `sot25`, `module_u`, `explicit`), `pitch_mm`, `span_mm` (centre to centre of opposite rows), optional `module_bottom_row_y_mm` on `module_u` parts, `pad_width_mm`, then `pad_length_mm` for surface mount or `drill_mm` for through-hole, `tab_width_mm` and `tab_length_mm` for a tab or exposed pad, `module_left`, `module_bottom` and `module_right` pad counts on `module_u` parts, and `basis`
+- `[package.land]`: `style` (`dip`, `dual`, `quad`, `single`, `sot223`, `sot25`, `module_u`, `explicit`, `cited`), `pitch_mm`, `span_mm` (centre to centre of opposite rows), optional `module_bottom_row_y_mm` on `module_u` parts, `pad_width_mm`, then `pad_length_mm` for surface mount or `drill_mm` for through-hole, `tab_width_mm` and `tab_length_mm` for a tab or exposed pad, `module_left`, `module_bottom` and `module_right` pad counts on `module_u` parts, and `basis`
 - `[[package.land_pad]]` when `style = explicit`: `number`, `x_mm`, `y_mm`, `width_mm`, `length_mm`
+- `[[package.land.pad]]` when `style = cited`, one row per pad: `number`, `pad_type` (`smd`, `tht`, `npth`), `shape` (`rect`, `oval`, `circle`), `x_mm`, `y_mm`, `width_mm`, `height_mm`, `drill_mm`, optional `drill_height_mm` for slot drills. A `cited` land needs no `pitch_mm`, `span_mm` or `pad_width_mm`
+- `[[package.land.hole]]` when `style = cited`, optional unnumbered locating holes: `x_mm`, `y_mm`, `drill_mm`
 - `[package.antenna_keepout]` on antenna modules: `drawing`, `x_min_mm`, `x_max_mm`, `y_min_mm`, `y_max_mm`
 - `[[package.pin]]`: pins for that package only (`number`, `name`, `kind` as `PinKind`). A `~` before a signal name stands for the bar the datasheet draws over it (`~RESET`, `~OC1B`)
 
@@ -32,7 +34,7 @@ Optional `[limits]`: supply and logic fields the rule checks may read later (`vd
 
 ## Generation
 
-Footprint pads come from `[package.land]`, numbered counterclockwise from pin 1 seen from the top, in footprint coordinates, which are y down; the fabrication files flip them. Symbols place pins on a 2.54 mm grid with names and electrical types from the file.
+Footprint pads come from `[package.land]`, numbered counterclockwise from pin 1 seen from the top, in footprint coordinates, which are y down; the fabrication files flip them. A `cited` land pattern keeps the pad order of the maker's layout, drawn from the component side, and a test per connector pins where contact 1 sits. Symbols place pins on a 2.54 mm grid with names and electrical types from the file.
 
 ## Tests
 

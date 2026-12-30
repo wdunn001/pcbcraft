@@ -861,6 +861,356 @@ fn a_newcomer_gives_a_footprint_a_3d_box_body() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_drags_a_drawing_shape_and_its_handle() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Draw rectangle")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, -1.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let before = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing from the draft")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-0.5, -1.0))?;
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(-0.5, -1.0),
+        Point::new(0.5, 0.0),
+    )?;
+    let after_body = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging the body")?;
+    assert_eq!(
+        after_body.0,
+        before.0.offset(Point::new(1.0, 1.0)),
+        "dragging the shape moves both corners together"
+    );
+    assert_eq!(
+        after_body.1,
+        before.1.offset(Point::new(1.0, 1.0)),
+        "dragging the shape moves both corners together"
+    );
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(after_body.1.x, after_body.1.y),
+        Point::new(after_body.1.x + 1.0, after_body.1.y),
+    )?;
+    let after_handle = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging a handle")?;
+    assert_eq!(after_handle.0, after_body.0);
+    assert_eq!(
+        after_handle.1,
+        after_body.1.offset(Point::new(1.0, 0.0)),
+        "dragging the opposite-corner handle stretches the rectangle"
+    );
+    authoring::tests::library_world_drag(
+        &ctx,
+        &mut app,
+        Point::new(-3.0, -2.0),
+        Point::new(-2.0, -2.0),
+    )?;
+    let after_empty_drag = authoring::tests::draft_symbol(&app)?
+        .graphics
+        .iter()
+        .find_map(|g| match &g.primitive {
+            Graphic::Rectangle { start, end, .. } => Some((*start, *end)),
+            _ => None,
+        })
+        .ok_or("rectangle missing after dragging from empty canvas")?;
+    assert_eq!(
+        after_empty_drag,
+        (
+            after_handle.0.offset(Point::new(1.0, 0.0)),
+            after_handle.1.offset(Point::new(1.0, 0.0)),
+        ),
+        "dragging from empty canvas still moves the selected shape"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_selects_a_pad_on_the_canvas_and_sees_its_fields() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    app.preferences.reduced_motion = true;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    let pad_pos = app
+        .library
+        .editor
+        .draft
+        .as_ref()
+        .and_then(|d| match d {
+            Draft::Footprint(f) => f.pads.first().map(|p| p.position),
+            _ => None,
+        })
+        .ok_or("default footprint pad missing")?;
+    authoring::tests::library_world_click(&ctx, &mut app, pad_pos)?;
+    assert!(
+        paints_text(&ctx, &mut app, "Copper size")?,
+        "clicking a pad on the canvas opens its form fields without tapping the row"
+    );
+    let output = authoring::tests::frame(&ctx, &mut app, vec![]);
+    assert!(
+        output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text() == "Pad 1 · Plated through-hole"
+                && t.galley.job.sections.first().is_some_and(|x|
+                    x.format.color == egui::Color32::from_rgb(255, 214, 102)))),
+        "the selected pad's row is highlighted"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Pad 1 · Plated through-hole")?;
+    assert!(
+        !paints_text(&ctx, &mut app, "Copper size")?,
+        "tapping the row header collapses the canvas-revealed pad row"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_draws_library_shapes_with_rubber_band_preview() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Draw line")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let baseline = authoring::tests::library_canvas_line_segments(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, 0.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, 0.0))?;
+    let preview = authoring::tests::library_canvas_line_segments(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the line tool paints a rubber-band preview before the second click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, 0.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft.graphics.iter().any(|g| matches!(
+            g.primitive,
+            Graphic::Line {
+                start,
+                end,
+                ..
+            } if start == Point::new(-2.0, 0.0) && end == Point::new(2.0, 0.0)
+        )),
+        "the second click commits the line"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw circle")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, -3.0))?;
+    let baseline = authoring::tests::library_canvas_circle_strokes(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, -3.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, -3.0))?;
+    let preview = authoring::tests::library_canvas_circle_strokes(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the circle tool paints a rubber-band preview before the second click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, -3.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Circle { center, radius, .. }
+                if *center == Point::new(0.0, -3.0) && (*radius - 2.0).abs() < 1e-6
+        )),
+        "two clicks commit a circle"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw arc")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(-3.0, 1.0))?;
+    let baseline = authoring::tests::library_canvas_open_paths(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-3.0, 1.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-1.0, 2.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let preview = authoring::tests::library_canvas_open_paths(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the arc tool paints a path preview before the third click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(1.0, 1.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Arc {
+                start,
+                mid,
+                end,
+                ..
+            } if *start == Point::new(-3.0, 1.0)
+                && *mid == Point::new(-1.0, 2.0)
+                && *end == Point::new(1.0, 1.0)
+        )),
+        "three clicks commit an arc with the chosen points"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Draw polyline")?;
+    let hover_baseline =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let baseline = authoring::tests::library_canvas_open_paths(&app, &hover_baseline)?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let hover_preview =
+        authoring::tests::library_world_hover(&ctx, &mut app, Point::new(2.0, 4.0))?;
+    let preview = authoring::tests::library_canvas_open_paths(&app, &hover_preview)?;
+    assert!(
+        preview > baseline,
+        "the polyline tool paints a path preview before the next click"
+    );
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(2.0, 4.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(-2.0, 4.0))?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 3.0))?;
+    let draft = authoring::tests::draft_symbol(&app)?;
+    assert!(
+        draft_symbol_graphics(&draft).any(|g| matches!(
+            g,
+            Graphic::Polyline { points, .. }
+                if points.as_slice()
+                    == [
+                        Point::new(0.0, 3.0),
+                        Point::new(2.0, 4.0),
+                        Point::new(-2.0, 4.0),
+                    ]
+        )),
+        "clicking the first point again closes the polyline"
+    );
+    Ok(())
+}
+
+fn draft_symbol_graphics(
+    draft: &pcbcraft_library::SymbolDefinition,
+) -> impl Iterator<Item = &Graphic> {
+    draft.graphics.iter().map(|g| &g.primitive)
+}
+
+#[test]
+fn a_newcomer_rotates_and_deletes_pins_and_pads_from_the_canvas() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::clear_symbol_draft(&mut app);
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Pin")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    authoring::tests::library_world_click(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    let angle_before = authoring::tests::draft_symbol(&app)?.pins[0].angle;
+    authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    key(&ctx, &mut app, egui::Key::R);
+    let angle_after = authoring::tests::draft_symbol(&app)?.pins[0].angle;
+    assert_eq!(
+        angle_after,
+        (angle_before + 90.0).rem_euclid(360.0),
+        "R rotates the selected pin ninety degrees"
+    );
+    authoring::tests::library_world_hover(&ctx, &mut app, Point::new(0.0, 0.0))?;
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert!(
+        authoring::tests::draft_symbol(&app)?.pins.is_empty(),
+        "Delete removes the selected pin"
+    );
+    let (_shared, mut app, ctx) = authoring::tests::editor("footprint-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    authoring::tests::tap(&ctx, &mut app, "Select")?;
+    let pad_pos = app
+        .library
+        .editor
+        .draft
+        .as_ref()
+        .and_then(|d| match d {
+            Draft::Footprint(f) => f.pads.first().map(|p| p.position),
+            _ => None,
+        })
+        .ok_or("pad missing")?;
+    authoring::tests::library_world_click(&ctx, &mut app, pad_pos)?;
+    authoring::tests::library_world_hover(&ctx, &mut app, pad_pos)?;
+    let rot_before = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads[0].rotation,
+        _ => return Err("footprint draft missing".into()),
+    };
+    key(&ctx, &mut app, egui::Key::R);
+    let rot_after = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads[0].rotation,
+        _ => return Err("footprint draft missing".into()),
+    };
+    assert_eq!(
+        rot_after,
+        (rot_before + 90.0).rem_euclid(360.0),
+        "R rotates the selected pad ninety degrees"
+    );
+    let pads_before = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads.len(),
+        _ => return Err("footprint draft missing".into()),
+    };
+    authoring::tests::library_world_hover(&ctx, &mut app, pad_pos)?;
+    key(&ctx, &mut app, egui::Key::Delete);
+    let pads_after = match app.library.editor.draft.as_ref() {
+        Some(Draft::Footprint(f)) => f.pads.len(),
+        _ => return Err("footprint draft missing".into()),
+    };
+    assert_eq!(
+        pads_after,
+        pads_before.saturating_sub(1),
+        "Delete removes the selected pad"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_pans_zooms_and_fits_the_library_editor_canvas() -> Result<(), String> {
+    let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    let zoom_fit = app.library.editor.camera.zoom;
+    let center_fit = app.library.editor.camera.center;
+    authoring::tests::library_canvas_wheel(&ctx, &mut app, 12.0)?;
+    assert!(
+        (app.library.editor.camera.zoom - zoom_fit).abs() > 0.01,
+        "scrolling over the canvas changes the zoom"
+    );
+    let rect = app.library.editor.canvas_rect.ok_or("canvas missing")?;
+    authoring::tests::library_canvas_middle_drag(
+        &ctx,
+        &mut app,
+        rect.center(),
+        rect.center() + egui::vec2(40.0, -25.0),
+    )?;
+    assert!(
+        (app.library.editor.camera.center.x - center_fit.x).abs() > 1e-6
+            || (app.library.editor.camera.center.y - center_fit.y).abs() > 1e-6,
+        "middle drag pans the canvas"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Fit")?;
+    assert!(
+        (app.library.editor.camera.zoom - zoom_fit).abs() < 0.05,
+        "Fit restores the fitted zoom after pan and scroll"
+    );
+    assert!(
+        (app.library.editor.camera.center.x - center_fit.x).abs() < 1e-6
+            && (app.library.editor.camera.center.y - center_fit.y).abs() < 1e-6,
+        "Fit restores the view centre after a pan"
+    );
+    Ok(())
+}
+
+#[test]
 fn library_editor_canvas_and_form_show_the_same_pin_position_after_drag() -> Result<(), String> {
     let (_shared, mut app, ctx) = authoring::tests::editor("symbol-editor")?;
     authoring::tests::tap(&ctx, &mut app, "Fit")?;

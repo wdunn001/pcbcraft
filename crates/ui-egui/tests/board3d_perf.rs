@@ -1,4 +1,4 @@
-//! 3D software renderer benchmark for large boards (issue 721).
+//! 3D software renderer benchmark for large boards (issue 367).
 
 use pcbcraft_io::{MeshLayers, bench_project_600_parts, board_mesh};
 
@@ -19,14 +19,20 @@ fn six_hundred_parts_render_stays_within_the_baseline() -> Result<(), String> {
     }
     let basis = bench_camera();
     let outline = pcbcraft_ui_egui::board3d::bench_outline(&project)?;
-    let start = pcbcraft_clock::instant_now();
-    let _ = pcbcraft_ui_egui::board3d::bench_render(&mesh, &basis, 800, 600, &outline);
-    let elapsed = start.elapsed().as_millis() as u64;
     let limit = ((BASELINE_MS as f64) * REGRESSION_RATIO).ceil() as u64;
-    if elapsed > limit {
-        return Err(format!(
-            "3D render took {elapsed} ms, above the {limit} ms gate (baseline {BASELINE_MS} ms + 30%)"
-        ));
+    // One sample per pixel while the camera moves, two when it rests.
+    for (label, ss) in [("resting", 2), ("moving", 1)] {
+        let start = pcbcraft_clock::instant_now();
+        let _ = pcbcraft_ui_egui::board3d::bench_render_supersample(
+            &mesh, &basis, 800, 600, ss, &outline,
+        );
+        let elapsed = start.elapsed().as_millis() as u64;
+        println!("{label} 3D render: {elapsed} ms (gate {limit} ms)");
+        if elapsed > limit {
+            return Err(format!(
+                "{label} 3D render took {elapsed} ms, above the {limit} ms gate (baseline {BASELINE_MS} ms + 30%)"
+            ));
+        }
     }
     Ok(())
 }

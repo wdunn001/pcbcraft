@@ -37,7 +37,6 @@ fn marks_near(output: &egui::FullOutput, at: egui::Pos2, reach: f32) -> usize {
             egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, at, reach, n)),
             egui::Shape::Path(path) if path.points.iter().any(close) => *n += 1,
             egui::Shape::LineSegment { points, .. } if points.iter().any(close) => *n += 1,
-            egui::Shape::Text(text) if text.pos.distance(at) <= reach => *n += 1,
             _ => {}
         }
     }
@@ -46,6 +45,23 @@ fn marks_near(output: &egui::FullOutput, at: egui::Pos2, reach: f32) -> usize {
         walk(&clipped.shape, at, reach, &mut n);
     }
     n
+}
+
+/// True when the frame paints `label` as text within `reach` pixels of `at`.
+fn text_near(output: &egui::FullOutput, at: egui::Pos2, label: &str, reach: f32) -> bool {
+    fn walk(shape: &egui::Shape, at: egui::Pos2, label: &str, reach: f32) -> bool {
+        match shape {
+            egui::Shape::Vec(inner) => inner.iter().any(|s| walk(s, at, label, reach)),
+            egui::Shape::Text(text) => {
+                text.galley.text() == label && text.pos.distance(at) <= reach
+            }
+            _ => false,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .any(|clipped| walk(&clipped.shape, at, label, reach))
 }
 
 fn schematic_preview_without(
@@ -769,8 +785,8 @@ fn a_newcomer_draws_a_schematic_box_and_a_heading() -> Result<(), String> {
     }
     let heading_on_canvas = screen_of(&app, heading_anchor);
     assert!(
-        marks_near(&output, heading_on_canvas, 24.0) > 0,
-        "the canvas draws the heading near its anchor"
+        text_near(&output, heading_on_canvas, "Block title", 24.0),
+        "the canvas draws the heading text at its anchor"
     );
     let full = pcbcraft_io::preview_png(&app.project, "schematic")
         .map_err(|e| format!("plot with shapes failed: {e}"))?;

@@ -1,0 +1,5 @@
+* LC ring, independent reference deck
+V1 1 0 PULSE(0 1 0 1n 1n 1 2)
+L1 1 2 1m
+C1 2 0 1u
+.end

@@ -334,5 +334,9 @@ fn a_newcomer_opens_the_simulation_tab() -> Result<(), String> {
         "simulation",
         "tapping the Simulation tab opens the Simulation page in the bottom sheet"
     );
+    assert!(
+        scrolled_to_at(&ctx, &mut app, "Traces: 0", 700.0)?,
+        "the plot counts the traces it has, not the most it can hold"
+    );
     Ok(())
 }

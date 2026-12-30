@@ -21,7 +21,7 @@
 use crate::theme::Tokens;
 use crate::ui_kit::gallery::{GalleryState, Page, tabs};
 use crate::ui_kit::segmented::{Segment, TRACK_HEIGHT, group_id, segmented};
-use crate::ui_kit::tab_bar::{TabItem, TabSize, tab_bar, tab_id};
+use crate::ui_kit::tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar, tab_id};
 use crate::ui_kit::testing::{context, frame, key};
 use egui::{Color32, Key};
 
@@ -275,7 +275,15 @@ fn a_newcomer_navigates_tabs_with_arrow_keys() -> Result<(), String> {
     let first = std::cell::Cell::new(None);
     let draw = |ui: &mut egui::Ui, current: &mut usize| {
         first.set(Some(tab_id(ui, "demo-tabs", 0)));
-        tab_bar(ui, "demo-tabs", current, &tab_items(), TabSize::Aside, None);
+        let mut pick = None;
+        tab_bar(
+            ui,
+            "demo-tabs",
+            current,
+            &tab_items(),
+            TabSize::Aside,
+            TabBarExtras::minimal(&mut pick),
+        );
     };
     frame(&ctx, vec![], |ui| draw(ui, &mut current));
     let id = first.get().ok_or("the story did not draw the tab bar")?;

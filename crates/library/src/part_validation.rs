@@ -5,7 +5,9 @@
 //! - crates/library/src/listing.rs (`package_key`, `Category`)
 //! - crates/library/src/footprint_check.rs (`courtyard_half_extents`)
 
-use crate::listing::{Category, package_key};
+use crate::listing::{
+    Category, ListingPackageKeyCompare, compare_listing_package_keys, package_key,
+};
 use crate::pin_pad_map::{PinPadFinding, PinPadMap, validate_pin_pad_map};
 use crate::{FootprintDefinition, SymbolDefinition};
 use serde::{Deserialize, Serialize};
@@ -284,7 +286,10 @@ pub fn validate_catalog_fields(
             pin: None,
             pad: None,
         });
-    } else if !computed.key.is_empty() && computed.key != fields.package_key {
+    } else if !computed.key.is_empty()
+        && compare_listing_package_keys(&fields.package_key, &computed.key)
+            == ListingPackageKeyCompare::Different
+    {
         ok = false;
         findings.push(PartValidationFinding {
             code: "package_key_mismatch".into(),
@@ -301,7 +306,8 @@ pub fn validate_catalog_fields(
         let name_key = package_key(&fp.name);
         if !fields.package_key.is_empty()
             && !name_key.key.is_empty()
-            && name_key.key != fields.package_key
+            && compare_listing_package_keys(&fields.package_key, &name_key.key)
+                == ListingPackageKeyCompare::Different
         {
             ok = false;
             findings.push(PartValidationFinding {

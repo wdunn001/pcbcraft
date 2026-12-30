@@ -2,23 +2,26 @@
 // Feature table from the snapshot. Scrolls inside its own box on a narrow screen.
 import StateBadge from './StateBadge.astro';
 import MaturityBadge from './MaturityBadge.astro';
-import type { StatusFeature } from '../../lib/status';
+import { badgeLabelsForFeature, type StatusFeature } from '../../lib/status';
 
 interface Props {
   features: StatusFeature[];
 }
 const { features } = Astro.props;
+// The maturity column appears once a feature has been set to a level.
+const showMaturity = features.some((feature) => badgeLabelsForFeature(feature).maturity);
 ---
 
 <div class="scroll" title="Feature table. Scroll sideways on a narrow screen.">
   <table>
-    <caption class="sr-only">Features in this snapshot, with state and proof</caption>
+    <caption class="sr-only">Features in this snapshot, with delivery state and tests</caption>
     <thead>
       <tr>
         <th scope="col">Feature</th>
         <th scope="col">Area</th>
         <th scope="col">State</th>
-        <th scope="col">Maturity</th>
+        <th scope="col">Tests</th>
+        {showMaturity && <th scope="col">Maturity</th>}
         <th scope="col">Issues</th>
       </tr>
     </thead>
@@ -28,8 +31,11 @@ const { features } = Astro.props;
           <th scope="row">{feature.title}</th>
           <td>{feature.area}</td>
           <td><StateBadge state={feature.state} /></td>
-          <td><MaturityBadge value={feature.maturity} /></td>
-          <td>{feature.issues.length === 0 ? 'None linked' : feature.issues.map((n) => `#${n}`).join(', ')}</td>
+          <td>{badgeLabelsForFeature(feature).proof && <MaturityBadge value={feature.proof} />}</td>
+          {showMaturity && (
+            <td>{badgeLabelsForFeature(feature).maturity && <MaturityBadge value={feature.maturity} />}</td>
+          )}
+          <td>{feature.issues.map((n) => `#${n}`).join(', ')}</td>
         </tr>
       ))}
     </tbody>

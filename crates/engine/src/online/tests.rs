@@ -468,3 +468,39 @@ fn place_online_puts_the_part_on_the_page_it_is_given() -> Result<(), Error> {
     assert_eq!(s.revision, revision);
     Ok(())
 }
+
+#[test]
+fn a_part_record_is_kept_once_and_linked_to_each_placed_part() -> Result<(), Error> {
+    let mut s = Session::default();
+    let mut params = place_params("schematic", 10.0, 10.0)?;
+    params["part"] = json!({
+        "id": 0, "manufacturer": "Sample Maker", "mpn": "R-1K", "symbol": "other", "footprint": "other",
+        "package_key": {"family": "chip", "pin_count": 2, "pitch_mm": 1.9, "body_length_mm": 2.0,
+            "body_width_mm": 1.25, "lead_span_mm": 1.9},
+        "footprint_source": "generated",
+        "verification": {"verified": true},
+    });
+    s.execute("library.place_online", params.clone(), None)?;
+    params["position"] = json!({"x": 50.0, "y": 10.0});
+    params["part"]["lifecycle"] = json!("active");
+    s.execute("library.place_online", params, None)?;
+    let [part] = s.project.library.parts.as_slice() else {
+        return Err(Error::Invalid("one record is kept".into()));
+    };
+    assert_eq!(
+        (part.symbol.as_str(), part.lifecycle.as_str()),
+        ("R", "active")
+    );
+    assert!(
+        !part.verification.verified,
+        "a record cannot arrive verified"
+    );
+    assert!(s.project.components.iter().all(|c| c.part == Some(part.id)));
+    s.undo()?;
+    assert_eq!(
+        s.project.components.len(),
+        1,
+        "one undo takes one placing back"
+    );
+    Ok(())
+}

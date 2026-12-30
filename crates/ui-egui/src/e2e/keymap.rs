@@ -1,8 +1,91 @@
 use super::super::*;
 use super::support::frame;
+use crate::authoring;
 use crate::keymap::KeyAction;
 use egui::Key;
 use serde_json::json;
+
+fn sample() -> App {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app
+}
+
+fn shortcut_rows_from_dialog(
+    ctx: &egui::Context,
+    app: &mut App,
+) -> Result<Vec<(String, String)>, String> {
+    authoring::tests::tap(ctx, app, "Help")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(ctx, app, "Shortcuts")?;
+    for _ in 0..3 {
+        frame(ctx, app, vec![], egui::Modifiers::NONE);
+    }
+    if !app.shortcuts_open {
+        return Err("the Help menu should open the keyboard shortcuts list".into());
+    }
+    let over = frame(ctx, app, vec![], egui::Modifiers::NONE)
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Undo the last action" => Some(t.pos),
+            _ => None,
+        })
+        .ok_or_else(|| "the shortcuts list should open on its first row".to_string())?;
+    let mut rows = Vec::new();
+    for _ in 0..50 {
+        let output = frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(over),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -120.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        let cells: Vec<(f32, String)> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(t) => Some((t.pos.y, t.galley.text().to_owned())),
+                _ => None,
+            })
+            .collect();
+        for (y, key) in &cells {
+            for (other, action) in &cells {
+                if (y - other).abs() < 4.0 {
+                    rows.push((key.clone(), action.clone()));
+                }
+            }
+        }
+    }
+    Ok(rows)
+}
+
+#[test]
+fn a_newcomer_finds_the_l_key_and_shift_arrows_in_the_shortcuts() -> Result<(), String> {
+    let mut app = sample();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let rows = shortcut_rows_from_dialog(&ctx, &mut app)?;
+    for (key, action) in [
+        ("L", "Switch the route layer between front and back"),
+        ("Shift+arrows", "Move the keyboard cursor ten grid steps"),
+    ] {
+        assert!(
+            rows.iter().any(|(k, a)| k == key && a == action),
+            "the shortcuts list should name {key}: {action}"
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn a_newcomer_rebinds_rotate_to_another_key() -> Result<(), String> {
