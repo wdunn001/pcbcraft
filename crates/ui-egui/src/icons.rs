@@ -63,6 +63,7 @@ static ICONS: &[(&str, &[u8])] = &[
     icon!("footprint"),
     icon!("grid"),
     icon!("help"),
+    icon!("import"),
     icon!("info"),
     icon!("junction"),
     icon!("keepout"),

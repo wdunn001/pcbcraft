@@ -2,6 +2,7 @@
 //!
 //! # Rules
 //! - Data lives under `crates/library/data/parts/` and loads in the browser build.
+//! - Footprint pads come from each package land table, not the generic generator.
 //! - Each package variant keeps its own pin list.
 //!
 //! # Dependencies
@@ -12,7 +13,9 @@ mod land;
 mod parse;
 
 pub use builtins::{builtin_ids, load_builtin};
-pub use generate::{GeneratedBuiltinPart, generate_builtin_part};
+pub use generate::{
+    GeneratedBuiltinPart, builtin_part_pin_pad_valid, generate_builtin_part, pin_pad_map_for,
+};
 pub use parse::{
     CitedHole, CitedPad, LandBasis, LandPattern, LandStyle, PackagePin, PackageVariant, PartFile,
     parse_part_file, validate_part_file,

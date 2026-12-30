@@ -12,7 +12,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Layout view toggles on the canvas overlay: icon with tooltip, a short accessible name, and a longer tooltip string.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
-- Library card Open, Place and Add ids are published when the card is hovered on schematic and layout asides; the Library main tab lists only the star icon among card icon controls.
+- Library card Open and Place ids are published when the card is hovered on schematic and layout asides. Add (installed parts) and Import (open library parts) are published on any hovered card that is not in the project yet. The star is the only icon-only card control on the Library main tab.
 
 ## Shared set controls
 
@@ -68,6 +68,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | library-card-star | Library dock card | icon | star / star-filled |
 | library-card-open | Library dock card | icon | open |
 | library-card-add | Library dock card | both | add |
+| library-card-import | Library dock card | both | import |
 | library-card-place | Library dock card | both | move |
 | layout-rotate-ccw | Layout canvas overlay | icon | rotate-ccw |
 | layout-rotate | Layout canvas overlay | icon | rotate |

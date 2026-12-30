@@ -92,7 +92,8 @@ pub(crate) fn name_combo(response: &Response, name: &str) {
 /// - English names come from the text catalog through `t!(...)`.
 ///
 /// # Dependencies
-/// - `crates/text/strings/en.json` holds the English screen reader names passed through the `t!` macro and [`Named::named`]
+/// - `crates/text/strings/en.json` holds the English screen reader names passed
+///   through the `t!` macro and [`Named::named`].
 /// - `crates/ui-egui/src/e2e/shell.rs` gate counts controls left without a name.
 ///
 /// # Do not

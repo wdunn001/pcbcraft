@@ -193,8 +193,9 @@ pub(crate) fn record_touches_to(
     app: &App,
     events: &[egui::Event],
 ) {
-    // Listing the controls is slow on a full page, and most frames press nothing.
-    let acts = events.iter().any(|event| {
+    // Most frames only move the pointer or let the page settle. Listing every control
+    // is slow, so it waits for an event that can touch one.
+    let can_touch = events.iter().any(|event| {
         matches!(
             event,
             egui::Event::PointerButton { pressed: true, .. }
@@ -202,7 +203,7 @@ pub(crate) fn record_touches_to(
                 | egui::Event::Key { pressed: true, .. }
         )
     });
-    if !acts {
+    if !can_touch {
         return;
     }
     let found = controls(ctx, app);

@@ -17,7 +17,7 @@ of the Schematic and Layout tabs for finding and placing parts. Issues #695, #69
   that is not in the project is read-only and says how to make it editable.
 - **Tool bar:** New part, Edit symbol, Edit footprint, Import symbol/footprint file, Generate
   footprint, Refresh prices. A part from an installed library is copied into the project with
-  Add to project in the part header.
+  Add to project in the part header, and a part from the open library with Import there.
 
 ## Sources
 
@@ -76,7 +76,13 @@ beside the old file when needed so folder-relative companion model paths still r
 ## Parts from the open library
 
 With Open library switched on, type a chip number such as STM32F103R8 in the part search and
-click the card. The part is placed with its pins, the package its symbol names, and these fields
+click the card, or use Import on a card to copy the symbol, footprint and 3D model into the
+project library with source and licence notices. Imported cards show an Imported badge. When
+another part already holds the same name, choose Replace, Keep both or Cancel. Import rewrites
+the symbol's linked footprint field to the footprint name stored in the project library so
+later placement from the project card can find the footprint.
+
+The part is placed with its pins, the package its symbol names, and these fields
 when the symbol states them: Manufacturer, MPN, Datasheet and Description. A chip number also
 finds its family library, so the library name is not needed.
 
@@ -298,6 +304,22 @@ part's datasheet link. In the browser, or when the link fails, attach the PDF or
 - **Save part** works only when nothing is open and all three pages are ticked as compared. A later change drops
   the tick of that page.
 - Saved parts stay on this computer, or in this browser, and are picked first the next time the same part is placed.
+
+**Read with the assistant** lets a model fill in the pins, the package sizes and the pads. It uses the
+connection chosen in Settings: a service with your own key, or a model on this computer. It works in the
+desktop app and in the browser.
+
+- Nothing is sent until you tick **Send datasheet pages to** the named model. The text of up to ten pages goes
+  out per question, with pictures of up to four of them when the connection takes pictures. Your design is not sent.
+- The pages are picked by their headings, so the same datasheet always gives the same pages.
+- The answer only fills in the form. A page number that was not sent is dropped, the checks run on every value
+  and the three ticks are still yours to make.
+- An answer that was cut off or is not a filled-in form is not used, and the values stay as they were.
+- A connected coding agent cannot be used for this yet; it needs a model connection.
+
+The part also gets a 3D body with the datasheet's body size and largest height, and a lead at every pad. The
+3D view and the exports that draw part bodies use it. A module is drawn as a small circuit board with a metal
+can beside its pads; the outline of that can is worked out from the pads, not read from the datasheet.
 
 Packages covered: SOT with 3 to 8 leads, leads on two or four sides, no-lead packages, two-row through hole
 and modules with edge pads. Ball grids, power tabs and connectors are not covered.
