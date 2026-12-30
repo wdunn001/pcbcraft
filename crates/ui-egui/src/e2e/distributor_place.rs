@@ -5,7 +5,7 @@
 use super::super::*;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
-use pcbcraft_library::credentials::{keys, KeyStore, MemoryKeyStore};
+use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::distributor_place::PartShape;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::collections::BTreeMap;
