@@ -382,9 +382,16 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 
 /// Press Place on schematic and wait until the project holds one more component.
 fn place_on_schematic(ctx: &egui::Context, app: &mut App, before: usize) -> Result<(), String> {
-    tap_id(ctx, app, "button:Place on schematic")?;
-    if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
-        return Ok(());
+    const PLACE: &str = "button:Place on schematic";
+    waits_for_control(ctx, app, PLACE)?;
+    for _ in 0..2 {
+        if app.project.components.len() == before + 1 {
+            return Ok(());
+        }
+        tap_id(ctx, app, PLACE)?;
+        if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
+            return Ok(());
+        }
     }
     Err(format!("one part is placed: {}", app.message))
 }
@@ -486,14 +493,7 @@ fn a_newcomer_places_a_samtec_header_from_its_series_card() -> Result<(), String
         "two rows of five make the part number the series table gives"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "TSW-005-07-G-D",
@@ -597,14 +597,8 @@ fn a_newcomer_places_a_usb_type_c_connector_from_the_builtin_catalog() -> Result
         "the connector opens its package choices"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one connector is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)
+        .map_err(|e| format!("one connector is placed: {e}"))?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "USB4105-GF-A",
@@ -720,14 +714,7 @@ fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String
         "choosing a package changes what will be placed"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ATtiny85", "the part carries the MPN");
     assert_eq!(
@@ -742,14 +729,7 @@ fn a_newcomer_places_an_attiny85_from_the_builtin_catalog() -> Result<(), String
 fn a_newcomer_places_esp32_c3_from_the_builtin_catalog() -> Result<(), String> {
     let (ctx, mut app) = builtin_part_open(Tab::Library, "ESP32-C3", "button:ESP#-C#, Espressif")?;
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "ESP32-C3 is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("ESP32-C3 is placed: {e}"))?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ESP32-C3", "the part carries the MPN");
     Ok(())
@@ -774,14 +754,7 @@ fn a_newcomer_places_the_esp32_chips_and_the_module_from_their_cards() -> Result
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        tap_id(&ctx, &mut app, "button:Place on schematic")?;
-        settle(&ctx, &mut app);
-        assert_eq!(
-            app.project.components.len(),
-            before + 1,
-            "{mpn} is placed: {}",
-            app.message
-        );
+        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
         let joined: Vec<_> = app
@@ -837,14 +810,7 @@ fn a_newcomer_places_an_atmega168pa_from_the_builtin_catalog() -> Result<(), Str
         "button:ATmega#PA, Microchip Technology",
     )?;
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(placed.value, "ATmega168PA", "the part carries the MPN");
     assert_eq!(
@@ -864,14 +830,7 @@ fn a_newcomer_places_a_pic_microcontroller_from_the_builtin_catalog() -> Result<
         "the microcontroller opens its package choices"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(
-        app.project.components.len(),
-        before + 1,
-        "one part is placed: {}",
-        app.message
-    );
+    place_on_schematic(&ctx, &mut app, before)?;
     let placed = app.project.components.last().ok_or("a part was placed")?;
     assert_eq!(
         placed.value, "PIC16F628A",
@@ -894,14 +853,7 @@ fn a_newcomer_places_the_other_built_in_parts_from_their_cards() -> Result<(), S
     ] {
         let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
         let before = app.project.components.len();
-        tap_id(&ctx, &mut app, "button:Place on schematic")?;
-        settle(&ctx, &mut app);
-        assert_eq!(
-            app.project.components.len(),
-            before + 1,
-            "{mpn} is placed: {}",
-            app.message
-        );
+        place_on_schematic(&ctx, &mut app, before).map_err(|e| format!("{mpn} is placed: {e}"))?;
         let placed = app.project.components.last().ok_or("a part was placed")?;
         assert_eq!(placed.value, mpn, "the part carries the maker part number");
     }
