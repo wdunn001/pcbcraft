@@ -16,6 +16,11 @@ mod backdrill;
 pub use backdrill::{BACKDRILL_MAX_MM, BackDrill, BackDrillFrom};
 mod probe;
 pub use probe::{MAX_PROBE_LABEL, MAX_PROBE_VOLTS, MAX_PROBES, Probe, ProbeExpect, plain_volts};
+mod test_point;
+pub use test_point::{
+    EXPECTED_READING_FIELD, component_is_test_point, is_test_point_kind,
+    parse_expected_reading_volts,
+};
 mod compliance;
 mod compliance_list;
 mod component_kind;
@@ -4878,6 +4883,14 @@ pub struct Project {
         skip_serializing_if = "is_default_stitch_mm"
     )]
     pub stitch_distance_mm: f64,
+    /// How close a ground pad or via must sit to a test point for the
+    /// `testpoint_ground` check, in millimetres. The default of 2 mm stays out of the saved file
+    /// until it is changed.
+    #[serde(
+        default = "default_testpoint_ground_distance_mm",
+        skip_serializing_if = "is_default_testpoint_ground_mm"
+    )]
+    pub testpoint_ground_distance_mm: f64,
     /// How many trace widths apart (edge to edge) two parallel tracks must be for the
     /// `parallel_crosstalk` check to leave them alone, 1 to 10. The default of 3 stays out of
     /// the saved file until it is changed.
@@ -4985,6 +4998,14 @@ fn default_stitch_distance_mm() -> f64 {
 
 fn is_default_stitch_mm(v: &f64) -> bool {
     v.is_finite() && (*v - default_stitch_distance_mm()).abs() < 1e-9
+}
+
+fn default_testpoint_ground_distance_mm() -> f64 {
+    2.0
+}
+
+fn is_default_testpoint_ground_mm(v: &f64) -> bool {
+    v.is_finite() && (*v - default_testpoint_ground_distance_mm()).abs() < 1e-9
 }
 
 fn default_crosstalk_gap_widths() -> f64 {
@@ -5297,6 +5318,7 @@ impl Default for Project {
             constraints: vec![],
             esd_max_distance_mm: default_esd_max_distance_mm(),
             stitch_distance_mm: default_stitch_distance_mm(),
+            testpoint_ground_distance_mm: default_testpoint_ground_distance_mm(),
             crosstalk_gap_widths: default_crosstalk_gap_widths(),
             crosstalk_edge_fraction: default_crosstalk_edge_fraction(),
             rule_severity: Default::default(),
@@ -6844,6 +6866,12 @@ impl Project {
         {
             return Err("stitching distance must be 0.1 to 50 mm".into());
         }
+        if !self.testpoint_ground_distance_mm.is_finite()
+            || self.testpoint_ground_distance_mm < 0.1
+            || self.testpoint_ground_distance_mm > 50.0
+        {
+            return Err("test point ground distance must be 0.1 to 50 mm".into());
+        }
         if !(1.0..=10.0).contains(&self.crosstalk_gap_widths) {
             return Err("crosstalk gap must be 1 to 10 trace widths".into());
         }
@@ -7472,6 +7500,15 @@ impl Project {
                 {
                     return Err("invalid component field".into());
                 }
+                if f.key == EXPECTED_READING_FIELD
+                    && component_is_test_point(c)
+                    && parse_expected_reading_volts(&f.value).is_err()
+                {
+                    return Err(format!(
+                        "{} {} is not a voltage in volts",
+                        c.reference, EXPECTED_READING_FIELD
+                    ));
+                }
             }
             if let Some(part_id) = c.part
                 && !self.library.parts.iter().any(|p| p.id == part_id)
@@ -7539,14 +7576,14 @@ impl Project {
                 }
             }
             // A part may have no pins at all (hardware, a label-only BOM line).
-            if c.pins.len() > 256 {
+            if c.pins.len() > MAX_COMPONENT_PINS {
                 return Err("invalid pin count".into());
             }
             let mut numbers = BTreeSet::new();
             for p in &c.pins {
                 if p.number.is_empty()
                     || p.number.len() > 16
-                    || p.name.len() > 64
+                    || p.name.len() > MAX_PIN_NAME_BYTES
                     || !numbers.insert(&p.number)
                     || !p.offset.valid()
                     || p.direction
@@ -8077,6 +8114,11 @@ pub fn symbol_units(def: &pcbcraft_library::SymbolDefinition) -> Result<BTreeSet
     Ok(units)
 }
 
+/// Most pins one placed part may have.
+pub const MAX_COMPONENT_PINS: usize = 256;
+/// Longest pin name of a placed part. Microcontroller pins list every function they can take.
+pub const MAX_PIN_NAME_BYTES: usize = 256;
+
 /// Builds one schematic [`Pin`] row per distinct physical number, storing extra unit
 /// copies in [`Pin::appearances`].
 pub fn collapse_symbol_pins(
@@ -8127,8 +8169,16 @@ pub fn collapse_symbol_pins(
             });
         }
     }
-    if pins.len() > 64 {
-        return Err("symbol placement supports at most 64 distinct physical pin numbers".into());
+    if pins.len() > MAX_COMPONENT_PINS {
+        return Err(format!(
+            "symbol placement supports at most {MAX_COMPONENT_PINS} distinct physical pin numbers"
+        ));
+    }
+    if let Some(long) = pins.iter().find(|p| p.name.len() > MAX_PIN_NAME_BYTES) {
+        return Err(format!(
+            "the name of pin {} is longer than {MAX_PIN_NAME_BYTES} bytes",
+            long.number
+        ));
     }
     Ok(pins)
 }
@@ -8441,6 +8491,24 @@ mod esd_settings_tests {
         let p = Project::default();
         assert!((p.esd_max_distance_mm - 10.0).abs() < 1e-9);
         p.validate()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod testpoint_ground_settings_tests {
+    use super::*;
+
+    #[test]
+    fn testpoint_ground_distance_defaults_to_two_millimetres() -> Result<(), String> {
+        let p = Project::default();
+        assert!((p.testpoint_ground_distance_mm - 2.0).abs() < 1e-9);
+        p.validate()?;
+        let text = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+        assert!(
+            !text.contains("testpoint_ground_distance_mm"),
+            "the default is not written to the saved file"
+        );
         Ok(())
     }
 }
@@ -8854,6 +8922,49 @@ mod drill_tests {
             unsupported: vec![],
             retained: vec![],
         }
+    }
+
+    #[test]
+    fn a_large_chip_with_long_pin_names_is_placed_and_a_larger_one_is_refused() -> Result<(), String>
+    {
+        let chip = |count: usize, name: usize| pcbcraft_library::SymbolDefinition {
+            name: "CHIP".into(),
+            reference: "U".into(),
+            pins: (1..=count)
+                .map(|n| pcbcraft_library::SymbolPin {
+                    number: n.to_string(),
+                    name: "F".repeat(name),
+                    position: Point::new(0.0, n as f64 * 2.54),
+                    angle: 0.0,
+                    length: 2.54,
+                    electrical_type: "bidirectional".into(),
+                    unit: 1,
+                    body_style: 1,
+                    graphical_style: "line".into(),
+                    visible: true,
+                })
+                .collect(),
+            value: String::new(),
+            description: String::new(),
+            keywords: String::new(),
+            footprint: String::new(),
+            set: String::new(),
+            graphics: Vec::new(),
+            extends: None,
+            raw_source: String::new(),
+            unsupported: Vec::new(),
+            retained: Vec::new(),
+        };
+        assert_eq!(collapse_symbol_pins(&chip(144, 90))?.len(), 144);
+        assert_eq!(
+            collapse_symbol_pins(&chip(MAX_COMPONENT_PINS, MAX_PIN_NAME_BYTES))?.len(),
+            MAX_COMPONENT_PINS
+        );
+        let many = collapse_symbol_pins(&chip(MAX_COMPONENT_PINS + 1, 4));
+        assert!(many.is_err_and(|e| e.contains("at most 256")));
+        let long = collapse_symbol_pins(&chip(2, MAX_PIN_NAME_BYTES + 1));
+        assert!(long.is_err_and(|e| e.contains("name of pin 1")));
+        Ok(())
     }
 
     #[test]

@@ -103,6 +103,7 @@ mod page_part;
 mod page_scope;
 mod pages;
 mod palette;
+mod part_record_ui;
 mod parts_table;
 mod parts_table_layout;
 mod parts_table_variant;

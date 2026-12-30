@@ -43,6 +43,10 @@ pub const BUILT_INS: &[BuiltinPart] = &[
     part!("tl074", "tl074.toml"),
     part!("lm393", "lm393.toml"),
     part!("lm311", "lm311.toml"),
+    part!("esp32-c3", "esp32-c3.toml"),
+    part!("esp32-s3", "esp32-s3.toml"),
+    part!("esp32", "esp32.toml"),
+    part!("esp32-s3-wroom-1", "esp32-s3-wroom-1.toml"),
     part!("ws2812b", "ws2812b.toml"),
     part!("ws2812d-f5", "ws2812d-f5.toml"),
 ];
@@ -69,6 +73,10 @@ pub fn builtin_ids() -> &'static [&'static str] {
         "tl074",
         "lm393",
         "lm311",
+        "esp32-c3",
+        "esp32-s3",
+        "esp32",
+        "esp32-s3-wroom-1",
         "ws2812b",
         "ws2812d-f5",
     ]

@@ -30,7 +30,7 @@ mod edit;
 pub(crate) mod facts;
 pub(crate) mod machines;
 mod machines_view;
-mod model;
+pub(crate) mod model;
 mod overview;
 mod pad_map;
 mod part3d;
@@ -356,6 +356,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|s| s.definition.name == i.name),
             Card::Online(p, _) => !p.mpn.is_empty() && c.sourcing.mpn == p.mpn,
+            Card::Record(id) => c.part == Some(*id),
         })
     }
 
@@ -404,6 +405,20 @@ impl App {
                     &std::collections::BTreeMap::new(),
                 ));
                 f.quotes.push((**p).clone());
+                let _ = &meta;
+            }
+            Card::Record(id) => {
+                if let Some(part) = self.project_part_record(*id) {
+                    f.manufacturer = part.manufacturer.clone();
+                    f.mpn = part.mpn.clone();
+                    f.description = part.manufacturer.clone();
+                    if let Some(ds) = &part.datasheet
+                        && !ds.url.is_empty()
+                    {
+                        f.datasheet = Some(ds.url.clone());
+                    }
+                    f.package = Some(part.footprint.clone());
+                }
                 let _ = &meta;
             }
         }
@@ -928,6 +943,10 @@ impl App {
                 ui.label(fonts::title(&facts.name).color(t.text));
                 ui.label(fonts::caption(&facts.origin).color(t.muted));
                 ui.add_space(8.0);
+                if let Card::Record(id) = card {
+                    self.part_record_aside(ui, id, true, None);
+                    return;
+                }
                 match facts
                     .component
                     .and_then(|id| self.project.component(id).cloned())

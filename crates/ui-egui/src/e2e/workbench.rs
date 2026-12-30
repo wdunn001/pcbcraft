@@ -57,7 +57,7 @@ pub(crate) fn fresh() -> App {
     app
 }
 
-fn fresh_with_datasheet_fixture() -> App {
+pub(crate) fn fresh_with_datasheet_fixture() -> App {
     use std::sync::Arc;
     let mut app = fresh();
     let path = crate::datasheet_reader::fixture_pdf_path();
@@ -269,8 +269,21 @@ fn a_newcomer_opens_a_part_datasheet_from_properties() -> Result<(), String> {
 
 #[test]
 fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
-    let mut app = fresh_with_datasheet_fixture();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    let path = crate::datasheet_reader::fixture_pdf_path();
+    app.datasheet.test_loader = Some(std::sync::Arc::new(move |source| {
+        if source.contains("example.com") {
+            std::fs::read(&path).map_err(|e| e.to_string())
+        } else {
+            pcbcraft_datasheet::load_bytes(source).map_err(|e| e.to_string())
+        }
+    }));
+    app.refresh();
     app.tool_call("sample_design", json!({}));
+    // Opening the practice design replaces the library, so the record goes in after it.
+    let part_id = super::part_record::seed_soic8_part_record(&shared, "TEST-SOIC8", false)?;
+    app.refresh();
     let resistor = app
         .project
         .components
@@ -278,26 +291,29 @@ fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
         .find(|c| c.reference.starts_with('R'))
         .map(|c| c.id)
         .ok_or("the practice design carries a resistor")?;
-    app.tool_call(
-        "component.field",
-        json!({"id": resistor, "key": "Datasheet", "value": "https://example.com/r.pdf"}),
+    assert!(
+        app.tool_call(
+            "part.attach",
+            json!({"component": resistor, "part": part_id}),
+        ),
+        "the resistor should link to the part record"
     );
     app.select(Some(resistor));
     let ctx = egui::Context::default();
     settled(&ctx, &mut app);
-    scrolled_to(&ctx, &mut app, "View datasheet")?;
-    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let at = centre_of(&out, "View datasheet", f32::MAX).ok_or("datasheet action visible")?;
-    // A real click is a press and a release.
-    for pressed in [true, false] {
-        let event = egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let _ = frame(&ctx, &mut app, vec![event], egui::Modifiers::NONE);
-    }
+    assert!(
+        scrolled_to(&ctx, &mut app, "TestMfg")?,
+        "Manufacturer from the part record should show in Properties"
+    );
+    assert!(
+        scrolled_to(&ctx, &mut app, "TEST-SOIC8")?,
+        "Part number from the part record should show in Properties"
+    );
+    assert!(
+        !app.datasheet.open,
+        "the reader stays closed until View datasheet is pressed"
+    );
+    super::support::tap_id(&ctx, &mut app, "button:View datasheet")?;
     // Wait for the datasheet to open.
     for _ in 0..32 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -306,7 +322,15 @@ fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
         }
     }
     if !app.datasheet.open {
-        return Err("View datasheet should open the reader".into());
+        let seen: Vec<String> = super::audit::controls(&ctx, &app)
+            .into_iter()
+            .filter(|c| c.id.as_deref() == Some("button:View datasheet"))
+            .map(|c| format!("{:?} on {:?}", c.rect, c.layer))
+            .collect();
+        return Err(format!(
+            "View datasheet should open the reader; status: {}; button at: {seen:?}",
+            app.message
+        ));
     }
     // Now wait for the page indicator.
     for _ in 0..256 {

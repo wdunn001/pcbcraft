@@ -761,7 +761,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xe4a3_3869_dcd8_f688, 108_920),
+            (0xd9b8_ac68_a2d5_556f, 108_993),
             "the schematic drawing changed the board"
         );
         Ok(())
@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(b.zones.len(), 5, "four pours and the sensor rail");
         assert_eq!(b.holes.len(), 4, "mounting holes");
         assert_eq!(b.tracks.len(), 231, "tracks");
-        assert_eq!(b.vias.len(), 173, "vias");
+        assert_eq!(b.vias.len(), 174, "vias");
         assert_eq!(shared()?.copper_layer_count(), 4, "four copper layers");
         assert_eq!(shared()?.variants.len(), 2, "two builds");
         assert_eq!(shared()?.output_jobs.len(), 3, "three output jobs");

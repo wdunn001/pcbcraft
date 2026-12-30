@@ -89,6 +89,7 @@ pub fn bad_count(g: &Gen) -> usize {
                     | "via_in_pad_not_capped"
                     | "decoupling_distance"
                     | "decoupling_ground_via"
+                    | "testpoint_ground"
             )
         })
         .count();
@@ -138,7 +139,7 @@ fn messages(g: &Gen) -> Vec<String> {
         .filter(|f| {
             !matches!(
                 f.code,
-                "unrouted" | "decoupling_distance" | "decoupling_ground_via"
+                "unrouted" | "decoupling_distance" | "decoupling_ground_via" | "testpoint_ground"
             )
         })
         .map(|f| {
@@ -538,6 +539,8 @@ pub fn build(g: &mut Gen) -> Res<()> {
     super::finish::artwork(g)?;
     super::finish::cap_vias_in_pads(g)?;
     super::finish::builds(g)?;
+    super::finish::battery_testpoint_ground(g)?;
+    super::finish::decoupling_ground_vias(g)?;
     report(g);
     for f in pcbcraft_rules::drc(&g.s.project)
         .iter()

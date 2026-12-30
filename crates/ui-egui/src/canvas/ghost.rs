@@ -319,6 +319,7 @@ impl App {
                     .drawing(&key)
                     .is_some_and(|paths| !paths.is_empty())
             }
+            Card::Record(_) => false,
             Card::Online(p, _) => {
                 let key = format!("online/{}", p.sku);
                 self.dock
@@ -371,6 +372,7 @@ impl App {
                     paint_library_paths(painter, rect, camera, &moved, tint);
                 }
             }
+            Card::Record(_) => {}
             Card::Online(p, _) => {
                 let key = format!("online/{}", p.sku);
                 if let Some(paths) = self.dock.drawing(&key) {

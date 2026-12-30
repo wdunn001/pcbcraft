@@ -481,6 +481,11 @@ impl App {
         if on_board {
             self.pads_section(ui, id);
         }
+        // The sourcing link comes first, then the free-form Datasheet field.
+        let sheet = Self::datasheet_url(Some(&c.bom_value(&t!("board.inspector.datasheet"))));
+        if let Some(part_id) = c.part {
+            self.part_record_aside(ui, part_id, true, sheet.clone());
+        }
         if !bare || on_board {
             section(
                 ui,
@@ -539,31 +544,28 @@ impl App {
                             );
                         }
                     }
-                    let url = c.bom_value(&t!("board.inspector.datasheet"));
-                    let sheet = Self::datasheet_url(if url.is_empty() {
-                        None
-                    } else {
-                        Some(url.as_str())
-                    });
-                    form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
-                        if ghost_button(
-                            ui,
-                            None,
-                            &t!("board.inspector.view_datasheet"),
-                            &if sheet.is_some() {
-                                t!("board.inspector.open_this_part_s_datasheet")
-                            } else {
-                                t!("board.inspector.this_part_has_no_web")
-                            },
-                            Size::Small,
-                            sheet.is_some(),
-                        )
-                        .clicked()
-                            && let Some(url) = sheet.clone()
-                        {
-                            self.open_datasheet(ui.ctx(), url);
-                        }
-                    });
+                    // A linked part record shows its own datasheet action above.
+                    if c.part.is_none() {
+                        form_row(ui, ROW, &t!("props.datasheet"), None, None, |ui| {
+                            if ghost_button(
+                                ui,
+                                None,
+                                &t!("board.inspector.view_datasheet"),
+                                &if sheet.is_some() {
+                                    t!("board.inspector.open_this_part_s_datasheet")
+                                } else {
+                                    t!("board.inspector.this_part_has_no_web")
+                                },
+                                Size::Small,
+                                sheet.is_some(),
+                            )
+                            .clicked()
+                                && let Some(url) = sheet.clone()
+                            {
+                                self.open_datasheet(ui.ctx(), url);
+                            }
+                        });
+                    }
                 },
             );
         }

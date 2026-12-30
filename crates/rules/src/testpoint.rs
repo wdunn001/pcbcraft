@@ -1,6 +1,13 @@
 //! In-circuit probe coverage: which nets have a pad, via or marked test point
 //! large enough and spaced for the probe minimums.
-use pcbcraft_doc::{Component, Id, Layer, Pad, Project};
+//!
+//! Also checks that each test point has ground copper within `testpoint_ground_distance_mm`, and
+//! that an `Expected reading` field holds a voltage in volts.
+use crate::decoupling::is_ground_name;
+use pcbcraft_doc::{
+    Component, EXPECTED_READING_FIELD, Id, Layer, Pad, Project, component_is_test_point,
+    parse_expected_reading_volts,
+};
 use pcbcraft_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,28 +73,6 @@ pub struct CoverageReport {
     pub settings: ProbeSettings,
     pub uncovered: Vec<Id>,
     pub covered: BTreeSet<Id>,
-}
-
-pub fn component_is_test_point(c: &Component) -> bool {
-    if let Some(sym) = &c.library_symbol {
-        if sym
-            .definition
-            .description
-            .eq_ignore_ascii_case("test point")
-        {
-            return true;
-        }
-        if sym.definition.reference == "TP" {
-            return true;
-        }
-    }
-    if let Some(fp) = &c.library_footprint {
-        let name = fp.definition.name.as_str();
-        if name.starts_with("Test_") || name.contains("TestPoint") {
-            return true;
-        }
-    }
-    false
 }
 
 fn pad_size_mm(pad: &Pad) -> f64 {
@@ -266,6 +251,131 @@ pub fn coverage_findings(project: &Project) -> Vec<Finding> {
             objects: vec![net],
             hint: None,
             markers: FindingMarkers::default(),
+        })
+        .collect()
+}
+
+fn ground_net_ids(project: &Project) -> BTreeSet<Id> {
+    project
+        .nets
+        .iter()
+        .filter(|n| is_ground_name(&n.name))
+        .map(|n| n.id)
+        .collect()
+}
+
+/// Board positions where a probe can reach a ground net.
+fn ground_contact_points(project: &Project, ground: &BTreeSet<Id>) -> Vec<Point> {
+    let mut points = Vec::new();
+    for f in &project.board.footprints {
+        for pad in &f.pads {
+            if pad.net.is_some_and(|n| ground.contains(&n)) {
+                let world = f.place(pad.offset);
+                if world.x.is_finite() && world.y.is_finite() {
+                    points.push(world);
+                }
+            }
+        }
+    }
+    for via in &project.board.vias {
+        if ground.contains(&via.net) && via.position.x.is_finite() && via.position.y.is_finite() {
+            points.push(via.position);
+        }
+    }
+    points
+}
+
+/// Centre-to-centre millimetres from `at` to the nearest ground contact, or infinity when none.
+fn nearest_ground_distance_mm(project: &Project, at: Point, ground: &BTreeSet<Id>) -> f64 {
+    ground_contact_points(project, ground)
+        .iter()
+        .map(|p| p.distance(at))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Findings for test points with no ground pad or via within the project limit.
+pub fn ground_findings(project: &Project) -> Vec<Finding> {
+    const CODE: &str = "testpoint_ground";
+    if project.rule_disabled(CODE) {
+        return vec![];
+    }
+    let ground = ground_net_ids(project);
+    if ground.is_empty() {
+        return vec![];
+    }
+    let limit = project.testpoint_ground_distance_mm;
+    let severity = project.rule_severity(CODE, "warning");
+    let refs: BTreeMap<u64, &Component> = project.components.iter().map(|c| (c.id, c)).collect();
+    let mut out = Vec::new();
+    for f in &project.board.footprints {
+        let Some(c) = refs.get(&f.component) else {
+            continue;
+        };
+        if !component_is_test_point(c) {
+            continue;
+        }
+        for pad in &f.pads {
+            let Some(net) = pad.net.filter(|n| *n != 0 && !ground.contains(n)) else {
+                continue;
+            };
+            let at = f.place(pad.offset);
+            if !at.x.is_finite() || !at.y.is_finite() {
+                continue;
+            }
+            let gap = nearest_ground_distance_mm(project, at, &ground);
+            if gap <= limit + 1e-9 {
+                continue;
+            }
+            let nearest = if gap.is_finite() {
+                format!("the nearest ground is {gap:.2} mm away")
+            } else {
+                "the board has no ground pad or via".to_string()
+            };
+            out.push(Finding {
+                code: CODE,
+                severity: severity.clone(),
+                message: format!(
+                    "{} on {} has no ground within {:.2} mm; {nearest}",
+                    c.reference,
+                    project.net_name(net),
+                    limit,
+                ),
+                objects: vec![f.component],
+                hint: Some("Place a ground via or test pad beside the test point.".into()),
+                markers: FindingMarkers::default(),
+            });
+        }
+    }
+    out
+}
+
+/// Findings when a test point names `Expected reading` but the text is not a voltage.
+pub fn expected_reading_format_findings(project: &Project) -> Vec<Finding> {
+    const CODE: &str = "testpoint_expected_reading";
+    if project.rule_disabled(CODE) {
+        return vec![];
+    }
+    let severity = project.rule_severity(CODE, "warning");
+    project
+        .components
+        .iter()
+        .filter(|c| component_is_test_point(c))
+        .filter_map(|c| {
+            let text = c.field(EXPECTED_READING_FIELD)?;
+            parse_expected_reading_volts(text).err()?;
+            Some(Finding {
+                code: CODE,
+                severity: severity.clone(),
+                message: format!(
+                    "{} {} is not a voltage in volts",
+                    c.reference, EXPECTED_READING_FIELD
+                ),
+                objects: vec![c.id],
+                hint: Some(format!(
+                    "Give one number in volts, such as 3.3 or 5 V, on the {EXPECTED_READING_FIELD} field."
+                )),
+                markers: FindingMarkers::default(),
+            })
         })
         .collect()
 }
