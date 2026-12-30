@@ -975,6 +975,8 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
                 clearance: None,
                 mask_margin: mask,
                 paste_margin: paste,
+                // Keepout shapes are only counted; the notes say how many were left out.
+                keepouts: Vec::new(),
             }),
             box_body: None,
             raw_source: String::new(),
