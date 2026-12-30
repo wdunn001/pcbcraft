@@ -205,21 +205,39 @@ fn a_newcomer_clicks_a_track_and_the_tree_scrolls_to_its_net() -> Result<(), Str
 }
 
 #[test]
-fn a_newcomer_reads_every_copper_layer_setting_at_the_smallest_panel_width() -> Result<(), String> {
+fn a_newcomer_reads_every_copper_layer_setting_at_default_and_minimum_panel_width()
+-> Result<(), String> {
     let _tall = TallScope::enter();
     let (mut app, ctx) = four_layer_app()?;
     let window = Vec2::new(1440.0, 940.0);
-    let min = crate::aside::aside_widths(window.x, false).right_min;
-    settle_inspector_width(&ctx, &mut app, min, window);
-    app.change_tab(Tab::Pcb);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    tap_id(&ctx, &mut app, "button:Layer # \u{b7} Top, shown, unlocked")?;
-    let panel = inspector_panel_rect(&ctx)?;
-    let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 32);
-    assert!(
-        spills.is_empty(),
-        "copper layer Properties at the minimum aside width spill past the panel: {spills:?}"
-    );
+    let rule = crate::aside::aside_widths(window.x, false);
+    for width in [rule.right_default, rule.right_min] {
+        settle_inspector_width(&ctx, &mut app, width, window);
+        app.change_tab(Tab::Pcb);
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        tap_id(&ctx, &mut app, "button:Layer # \u{b7} Top, shown, unlocked")?;
+        assert!(
+            matches!(
+                app.tree.selected_key.as_deref(),
+                Some(key) if key.contains("side:top")
+            ),
+            "the Top copper row should stay selected at aside width {width:.0}"
+        );
+        assert!(
+            paints_text(&ctx, &mut app, "Material")?,
+            "copper layer Properties should show the material field at aside width {width:.0}"
+        );
+        assert!(
+            paints_text(&ctx, &mut app, "Physical record")?,
+            "copper layer Properties should show the stack record at aside width {width:.0}"
+        );
+        let panel = inspector_panel_rect(&ctx)?;
+        let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 32);
+        assert!(
+            spills.is_empty(),
+            "copper layer Properties at aside width {width:.0} spill past the panel: {spills:?}"
+        );
+    }
     Ok(())
 }
 

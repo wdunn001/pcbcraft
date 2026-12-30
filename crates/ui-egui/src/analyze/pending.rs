@@ -567,7 +567,12 @@ impl App {
             );
             return;
         }
-        ui.label(fonts::text(fonts::Role::Body, t!("analyze.props.unbacked")).color(tokens.muted));
+        ui.add(
+            egui::Label::new(
+                fonts::text(fonts::Role::Body, t!("analyze.props.unbacked")).color(tokens.muted),
+            )
+            .wrap(),
+        );
         for section in sections {
             ui.label(fonts::section_caption(words(section.title)).color(tokens.muted));
             for row in section.rows {
@@ -578,7 +583,7 @@ impl App {
                 });
             }
             if !section.buttons.is_empty() {
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     for button in section.buttons {
                         secondary_button(
                             ui,

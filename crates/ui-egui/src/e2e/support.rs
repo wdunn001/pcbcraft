@@ -373,22 +373,24 @@ pub(crate) fn aside_property_spills(
     for clipped in &output.shapes {
         if let egui::Shape::Text(text) = &clipped.shape {
             let rect = text.galley.rect.translate(text.pos.to_vec2());
-            let centre = rect.center();
-            if !panel.contains(centre) || centre.y < tab_floor {
+            if !rect.intersects(panel) || rect.center().y < tab_floor {
                 continue;
             }
-            if rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0 {
+            let clip = clipped.clip_rect;
+            let outside_inset = rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0;
+            let clipped_by_panel = rect.max.x > clip.max.x + 1.0 || rect.min.x < clip.min.x - 1.0;
+            if outside_inset || clipped_by_panel {
                 let sample: String = text.galley.text().chars().take(28).collect();
                 spills.push(format!("\"{sample}\" outside the aside inset"));
             }
         }
     }
     for control in super::audit::controls(ctx, app) {
-        let centre = control.rect.center();
-        if !panel.contains(centre) || centre.y < tab_floor {
+        let rect = control.rect;
+        if !rect.intersects(panel) || rect.center().y < tab_floor {
             continue;
         }
-        if control.rect.min.x < inner.min.x - 1.0 || control.rect.max.x > inner.max.x + 1.0 {
+        if rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0 {
             spills.push(format!(
                 "{:?} outside the aside inset",
                 control.id.as_deref().unwrap_or("unnamed")

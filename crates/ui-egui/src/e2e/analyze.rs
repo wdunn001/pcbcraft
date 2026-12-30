@@ -820,6 +820,18 @@ fn a_newcomer_reads_the_whole_right_panel_on_the_reflections_and_rf_pages() -> R
                 app.analyze.entry, entry,
                 "{label} should be the active Analyze page"
             );
+            assert!(
+                paints_text(
+                    &ctx,
+                    &mut app,
+                    "Nothing in the design feeds these settings yet",
+                )?,
+                "{label} Properties should show the unbacked settings note"
+            );
+            assert!(
+                paints_text(&ctx, &mut app, "Driver output resistance")?,
+                "{label} Properties should show the line settings rows"
+            );
             let panel = inspector_panel_rect(&ctx)?;
             let spills = aside_spills_after_scroll(&ctx, &mut app, panel, 28);
             assert!(

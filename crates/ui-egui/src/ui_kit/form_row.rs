@@ -2,7 +2,8 @@
 //!
 //! Context: design system 5.9. Label column 200 on pages and dialogs, 104 in an aside;
 //! the control column takes the rest. Below 360 on a page or dialog and 260 in an aside
-//! the label stacks above the control. Row height 40 (36 in an aside), with optional
+//! the label stacks above the control (300 points in an aside). Row height 40 (36 in an
+//! aside), with optional
 //! hint and error lines.
 //! Local rules: the unit goes inside the control; the divider is `line` at 55 percent.
 //!
@@ -48,7 +49,9 @@ impl FormWidth {
 
 /// Below this row width an aside row stacks its label over its control, so the
 /// control keeps the whole width instead of what the 104 point label column leaves.
-const STACK_BELOW: f32 = 260.0;
+/// The default Properties aside is about 299 points inside the margin, so this must
+/// be above that width or long labels clip in the 104 point column.
+const STACK_BELOW: f32 = 300.0;
 /// Below this row width a page or dialog row stacks the same way (Preferences at 320 points).
 const PAGE_STACK_BELOW: f32 = 360.0;
 
@@ -85,19 +88,36 @@ pub fn form_row<R>(
         return stacked_row(ui, label, hint, error, control);
     }
     let rtl = pcbcraft_text::active_direction() == pcbcraft_text::Direction::Rtl;
+    let aside = width == FormWidth::Aside;
     let label_block = |ui: &mut Ui| {
+        let layout = if aside {
+            Layout::top_down(egui::Align::Min)
+        } else {
+            Layout::left_to_right(egui::Align::Center)
+        };
         ui.allocate_ui_with_layout(
-            Vec2::new(width.label_width(), h),
-            Layout::left_to_right(egui::Align::Center),
+            Vec2::new(width.label_width(), if aside { 0.0 } else { h }),
+            layout,
             |ui| {
-                ui.set_min_size(Vec2::new(width.label_width(), h));
+                ui.set_width(width.label_width());
+                if !aside {
+                    ui.set_min_size(Vec2::new(width.label_width(), h));
+                }
                 if let Some(hint) = hint {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(4.0);
-                        ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                        ui.add(
+                            egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text))
+                                .wrap(),
+                        );
                         ui.label(fonts::caption(hint).color(t.muted));
                     });
+                } else if aside {
+                    ui.add(
+                        egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text))
+                            .wrap(),
+                    );
                 } else {
                     ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
                 }
@@ -134,8 +154,8 @@ pub fn form_row<R>(
         )
         .inner
     };
-    let result = ui
-        .horizontal(|ui| {
+    let result = if aside {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.set_min_height(h);
             if rtl {
@@ -147,7 +167,22 @@ pub fn form_row<R>(
                 control_block(ui)
             }
         })
-        .inner;
+        .inner
+    } else {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.set_min_height(h);
+            if rtl {
+                let result = control_block(ui);
+                label_block(ui);
+                result
+            } else {
+                label_block(ui);
+                control_block(ui)
+            }
+        })
+        .inner
+    };
     let bottom = ui.min_rect().max.y;
     ui.painter().hline(
         start.x..=start.x + total,
@@ -295,6 +330,32 @@ mod tests {
             );
             assert!(y_span >= h && y_span < h + 4.0, "{width:?}: y {y_span}");
         }
+    }
+
+    /// An aside row stacks at the default Properties width so long labels are not clipped.
+    #[test]
+    fn an_aside_row_stacks_at_the_default_properties_width() {
+        let ctx = context(true);
+        let mut control_x = 0.0;
+        frame(&ctx, vec![], |ui| {
+            ui.set_width(299.0);
+            let top = ui.cursor().min;
+            form_row(
+                ui,
+                FormWidth::Aside,
+                "Driver output resistance",
+                None,
+                None,
+                |ui| {
+                    control_x = ui.cursor().min.x - top.x;
+                    ui.label("v");
+                },
+            );
+        });
+        assert!(
+            control_x < 8.0,
+            "the control should sit under the label at x {control_x}"
+        );
     }
 
     /// A page row stacks its label and control when the row is narrower than 360 points.

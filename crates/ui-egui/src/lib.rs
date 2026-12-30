@@ -7408,6 +7408,7 @@ impl App {
                     egui::Frame::NONE
                         .inner_margin(theme::aside_margin())
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
                             self.analyze_properties(ui);
                         });
@@ -7437,6 +7438,7 @@ impl App {
                     .begin(ui);
                 {
                     let ui = &mut padded.content_ui;
+                    ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = theme::ASIDE_ROW_GAP;
                     if manufacture_tab {
                         self.manufacture_probe_coverage_section(ui);
