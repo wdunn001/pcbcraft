@@ -96,6 +96,7 @@ mod pairs;
 mod part_draft;
 mod part_listing;
 mod part_record;
+mod part_services;
 mod parts_table;
 mod passive_cards;
 mod pick_covered;

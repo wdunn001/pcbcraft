@@ -1,5 +1,6 @@
 //! Assistant conversation model: backend seam, transcript, and turn accounting (no UI).
 mod acp;
+mod agent_prefs;
 mod api;
 mod backend;
 mod connections;
@@ -23,8 +24,11 @@ mod transcript;
 mod turn;
 
 pub use acp::{
-    AcpBackend, Detection as AcpDetection, Found as AcpFound, detect as detect_acp_agents,
-    resolve_cli, test_agent,
+    AcpBackend, Detection as AcpDetection, Found as AcpFound, Login, Missing as AcpMissing,
+    detect as detect_acp_agents, resolve_cli, split_command, test_agent,
+};
+pub use agent_prefs::{
+    AgentPrefs, AssistantBackend, CustomAgent, load as load_agent_prefs, save as save_agent_prefs,
 };
 pub use api::{
     ApiBackend, ApiConfig, MAX_HISTORY, MAX_REQUESTS_PER_TURN as MAX_API_REQUESTS_PER_TURN,

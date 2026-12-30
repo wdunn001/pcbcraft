@@ -94,6 +94,127 @@ pub(super) fn no_model_body() -> String {
     t!("assistant.no_model_body")
 }
 
+pub(super) fn no_agent_body() -> String {
+    t!("assistant.no_agent_body")
+}
+
+pub(super) fn agents_title() -> String {
+    t!("assistant.agents.title")
+}
+
+pub(super) fn detecting() -> String {
+    t!("assistant.agents.detecting")
+}
+
+pub(super) fn no_agents() -> String {
+    t!("assistant.agents.none")
+}
+
+pub(super) fn add_agent() -> String {
+    t!("assistant.agents.add")
+}
+
+pub(super) fn add_agent_tip() -> String {
+    t!("assistant.agents.add.tip")
+}
+
+pub(super) fn add_agent_title() -> String {
+    t!("assistant.agents.add.title")
+}
+
+/// The form's button, worded apart from the toolbar's "Add" behind the Preferences dialog.
+pub(super) fn add_agent_save() -> String {
+    t!("assistant.agents.add.save")
+}
+
+pub(super) fn add_agent_save_tip() -> String {
+    t!("assistant.agents.add.save.tip")
+}
+
+pub(super) fn refresh_agents() -> String {
+    t!("assistant.agents.refresh")
+}
+
+pub(super) fn refresh_agents_tip() -> String {
+    t!("assistant.agents.refresh.tip")
+}
+
+pub(super) fn agent_use() -> String {
+    t!("assistant.agents.use")
+}
+
+pub(super) fn agent_use_tip() -> String {
+    t!("assistant.agents.use.tip")
+}
+
+pub(super) fn agent_in_use() -> String {
+    t!("assistant.agents.in_use")
+}
+
+pub(super) fn test_agent() -> String {
+    t!("assistant.agents.test")
+}
+
+pub(super) fn test_agent_tip() -> String {
+    t!("assistant.agents.test.tip")
+}
+
+pub(super) fn copy_install() -> String {
+    t!("assistant.agents.copy_install")
+}
+
+pub(super) fn copy_install_tip() -> String {
+    t!("assistant.agents.copy_install.tip")
+}
+
+pub(super) fn agent_name() -> String {
+    t!("assistant.agents.name")
+}
+
+pub(super) fn agent_name_tip() -> String {
+    t!("assistant.agents.name.tip")
+}
+
+pub(super) fn agent_command() -> String {
+    t!("assistant.agents.command")
+}
+
+pub(super) fn agent_command_tip() -> String {
+    t!("assistant.agents.command.tip")
+}
+
+pub(super) fn agent_command_missing() -> String {
+    t!("assistant.agents.command.missing")
+}
+
+pub(super) fn signed_in() -> String {
+    t!("assistant.agents.signed_in")
+}
+
+pub(super) fn signed_out() -> String {
+    t!("assistant.agents.signed_out")
+}
+
+pub(super) fn key_in_env() -> String {
+    t!("assistant.agents.key_in_env")
+}
+
+pub(super) fn agent_switch() -> String {
+    t!("assistant.agents.switch")
+}
+
+pub(super) fn agent_switch_tip() -> String {
+    t!("assistant.agents.switch.tip")
+}
+
+pub(super) fn sign_in_title() -> String {
+    t!("assistant.agents.sign_in.title")
+}
+
+pub(super) fn sign_in_agent() -> String {
+    t!("assistant.agents.sign_in.agent")
+}
+
 pub(super) fn state_off() -> String {
     t!("assistant.state_off")
 }

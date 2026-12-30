@@ -164,6 +164,16 @@ impl App {
                 assistant::settings::knowledge_card(self, ui);
                 ui.add_space(theme::SPACE[3]);
                 assistant::settings::behaviour_card(self, ui);
+                // Below the cards that were here first, so they stay on screen.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ui.add_space(theme::SPACE[3]);
+                    assistant::agents_settings::agents_card(self, ui);
+                    if self.assistant.agent_dialog.is_some() {
+                        ui.add_space(theme::SPACE[3]);
+                        assistant::agents_settings::agent_add_form(self, ui);
+                    }
+                }
             }
             _ => {}
         }

@@ -1010,6 +1010,20 @@ fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
     app.icon_rects.keys().cloned().collect()
 }
 
+/// Card key of the built-in resistor, which ends the ids of the buttons on its card.
+const RESISTOR_KEY: &str = "built-in/resistor";
+
+/// True for a library card button whose row in `docs/icons.md` is its id without the card key.
+fn is_documented_card_control(catalog: &BTreeSet<String>, id: &str) -> bool {
+    catalog
+        .iter()
+        .filter(|row| row.starts_with("library-card-"))
+        .any(|row| {
+            id.strip_prefix(row.as_str())
+                .is_some_and(|key| key.starts_with('-'))
+        })
+}
+
 /// Documented layout, library, and 3D icon-only controls must show a hover tooltip
 /// when their ids are published during the same walk pages the audit uses.
 #[test]
@@ -1065,7 +1079,7 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
         );
     }
     let mut library_card = BTreeSet::new();
-    library_card.insert("library-card-star".to_owned());
+    library_card.insert(format!("library-card-star-{RESISTOR_KEY}"));
     icon_only_controls_with_tooltips(
         &ctx,
         &mut app,
@@ -1096,9 +1110,9 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
         );
     }
     let mut schematic_card = BTreeSet::new();
-    schematic_card.insert("library-card-star".to_owned());
-    schematic_card.insert("library-card-open".to_owned());
-    schematic_card.insert("library-card-place".to_owned());
+    for kind in ["star", "open", "place"] {
+        schematic_card.insert(format!("library-card-{kind}-{RESISTOR_KEY}"));
+    }
     icon_only_controls_with_tooltips(
         &ctx,
         &mut app,
@@ -1121,6 +1135,7 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
         .iter()
         .filter(|id| {
             !catalog.contains(*id)
+                && !is_documented_card_control(&catalog, id)
                 && !id.starts_with("minimap-sheet-")
                 && !id.starts_with("minimap-chip-")
         })

@@ -438,7 +438,7 @@ matches the workspace version in Cargo.toml. The workflow builds, from clean sta
   - `pcbcraft-<tag>-linux-<arch>.AppImage` and `.AppImage.zsync`
   - `pcbcraft-<tag>-linux-<arch>.deb` and `.rpm`
   - `pcbcraft-<tag>-linux-<arch>.flatpak` and `.snap`
-- Windows x86_64: `pcbcraft-<tag>-windows-x86_64.msi`, `-windows-x86_64-portable.zip`, the standalone `PCBCraft-<tag>-windows-x86_64.exe` and the legacy `-windows-x86_64.zip` (loose exes)
+- Windows x86_64: `pcbcraft-<tag>-windows-x86_64.msi`, `-windows-x86_64-portable.zip` and the legacy `-windows-x86_64.zip` (loose exes)
 - `pcbcraft-<tag>-macos-universal.tar.gz` and `.dmg` (Apple silicon and Intel)
 - `pcbcraft-<tag>-web.zip` (trunk build of apps/pcbcraft-web)
 - `pcbcraft-<tag>-source.tar.gz` and `-source-vendored.tar.gz` (complete source, MIT OR Apache-2.0)
@@ -454,7 +454,7 @@ it by hand; nothing publishes automatically. Release notes list commit subjects
 since the previous tag.
 
 The nightly and release workflows share `build-dist.yml`, so a nightly run
-proves the release packaging works. Each Linux package job installs or starts what it built and runs `--help`: the AppImage directly, the `.deb` on the runner, the `.rpm` in a Fedora container and the Flatpak bundle after a per-user install. Linux packaging is in `packaging/linux/package.sh`; macOS and the legacy Windows zip use `.github/scripts/package.sh`. Windows MSI and portable zip use `packaging/windows/package.ps1` with WiX sources in `assets/platforms/windows/`. Linux installers are built in `packaging/linux/package.sh` (called from the Linux matrix jobs in `build-dist.yml`). Flatpak and Snap repackage the FHS tarball via `packaging/linux/flatpak-bundle.sh` and `packaging/linux/snap-pack.sh`. Legacy flat Linux tarballs, Windows zip, macOS bundles, and the web zip still come from `.github/scripts/package.sh`.
+proves the release packaging works. Each Linux package job installs or starts what it built and runs `--help`: the AppImage directly, the `.deb` on the runner, the `.rpm` in a Fedora container and the Flatpak bundle after a per-user install. Every desktop package is then unpacked by `.github/scripts/check-helpers.sh`, which fails the job when `pcbcraft-cli` is not beside the app. Linux packaging is in `packaging/linux/package.sh`; macOS and the legacy Windows zip use `.github/scripts/package.sh`. Windows MSI and portable zip use `packaging/windows/package.ps1` with WiX sources in `assets/platforms/windows/`. Linux installers are built in `packaging/linux/package.sh` (called from the Linux matrix jobs in `build-dist.yml`). Flatpak and Snap repackage the FHS tarball via `packaging/linux/flatpak-bundle.sh` and `packaging/linux/snap-pack.sh`. Legacy flat Linux tarballs, Windows zip, macOS bundles, and the web zip still come from `.github/scripts/package.sh`.
 
 ### Signing
 

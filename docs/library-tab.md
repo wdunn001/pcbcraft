@@ -287,6 +287,26 @@ The file can be a text symbol or footprint file, or a binary `.SchLib` symbol li
 
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.
 
+## Part services
+
+Some services publish symbols, footprints and 3D models and do not let apps fetch them.
+The app links to their search for a part number, under the part list and in the Place a distributor part dialog.
+You download the archive there with your own account, then import the ZIP:
+drop it on the Library tab, or use File, Import.
+One import adds the symbol, the footprint and the 3D model, and one undo takes them back.
+The app keeps a note of the source with the project library.
+
+| Service | What works | Why |
+| --- | --- | --- |
+| Component Search Engine (SamacSys) | Search link, archive import | [Supplyframe's terms](https://intelligence.supplyframe.com/terms/) forbid automated agents and data mining. No public interface is documented. |
+| SnapMagic | Search link, archive import | [The terms](https://www.snapeda.com/about/terms) forbid automated means. Its interface is granted on request only. |
+| Ultra Librarian | Search link, archive import | Downloads need a registered account under its end user agreement. No public interface is documented. |
+| LCSC and EasyEDA | Search link only | [EasyEDA's terms](https://easyeda.com/legal) forbid automated downloading. The documented LCSC interface has no drawings. No archive in a form the app reads is offered. |
+
+The import reads current text symbol files, footprint files and STEP models from any folder of the archive.
+Older symbol and footprint forms beside them are ignored.
+The command is `library.import_part_archive`, with `path` or `data` (base64), and optional `service`, `part_number` and `notice`.
+
 ## Making a part from its datasheet
 
 When no library holds a distributor part, **Make from datasheet** in the place window opens the

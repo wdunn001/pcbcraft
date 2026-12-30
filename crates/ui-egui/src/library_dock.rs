@@ -781,6 +781,11 @@ fn view_tab_bucket(tab: Tab) -> usize {
     }
 }
 
+/// Stable `record_icon` id for one control on a library card or generator row.
+fn library_card_icon_id(kind: &str, card_key: &str) -> String {
+    format!("library-card-{kind}-{card_key}")
+}
+
 /// The star in a row's corner.
 fn star_button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, starred: bool) -> egui::Response {
     let spot = Rect::from_min_size(
@@ -1152,6 +1157,8 @@ impl App {
         if let Some(text) = hint {
             self.dock_empty_state(ui, &text);
         }
+        // Under the cards, so the links never push a result out of the dock.
+        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted());
         self.dock_library_notices(ui);
     }
 
@@ -1984,20 +1991,20 @@ impl App {
             ui.ctx().request_repaint();
         }
         let mut over_star = false;
-        let star_clicked = (hovered || starred) && {
+        if hovered || starred {
             let star_id = response.id.with("library-card-star");
             let star = star_button(ui, star_id, rect, starred);
-            self.record_icon("library-card-star", star.rect);
+            self.record_icon(&library_card_icon_id("star", &key), star.rect);
             over_star = ui.rect_contains_pointer(star.rect);
-            star.clicked()
-        };
+            if star.clicked() {
+                self.dock_toggle_favourite(key);
+            }
+        }
         // The row's own hint would hide the hint of the star drawn on it.
         if !over_star {
             response.clone().on_hover_text(tip);
         }
-        if star_clicked {
-            self.dock_toggle_favourite(key);
-        } else if response.clicked() {
+        if !over_star && response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
@@ -2861,7 +2868,7 @@ impl App {
         // release would give the button a new id and lose the click.
         if hovered || starred {
             let star = star_button(ui, id.with("library-card-star"), rect, starred);
-            self.record_icon("library-card-star", star.rect);
+            self.record_icon(&library_card_icon_id("star", &key), star.rect);
             over_button |= ui.rect_contains_pointer(star.rect);
             if star.clicked() {
                 action = Some(CardAction::Favourite);
@@ -2880,7 +2887,7 @@ impl App {
             let open_name = t!("library.dock.open_in_library");
             let open_tip = t!("library.dock.open_in_library.tip");
             let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
-            self.record_icon("library-card-open", open.rect);
+            self.record_icon(&library_card_icon_id("open", &key), open.rect);
             over_button |= ui.rect_contains_pointer(open.rect);
             if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
@@ -2903,7 +2910,7 @@ impl App {
                 &t!("library.dock.add_to_project.tip"),
                 false,
             );
-            self.record_icon("library-card-add", add.rect);
+            self.record_icon(&library_card_icon_id("add", &key), add.rect);
             over_button |= ui.rect_contains_pointer(add.rect);
             if add.clicked() {
                 action = Some(CardAction::Import);
@@ -2930,7 +2937,7 @@ impl App {
                 &t!("library.dock.import_online.tip"),
                 false,
             );
-            self.record_icon("library-card-import", import.rect);
+            self.record_icon(&library_card_icon_id("import", &key), import.rect);
             over_button |= ui.rect_contains_pointer(import.rect);
             if import.clicked() {
                 action = Some(CardAction::Import);
@@ -2959,7 +2966,7 @@ impl App {
                 &t!("library.dock.place_two_click.tip"),
                 facts.armed,
             );
-            self.record_icon("library-card-place", place.rect);
+            self.record_icon(&library_card_icon_id("place", &key), place.rect);
             over_button |= ui.rect_contains_pointer(place.rect);
             if place.clicked() {
                 action = Some(CardAction::Arm);

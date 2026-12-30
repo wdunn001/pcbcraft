@@ -108,6 +108,7 @@ mod pages;
 mod palette;
 mod part_draft;
 mod part_record_ui;
+mod part_service_ui;
 mod parts_table;
 mod parts_table_layout;
 mod parts_table_variant;

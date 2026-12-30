@@ -70,6 +70,15 @@ fn proves_config(plan: &Plan) -> bool {
     }
 }
 
+/// True when the run includes the stories of `module`.
+pub fn runs_story_module(plan: &Plan, module: &str) -> bool {
+    match &plan.stories {
+        Stories::All => true,
+        Stories::None => false,
+        Stories::Some(modules) => modules.contains(module),
+    }
+}
+
 /// The tests the E2E jobs run, or `None` when the run has no stories.
 pub fn e2e_filter(plan: &Plan) -> Option<String> {
     let stories = match &plan.stories {
@@ -252,6 +261,17 @@ mod tests {
                 "package({UI}) & ((test(/^e2e::(minimap|shell)::/) & ({STORY_TESTS})))"
             ))
         );
+    }
+
+    #[test]
+    fn a_run_knows_whether_it_includes_a_story_module() {
+        let picked = selected(&[UI], modules(&["assistant", "shell"]));
+        assert!(runs_story_module(&picked, "assistant"));
+        let other = selected(&[UI], modules(&["shell"]));
+        assert!(!runs_story_module(&other, "assistant"));
+        assert!(runs_story_module(&Plan::full("main"), "assistant"));
+        let none = selected(&["xtask"], Stories::None);
+        assert!(!runs_story_module(&none, "assistant"));
     }
 
     #[test]

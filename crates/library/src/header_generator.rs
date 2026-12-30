@@ -568,7 +568,16 @@ impl HeaderConnectorKind {
     }
 }
 
+fn cmp_pin_number(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<u32>(), b.parse::<u32>()) {
+        (Ok(a), Ok(b)) => a.cmp(&b),
+        _ => a.cmp(b),
+    }
+}
+
 /// Rows for the pin to pad preview: symbol pin number and footprint pad label.
+///
+/// Rows are sorted by pin number so custom maps do not reorder the table.
 pub fn pin_pad_preview_rows(symbol: &SymbolDefinition, map: &PinPadMap) -> Vec<(String, String)> {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -582,6 +591,7 @@ pub fn pin_pad_preview_rows(symbol: &SymbolDefinition, map: &PinPadMap) -> Vec<(
             .unwrap_or_else(|| "-".into());
         out.push((pin.number.clone(), pad));
     }
+    out.sort_by(|(a, _), (b, _)| cmp_pin_number(a, b));
     out
 }
 
@@ -741,6 +751,12 @@ mod tests {
             .is_empty()
         );
         let preview = pin_pad_preview_rows(&other.symbol, &other.pin_pad_map);
+        let pin_labels: Vec<_> = preview.iter().map(|(pin, _)| pin.as_str()).collect();
+        assert_eq!(
+            pin_labels,
+            &["1", "2", "3", "4", "5"],
+            "preview rows should stay sorted by pin number"
+        );
         let pin1 = preview
             .iter()
             .find(|(pin, _)| pin == "1")
@@ -751,6 +767,32 @@ mod tests {
             .map(|(_, pad)| pad.as_str());
         assert_eq!(pin1, Some("5"), "pin 1 should still map to physical pad 5");
         assert_eq!(pin5, Some("1"), "pin 5 should still map to physical pad 1");
+        Ok(())
+    }
+
+    #[test]
+    fn pin_pad_preview_stays_in_pin_number_order_after_a_two_row_map_edit() -> Result<(), String> {
+        let input = base_input(
+            HeaderConnectorKind::PinHeader,
+            2,
+            HeaderPinout::DualRowMajor,
+        );
+        let base = generate_header(&input)?;
+        let physical =
+            header_physical_pad_labels(input.pinout, input.positions_per_row, input.rows);
+        let mut map = base.pin_pad_map.clone();
+        swap_pin_pad_on_strip(&mut map, "1", &physical[9]);
+        swap_pin_pad_on_strip(&mut map, "10", &physical[0]);
+        let mut edited = input;
+        edited.pin_pad_map = Some(map);
+        let part = generate_header(&edited)?;
+        let preview = pin_pad_preview_rows(&part.symbol, &part.pin_pad_map);
+        let pin_labels: Vec<_> = preview.iter().map(|(pin, _)| pin.as_str()).collect();
+        assert_eq!(
+            pin_labels,
+            &["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+            "two row headers should list pins 1 through 10 in order"
+        );
         Ok(())
     }
 

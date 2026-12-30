@@ -58,6 +58,9 @@ pub struct PartMeta {
     /// Library dock kind filter (`ic_mcu`, `ic_regulator`, and similar).
     #[serde(default = "default_dock_category")]
     pub dock_category: String,
+    /// Lifecycle phrase when cited from a distributor or maker page.
+    #[serde(default)]
+    pub lifecycle: String,
 }
 
 fn default_dock_category() -> String {

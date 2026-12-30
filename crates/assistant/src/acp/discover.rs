@@ -147,6 +147,7 @@ pub const KNOWN: &[Known] = &[
     },
 ];
 
+/// Whether an installed agent looks signed in on this machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Login {
     /// Its credentials file is there.
@@ -160,6 +161,7 @@ pub enum Login {
 }
 
 impl Login {
+    /// Stable tag for UI and persistence.
     pub fn id(self) -> &'static str {
         match self {
             Login::LooksLoggedIn => "signed_in",
@@ -173,26 +175,37 @@ impl Login {
 /// A known agent that isn't installed, with its one-line install hint.
 #[derive(Clone, Debug)]
 pub struct Missing {
+    /// Stable id from the catalog.
     pub id: &'static str,
+    /// Display name from the catalog.
     pub name: &'static str,
+    /// One-line install hint for Settings.
     pub install: &'static str,
 }
 
+/// One coding agent found on disk.
 #[derive(Clone, Debug)]
 pub struct Found {
+    /// Stable id shared with [`KNOWN`](self::KNOWN) and custom entries.
     pub id: &'static str,
+    /// Display name from the catalog.
     pub name: &'static str,
     /// The full command: the program's path and its ACP arguments.
     pub argv: Vec<String>,
+    /// Version string when the probe read one.
     pub version: Option<String>,
+    /// Sign-in state from local files or environment.
     pub login: Login,
 }
 
+/// Result of a full scan for installed agents.
 #[derive(Clone, Debug, Default)]
 pub struct Detection {
+    /// Agents that answered the probe.
     pub found: Vec<Found>,
     /// Known agents not found.
     pub missing: Vec<Missing>,
+    /// Wall time for the scan in milliseconds.
     pub took_ms: u64,
 }
 

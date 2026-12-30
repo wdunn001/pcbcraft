@@ -2740,7 +2740,12 @@ fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(
     let import_button = |app: &App| {
         super::audit::controls(&ctx, app)
             .into_iter()
-            .find(|c| c.enabled && c.id.as_deref() == Some("icon:library-card-import"))
+            .find(|c| {
+                c.enabled
+                    && c.id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("icon:library-card-import-"))
+            })
             .ok_or("a card under the pointer shows its Import button")
     };
     let import = import_button(&app)?.rect.center();

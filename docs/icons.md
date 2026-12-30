@@ -12,6 +12,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 - Layout view toggles on the canvas overlay: icon with tooltip, a short accessible name, and a longer tooltip string.
 - Icon size follows the UI scale preference (issue #194); minimum touch target 24 by 24 points.
 - Every icon-only control keeps a tooltip and `widget_info` / `name_control` text.
+- Each `library-card-*` row stands for one button on every card. The published id ends with the card's key, for example `library-card-star-built-in/resistor`.
 - Library card Open and Place ids are published when the card is hovered on schematic and layout asides. Add (installed parts) and Import (open library parts) are published on any hovered card that is not in the project yet. The star is the only icon-only card control on the Library main tab.
 
 ## Shared set controls
