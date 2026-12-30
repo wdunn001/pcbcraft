@@ -418,7 +418,9 @@ fn keyed_store() -> Result<Arc<MemoryKeyStore>, String> {
 #[test]
 fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String> {
     const PART: &str = "RC0603FR-0710KL";
-    const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+    /// Stay under the dock's 0.4 s debounce in UI time (`frame` advances about one sixtieth of a
+    /// second per pass).
+    const FRAMES_INSIDE_DEBOUNCE: usize = 20;
     let http = Arc::new(Recorded::good()?);
     let (ctx, mut app) = dock(http.clone(), keyed_store()?);
     for (i, ch) in PART.chars().enumerate() {
@@ -426,15 +428,15 @@ fn a_newcomer_types_a_part_number_and_one_search_is_sent() -> Result<(), String>
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         if i + 1 >= 2 {
             let route = http.clone();
-            while_clock_runs(&ctx, &mut app, PAUSE, |_| {
+            for _ in 0..FRAMES_INSIDE_DEBOUNCE {
+                frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
                 let mid = route.searches.lock().map_err(|e| e.to_string())?.len();
                 if mid != 0 {
                     return Err(
                         "a search went out while the part number was still being typed".into(),
                     );
                 }
-                Ok(())
-            })?;
+            }
         }
     }
     assert!(
