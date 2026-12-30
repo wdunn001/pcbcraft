@@ -174,7 +174,7 @@ Centered column: 40 px circle on `raised` with a muted icon, strong one-line sta
 20 high, Mono 12, `raised` fill, 1 px `line`, radius 4. For nets, pins, file kinds.
 
 ### 5.16 Card
-`panel` fill, 1 px `line`, radius 6. Header 44 high with Title and optional caption and actions; body padding 8 by 16.
+`panel` fill, 1 px `line`, radius 6. Header 44 high with Title and optional caption and actions, inset 16 on both sides and centred vertically; body padding 8 by 16. A caption that does not fit beside the title wraps under it and the header grows; the actions stay at the top right.
 
 ### 5.17 Floating canvas control
 `panel` fill, 1 px `line`, radius 6, padding 4. Holds zoom, fit, view side. Positioned 16 px from the canvas edge. `egui::Area` with `Order::Background`, anchored, so menus and floating windows draw above even when the card is clicked or newly shown.

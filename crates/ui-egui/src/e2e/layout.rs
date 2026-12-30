@@ -691,7 +691,8 @@ fn a_newcomer_sees_reset_all_directly_above_the_shortcut_list_in_a_narrow_window
     let out = settled_at(&ctx, &mut app);
     let reset = painted_text_bounds(&out, "Reset all")
         .ok_or("Reset all should paint on the Keys tab at 320 points")?;
-    let action = painted_text_bounds(&out, "Action")
+    // Table heads are painted in capitals.
+    let action = painted_text_bounds(&out, "ACTION")
         .ok_or("the shortcut table should list actions at 320 points")?;
     let gap = action.min.y - reset.max.y;
     let max_gap = crate::theme::SPACE[3] + crate::theme::SPACE[1];
