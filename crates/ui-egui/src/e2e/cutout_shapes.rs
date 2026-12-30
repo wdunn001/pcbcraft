@@ -5,6 +5,8 @@ use super::super::*;
 use super::board::right_click;
 use super::modifiers::{click, drag, screen_of};
 use super::support::*;
+use crate::cutout_edit::CutoutHandle;
+use crate::outline_arcs::{OutlineHit, pick_at};
 use egui::Modifiers;
 use pcbcraft_geom::Point;
 
@@ -495,6 +497,21 @@ fn a_newcomer_moves_the_keyboard_cursor_instead_of_nudging_a_picked_side() -> Re
     let (lo, hi) = only_extent(&app)?;
     click_board(&ctx, &mut app, 30.0, 13.0);
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    match app.picked_part() {
+        Some((_, CutoutHandle::Side(1))) => {}
+        Some((_, other)) => {
+            return Err(format!(
+                "clicking the right side should pick that side, not {other:?}: {}",
+                app.message
+            ));
+        }
+        None => {
+            return Err(format!(
+                "clicking the right side should pick it before the arrows: {}",
+                app.message
+            ));
+        }
+    }
     key(&ctx, &mut app, egui::Key::K);
     assert!(
         app.key_cursor.is_some(),
@@ -525,15 +542,66 @@ fn board_outline_hi_x(app: &App) -> f64 {
         .unwrap_or(board.width)
 }
 
+/// A world point beside the curve marker of side `side`, outside the shape.
+fn world_beside_curve_marker(app: &App, side: usize) -> Result<Point, String> {
+    let (points, arcs) = app.editing_shape();
+    let n = points.len();
+    if side >= n {
+        return Err(format!("side {side} is outside the {}-side outline", n));
+    }
+    let a = points[side];
+    let b = points[(side + 1) % n];
+    let mid = arcs
+        .get(side)
+        .and_then(|m| *m)
+        .unwrap_or_else(|| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 1e-9 {
+        return Err("the side has no length".into());
+    }
+    let outward = if pcbcraft_doc::outline_signed_area(&points) < 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let nx = outward * -dy / len;
+    let ny = outward * dx / len;
+    Ok(Point::new(mid.x + nx * 0.7, mid.y + ny * 0.7))
+}
+
+fn zoom(app: &App) -> f32 {
+    if app.tab == Tab::Pcb {
+        app.pcb.zoom
+    } else {
+        app.schematic.zoom
+    }
+}
+
 #[test]
 fn a_newcomer_moves_a_board_outline_side_with_offset_on_the_curve_marker() -> Result<(), String> {
     let (ctx, mut app) = bare_board()?;
     app.tool = Tool::Select;
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
     let before = board_outline_hi_x(&app);
-    let marker = screen_of(&app, Point::new(60.7, 20.0));
+    let side = 1;
+    let probe = world_beside_curve_marker(&app, side)?;
+    let (points, arcs) = app.editing_shape();
+    assert_eq!(
+        pick_at(&points, &arcs, probe, zoom(&app)),
+        Some(OutlineHit::ArcMid(side)),
+        "the probe should sit on the curve marker, not the side stroke"
+    );
+    let marker = screen_of(&app, probe);
     click(&ctx, &mut app, marker, Modifiers::NONE);
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert_eq!(
+        app.outline_ui.curve(),
+        Some(side),
+        "the click should pick the curve marker: {}",
+        app.message
+    );
     type_into(&ctx, &mut app, "spinbutton:Side offset", "3")?;
     authoring::tests::tap(&ctx, &mut app, "Move side")?;
     let after = board_outline_hi_x(&app);

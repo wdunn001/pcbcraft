@@ -138,8 +138,9 @@ pub use board_import::{
 };
 pub use board_mesh::{
     BoardMesh, COPPER_THICKNESS, MASK_THICKNESS, MAX_TRIANGLES, MeshLayers, MeshPart, ModelLookup,
-    ModelPlacement, ModelStatus, PartKind, SILK_THICKNESS, apply_matrix, board_mesh,
-    board_mesh_with_dir, model_matrix, with_models,
+    ModelPlacement, ModelStatus, PartKind, SILK_THICKNESS, apply_matrix,
+    board_carved_outline_rings, board_mesh, board_mesh_with_dir, board_outer_ring, model_matrix,
+    with_models,
 };
 pub use bom_flavour::{
     BomColumn, BomLimits, BomProfile, BomTable, DERIVED_TOKENS, ExportOptions, MissingField,

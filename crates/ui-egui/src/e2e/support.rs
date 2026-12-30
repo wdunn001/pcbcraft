@@ -1066,7 +1066,7 @@ pub(crate) fn tap_segment(
     slot: usize,
     count: usize,
 ) -> Result<(), String> {
-    let prefix = format!("radiobutton:{group}");
+    let prefix = format!("radiobutton:{}", super::audit::fold_label(group));
     let all = super::audit::controls(ctx, app);
     let strip = all
         .iter()
@@ -1084,8 +1084,24 @@ pub(crate) fn tap_segment(
                 .collect();
             format!("the {group} switch is not on screen; radio groups: {radios:?}")
         })?;
-    let part = strip.rect.width() / count as f32;
-    let x = strip.rect.min.x + part * (slot as f32 + 0.5);
+    const TRACK_PADDING: f32 = 2.0;
+    let x = ctx
+        .data(|d| d.get_temp::<Vec<f32>>(strip.widget.with("seg_widths")))
+        .filter(|widths| widths.len() == count)
+        .map(|widths| {
+            let mut edge = strip.rect.min.x + TRACK_PADDING;
+            for (i, width) in widths.iter().enumerate() {
+                if i == slot {
+                    return edge + width * 0.5;
+                }
+                edge += width;
+            }
+            strip.rect.center().x
+        })
+        .unwrap_or_else(|| {
+            let part = strip.rect.width() / count as f32;
+            strip.rect.min.x + part * (slot as f32 + 0.5)
+        });
     tap_at(ctx, app, egui::pos2(x, strip.rect.center().y))
 }
 

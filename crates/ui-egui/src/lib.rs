@@ -3232,6 +3232,7 @@ impl App {
     /// - Prefer `select_subject` when the tree row must move too.
     fn select(&mut self, id: Option<Id>) {
         self.edit.last_click = None;
+        let changed = self.selected != id;
         // Leaving a wire puts out the light it lit; choosing one lights its net.
         let lit = self.selected.and_then(|id| self.wire_net(id));
         if lit.is_some() && self.highlight_net == lit {
@@ -3242,6 +3243,9 @@ impl App {
         self.selected_unit = 1;
         if id.is_some() {
             self.outline_ui.clear_pick();
+        }
+        if changed {
+            self.view3d.invalidate_picture();
         }
         if let Some(net) = id.and_then(|id| self.wire_net(id)) {
             self.highlight_net = Some(net);
@@ -3272,11 +3276,16 @@ impl App {
             _ => None,
         };
         let key = sel.legacy_key(self.tree.selected_key.as_deref());
-        self.selected = sel.object();
+        let next = sel.object();
+        let changed = self.selected != next;
+        self.selected = next;
         self.edit.extra.clear();
         self.selected_unit = 1;
         if self.selected.is_some() {
             self.outline_ui.clear_pick();
+        }
+        if changed {
+            self.view3d.invalidate_picture();
         }
         self.tree.selected_key = key;
         match &sel {
@@ -8455,17 +8464,31 @@ impl App {
         let design_dir = std::path::Path::new(&self.path)
             .parent()
             .filter(|p| !p.as_os_str().is_empty());
+        let highlight = self.selected.map(|id| {
+            self.project
+                .footprint(id)
+                .map(|f| f.component)
+                .unwrap_or(id)
+        });
         let mut env = board3d::Env {
             project: &self.project,
             revision: self.revision,
-            selected: self.selected,
+            selected: highlight,
             bg: self.surface(),
             muted: self.muted(),
             design_dir,
             message: Some(&mut self.message),
         };
-        if let Some(id) = board3d::show(&mut self.view3d, ui, &mut env) {
-            self.select(Some(id));
+        if let Some(picked) = board3d::show(&mut self.view3d, ui, &mut env) {
+            let id = self.project.footprint(picked).map(|f| f.id).or_else(|| {
+                self.project
+                    .board
+                    .footprints
+                    .iter()
+                    .find(|f| f.component == picked)
+                    .map(|f| f.id)
+            });
+            self.select(id);
         }
         if let Some(visible) = self.view3d.enclosure_visible_request.take() {
             self.tool_call("board.enclosure.set_view", json!({ "visible": visible }));
@@ -8539,6 +8562,9 @@ impl App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(self.surface()))
                 .show(ui, |ui| {
+                    if self.tab == Tab::Board3d {
+                        self.view3d_viewport_chrome(ui.ctx(), self.view3d.rect);
+                    }
                     self.bottom_sheet(ui);
                     self.page_left = ui.max_rect().left();
                     if let Some(workspace) = workspace::workspace_for(self.tab) {
