@@ -9,6 +9,7 @@
 //! - crates/ui-egui/src/plot/legend.rs
 
 use egui::Ui;
+use pcbcraft_text::t;
 
 pub(crate) mod axis;
 pub(crate) mod legend;
@@ -41,9 +42,9 @@ impl Default for PlotState {
 pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String> {
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
     ui.label(
-        egui::RichText::new(format!(
-            "{} traces",
-            state.trace_limit.max(state.legend.entry_count())
+        egui::RichText::new(t!(
+            "sheet.sim.plot.trace_count",
+            count = state.trace_limit.max(state.legend.entry_count())
         ))
         .weak(),
     );

@@ -5,7 +5,7 @@
 use super::super::*;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
-use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
+use pcbcraft_library::credentials::{keys, KeyStore, MemoryKeyStore};
 use pcbcraft_library::distributor_place::PartShape;
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ struct Recorded;
 /// Answers Digi-Key token and search calls from the library fixtures.
 struct DigiKeyRecorded;
 
+/// Contract: crates/platform/src/http.rs
 impl HttpClient for DigiKeyRecorded {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         let (status, body) = if request.url.ends_with("/oauth2/token") {
