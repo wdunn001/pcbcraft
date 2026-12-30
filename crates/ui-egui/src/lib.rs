@@ -2731,6 +2731,8 @@ impl App {
             Some("project-library") => app.libws.page = library_workspace::Page::Collections,
             _ => {}
         }
+        #[cfg(test)]
+        app.tour.set_unprompted_offers(false);
         app
     }
 
