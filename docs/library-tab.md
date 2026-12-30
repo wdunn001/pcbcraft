@@ -8,14 +8,29 @@ of the Schematic and Layout tabs for finding and placing parts. Issues #695, #69
 
 - **Left aside:** the same Library browser as everywhere else (search, source and kind filters,
   cards), a little wider. Picking a card, or pressing the open button that shows on a card in
-  the other tabs, opens that part here. The "Browse component libraries" link at the end of the
-  list opens this tab.
+  the other tabs, opens that part here. The menu bar item Library > Library parts opens this page
+  from anywhere.
 - **Centre:** one tab per open part (up to eight) and a Compare tab when two or more are open.
   A part has five pages: Overview, Datasheet, Vendors, 3D model and Edit.
 - **Right aside:** the part's Properties. A part placed in the project edits its manufacturer,
   part number, lifecycle, compliance and supplier numbers there, one undo step per edit. A part
   that is not in the project is read-only and says how to make it editable.
-- **Tool bar:** New part, Edit symbol, Edit footprint, Import, Refresh prices.
+- **Tool bar:** New part, Edit symbol, Edit footprint, Import symbol/footprint file, Generate
+  footprint, Refresh prices. A part from an installed library is copied into the project with
+  Add to project in the part header.
+
+## Sources
+
+The page tabs at the top are Parts and Sources. The menu bar item Library > Library sources opens
+Sources from anywhere. The table lists where parts come from, each with an On switch. Choosing a
+source by its name shows its symbols and footprints under the table:
+
+| Source | What shows |
+| --- | --- |
+| This project | New symbol, New footprint, Generate footprint, Load library, Save library, and the saved definitions with Edit, Place, Export and Remove. |
+| Built in parts | The starter symbols, each with Place in schematic. |
+| Installed libraries, a linked folder | Pick a library, search, filter, preview, Place in schematic, Assign to the selected part, Edit a copy. |
+| Open library, a distributor | A line saying to search it from the parts list on the left. |
 
 ## Pages
 
@@ -243,8 +258,15 @@ A Reflow oven records its soldering area (the work area), rated power, top tempe
 In Manufacture, the Pick and place file row has a Machine dropdown fed by the library. Write job file is available when the machine's declared output dialect has a writer; it does not depend on a machine name. The commands behind all of this are `machine.library_list`, `machine.add`, `machine.install`, `machine.duplicate`, `machine.update_from_library`, `machine.library_save`, `machine.library_hide` and `machine.library_remove`; the job file command is `placement_job.export` (`placement_yy1.export` still works for one release).
 
 
-## Add downloaded file
+## Import a symbol or footprint file
 
-Some sites do not allow apps to fetch their files. Download the symbol or footprint file yourself, open the Library tab of the left aside, and drop the file there. The file joins the project library with the licence note shown under "Add downloaded file" (change it before dropping if you wish), and one undo removes it. PCBCraft contacts no provider.
+**Import symbol/footprint file** on the Library tool bar, or Library > Import symbol or footprint
+file in the menu bar, adds a file you have to this project's library. It works with no part open.
+The dialog holds the licence note, which is kept with the project next to the imported part
+(change it before you choose the file if you wish). Choose file then picks a symbol file or a
+footprint file. A file dropped anywhere on the Library tab, or beside a drawing while the parts
+list shows, is added the same way with the same note. One undo removes it. This is the way in for
+sites that do not allow apps to fetch their files: download the file yourself, then import it.
+PCBCraft contacts no provider.
 
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path` or `text` (the file contents, at most 8 MiB) and an optional `notice`.

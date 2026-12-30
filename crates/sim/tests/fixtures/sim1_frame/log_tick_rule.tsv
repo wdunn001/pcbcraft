@@ -1,0 +1,8 @@
+# SIM-1-F2 tick rule rows
+# hz	planner_label	cross_check_label
+1000	1k	1k
+10000	10k	10k
+100000	100k	100k
+1000000	1M	1M
+10000000	10M	10M
+100000000	100M	100M

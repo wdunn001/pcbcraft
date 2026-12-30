@@ -278,11 +278,7 @@ impl Workspace for LayoutWorkspace {
         "layout"
     }
     fn toolbar(&self, app: &mut App, ui: &mut egui::Ui) {
-        if app.tab == Tab::Board3d {
-            app.view3d_controls(ui);
-        } else {
-            app.tool_strip(ui);
-        }
+        app.tool_strip(ui);
     }
     fn left_tabs(&self) -> &'static [RegionTab] {
         &DRAWING_TABS
@@ -291,13 +287,24 @@ impl Workspace for LayoutWorkspace {
         drawing_left(app, tab, ui);
     }
     fn center(&self, app: &mut App, ui: &mut egui::Ui) {
-        let rect = ui.available_rect_before_wrap();
         if app.tab == Tab::Board3d {
+            // Tab order: the lower right buttons come before the bottom sheet
+            // (`App::show`), then the viewport, the angle presets and the view card.
+            let ctx = ui.ctx().clone();
+            let placed_on = app.view3d.rect;
             app.board3d_tab(ui);
+            if app.view3d.rect != placed_on {
+                ctx.request_repaint();
+            }
+            app.view3d_angle_presets(&ctx);
+            let chrome_rect = app.drawing_rect_for_layout_chrome(&ctx);
+            app.layout_view_toggles(&ctx, chrome_rect);
         } else {
+            let ctx = ui.ctx().clone();
             app.canvas(ui);
+            let chrome_rect = app.drawing_rect_for_layout_chrome(&ctx);
+            app.layout_view_toggles(&ctx, chrome_rect);
         }
-        app.layout_view_toggles(ui.ctx(), rect);
     }
     fn default_layout(&self) -> RegionLayout {
         RegionLayout::new("layers", "findings")
@@ -455,6 +462,23 @@ impl App {
         self.message = t!("workspace.layout_reset");
     }
 
+    /// Last frame's drawing rect, or the content rect on the first pass.
+    ///
+    /// Why: the floating cards are placed on the drawing, which has no size yet on
+    /// the first pass.
+    fn drawing_rect_for_layout_chrome(&self, ctx: &egui::Context) -> egui::Rect {
+        let stored = if self.tab == Tab::Board3d {
+            self.view3d.rect
+        } else {
+            self.canvas_rect
+        };
+        if stored.is_finite() && stored.width() > 1.0 && stored.height() > 1.0 {
+            stored
+        } else {
+            ctx.content_rect()
+        }
+    }
+
     /// The full-width tool bar under the tab nav, for the workspaces that have one.
     ///
     /// # Rules
@@ -476,20 +500,26 @@ impl App {
             return;
         }
         let tokens = crate::theme::tokens(ui.ctx());
+        let frame = egui::Frame::NONE
+            .fill(tokens.panel)
+            .stroke(Stroke::new(crate::theme::BORDER, tokens.line));
+        let on_3d = self.tab == Tab::Board3d;
         egui::Panel::top("tool-bar")
+            .frame(frame)
             .exact_size(crate::theme::BAR_HEIGHT)
-            .frame(
-                egui::Frame::NONE
-                    .fill(tokens.panel)
-                    .stroke(Stroke::new(crate::theme::BORDER, tokens.line)),
-            )
             .show(ui, |ui| {
-                self.workspace().toolbar(self, ui);
+                if on_3d {
+                    self.view3d_controls(ui);
+                } else {
+                    self.workspace().toolbar(self, ui);
+                }
             });
     }
 
-    /// The 2D | 3D and Top | Bottom toggles, a floating kit card at the top right
-    /// inside the canvas, inset from the rulers.
+    /// The 2D | 3D toggle plus, in 2D only, Top | Bottom, rotate and reset on a
+    /// floating kit card inset from the rulers. In 3D the angle presets sit top
+    /// left; when they would collide with this card it drops to a second row
+    /// under the presets.
     ///
     /// # Dependencies
     /// - crates/ui-egui/src/ui_kit/segmented.rs
@@ -500,12 +530,10 @@ impl App {
     fn layout_view_toggles(&mut self, ctx: &egui::Context, rect: Rect) {
         use crate::ui_kit::segmented::{Segment, segmented};
         let view_3d = self.tab == Tab::Board3d;
-        let bottom = if view_3d {
-            self.view3d.pitch < 0.0
-        } else {
-            self.pcb.mirror
-        };
-        let (mut view_idx, mut side_idx) = (usize::from(view_3d), usize::from(bottom));
+        let (mut view_idx, mut side_idx) = (
+            usize::from(view_3d),
+            usize::from(!view_3d && self.pcb.mirror),
+        );
         let (was_view, was_side) = (view_idx, side_idx);
         let (view_2d_label, view_3d_label) = (t!("workspace.view_2d"), t!("workspace.view_3d"));
         let (view_2d_tip, view_3d_tip) = (t!("workspace.view_2d.tip"), t!("workspace.view_3d.tip"));
@@ -528,11 +556,49 @@ impl App {
         });
         let tokens = crate::theme::tokens(ctx);
         let inset = crate::canvas::RULER_SIZE + crate::theme::SPACE[2];
+        let viewport_3d = view_3d.then(|| {
+            let r = self.view3d.rect;
+            if r.is_finite() && r.width() > 1.0 && r.height() > 1.0 {
+                r
+            } else {
+                rect
+            }
+        });
         let toggles = egui::Id::new("layout-view-toggles");
         let last_size = ctx.memory(|m| m.area_rect(toggles)).map(|r| r.size());
+        const ANGLE_AREA: &str = "layout-3d-view-angle-card";
+        let angle_rect = view_3d
+            .then(|| {
+                ctx.memory(|m| m.area_rect(egui::Id::new(ANGLE_AREA)))
+                    .filter(|r| r.is_positive())
+            })
+            .flatten();
+        let toggle_right = viewport_3d.map(|v| v.right()).unwrap_or(rect.right());
+        let toggle_w = last_size
+            .map(|s| s.x)
+            .unwrap_or(if view_3d { 160.0 } else { 280.0 });
+        let stack_toggles_below_presets = angle_rect.is_some_and(|angle| {
+            let toggle_left = toggle_right - inset - toggle_w;
+            angle.right() > toggle_left + 1.0
+        });
+        let stack_key = egui::Id::new("layout-view-toggles-stacked");
+        let was_stacked = ctx.data(|d| d.get_temp::<bool>(stack_key)).unwrap_or(false);
+        if was_stacked != stack_toggles_below_presets {
+            ctx.data_mut(|d| d.insert_temp(stack_key, stack_toggles_below_presets));
+            ctx.request_discard("view toggles stack changed");
+        }
+        let toggle_top = viewport_3d.map(|v| v.top()).unwrap_or(rect.top());
+        let toggle_pos = if let Some(angle) = angle_rect.filter(|_| stack_toggles_below_presets) {
+            egui::pos2(
+                toggle_right - inset,
+                angle.bottom() + crate::theme::SPACE[1],
+            )
+        } else {
+            egui::pos2(toggle_right - inset, toggle_top + inset)
+        };
         let shown = egui::Area::new(toggles)
             .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(rect.right_top() + egui::vec2(-inset, inset))
+            .fixed_pos(toggle_pos)
             .constrain_to(rect)
             // Background: floating windows sit at Middle and menus and
             // popups at Foreground, so the toggles stay under both even
@@ -558,15 +624,17 @@ impl App {
                                     Segment::text(&view_3d_label, &view_3d_tip),
                                 ],
                             );
-                            segmented(
-                                ui,
-                                "layout-view-side",
-                                &mut side_idx,
-                                &[
-                                    Segment::text(&top_label, &top_tip),
-                                    Segment::text(&bottom_label, &bottom_tip),
-                                ],
-                            );
+                            if !view_3d {
+                                segmented(
+                                    ui,
+                                    "layout-view-side",
+                                    &mut side_idx,
+                                    &[
+                                        Segment::text(&top_label, &top_tip),
+                                        Segment::text(&bottom_label, &bottom_tip),
+                                    ],
+                                );
+                            }
                             if view_idx == 0 {
                                 if crate::icons::icon_button(
                                     ui,
@@ -655,13 +723,8 @@ impl App {
         if view_idx != was_view || side_idx != was_side {
             let r = self.region();
             r.view_3d = view_idx == 1;
-            if side_idx != was_side {
-                if view_idx == 1 {
-                    // In 3D, the other side means the camera goes below the board.
-                    self.view3d.pitch = if side_idx == 1 { -0.6 } else { 0.6 };
-                } else {
-                    self.set_view_side(side_idx == 1);
-                }
+            if side_idx != was_side && !view_3d {
+                self.set_view_side(side_idx == 1);
             }
             if view_idx != was_view {
                 self.change_tab(if view_idx == 1 {
@@ -673,51 +736,330 @@ impl App {
         }
     }
 
-    /// The 3D controls that replace the Layout toolbar in 3D: icon buttons like
-    /// the 2D rotate buttons, each with a tooltip.
+    /// Isometric, Top, Bottom and Front presets as a floating card on the viewport.
     ///
     /// # Dependencies
-    /// - crates/ui-egui/src/icons.rs (`icon_button`; icons `rotate`, `view-top`, `view-front`, `view-side`, `fit`)
-    fn view3d_controls(&mut self, ui: &mut egui::Ui) {
-        use std::f64::consts::FRAC_PI_2;
-        // Like the tool strip, it scrolls sideways in a narrow window.
-        egui::ScrollArea::horizontal()
-            .auto_shrink([false, true])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(Self::PAGE_GUTTER);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let v = &mut self.view3d;
-                    let icon = crate::icons::icon_button;
-                    if icon(ui, "rotate", &t!("workspace.turn.tip"), false).clicked() {
-                        v.yaw += FRAC_PI_2;
-                    }
-                    for (name, tip, yaw, pitch) in [
-                        (
-                            "view-top",
-                            t!("board.board3d.top_view.tip"),
-                            -FRAC_PI_2,
-                            1.5,
-                        ),
-                        ("view-front", t!("workspace.front.tip"), -FRAC_PI_2, 0.0),
-                        ("view-side", t!("workspace.side.tip"), 0.0, 0.0),
-                    ] {
-                        if icon(ui, name, &tip, false).clicked() {
-                            v.yaw = yaw;
-                            v.pitch = pitch;
-                        }
-                    }
-                    if icon(ui, "fit", &t!("board.board3d.reset_view.tip"), false).clicked() {
-                        v.fit();
-                    }
-                    // Part marking is a view option: flipping it makes the next refresh
-                    // rebuild the mesh with or without the text on chip bodies.
-                    let marking_tip = t!("board.board3d.part_marking.tip");
-                    if icon(ui, "text", &marking_tip, v.show_marking).clicked() {
-                        v.show_marking = !v.show_marking;
-                    }
-                });
+    /// - crates/ui-egui/src/ui_kit/segmented.rs
+    ///
+    /// # Do not
+    /// - Call this before the side docks. Tab would jump down to it from the tool bar
+    ///   and back up to the first dock control.
+    fn view3d_angle_presets(&mut self, ctx: &egui::Context) {
+        use crate::ui_kit::segmented::{Segment, SegmentedStyle, segmented_styled};
+        const ANGLE_AREA: &str = "layout-3d-view-angle-card";
+        const NO_VIEW_PRESET: usize = 4;
+        let chrome_rect = self.drawing_rect_for_layout_chrome(ctx);
+        let viewport = if self.view3d.rect.is_finite()
+            && self.view3d.rect.width() > 1.0
+            && self.view3d.rect.height() > 1.0
+        {
+            self.view3d.rect
+        } else {
+            chrome_rect
+        };
+        let inset = crate::canvas::RULER_SIZE + crate::theme::SPACE[2];
+        let tokens = crate::theme::tokens(ctx);
+        let group = t!("board.board3d.view_angle");
+        let (iso_label, iso_tip, top_angle_tip, bottom_angle_tip, front_angle_tip) = (
+            t!("board.board3d.view_isometric"),
+            t!("board.board3d.view_isometric.tip"),
+            t!("board.board3d.view_top_angle.tip"),
+            t!("board.board3d.view_bottom_angle.tip"),
+            t!("board.board3d.view_front_angle.tip"),
+        );
+        let (top_label, bottom_label, front_label) = (
+            t!("workspace.side_top"),
+            t!("workspace.side_bottom"),
+            t!("workspace.front"),
+        );
+        let mut angle_idx = self.view3d.view_angle_preset().unwrap_or(NO_VIEW_PRESET);
+        let was_angle = angle_idx;
+        let mut angle_preset_changed = false;
+        egui::Area::new(egui::Id::new(ANGLE_AREA))
+            .pivot(egui::Align2::LEFT_TOP)
+            .fixed_pos(viewport.left_top() + egui::vec2(inset, inset))
+            .constrain_to(viewport)
+            .order(egui::Order::Background)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(tokens.panel)
+                    .stroke(Stroke::new(crate::theme::BORDER, tokens.edge))
+                    .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_CARD))
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.set_max_width((viewport.width() - inset - 10.0).max(0.0));
+                        let r = segmented_styled(
+                            ui,
+                            "layout-3d-view-angle",
+                            &mut angle_idx,
+                            &[
+                                Segment {
+                                    label: &iso_label,
+                                    tip: &iso_tip,
+                                    icon: Some("view-3d"),
+                                    count: None,
+                                    disabled: None,
+                                },
+                                Segment {
+                                    label: &top_label,
+                                    tip: &top_angle_tip,
+                                    icon: Some("view-top"),
+                                    count: None,
+                                    disabled: None,
+                                },
+                                Segment {
+                                    label: &bottom_label,
+                                    tip: &bottom_angle_tip,
+                                    icon: Some("view-bottom"),
+                                    count: None,
+                                    disabled: None,
+                                },
+                                Segment {
+                                    label: &front_label,
+                                    tip: &front_angle_tip,
+                                    icon: Some("view-front"),
+                                    count: None,
+                                    disabled: None,
+                                },
+                            ],
+                            SegmentedStyle {
+                                full_width: false,
+                                group_name: Some(&group),
+                                none_selected: Some(NO_VIEW_PRESET),
+                                reselectable: true,
+                            },
+                        );
+                        angle_preset_changed = r.changed();
+                    });
             });
+        if angle_idx < NO_VIEW_PRESET && (angle_idx != was_angle || angle_preset_changed) {
+            self.view3d.set_view_angle(angle_idx);
+        }
+    }
+
+    /// The 3D controls that replace the Layout toolbar in 3D: one checkbox per
+    /// layer and the part marking button. A window too narrow for the row keeps
+    /// them in a menu under one button.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/ui_kit/checkbox.rs
+    /// - crates/ui-egui/src/ui_kit/button.rs
+    /// - crates/ui-egui/src/icons.rs (`icon_button_named`; icon `text` for part marking)
+    fn view3d_controls(&mut self, ui: &mut egui::Ui) {
+        use crate::ui_kit::button::{Size, secondary_button};
+        const GAP: f32 = 12.0;
+        let title = t!("board.board3d.show_layers");
+        let row_width = [
+            t!("board.board3d.show_parts"),
+            t!("board.board3d.show_silk"),
+            t!("board.board3d.show_copper"),
+            t!("board.board3d.show_mask"),
+        ]
+        .iter()
+        .map(|label| crate::ui_kit::checkbox::labeled_width(ui, label) + GAP)
+        .sum::<f32>()
+            + ui.painter()
+                .layout_no_wrap(
+                    title.clone(),
+                    crate::fonts::Role::Body.font(),
+                    egui::Color32::PLACEHOLDER,
+                )
+                .size()
+                .x
+            + GAP
+            + crate::theme::CONTROL_HEIGHT
+            + GAP
+            + Self::PAGE_GUTTER;
+        ui.horizontal_centered(|ui| {
+            ui.add_space(Self::PAGE_GUTTER - 8.0);
+            ui.spacing_mut().item_spacing.x = GAP;
+            if row_width <= ui.max_rect().width() {
+                ui.label(title);
+                self.view3d_layer_toggles(ui);
+            } else {
+                let tip = t!("board.board3d.show_layers.tip");
+                let button = secondary_button(ui, None, &title, &tip, Size::Normal, true);
+                egui::Popup::menu(&button)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| self.view3d_layer_toggles(ui));
+            }
+        });
+    }
+
+    /// The layer checkboxes and the part marking button, laid out by the caller.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/board3d.rs (`View3d` layer flags)
+    fn view3d_layer_toggles(&mut self, ui: &mut egui::Ui) {
+        use crate::ui_kit::checkbox::labeled_checkbox;
+        let v = &mut self.view3d;
+        for (field, label, tip) in [
+            (
+                &mut v.show_bodies,
+                t!("board.board3d.show_parts"),
+                t!("board.board3d.show_parts.tip"),
+            ),
+            (
+                &mut v.show_silk,
+                t!("board.board3d.show_silk"),
+                t!("board.board3d.show_silk.tip"),
+            ),
+            (
+                &mut v.show_copper,
+                t!("board.board3d.show_copper"),
+                t!("board.board3d.show_copper.tip"),
+            ),
+            (
+                &mut v.show_mask,
+                t!("board.board3d.show_mask"),
+                t!("board.board3d.show_mask.tip"),
+            ),
+        ] {
+            labeled_checkbox(ui, field, &label, &tip);
+        }
+        let marking_tip = t!("board.board3d.part_marking.tip");
+        if crate::icons::icon_button_named(
+            ui,
+            "text",
+            &t!("board.board3d.part_marking"),
+            &marking_tip,
+            v.show_marking,
+        )
+        .clicked()
+        {
+            v.show_marking = !v.show_marking;
+        }
+    }
+
+    /// Turn, Fit and zoom at the lower right of the 3D viewport, and the drag hint.
+    ///
+    /// Why: this is built before the bottom sheet, on the last viewport rect, so Tab
+    /// goes from the properties down to these buttons and on to the sheet below them.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/board3d.rs (`View3d::orbit`, `fit`, `zoom`)
+    /// - crates/ui-egui/src/icons.rs
+    pub(crate) fn view3d_viewport_chrome(&mut self, ctx: &egui::Context, rect: Rect) {
+        use std::f64::consts::FRAC_PI_2;
+        if !rect.is_finite() || rect.width() < 1.0 || rect.height() < 1.0 {
+            return;
+        }
+        let tokens = crate::theme::tokens(ctx);
+        if !self.view3d.hint_seen {
+            let hint = t!("board.board3d.drag_to_turn_the_board");
+            let fab_reserve = 200.0;
+            let max_hint_w = (rect.width() - fab_reserve - 32.0).max(120.0);
+            egui::Area::new(egui::Id::new("board3d-drag-hint"))
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(egui::pos2(rect.left() + 16.0, rect.bottom() - 12.0))
+                .constrain_to(rect)
+                .order(egui::Order::Background)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    ui.set_max_width(max_hint_w);
+                    ui.label(
+                        egui::RichText::new(hint)
+                            .font(crate::fonts::Role::Caption.font())
+                            .color(tokens.muted),
+                    );
+                });
+        }
+        let mut turn = false;
+        let mut fit = false;
+        let mut zoom_out = false;
+        let mut zoom_in = false;
+        egui::Area::new(egui::Id::new("board3d-view-fab"))
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(rect.right_bottom() + egui::vec2(-16.0, -16.0))
+            .constrain_to(rect)
+            .order(egui::Order::Background)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if {
+                                let r = crate::icons::icon_button_named(
+                                    ui,
+                                    "rotate",
+                                    &t!("workspace.turn"),
+                                    &t!("workspace.turn.tip"),
+                                    false,
+                                );
+                                self.record_icon("board3d-turn", r.rect);
+                                r
+                            }
+                            .clicked()
+                            {
+                                turn = true;
+                            }
+                            if {
+                                let r = crate::icons::icon_button_named(
+                                    ui,
+                                    "zoom-out",
+                                    &t!("board.canvas.zoom_out"),
+                                    &t!("board.canvas.text2.tip"),
+                                    false,
+                                );
+                                self.record_icon("board3d-zoom-out", r.rect);
+                                r
+                            }
+                            .clicked()
+                            {
+                                zoom_out = true;
+                            }
+                            ui.label(
+                                crate::fonts::caption(format!(
+                                    "{}%",
+                                    (self.view3d.fit_dist / self.view3d.dist.max(1.0) * 100.0)
+                                        .round() as i32
+                                ))
+                                .color(tokens.muted),
+                            );
+                            if {
+                                let r = crate::icons::icon_button_named(
+                                    ui,
+                                    "zoom-in",
+                                    &t!("board.canvas.zoom_in"),
+                                    &t!("board.canvas.text.tip"),
+                                    false,
+                                );
+                                self.record_icon("board3d-zoom-in", r.rect);
+                                r
+                            }
+                            .clicked()
+                            {
+                                zoom_in = true;
+                            }
+                            if {
+                                let r = crate::icons::icon_button_named(
+                                    ui,
+                                    "fit",
+                                    &t!("board.board3d.fit_view"),
+                                    &t!("board.board3d.reset_view.tip"),
+                                    false,
+                                );
+                                self.record_icon("board3d-fit", r.rect);
+                                r
+                            }
+                            .clicked()
+                            {
+                                fit = true;
+                            }
+                        });
+                    });
+            });
+        if turn {
+            self.view3d.yaw = (self.view3d.yaw + FRAC_PI_2).rem_euclid(std::f64::consts::TAU);
+        }
+        if fit {
+            self.view3d.fit();
+        }
+        if zoom_in {
+            self.view3d.zoom(120.0);
+        }
+        if zoom_out {
+            self.view3d.zoom(-120.0);
+        }
     }
 }
