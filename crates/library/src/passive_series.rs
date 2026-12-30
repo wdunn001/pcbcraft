@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Values are returned as f64 mantissas in the range [1.0, 10.0).
-//! - value_code uses the R/K/M and P/N/U marker system.
+//! - value_code uses the R/K/M and P/N/U/M marker system.
 
 /// Standard E-series used for passive components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub fn values_between(series: ESeries, min: f64, max: f64) -> Result<Vec<f64>, S
 ///
 /// # Rules
 /// - Resistors use R/K/M markers.
-/// - Capacitors use P/N/U markers.
+/// - Capacitors use P/N/U/M markers.
 /// - Mantissa is scaled to [1, 1000) with at most 3 significant digits.
 pub fn value_code(value: f64, kind: PassiveKind) -> Result<String, String> {
     if value <= 0.0 {
@@ -133,6 +133,7 @@ fn capacitor_code(value: f64) -> Result<String, String> {
         -12 => 'P',
         -9 => 'N',
         -6 => 'U',
+        -3 => 'M',
         _ => return Err(format!("unsupported exponent {}", exp)),
     };
     format_code(mantissa, marker)
@@ -240,6 +241,25 @@ mod tests {
     fn value_code_of_100_nanofarads_is_100n() -> Result<(), String> {
         let code = value_code(100e-9, PassiveKind::Capacitor)?;
         assert_eq!(code, "100N");
+        Ok(())
+    }
+
+    #[test]
+    fn value_code_of_1000_microfarads_is_1m0() -> Result<(), String> {
+        let code = value_code(1000e-6, PassiveKind::Capacitor)?;
+        assert_eq!(code, "1M0");
+        Ok(())
+    }
+
+    #[test]
+    fn a_1000_microfarad_capacitor_generates_from_the_series_table() -> Result<(), String> {
+        let part = crate::passive_generator::generate_passive(
+            PassiveKind::Capacitor,
+            1000e-6,
+            "1206",
+            10,
+        )?;
+        assert_eq!(part.mpn, "CAP-1206-1M0-10");
         Ok(())
     }
 

@@ -25,6 +25,7 @@ fn print(draft: &PartDraft, section: Section) -> String {
         Section::Package => serde_json::to_vec(&draft.package),
         // Pads can be worked out from the package, so a change there reopens this one too.
         Section::Land => serde_json::to_vec(&(&draft.package, &draft.land)),
+        Section::Circuit => serde_json::to_vec(&draft.circuit),
     };
     let sheet = draft.sheet.sha256.as_bytes();
     content_sha256(&[parts.unwrap_or_default().as_slice(), sheet].concat())
@@ -192,6 +193,7 @@ fn build(draft: &PartDraft) -> Result<DraftedPart, String> {
         limits: Default::default(),
         requirements: Vec::new(),
         layout_notes: Vec::new(),
+        circuit: draft.circuit.clone(),
         verification: Verification::default(),
         mpn_source: MpnSource::Distributor,
         attribution: vec![origin],
@@ -225,6 +227,8 @@ pub fn accept(
     }
     let unseen: Vec<Section> = Section::ALL
         .into_iter()
+        // A part without a circuit has nothing to compare there.
+        .filter(|s| *s != Section::Circuit || draft.circuit.is_some())
         .filter(|s| !review.is_ticked(draft, *s))
         .collect();
     if !unseen.is_empty() {

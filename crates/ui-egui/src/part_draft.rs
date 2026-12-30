@@ -13,6 +13,8 @@
 //! - crates/library/src/part_draft/mod.rs
 //! - crates/ui-egui/src/distributor_place.rs (opens this window and places the result)
 //! - crates/datasheet/src/document.rs
+mod circuit_tab;
+
 use super::*;
 use crate::a11y::Named;
 use crate::canvas::text_style::{TextRole, role_font};
@@ -169,6 +171,7 @@ fn section_text(section: Section) -> (String, String) {
         Section::Pins => (t!("part_draft.pins"), t!("part_draft.pins.tip")),
         Section::Package => (t!("part_draft.package"), t!("part_draft.package.tip")),
         Section::Land => (t!("part_draft.land"), t!("part_draft.land.tip")),
+        Section::Circuit => (t!("part_draft.circuit"), t!("part_draft.circuit.tip")),
     }
 }
 
@@ -177,6 +180,7 @@ fn tick_text(section: Section) -> String {
         Section::Pins => t!("part_draft.tick.pins"),
         Section::Package => t!("part_draft.tick.package"),
         Section::Land => t!("part_draft.tick.land"),
+        Section::Circuit => t!("part_draft.tick.circuit"),
     }
 }
 
@@ -547,7 +551,11 @@ impl Open {
                 {
                     sheet.page = (page as usize).saturating_sub(1);
                 }
-                (topic == Topic::Pins).then_some(Topic::Package)
+                match topic {
+                    Topic::Pins => Some(Topic::Package),
+                    Topic::Package => Some(Topic::Circuit),
+                    Topic::Circuit => None,
+                }
             }
             Err(why) => {
                 self.note = t!("part_draft.read.failed", reason = why);
@@ -566,6 +574,7 @@ impl Open {
                 ui.label(match topic {
                     Topic::Pins => t!("part_draft.read.pins"),
                     Topic::Package => t!("part_draft.read.package"),
+                    Topic::Circuit => t!("part_draft.read.circuit"),
                 });
                 stop = secondary_button(
                     ui,
@@ -1008,14 +1017,12 @@ impl Open {
                 let texture =
                     ui.ctx()
                         .load_texture("part-draft-footprint", image, TextureOptions::LINEAR);
-                let pic = egui::vec2(size.y, size.y);
-                let (rect, response) = ui.allocate_exact_size(pic, Sense::hover());
-                ui.painter_at(rect).image(
-                    texture.id(),
-                    rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
+                let side = size.y.min(ui.available_width());
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(side, side), Sense::hover());
+                let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter_at(rect)
+                    .image(texture.id(), rect, whole, Color32::WHITE);
                 a11y::name_control(&response, &t!("part_draft.footprint_picture"), None);
                 let how = if derive::uses_maker_land(&self.draft) {
                     t!("part_draft.land_from_maker")
@@ -1024,6 +1031,8 @@ impl Open {
                 };
                 ui.label(crate::fonts::caption(how).color(muted));
             }
+            // The rows show the sizes; the drawing is the datasheet's own page beside them.
+            Section::Circuit => {}
         }
     }
 
@@ -1056,6 +1065,12 @@ impl Open {
                 ui.add(egui::Label::new(t!("part_draft.land.hint")).wrap());
                 self.sizes_ui(ui, &PackageField::LAND, issues, ask);
             }
+            Section::Circuit => {
+                self.circuit_ui(ui, issues, ask);
+                if self.draft.circuit.is_none() {
+                    return;
+                }
+            }
         }
         ui.add_space(8.0);
         self.picture_ui(ui, section, colours);
@@ -1081,6 +1096,12 @@ impl Open {
         if changed {
             self.review.set(&self.draft, section, ticked);
         }
+    }
+
+    /// What the checks say about the draft, for a story that fails.
+    #[cfg(test)]
+    pub(crate) fn issues(&self) -> Vec<Issue> {
+        derive::check(&self.draft, &self.text)
     }
 
     /// The finished part, or the plain reason there is none yet.

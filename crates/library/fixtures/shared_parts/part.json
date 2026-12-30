@@ -1,0 +1,118 @@
+{
+ "manufacturer": "Sample Maker",
+ "part_number": "SM-OPA1",
+ "description": "Sample current sense amplifier",
+ "category": "sensing",
+ "aliases": [
+  "SM-OPA1-REEL"
+ ],
+ "package": {
+  "name": "SOT-23-5 (DBV)",
+  "distributor_strings": [
+   "SOT-23-5"
+  ],
+  "body": {
+   "length": 2.9,
+   "width": 1.6,
+   "height": 1.45
+  },
+  "pitch": 0.95,
+  "pins": 5,
+  "exposed_pad": false
+ },
+ "model_3d": {
+  "type": "sot",
+  "length": 2.9,
+  "width": 1.6,
+  "height": 1.45
+ },
+ "class": "ic.current_monitor",
+ "characteristics": {
+  "gain": 20
+ },
+ "structure": {
+  "integral": [
+   {
+    "role": "amplifier",
+    "class": "ic.amplifier",
+    "quantity": 2
+   }
+  ],
+  "positions": [
+   {
+    "id": "shunt",
+    "role": "current shunt",
+    "prefix": "R",
+    "quantity": 1,
+    "required": true,
+    "requirement": {
+     "class": "resistor.shunt",
+     "limits": {
+      "terminals": {
+       "min": 4
+      }
+     }
+    },
+    "pins": [
+     "IN+",
+     "IN-"
+    ],
+    "value": "0.01 ohm",
+    "rating": "1 W",
+    "why": "the amplifier measures the voltage across it",
+    "page": 21,
+    "candidates": []
+   },
+   {
+    "id": "filter",
+    "role": "output filter",
+    "prefix": "C",
+    "quantity": 1,
+    "required": false,
+    "requirement": {
+     "class": "capacitor"
+    },
+    "pins": [
+     "OUT",
+     "GND"
+    ],
+    "value": "",
+    "rating": "",
+    "why": "",
+    "page": 0,
+    "candidates": []
+   }
+  ]
+ },
+ "design": {
+  "rules": [
+   {
+    "kind": "kelvin",
+    "pins": [
+     "IN+",
+     "IN-"
+    ],
+    "text": "Route each sense line to its own shunt pad.",
+    "page": 27
+   }
+  ]
+ },
+ "source": {
+  "datasheet_url": "https://example.invalid/opa1.pdf",
+  "revision": "A",
+  "pages": {
+   "pinout": [
+    4
+   ],
+   "package": [
+    40
+   ],
+   "application": [
+    21
+   ]
+  },
+  "generator": "written for tests"
+ },
+ "state": "generated",
+ "notes": []
+}

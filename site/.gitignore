@@ -2,3 +2,4 @@ node_modules/
 dist/
 dist-status-fixture/
 .astro/
+src/data/releases.json

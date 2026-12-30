@@ -1,6 +1,6 @@
 use pcbcraft_engine::{Command, Error, Session, user_config::UserConfig};
 use pcbcraft_io::{interface_profile_from_toml, interface_profile_to_toml};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 const LAB_TEST_PROFILE: &str = r#"
@@ -81,6 +81,30 @@ fn the_i2c_template_applies_to_prefixed_nets() -> Result<(), Error> {
     assert!(
         class.nets.contains(&sda) && class.nets.contains(&scl),
         "prefixed nets join the I2C class: {:?}",
+        class.nets
+    );
+    Ok(())
+}
+
+#[test]
+fn the_i2c_template_applies_to_prefixed_nets_without_nets_override() -> Result<(), Error> {
+    let mut s = Session::default();
+    let sda = s.execute("net.create", json!({"name":"I2C_SDA"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(missing)?;
+    let scl = s.execute("net.create", json!({"name":"I2C_SCL"}), None)?["result"]["id"]
+        .as_u64()
+        .ok_or_else(missing)?;
+    s.execute("rules.profile_apply", json!({"id":"i2c"}), None)?;
+    let class = s
+        .project
+        .net_classes
+        .iter()
+        .find(|c| c.name == "I2C")
+        .ok_or_else(|| Error::Invalid("I2C net class missing".into()))?;
+    assert!(
+        class.nets.contains(&sda) && class.nets.contains(&scl),
+        "prefixed nets join the I2C class without override: {:?}",
         class.nets
     );
     Ok(())
@@ -743,6 +767,44 @@ fn profile_record_fields_round_trip_through_toml() -> Result<(), Error> {
     let text = interface_profile_to_toml(&doc).map_err(Error::Invalid)?;
     let again = interface_profile_from_toml(&text).map_err(Error::Invalid)?;
     assert_eq!(again.record, doc.record);
+    Ok(())
+}
+
+#[test]
+fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Error> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profiles-oversize-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let path = profiles.join("too-big.toml");
+    let mut file = std::fs::File::create(&path).map_err(|e| Error::Invalid(e.to_string()))?;
+    file.set_len(pcbcraft_io::MAX_FILE_BYTES + 1)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    file.write_all(b"#")
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let out = session.execute("rules.profile_list", json!({}), None)?;
+    let skipped = out["result"]["skipped"].as_array().ok_or_else(missing)?;
+    let note = skipped
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|line| line.contains("too-big") && line.contains("exceeds 8 MiB"))
+        .ok_or_else(|| Error::Invalid("expected skip note for oversized profile".into()))?;
+    assert!(note.starts_with("too-big:"), "note: {note}");
+    let listed = out["result"]["profiles"]
+        .as_array()
+        .ok_or_else(missing)?
+        .iter()
+        .any(|row| row["id"].as_str() == Some("too-big"));
+    assert!(!listed, "oversized profile must not be listed");
+    let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }
 

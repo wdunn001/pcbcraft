@@ -10,7 +10,9 @@
 //!
 //! # Dependencies
 //! - crates/library/src/part_draft/draft.rs
+//! - crates/library/src/circuit.rs
 use super::draft::{Cited, DraftFamily, DraftPin, MAX_DRAFT_PINS, PackageField, PartDraft, Span};
+use crate::circuit::{Circuit, LayoutRule, MAX_SUPPORT};
 use crate::pin_kind_from_library_string;
 use serde_json::Value;
 
@@ -30,6 +32,8 @@ pub enum Topic {
     Pins,
     /// The package drawing and the recommended land pattern.
     Package,
+    /// The application circuit: support parts, how they are sized, and layout rules.
+    Circuit,
 }
 
 /// One question for a model.
@@ -85,6 +89,25 @@ fn words(topic: Topic) -> &'static [(&'static str, u32)] {
             ("dimensions in", 4),
             ("unit: mm", 4),
             ("millimeters", 3),
+        ],
+        Topic::Circuit => &[
+            ("typical application", 14),
+            ("application circuit", 14),
+            ("peripheral schematic", 14),
+            ("reference design", 10),
+            ("design requirements", 10),
+            ("design procedure", 10),
+            ("application information", 6),
+            ("layout guidelines", 12),
+            ("layout example", 8),
+            ("power supply recommendations", 8),
+            ("decoupling", 6),
+            ("bypass", 6),
+            ("strapping", 6),
+            ("keepout", 8),
+            ("pull-up", 3),
+            ("electrical characteristics", 4),
+            ("gain", 2),
         ],
     }
 }
@@ -193,6 +216,25 @@ land is the recommended board pattern, only when the pages show one: span_x and 
 Only for a module: overhang is how far a pad reaches past the module edge, first_pad is from the top edge to the centre of pin 1, exposed_left and exposed_bottom are from the left and bottom edge to the centre of the exposed pad.
 Use the drawing of the package this part number has, when the pages show several."#;
 
+const CIRCUIT_FORM: &str = r##"Form:
+{"name": "what the circuit does",
+ "inputs": [{"id": "i_max", "label": "Largest current", "unit": "A", "value": 10, "page": }],
+ "parts": [{"id": "bypass", "label": "Bypass capacitor", "kind": "resistor | capacitor | inductor", "from": "VS", "to": "GND", "value": "100e-9", "power": "", "fit": "about | at_least | at_most", "required": true, "page": 21, "quote": "a few words printed on that page"}],
+ "layout": [{"rule": "near", "part": "bypass", "pin": "VS", "max_mm": 5, "page": 27},
+  {"rule": "kelvin", "part": "shunt", "pins": ["IN+", "IN-"], "page": 27},
+  {"rule": "matched", "part": "shunt", "pins": ["IN+", "IN-"], "max_mm": 1, "page": 27},
+  {"rule": "keep_clear", "min": [-9, -12], "max": [9, -6], "page": 43}],
+ "notes": [{"text": "one sentence", "page": 39}]}
+parts are the resistors, capacitors and inductors this part needs outside its package to work as the pages show. Leave out what is already inside it.
+from and to are pin names of this part, or "#name" for a point between two support parts.
+value and power are formulas in ohm, farad, henry and watt. They may use numbers, ids of inputs, ids of parts above, + - * / ^ and min(a, b), max(a, b), sqrt(a), e24(a) for the nearest common value, shunt_down(a) for the next common shunt below. Use a plain number when the pages give one.
+An input is a number the designer chooses, such as the largest current, with a sensible start value and no page; or a number the pages state, with its page.
+quote is copied word for word from the page that asks for the part.
+required is true only when the pages say the part is needed, false for a suggestion.
+max_mm is the distance the pages state, else 5 for near and 1 for matched.
+keep_clear is the area without copper, in millimetres from the middle of the part seen from the top, x to the right and y down. Only when the pages draw one.
+notes hold what no part can stand for, such as a pin that must be low at start."##;
+
 /// Build the question for one topic from the page text of the whole datasheet.
 pub fn question(topic: Topic, draft: &PartDraft, pages: &[String]) -> Question {
     let picked = pick_pages(topic, draft, pages);
@@ -203,9 +245,14 @@ pub fn question(topic: Topic, draft: &PartDraft, pages: &[String]) -> Question {
     if topic == Topic::Package && !draft.package.label.is_empty() {
         text.push_str(&format!("Package: {}\n", draft.package.label));
     }
+    if topic == Topic::Circuit {
+        let pins: Vec<&str> = draft.pins.iter().map(|p| p.name.as_str()).collect();
+        text.push_str(&format!("Pins: {}\n", pins.join(", ")));
+    }
     text.push_str(match topic {
         Topic::Pins => PINS_FORM,
         Topic::Package => PACKAGE_FORM,
+        Topic::Circuit => CIRCUIT_FORM,
     });
     for page in &picked {
         let body = pages.get(*page as usize - 1).map_or("", String::as_str);
@@ -388,6 +435,53 @@ fn take_package(form: &Value, sent: &[u32], draft: &mut PartDraft) -> Result<(),
     Ok(())
 }
 
+/// The rows of one list that can be used; the rest are counted in `left_out`.
+fn rows<T: serde::de::DeserializeOwned>(
+    list: &Value,
+    sent: &[u32],
+    page_needed: bool,
+    left_out: &mut usize,
+) -> Vec<T> {
+    let mut out = Vec::new();
+    for row in list.as_array().into_iter().flatten() {
+        let paged = page_of(row, sent).is_some() || (!page_needed && row["page"].is_null());
+        match serde_json::from_value(row.clone()) {
+            Ok(row) if paged && out.len() < MAX_SUPPORT => out.push(row),
+            _ => *left_out += 1,
+        }
+    }
+    out
+}
+
+fn take_circuit(form: &Value, sent: &[u32], draft: &mut PartDraft) -> Result<(), ReplyError> {
+    if !form["parts"].is_array() {
+        return Err(ReplyError::Empty);
+    }
+    let mut left_out = 0;
+    let mut circuit = Circuit {
+        name: short(&form["name"]),
+        inputs: rows(&form["inputs"], sent, false, &mut left_out),
+        parts: rows(&form["parts"], sent, true, &mut left_out),
+        layout: rows(&form["layout"], sent, true, &mut left_out),
+        notes: rows(&form["notes"], sent, true, &mut left_out),
+    };
+    let known: Vec<&String> = circuit.parts.iter().map(|p| &p.id).collect();
+    let before = circuit.layout.len();
+    circuit.layout.retain(|rule| match rule {
+        LayoutRule::Near { part, .. }
+        | LayoutRule::Kelvin { part, .. }
+        | LayoutRule::Matched { part, .. } => known.contains(&part),
+        LayoutRule::KeepClear { .. } => true,
+    });
+    left_out += before - circuit.layout.len();
+    let nothing = circuit.parts.is_empty() && circuit.layout.is_empty() && circuit.notes.is_empty();
+    // A part that needs nothing around it has no circuit, and nothing to tick.
+    draft.circuit = (!nothing || left_out > 0).then_some(circuit);
+    draft.circuit_seen.clear();
+    draft.circuit_left_out = left_out;
+    Ok(())
+}
+
 /// Put a model's answer into the draft.
 ///
 /// # Rules
@@ -404,6 +498,7 @@ pub fn take_reply(
     match topic {
         Topic::Pins => take_pins(&form, sent, &mut next)?,
         Topic::Package => take_package(&form, sent, &mut next)?,
+        Topic::Circuit => take_circuit(&form, sent, &mut next)?,
     }
     *draft = next;
     Ok(())

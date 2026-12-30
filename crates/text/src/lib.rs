@@ -791,17 +791,27 @@ impl Catalog {
 
     /// A length in the project's unit. `value_mm` is millimetres; `unit` is
     /// the project setting `mm`, `mil` or `inch`. Anything else reads as mm.
+    ///
+    /// # Rules
+    /// Millimetres use three decimals with trailing zeros dropped. Mils keep
+    /// at least two decimals below ten and at least one above. Inches keep at
+    /// least five decimals below one hundredth and at least three above, so
+    /// narrow tracks do not all read as `0.005 in`.
+    ///
+    /// # Dependencies
+    /// `trim_fraction_zeros` for the numeric body.
+    ///
+    /// # Do not
+    /// Round before converting units; the stored length is always millimetres.
     pub fn format_length(&self, value_mm: f64, unit: &str) -> String {
-        let (value, key, places) = match unit {
-            "mil" => (value_mm / 0.0254, "unit.mil", 1),
-            "inch" => (value_mm / 25.4, "unit.inch", 3),
-            _ => (value_mm, "unit.mm", 3),
+        let (value, key, kind) = match unit {
+            "mil" => (value_mm / 0.0254, "unit.mil", "mil"),
+            "inch" => (value_mm / 25.4, "unit.inch", "inch"),
+            "mm" => (value_mm, "unit.mm", "mm"),
+            _ => (value_mm, "unit.mm", "mm_unknown"),
         };
-        let body = if unit == "mm" {
-            trim_fraction_zeros(format!("{value:.3}"))
-        } else {
-            format!("{value:.places$}")
-        };
+        let (max_places, min_fraction) = length_fraction_limits(kind, value);
+        let body = trim_fraction_zeros(format!("{value:.max_places$}"), min_fraction);
         format!("{body} {}", self.get(key))
     }
 
@@ -820,13 +830,31 @@ impl Catalog {
     }
 }
 
-/// Drop trailing fractional zeros from a fixed three-decimal machine string.
-fn trim_fraction_zeros(mut text: String) -> String {
+/// Max fraction digits to format, and the minimum to keep after trimming.
+fn length_fraction_limits(unit: &str, value_in_unit: f64) -> (usize, usize) {
+    match unit {
+        "mil" => {
+            let min = usize::from(value_in_unit.abs() < 10.0) + 1;
+            (3, min)
+        }
+        "inch" => {
+            let min = if value_in_unit.abs() < 0.01 { 5 } else { 3 };
+            (6, min)
+        }
+        "mm" => (3, 0),
+        "mm_unknown" => (3, 3),
+        _ => (3, 0),
+    }
+}
+
+/// Drop trailing fractional zeros, but never below `min_fraction` digits.
+fn trim_fraction_zeros(mut text: String, min_fraction: usize) -> String {
     if let Some(dot) = text.find('.') {
-        while text.ends_with('0') && text.len() > dot + 1 {
+        let floor = dot + 1 + min_fraction;
+        while text.len() > floor && text.ends_with('0') {
             text.pop();
         }
-        if text.ends_with('.') {
+        if min_fraction == 0 && text.ends_with('.') {
             text.pop();
         }
     }
@@ -1114,6 +1142,29 @@ mod tests {
     }
 
     #[test]
+    fn german_distributor_strings_use_informal_address() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        let tip = german.get("libws.sources.row.distributor.tip");
+        assert!(
+            tip.contains("deinem"),
+            "de.txt libws.sources.row.distributor.tip should use informal deinem: {tip}"
+        );
+        assert!(
+            !tip.contains("Ihrem"),
+            "de.txt libws.sources.row.distributor.tip should not use formal Ihrem: {tip}"
+        );
+        let caption = german.get("libws.sources.distributors.caption");
+        assert!(
+            caption.starts_with("Dein"),
+            "de.txt libws.sources.distributors.caption should use informal Dein: {caption}"
+        );
+        assert!(
+            !caption.contains("Ihr eigener"),
+            "de.txt libws.sources.distributors.caption should not use formal Ihr: {caption}"
+        );
+    }
+
+    #[test]
     fn loading_german_swaps_menu_labels_and_keeps_placeholders() {
         let english = Catalog::english();
         let german = Catalog::english().with_language("de", GERMAN_DE);
@@ -1136,6 +1187,66 @@ mod tests {
                 "de.txt keeps the placeholders of {key}"
             );
         }
+    }
+
+    #[test]
+    fn decoupling_limit_strings_use_native_accents_in_de_es_and_fr() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        let tip_de = german.get("rules.fab.decoupling_limit.tip");
+        assert!(
+            tip_de.contains("Längster"),
+            "de.txt decoupling_limit.tip should use an umlaut: {tip_de}"
+        );
+        assert!(
+            !tip_de.contains("Laengster"),
+            "de.txt decoupling_limit.tip should not spell Laengster: {tip_de}"
+        );
+
+        let spanish = Catalog::english().with_language("es", SPANISH_ES);
+        assert_eq!(
+            spanish.get("rules.fab.decoupling_limit"),
+            "Límite de distancia de desacople"
+        );
+        let tip_es = spanish.get("rules.fab.decoupling_limit.tip");
+        assert!(
+            tip_es.contains("más largo") && tip_es.contains("alimentación"),
+            "es.txt decoupling_limit.tip should use accents: {tip_es}"
+        );
+        let clear_tip_es = spanish.get("rules.fab.decoupling_limit.clear.tip");
+        assert!(
+            clear_tip_es.contains("límite"),
+            "es.txt decoupling_limit.clear.tip should use an accent: {clear_tip_es}"
+        );
+
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert_eq!(
+            french.get("rules.fab.decoupling_limit"),
+            "Limite de distance de découplage"
+        );
+        let tip_fr = french.get("rules.fab.decoupling_limit.tip");
+        assert!(
+            tip_fr.contains("intégré"),
+            "fr.txt decoupling_limit.tip should use an accent: {tip_fr}"
+        );
+        assert_eq!(
+            french.get("rules.fab.decoupling_limit.clear"),
+            "Valeur par défaut"
+        );
+        let clear_tip_fr = french.get("rules.fab.decoupling_limit.clear.tip");
+        assert!(
+            clear_tip_fr.contains("découplage"),
+            "fr.txt decoupling_limit.clear.tip should use an accent: {clear_tip_fr}"
+        );
+    }
+
+    #[test]
+    fn french_place_by_rule_none_uses_negation_ne() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        let none = french.get("board.inspector.place_by_rule.none");
+        assert!(
+            none.contains("aucun candidat ne reste sur la carte"),
+            "fr.txt place_by_rule.none should use ne: {none}"
+        );
     }
 
     #[test]
@@ -1476,6 +1587,38 @@ mod tests {
     }
 
     #[test]
+    fn a_small_width_keeps_enough_digits_in_inches() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(0.127, "inch"), "0.00500 in");
+        assert_eq!(c.format_length(0.127, "mil"), "5.00 mil");
+    }
+
+    #[test]
+    fn inch_and_mil_length_labels_round_trip_within_a_thousandth_of_a_mm() -> Result<(), String> {
+        let c = Catalog::english();
+        for mm in [0.127_f64, 0.128, 0.2, 2.54] {
+            for unit in ["mil", "inch"] {
+                let label = c.format_length(mm, unit);
+                let number = label
+                    .split_whitespace()
+                    .next()
+                    .ok_or_else(|| format!("no number in {label}"))?;
+                let value = numbers::parse_number(number)?;
+                let back_mm = match unit {
+                    "mil" => value * 0.0254,
+                    "inch" => value * 25.4,
+                    _ => value,
+                };
+                assert!(
+                    (back_mm - mm).abs() <= 0.001,
+                    "{label} should round-trip {mm} mm, got {back_mm}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_english_file_is_well_formed() {
         let (entries, errors) = parse_json(ENGLISH);
         assert!(errors.is_empty(), "{errors:?}");
@@ -1550,6 +1693,20 @@ mod tests {
             catalog.get("library.drop.unreadable"),
             "Could not read {file}: {why}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn layer_change_finding_has_a_catalog_title() -> Result<(), String> {
+        let key = "check.layer_change";
+        let catalog = Catalog::english();
+        assert!(
+            catalog.defines(key),
+            "the layer_change check needs a catalog title"
+        );
+        let title = lookup(key, &[]);
+        assert_ne!(title, key, "lookup must not return the raw catalog key");
+        assert_eq!(title, "Layer change");
         Ok(())
     }
 
@@ -1649,35 +1806,120 @@ pub mod scan {
         "ComboBox::from_label(",
     ];
 
+    fn update_bracket_nesting(line: &str, brace: &mut i32, paren: &mut i32, bracket: &mut i32) {
+        for c in line.chars() {
+            match c {
+                '{' => *brace += 1,
+                '}' => *brace -= 1,
+                '(' => *paren += 1,
+                ')' => *paren -= 1,
+                '[' => *bracket += 1,
+                ']' => *bracket -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    fn nesting_balanced(brace: i32, paren: i32, bracket: i32) -> bool {
+        brace <= 0 && paren <= 0 && bracket <= 0
+    }
+
+    /// True when a single-line `#[cfg(test)]` tail is a struct field or enum
+    /// variant that ends on this line, not a `fn` or `where` predicate.
+    fn cfg_test_item_may_end_on_comma(trimmed: &str) -> bool {
+        if trimmed.contains(" fn ")
+            || trimmed.starts_with("fn ")
+            || trimmed.starts_with("pub fn ")
+            || trimmed.starts_with("pub(crate) fn ")
+            || trimmed.starts_with("pub(super) fn ")
+            || trimmed.starts_with("mod ")
+            || trimmed.starts_with("pub mod ")
+            || trimmed.starts_with("impl ")
+            || trimmed.starts_with("struct ")
+            || trimmed.starts_with("enum ")
+            || trimmed == "where"
+            || trimmed.starts_with("where ")
+        {
+            return false;
+        }
+        if !trimmed.ends_with(',') {
+            return false;
+        }
+        if let Some((before_colon, _)) = trimmed.split_once(':') {
+            let name = before_colon.trim();
+            if name.len() == 1 && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                return false;
+            }
+            return true;
+        }
+        true
+    }
+
+    fn cfg_test_skip_may_end(
+        trimmed: &str,
+        brace: i32,
+        paren: i32,
+        bracket: i32,
+        comma_ok: bool,
+    ) -> bool {
+        if !nesting_balanced(brace, paren, bracket) {
+            return false;
+        }
+        if trimmed.ends_with(';') || trimmed.ends_with('}') {
+            return true;
+        }
+        comma_ok && trimmed.ends_with(',')
+    }
+
     /// Drop `#[cfg(test)]` items so scans still see production UI after an
     /// early test-only `mod` declaration.
     pub fn without_cfg_test_items(source: &str) -> String {
         let mut out = String::with_capacity(source.len());
         let mut skip = false;
-        let mut depth = 0i32;
+        let mut brace = 0i32;
+        let mut paren = 0i32;
+        let mut bracket = 0i32;
+        let mut comma_ok = false;
+        let mut awaiting_field_kind = false;
         for line in source.lines() {
             let trimmed = line.trim();
             if trimmed == "#[cfg(test)]" {
                 skip = true;
-                depth = 0;
+                brace = 0;
+                paren = 0;
+                bracket = 0;
+                comma_ok = false;
+                awaiting_field_kind = true;
                 continue;
             }
             if trimmed.starts_with("#[cfg(test)] ") {
                 skip = true;
-                depth = 0;
+                brace = 0;
+                paren = 0;
+                bracket = 0;
                 let rest = trimmed["#[cfg(test)]".len()..].trim_start();
-                depth += rest.chars().filter(|c| *c == '{').count() as i32;
-                depth -= rest.chars().filter(|c| *c == '}').count() as i32;
-                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                comma_ok = cfg_test_item_may_end_on_comma(rest);
+                awaiting_field_kind = false;
+                update_bracket_nesting(rest, &mut brace, &mut paren, &mut bracket);
+                if cfg_test_skip_may_end(rest, brace, paren, bracket, comma_ok) {
                     skip = false;
+                    comma_ok = false;
                 }
                 continue;
             }
             if skip {
-                depth += line.chars().filter(|c| *c == '{').count() as i32;
-                depth -= line.chars().filter(|c| *c == '}').count() as i32;
-                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                if awaiting_field_kind && !trimmed.is_empty() {
+                    comma_ok = cfg_test_item_may_end_on_comma(trimmed);
+                    awaiting_field_kind = false;
+                }
+                if trimmed == "where" || trimmed.starts_with("where ") {
+                    comma_ok = false;
+                }
+                update_bracket_nesting(line, &mut brace, &mut paren, &mut bracket);
+                if cfg_test_skip_may_end(trimmed, brace, paren, bracket, comma_ok) {
                     skip = false;
+                    comma_ok = false;
+                    awaiting_field_kind = false;
                 }
                 continue;
             }
@@ -2308,6 +2550,52 @@ ui.label("Save the board");
     }
 
     #[test]
+    fn without_cfg_test_items_keeps_ui_after_a_test_only_struct_field() {
+        let sample = r#"
+struct Row {
+    #[cfg(test)]
+    fixture: u8,
+    title: &'static str,
+}
+fn demo(ui: &u8) {
+    ui.label("Still scanned");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("title"));
+        assert!(stripped.contains("Still scanned"));
+        assert!(!stripped.contains("fixture"));
+    }
+
+    #[test]
+    fn without_cfg_test_items_strips_ui_inside_a_multiline_test_fn_signature() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture(
+    first: u8,
+    second: u8,
+) {
+    ui.label("test only literal");
+}
+fn page(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(!stripped.contains("test only literal"));
+        assert!(stripped.contains("production literal"));
+        let hits = scan::file_ui_literal_excerpts(sample);
+        assert!(
+            hits.iter().any(|h| h.contains("production literal")),
+            "expected production UI literal, got {hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|h| h.contains("test only literal")),
+            "test-only UI literal must not be scanned: {hits:?}"
+        );
+    }
+
+    #[test]
     fn file_ui_literal_excerpts_finds_literals_inside_format() {
         let hits = scan::file_ui_literal_excerpts(r#"ui.label(format!("Min track {v:.3} mm"));"#);
         assert!(
@@ -2399,6 +2687,54 @@ fn inspector(ui: &mut egui::Ui) {
             return Err(format!(
                 "rules.dialog.done.tip should say where return goes: {done}"
             ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn translated_close_tooltips_name_about_rules_window_and_design() -> Result<(), String> {
+        struct LocaleCheck {
+            tag: &'static str,
+            blob: &'static str,
+            about_window: &'static str,
+            design: &'static str,
+        }
+        let locales = [
+            LocaleCheck {
+                tag: "de",
+                blob: GERMAN_DE,
+                about_window: "Über",
+                design: "Design",
+            },
+            LocaleCheck {
+                tag: "es",
+                blob: SPANISH_ES,
+                about_window: "Acerca",
+                design: "diseño",
+            },
+            LocaleCheck {
+                tag: "fr",
+                blob: FRENCH_FR,
+                about_window: "propos",
+                design: "conception",
+            },
+        ];
+        for locale in locales {
+            let catalog = Catalog::english().with_language(locale.tag, locale.blob);
+            let about = catalog.get("about.close.tip");
+            if !about.contains(locale.about_window) || !about.contains(locale.design) {
+                return Err(format!(
+                    "about.close.tip in {} should name the About window and the design: {about}",
+                    locale.tag
+                ));
+            }
+            let done = catalog.get("rules.dialog.done.tip");
+            if !done.contains(locale.design) {
+                return Err(format!(
+                    "rules.dialog.done.tip in {} should say where return goes: {done}",
+                    locale.tag
+                ));
+            }
         }
         Ok(())
     }

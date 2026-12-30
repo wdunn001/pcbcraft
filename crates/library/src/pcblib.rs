@@ -979,6 +979,7 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
                 keepouts: Vec::new(),
             }),
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: r.unsupported,
             retained: Vec::new(),

@@ -27,6 +27,19 @@ struct PluginExportTemplate {
     description: String,
 }
 
+/// Button label for one export template; `single_template` uses the generic export phrase.
+fn plugin_export_button_label(single_template: bool, template: &PluginExportTemplate) -> String {
+    if single_template {
+        return t!("plugins.panel.export");
+    }
+    let name = if template.description.is_empty() {
+        template.id.as_str()
+    } else {
+        template.description.as_str()
+    };
+    t!("plugins.panel.export_named", name = name)
+}
+
 struct PluginRow {
     id: String,
     name: String,
@@ -208,23 +221,16 @@ impl App {
                             let single_template = row.export_templates.len() == 1;
                             for template in &row.export_templates {
                                 let export_enabled = row.approved;
-                                let export_tip = if export_enabled {
-                                    if template.description.is_empty() {
-                                        t!("plugins.panel.export.tip")
-                                    } else {
-                                        template.description.clone()
-                                    }
+                                let export_tip = if template.description.is_empty() {
+                                    t!("plugins.panel.export.tip")
                                 } else {
-                                    t!("plugins.panel.export_blocked.tip")
+                                    template.description.clone()
                                 };
-                                let label = if single_template {
-                                    t!("plugins.panel.export")
-                                } else {
-                                    template.id.clone()
-                                };
+                                let label = plugin_export_button_label(single_template, template);
                                 if ui
                                     .add_enabled(export_enabled, egui::Button::new(label))
                                     .on_hover_text(export_tip)
+                                    .on_disabled_hover_text(t!("plugins.panel.export_blocked.tip"))
                                     .clicked()
                                 {
                                     action = Some(PluginAction::Export {
@@ -239,5 +245,36 @@ impl App {
         if let Some(pending) = action {
             self.run_plugin_action(pending);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_template_export_label_names_the_template_in_english() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+        };
+        let label = plugin_export_button_label(false, &template);
+        assert_eq!(
+            label, "Export Comma-separated pin map for spreadsheets",
+            "the label must say export and use the template description"
+        );
+    }
+
+    #[test]
+    fn multi_template_export_label_falls_back_to_template_id() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: String::new(),
+        };
+        let label = plugin_export_button_label(false, &template);
+        assert_eq!(
+            label, "Export pin-map-csv",
+            "an empty description must still name the template by id"
+        );
     }
 }

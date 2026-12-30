@@ -3,7 +3,8 @@
 //! # Rules
 //! - The header is `time (s)` then `name (unit)` per waveform; one row per sample.
 //! - All waveforms of a file share one time axis; a writer refuses a set that does not.
-//! - Numbers have 9 significant digits in exponent form (`1.00000000e-3`) with a dot.
+//! - Numbers have 10 significant digits in exponent form (`1.000000000e-3`) with a dot.
+//!   A write then read round trip keeps each sample within 1e-9 relative of the original.
 //! - A header cell with a comma, quote or line break is quoted as RFC 4180 states.
 //! - Lines end with LF. A reader makes listed waveforms and names a bad row by its
 //!   number, counting the header as row 1.
@@ -48,11 +49,12 @@ pub fn write_wave_csv(waves: &WaveSet) -> Result<String, String> {
 /// # Rules
 /// - Bounded by `MAX_SAMPLES` and `MAX_WAVES`; a ragged row or a bad number is refused.
 pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
-    let mut lines = text.lines();
-    let header_line = lines
+    let records = split_csv_records(text)?;
+    let mut record_iter = records.into_iter();
+    let header_line = record_iter
         .next()
         .ok_or_else(|| "row 1: missing header".to_string())?;
-    let header = split_csv_line(header_line);
+    let header = split_csv_line(&header_line);
     if header.is_empty() || header[0] != "time (s)" {
         return Err("row 1: first column must be time (s)".to_string());
     }
@@ -66,12 +68,12 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
     let cols = header.len();
     let mut times: Vec<f64> = Vec::new();
     let mut columns: Vec<Vec<f64>> = vec![Vec::new(); names_units.len()];
-    for (offset, line) in lines.enumerate() {
+    for (offset, line) in record_iter.enumerate() {
         let row = offset + 2;
         if times.len() >= MAX_SAMPLES {
             return Err(format!("row {row}: at most {MAX_SAMPLES} samples"));
         }
-        let fields = split_csv_line(line);
+        let fields = split_csv_line(&line);
         if fields.len() != cols {
             return Err(format!(
                 "row {row}: expected {cols} columns, got {}",
@@ -151,9 +153,9 @@ fn format_sample(value: f64) -> Result<String, String> {
         return Err("a sample is not a finite number".to_string());
     }
     if value == 0.0 {
-        return Ok("0.00000000e0".to_string());
+        return Ok("0.000000000e0".to_string());
     }
-    let raw = format!("{value:.8e}");
+    let raw = format!("{value:.9e}");
     let Some((mantissa, exp)) = raw.split_once('e') else {
         return Err("could not format a sample".to_string());
     };
@@ -166,6 +168,48 @@ fn parse_sample(text: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| v.is_finite())
         .ok_or_else(|| format!("{text} is not a finite number"))
+}
+
+fn split_csv_records(text: &str) -> Result<Vec<String>, String> {
+    let mut records = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                    current.push('"');
+                } else {
+                    in_quotes = false;
+                    current.push('"');
+                }
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' {
+            in_quotes = true;
+            current.push(ch);
+        } else if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            records.push(std::mem::take(&mut current));
+        } else if ch == '\n' {
+            records.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    if in_quotes {
+        return Err("CSV text has an unclosed quote".to_string());
+    }
+    if !current.is_empty() {
+        records.push(current);
+    }
+    Ok(records)
 }
 
 fn split_csv_line(line: &str) -> Vec<String> {

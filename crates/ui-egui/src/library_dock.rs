@@ -493,7 +493,7 @@ impl Entry {
 /// # Dependencies
 /// - crates/ui-egui/src/library_rank.rs
 /// - crates/library/src/listing_search.rs
-fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
+fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> Vec<Entry> {
     use crate::library_rank::{CardFacts, found_for, order};
     use pcbcraft_library::listing::ListingSource;
     let found = cards
@@ -682,18 +682,26 @@ fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
                 },
                 None,
             ),
-            Entry::Part(Card::Record(_)) => found_for(
-                &CardFacts {
-                    source: ListingSource::Project,
-                    source_id: "part-record",
-                    source_ref: "part-record",
-                    mpn: "",
-                    manufacturer: "",
-                    description: "",
-                    package: "",
-                },
-                None,
-            ),
+            Entry::Part(Card::Record(id)) => {
+                let part = parts.iter().find(|p| p.id == *id);
+                let source_ref = id.to_string();
+                let mpn = part.map(|p| p.mpn.as_str()).unwrap_or("");
+                let manufacturer = part.map(|p| p.manufacturer.as_str()).unwrap_or("");
+                let description = part.map(|p| p.category.as_str()).unwrap_or("");
+                let package = part.map(|p| p.footprint.as_str()).unwrap_or("");
+                found_for(
+                    &CardFacts {
+                        source: ListingSource::Project,
+                        source_id: "part-record",
+                        source_ref: &source_ref,
+                        mpn,
+                        manufacturer,
+                        description,
+                        package,
+                    },
+                    None,
+                )
+            }
             Entry::Part(Card::Installed(i)) => found_for(
                 &CardFacts {
                     source: ListingSource::Installed,
@@ -1095,7 +1103,7 @@ impl App {
                 }
             });
         }
-        cards = ranked(&query, cards);
+        cards = ranked(&query, cards, &self.project.library.parts);
         if self.dock.view == ViewKind::Footprints {
             cards.retain(Entry::has_footprint);
         }
@@ -4308,5 +4316,82 @@ mod online_card_key_tests {
         let mut favourites = vec![online_card_key_legacy(&part("296-NE555P-ND"))];
         online_favourite_toggle(&mut favourites, &part("296-NE555P-ND"));
         assert!(favourites.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ranked_record_tests {
+    use super::{Card, Entry, ranked};
+    use pcbcraft_library::{
+        FootprintSource, MpnSource, PackageFamily, PackageKey, Part, Verification,
+    };
+
+    fn stub_part(id: u64, mpn: &str, manufacturer: &str, category: &str) -> Part {
+        Part {
+            id,
+            manufacturer: manufacturer.to_owned(),
+            mpn: mpn.to_owned(),
+            base_mpn: mpn.to_owned(),
+            orderables: vec![],
+            family: None,
+            category: category.to_owned(),
+            lifecycle: String::new(),
+            msl: None,
+            datasheet: None,
+            symbol: "U".to_owned(),
+            footprint: "LQFP-64".to_owned(),
+            package_key: PackageKey {
+                family: PackageFamily::GullWing,
+                pin_count: 64,
+                pitch_mm: 0.5,
+                body_length_mm: 10.0,
+                body_width_mm: 10.0,
+                lead_span_mm: 10.0,
+                exposed_pad_mm: 0.0,
+                height_mm: 0.0,
+                courtyard_half_x: None,
+                courtyard_half_y: None,
+            },
+            footprint_source: FootprintSource::Generated,
+            model3d: None,
+            pins: vec![],
+            limits: Default::default(),
+            requirements: vec![],
+            layout_notes: vec![],
+            circuit: None,
+            verification: Verification::default(),
+            mpn_source: MpnSource::Library,
+            attribution: vec![],
+            import_warnings: vec![],
+        }
+    }
+
+    fn record_id(entry: &Entry) -> Option<u64> {
+        match entry {
+            Entry::Part(Card::Record(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn typed_search_puts_the_exact_part_number_record_first() {
+        let parts = vec![
+            stub_part(1, "NE555", "Texas Instruments", "timer"),
+            stub_part(2, "STM32F103R8", "STMicroelectronics", "microcontroller"),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("STM32F103R8", cards, &parts);
+        assert_eq!(record_id(&ordered[0]), Some(2));
+    }
+
+    #[test]
+    fn typed_search_matches_part_records_by_category_description() {
+        let parts = vec![
+            stub_part(1, "PART-A", "WidgetCo", "resistor"),
+            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("microcontroller", cards, &parts);
+        assert_eq!(record_id(&ordered[0]), Some(2));
     }
 }

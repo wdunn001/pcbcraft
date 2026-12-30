@@ -16,6 +16,7 @@ mod authoring;
 mod backdrill;
 mod bus_entry;
 mod calc;
+mod circuit;
 pub mod collab;
 pub mod compliance_lists;
 mod cutout;
@@ -3095,7 +3096,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "variant.set_omitted_part",
-            "Record why a build leaves one unpopulated part off, the first value to try and any risk; clears the record when every field is blank",
+            "Record why a build leaves one unpopulated part off, the first value to try and any risk; omitted fields stay as they are; clears the record when every field is blank",
             schema(
                 json!({"name":{"type":"string","minLength":1,"maxLength":64},"component":id_schema(),"reason":{"type":["string","null"],"maxLength":256},"first_value":{"type":["string","null"],"maxLength":128},"risk":{"type":["string","null"],"maxLength":256}}),
                 &["name", "component"],
@@ -3283,6 +3284,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(snapmaker::commands())
         .chain(authoring::commands())
         .chain(online::commands())
+        .chain(circuit::commands())
         .chain(part_archive::commands())
         .chain(images::commands())
         .chain(packages::commands())
@@ -8290,7 +8292,7 @@ struct VariantDnpParams {
 ///
 /// # Rules
 /// - The component must already be unpopulated on the variant.
-/// - Blank or null fields clear that slice of the record.
+/// - Absent fields leave that slice unchanged; blank or null clears it.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -8300,12 +8302,12 @@ struct VariantDnpParams {
 struct VariantOmittedPartParams {
     name: String,
     component: Id,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    first_value: Option<String>,
-    #[serde(default)]
-    risk: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    first_value: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    risk: Option<Option<String>>,
 }
 /// Parameters of `variant.set_footprint` and `variant.clear_footprint`: swap or restore one component footprint on a variant.
 ///
@@ -12716,6 +12718,9 @@ fn run_command(
         return result;
     }
     if let Some(result) = authoring::run(p, next, command, params) {
+        return result;
+    }
+    if let Some(result) = circuit::run(p, next, command, params) {
         return result;
     }
     if let Some(result) = part_archive::run(p, command, params) {
@@ -24499,23 +24504,21 @@ fn run_command_part_20(
                     "the part must be left off this build before you record a reason".into(),
                 ));
             }
-            let reason = a
-                .reason
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let first_value = a
-                .first_value
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let risk = a
-                .risk
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let record = pcbcraft_library::OmittedPartRecord {
-                reason,
-                first_value,
-                risk,
+            let mut record = v
+                .omitted_parts
+                .get(&a.component)
+                .cloned()
+                .unwrap_or_default();
+            let merge_text = |slot: &mut Option<String>, patch: Option<Option<String>>| {
+                if let Some(v) = patch {
+                    *slot = v
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_string());
+                }
             };
+            merge_text(&mut record.reason, a.reason);
+            merge_text(&mut record.first_value, a.first_value);
+            merge_text(&mut record.risk, a.risk);
             if !record.valid() {
                 return Err(Error::Invalid(
                     "reason and risk hold at most 256 bytes; first value holds at most 128".into(),
@@ -33352,6 +33355,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -33540,6 +33544,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -34380,6 +34385,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -34933,6 +34939,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn variant_set_omitted_part_keeps_other_fields_when_one_is_updated() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option","first_value":"DNP","risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"cost-down build"}),
+            None,
+        )?;
+        let note = s.project.variants[0]
+            .omitted_parts
+            .get(&r1)
+            .ok_or_else(missing)?;
+        if note.reason.as_deref() != Some("cost-down build") {
+            return Err(Error::Invalid(
+                "reason should update without wiping the other fields".into(),
+            ));
+        }
+        if note.first_value.as_deref() != Some("DNP") {
+            return Err(Error::Invalid(
+                "first value should stay when only reason is sent".into(),
+            ));
+        }
+        if note.risk.as_deref() != Some("wrong colour") {
+            return Err(Error::Invalid(
+                "risk should stay when only reason is sent".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
     fn variant_omitted_part_notes_reach_the_grouped_bill() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s
@@ -34982,6 +35032,43 @@ mod tests {
         assert!(
             s.project.variants[0].omitted_parts.is_empty(),
             "removing DNP clears the note"
+        );
+        Ok(())
+    }
+    #[test]
+    fn deleting_a_component_clears_its_variant_dnp_and_omitted_part() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option"}),
+            None,
+        )?;
+        assert!(
+            s.project.variants[0].dnp.contains(&r1),
+            "the build leaves the part off before delete"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.contains_key(&r1),
+            "the build keeps the leave-off reason before delete"
+        );
+        s.execute("object.delete", json!({"id": r1}), None)?;
+        assert!(
+            s.project.variants[0].dnp.is_empty(),
+            "deleting the component clears its id from the leave-off list"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.is_empty(),
+            "deleting the component clears its leave-off note"
         );
         Ok(())
     }
@@ -48069,9 +48156,17 @@ mod tests {
                     && (now.position.y - was.position.y).abs() < 1e-9,
                 "mirroring flips across the vertical axis"
             );
+            let mut want_angle = 180.0 - was.angle;
+            while want_angle > 180.0 {
+                want_angle -= 360.0;
+            }
+            while want_angle <= -180.0 {
+                want_angle += 360.0;
+            }
             assert!(
-                (now.angle + was.angle).abs() < 1e-9,
-                "pins point the other way after a flip"
+                (now.angle - want_angle).abs() < 1e-9,
+                "pins face correctly after a flip: {} vs {want_angle}",
+                now.angle
             );
         }
         let turned_fp = s.execute(
@@ -48213,6 +48308,15 @@ mod tests {
             None,
         )?;
         assert_eq!(symbol(&s, "LM358")?.extends, None);
+        assert!(
+            s.execute(
+                "library.symbol.clear_extends",
+                json!({"name": "LM358", "extends": "LM2904"}),
+                None
+            )
+            .is_err(),
+            "extends on clear_extends is refused"
+        );
         assert!(
             s.execute(
                 "library.symbol.clear_extends",

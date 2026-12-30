@@ -178,6 +178,22 @@ fn grouped_dnp_parts_with_different_notes_stay_on_separate_rows() -> Result<(), 
 }
 
 #[test]
+fn empty_left_off_note_groups_with_missing_note() -> Result<(), String> {
+    let project = board_with_two_grouped_dnp_resistors(None, Some(OmittedPartRecord::default()))?;
+    let artifact = bom_rows(&project, &[], Some("Bench"))?;
+    assert_eq!(
+        artifact.dnp_lines.len(),
+        1,
+        "an empty omitted-part record must not split identical DNP parts"
+    );
+    assert_eq!(
+        artifact.dnp_lines[0].quantity, 2,
+        "R2 and R3 share one grouped row"
+    );
+    Ok(())
+}
+
+#[test]
 fn grouped_dnp_second_part_note_is_not_dropped_when_first_has_none() -> Result<(), String> {
     let project = board_with_two_grouped_dnp_resistors(
         None,
@@ -218,6 +234,25 @@ fn existing_parts_list_tests_still_pass() -> Result<(), String> {
     assert!(
         !csv_off.contains("optional pull-down"),
         "exclude mode still hides DNP rows"
+    );
+    Ok(())
+}
+
+#[test]
+fn exclude_mode_drops_omit_columns_when_dnp_rows_are_hidden() -> Result<(), String> {
+    let project = board_with_dnp_part()?;
+    let csv = bom_artifact_csv(&project, &[], Some("Bench"), BomDnp::Exclude)?;
+    assert!(
+        !csv.contains("Reason"),
+        "exclude mode must not leave empty omit columns in the header"
+    );
+    assert!(
+        !csv.contains("First value to try"),
+        "exclude mode must not leave empty omit columns in the header"
+    );
+    assert!(
+        !csv.contains("Risk"),
+        "exclude mode must not leave empty omit columns in the header"
     );
     Ok(())
 }

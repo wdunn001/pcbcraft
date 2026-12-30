@@ -41,6 +41,10 @@ fn default_cut_file_name() -> String {
     "stencil-cut-{side}.svg".into()
 }
 
+/// Names `stencil_files` always writes besides cut SVGs.
+const STENCIL_PACKAGE_OUTPUT_NAMES: &[&str] =
+    &["paste-top.gbr", "paste-bottom.gbr", "manifest.json"];
+
 impl Default for StencilOptions {
     fn default() -> Self {
         Self {
@@ -65,10 +69,16 @@ pub fn stencil_options_from_settings(
     Ok(opts)
 }
 
-pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
-    if !(0.0..=0.5).contains(&o.kerf_mm) || !o.kerf_mm.is_finite() {
+/// Refuse kerf values the laser and stencil cut exports both accept.
+pub fn validate_stencil_kerf_mm(kerf_mm: f64) -> Result<(), String> {
+    if !(0.0..=0.5).contains(&kerf_mm) || !kerf_mm.is_finite() {
         return Err("stencil kerf must be 0 to 0.5 mm".into());
     }
+    Ok(())
+}
+
+pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
+    validate_stencil_kerf_mm(o.kerf_mm)?;
     if !(0.0..=50.0).contains(&o.reduction_pct) || !o.reduction_pct.is_finite() {
         return Err("stencil reduction must be 0 to 50 percent".into());
     }
@@ -81,6 +91,14 @@ pub fn validate_stencil_options(o: &StencilOptions) -> Result<(), String> {
     }
     if name.contains('/') || name.contains('\\') {
         return Err("stencil cut file name must be a single file name".into());
+    }
+    for layer in [Layer::Front, Layer::Back] {
+        let resolved = stencil_cut_relative_name(name, layer);
+        if STENCIL_PACKAGE_OUTPUT_NAMES.contains(&resolved.as_str()) {
+            return Err(format!(
+                "stencil cut file name {resolved} is already used by another file in the stencil package"
+            ));
+        }
     }
     Ok(())
 }
@@ -545,6 +563,22 @@ mod stencil_tests {
     /// The offset of a pad counts once and the part's rotation counts too:
     /// a 1.2 by 0.8 pad, 2 mm right of a part turned a quarter.
     #[test]
+    fn stencil_kerf_must_stay_between_zero_and_half_a_millimetre() -> Result<(), String> {
+        const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
+        for bad in [-0.01, 0.51, f64::NAN, f64::INFINITY] {
+            let refused = validate_stencil_kerf_mm(bad);
+            if !refused.as_ref().is_err_and(|e| e == MSG) {
+                return Err(format!(
+                    "kerf {bad} must be refused with {MSG:?}, got {refused:?}"
+                ));
+            }
+        }
+        validate_stencil_kerf_mm(0.0)?;
+        validate_stencil_kerf_mm(0.5)?;
+        Ok(())
+    }
+
+    #[test]
     fn a_turned_part_gets_its_opening_on_the_pad() -> Result<(), String> {
         let mut p = smd_fixture_at(Point::new(2.0, 0.0))?;
         let fp = p.board.footprints.first_mut().ok_or("no footprint")?;
@@ -734,6 +768,34 @@ mod stencil_tests {
             .ok_or("bottom side cut")?;
         assert_eq!(top.name, "stencil-cut-top.svg");
         assert_eq!(bottom.name, "stencil-cut-bottom.svg");
+        Ok(())
+    }
+
+    #[test]
+    fn stencil_cut_file_name_equal_to_another_output_is_refused() -> Result<(), String> {
+        for bad in [
+            "paste-top.gbr",
+            "paste-bottom.gbr",
+            "manifest.json",
+            "paste-{side}.gbr",
+        ] {
+            let opts = StencilOptions {
+                cut_file_name: bad.into(),
+                ..StencilOptions::default()
+            };
+            let err = match validate_stencil_options(&opts) {
+                Err(message) => message,
+                Ok(()) => {
+                    return Err(format!(
+                        "expected refusal for stencil cut file name {bad:?}"
+                    ));
+                }
+            };
+            assert!(
+                err.contains("stencil cut file name") && err.contains("stencil package"),
+                "collision with another output is reported clearly: {err}"
+            );
+        }
         Ok(())
     }
 
