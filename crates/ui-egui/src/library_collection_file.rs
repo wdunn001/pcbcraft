@@ -1,6 +1,6 @@
-//! Load and Save library on the Collections page: pick a file, run the command, say what happened.
+//! Load and Save library on the Sources page, This project: pick a file, run the command, say what happened.
 //!
-//! Context: owner bug "Load library does not work on Collections". The buttons used to run
+//! Context: owner bug "Load library does not work on Collections" (now the Sources page). The buttons used to run
 //! `library.load` on a typed path that started as a file name which does not exist, and the
 //! answer went to the footer, so nothing visible happened. Now each button opens the chooser
 //! (desktop) or the browser file picker and download (browser build), and the engine's answer
@@ -86,6 +86,7 @@ impl App {
                 self.edit.dialog.previous_package = pick.path;
             }
             Purpose::RuleProfile => self.preview_profile(json!({"path": pick.path})),
+            Purpose::LibraryPart => self.import_library_path(&pick.path),
         }
     }
 
@@ -104,7 +105,7 @@ impl App {
         }
     }
 
-    /// Show one line under the buttons on Collections and under the Sources card.
+    /// Show one line under the buttons on the project definitions and under the Sources card.
     fn library_say(&mut self, line: String) {
         self.library.error.clear();
         self.library.notice = line.clone();

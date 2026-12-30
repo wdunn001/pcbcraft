@@ -2088,7 +2088,6 @@ mod area_tests {
             ("library.rs", "library_preview"),
             ("authoring.rs", "library_editor"),
             ("authoring.rs", "project_library"),
-            ("authoring.rs", "library_collections_page"),
             ("authoring.rs", "library_new_item_buttons"),
             ("authoring.rs", "graphic"),
             ("authoring.rs", "add_graphic"),

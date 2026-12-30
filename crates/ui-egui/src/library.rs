@@ -173,18 +173,16 @@ pub(super) fn entry_source(item: &Value) -> String {
         .unwrap_or("Installed collections")
         .to_owned()
 }
-/// Every distinct source among the listed collections, each named once, sorted.
-pub(super) fn distinct_sources(items: &[Value]) -> Vec<String> {
-    let mut names: Vec<String> = items.iter().map(entry_source).collect();
-    names.sort();
-    names.dedup();
-    names
-}
 impl App {
-    /// Draw the installed-library browser: collections, search, results, preview.
+    /// Draw the browser for one source's libraries: pick a library, search, filter, preview.
     ///
     /// # Rules
     /// - Polls first, then requests catalog and sources when those fields are empty.
+    /// - `source` is the key of the row in the sources table; another source starts with no
+    ///   choice made.
+    /// - With a `folder`, lists the libraries inside it, so two folders of the same name stay
+    ///   apart; without one, lists the installed libraries.
+    /// - An answer for a library that is no longer chosen is dropped, not shown.
     /// - Assign and place go through engine commands or the place tool, not a direct edit.
     ///
     /// # Dependencies
@@ -193,7 +191,22 @@ impl App {
     ///
     /// # Do not
     /// - Mutate the project directly; send an engine command instead.
-    pub(super) fn collection_browser(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn collection_browser(
+        &mut self,
+        ui: &mut egui::Ui,
+        source: &str,
+        folder: Option<&str>,
+    ) {
+        if self.library.source_filter != source {
+            if !self.library.source_filter.is_empty() {
+                self.library.path.clear();
+                self.library.results = None;
+                self.library.preview = None;
+                self.library.filter.clear();
+                self.library.query.clear();
+            }
+            source.clone_into(&mut self.library.source_filter);
+        }
         self.library.poll();
         if self.library.catalog.is_none() && self.library.pending.is_none() {
             self.library.request(ui.ctx(), "library.catalog", json!({}));
@@ -201,9 +214,6 @@ impl App {
         if self.library.sources.is_none() && self.library.pending.is_none() {
             self.library.request(ui.ctx(), "library.sources", json!({}));
         }
-        ui.label(crate::fonts::title(t!(
-            "library.collection_browser.component_libraries"
-        )));
         ui.label(t!(
             "library.collection_browser.one_library_for_every_collection"
         ));
@@ -230,7 +240,6 @@ impl App {
                 {
                     self.library.catalog = None;
                     self.library.sources = None;
-                    self.library.source_filter.clear();
                     self.library.path.clear();
                     self.library.results = None;
                     self.library.preview = None;
@@ -258,9 +267,22 @@ impl App {
             })
             .and_then(Value::as_array)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| match folder {
+                Some(folder) => item
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|path| std::path::Path::new(path).starts_with(folder)),
+                None => entry_source(item) == "Installed collections",
+            })
+            .collect::<Vec<_>>();
         let mut changed = false;
-        if self.library.path.is_empty() && !items.is_empty() {
+        // Wait for a read still under way: a search asked for now would be refused, and its
+        // answer belongs to the library chosen before.
+        if self.library.path.is_empty() && !busy {
+            self.library.results = None;
+            self.library.preview = None;
             let preferred = if self.library.kind {
                 "Resistor_SMD"
             } else {
@@ -275,49 +297,9 @@ impl App {
                 changed = true;
             }
         }
-        let source_names = distinct_sources(&items);
-        if !self.library.source_filter.is_empty()
-            && !source_names
-                .iter()
-                .any(|name| name == &self.library.source_filter)
-        {
-            self.library.source_filter.clear();
+        if items.is_empty() && !busy && self.library.catalog.is_some() {
+            ui.label(t!("library.collection_browser.none_in_source"));
         }
-        if source_names.len() > 1 {
-            ui.horizontal(|ui| {
-                ui.label(t!("library.collection_browser.sources"));
-                if ui
-                    .selectable_label(
-                        self.library.source_filter.is_empty(),
-                        t!("library.collection_browser.all"),
-                    )
-                    .on_hover_text(t!("library.collection_browser.all.tip"))
-                    .clicked()
-                {
-                    self.library.source_filter.clear();
-                }
-                for name in &source_names {
-                    ui.selectable_value(
-                        &mut self.library.source_filter,
-                        name.clone(),
-                        name.as_str(),
-                    )
-                    .on_hover_text(t!(
-                        "library.collection_browser.show_only_the_collections_that.tip",
-                        name = name
-                    ));
-                }
-            });
-        }
-        let items: Vec<Value> = if self.library.source_filter.is_empty() {
-            items
-        } else {
-            items
-                .iter()
-                .filter(|item| entry_source(item) == self.library.source_filter)
-                .cloned()
-                .collect()
-        };
         ui.add_enabled_ui(!busy, |ui| {
             let label = std::path::Path::new(&self.library.path)
                 .file_stem()
@@ -330,30 +312,7 @@ impl App {
                 .selected_text(label)
                 .width(300.0)
                 .show_ui(ui, |ui| {
-                    let mut grouped = items.clone();
-                    grouped.sort_by(|a, b| {
-                        (
-                            entry_source(a),
-                            a.get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
-                        )
-                            .cmp(&(
-                                entry_source(b),
-                                b.get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned(),
-                            ))
-                    });
-                    let mut last_source: Option<String> = None;
-                    for item in &grouped {
-                        let source = entry_source(item);
-                        if Some(&source) != last_source.as_ref() {
-                            ui.label(crate::fonts::strong(source.as_str()).weak());
-                            last_source = Some(source);
-                        }
+                    for item in &items {
                         if let (Some(name), Some(path)) = (
                             item.get("name").and_then(Value::as_str),
                             item.get("path").and_then(Value::as_str),
@@ -407,12 +366,6 @@ impl App {
                 ui.spinner();
                 ui.label(t!("library.collection_browser.reading_library"));
             });
-        }
-        if !self.library.error.is_empty() {
-            ui.colored_label(Color32::from_rgb(237, 135, 113), &self.library.error);
-        }
-        if !self.library.notice.is_empty() {
-            ui.label(&self.library.notice);
         }
         let results = self.library.results.clone().unwrap_or(json!({}));
         if self

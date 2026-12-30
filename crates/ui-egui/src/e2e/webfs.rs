@@ -394,7 +394,7 @@ fn a_newcomer_opens_a_dropped_design_after_cancelled_library_pick() -> Result<()
     let sample = pcbcraft_engine::Session::sample()
         .map_err(|e| e.to_string())?
         .project;
-    app.open_library_collections();
+    app.open_library_sources();
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
@@ -454,7 +454,7 @@ fn a_newcomer_loads_and_saves_a_library_collection_in_the_browser() -> Result<()
         .borrow_mut()
         .push(("browser.pcbcraft-lib".into(), collection_bytes()?));
     let (ctx, mut app) = browser_app(&host);
-    app.open_library_collections();
+    app.open_library_sources();
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }

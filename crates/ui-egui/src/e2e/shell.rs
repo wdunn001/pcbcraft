@@ -285,7 +285,6 @@ fn library_strings_are_all_catalog_keys() -> Result<(), String> {
         ("library.rs", "library_preview"),
         ("authoring.rs", "library_editor"),
         ("authoring.rs", "project_library"),
-        ("authoring.rs", "library_collections_page"),
         ("authoring.rs", "graphic"),
         ("authoring.rs", "add_graphic"),
         ("lib.rs", "browser"),
@@ -2090,16 +2089,16 @@ fn a_newcomer_switches_view_with_the_keyboard_only() -> Result<(), String> {
 /// Known unnamed controls, as a count per role: `role | count | #issue | reason`.
 const EXEMPTIONS: &str = include_str!("accessible-name-exemptions.txt");
 
-fn prepare_library_collections(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+fn prepare_library_sources(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     TALL_SCREEN.with(|tall| tall.set(true));
     app.change_tab(Tab::Library);
-    app.libws.page = library_workspace::Page::Collections;
+    app.libws.page = library_workspace::Page::Sources;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     Ok(())
 }
 
 fn footprint_editor_with_expanded_pad(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    prepare_library_collections(ctx, app)?;
+    prepare_library_sources(ctx, app)?;
     tap_id(ctx, app, "button:New footprint")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(ctx, app, "Pad 1 · Plated through-hole")?;
@@ -2107,7 +2106,7 @@ fn footprint_editor_with_expanded_pad(ctx: &egui::Context, app: &mut App) -> Res
 }
 
 fn footprint_generate_wizard(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    prepare_library_collections(ctx, app)?;
+    prepare_library_sources(ctx, app)?;
     authoring::tests::tap(ctx, app, "Generate footprint")?;
     Ok(())
 }
