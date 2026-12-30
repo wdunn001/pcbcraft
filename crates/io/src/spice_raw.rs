@@ -93,16 +93,18 @@ pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
 }
 
 fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
-    let needle = b"\nBinary:\n";
-    if let Some(at) = find_subslice(bytes, needle) {
-        let header = std::str::from_utf8(&bytes[..at])
-            .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
-            .to_string();
-        let start = at + needle.len();
-        if start > bytes.len() {
-            return Err("the raw file ends inside the Binary marker".to_string());
+    const BINARY_MARKERS: &[&[u8]] = &[b"\nBinary:\n", b"\r\nBinary:\r\n"];
+    for needle in BINARY_MARKERS {
+        if let Some(at) = find_subslice(bytes, needle) {
+            let header = std::str::from_utf8(&bytes[..at])
+                .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
+                .to_string();
+            let start = at + needle.len();
+            if start > bytes.len() {
+                return Err("the raw file ends inside the Binary marker".to_string());
+            }
+            return Ok((header, &bytes[start..]));
         }
-        return Ok((header, &bytes[start..]));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
@@ -163,9 +165,11 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
             HeaderMode::Variables => {
                 if line.starts_with("Binary:") {
-                    return Err("Binary must start the payload section".to_string());
+                    return Err(format!("the variable line is not valid: {line}"));
                 }
-                variables.push(parse_variable_line(line)?);
+                let expected = u32::try_from(variables.len())
+                    .map_err(|_| "the raw file lists too many variables".to_string())?;
+                variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
                 let block = values_block.get_or_insert_with(String::new);
@@ -255,7 +259,7 @@ fn check_counts(n_vars: usize, n_points: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
+fn parse_variable_line(line: &str, expected_index: u32) -> Result<SpiceRawVariable, String> {
     let trimmed = line.trim();
     let mut parts = trimmed.split_whitespace();
     let index = parts
@@ -263,6 +267,11 @@ fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
         .ok_or("a variable line is empty".to_string())?
         .parse::<u32>()
         .map_err(|_| "a variable index is not an integer".to_string())?;
+    if index != expected_index {
+        return Err(format!(
+            "variable index {expected_index} expected but read {index}"
+        ));
+    }
     let name = parts
         .next()
         .ok_or("a variable line has no name".to_string())?

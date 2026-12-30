@@ -120,8 +120,15 @@ fn a_newcomer_places_an_amplifier_with_a_shunt_sized_for_their_current() -> Resu
         ]);
     })?;
     assert!(waits_for_text(&ctx, &mut app, "Parts to place with it")?);
+    waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.circuit.as_ref().is_some_and(|o| o.picked.len() == 2))
+    });
+    const DIALOG_X: f32 = 560.0;
     assert!(
-        scrolled_to_at(&ctx, &mut app, "bypass capacitor: 100nF", 560.0)?,
+        scrolled_to_at(&ctx, &mut app, "bypass capacitor: 100nF", DIALOG_X)?,
         "the offer sizes the bypass capacitor from the record"
     );
     let draft = app.distributor_place.draft.as_mut().ok_or("no dialog")?;
@@ -130,7 +137,7 @@ fn a_newcomer_places_an_amplifier_with_a_shunt_sized_for_their_current() -> Resu
     offer.typed.insert("i_max".into(), 10.0);
     offer.typed.insert("p_max".into(), 0.5);
     assert!(
-        scrolled_to_at(&ctx, &mut app, "current shunt: 0.005 ohm", 560.0)?,
+        scrolled_to_at(&ctx, &mut app, "current shunt: 0.005 ohm", DIALOG_X)?,
         "the shunt size follows the entered current and heat"
     );
     let parts = app.project.components.len();

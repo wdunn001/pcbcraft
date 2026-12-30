@@ -198,6 +198,7 @@ impl App {
         // An open Import window takes dropped files itself.
         if ctx.current_pass_index() == 0
             && !self.import_window_open()
+            && !self.assistant_drop_here(ctx)
             && self.library_drop_active(ctx)
         {
             let dropped = ctx.input(|i| i.raw.dropped_files.clone());

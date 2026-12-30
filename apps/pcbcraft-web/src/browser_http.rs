@@ -102,7 +102,7 @@ async fn fetch(request: &HttpRequest) -> Result<HttpResponse, HttpError> {
             if signal.aborted() {
                 HttpError::Failed(REQUEST_TIMEOUT_MSG.into())
             } else if window.navigator().on_line() {
-                HttpError::Failed("The browser could not read the distributor's answer.".into())
+                HttpError::Failed("The browser could not read the answer.".into())
             } else {
                 HttpError::Failed("The browser has no connection.".into())
             }

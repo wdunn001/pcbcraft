@@ -467,8 +467,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 /// Press Place on schematic and wait until the project holds one more component.
 fn place_on_schematic(ctx: &egui::Context, app: &mut App, before: usize) -> Result<(), String> {
     const PLACE: &str = "button:Place on schematic";
-    waits_for_control(ctx, app, PLACE)?;
-    tap_id(ctx, app, PLACE)?;
+    tap_id_in_left_dock(ctx, app, PLACE, "Place on schematic")?;
     if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
         return Ok(());
     }

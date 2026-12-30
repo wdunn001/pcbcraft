@@ -18,6 +18,9 @@ const PINS_REPLY: &str =
 const PACKAGE_REPLY: &str =
     include_str!("../../../library/fixtures/part_draft/replies/ina180a1-package.txt");
 
+const CIRCUIT_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/ina180a1-circuit.json");
+
 /// Answers the Mouser search with one part no library here has.
 struct Recorded;
 
@@ -72,11 +75,24 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
             put(fact.page, format!("{}: {size}", field.label()));
         }
     }
+    let circuit: Value = serde_json::from_str(CIRCUIT_REPLY).unwrap_or_default();
+    for row in circuit["parts"].as_array().into_iter().flatten() {
+        let page = row["page"].as_u64().and_then(|p| u32::try_from(p).ok());
+        put(page, row["quote"].as_str().unwrap_or_default().to_owned());
+    }
+    for (page, line) in [(4, "Gain 20 V/V"), (8, "Swing to the supply 0.03 V")] {
+        put(Some(page), line.to_owned());
+    }
     // The headings a reader looks for, and what the package drawing repeats.
     for (page, heading) in [
         (4, "Pin Functions"),
         (40, "PACKAGE OUTLINE SOT-23 5 leads"),
         (41, "LAND PATTERN EXAMPLE"),
+        (8, "Electrical Characteristics"),
+        (21, "Typical Application"),
+        (22, "Detailed Design Procedure"),
+        (23, "Application Information"),
+        (27, "Layout Guidelines"),
     ] {
         if let Some(text) = pages.get_mut(page - 1) {
             text.insert_str(0, &format!("{heading}\n"));
@@ -331,7 +347,7 @@ fn model(replies: &[&str]) -> Arc<MemProvider> {
 #[test]
 fn a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it() -> Result<(), String> {
     let (ctx, mut app) = opened()?;
-    let asked = model(&[PINS_REPLY, PACKAGE_REPLY]);
+    let asked = model(&[PINS_REPLY, PACKAGE_REPLY, CIRCUIT_REPLY]);
     app.part_draft.test_model = Some(asked.clone());
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
@@ -344,10 +360,10 @@ fn a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it() -> Result<(),
         "checkbox:Send datasheet pages to test model",
     )?;
     tap_id(&ctx, &mut app, "button:Read with the assistant")?;
-    for _ in 0..4 {
+    for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    assert_eq!(asked.requests(), 2);
+    assert_eq!(asked.requests(), 3);
     let open = window(&mut app)?;
     assert_eq!(open.draft.pins.len(), 5, "{}", open.note);
     assert_eq!(open.draft.reader, "test model");
@@ -365,7 +381,39 @@ fn a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it() -> Result<(),
     );
     compare_all(&ctx, &mut app)?;
     tap_id(&ctx, &mut app, "button:Save part")?;
-    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "the circuit is compared too"
+    );
+    tap_id(&ctx, &mut app, "tab:Circuit")?;
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the circuit with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    let open = app.part_draft.open.as_ref();
+    let issues = open.map(|o| o.issues()).unwrap_or_default();
+    assert_eq!(app.part_draft.saved.len(), 1, "{issues:?}");
+    // Placing it offers the shunt and the bypass capacitor, and not the suggested filter.
+    let parts = app.project.components.len();
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    let offer = draft.circuit.as_ref().ok_or("no circuit is offered")?;
+    assert_eq!(offer.picked.len(), 2);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), parts + 3, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_leaves_the_circuit_out() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    tap_id(&ctx, &mut app, "tab:Circuit")?;
+    tap_id(&ctx, &mut app, "button:Add support part")?;
+    let circuit = window(&mut app)?.draft.circuit.clone();
+    assert_eq!(circuit.map(|c| c.parts.len()), Some(1));
+    tap_id(&ctx, &mut app, "button:Leave the circuit out")?;
+    assert_eq!(window(&mut app)?.draft.circuit, None);
     Ok(())
 }
 

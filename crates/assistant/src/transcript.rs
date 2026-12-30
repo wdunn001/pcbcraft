@@ -61,6 +61,8 @@ pub enum Item {
     Suggestions(Vec<Suggestion>),
     Queued {
         text: String,
+        /// Files that go with it.
+        files: Vec<crate::Attachment>,
     },
     Note {
         text: String,
@@ -92,7 +94,7 @@ impl Transcript {
         self.items
             .iter()
             .filter_map(|i| match i {
-                Item::User { text } | Item::Assistant { text } | Item::Queued { text } => {
+                Item::User { text } | Item::Assistant { text } | Item::Queued { text, .. } => {
                     Some(text.clone())
                 }
                 _ => None,

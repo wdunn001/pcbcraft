@@ -940,7 +940,7 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
         Item::User { text } => vec![format!("> {text}")],
         Item::Assistant { text } => vec![text.clone()],
         Item::Note { text, .. } => vec![text.clone()],
-        Item::Queued { text } => vec![text.clone()],
+        Item::Queued { text, .. } => vec![text.clone()],
         Item::Step {
             title,
             result,

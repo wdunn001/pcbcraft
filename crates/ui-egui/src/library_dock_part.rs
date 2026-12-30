@@ -65,7 +65,7 @@ pub(crate) fn builtin_part_rows(query: &str) -> Vec<BuiltinPartRow> {
     for entry in list {
         let family = match entry.dock_category.as_str() {
             "ic_regulator" => "regulator ldo linear voltage",
-            "ic_analog" => "op amp operational amplifier comparator analog",
+            "ic_analog" => "analog",
             "ic_logic" => "usb uart bridge serial converter",
             "connector" => "usb connector receptacle type-c",
             _ => "microcontroller mcu pic",
@@ -276,6 +276,50 @@ mod tests {
             rows.iter().any(|r| r.mpn == "LM358"),
             "an op amp query finds the dual op amp"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn typing_comparator_lists_only_comparator_parts() -> Result<(), String> {
+        let analog_ids: Vec<_> = builtin_part_rows("comparator")
+            .into_iter()
+            .filter(|r| r.dock_category == "ic_analog")
+            .map(|r| r.id)
+            .collect();
+        for id in ["lm311", "lm393"] {
+            assert!(
+                analog_ids.iter().any(|row| row == id),
+                "comparator search lists {id}"
+            );
+        }
+        for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
+            assert!(
+                !analog_ids.iter().any(|row| row == id),
+                "comparator search omits op amp {id}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_op_amp_lists_only_op_amp_parts() -> Result<(), String> {
+        let analog_ids: Vec<_> = builtin_part_rows("op amp")
+            .into_iter()
+            .filter(|r| r.dock_category == "ic_analog")
+            .map(|r| r.id)
+            .collect();
+        for id in ["lm358", "lm324", "lm741", "tl071", "tl072", "tl074"] {
+            assert!(
+                analog_ids.iter().any(|row| row == id),
+                "op amp search lists {id}"
+            );
+        }
+        for id in ["lm311", "lm393"] {
+            assert!(
+                !analog_ids.iter().any(|row| row == id),
+                "op amp search omits comparator {id}"
+            );
+        }
         Ok(())
     }
 

@@ -53,6 +53,14 @@ pub(crate) fn facts(draft: &PartDraft) -> SheetText {
             .collect();
         put(fact.page, words.join(" "));
     }
+    if let Some(circuit) = &draft.circuit {
+        for part in &circuit.parts {
+            put(Some(part.page), part.quote.clone());
+        }
+        for input in &circuit.inputs {
+            put(input.page, input.value.to_string());
+        }
+    }
     SheetText::new(pages)
 }
 
@@ -448,5 +456,76 @@ fn the_3d_body_has_the_datasheet_sizes() -> Outcome {
     };
     assert!(y - height / 2.0 + 25.5 / 2.0 >= 6.18, "{radio}");
     assert!(y + height / 2.0 < 25.5 / 2.0, "{radio}");
+    Ok(())
+}
+
+#[test]
+fn a_written_circuit_answer_is_checked_against_its_pages() -> Outcome {
+    for (json, circuit, parts) in [
+        (
+            INA180,
+            include_str!("../../fixtures/part_draft/ina180a1-circuit.json"),
+            4,
+        ),
+        (
+            WROOM,
+            include_str!("../../fixtures/part_draft/esp32-wroom-32e-circuit.json"),
+            3,
+        ),
+    ] {
+        let mut draft = read(json)?;
+        let without = facts(&draft);
+        let every: Vec<u32> = (1..=draft.sheet.pages).collect();
+        take_reply(Topic::Circuit, circuit, &every, &mut draft).map_err(|e| e.to_string())?;
+        let held = draft.circuit.clone().ok_or("no circuit")?;
+        assert_eq!(held.parts.len(), parts);
+        assert_eq!(draft.circuit_left_out, 0);
+        assert!(blocks(&draft, &facts(&draft)).is_empty(), "{}", draft.mpn);
+        assert!(blocks(&draft, &without).contains(&"not_on_page"));
+        let made =
+            accept(&draft, &facts(&draft), &all_ticked(&draft)).map_err(|e| e.to_string())?;
+        assert_eq!(made.part.circuit, Some(held));
+        // Changing the circuit takes back its own tick only.
+        let review = all_ticked(&draft);
+        if let Some(circuit) = &mut draft.circuit {
+            circuit.parts[0].required = !circuit.parts[0].required;
+        }
+        assert!(matches!(
+            accept(&draft, &facts(&draft), &review),
+            Err(AcceptError::NotReviewed(open)) if open == [Section::Circuit]
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn circuit_rows_without_a_sent_page_are_left_out_and_said() -> Outcome {
+    let mut draft = read(INA180)?;
+    let reply = r##"{"name": "x", "inputs": [],
+        "parts": [
+          {"id": "good", "label": "Good", "kind": "capacitor", "from": "VS", "to": "GND",
+           "value": "1e-7", "required": true, "page": 21, "quote": "words"},
+          {"id": "far", "label": "Far", "kind": "capacitor", "from": "VS", "to": "GND",
+           "value": "1e-7", "required": true, "page": 33, "quote": "words"},
+          {"id": "odd", "label": "Odd", "kind": "relay", "page": 21}],
+        "layout": [{"rule": "near", "part": "far", "pin": "VS", "max_mm": 5, "page": 21}]}"##;
+    take_reply(Topic::Circuit, reply, &[21], &mut draft).map_err(|e| e.to_string())?;
+    let circuit = draft.circuit.as_ref().ok_or("no circuit")?;
+    assert_eq!((circuit.parts.len(), circuit.layout.len()), (1, 0));
+    assert_eq!(draft.circuit_left_out, 3);
+    let codes: Vec<_> = check(&draft, &facts(&draft))
+        .iter()
+        .map(|i| i.code)
+        .collect();
+    assert!(codes.contains(&"circuit_rows"), "{codes:?}");
+    // A wrong pin name stops the save.
+    if let Some(circuit) = &mut draft.circuit {
+        circuit.parts[0].from = "VDD".into();
+    }
+    assert!(blocks(&draft, &facts(&draft)).contains(&"circuit_pin"));
+    // Nothing around the part is a full answer too.
+    let nothing = r#"{"parts": []}"#;
+    take_reply(Topic::Circuit, nothing, &[21], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.circuit, None);
     Ok(())
 }

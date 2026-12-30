@@ -105,6 +105,7 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
                         http: None,
                         transport: Some(std::sync::Arc::new(browser_keys::BrowserTransport)),
                         keys: Some(std::sync::Arc::new(browser_keys::BrowserKeys)),
+                        clipboard: None,
                     })
                     .with_project_host(Box::new(wasm_host))
                     .with_cloud_open_url(Box::new(|url: &str| {

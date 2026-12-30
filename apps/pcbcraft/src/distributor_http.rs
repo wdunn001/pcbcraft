@@ -3,6 +3,7 @@
 //!
 //! # Rules
 //! - Calls go to allowlisted distributor hosts over HTTPS only, with a timeout and a reply size cap.
+//! - The one other address allowed is under a server the person runs (`permit`).
 //! - Redirects are never followed, so a key cannot travel to another host.
 //! - Offline mode answers before any socket is opened.
 //! - Keys live in the system keychain; when it cannot be opened they fall back to a file in the
@@ -19,8 +20,8 @@ use pcbcraft_library::credentials::{CredentialError, FileKeyStore, KeyStore};
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use ureq::http::{Method, Request};
 
@@ -32,6 +33,8 @@ const ALLOWED_HOSTS: &[&str] = &[
     "www.lcsc.com",
     "open.jlcpcb.com",
 ];
+/// Most server addresses held at once.
+const MAX_SERVERS: usize = 8;
 /// Most bytes of a reply read.
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
 /// Time for one call.
@@ -43,6 +46,8 @@ const SERVICE: &str = "PCBCraft part sources";
 pub struct DistributorHttp {
     agent: ureq::Agent,
     offline: Arc<AtomicBool>,
+    /// Addresses of the person's own servers that sources have asked to call.
+    servers: Mutex<Vec<String>>,
 }
 
 impl DistributorHttp {
@@ -57,7 +62,19 @@ impl DistributorHttp {
                 .build()
                 .into(),
             offline,
+            servers: Mutex::new(Vec::new()),
         }
+    }
+
+    /// True when `url` is under an address a server source permitted.
+    fn under_server(&self, url: &str) -> bool {
+        !url.contains("..")
+            && self.servers.lock().is_ok_and(|held| {
+                held.iter().any(|base| {
+                    url.strip_prefix(base.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+            })
     }
 }
 
@@ -70,12 +87,24 @@ fn https_host(url: &str) -> Option<&str> {
 
 /// Contract: crates/platform/src/http.rs
 impl HttpClient for DistributorHttp {
+    fn permit(&self, base: &str) {
+        if let Ok(mut held) = self.servers.lock()
+            && !held.iter().any(|b| b == base)
+        {
+            // Older addresses drop off, so a changed server does not stay reachable for long.
+            if held.len() >= MAX_SERVERS {
+                held.remove(0);
+            }
+            held.push(base.to_owned());
+        }
+    }
+
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if self.offline.load(Ordering::SeqCst) {
             return Err(HttpError::Failed("Offline mode is on.".into()));
         }
         let allowed = https_host(&request.url).is_some_and(|h| ALLOWED_HOSTS.contains(&h));
-        if !allowed {
+        if !allowed && !self.under_server(&request.url) {
             return Err(HttpError::Failed("That address is not allowed.".into()));
         }
         let method = Method::from_bytes(request.method.as_bytes())

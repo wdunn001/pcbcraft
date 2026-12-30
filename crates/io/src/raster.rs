@@ -711,26 +711,6 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
                         "<path d=\"{d}\" fill=\"black\" fill-rule=\"evenodd\" stroke=\"none\"/>\n"
                     ));
                 }
-                for points in rings.iter().skip(1) {
-                    if points.len() < 2 {
-                        continue;
-                    }
-                    let hole: String = points
-                        .iter()
-                        .enumerate()
-                        .map(|(i, pt)| {
-                            if i == 0 {
-                                format!("M {} {}", tx(*pt), pt.y + opts.margin_mm)
-                            } else {
-                                format!("L {} {}", tx(*pt), pt.y + opts.margin_mm)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    out.push_str(&format!(
-                        "<path d=\"{hole} Z\" fill=\"white\" stroke=\"none\"/>\n"
-                    ));
-                }
             }
             Shape::Disk(center, r, pol) => {
                 let fill = if *pol == ShapePolarity::Positive {
@@ -803,8 +783,157 @@ pub fn raster_job_pngs(p: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layers::FabLayer;
+    use crate::layers::{FabLayer, ShapePolarity};
     use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, zone_fill};
+
+    fn path_d_attribute(line: &str) -> Option<&str> {
+        let start = line.find(" d=\"")? + 4;
+        let rest = &line[start..];
+        let end = rest.find('"')?;
+        Some(&rest[..end])
+    }
+
+    /// True when a white filled path repeats a hole subpath already cut by even-odd fill.
+    fn even_odd_svg_has_redundant_white_hole_paths(svg: &str) -> bool {
+        let even_odd_paths: Vec<&str> = svg
+            .lines()
+            .filter(|line| line.contains("fill-rule=\"evenodd\""))
+            .filter_map(|line| path_d_attribute(line))
+            .collect();
+        svg.lines().any(|line| {
+            if !(line.starts_with("<path")
+                && line.contains("fill=\"white\"")
+                && line.contains("stroke=\"none\""))
+            {
+                return false;
+            }
+            let Some(white_d) = path_d_attribute(line) else {
+                return false;
+            };
+            even_odd_paths
+                .iter()
+                .any(|black_d| black_d.contains(white_d))
+        })
+    }
+
+    fn board_point_in_svg_mm(p: &Project, opts: &RasterOptions, at: Point) -> Point {
+        let fab = fabrication_point(p, at);
+        let w = p.board.width + 2.0 * opts.margin_mm;
+        let mut x = fab.x + opts.margin_mm;
+        if opts.mirror {
+            x = w - x;
+        }
+        Point::new(x, fab.y + opts.margin_mm)
+    }
+
+    fn fab_point_to_svg_mm(p: &Project, opts: &RasterOptions, fab: Point) -> Point {
+        let w = p.board.width + 2.0 * opts.margin_mm;
+        let mut x = fab.x + opts.margin_mm;
+        if opts.mirror {
+            x = w - x;
+        }
+        Point::new(x, fab.y + opts.margin_mm)
+    }
+
+    fn point_in_polygon_ring(ring: &[Point], at: Point) -> bool {
+        if ring.len() < 3 {
+            return false;
+        }
+        let mut crossings = 0usize;
+        let row = at.y;
+        for (index, a) in ring.iter().enumerate() {
+            let b = ring[(index + 1) % ring.len()];
+            if (a.y > row) != (b.y > row) {
+                let dx = b.x - a.x;
+                if dx.abs() > 1e-12 || a.y != b.y {
+                    let x = a.x + (row - a.y) * dx / (b.y - a.y);
+                    if at.x < x {
+                        crossings += 1;
+                    }
+                }
+            }
+        }
+        crossings % 2 == 1
+    }
+
+    fn point_in_even_odd(rings: &[Vec<Point>], at: Point) -> bool {
+        let mut crossings = 0usize;
+        let row = at.y;
+        for ring in rings {
+            if ring.len() < 3 {
+                continue;
+            }
+            for (index, a) in ring.iter().enumerate() {
+                let b = ring[(index + 1) % ring.len()];
+                if (a.y > row) != (b.y > row) {
+                    let dx = b.x - a.x;
+                    if dx.abs() > 1e-12 || a.y != b.y {
+                        let x = a.x + (row - a.y) * dx / (b.y - a.y);
+                        if at.x < x {
+                            crossings += 1;
+                        }
+                    }
+                }
+            }
+        }
+        crossings % 2 == 1
+    }
+
+    /// Copper under the fixed vector export rules (even-odd holes without white overlays).
+    fn svg_export_copper_at(
+        shapes: &[Shape],
+        p: &Project,
+        opts: &RasterOptions,
+        at: Point,
+    ) -> bool {
+        let pt = board_point_in_svg_mm(p, opts, at);
+        let mut ink = false;
+        for shape in shapes {
+            match shape {
+                Shape::Polygon(points, pol) => {
+                    let ring: Vec<Point> = points
+                        .iter()
+                        .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
+                        .collect();
+                    if point_in_polygon_ring(&ring, pt) {
+                        ink = *pol == ShapePolarity::Positive;
+                    }
+                }
+                Shape::EvenOddRegion(rings) => {
+                    let rings_mm: Vec<Vec<Point>> = rings
+                        .iter()
+                        .map(|ring| {
+                            ring.iter()
+                                .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
+                                .collect()
+                        })
+                        .collect();
+                    if point_in_even_odd(&rings_mm, pt) {
+                        ink = true;
+                    }
+                }
+                Shape::Disk(center, r, pol) => {
+                    let c = fab_point_to_svg_mm(p, opts, *center);
+                    if pt.distance(c) <= *r {
+                        ink = *pol == ShapePolarity::Positive;
+                    }
+                }
+                Shape::Stroke(points, width, _, pol) => {
+                    let pts: Vec<Point> = points
+                        .iter()
+                        .map(|fab| fab_point_to_svg_mm(p, opts, *fab))
+                        .collect();
+                    let radius = *width / 2.0;
+                    for window in pts.windows(2) {
+                        if pcbcraft_geom::point_segment(pt, window[0], window[1]) <= radius {
+                            ink = *pol == ShapePolarity::Positive;
+                        }
+                    }
+                }
+            }
+        }
+        ink
+    }
 
     fn pad_project(diameter_mm: f64) -> Result<Project, String> {
         let mut p = Project::default();
@@ -1238,9 +1367,19 @@ mod tests {
         );
         let svg = raster_svg(&p, &opts)?;
         assert!(
-            svg.lines()
-                .any(|line| { line.starts_with("<path") && line.contains("fill=\"white\"") }),
-            "SVG clearance voids use white filled paths, not only the sheet background"
+            !even_odd_svg_has_redundant_white_hole_paths(&svg),
+            "even-odd pours must not add separate white paths over holes"
+        );
+        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
+        assert_eq!(
+            pixel_at_board(&img, &p, &opts, void_beside_track) >= 128,
+            !svg_export_copper_at(&shapes, &p, &opts, void_beside_track),
+            "the clearance gap matches between PNG and SVG"
+        );
+        assert_eq!(
+            pixel_at_board(&img, &p, &opts, Point::new(20.0, 15.0)) < 128,
+            svg_export_copper_at(&shapes, &p, &opts, Point::new(20.0, 15.0)),
+            "the foreign track matches between PNG and SVG"
         );
         Ok(())
     }
@@ -1308,6 +1447,17 @@ mod tests {
             pixel_at_board(&img, &p, &opts, inside_cutout) < 128,
             "the inner zone stays visible after the host cutout is cleared"
         );
+        let svg = raster_svg(&p, &opts)?;
+        assert!(
+            !even_odd_svg_has_redundant_white_hole_paths(&svg),
+            "nested pours must not paint white paths over even-odd holes"
+        );
+        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
+        assert_eq!(
+            pixel_at_board(&img, &p, &opts, inside_cutout) < 128,
+            svg_export_copper_at(&shapes, &p, &opts, inside_cutout),
+            "the inner zone matches between PNG and SVG export"
+        );
         Ok(())
     }
 
@@ -1347,6 +1497,17 @@ mod tests {
         assert!(
             pixel_at_board(&img, &p, &opts, island) < 128,
             "the island renders as copper"
+        );
+        let svg = raster_svg(&p, &opts)?;
+        assert!(
+            !even_odd_svg_has_redundant_white_hole_paths(&svg),
+            "island pours must not paint white paths over even-odd holes"
+        );
+        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
+        assert_eq!(
+            pixel_at_board(&img, &p, &opts, island) < 128,
+            svg_export_copper_at(&shapes, &p, &opts, island),
+            "the island matches between PNG and SVG export"
         );
         Ok(())
     }
