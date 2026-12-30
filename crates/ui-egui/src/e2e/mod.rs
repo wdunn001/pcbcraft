@@ -92,6 +92,7 @@ mod online;
 mod outline_arcs;
 mod pads;
 mod pairs;
+mod part_draft;
 mod part_listing;
 mod part_record;
 mod parts_table;

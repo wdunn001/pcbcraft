@@ -145,6 +145,9 @@ struct PlaceParams {
     fields: Vec<FieldRef>,
     #[serde(default)]
     sourcing: Option<pcbcraft_doc::Sourcing>,
+    /// Part record that belongs to the symbol and footprint.
+    #[serde(default)]
+    part: Option<pcbcraft_library::Part>,
     /// The schematic page the part goes on; Main when absent.
     #[serde(default)]
     sheet: Option<Id>,
@@ -272,6 +275,14 @@ fn place_command(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value
             .ok_or_else(missing)?
             .sourcing = sourcing;
     }
+    if let Some(part) = a.part {
+        let kept = keep_part(p, next, part, &done)?;
+        p.components
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(missing)?
+            .part = Some(kept);
+    }
     if let Some(fp) = &done.footprint {
         assign_definition(p, id, "project".into(), fp.clone())?;
     }
@@ -312,6 +323,41 @@ fn place_command(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value
         "footprint_missing": done.footprint.is_none(),
         "unchanged": done.unchanged,
     }))
+}
+
+/// Keep the part record that came with a placed part and answer its id.
+///
+/// # Rules
+/// - One record per manufacturer and part number; its id stays, so other placed parts keep it.
+/// - The names follow the import, which may have renamed the definitions.
+fn keep_part(
+    p: &mut Project,
+    next: &mut Id,
+    mut part: pcbcraft_library::Part,
+    done: &Imported,
+) -> Result<Id, Error> {
+    part.symbol = done.symbol.name.clone();
+    if let Some(footprint) = &done.footprint {
+        part.footprint = footprint.name.clone();
+    }
+    part.verification = Default::default();
+    let held =
+        p.library.parts.iter().position(|x| {
+            x.mpn == part.mpn && x.manufacturer.eq_ignore_ascii_case(&part.manufacturer)
+        });
+    part.id = match held.and_then(|i| p.library.parts.get(i)) {
+        Some(old) => old.id,
+        None => allocate(next)?,
+    };
+    let id = part.id;
+    part.validate().map_err(|e| Error::Invalid(e.to_string()))?;
+    match held.and_then(|i| p.library.parts.get_mut(i)) {
+        Some(old) => *old = part,
+        None => p.library.parts.push(part),
+    }
+    p.library.parts.sort_by(|a, b| a.mpn.cmp(&b.mpn));
+    p.library.validate()?;
+    Ok(id)
 }
 
 /// Add the definitions and notices to the project library.
