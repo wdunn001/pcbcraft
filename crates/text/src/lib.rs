@@ -1940,22 +1940,20 @@ pub mod scan {
         keys
     }
 
-    /// Problems in the ui-egui sources, one line each: unknown keys, and any
-    /// user-visible string literal outside the catalog. `files` is
-    /// `(file name, source)`.
-    pub fn problems(files: &[(String, String)]) -> Vec<String> {
-        let english: std::collections::BTreeSet<String> = super::parse_json(super::ENGLISH)
-            .0
-            .into_iter()
-            .map(|(k, _)| k)
-            .collect();
+    /// `t!` keys in ui sources that `english_keys` does not list, and any
+    /// user-visible string literal outside the catalog. Stories under `e2e/`
+    /// are skipped.
+    pub fn catalog_problems(
+        english_keys: &std::collections::BTreeSet<String>,
+        files: &[(String, String)],
+    ) -> Vec<String> {
         let mut out = Vec::new();
         for (file, source) in files {
             if file.starts_with("e2e/") {
                 continue;
             }
             for key in referenced_keys(source) {
-                if !english.contains(&key) {
+                if !english_keys.contains(&key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
@@ -1965,6 +1963,12 @@ pub mod scan {
                 ));
             }
         }
+        out
+    }
+
+    /// String literals inside converted functions listed in converted-fns.txt.
+    pub fn converted_function_problems(files: &[(String, String)]) -> Vec<String> {
+        let mut out = Vec::new();
         for (file, function) in converted_fns() {
             let Some((_, source)) = files.iter().find(|(name, _)| *name == file) else {
                 out.push(format!("converted-fns.txt names missing file {file}"));
@@ -1983,6 +1987,22 @@ pub mod scan {
             }
         }
         out
+    }
+
+    /// Problems in the ui-egui sources, one line each: unknown keys, any
+    /// user-visible string literal outside the catalog, and string literals
+    /// inside converted functions. `english_json` is the contents of
+    /// `strings/en.json`. `files` is `(file name, source)`.
+    pub fn problems(english_json: &str, files: &[(String, String)]) -> Vec<String> {
+        let english: std::collections::BTreeSet<String> = super::parse_json(english_json)
+            .0
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        catalog_problems(&english, files)
+            .into_iter()
+            .chain(converted_function_problems(files))
+            .collect()
     }
 }
 
@@ -2278,7 +2298,7 @@ fn inspector(ui: &mut egui::Ui) {
 "#
             .into(),
         )];
-        let out = scan::problems(&files);
+        let out = scan::problems(ENGLISH, &files);
         assert!(
             out.iter()
                 .any(|line| line.contains("fn inspector") && line.contains("literal")),
@@ -2295,7 +2315,8 @@ fn inspector(ui: &mut egui::Ui) {
     fn every_key_used_by_docks_exists() -> Result<(), String> {
         keys_exist(&[
             ("lib.rs", "dock_frame"),
-            ("lib.rs", "workbench_tabs"),
+            ("workbench_dock.rs", "doc_title"),
+            ("workbench_dock.rs", "doc_tip"),
             ("lib.rs", "builds_tab"),
             ("lib.rs", "shortcut_rows"),
             ("lib.rs", "command_tip"),

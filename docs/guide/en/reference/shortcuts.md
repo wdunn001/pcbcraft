@@ -93,3 +93,6 @@ kind: reference
 | Hold Space and drag | `shortcut.keys.space_drag` |
 | Zoom the view | `shortcut.zoom_the_view` |
 | Scroll | `shortcut.keys.scroll` |
+| Switch the route layer between front and back | `shortcut.switch_the_route_layer_between` |
+| Shift+arrows | `shortcut.keys.shift_arrows` |
+| Move the keyboard cursor ten grid steps | `shortcut.move_the_keyboard_cursor_ten` |

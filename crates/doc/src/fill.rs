@@ -13,7 +13,7 @@
 //! refuses with a plain error rather than grinding on a pathological board.
 
 use crate::{
-    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, RuleArea, ZoneConnect, ZonePour,
+    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour, keepout_shapes,
 };
 use pcbcraft_geom::poly::{self, Piece, Region, Ring};
 use pcbcraft_geom::{Point, polygon_area};
@@ -150,12 +150,10 @@ fn pour(
 
     // Keepouts go first: subtracting them after the knockouts leaves ragged
     // copper along their edges.
-    let keepouts: Vec<Piece> = project
-        .board
-        .rule_areas
+    let keepouts: Vec<Piece> = keepout_shapes(project)
         .iter()
-        .filter(|area| keepout_blocks(area, KeepoutKind::Zones, layer, zone.net))
-        .map(|area| rectangle(area.keepout_rect()))
+        .filter(|area| area.blocks(KeepoutKind::Zones, layer, zone.net))
+        .filter_map(|area| Some(vec![ring(&area.outline)?]))
         .collect();
     let mut copper = poly::difference(&[vec![outline]], &keepouts);
 
@@ -357,7 +355,9 @@ fn pour(
 /// # Do not
 /// - Read a new input in `pour` without adding it to `key`.
 mod memo {
-    use super::{CopperZone, Item, Kind, Project, Ring, ZoneFill, ZonePour, board_piece};
+    use super::{
+        CopperZone, Item, Kind, Project, Ring, ZoneFill, ZonePour, board_piece, keepout_shapes,
+    };
     use pcbcraft_geom::Point;
     use std::collections::VecDeque;
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -429,6 +429,7 @@ mod memo {
         let mut print = Fingerprint::new();
         print.text(&serde_json::to_string(zone).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.rule_areas).unwrap_or_default());
+        print.text(&serde_json::to_string(&keepout_shapes(project)).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.cutouts).unwrap_or_default());
         print.number(project.board.clearance);
         print.number(min_width);
@@ -558,14 +559,6 @@ pub fn default_pour_min_width(project: &Project) -> f64 {
     } else {
         0.2
     }
-}
-
-/// True when a keepout area forbids one kind of copper on a layer for a net.
-pub fn keepout_blocks(area: &RuleArea, kind: KeepoutKind, layer: Layer, net: Id) -> bool {
-    let Some(keepout) = area.active_keepout() else {
-        return false;
-    };
-    keepout.forbids(kind) && area.keepout_applies(layer, net)
 }
 
 /// The copper kinds a keepout can name.
@@ -869,25 +862,12 @@ fn pad_items(footprint: &Footprint) -> Vec<(Id, Pad, f64, Point, Piece)> {
         let Some(piece) = piece_of(&pad.outline_points(), |point| footprint.place(point)) else {
             continue;
         };
-        let at = footprint
-            .pad_position(&pad.number)
-            .unwrap_or_else(|| centroid(&piece));
+        let at = footprint.pad_world_position(pad);
         let rotation =
             footprint.rotation + pad.geometry.as_ref().map(|g| g.rotation).unwrap_or(0.0);
         result.push((footprint.id, pad.clone(), rotation, at, piece));
     }
     result
-}
-
-fn centroid(piece: &Piece) -> Point {
-    let points = piece.first().map(Vec::as_slice).unwrap_or(&[]);
-    if points.is_empty() {
-        return Point::default();
-    }
-    let sum = points
-        .iter()
-        .fold(Point::default(), |sum, point| sum.offset(*point));
-    Point::new(sum.x / points.len() as f64, sum.y / points.len() as f64)
 }
 
 fn piece_of(points: &[Point], map: impl Fn(Point) -> Point) -> Option<Piece> {
@@ -931,52 +911,14 @@ fn board_piece(project: &Project) -> Piece {
     ]]
 }
 
-/// A rule area rectangle as a piece.
-fn rectangle(region: crate::RuleRegion) -> Piece {
-    let corners = region.axis_corners();
-    vec![vec![
-        corners[0], corners[1], corners[2], corners[3], corners[0],
-    ]]
-}
-
-fn rule_area_keepout_piece(project: &Project, area: &RuleArea) -> Option<Piece> {
-    area.active_keepout()?;
-    let region = area.keepout_rect();
-    let corners = region.axis_corners();
-    let ring: Ring = if let Some(reference) = area.footprint_ref.as_deref() {
-        let component = project.component_by_reference(reference)?;
-        let footprint = project
-            .board
-            .footprints
-            .iter()
-            .find(|f| f.component == component.id)?;
-        corners
-            .iter()
-            .map(|corner| footprint.place(*corner))
-            .collect()
-    } else {
-        corners.to_vec()
-    };
-    if ring.len() < 3 {
-        return None;
-    }
-    Some(vec![{
-        let mut closed = ring;
-        if closed.first() != closed.last()
-            && let Some(first) = closed.first().copied()
-        {
-            closed.push(first);
-        }
-        closed
-    }])
-}
-
 /// One object that enters a keepout area.
 #[derive(Clone, Copy, Debug)]
 pub struct KeepoutHit {
-    /// The rule area that forbids it.
+    /// The rule area that forbids it, or the footprint that carries the area.
     pub area: Id,
-    /// The track, via, pad or zone that entered.
+    /// True when `area` is a footprint.
+    pub carried: bool,
+    /// The track, via or pad that entered.
     pub object: Id,
     /// Net the object carries.
     pub net: Id,
@@ -996,54 +938,41 @@ impl KeepoutKind {
     }
 }
 
-/// Every track, via, pad and zone that enters a keepout area, on every copper
-/// layer of the board. One hit per object and area, so a via that crosses on
+/// Every track, via and pad that enters a keepout area, on every copper layer of
+/// the board. One hit per object and area, so a via that crosses on
 /// several layers is reported once.
 pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
     let mut hits: Vec<KeepoutHit> = Vec::new();
+    let areas = keepout_shapes(project);
+    if areas.is_empty() {
+        return Ok(hits);
+    }
     for layer in project.copper_layers() {
         let items = items(project, layer)?;
-        for area in &project.board.rule_areas {
-            let Some(keepout) = area.active_keepout() else {
+        for area in areas.iter().filter(|a| a.layers.contains(&layer)) {
+            let Some(outline) = ring(&area.outline) else {
                 continue;
             };
-            if area.layer.is_some_and(|only| only != layer) {
-                continue;
-            }
-            let Some(rect) = rule_area_keepout_piece(project, area) else {
-                continue;
-            };
-            // An area bound to a part keeps other copper away from that part; the
-            // part's own pads are what it surrounds.
-            let own_footprint = area
-                .footprint_ref
-                .as_deref()
-                .and_then(|reference| project.component_by_reference(reference))
-                .and_then(|component| {
-                    project
-                        .board
-                        .footprints
-                        .iter()
-                        .find(|f| f.component == component.id)
-                })
-                .map(|f| f.id);
+            let piece: Piece = vec![outline];
             for item in &items {
-                if item.kind == Kind::Pad && Some(item.id) == own_footprint {
+                // The part's own pads are what its area surrounds.
+                if item.kind == Kind::Pad && Some(item.id) == area.owner {
                     continue;
                 }
                 let kind = match item.kind {
                     Kind::Pad => KeepoutKind::Pads,
                     Kind::Via => KeepoutKind::Vias,
                     Kind::Track => KeepoutKind::Tracks,
-                    Kind::Zone => KeepoutKind::Zones,
-                    Kind::Hole => continue,
+                    // A pour never enters: `pour` cuts the area out of it, so an outline
+                    // drawn across a keepout, such as a ground plane, is no fault.
+                    Kind::Zone | Kind::Hole => continue,
                 };
-                if !keepout.forbids(kind) || !area.keepout_applies(layer, item.net) {
+                if !area.blocks(kind, layer, item.net) {
                     continue;
                 }
                 if poly::intersect(
                     std::slice::from_ref(&item.piece),
-                    std::slice::from_ref(&rect),
+                    std::slice::from_ref(&piece),
                 )
                 .is_empty()
                 {
@@ -1057,6 +986,7 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
                 }
                 hits.push(KeepoutHit {
                     area: area.id,
+                    carried: area.carried,
                     object: item.id,
                     net: item.net,
                     kind,

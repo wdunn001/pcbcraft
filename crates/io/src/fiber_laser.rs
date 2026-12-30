@@ -13,6 +13,8 @@
 //!   board turned over on that axis.
 //! - Settings are written only from a profile row that names its `source`.
 //!   Every other operation is written with power 0, to be set from a test grid.
+//!   Stencil kerf for opening geometry is read from the `stencil-cut` row even
+//!   when that row has no `source`.
 //! - Vias are joined with rivets when the design says so: each via is drilled at
 //!   the rivet hole size and checked against the picked rivet.
 //! - Filled layers are read even-odd: a ring inside a ring is left alone.
@@ -1059,6 +1061,10 @@ pub fn fiber_laser_package(
         .and_then(|op| op.kerf_offset_mm)
         .filter(|k| k.is_finite())
         .unwrap_or(0.0);
+    stencil::validate_stencil_options(&stencil::StencilOptions {
+        kerf_mm: stencil_kerf_mm,
+        ..stencil::StencilOptions::default()
+    })?;
     for (step, title, side, frame) in [
         ("stencil-top", "Paste stencil, top", Layer::Front, top),
         (
@@ -1145,7 +1151,7 @@ pub fn fiber_laser_package(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pcbcraft_doc::{Component, Footprint, Id, Net, Pad, Pin, Track, Via};
+    use pcbcraft_doc::{Component, Footprint, Id, Layer, Net, Pad, Pin, Track, Via};
 
     fn sample_component(id: Id, reference: &str) -> Component {
         Component {
@@ -1791,7 +1797,7 @@ mod tests {
         let cut_without = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, 0.0)?;
         let cut_delta = cut_without - cut_with;
         let export_delta = plain_width - export_width;
-        if (cut_delta - export_delta).abs() > 0.05 {
+        if (cut_delta - export_delta).abs() > 0.001 {
             return Err(format!(
                 "laser opening shrink {export_delta} should match stencil cut {cut_delta}"
             ));
@@ -1852,9 +1858,117 @@ mod tests {
         let margin =
             gerber::footprint_margin(&p, fp, false).unwrap_or(gerber::DEFAULT_PASTE_MARGIN);
         let cut_width = opening_diameter(fp, pad, margin, options.stencil_reduction_pct, kerf)?;
-        if (export_width - cut_width).abs() > 0.05 {
+        if (export_width - cut_width).abs() > 0.001 {
             return Err(format!(
                 "laser opening width {export_width} should match stencil cut {cut_width}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_newcomer_gets_half_the_kerf_taken_off_each_opening() -> Result<(), String> {
+        let p = two_sided_with_paste()?;
+        let machine = machine()?;
+        let kerf = machine
+            .laser
+            .operation
+            .iter()
+            .find(|op| op.name == "stencil-cut")
+            .and_then(|op| op.kerf_offset_mm)
+            .filter(|k| *k > 0.0)
+            .ok_or("fixture preset must carry a stencil kerf")?;
+        let options = FiberLaserOptions::default();
+        let mut no_kerf = machine.clone();
+        for op in &mut no_kerf.laser.operation {
+            if op.name == "stencil-cut" {
+                op.kerf_offset_mm = Some(0.0);
+            }
+        }
+        let with_kerf = fiber_laser_package(&p, &machine, &options)?;
+        let without_kerf = fiber_laser_package(&p, &no_kerf, &options)?;
+        let kerf_page = pages(&with_kerf)?
+            .into_iter()
+            .find(|page| {
+                page["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("Paste stencil, top"))
+            })
+            .ok_or("no top stencil page with kerf")?;
+        let plain_page = pages(&without_kerf)?
+            .into_iter()
+            .find(|page| {
+                page["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("Paste stencil, top"))
+            })
+            .ok_or("no top stencil page without kerf")?;
+        let export_width = first_stencil_shape_width(&kerf_page)?;
+        let plain_width = first_stencil_shape_width(&plain_page)?;
+        let export_delta = plain_width - export_width;
+        if (export_delta - kerf).abs() > 0.001 {
+            return Err(format!(
+                "half kerf {kerf} mm should shrink the opening by {kerf} mm, not {export_delta}"
+            ));
+        }
+        Ok(())
+    }
+
+    fn machine_with_stencil_kerf(kerf_mm: f64) -> Result<MachineProfile, String> {
+        let mut machine = machine()?;
+        let op = machine
+            .laser
+            .operation
+            .iter_mut()
+            .find(|op| op.name == "stencil-cut")
+            .ok_or("fixture preset has no stencil-cut row")?;
+        op.kerf_offset_mm = Some(kerf_mm);
+        Ok(machine)
+    }
+
+    #[test]
+    fn a_newcomer_is_refused_a_negative_stencil_kerf() -> Result<(), String> {
+        const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
+        let p = two_sided_with_paste()?;
+        let machine = machine_with_stencil_kerf(-0.01)?;
+        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
+        if !laser.as_ref().is_err_and(|e| e == MSG) {
+            return Err(format!(
+                "fiber laser export must refuse negative kerf with {MSG:?}, got {laser:?}"
+            ));
+        }
+        let opts = stencil::StencilOptions {
+            kerf_mm: -0.01,
+            ..stencil::StencilOptions::default()
+        };
+        let cut = stencil::stencil_cut_svg(&p, Layer::Front, &opts);
+        if !cut.as_ref().is_err_and(|e| e == MSG) {
+            return Err(format!(
+                "stencil cut must refuse negative kerf with {MSG:?}, got {cut:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_newcomer_is_refused_a_stencil_kerf_over_half_a_millimetre() -> Result<(), String> {
+        const MSG: &str = "stencil kerf must be 0 to 0.5 mm";
+        let p = two_sided_with_paste()?;
+        let machine = machine_with_stencil_kerf(0.51)?;
+        let laser = fiber_laser_package(&p, &machine, &FiberLaserOptions::default());
+        if !laser.as_ref().is_err_and(|e| e == MSG) {
+            return Err(format!(
+                "fiber laser export must refuse oversized kerf with {MSG:?}, got {laser:?}"
+            ));
+        }
+        let opts = stencil::StencilOptions {
+            kerf_mm: 0.51,
+            ..stencil::StencilOptions::default()
+        };
+        let cut = stencil::stencil_cut_svg(&p, Layer::Front, &opts);
+        if !cut.as_ref().is_err_and(|e| e == MSG) {
+            return Err(format!(
+                "stencil cut must refuse oversized kerf with {MSG:?}, got {cut:?}"
             ));
         }
         Ok(())

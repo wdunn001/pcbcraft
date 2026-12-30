@@ -23,6 +23,7 @@ pcbcraft-calc.workspace = true
 pcbcraft-assistant.workspace = true
 pcbcraft-datasheet.workspace = true
 egui.workspace = true
+egui_dock.workspace = true
 egui_extras.workspace = true
 eframe.workspace = true
 craft-ui.workspace = true

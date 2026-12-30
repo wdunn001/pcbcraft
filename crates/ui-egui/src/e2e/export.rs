@@ -61,6 +61,7 @@ fn in_options_column(ctx: &egui::Context, app: &mut App, label: &str) -> Result<
 }
 
 const SHORT_VIEW: (f32, f32) = (1280.0, 600.0);
+const NARROW_VIEW: (f32, f32) = (320.0, 640.0);
 
 fn settle_short(ctx: &egui::Context, app: &mut App) {
     for _ in 0..4 {
@@ -215,67 +216,73 @@ fn settled_bom_export_preview(ctx: &egui::Context, app: &mut App) {
 fn a_newcomer_sees_every_bill_column_or_a_scroll_bar_in_the_export_dialog() -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (ctx, mut app) = board(dir.path());
-    let desktop = egui::Vec2::new(SHORT_VIEW.0, SHORT_VIEW.1);
-    for _ in 0..4 {
-        frame_at(&ctx, &mut app, desktop, vec![], egui::Modifiers::NONE);
-    }
-    file_export(&ctx, &mut app, "Bill of materials")?;
-    settled_bom_export_preview(&ctx, &mut app);
-    assert!(
-        paints_text(&ctx, &mut app, "Quantity")?,
-        "the default bill lists a quantity column"
-    );
-    let probe = file_dialog_probe(&ctx);
-    assert!(
-        bom_preview_last_column_ok(&probe),
-        "the last column should be readable or show a horizontal scroll bar: {probe:?}"
-    );
-    Ok(())
+    REPLAY_SCREEN.with(|cell| cell.set(Some(SHORT_VIEW)));
+    let result = (|| {
+        settle_short(&ctx, &mut app);
+        file_export(&ctx, &mut app, "Bill of materials")?;
+        settled_bom_export_preview(&ctx, &mut app);
+        assert!(
+            paints_text(&ctx, &mut app, "Quantity")?,
+            "the default bill lists a quantity column"
+        );
+        let probe = file_dialog_probe(&ctx);
+        assert!(
+            bom_preview_last_column_ok(&probe),
+            "the last column should be readable or show a horizontal scroll bar: {probe:?}"
+        );
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
 }
 
 #[test]
 fn a_newcomer_on_a_narrow_window_can_reach_the_last_bill_column() -> Result<(), String> {
-    let narrow = egui::Vec2::new(320.0, 640.0);
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (ctx, mut app) = board(dir.path());
-    for _ in 0..4 {
-        frame_at(&ctx, &mut app, narrow, vec![], egui::Modifiers::NONE);
-    }
-    file_export(&ctx, &mut app, "Bill of materials")?;
-    settled_bom_export_preview(&ctx, &mut app);
-    let inner = file_dialog_probe(&ctx)
-        .bom_preview_inner
-        .ok_or("the bill preview should record its viewport")?;
-    let lane = egui::pos2(inner.left() + 8.0, inner.center().y);
-    let mut reached = false;
-    for step in 0..160 {
-        let probe = file_dialog_probe(&ctx);
-        if let Some(last) = probe.bom_last_header
-            && inner.contains_rect(last)
-        {
-            reached = true;
-            break;
+    REPLAY_SCREEN.with(|cell| cell.set(Some(NARROW_VIEW)));
+    let result = (|| {
+        settle_short(&ctx, &mut app);
+        file_export(&ctx, &mut app, "Bill of materials")?;
+        settled_bom_export_preview(&ctx, &mut app);
+        file_dialog_probe(&ctx)
+            .bom_preview_inner
+            .ok_or("the bill preview should record its viewport at narrow size")?;
+        let mut reached = false;
+        for step in 0..160 {
+            let probe = file_dialog_probe(&ctx);
+            let inner = probe
+                .bom_preview_inner
+                .ok_or("the bill preview should record its viewport")?;
+            if let Some(last) = probe.bom_last_header
+                && inner.contains_rect(last)
+            {
+                reached = true;
+                break;
+            }
+            let lane = egui::pos2(inner.left() + 8.0, inner.center().y);
+            let delta = if step < 80 { 48.0 } else { -48.0 };
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(delta, 0.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::PointerMoved(lane), wheel],
+                egui::Modifiers::NONE,
+            );
         }
-        let delta = if step < 80 { 48.0 } else { -48.0 };
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(delta, 0.0),
-            phase: egui::TouchPhase::Move,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame_at(
-            &ctx,
-            &mut app,
-            narrow,
-            vec![egui::Event::PointerMoved(lane), wheel],
-            egui::Modifiers::NONE,
+        assert!(
+            reached,
+            "scroll the bill preview sideways until the last column is fully visible"
         );
-    }
-    assert!(
-        reached,
-        "scroll the bill preview sideways until the last column is fully visible"
-    );
-    Ok(())
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
 }
 
 #[test]

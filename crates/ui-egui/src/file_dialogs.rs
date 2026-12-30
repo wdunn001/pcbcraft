@@ -48,7 +48,7 @@ pub(crate) struct FileDialogLayoutProbe {
     pub bom_preview_content_width: f32,
     /// Header cell for the rightmost column.
     pub bom_last_header: Option<egui::Rect>,
-    /// True when content overflows horizontally and the scroll bar is painted.
+    /// True when the preview needs horizontal scrolling and shows a solid scroll bar.
     pub bom_preview_horizontal_bar: bool,
 }
 
@@ -1749,33 +1749,35 @@ fn preview_grid_limited(ui: &mut egui::Ui, table: &bom_export::Table, row_cap: u
         total = table.rows.len().to_string()
     ));
     let mut last_header = None;
-    let y_before = ui.cursor().top();
-    let out = egui::ScrollArea::horizontal()
-        .id_salt("bom-dialog-preview")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            egui::Grid::new("bom-dialog-grid")
-                .striped(true)
-                .spacing([14.0, 4.0])
+    let out = ui
+        .scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            egui::ScrollArea::horizontal()
+                .id_salt("bom-dialog-preview")
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for (index, h) in shown.headers.iter().enumerate() {
-                        let cell = ui.label(egui::RichText::new(h).strong());
-                        if index + 1 == shown.headers.len() {
-                            last_header = Some(cell.rect);
-                        }
-                    }
-                    ui.end_row();
-                    for row in &shown.rows {
-                        for cell in row {
-                            ui.label(egui::RichText::new(cell).monospace());
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-    let overflows = out.content_size.x > out.inner_rect.width() + 0.5;
-    let area_height = ui.min_rect().max.y - y_before;
-    let horizontal_bar = overflows && area_height > out.inner_rect.height() + 2.0;
+                    egui::Grid::new("bom-dialog-grid")
+                        .striped(true)
+                        .spacing([14.0, 4.0])
+                        .show(ui, |ui| {
+                            for (index, h) in shown.headers.iter().enumerate() {
+                                let cell = ui.label(egui::RichText::new(h).strong());
+                                if index + 1 == shown.headers.len() {
+                                    last_header = Some(cell.rect);
+                                }
+                            }
+                            ui.end_row();
+                            for row in &shown.rows {
+                                for cell in row {
+                                    ui.label(egui::RichText::new(cell).monospace());
+                                }
+                                ui.end_row();
+                            }
+                        })
+                })
+        })
+        .inner;
+    let horizontal_bar = out.content_size.x > out.inner_rect.width() + 0.5;
     note_probe(ui.ctx(), |p| {
         p.bom_preview_inner = Some(out.inner_rect);
         p.bom_preview_content_width = out.content_size.x;
