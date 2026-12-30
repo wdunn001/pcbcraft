@@ -242,7 +242,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_tiny_rating_stays_within_the_name_limit() -> Result<(), String> {
         let pinout = bridge_pinouts()[0];
         let ratings = BridgeRatings {
