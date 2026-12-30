@@ -436,6 +436,9 @@ impl App {
                         let names: Vec<&str> = machines.iter().map(|m| m.1.as_str()).collect();
                         ui.horizontal(|ui| {
                             ui.label(t!("machines.output.machine"));
+                            // A box wider than the row would push the whole aside wider and take
+                            // that width from the page beside it.
+                            let width = ui.available_width().min(260.0);
                             select(
                                 ui,
                                 "pnp-output-machine",
@@ -443,7 +446,7 @@ impl App {
                                 &names,
                                 &t!("machines.output.machine"),
                                 &t!("machines.output.machine.tip"),
-                                260.0,
+                                width,
                             );
                         });
                         let (id, _, in_project, has_writer) = machines[pick].clone();

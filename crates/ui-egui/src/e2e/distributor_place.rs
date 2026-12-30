@@ -3,6 +3,7 @@
 //! library crate's tests and the key is a fake one held in memory; no story reaches
 //! a host.
 use super::super::*;
+use super::board::right_click;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
@@ -27,11 +28,14 @@ impl HttpClient for DigiKeyRecorded {
                     .to_vec(),
             )
         } else if request.url.contains("/search/keyword") {
-            (
-                200,
+            let body = if request.body.windows(6).any(|w| w == b"NE555P") {
+                include_bytes!(
+                    "../../../library/tests/fixtures/sources/digikey_search_variations.json"
+                )
+            } else {
                 include_bytes!("../../../library/tests/fixtures/sources/digikey_search.json")
-                    .to_vec(),
-            )
+            };
+            (200, body.to_vec())
         } else {
             return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
         };
@@ -108,9 +112,13 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
 }
 
 fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    pointer_button(pos, egui::PointerButton::Primary, pressed)
+}
+
+fn pointer_button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
-        button: egui::PointerButton::Primary,
+        button,
         pressed,
         modifiers: egui::Modifiers::NONE,
     }
@@ -297,15 +305,52 @@ fn a_newcomer_places_a_distributor_part_at_the_view_center() -> Result<(), Strin
     let before = app.project.components.len();
     let center = app.schematic.center;
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
-    tap_at(&ctx, &mut app, card)?;
+    right_click(&ctx, &mut app, card);
+    assert!(
+        paints_text(&ctx, &mut app, "Place on schematic")?,
+        "the row menu can place at the view center: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Place on schematic")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         app.distributor_place.draft.is_some(),
-        "one click opens the place dialog: {}",
+        "the menu opens the place dialog: {}",
         app.message
     );
     confirm_distributor_resistor(&ctx, &mut app)?;
     assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
     placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_places_a_distributor_part_from_its_row_menu() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-LDO-33")?;
+    let before = app.project.components.len();
+    let card = row(&ctx, &mut app, "SAMPLE-LDO-33")?;
+    right_click(&ctx, &mut app, card);
+    assert!(
+        paints_text(&ctx, &mut app, "Place on schematic")?,
+        "the distributor row exposes place in its menu: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Place on schematic")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place SAMPLE-LDO-33")?,
+        "the menu opens the place dialog: {}",
+        app.message
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let part = app.project.components.last().ok_or("no part")?;
+    assert_eq!(part.sourcing.mpn, "SAMPLE-LDO-33");
+    Ok(())
 }
 
 #[test]
@@ -317,6 +362,20 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
     let none = egui::Modifiers::NONE;
     frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
+    frame(&ctx, &mut app, vec![button(card, true)], none);
+    frame(&ctx, &mut app, vec![button(card, false)], none);
+    frame(&ctx, &mut app, vec![], none);
+    assert!(
+        app.distributor_place.draft.is_none(),
+        "one click on a distributor row does not open the dialog: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.components.len(),
+        before,
+        "one click does not place a part: {}",
+        app.message
+    );
     for _ in 0..2 {
         frame(&ctx, &mut app, vec![button(card, true)], none);
         frame(&ctx, &mut app, vec![button(card, false)], none);
@@ -335,6 +394,23 @@ fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String
         app.message
     );
     placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_tells_digikey_variation_rows_apart_by_sku() -> Result<(), String> {
+    let (ctx, mut app) = parts_list_digikey()?;
+    search(&ctx, &mut app, "NE555P", "NE555P")?;
+    assert!(
+        paints_text(&ctx, &mut app, "296-NE555P-ND")?,
+        "the first variation lists its SKU on the row: {}",
+        app.message
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "296-NE555PE3-ND")?,
+        "the second variation lists its SKU on the row: {}",
+        app.message
+    );
+    Ok(())
 }
 
 #[test]

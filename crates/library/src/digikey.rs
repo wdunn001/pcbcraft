@@ -8,8 +8,8 @@ use crate::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use crate::rate_limit::{Clock, SystemClock, TokenBucket, rate_limited};
 use crate::source_errors::map_auth_or_permission;
 use crate::sources::{
-    Attribution, DEFAULT_CACHE_SECS, PartResult, PartSource, PriceBreak, SetupCard, SourceError,
-    check_query,
+    Attribution, DEFAULT_CACHE_SECS, MAX_RESULTS, PartResult, PartSource, PriceBreak, SetupCard,
+    SourceError, check_query,
 };
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
@@ -253,7 +253,8 @@ impl PartSource for DigiKeySource {
     }
     fn search(&self, query: &str) -> Result<Vec<PartResult>, SourceError> {
         let q = check_query(query)?;
-        let results = self.search_live(q)?;
+        let mut results = self.search_live(q)?;
+        results.truncate(MAX_RESULTS);
         crate::source_log::query_summary(SOURCE_ID, q.len(), results.len());
         Ok(results)
     }

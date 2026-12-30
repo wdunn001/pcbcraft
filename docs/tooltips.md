@@ -50,6 +50,10 @@ The aside switches between the layer tree and the part browser. The Lib control 
 "Type any part name; the list below narrows as you type."
 This one meets the standard: the what, and the effect the user will see. No shortcut and no bounds, so there is nothing to add.
 
+**Footer while the keyboard cursor is on** (`board.footer.key_cursor_xy_mm.tip` and `board.footer.route_layer.tip`, `crates/ui-egui/src/lib.rs`)
+
+The cursor line states where the grid cursor sits and names Shift+arrows for ten-step moves. The route layer line names L to switch front and back. The same keys appear in Help > Shortcuts.
+
 **A canvas handle: the 3D board** (`board.board3d.3d_board_drag_to_turn.tip`, `crates/ui-egui/src/board3d.rs`)
 
 "3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it."

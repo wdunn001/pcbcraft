@@ -4,7 +4,7 @@ use pcbcraft_library::credentials::{self, KeyStore, MemoryKeyStore};
 use pcbcraft_library::digikey::DigiKeySource;
 use pcbcraft_library::http_client::{HttpRequest, HttpResponse, RecordedHttp};
 use pcbcraft_library::rate_limit::FixedClock;
-use pcbcraft_library::sources::{PartSource, SourceError};
+use pcbcraft_library::sources::{MAX_RESULTS, PartSource, SourceError};
 use std::sync::Arc;
 
 const TOKEN: &str = include_str!("fixtures/sources/digikey_token.json");
@@ -98,6 +98,10 @@ fn a_newcomer_gets_the_sku_shown_in_the_row() -> Result<(), SourceError> {
     assert_eq!(found.len(), 2);
     let skus: Vec<&str> = found.iter().map(|p| p.sku.as_str()).collect();
     assert_eq!(skus, vec!["296-NE555P-ND", "296-NE555PE3-ND"]);
+    assert!(
+        found.len() <= MAX_RESULTS,
+        "search must not return more than the PartSource cap"
+    );
     Ok(())
 }
 

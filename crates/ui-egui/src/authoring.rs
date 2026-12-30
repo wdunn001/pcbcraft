@@ -96,6 +96,27 @@ enum LibraryPick {
     Pad(usize),
     SymbolGraphic(usize),
     FootprintGraphic(usize),
+    SymbolGraphicHandle(usize, usize),
+    FootprintGraphicHandle(usize, usize),
+}
+
+impl LibraryPick {
+    /// The shape a handle belongs to; every other pick is returned unchanged.
+    fn whole_shape(self) -> Self {
+        match self {
+            Self::SymbolGraphicHandle(i, _) => Self::SymbolGraphic(i),
+            Self::FootprintGraphicHandle(i, _) => Self::FootprintGraphic(i),
+            other => other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibraryFormRow {
+    Pin(usize),
+    Pad(usize),
+    SymbolGraphic(usize),
+    FootprintGraphic(usize),
 }
 
 /// The symbol and footprint editor state, including the canvas camera.
@@ -113,6 +134,10 @@ pub(super) struct Editor {
     poly_points: Vec<Point>,
     arc_points: Vec<Point>,
     drag_anchor: Option<(LibraryPick, Point)>,
+    /// The draft as it was when the canvas drag began, put back by Escape.
+    drag_origin: Option<Draft>,
+    /// When set, the matching form row opens on the next editor frame.
+    form_reveal: Option<LibraryFormRow>,
     /// Path for symbol export: one library file holding every chosen symbol.
     export_symbol_path: String,
     /// Folder that receives one footprint library file per chosen footprint.
@@ -149,6 +174,8 @@ impl Default for Editor {
             poly_points: Vec::new(),
             arc_points: Vec::new(),
             drag_anchor: None,
+            drag_origin: None,
+            form_reveal: None,
         }
     }
 }
@@ -783,12 +810,19 @@ fn dist_segment(pos: Point, a: Point, b: Point) -> f64 {
 }
 
 impl App {
-    fn library_editor_click(&mut self, draft: &mut Draft, pos: Point, zoom: f32) {
+    fn library_editor_click(
+        &mut self,
+        draft: &mut Draft,
+        pos: Point,
+        zoom: f32,
+        ctx: &egui::Context,
+    ) {
         let at = canvas::snap(pos);
         let tool = self.library.editor.tool;
         match tool {
             LibraryTool::Select => {
-                self.library.editor.pick = self.library_pick_at(draft, pos, zoom);
+                let pick = self.library_pick_at(draft, pos, zoom);
+                self.library_set_canvas_pick(pick, ctx);
                 self.library.editor.reset_draw();
             }
             LibraryTool::Pin => {
@@ -925,6 +959,9 @@ impl App {
     }
 
     fn library_pick_at(&self, draft: &Draft, pos: Point, zoom: f32) -> Option<LibraryPick> {
+        if let Some(pick) = self.library_pick_graphic_handle(draft, pos, zoom) {
+            return Some(pick);
+        }
         let margin = 6.0 / zoom as f64;
         match draft {
             Draft::Symbol(def) => {
@@ -994,6 +1031,64 @@ impl App {
         }
     }
 
+    fn library_pick_graphic_handle(
+        &self,
+        draft: &Draft,
+        pos: Point,
+        zoom: f32,
+    ) -> Option<LibraryPick> {
+        let margin = 8.0 / zoom as f64;
+        let graphic_idx = match self.library.editor.pick {
+            Some(LibraryPick::SymbolGraphic(i)) | Some(LibraryPick::SymbolGraphicHandle(i, _)) => {
+                Some((true, i))
+            }
+            Some(LibraryPick::FootprintGraphic(i))
+            | Some(LibraryPick::FootprintGraphicHandle(i, _)) => Some((false, i)),
+            _ => None,
+        };
+        let (symbol, graphic_idx) = graphic_idx?;
+        let handles = match draft {
+            Draft::Symbol(def) if symbol => def
+                .graphics
+                .get(graphic_idx)
+                .map(|g| graphic_handle_points(&g.primitive)),
+            Draft::Footprint(def) if !symbol => {
+                def.graphics.get(graphic_idx).map(graphic_handle_points)
+            }
+            _ => None,
+        }?;
+        for (i, pt) in handles.into_iter().enumerate() {
+            if pos.distance(pt) <= margin {
+                return Some(if symbol {
+                    LibraryPick::SymbolGraphicHandle(graphic_idx, i)
+                } else {
+                    LibraryPick::FootprintGraphicHandle(graphic_idx, i)
+                });
+            }
+        }
+        None
+    }
+
+    fn library_set_canvas_pick(&mut self, pick: Option<LibraryPick>, ctx: &egui::Context) {
+        if self.library.editor.pick == pick {
+            return;
+        }
+        self.library.editor.pick = pick;
+        self.library.editor.form_reveal = pick.map(|p| match p {
+            LibraryPick::Pin(i) => LibraryFormRow::Pin(i),
+            LibraryPick::Pad(i) => LibraryFormRow::Pad(i),
+            LibraryPick::SymbolGraphic(i) | LibraryPick::SymbolGraphicHandle(i, _) => {
+                LibraryFormRow::SymbolGraphic(i)
+            }
+            LibraryPick::FootprintGraphic(i) | LibraryPick::FootprintGraphicHandle(i, _) => {
+                LibraryFormRow::FootprintGraphic(i)
+            }
+        });
+        if self.library.editor.form_reveal.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
     fn library_move_pick(draft: &mut Draft, pick: LibraryPick, pos: Point) {
         let at = canvas::snap(pos);
         match (draft, pick) {
@@ -1007,6 +1102,11 @@ impl App {
                     library_translate_graphic(&mut g.primitive, at);
                 }
             }
+            (Draft::Symbol(def), LibraryPick::SymbolGraphicHandle(i, pt)) => {
+                if let Some(g) = def.graphics.get_mut(i) {
+                    library_set_graphic_point(&mut g.primitive, pt, at);
+                }
+            }
             (Draft::Footprint(def), LibraryPick::Pad(i)) => {
                 if let Some(pad) = def.pads.get_mut(i) {
                     pad.position = at;
@@ -1015,6 +1115,11 @@ impl App {
             (Draft::Footprint(def), LibraryPick::FootprintGraphic(i)) => {
                 if let Some(g) = def.graphics.get_mut(i) {
                     library_translate_graphic(g, at);
+                }
+            }
+            (Draft::Footprint(def), LibraryPick::FootprintGraphicHandle(i, pt)) => {
+                if let Some(g) = def.graphics.get_mut(i) {
+                    library_set_graphic_point(g, pt, at);
                 }
             }
             _ => {}
@@ -1026,13 +1131,19 @@ impl App {
             (Draft::Symbol(def), LibraryPick::Pin(i)) if i < def.pins.len() => {
                 def.pins.remove(i);
             }
-            (Draft::Symbol(def), LibraryPick::SymbolGraphic(i)) if i < def.graphics.len() => {
+            (Draft::Symbol(def), LibraryPick::SymbolGraphic(i))
+            | (Draft::Symbol(def), LibraryPick::SymbolGraphicHandle(i, _))
+                if i < def.graphics.len() =>
+            {
                 def.graphics.remove(i);
             }
             (Draft::Footprint(def), LibraryPick::Pad(i)) if i < def.pads.len() => {
                 def.pads.remove(i);
             }
-            (Draft::Footprint(def), LibraryPick::FootprintGraphic(i)) if i < def.graphics.len() => {
+            (Draft::Footprint(def), LibraryPick::FootprintGraphic(i))
+            | (Draft::Footprint(def), LibraryPick::FootprintGraphicHandle(i, _))
+                if i < def.graphics.len() =>
+            {
                 def.graphics.remove(i);
             }
             _ => {}
@@ -1058,9 +1169,35 @@ impl App {
     fn library_pick_position(draft: &Draft, pick: LibraryPick) -> Option<Point> {
         match (draft, pick) {
             (Draft::Symbol(def), LibraryPick::Pin(i)) => def.pins.get(i).map(|p| p.position),
+            (Draft::Symbol(def), LibraryPick::SymbolGraphic(i)) => {
+                def.graphics.get(i).map(|g| graphic_anchor(&g.primitive))
+            }
+            (Draft::Symbol(def), LibraryPick::SymbolGraphicHandle(i, pt)) => def
+                .graphics
+                .get(i)
+                .and_then(|g| graphic_handle_points(&g.primitive).get(pt).copied()),
             (Draft::Footprint(def), LibraryPick::Pad(i)) => def.pads.get(i).map(|p| p.position),
+            (Draft::Footprint(def), LibraryPick::FootprintGraphic(i)) => {
+                def.graphics.get(i).map(graphic_anchor)
+            }
+            (Draft::Footprint(def), LibraryPick::FootprintGraphicHandle(i, pt)) => def
+                .graphics
+                .get(i)
+                .and_then(|g| graphic_handle_points(g).get(pt).copied()),
             _ => None,
         }
+    }
+
+    fn library_pick_draggable(pick: LibraryPick) -> bool {
+        matches!(
+            pick,
+            LibraryPick::Pin(_)
+                | LibraryPick::Pad(_)
+                | LibraryPick::SymbolGraphic(_)
+                | LibraryPick::FootprintGraphic(_)
+                | LibraryPick::SymbolGraphicHandle(_, _)
+                | LibraryPick::FootprintGraphicHandle(_, _)
+        )
     }
 
     /// Library editor drawing canvas with toolbar and pan/zoom.
@@ -1241,7 +1378,7 @@ impl App {
                 && let Some(pick) = self.library.editor.pick
             {
                 Self::library_delete_pick(draft, pick);
-                self.library.editor.pick = None;
+                self.library_set_canvas_pick(None, ui.ctx());
             }
             if self.single_key_shortcuts_enabled()
                 && ui.input(|i| i.key_pressed(egui::Key::R))
@@ -1255,14 +1392,21 @@ impl App {
             && let Some(origin) = ui.input(|i| i.pointer.press_origin())
         {
             let pos = camera.world(origin, response.rect);
-            let pick = self
-                .library_pick_at(draft, pos, camera.zoom)
-                .or(self.library.editor.pick);
-            self.library.editor.pick = pick;
-            if let Some(pick) = pick
-                && matches!(pick, LibraryPick::Pin(_) | LibraryPick::Pad(_))
+            if let Some(pick) = self.library_pick_at(draft, pos, camera.zoom) {
+                self.library_set_canvas_pick(Some(pick), ui.ctx());
+                if Self::library_pick_draggable(pick)
+                    && let Some(anchor) = Self::library_pick_position(draft, pick)
+                {
+                    self.library.editor.drag_origin = Some(draft.clone());
+                    self.library.editor.drag_anchor =
+                        Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
+                }
+            } else if let Some(pick) = self.library.editor.pick.map(LibraryPick::whole_shape)
+                && Self::library_pick_draggable(pick)
                 && let Some(anchor) = Self::library_pick_position(draft, pick)
             {
+                self.library_set_canvas_pick(Some(pick), ui.ctx());
+                self.library.editor.drag_origin = Some(draft.clone());
                 self.library.editor.drag_anchor =
                     Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
             }
@@ -1270,24 +1414,33 @@ impl App {
         if response.dragged_by(egui::PointerButton::Primary)
             && self.library.editor.tool == LibraryTool::Select
             && let (Some((pick, offset)), Some(pos)) = (self.library.editor.drag_anchor, cursor)
-            && matches!(pick, LibraryPick::Pin(_) | LibraryPick::Pad(_))
+            && Self::library_pick_draggable(pick)
         {
             Self::library_move_pick(draft, pick, pos.offset(offset));
         }
-        if response.drag_stopped_by(egui::PointerButton::Primary) {
+        if crate::number_entry::edit_cancelled(ui, &response)
+            && let Some(origin) = self.library.editor.drag_origin.take()
+        {
+            *draft = origin;
             self.library.editor.drag_anchor = None;
+        }
+        // Any end of the drag forgets its start, so a later Escape cannot undo a finished move.
+        if !response.dragged() {
+            self.library.editor.drag_anchor = None;
+            self.library.editor.drag_origin = None;
         }
         if response.clicked()
             && let Some(pos) = cursor
             && self.library.editor.tool != LibraryTool::Select
         {
-            self.library_editor_click(draft, pos, camera.zoom);
+            self.library_editor_click(draft, pos, camera.zoom, ui.ctx());
         }
         if response.clicked()
             && self.library.editor.tool == LibraryTool::Select
             && let Some(pos) = cursor
         {
-            self.library.editor.pick = self.library_pick_at(draft, pos, camera.zoom);
+            let pick = self.library_pick_at(draft, pos, camera.zoom);
+            self.library_set_canvas_pick(pick, ui.ctx());
             self.library.editor.reset_draw();
         }
         painter.rect_filled(response.rect, 6.0, self.surface());
@@ -1366,6 +1519,11 @@ impl App {
                 }
             }
         }
+        if let Some(handles) = library_handles_for_pick(draft, self.library.editor.pick) {
+            for pt in handles {
+                painter.circle_filled(camera.screen(pt, response.rect), 4.0, select_color);
+            }
+        }
         if let Some(snapped) = snapped {
             let stroke = Stroke::new(1.0, accent);
             match self.library.editor.tool {
@@ -1415,6 +1573,71 @@ impl App {
                 _ => {}
             }
         }
+    }
+}
+
+fn library_handles_for_pick(draft: &Draft, pick: Option<LibraryPick>) -> Option<Vec<Point>> {
+    match (draft, pick?) {
+        (Draft::Symbol(def), LibraryPick::SymbolGraphic(i))
+        | (Draft::Symbol(def), LibraryPick::SymbolGraphicHandle(i, _)) => def
+            .graphics
+            .get(i)
+            .map(|g| graphic_handle_points(&g.primitive)),
+        (Draft::Footprint(def), LibraryPick::FootprintGraphic(i))
+        | (Draft::Footprint(def), LibraryPick::FootprintGraphicHandle(i, _)) => {
+            def.graphics.get(i).map(graphic_handle_points)
+        }
+        _ => None,
+    }
+}
+
+fn graphic_handle_points(graphic: &Graphic) -> Vec<Point> {
+    match graphic {
+        Graphic::Line { start, end, .. } => vec![*start, *end],
+        Graphic::Rectangle { start, end, .. } => vec![*start, *end],
+        Graphic::Circle { center, radius, .. } => {
+            vec![*center, Point::new(center.x + *radius, center.y)]
+        }
+        Graphic::Arc {
+            start, mid, end, ..
+        } => vec![*start, *mid, *end],
+        Graphic::Polyline { points, .. } => points.clone(),
+        Graphic::Text { position, .. } => vec![*position],
+    }
+}
+
+fn library_set_graphic_point(graphic: &mut Graphic, index: usize, pos: Point) {
+    match graphic {
+        Graphic::Line { start, end, .. } => match index {
+            0 => *start = pos,
+            1 => *end = pos,
+            _ => {}
+        },
+        Graphic::Rectangle { start, end, .. } => match index {
+            0 => *start = pos,
+            1 => *end = pos,
+            _ => {}
+        },
+        Graphic::Circle { center, radius, .. } => match index {
+            0 => *center = pos,
+            1 => *radius = center.distance(pos).max(0.25),
+            _ => {}
+        },
+        Graphic::Arc {
+            start, mid, end, ..
+        } => match index {
+            0 => *start = pos,
+            1 => *mid = pos,
+            2 => *end = pos,
+            _ => {}
+        },
+        Graphic::Polyline { points, .. } => {
+            if let Some(p) = points.get_mut(index) {
+                *p = pos;
+            }
+        }
+        Graphic::Text { position, .. } if index == 0 => *position = pos,
+        Graphic::Text { .. } => {}
     }
 }
 
@@ -1476,7 +1699,8 @@ impl App {
             return;
         }
         if self.host.takes_bytes() {
-            self.library.editor.notice = Some(t!("library.project_library.export_needs_desktop"));
+            let path = self.library_export_default_path(kind, &names);
+            self.library_export_download(kind, names, &path);
             return;
         }
         self.library.editor.export_pending = Some((kind.to_owned(), names));
@@ -1486,6 +1710,74 @@ impl App {
             crate::path_chooser::Purpose::ExportFootprint
         };
         self.open_chooser(purpose);
+    }
+
+    /// Filename or folder label used when the host accepts a download instead of a disk path.
+    fn library_export_default_path(&self, kind: &str, names: &[String]) -> String {
+        match kind {
+            "symbol" => {
+                if self.library.editor.export_symbol_path.is_empty() {
+                    "symbols.kicad_sym".into()
+                } else {
+                    self.library.editor.export_symbol_path.clone()
+                }
+            }
+            "footprint" if names.len() == 1 => {
+                if self.library.editor.export_footprint_dir.is_empty()
+                    || !self
+                        .library
+                        .editor
+                        .export_footprint_dir
+                        .ends_with(".kicad_mod")
+                {
+                    format!("{}.kicad_mod", names[0])
+                } else {
+                    self.library.editor.export_footprint_dir.clone()
+                }
+            }
+            "footprint" => {
+                if self.library.editor.export_footprint_dir.is_empty() {
+                    "library-footprints".into()
+                } else {
+                    self.library.editor.export_footprint_dir.clone()
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Hand project-library exports to the host as one download or a zip.
+    fn library_export_download(&mut self, kind: &str, names: Vec<String>, path: &str) {
+        if path.trim().is_empty() {
+            self.library.editor.notice = Some(t!("library.project_library.export_path_required"));
+            return;
+        }
+        let params = json!({"kind": kind, "path": path.trim(), "names": names});
+        let files = pcbcraft_mcp::write_tool_files(&self.session, "library.export", &params);
+        let line = match files {
+            Ok(files) if files.is_empty() => {
+                t!("library.project_library.export_pick_at_least_one")
+            }
+            Ok(files) => {
+                let (label, handed) = if let [(name, bytes)] = files.as_slice() {
+                    (name.clone(), self.host.save_download(name, bytes))
+                } else {
+                    let zip_name = if path.ends_with(".zip") {
+                        path.to_owned()
+                    } else {
+                        format!("{path}.zip")
+                    };
+                    let handed = self.host.save_zip(&zip_name, &files);
+                    (zip_name, handed)
+                };
+                match handed {
+                    Ok(()) => t!("library.project_library.export_done", path = label),
+                    Err(e) => e,
+                }
+            }
+            Err(e) => e,
+        };
+        self.library.editor.notice = Some(line);
     }
 
     /// Take the chosen export path and run `library.export`.
@@ -1823,13 +2115,18 @@ impl App {
             return;
         };
         let mut save = None;
+        let form_reveal = self.library.editor.form_reveal.take();
+        let canvas_pick = self.library.editor.pick;
         ui.label(t!(
             "library.library_editor.dimensions_are_millimetres_angles_are"
         ));
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_min_width(340.0);
-                ui.set_max_width(400.0);
+                // One fixed width: a row that opens when its shape is picked must not
+                // push the canvas sideways under the pointer.
+                let form_width = ui.available_width().clamp(340.0, 400.0);
+                ui.set_min_width(form_width);
+                ui.set_max_width(form_width);
                 match &mut draft {
             Draft::Symbol(def) => {
                 ui.label(crate::fonts::title(t!("library.library_editor.symbol_editor")));
@@ -1925,9 +2222,20 @@ impl App {
                     ));
                 }
                 let mut remove = None;
+                let pin_highlight = Color32::from_rgb(255, 214, 102);
                 for (i, pin) in def.pins.iter_mut().enumerate().take(64) {
+                    let reveal = form_reveal == Some(LibraryFormRow::Pin(i));
+                    let highlighted = matches!(canvas_pick, Some(LibraryPick::Pin(i2)) if i2 == i);
                     ui.push_id(i, |ui| {
-                        ui.collapsing(t!("library.library_editor.pin_number_unit_unit", number = pin.number, unit = pin.unit), |ui| {
+                        let title = t!("library.library_editor.pin_number_unit_unit", number = pin.number, unit = pin.unit);
+                        let label = if highlighted {
+                            egui::RichText::new(title).color(pin_highlight)
+                        } else {
+                            egui::RichText::new(title)
+                        };
+                        egui::CollapsingHeader::new(label)
+                            .open(reveal.then_some(true))
+                            .show(ui, |ui| {
                             text(ui, &t!("library.library_editor.number"), &mut pin.number);
                             text(ui, &t!("library.library_editor.name"), &mut pin.name);
                             point(ui, &t!("library.library_editor.connection"), &mut pin.position);
@@ -1958,7 +2266,7 @@ impl App {
                                     }
                                 }).response.named(&t!("a11y.pin_type"));
                             ui.separator();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label(t!("library.library_editor.pin_graphical_style"))
                                     .on_hover_text(t!("library.library_editor.pin_graphical_style.tip"));
                                 for s in PIN_GRAPHICAL_STYLES {
@@ -2000,8 +2308,22 @@ impl App {
                 }
                 let mut remove = None;
                 for (i, g) in def.graphics.iter_mut().enumerate().take(256) {
+                    let reveal = form_reveal == Some(LibraryFormRow::SymbolGraphic(i));
+                    let highlighted = matches!(
+                        canvas_pick,
+                        Some(LibraryPick::SymbolGraphic(i2) | LibraryPick::SymbolGraphicHandle(i2, _))
+                            if i2 == i
+                    );
                     ui.push_id(("symbol-graphic", i), |ui| {
-                        ui.collapsing(t!("library.library_editor.graphic_v0_unit_unit", v0 = i + 1, unit = g.unit), |ui| {
+                        let title = t!("library.library_editor.graphic_v0_unit_unit", v0 = i + 1, unit = g.unit);
+                        let label = if highlighted {
+                            egui::RichText::new(title).color(pin_highlight)
+                        } else {
+                            egui::RichText::new(title)
+                        };
+                        egui::CollapsingHeader::new(label)
+                            .open(reveal.then_some(true))
+                            .show(ui, |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut g.unit)
                                     .range(0..=32)
@@ -2074,15 +2396,24 @@ impl App {
                     def.pads.push(new_pad(&n.to_string(), 0.0));
                 }
                 let mut remove = None;
+                let pad_highlight = Color32::from_rgb(255, 214, 102);
                 for (i, pad) in def.pads.iter_mut().enumerate().take(PAD_LIST_LIMIT) {
+                    let reveal = form_reveal == Some(LibraryFormRow::Pad(i));
+                    let highlighted = matches!(canvas_pick, Some(LibraryPick::Pad(i2)) if i2 == i);
                     ui.push_id(("pad", i), |ui| {
-                        ui.collapsing(
-                            t!(
-                                "library.library_editor.pad_number_pad_type",
-                                number = pad.number,
-                                pad_type = pad_type_label(&pad.pad_type),
-                            ),
-                            |ui| {
+                        let title = t!(
+                            "library.library_editor.pad_number_pad_type",
+                            number = pad.number,
+                            pad_type = pad_type_label(&pad.pad_type),
+                        );
+                        let label = if highlighted {
+                            egui::RichText::new(title).color(pad_highlight)
+                        } else {
+                            egui::RichText::new(title)
+                        };
+                        egui::CollapsingHeader::new(label)
+                            .open(reveal.then_some(true))
+                            .show(ui, |ui| {
                             text(ui, &t!("library.library_editor.number"), &mut pad.number);
                             point(ui, &t!("library.library_editor.position"), &mut pad.position);
                             point(ui, &t!("library.library_editor.copper_size"), &mut pad.size);
@@ -2155,8 +2486,22 @@ impl App {
                 }
                 let mut remove = None;
                 for (i, g) in def.graphics.iter_mut().enumerate().take(256) {
+                    let reveal = form_reveal == Some(LibraryFormRow::FootprintGraphic(i));
+                    let highlighted = matches!(
+                        canvas_pick,
+                        Some(LibraryPick::FootprintGraphic(i2) | LibraryPick::FootprintGraphicHandle(i2, _))
+                            if i2 == i
+                    );
                     ui.push_id(("footprint-graphic", i), |ui| {
-                        ui.collapsing(t!("library.library_editor.graphic_v0", v0 = i + 1), |ui| {
+                        let title = t!("library.library_editor.graphic_v0", v0 = i + 1);
+                        let label = if highlighted {
+                            egui::RichText::new(title).color(pad_highlight)
+                        } else {
+                            egui::RichText::new(title)
+                        };
+                        egui::CollapsingHeader::new(label)
+                            .open(reveal.then_some(true))
+                            .show(ui, |ui| {
                             graphic(ui, g);
                             if ui
                                 .button(t!("library.library_editor.delete_graphic"))
@@ -2732,5 +3077,148 @@ pub(crate) mod tests {
             def.pins.clear();
             def.graphics.clear();
         }
+    }
+
+    /// Move the pointer over the library editor canvas without pressing buttons.
+    pub(crate) fn library_world_hover(
+        ctx: &egui::Context,
+        app: &mut App,
+        world: Point,
+    ) -> Result<egui::FullOutput, String> {
+        frame(ctx, app, vec![]);
+        let rect = app
+            .library
+            .editor
+            .canvas_rect
+            .ok_or("library canvas was not laid out")?;
+        let at = app.library.editor.camera.screen(canvas::snap(world), rect);
+        Ok(frame(ctx, app, vec![egui::Event::PointerMoved(at)]))
+    }
+
+    /// Count line segments painted inside the library editor canvas this frame.
+    pub(crate) fn library_canvas_line_segments(
+        app: &App,
+        output: &egui::FullOutput,
+    ) -> Result<usize, String> {
+        let rect = library_canvas_clip_rect(app)?;
+        Ok(output
+            .shapes
+            .iter()
+            .filter(|s| rect.intersects(s.clip_rect))
+            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
+            .count())
+    }
+
+    /// Count stroked circles painted inside the library editor canvas this frame.
+    pub(crate) fn library_canvas_circle_strokes(
+        app: &App,
+        output: &egui::FullOutput,
+    ) -> Result<usize, String> {
+        let rect = library_canvas_clip_rect(app)?;
+        Ok(output
+            .shapes
+            .iter()
+            .filter(|s| rect.intersects(s.clip_rect))
+            .filter(|s| {
+                matches!(
+                    s.shape,
+                    egui::Shape::Circle(c) if c.stroke.width > 0.0
+                )
+            })
+            .count())
+    }
+
+    /// Count open paths painted inside the library editor canvas this frame.
+    pub(crate) fn library_canvas_open_paths(
+        app: &App,
+        output: &egui::FullOutput,
+    ) -> Result<usize, String> {
+        let rect = library_canvas_clip_rect(app)?;
+        Ok(output
+            .shapes
+            .iter()
+            .filter(|s| rect.intersects(s.clip_rect))
+            .filter(|s| {
+                matches!(
+                    &s.shape,
+                    egui::Shape::Path(p)
+                        if !p.closed && p.points.len() >= 2 && p.stroke.width > 0.0
+                )
+            })
+            .count())
+    }
+
+    fn library_canvas_clip_rect(app: &App) -> Result<Rect, String> {
+        app.library
+            .editor
+            .canvas_rect
+            .ok_or_else(|| "library canvas was not laid out".into())
+    }
+
+    /// Scroll the wheel over the library canvas center.
+    pub(crate) fn library_canvas_wheel(
+        ctx: &egui::Context,
+        app: &mut App,
+        delta_y: f32,
+    ) -> Result<(), String> {
+        frame(ctx, app, vec![]);
+        let rect = app
+            .library
+            .editor
+            .canvas_rect
+            .ok_or("library canvas was not laid out")?;
+        let center = rect.center();
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(center),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, delta_y),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        Ok(())
+    }
+
+    /// Middle-drag across the library canvas in screen space.
+    pub(crate) fn library_canvas_middle_drag(
+        ctx: &egui::Context,
+        app: &mut App,
+        from: egui::Pos2,
+        to: egui::Pos2,
+    ) -> Result<(), String> {
+        frame(ctx, app, vec![egui::Event::PointerMoved(from)]);
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: from,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for step in [
+            from,
+            egui::pos2((from.x + to.x) / 2.0, (from.y + to.y) / 2.0),
+            to,
+        ] {
+            frame(ctx, app, vec![egui::Event::PointerMoved(step)]);
+        }
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos: to,
+                button: egui::PointerButton::Middle,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        Ok(())
     }
 }

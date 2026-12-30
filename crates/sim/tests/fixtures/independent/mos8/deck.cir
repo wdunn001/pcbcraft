@@ -1,0 +1,9 @@
+* BSIM3 level 8 half supply gate, independent reference deck
+V1 vcc 0 1.8
+VG g 0 0.9
+R1 vcc d 10k
+R2 vcc off 10k
+M1 d g 0 0 NM W=10u L=0.2u
+M2 off 0 0 0 NM W=10u L=0.2u
+.model NM NMOS(LEVEL=8 VERSION=3.3.0 VTH0=0.5)
+.end
