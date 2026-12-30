@@ -6169,6 +6169,7 @@
   "library.drop.default_note": "Added by hand from a download; check the provider's terms",
   "library.drop.not_library": "{file} is not a library file. Drop a symbol file or a footprint file.",
   "library.drop.unreadable": "Could not read {file}: {why}",
+  "library.drop.more_notes": "Other notes: {count}.",
   "cloud.section_title": "Cloud",
   "cloud.browse": "Browse cloud files",
   "cloud.browse.tip": "Open a design stored in your cloud account.",

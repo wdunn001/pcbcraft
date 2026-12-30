@@ -33,6 +33,7 @@ mod layer_shape;
 mod layout;
 mod legalize;
 pub mod library;
+mod library_binary;
 mod machines;
 mod net_names;
 mod net_properties;

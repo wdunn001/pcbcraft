@@ -1767,7 +1767,7 @@ shortcut.add_or_remove_an_object = Añadir un objeto a la selección o quitarlo
 shortcut.keys.shift_click = Mayús+clic
 shortcut.keys.ctrl_click = Ctrl+clic
 shortcut.draw_a_box_and_select = Dibujar un recuadro y seleccionar lo que toque
-shortcut.keys.drag_on_empty_canvas = Arrastrar en lienzo vacío
+shortcut.keys.drag_on_empty_canvas = Arrastre en lienzo vacío
 shortcut.measure_tool_click_two_points = Herramienta Medir: haz clic en dos puntos para leer la distancia
 shortcut.open_the_symbol_palette = Abrir la paleta de símbolos
 shortcut.context.schematic_tab = pestaña esquemático
@@ -1782,7 +1782,7 @@ shortcut.delete_every_selected_object = Borrar todos los objetos seleccionados
 shortcut.return_to_the_select_tool = Volver a la herramienta Seleccionar y cerrar paletas abiertas
 shortcut.pan_the_view = Desplazar la vista
 shortcut.keys.middle_drag = Arrastre con botón central
-shortcut.keys.space_drag = Mantén Espacio y arrastra
+shortcut.keys.space_drag = Arrastre con Espacio
 shortcut.zoom_the_view = Zoom de la vista
 shortcut.keys.scroll = Rueda
 
