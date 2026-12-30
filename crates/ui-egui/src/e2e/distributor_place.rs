@@ -28,7 +28,7 @@ impl HttpClient for DigiKeyRecorded {
                     .to_vec(),
             )
         } else if request.url.contains("/search/keyword") {
-            let body = if request.body.windows(6).any(|w| w == b"NE555P") {
+            let body: &[u8] = if request.body.windows(6).any(|w| w == b"NE555P") {
                 include_bytes!(
                     "../../../library/tests/fixtures/sources/digikey_search_variations.json"
                 )
