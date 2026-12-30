@@ -13,12 +13,13 @@ pcbcraft-io = 301
 pcbcraft-engine = 54
 pcbcraft-mcp = 0
 pcbcraft-ui-egui = 0
-pcbcraft-assistant = 124
+pcbcraft-assistant = 115
 pcbcraft-calc = 15
 pcbcraft-plugin-firmware-target = 18
 pcbcraft-plugin-sdk = 11
 pcbcraft-portal = 272
 pcbcraft-publication = 116
+xtask-data = 1
 
 # Traits and registries that do not have a contract block yet.
 # The doc pass for each one deletes its line.
