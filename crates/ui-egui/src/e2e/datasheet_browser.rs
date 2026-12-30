@@ -463,6 +463,26 @@ fn a_newcomer_cannot_attach_a_drop_after_leaving_the_library_reader() -> Result<
 }
 
 #[test]
+fn a_newcomer_leaves_the_library_reader_from_the_library_menu() -> Result<(), String> {
+    let (ctx, mut app) = browser_app();
+    use_test_page_store(BTreeMap::new());
+    app.open_datasheet(&ctx, "https://example.com/maker.pdf".to_owned());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.library_link_out_on_screen(),
+        "the reader covers the Sources page"
+    );
+    authoring::tests::open_page(&ctx, &mut app, "Library sources")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.libws.page == Page::Sources && !app.library_link_out_on_screen(),
+        "Library > Library sources shows the sources in place of the reader"
+    );
+    clear_test_page_store();
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_cannot_attach_a_drop_after_switching_to_schematic() -> Result<(), String> {
     let (ctx, mut app) = browser_app();
     use_test_page_store(BTreeMap::new());

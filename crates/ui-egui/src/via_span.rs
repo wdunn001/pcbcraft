@@ -8,31 +8,30 @@ use pcbcraft_doc::Layer;
 /// Read-only facts about a via's span, for the properties rows.
 pub(crate) fn via_span_rows(project: &Project, via: &pcbcraft_doc::Via) -> Vec<(String, String)> {
     let (upper, lower) = project.via_span(via);
-    let rows = vec![
+    vec![
         (
-            "Span".to_string(),
-            format!(
-                "{} to {}",
-                project.layer_name(upper),
-                project.layer_name(lower)
+            t!("board.via_span.span_label"),
+            t!(
+                "board.via_span.layers_range",
+                from = project.layer_name(upper),
+                to = project.layer_name(lower)
             ),
         ),
         (
-            "Kind".to_string(),
+            t!("board.via_span.kind_label"),
             project.via_kind(via).label().to_string(),
         ),
-    ];
-    rows
+    ]
 }
 
 /// Plain sentence for the board tree line of a via.
 pub(crate) fn via_tree_span(project: &Project, via: &pcbcraft_doc::Via) -> String {
     let (upper, lower) = project.via_span(via);
-    format!(
-        "{} to {} · {}",
-        project.layer_name(upper),
-        project.layer_name(lower),
-        project.via_kind(via).label()
+    t!(
+        "board.via_span.tree_line",
+        from = project.layer_name(upper),
+        to = project.layer_name(lower),
+        kind = project.via_kind(via).label()
     )
 }
 
@@ -58,10 +57,13 @@ impl App {
             .collect();
         let mut pick: Option<(Layer, Layer)> = None;
         ui.add_space(8.0);
-        ui.label(crate::fonts::section_caption("COPPER SPAN").color(self.muted()));
+        ui.label(
+            crate::fonts::section_caption(t!("board.via_span.copper_span_section"))
+                .color(self.muted()),
+        );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label("Start layer");
+            ui.label(t!("board.via_span.start_layer"));
             egui::ComboBox::from_id_salt(("via_span_start", id))
                 .selected_text(name(cur_from))
                 .show_ui(ui, |ui| {
@@ -81,12 +83,10 @@ impl App {
                 })
                 .response
                 .named(&t!("a11y.start_layer"))
-                .on_hover_text(
-                    "The upper copper layer this via touches. Through spans both outer layers; blind stops on an outer layer; buried stays inside; micro is a shallow laser-drilled blind. Only allowed layers are listed.",
-                );
+                .on_hover_text(t!("board.via_span.start_layer.tip"));
         });
         ui.horizontal(|ui| {
-            ui.label("End layer");
+            ui.label(t!("board.via_span.end_layer"));
             egui::ComboBox::from_id_salt(("via_span_end", id))
                 .selected_text(name(cur_to))
                 .show_ui(ui, |ui| {
@@ -96,17 +96,14 @@ impl App {
                         }
                     }
                 })
-                .response.named(&t!("a11y.end_layer"))
-                .on_hover_text(
-                    "The lower copper layer this via touches. Only ends that fit the start layer are listed.",
-                );
+                .response
+                .named(&t!("a11y.end_layer"))
+                .on_hover_text(t!("board.via_span.end_layer.tip"));
         });
         ui.add_space(4.0);
         if let Some(note) = pcbcraft_rules::via_aspect_warning(&self.project, &via) {
             ui.label(crate::fonts::caption(note).color(Color32::from_rgb(220, 160, 40)))
-                .on_hover_text(
-                    "Deep, narrow holes plate unevenly. Use a wider drill or a shorter span.",
-                );
+                .on_hover_text(t!("board.via_span.aspect_warning.tip"));
         }
         ui.add_space(6.0);
         if let Some((a, b)) = pick {
@@ -120,7 +117,9 @@ impl App {
     /// Board-level list of spans a via may use, with add and remove.
     pub(crate) fn via_spans_section(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label(crate::fonts::section_caption("VIA SPANS").color(self.muted()));
+        ui.label(
+            crate::fonts::section_caption(t!("board.via_span.spans_section")).color(self.muted()),
+        );
         ui.add_space(4.0);
         let allowed = self.project.allowed_via_spans();
         let extra = self.project.board.via_spans.clone();
@@ -128,17 +127,15 @@ impl App {
         for (a, b) in &allowed {
             let custom = extra.contains(&(a.index(), b.index()));
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} to {}",
-                    self.project.layer_name(*a),
-                    self.project.layer_name(*b)
+                ui.label(t!(
+                    "board.via_span.layers_range",
+                    from = self.project.layer_name(*a),
+                    to = self.project.layer_name(*b)
                 ));
                 if custom
                     && ui
-                        .tap_button("Remove")
-                        .on_hover_text(
-                            "Stop allowing vias on this span. Refused while a via uses it.",
-                        )
+                        .tap_button(t!("board.via_span.remove"))
+                        .on_hover_text(t!("board.via_span.remove.tip"))
                         .clicked()
                 {
                     remove = Some((*a, *b));
@@ -164,8 +161,8 @@ impl App {
                     })
                     .response
                     .named(&t!("a11y.new_span_start_layer"))
-                    .on_hover_text("Upper layer of the new span.");
-                ui.label("to");
+                    .on_hover_text(t!("board.via_span.add_from.tip"));
+                ui.label(t!("board.via_span.to"));
                 egui::ComboBox::from_id_salt("via_span_add_to")
                     .selected_text(self.project.layer_name(layers[y]))
                     .show_ui(ui, |ui| {
@@ -175,14 +172,12 @@ impl App {
                     })
                     .response
                     .named(&t!("a11y.new_span_end_layer"))
-                    .on_hover_text("Lower layer of the new span.");
+                    .on_hover_text(t!("board.via_span.add_to.tip"));
             });
             ui.data_mut(|d| d.insert_temp(key, (x, y)));
             if ui
-                .button("Allow span")
-                .on_hover_text(
-                    "Let vias run between these two layers. The start must be above the end.",
-                )
+                .button(t!("board.via_span.allow_span"))
+                .on_hover_text(t!("board.via_span.allow_span.tip"))
                 .clicked()
             {
                 self.run(
@@ -211,28 +206,9 @@ impl App {
 
 #[cfg(test)]
 mod tooltip_copy_tests {
-    const SOURCE: &str = include_str!("via_span.rs");
-
-    fn via_start_layer_hover_text() -> Result<String, String> {
-        let after = SOURCE
-            .split(".named(&t!(\"a11y.start_layer\"))")
-            .nth(1)
-            .ok_or("via start-layer named() call missing".to_string())?;
-        let after_call = after
-            .split(".on_hover_text(")
-            .nth(1)
-            .ok_or("via start-layer on_hover_text missing".to_string())?;
-        let literal = after_call.trim_start();
-        let body = literal
-            .strip_prefix('"')
-            .and_then(|rest| rest.find('"').map(|end| &rest[..end]))
-            .ok_or("via start-layer tip should be a string literal".to_string())?;
-        Ok(body.to_string())
-    }
-
     #[test]
     fn via_start_layer_tip_names_copper_and_drilled_micro_vias() -> Result<(), String> {
-        let tip = via_start_layer_hover_text()?;
+        let tip = pcbcraft_text::lookup("board.via_span.start_layer.tip", &[]);
         if !tip.contains("upper copper layer") {
             return Err("via start-layer tip should name copper".to_string());
         }

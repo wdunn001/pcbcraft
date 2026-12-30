@@ -210,7 +210,7 @@ fn state_dot(ui: &mut egui::Ui, phase: Phase, failed: bool, word: &str) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(12.0, 16.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 4.0, colour);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, word));
-    response.on_hover_text(format!("{word}. {}", text::state_tip()));
+    response.on_hover_text(format!("{0}. {1}", word, text::state_tip()));
 }
 
 fn header(app: &mut App, ui: &mut egui::Ui) {

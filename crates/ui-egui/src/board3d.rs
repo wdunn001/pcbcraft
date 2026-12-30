@@ -11,7 +11,8 @@
 
 use super::*;
 use egui::{Pos2, Sense};
-use pcbcraft_io::{BoardMesh, MeshLayers, ModelStatus, PartKind, board_mesh_with_dir};
+use pcbcraft_geom::Point;
+use pcbcraft_io::{BoardMesh, MeshLayers, MeshPart, ModelStatus, PartKind, board_mesh_with_dir};
 use std::path::Path;
 
 mod model_cache;
@@ -26,6 +27,34 @@ const NEAR: f64 = 0.01;
 /// The default angle: isometric from the front-left, a little above the board.
 const FIT_YAW: f64 = -3.0 * std::f64::consts::FRAC_PI_4;
 const FIT_PITCH: f64 = 0.62;
+/// Preset yaw for Top, Bottom and Front views.
+pub(crate) const VIEW_CARDINAL_YAW: f64 = -std::f64::consts::FRAC_PI_2;
+pub(crate) const VIEW_TOP_PITCH: f64 = 1.5;
+pub(crate) const VIEW_BOTTOM_PITCH: f64 = -1.5;
+pub(crate) const VIEW_FRONT_PITCH: f64 = 0.0;
+
+/// Signed shortest difference between two yaw values in radians.
+fn yaw_delta(a: f64, b: f64) -> f64 {
+    let mut d = (a - b).rem_euclid(std::f64::consts::TAU);
+    if d > std::f64::consts::PI {
+        d -= std::f64::consts::TAU;
+    }
+    d
+}
+
+/// RGB of the 3D board outline edge for the active theme.
+fn theme_board_edge(ctx: &egui::Context) -> [u8; 3] {
+    let canvas = if ctx.global_style().visuals.dark_mode {
+        crate::theme::CanvasColors::DARK
+    } else {
+        crate::theme::CanvasColors::LIGHT
+    };
+    [
+        canvas.board_edge.r(),
+        canvas.board_edge.g(),
+        canvas.board_edge.b(),
+    ]
+}
 
 fn sub(a: V, b: V) -> V {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -59,8 +88,14 @@ pub(crate) struct View3d {
     pub yaw: f64,
     pub pitch: f64,
     pub dist: f64,
+    /// Camera distance after the last Fit; zoom readout is relative to this.
+    pub(crate) fit_dist: f64,
     pub target: V,
     mesh: Option<(u64, BoardMesh)>,
+    /// View-only gold rim; rebuilt with the mesh, not part of engine output.
+    outline_band: Option<MeshPart>,
+    /// Carved outer rings used for the rim and ground shadow.
+    pub(crate) outline_rings: Vec<Vec<Point>>,
     /// Model files read off the UI thread; see `board3d/model_cache.rs`.
     models: ModelCache,
     /// How many finished loads the current mesh already includes.
@@ -72,8 +107,16 @@ pub(crate) struct View3d {
     pub(crate) notes_open: bool,
     /// Whether part marking text is drawn on the top of bodies.
     pub(crate) show_marking: bool,
+    /// Whether component bodies are drawn.
+    pub(crate) show_bodies: bool,
+    pub(crate) show_copper: bool,
+    pub(crate) show_mask: bool,
+    pub(crate) show_silk: bool,
     /// Whether the current mesh was built with part marking.
     mesh_marking: bool,
+    mesh_layers: [bool; 4],
+    /// The drag hint at the bottom of the viewport hides after the first orbit drag.
+    pub(crate) hint_seen: bool,
     /// Set by the Enclosure toggle; the app runs `board.enclosure.set_view` with it.
     pub(crate) enclosure_visible_request: Option<bool>,
     /// Where the viewport was painted last frame, so tests and picking agree.
@@ -84,6 +127,9 @@ pub(crate) struct View3d {
     pub(crate) start_angle: Option<(f64, f64)>,
     /// Keep the camera when the mesh is rebuilt after an edit, instead of fitting it again.
     pub keep_camera: bool,
+    /// Last picture pixels from [`picture`], for tests that read the cached paint path.
+    #[cfg(test)]
+    pub(crate) last_picture: Option<egui::ColorImage>,
 }
 
 /// A rendered picture with its key; `TextureHandle` has no `Debug`.
@@ -97,7 +143,7 @@ impl std::fmt::Debug for Held {
 
 /// Everything the picture depends on; equal keys mean the image can be reused.
 #[derive(Clone, Debug, PartialEq)]
-struct FrameKey {
+pub(crate) struct FrameKey {
     revision: u64,
     model_gen: u64,
     camera: [f64; 6],
@@ -105,9 +151,11 @@ struct FrameKey {
     ss: usize,
     selected: Option<Id>,
     gold: bool,
+    edge: [u8; 3],
     mask: [u8; 3],
     silk: [u8; 3],
     marking: bool,
+    layers: [bool; 4],
 }
 impl View3d {
     /// A view whose converted models are cached below the session's settings
@@ -135,20 +183,31 @@ impl Default for View3d {
             yaw: FIT_YAW,
             pitch: FIT_PITCH,
             dist: 100.0,
+            fit_dist: 100.0,
             target: [0.0; 3],
             mesh: None,
+            outline_band: None,
+            outline_rings: Vec::new(),
             models: ModelCache::memory_only(),
             model_gen: 0,
             notes: Default::default(),
             error: None,
             notes_open: false,
             show_marking: true,
+            show_bodies: true,
+            show_copper: true,
+            show_mask: true,
+            show_silk: true,
             mesh_marking: true,
+            mesh_layers: [true; 4],
+            hint_seen: false,
             enclosure_visible_request: None,
             rect: Rect::NOTHING,
             frame: None,
             start_angle: None,
             keep_camera: false,
+            #[cfg(test)]
+            last_picture: None,
         }
     }
 }
@@ -180,8 +239,36 @@ impl BenchBasis {
     }
 }
 
-/// Headless render entry for performance tests.
-pub fn bench_render(mesh: &BoardMesh, basis: &BenchBasis, w: usize, h: usize) -> egui::ColorImage {
+/// View outline data for headless renders and performance tests.
+pub struct BenchOutline {
+    /// Carved outline band mesh, merged from [`Self::rings`] when non-empty.
+    pub band: Option<MeshPart>,
+    /// Board outline rings in millimetres, from `board_carved_outline_rings`.
+    pub rings: Vec<Vec<Point>>,
+    /// Board slab thickness in millimetres.
+    pub thickness: f64,
+}
+
+/// Builds the carved outline band the live 3D tab uses.
+pub fn bench_outline(project: &Project) -> Result<BenchOutline, String> {
+    let thickness = project.board.thickness;
+    let rings = pcbcraft_io::board_carved_outline_rings(project)?;
+    let band = raster::merge_outline_bands(&rings, thickness);
+    Ok(BenchOutline {
+        band,
+        rings,
+        thickness,
+    })
+}
+
+/// Headless render entry for performance tests, including the view outline band.
+pub fn bench_render(
+    mesh: &BoardMesh,
+    basis: &BenchBasis,
+    w: usize,
+    h: usize,
+    outline: &BenchOutline,
+) -> egui::ColorImage {
     raster::render(
         mesh,
         basis.inner(),
@@ -189,12 +276,42 @@ pub fn bench_render(mesh: &BoardMesh, basis: &BenchBasis, w: usize, h: usize) ->
         h,
         &raster::Look {
             gold: false,
+            edge: [
+                crate::theme::CanvasColors::DARK.board_edge.r(),
+                crate::theme::CanvasColors::DARK.board_edge.g(),
+                crate::theme::CanvasColors::DARK.board_edge.b(),
+            ],
             selected: None,
             ss: 2,
             mask: raster::MASK_SRGB,
             silk: raster::SILK_SRGB,
+            show_mask: true,
+        },
+        raster::ViewOutline {
+            band: outline.band.as_ref(),
+            top_rings: &outline.rings,
+            thickness: outline.thickness,
         },
     )
+}
+
+/// Largest backdrop darkening from the ground shadow between two same-size pictures.
+///
+/// Only pixels that differ between the two images count, so a camera nudge cannot
+/// masquerade as a shadow when the shadow paint path is turned off.
+#[cfg(test)]
+pub(crate) fn backdrop_shadow_luminance_gain(
+    with: &egui::ColorImage,
+    without: &egui::ColorImage,
+) -> i32 {
+    let lum = |p: &egui::Color32| i32::from(p.r()) + i32::from(p.g()) + i32::from(p.b());
+    with.pixels
+        .iter()
+        .zip(without.pixels.iter())
+        .filter(|(shadowed, plain)| shadowed != plain)
+        .map(|(shadowed, plain)| lum(plain) - lum(shadowed))
+        .max()
+        .unwrap_or(0)
 }
 
 impl View3d {
@@ -300,18 +417,92 @@ impl View3d {
         }
         best
     }
+    /// Triangles in the view-only outline band after the last mesh refresh.
+    #[cfg(test)]
+    pub(crate) fn outline_band_triangles(&self) -> usize {
+        self.outline_band
+            .as_ref()
+            .map(|p| p.indices.len() / 3)
+            .unwrap_or(0)
+    }
+
+    /// What the cached picture was keyed on, for tests that check invalidation.
+    #[cfg(test)]
+    pub(crate) fn held_frame_key(&self) -> Option<FrameKey> {
+        self.frame.as_ref().map(|Held(k, _)| k.clone())
+    }
+
+    /// Whether the view has a cached picture after the last paint.
+    #[cfg(test)]
+    pub(crate) fn has_cached_picture(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    /// Highlight id stored in the cached picture key, for end-to-end selection checks.
+    #[cfg(test)]
+    pub(crate) fn cached_picture_selection(&self) -> Option<Id> {
+        self.frame.as_ref().and_then(|Held(k, _)| k.selected)
+    }
+
+    /// Drop a cached viewport picture so the next paint picks up new selection or layers.
+    pub(crate) fn invalidate_picture(&mut self) {
+        self.frame = None;
+    }
+
+    /// Paints through [`render_picture_image`], the same helper as the viewport cache in [`picture`].
+    #[cfg(test)]
+    pub(crate) fn themed_picture(
+        &self,
+        ctx: &egui::Context,
+        env: &Env<'_>,
+        size: [usize; 2],
+        include_shadow: bool,
+        include_band: bool,
+    ) -> Option<egui::ColorImage> {
+        render_picture_image(
+            self,
+            ctx,
+            env,
+            size,
+            1,
+            OutlinePaint {
+                shadow: include_shadow,
+                band: include_band,
+            },
+        )
+    }
+
     /// The picture the view would rest on at this size, for tests that read colours.
     #[cfg(test)]
-    pub(crate) fn still_picture(&self, w: usize, h: usize) -> Option<egui::ColorImage> {
+    pub(crate) fn still_picture(
+        &self,
+        w: usize,
+        h: usize,
+        edge: [u8; 3],
+        board_thickness: f64,
+    ) -> Option<egui::ColorImage> {
         let (_, mesh) = self.mesh.as_ref()?;
         let look = raster::Look {
             gold: true,
+            edge,
             selected: None,
             ss: 1,
             mask: raster::MASK_SRGB,
             silk: raster::SILK_SRGB,
+            show_mask: self.show_mask,
         };
-        Some(raster::render(mesh, &self.basis(), w, h, &look))
+        Some(raster::render(
+            mesh,
+            &self.basis(),
+            w,
+            h,
+            &look,
+            raster::ViewOutline {
+                band: self.outline_band.as_ref(),
+                top_rings: &self.outline_rings,
+                thickness: board_thickness,
+            },
+        ))
     }
     /// Why the mesh could not be built, if it could not.
     pub(crate) fn build_error(&self) -> Option<String> {
@@ -403,6 +594,7 @@ impl View3d {
             ];
             let diag = dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1.0);
             self.dist = diag * 1.45;
+            self.fit_dist = self.dist;
         }
         self.yaw = FIT_YAW;
         self.pitch = FIT_PITCH;
@@ -418,18 +610,38 @@ impl View3d {
         let project = env.project;
         let revision = env.revision;
         let generation = self.models.generation();
+        let layers = [
+            self.show_bodies,
+            self.show_copper,
+            self.show_mask,
+            self.show_silk,
+        ];
         let same_design = self.mesh.as_ref().is_some_and(|(r, _)| *r == revision);
-        if same_design && self.model_gen == generation && self.mesh_marking == self.show_marking {
+        if same_design
+            && self.model_gen == generation
+            && self.mesh_marking == self.show_marking
+            && self.mesh_layers == layers
+        {
             return;
         }
         let had_mesh = self.mesh.is_some();
         let layers = MeshLayers {
+            copper: self.show_copper,
+            mask: self.show_mask,
+            silk: self.show_silk,
+            bodies: self.show_bodies,
             marking: self.show_marking,
             ..MeshLayers::default()
         };
         match board_mesh_with_dir(project, layers, env.design_dir) {
             Ok(mut mesh) => {
                 self.mesh_marking = self.show_marking;
+                self.mesh_layers = [
+                    self.show_bodies,
+                    self.show_copper,
+                    self.show_mask,
+                    self.show_silk,
+                ];
                 if let Some(enc) = &project.board.enclosure
                     && let Err(why) =
                         pcbcraft_io::append_enclosure_parts(&mut mesh.parts, project, enc)
@@ -450,6 +662,10 @@ impl View3d {
                         *message = line;
                     }
                 }
+                let thickness = project.board.thickness;
+                self.outline_rings =
+                    pcbcraft_io::board_carved_outline_rings(project).unwrap_or_default();
+                self.outline_band = raster::merge_outline_bands(&self.outline_rings, thickness);
                 self.mesh = Some((revision, mesh));
                 if !same_design && !(self.keep_camera && had_mesh) {
                     self.fit();
@@ -461,14 +677,67 @@ impl View3d {
             }
             Err(e) => {
                 self.mesh = None;
+                self.outline_band = None;
+                self.outline_rings.clear();
                 self.error = Some(e);
             }
         }
     }
     /// Orbit by a pointer drag in screen points.
     pub(crate) fn orbit(&mut self, dx: f64, dy: f64) {
+        self.hint_seen = true;
         self.yaw -= dx * 0.01;
         self.pitch = (self.pitch + dy * 0.01).clamp(-1.5, 1.5);
+    }
+
+    /// Which preset the floating view control should show (0 isometric through 3 front).
+    pub(crate) fn view_angle_preset(&self) -> Option<usize> {
+        const EPS: f64 = 0.02;
+        if yaw_delta(self.yaw, VIEW_CARDINAL_YAW).abs() < EPS
+            && (self.pitch - VIEW_TOP_PITCH).abs() < EPS
+        {
+            Some(1)
+        } else if yaw_delta(self.yaw, VIEW_CARDINAL_YAW).abs() < EPS
+            && (self.pitch - VIEW_BOTTOM_PITCH).abs() < EPS
+        {
+            Some(2)
+        } else if yaw_delta(self.yaw, VIEW_CARDINAL_YAW).abs() < EPS && self.pitch.abs() < EPS {
+            Some(3)
+        } else if yaw_delta(self.yaw, FIT_YAW).abs() < EPS && (self.pitch - FIT_PITCH).abs() < EPS {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn set_view_angle(&mut self, index: usize) {
+        self.yaw = match index {
+            1..=3 => VIEW_CARDINAL_YAW,
+            _ => FIT_YAW,
+        };
+        self.pitch = match index {
+            1 => VIEW_TOP_PITCH,
+            2 => VIEW_BOTTOM_PITCH,
+            3 => VIEW_FRONT_PITCH,
+            _ => FIT_PITCH,
+        };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mesh_includes_layer(&self, kind: PartKind) -> bool {
+        self.mesh
+            .as_ref()
+            .is_some_and(|(_, m)| m.parts.iter().any(|p| p.kind == kind))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn body_part_count(&self) -> usize {
+        self.mesh.as_ref().map_or(0, |(_, m)| {
+            m.parts
+                .iter()
+                .filter(|p| p.kind == pcbcraft_io::PartKind::Body)
+                .count()
+        })
     }
     fn pan(&mut self, dx: f64, dy: f64, rect: Rect) {
         let b = self.basis();
@@ -483,7 +752,7 @@ impl View3d {
             *t += m;
         }
     }
-    fn zoom(&mut self, scroll: f64) {
+    pub(crate) fn zoom(&mut self, scroll: f64) {
         self.dist = (self.dist * (-scroll * 0.002).exp()).clamp(1.0, 5000.0);
     }
 }
@@ -553,6 +822,74 @@ fn project_colour(project: &Project, key: &str, default: [u8; 3]) -> [u8; 3] {
 /// Largest side of the rendered picture in pixels; 2048 is the smallest texture limit in use.
 const MAX_PICTURE_SIDE: usize = 2048;
 
+/// Whether the view-only outline band and ground shadow are painted.
+#[derive(Clone, Copy)]
+struct OutlinePaint {
+    shadow: bool,
+    band: bool,
+}
+
+impl Default for OutlinePaint {
+    fn default() -> Self {
+        Self {
+            shadow: true,
+            band: true,
+        }
+    }
+}
+
+fn picture_look(ctx: &egui::Context, env: &Env<'_>) -> raster::Look {
+    let gold = {
+        let f = env.project.board.finish.to_ascii_uppercase();
+        f.contains("ENIG") || f.contains("GOLD")
+    };
+    raster::Look {
+        gold,
+        edge: theme_board_edge(ctx),
+        selected: env.selected,
+        ss: 1,
+        mask: project_colour(env.project, "mask_colour", raster::MASK_SRGB),
+        silk: project_colour(env.project, "silk_colour", raster::SILK_SRGB),
+        show_mask: true,
+    }
+}
+
+fn render_picture_image(
+    view: &View3d,
+    ctx: &egui::Context,
+    env: &Env<'_>,
+    size: [usize; 2],
+    ss: usize,
+    outline: OutlinePaint,
+) -> Option<egui::ColorImage> {
+    let (_, mesh) = view.mesh.as_ref()?;
+    let mut look = picture_look(ctx, env);
+    look.ss = ss.max(1);
+    look.show_mask = view.show_mask;
+    let top_rings = if outline.shadow {
+        view.outline_rings.as_slice()
+    } else {
+        &[]
+    };
+    let band = if outline.band {
+        view.outline_band.as_ref()
+    } else {
+        None
+    };
+    Some(raster::render(
+        mesh,
+        &view.basis(),
+        size[0],
+        size[1],
+        &look,
+        raster::ViewOutline {
+            band,
+            top_rings,
+            thickness: env.project.board.thickness,
+        },
+    ))
+}
+
 /// Render the mesh for the current camera, reusing the last picture while
 /// nothing it depends on has changed.
 ///
@@ -581,12 +918,17 @@ fn picture(
     if size[0] < 8 || size[1] < 8 {
         return None;
     }
-    let gold = {
-        let f = env.project.board.finish.to_ascii_uppercase();
-        f.contains("ENIG") || f.contains("GOLD")
-    };
-    let mask = project_colour(env.project, "mask_colour", raster::MASK_SRGB);
-    let silk = project_colour(env.project, "silk_colour", raster::SILK_SRGB);
+    let look = picture_look(ctx, env);
+    let edge = look.edge;
+    let gold = look.gold;
+    let mask = look.mask;
+    let silk = look.silk;
+    let layer_flags = [
+        view.show_bodies,
+        view.show_copper,
+        view.show_mask,
+        view.show_silk,
+    ];
     let key = FrameKey {
         revision,
         model_gen: view.model_gen,
@@ -602,29 +944,22 @@ fn picture(
         ss: if moving { 1 } else { 2 },
         selected: env.selected,
         gold,
+        edge,
         mask,
         silk,
         marking: view.mesh_marking,
+        layers: layer_flags,
     };
     if let Some(Held(held, tex)) = &view.frame
         && *held == key
     {
         return Some(tex.id());
     }
-    let (_, mesh) = view.mesh.as_ref()?;
-    let image = raster::render(
-        mesh,
-        &view.basis(),
-        size[0],
-        size[1],
-        &raster::Look {
-            gold,
-            selected: env.selected,
-            ss: key.ss,
-            mask,
-            silk,
-        },
-    );
+    let image = render_picture_image(view, ctx, env, size, key.ss, OutlinePaint::default())?;
+    #[cfg(test)]
+    {
+        view.last_picture = Some(image.clone());
+    }
     let tex = match view.frame.take() {
         Some(Held(_, mut tex)) => {
             tex.set(image, egui::TextureOptions::LINEAR);
@@ -682,14 +1017,6 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
         });
     }
     ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new(t!("board.board3d.drag_to_turn_the_board"))
-                .font(crate::fonts::Role::Caption.font())
-                .color(env.muted),
-        );
-    });
     if let Some(e) = &view.error {
         ui.label(t!("board.board3d.the_3d_view_could_not", e = e));
     }
@@ -768,19 +1095,18 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
         // What the mesh builder had to leave out, such as holes it could not cut.
         for line in view.mesh.iter().flat_map(|(_, mesh)| &mesh.warnings) {
             ui.label(
-                egui::RichText::new(format!("· {line}"))
+                egui::RichText::new(t!("board.board3d.mesh_warning", line = line.as_str()))
                     .font(crate::fonts::Role::Caption.font())
                     .color(env.muted),
             );
         }
         if kept.len() > 3 {
+            let bullet = t!("board.holes_section.text");
+            let missing = t!("board.board3d.models_missing", n = kept.len());
             ui.label(
-                egui::RichText::new(format!(
-                    "· {}",
-                    t!("board.board3d.models_missing", n = kept.len())
-                ))
-                .font(crate::fonts::Role::Caption.font())
-                .color(env.muted),
+                egui::RichText::new(format!("{0} {1}", bullet, missing))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(env.muted),
             );
             let label = if view.notes_open {
                 t!("board.board3d.models_hide")
@@ -906,6 +1232,322 @@ mod tests {
     use super::*;
 
     #[test]
+    fn isometric_stays_highlighted_after_four_quarter_turns() {
+        let mut view = View3d::default();
+        view.fit();
+        assert_eq!(view.view_angle_preset(), Some(0));
+        for _ in 0..4 {
+            view.yaw = (view.yaw + std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU);
+        }
+        assert_eq!(
+            view.view_angle_preset(),
+            Some(0),
+            "quarter turns wrap in yaw so the isometric preset still matches"
+        );
+    }
+
+    #[test]
+    fn the_picture_cache_redraws_when_the_active_theme_changes() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..View3d::default()
+        };
+        view.fit();
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 160.0));
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "the mesh should paint"
+        );
+        let dark_edge = view
+            .held_frame_key()
+            .ok_or("the first paint should cache a frame")?
+            .edge;
+        crate::theme::apply(&ctx, &crate::theme::Tokens::LIGHT);
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "a theme change should still paint"
+        );
+        let light_edge = view
+            .held_frame_key()
+            .ok_or("the second paint should replace the cache")?
+            .edge;
+        assert_ne!(
+            dark_edge, light_edge,
+            "the cache key should follow the active theme edge token"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_picture_cache_redraws_when_a_layer_is_hidden() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            show_copper: true,
+            mesh_layers: [true, true, true, true],
+            ..View3d::default()
+        };
+        view.fit();
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 160.0));
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        assert!(picture(&mut view, &ctx, rect, &env, false).is_some());
+        let on = view
+            .held_frame_key()
+            .ok_or("copper on should cache")?
+            .layers;
+        view.show_copper = false;
+        view.mesh_layers[1] = false;
+        assert!(picture(&mut view, &ctx, rect, &env, false).is_some());
+        let off = view
+            .held_frame_key()
+            .ok_or("copper off should cache")?
+            .layers;
+        assert_ne!(on, off, "hiding copper should change the cache key");
+        Ok(())
+    }
+
+    #[test]
+    fn the_frame_edge_colour_follows_the_active_theme() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..View3d::default()
+        };
+        view.fit();
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        let dark_img =
+            render_picture_image(&view, &ctx, &env, [200, 160], 1, OutlinePaint::default())
+                .ok_or("render dark")?;
+        crate::theme::apply(&ctx, &crate::theme::Tokens::LIGHT);
+        let light_img =
+            render_picture_image(&view, &ctx, &env, [200, 160], 1, OutlinePaint::default())
+                .ok_or("render light")?;
+        let changed = dark_img
+            .pixels
+            .iter()
+            .zip(light_img.pixels.iter())
+            .filter(|(left, right)| left != right)
+            .count();
+        assert!(
+            changed > 40,
+            "switching the active theme should change painted outline pixels through picture_look"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_picture_function_paints_the_ground_shadow() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..View3d::default()
+        };
+        view.fit();
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(240.0, 200.0));
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "picture should paint a board frame"
+        );
+        let with = view
+            .last_picture
+            .clone()
+            .ok_or("picture should keep its pixels for tests")?;
+        view.outline_rings.clear();
+        view.frame = None;
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "picture should repaint after the rings are cleared"
+        );
+        let without = view
+            .last_picture
+            .clone()
+            .ok_or("the second picture should keep pixels")?;
+        let gain = backdrop_shadow_luminance_gain(&with, &without);
+        assert!(
+            gain > 3,
+            "picture should darken a backdrop pixel when carved rings drive the ground shadow"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_picture_function_paints_the_outline_band() -> Result<(), String> {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..View3d::default()
+        };
+        view.fit();
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(240.0, 200.0));
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "picture should paint a board frame with the outline band"
+        );
+        let with = view
+            .last_picture
+            .clone()
+            .ok_or("picture should keep its pixels for tests")?;
+        view.outline_band = None;
+        view.frame = None;
+        assert!(
+            picture(&mut view, &ctx, rect, &env, false).is_some(),
+            "picture should repaint after the outline band is removed"
+        );
+        let without = view
+            .last_picture
+            .clone()
+            .ok_or("the second picture should keep pixels")?;
+        let changed = with
+            .pixels
+            .iter()
+            .zip(without.pixels.iter())
+            .filter(|(left, right)| left != right)
+            .count();
+        assert!(
+            changed > 40,
+            "picture should paint theme edge pixels through the live cache path when the band mesh is present"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_live_render_path_darkens_the_backdrop_when_the_ground_shadow_is_on() -> Result<(), String>
+    {
+        let ctx = egui::Context::default();
+        let mut project = pcbcraft_doc::Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
+        let view = View3d {
+            mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
+            ..View3d::default()
+        };
+        let env = Env {
+            project: &project,
+            revision: 1,
+            selected: None,
+            bg: Color32::BLACK,
+            muted: Color32::GRAY,
+            design_dir: None,
+            message: None,
+        };
+        crate::theme::apply(&ctx, &crate::theme::Tokens::DARK);
+        let with = render_picture_image(&view, &ctx, &env, [240, 200], 1, OutlinePaint::default())
+            .ok_or("render with shadow")?;
+        let without = render_picture_image(
+            &view,
+            &ctx,
+            &env,
+            [240, 200],
+            1,
+            OutlinePaint {
+                shadow: false,
+                band: true,
+            },
+        )
+        .ok_or("render without shadow")?;
+        let gain = backdrop_shadow_luminance_gain(&with, &without);
+        assert!(
+            gain > 3,
+            "render_picture_image should darken a backdrop pixel beside the board when top rings are painted"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_target_projects_to_the_centre_and_a_ray_returns_to_it() {
         let view = View3d {
             target: [10.0, 20.0, 0.0],
@@ -932,25 +1574,40 @@ mod tests {
         let text = include_str!("../../../examples/showcase.pcbcraft");
         let project: Project = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mesh = pcbcraft_io::board_mesh(&project, MeshLayers::default())?;
+        let outline_rings = pcbcraft_io::board_carved_outline_rings(&project)?;
+        let outline_band = raster::merge_outline_bands(&outline_rings, project.board.thickness);
         let mut view = View3d {
             mesh: Some((1, mesh)),
+            outline_band,
+            outline_rings,
             ..View3d::default()
         };
         view.fit();
         let basis = view.basis();
         let (_, mesh) = view.mesh.as_ref().ok_or("no mesh")?;
+        let outline = raster::ViewOutline {
+            band: view.outline_band.as_ref(),
+            top_rings: &view.outline_rings,
+            thickness: project.board.thickness,
+        };
         for (name, ss, w, h) in [("still", 2, 940, 780), ("moving", 1, 940, 780)] {
             let look = raster::Look {
                 gold: false,
+                edge: [
+                    crate::theme::CanvasColors::DARK.board_edge.r(),
+                    crate::theme::CanvasColors::DARK.board_edge.g(),
+                    crate::theme::CanvasColors::DARK.board_edge.b(),
+                ],
                 selected: None,
                 ss,
                 mask: raster::MASK_SRGB,
                 silk: raster::SILK_SRGB,
+                show_mask: true,
             };
             let mut best = f64::MAX;
             for _ in 0..12 {
                 let t = pcbcraft_clock::instant_now();
-                std::hint::black_box(raster::render(mesh, &basis, w, h, &look));
+                std::hint::black_box(raster::render(mesh, &basis, w, h, &look, outline.clone()));
                 best = best.min(t.elapsed().as_secs_f64() * 1000.0);
             }
             println!("frame {name}: {best:.1} ms (best of 12)");

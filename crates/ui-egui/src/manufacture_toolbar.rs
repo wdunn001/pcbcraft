@@ -8,7 +8,7 @@
 //! - Tools that are not wired yet stay disabled and their tooltip says why.
 //!
 //! # Dependencies
-//! - crates/ui-egui/src/artifact_rows.rs (`generate_fabrication_files`, `record`)
+//! - crates/ui-egui/src/artifact_rows.rs (`generate_fabrication_files`, `export_artifact`, `record`)
 //! - crates/ui-egui/src/ui_kit/button.rs
 //! - crates/ui-egui/src/plot_viewer.rs (`State::show_preview`)
 //!
@@ -219,23 +219,9 @@ impl App {
     }
 
     fn manufacture_export_selection(&mut self) {
-        let Selection::Artifact(rest) = self.subject.clone() else {
-            return;
-        };
-        let Some(id) = self.manufacture_selected_artifact() else {
-            return;
-        };
-        let directory = self.make_directory();
-        if std::fs::create_dir_all(&directory).is_err() {
-            self.message = t!("status.write_make_files.that_folder_could_not_be");
-            return;
+        if let Some(id) = self.manufacture_selected_artifact() {
+            self.export_artifact(id);
         }
-        self.run(
-            "artifact.export",
-            json!({"id": id, "directory": &directory}),
-        );
-        // The command reports the record id, which `run` takes for an object.
-        self.select_subject(Selection::Artifact(rest));
     }
 
     fn manufacture_run_selection(&mut self) {

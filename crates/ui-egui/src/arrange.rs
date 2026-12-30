@@ -10,53 +10,54 @@
 use super::*;
 use crate::canvas::context::CanvasAct;
 use crate::ui_kit::menu::{Entry, Item};
+use pcbcraft_text::lookup;
 
 /// The most rows or columns the engine accepts in one array.
 pub(super) const ARRAY_MAX: u32 = 64;
 /// Largest pitch, in mm, the engine accepts.
 pub(super) const PITCH_MAX: f64 = 10_000.0;
 
-/// The eight modes of `align.distribute`: menu label, engine mode, tooltip.
+/// The eight modes of `align.distribute`: menu label key, engine mode, tooltip key.
 const MODES: [(&str, &str, &str); 8] = [
     (
-        "Align left",
+        "layout.arrange.align_left",
         "left",
-        "Line the left edges up with the leftmost selected object.",
+        "layout.arrange.align_left.tip",
     ),
     (
-        "Align centres",
+        "layout.arrange.align_centres",
         "center_x",
-        "Line the centres up on one vertical line.",
+        "layout.arrange.align_centres.tip",
     ),
     (
-        "Align right",
+        "layout.arrange.align_right",
         "right",
-        "Line the right edges up with the rightmost selected object.",
+        "layout.arrange.align_right.tip",
     ),
     (
-        "Align top",
+        "layout.arrange.align_top",
         "top",
-        "Line the top edges up with the topmost selected object.",
+        "layout.arrange.align_top.tip",
     ),
     (
-        "Align middles",
+        "layout.arrange.align_middles",
         "center_y",
-        "Line the centres up on one horizontal line.",
+        "layout.arrange.align_middles.tip",
     ),
     (
-        "Align bottom",
+        "layout.arrange.align_bottom",
         "bottom",
-        "Line the bottom edges up with the lowest selected object.",
+        "layout.arrange.align_bottom.tip",
     ),
     (
-        "Distribute horizontally",
+        "layout.arrange.distribute_horizontally",
         "distribute_x",
-        "Space the objects evenly from the leftmost to the rightmost. The two outer ones stay put.",
+        "layout.arrange.distribute_horizontally.tip",
     ),
     (
-        "Distribute vertically",
+        "layout.arrange.distribute_vertically",
         "distribute_y",
-        "Space the objects evenly from the topmost to the lowest. The two outer ones stay put.",
+        "layout.arrange.distribute_vertically.tip",
     ),
 ];
 
@@ -103,7 +104,14 @@ impl App {
     pub(super) fn align_context_rows() -> Vec<Entry<CanvasAct>> {
         MODES
             .into_iter()
-            .map(|(label, mode, tip)| Item::new(CanvasAct::Align(mode), label, tip).into())
+            .map(|(label_key, mode, tip_key)| {
+                Item::new(
+                    CanvasAct::Align(mode),
+                    lookup(label_key, &[]),
+                    lookup(tip_key, &[]),
+                )
+                .into()
+            })
             .collect()
     }
 
@@ -118,7 +126,7 @@ impl App {
     pub(super) fn align_selection(&mut self, mode: &str) {
         let ids = self.selection();
         if ids.len() < 2 {
-            self.message = "Select at least two objects first".into();
+            self.message = t!("layout.arrange.select_two_objects_first");
             return;
         }
         self.run("align.distribute", json!({"ids": ids, "mode": mode}));
@@ -127,7 +135,7 @@ impl App {
     /// Open the array dialog with a pitch just wider than the part.
     pub(super) fn open_array_dialog(&mut self) {
         let Some(source) = self.array_source() else {
-            self.message = "Select a part on the board first".into();
+            self.message = t!("layout.arrange.select_part_on_board_first");
             return;
         };
         if let Some((lo, hi)) = self.bounds_of(source) {
@@ -146,7 +154,7 @@ impl App {
     /// `footprint.array`, `components.reannotate` in ../../engine/src/lib.rs.
     pub(super) fn run_array(&mut self) {
         let Some(source) = self.array_source() else {
-            self.message = "Select a part on the board first".into();
+            self.message = t!("layout.arrange.select_part_on_board_first");
             return;
         };
         let a = &self.edit.arrange;
@@ -192,52 +200,67 @@ impl App {
         let mut open = true;
         let mut go = false;
         let mut cancel = false;
-        egui::Window::new("Array")
+        egui::Window::new(t!("layout.arrange.array_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 let a = &mut self.edit.arrange;
-                egui::Grid::new("array-grid").spacing([16.0, 8.0]).show(ui, |ui| {
-                    ui.label("Rows");
-                    ui.add(egui::DragValue::new(&mut a.rows).range(1..=ARRAY_MAX))
-                        .on_hover_text("How many rows, 1 to 64.");
-                    ui.end_row();
-                    ui.label("Columns");
-                    ui.add(egui::DragValue::new(&mut a.columns).range(1..=ARRAY_MAX))
-                        .on_hover_text("How many columns, 1 to 64.");
-                    ui.end_row();
-                    ui.label("Pitch across (mm)");
-                    ui.add(egui::DragValue::new(&mut a.pitch_x).range(0.1..=PITCH_MAX).speed(0.1))
-                        .on_hover_text("Distance between copies left to right, up to 10000 mm.");
-                    ui.end_row();
-                    ui.label("Pitch down (mm)");
-                    ui.add(egui::DragValue::new(&mut a.pitch_y).range(0.1..=PITCH_MAX).speed(0.1))
-                        .on_hover_text("Distance between copies top to bottom, up to 10000 mm.");
-                    ui.end_row();
-                });
+                egui::Grid::new("array-grid")
+                    .spacing([16.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(t!("layout.arrange.rows"));
+                        ui.add(egui::DragValue::new(&mut a.rows).range(1..=ARRAY_MAX))
+                            .on_hover_text(t!("layout.arrange.rows.tip"));
+                        ui.end_row();
+                        ui.label(t!("layout.arrange.columns"));
+                        ui.add(egui::DragValue::new(&mut a.columns).range(1..=ARRAY_MAX))
+                            .on_hover_text(t!("layout.arrange.columns.tip"));
+                        ui.end_row();
+                        ui.label(t!("layout.arrange.pitch_across"));
+                        ui.add(
+                            egui::DragValue::new(&mut a.pitch_x)
+                                .range(0.1..=PITCH_MAX)
+                                .speed(0.1),
+                        )
+                        .on_hover_text(t!("layout.arrange.pitch_across.tip"));
+                        ui.end_row();
+                        ui.label(t!("layout.arrange.pitch_down"));
+                        ui.add(
+                            egui::DragValue::new(&mut a.pitch_y)
+                                .range(0.1..=PITCH_MAX)
+                                .speed(0.1),
+                        )
+                        .on_hover_text(t!("layout.arrange.pitch_down.tip"));
+                        ui.end_row();
+                    });
                 ui.add_space(6.0);
-                ui.checkbox(&mut a.renumber, "Renumber references")
-                    .on_hover_text(
-                        "Number every part with the same letters 1, 2, 3 by position. Copies are named like R1-2 until you do. This is a second undo step.",
-                    );
+                ui.checkbox(&mut a.renumber, t!("layout.arrange.renumber_references"))
+                    .on_hover_text(t!("layout.arrange.renumber_references.tip"));
                 ui.add_space(6.0);
-                ui.label(format!(
-                    "Makes {} copies of the part (at most 64 by 64).",
-                    (a.rows * a.columns).saturating_sub(1)
+                ui.label(t!(
+                    "layout.arrange.copies_summary",
+                    count = (a.rows * a.columns).saturating_sub(1)
                 ));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(a.rows * a.columns >= 2, egui::Button::new("Make array"))
-                        .on_hover_text("Place the copies. One undo removes them.")
-                        .on_disabled_hover_text("Pick at least two places: more rows or columns.")
+                        .add_enabled(
+                            a.rows * a.columns >= 2,
+                            egui::Button::new(t!("layout.arrange.make_array")),
+                        )
+                        .on_hover_text(t!("layout.arrange.make_array.tip"))
+                        .on_disabled_hover_text(t!("layout.arrange.make_array_disabled.tip"))
                         .clicked()
                     {
                         go = true;
                     }
-                    if ui.button("Cancel").on_hover_text("Close without changing the board.").clicked() {
+                    if ui
+                        .button(t!("layout.arrange.cancel"))
+                        .on_hover_text(t!("layout.arrange.cancel.tip"))
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });

@@ -413,9 +413,13 @@ fn apertures_column(
                     ui.label(egui::RichText::new(&layer.id).weak());
                     for ap in &layer.apertures {
                         let func = ap.function.as_deref().unwrap_or("—");
-                        ui.label(format!(
-                            "D{} · {} · {:.3}×{:.3} mm · {func}",
-                            ap.code, ap.template, ap.width_mm, ap.height_mm
+                        ui.label(t!(
+                            "manufacture.plot_viewer.aperture_line",
+                            code = ap.code,
+                            template = ap.template.as_str(),
+                            width = format!("{:.3}", ap.width_mm),
+                            height = format!("{:.3}", ap.height_mm),
+                            func = func
                         ));
                     }
                 }

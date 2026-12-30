@@ -79,6 +79,8 @@ enum Purpose {
     Import,
     /// Preview as a rule profile.
     RuleProfile,
+    /// Add a symbol or footprint file to the project library.
+    LibraryPart,
 }
 
 impl App {
@@ -164,6 +166,11 @@ impl App {
         self.webfs_request_types(accept, Purpose::Import);
     }
 
+    /// Ask the host for a symbol or footprint file to add to the project library.
+    pub(crate) fn webfs_pick_library_part(&mut self) {
+        self.webfs_request_types(".kicad_sym,.kicad_mod", Purpose::LibraryPart);
+    }
+
     /// Ask the host for a rule profile file; it is previewed when it arrives.
     pub(crate) fn webfs_pick_profile(&mut self) {
         self.webfs_request_types(".toml", Purpose::RuleProfile);
@@ -191,6 +198,7 @@ impl App {
                 Purpose::Design if import_open => self.import_take(name, bytes),
                 Purpose::Design => self.webfs_open_bytes(&name, &bytes, ctx),
                 Purpose::Library => self.library_load_text(&name, &bytes),
+                Purpose::LibraryPart => self.import_library_file(&name, Ok(bytes)),
                 Purpose::Baseline => self.webfs_compare_bytes(&name, &bytes),
                 Purpose::RuleProfile => match String::from_utf8(bytes) {
                     Ok(text) => self.preview_profile(json!({ "text": text })),
@@ -245,19 +253,6 @@ impl App {
         for file in dropped {
             library_drop::read(file, Arc::clone(&inbox), ctx.clone());
         }
-    }
-
-    /// True when the Library aside's drop area is visible and owns `.kicad_sym`/`.kicad_mod` drops.
-    fn library_drop_active(&mut self, ctx: &egui::Context) -> bool {
-        let has_library = self
-            .workspace()
-            .left_tabs()
-            .iter()
-            .any(|t| t.id == "library");
-        !self.home_open
-            && !Self::narrow_window(ctx)
-            && has_library
-            && self.region().left_tab == "library"
     }
 
     /// Read files dropped on the browser window and open designs or PDFs from bytes.
@@ -370,7 +365,7 @@ impl App {
                 }
                 match HayroRenderer.open(bytes) {
                     Ok(_) => {
-                        self.open_library_collections();
+                        self.open_library_sources();
                         self.library.editor.mode = 1;
                         let recovery_chars = serde_json::to_string(&self.project)
                             .map(|text| text.len())

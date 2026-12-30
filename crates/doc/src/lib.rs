@@ -7576,14 +7576,14 @@ impl Project {
                 }
             }
             // A part may have no pins at all (hardware, a label-only BOM line).
-            if c.pins.len() > 256 {
+            if c.pins.len() > MAX_COMPONENT_PINS {
                 return Err("invalid pin count".into());
             }
             let mut numbers = BTreeSet::new();
             for p in &c.pins {
                 if p.number.is_empty()
                     || p.number.len() > 16
-                    || p.name.len() > 64
+                    || p.name.len() > MAX_PIN_NAME_BYTES
                     || !numbers.insert(&p.number)
                     || !p.offset.valid()
                     || p.direction
@@ -8114,6 +8114,11 @@ pub fn symbol_units(def: &pcbcraft_library::SymbolDefinition) -> Result<BTreeSet
     Ok(units)
 }
 
+/// Most pins one placed part may have.
+pub const MAX_COMPONENT_PINS: usize = 256;
+/// Longest pin name of a placed part. Microcontroller pins list every function they can take.
+pub const MAX_PIN_NAME_BYTES: usize = 256;
+
 /// Builds one schematic [`Pin`] row per distinct physical number, storing extra unit
 /// copies in [`Pin::appearances`].
 pub fn collapse_symbol_pins(
@@ -8164,8 +8169,16 @@ pub fn collapse_symbol_pins(
             });
         }
     }
-    if pins.len() > 64 {
-        return Err("symbol placement supports at most 64 distinct physical pin numbers".into());
+    if pins.len() > MAX_COMPONENT_PINS {
+        return Err(format!(
+            "symbol placement supports at most {MAX_COMPONENT_PINS} distinct physical pin numbers"
+        ));
+    }
+    if let Some(long) = pins.iter().find(|p| p.name.len() > MAX_PIN_NAME_BYTES) {
+        return Err(format!(
+            "the name of pin {} is longer than {MAX_PIN_NAME_BYTES} bytes",
+            long.number
+        ));
     }
     Ok(pins)
 }
@@ -8909,6 +8922,49 @@ mod drill_tests {
             unsupported: vec![],
             retained: vec![],
         }
+    }
+
+    #[test]
+    fn a_large_chip_with_long_pin_names_is_placed_and_a_larger_one_is_refused() -> Result<(), String>
+    {
+        let chip = |count: usize, name: usize| pcbcraft_library::SymbolDefinition {
+            name: "CHIP".into(),
+            reference: "U".into(),
+            pins: (1..=count)
+                .map(|n| pcbcraft_library::SymbolPin {
+                    number: n.to_string(),
+                    name: "F".repeat(name),
+                    position: Point::new(0.0, n as f64 * 2.54),
+                    angle: 0.0,
+                    length: 2.54,
+                    electrical_type: "bidirectional".into(),
+                    unit: 1,
+                    body_style: 1,
+                    graphical_style: "line".into(),
+                    visible: true,
+                })
+                .collect(),
+            value: String::new(),
+            description: String::new(),
+            keywords: String::new(),
+            footprint: String::new(),
+            set: String::new(),
+            graphics: Vec::new(),
+            extends: None,
+            raw_source: String::new(),
+            unsupported: Vec::new(),
+            retained: Vec::new(),
+        };
+        assert_eq!(collapse_symbol_pins(&chip(144, 90))?.len(), 144);
+        assert_eq!(
+            collapse_symbol_pins(&chip(MAX_COMPONENT_PINS, MAX_PIN_NAME_BYTES))?.len(),
+            MAX_COMPONENT_PINS
+        );
+        let many = collapse_symbol_pins(&chip(MAX_COMPONENT_PINS + 1, 4));
+        assert!(many.is_err_and(|e| e.contains("at most 256")));
+        let long = collapse_symbol_pins(&chip(2, MAX_PIN_NAME_BYTES + 1));
+        assert!(long.is_err_and(|e| e.contains("name of pin 1")));
+        Ok(())
     }
 
     #[test]

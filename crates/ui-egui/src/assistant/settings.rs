@@ -556,6 +556,7 @@ pub(crate) fn behaviour_card(app: &mut App, ui: &mut egui::Ui) {
                             SegmentedStyle {
                                 full_width: true,
                                 group_name: Some(&group),
+                                ..Default::default()
                             },
                         );
                     }

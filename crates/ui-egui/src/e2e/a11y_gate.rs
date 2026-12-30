@@ -32,6 +32,8 @@ pub(crate) struct Row {
     pub focus_order: usize,
     pub duplicate_list: Vec<String>,
     pub undersized_list: Vec<String>,
+    /// Each Tab step that moves up or left, as `from -> to`.
+    pub focus_list: Vec<String>,
 }
 
 /// Interactive nodes of one frame: id, name, parent id, disabled.
@@ -95,7 +97,9 @@ fn measure(ctx: &egui::Context, app: &mut App, screen: &str) -> Row {
         .collect();
     row.undersized = row.undersized_list.len();
     row.colour_only_status = count_colour_only_status(&out, app);
-    row.focus_order = check_focus_order(ctx, app, nodes.len());
+    let names = nodes.iter().map(|n| (n.0, n.2.clone())).collect();
+    row.focus_list = check_focus_order(ctx, app, nodes.len(), &names);
+    row.focus_order = row.focus_list.len();
     // Keyboard reach: press Tab and note every control that takes focus.
     let wanted: BTreeSet<u64> = nodes.iter().filter(|n| !n.4).map(|n| n.0).collect();
     let mut reached = BTreeSet::new();
@@ -146,10 +150,16 @@ pub(crate) fn count_colour_only_status(out: &egui::FullOutput, _app: &mut App) -
     count
 }
 
-/// Walk the Tab order and count steps that move up or left.
-fn check_focus_order(ctx: &egui::Context, app: &mut App, node_count: usize) -> usize {
-    let mut violations = 0;
+/// Walk the Tab order and list the steps that move up or left.
+fn check_focus_order(
+    ctx: &egui::Context,
+    app: &mut App,
+    node_count: usize,
+    names: &BTreeMap<u64, String>,
+) -> Vec<String> {
+    let mut violations = Vec::new();
     let mut last_rect: Option<egui::Rect> = None;
+    let mut last_name = String::new();
     for _ in 0..node_count.min(160) {
         let tab = egui::Event::Key {
             key: egui::Key::Tab,
@@ -165,16 +175,25 @@ fn check_focus_order(ctx: &egui::Context, app: &mut App, node_count: usize) -> u
         let Some(resp) = ctx.read_response(id) else {
             break;
         };
+        let center = resp.rect.center();
+        let name = format!(
+            "`{}` at {:.0},{:.0}",
+            names
+                .get(&id.accesskit_id().0)
+                .map_or("drawing", String::as_str),
+            center.x,
+            center.y
+        );
         if let Some(prev) = last_rect {
-            let center = resp.rect.center();
             let prev_center = prev.center();
             if center.y < prev_center.y - 10.0
                 || ((center.y - prev_center.y).abs() < 10.0 && center.x < prev_center.x - 10.0)
             {
-                violations += 1;
+                violations.push(format!("{last_name} -> {name}"));
             }
         }
         last_rect = Some(resp.rect);
+        last_name = name;
     }
     violations
 }
@@ -353,6 +372,9 @@ fn a11y_walk_stays_within_the_ratchet() -> Result<(), String> {
             let max = limit(kind, &r.screen);
             if now > max {
                 problems.push(format!("{} on {}: {now}, allowed {max}", kind, r.screen));
+                if kind == "focus-order" {
+                    problems.push(format!("  {}", r.focus_list.join("\n  ")));
+                }
             } else if now < max {
                 problems.push(format!(
                     "{} on {}: now {now}, file says {max}; lower the count",

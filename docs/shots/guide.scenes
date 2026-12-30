@@ -14,7 +14,7 @@ scene first-board
 click PCBCraft start screen
 click New design
 click Skip
-click #1 Library
+click #2 Library
 click 2-pin connector, Built in
 at 450 450
 click Resistor, Built in
@@ -105,7 +105,7 @@ shot sch-selected
 key Escape
 click Add
 key Escape
-click #1 Library
+click #2 Library
 
 scene layout
 open sample
@@ -176,6 +176,19 @@ shot library-tab
 click Resistor, Built in
 shot library-part
 click Sources
+click Import symbol/footprint file
+key Escape
+
+# Off the Library tab, because the Sources page has a heading with the same words as the menu entry.
+# Bottom entry first: a tip opens under its entry and would lie over the next one down.
+scene library-menu
+open sample
+hover Library
+click Library
+hover Import symbol or footprint file…
+hover Library sources
+hover Library parts
+key Escape
 
 scene machines
 open sample
@@ -199,6 +212,10 @@ scene compare
 open sample
 click File
 click Compare with another design…
+hover Run compare
+hover Show text report
+hover Stop comparing
+click Show text report
 
 scene board-settings
 open sample

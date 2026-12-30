@@ -34,6 +34,27 @@ pub const MAX_PREVIOUS_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 /// same bytes; the value is the earliest date a ZIP entry can hold.
 pub const PACKAGE_CREATION_DATE: &str = "1980-01-01T00:00:00+00:00";
 
+/// Errors, warnings and unrouted nets recorded when a package was built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportFindingCounts {
+    /// Board and library findings at error severity when the package was built.
+    pub errors: usize,
+    /// Board and library findings at warning severity when the package was built.
+    pub warnings: usize,
+    /// Distinct nets that still had an airwire when the package was built.
+    pub unrouted_nets: usize,
+}
+
+impl ExportFindingCounts {
+    fn as_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "errors": self.errors,
+            "warnings": self.warnings,
+            "unrouted_nets": self.unrouted_nets,
+        })
+    }
+}
+
 /// One rendered file waiting to be packaged, with the export kind that
 /// produced it.
 #[derive(Clone)]
@@ -53,6 +74,7 @@ pub fn package_manifest(
     job: &str,
     variant: Option<&str>,
     entries: &[PackageEntry],
+    finding_counts: Option<ExportFindingCounts>,
 ) -> Result<String, String> {
     p.validate()?;
     let job = job.trim();
@@ -101,7 +123,7 @@ pub fn package_manifest(
         }
         files.push(record);
     }
-    let manifest = json!({
+    let mut manifest = json!({
         "format": "pcbcraft-fabrication-package",
         "version": 1,
         "application": {
@@ -120,6 +142,9 @@ pub fn package_manifest(
         "files": files,
         "total_bytes": total,
     });
+    if let (Some(counts), Some(map)) = (finding_counts, manifest.as_object_mut()) {
+        map.insert("finding_counts".into(), counts.as_json());
+    }
     serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())
 }
 
@@ -130,6 +155,7 @@ pub fn package_zip(
     job: &str,
     variant: Option<&str>,
     entries: &[PackageEntry],
+    finding_counts: Option<ExportFindingCounts>,
 ) -> Result<Vec<u8>, String> {
     let mut sorted: Vec<PackageEntry> = entries
         .iter()
@@ -137,7 +163,7 @@ pub fn package_zip(
         .cloned()
         .collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
-    let manifest = package_manifest(p, job, variant, &sorted)?;
+    let manifest = package_manifest(p, job, variant, &sorted, finding_counts)?;
     let mut files: Vec<(String, Vec<u8>)> =
         vec![(MANIFEST_NAME.to_string(), manifest.into_bytes())];
     for entry in sorted {
@@ -494,7 +520,7 @@ mod tests {
             entry("bom.csv", "bom", "Comment,Designator\n"),
         ];
         let manifest: Value =
-            serde_json::from_str(&package_manifest(&project, "fab", None, &entries)?)
+            serde_json::from_str(&package_manifest(&project, "fab", None, &entries, None)?)
                 .map_err(|e| e.to_string())?;
         let files = manifest["files"]
             .as_array()
@@ -554,7 +580,7 @@ mod tests {
             ),
             entry("bom.csv", "bom", "Comment\n"),
         ];
-        let zip = package_zip(&project, "fab", Some("lite"), &entries)?;
+        let zip = package_zip(&project, "fab", Some("lite"), &entries, None)?;
         assert!(zip.starts_with(b"PK\x03\x04"), "a stored ZIP");
         let text = String::from_utf8_lossy(&zip).into_owned();
         let manifest_at = text.find(MANIFEST_NAME).ok_or("the manifest is present")?;
@@ -724,6 +750,7 @@ mod tests {
             &def,
             None,
             Some(archive_of(&first)?),
+            None,
         )?;
         let notes = notes_of(&second)?;
         assert!(notes.contains("Added parts: R2"), "notes: {notes}");
@@ -756,6 +783,7 @@ mod tests {
             &def,
             None,
             Some(b"this is not a zip"),
+            None,
         )
         .err()
         .ok_or("a file that is not a zip must be refused")?;
@@ -771,19 +799,19 @@ mod tests {
     #[test]
     fn package_refuses_an_empty_list_a_duplicate_name_and_a_folder() -> Result<(), String> {
         let project = board();
-        assert!(package_manifest(&project, "fab", None, &[]).is_err());
+        assert!(package_manifest(&project, "fab", None, &[], None).is_err());
         let twice = vec![entry("bom.csv", "bom", "a"), entry("bom.csv", "bom", "b")];
         assert!(
-            package_manifest(&project, "fab", None, &twice).is_err(),
+            package_manifest(&project, "fab", None, &twice, None).is_err(),
             "two exports cannot write one name"
         );
         let folder = vec![entry("files/bom.csv", "bom", "a")];
-        assert!(package_manifest(&project, "fab", None, &folder).is_err());
+        assert!(package_manifest(&project, "fab", None, &folder, None).is_err());
         let many: Vec<PackageEntry> = (0..MAX_PACKAGE_FILES)
             .map(|n| entry(&format!("f{n}.txt"), "report", "x"))
             .collect();
         assert!(
-            package_manifest(&project, "fab", None, &many).is_err(),
+            package_manifest(&project, "fab", None, &many, None).is_err(),
             "the manifest leaves room inside the file limit"
         );
         Ok(())

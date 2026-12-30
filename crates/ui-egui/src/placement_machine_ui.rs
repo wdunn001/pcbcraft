@@ -543,13 +543,21 @@ impl App {
                     .show(ui, |ui| {
                         for n in &pp.nozzle {
                             ui.label(&n.id);
-                            ui.label(format!("{:.1} mm", n.diameter_mm));
+                            ui.label(t!(
+                                "machines.nozzle_diameter_mm",
+                                diameter = format!("{:.1}", n.diameter_mm)
+                            ));
                             ui.label(n.packages.join(", "));
                             ui.end_row();
                         }
                     });
                 for bank in &pp.feeders {
-                    ui.label(format!("{}: {} to {}", bank.name, bank.first, bank.last));
+                    ui.label(t!(
+                        "machines.feeder_bank",
+                        name = bank.name.as_str(),
+                        first = bank.first,
+                        last = bank.last
+                    ));
                 }
                 if pp.nozzle_slots > 0 {
                     ui.label(t!("machines.slots", count = pp.nozzle_slots));
@@ -851,7 +859,11 @@ impl App {
                         None,
                         Some(&t!("manufacture.cnc_preview.estimate.tip")),
                         |ui| {
-                            ui.label(format!("{sec:.1}"));
+                            ui.label(pcbcraft_text::numbers::fmt_ui(
+                                &pcbcraft_text::active_number_tag(),
+                                sec,
+                                1,
+                            ));
                         },
                     );
                 }

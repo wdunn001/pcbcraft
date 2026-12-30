@@ -147,9 +147,10 @@ fn a_newcomer_types_a_comma_decimal_into_the_impedance_panel_in_german() -> Resu
     let ctx = egui::Context::default();
     app.set_language(&ctx, "de");
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let allowed_miss_label = pcbcraft_text::lookup("board.impedance.allowed_miss", &[]);
     assert!(
-        scrolled_to_at(&ctx, &mut app, "Allowed miss", 1280.0)?,
-        "the impedance panel shows Allowed miss in German"
+        scrolled_to_at(&ctx, &mut app, &allowed_miss_label, 1280.0)?,
+        "the impedance panel shows the allowed-miss label in German"
     );
     app.impedance_ui.tune_tolerance = 1.0;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -372,6 +373,7 @@ fn a_newcomer_makes_every_file_the_factory_asks_for() -> Result<(), String> {
         "button:Print art, bottom silkscreen",
     ] {
         tap_id(&ctx, &mut app, button)?;
+        super::export::confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
         let now = files_in(&folder);
         assert!(now > seen, "{button} leaves new files: {}", app.message);
         seen = now;

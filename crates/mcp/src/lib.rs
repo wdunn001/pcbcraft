@@ -618,7 +618,12 @@ pub(crate) fn invoke_session(
                 pcbcraft_io::atomic_write(&Path::new(directory).join(name), text.as_bytes())?;
                 written.push(name.clone());
             }
-            json!({"directory":directory,"files":written})
+            let counts = s.fabrication_finding_counts();
+            json!({
+                "directory": directory,
+                "files": written,
+                "finding_counts": counts.as_json(),
+            })
         }
         "dsn.write" => {
             let directory = string(args, "path")?;

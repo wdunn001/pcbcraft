@@ -134,7 +134,10 @@ pub(crate) fn run(p: &Project, params: &Value, mutating: bool) -> Result<Value, 
         .iter()
         .map(|(name, text)| json!({"file": name, "bytes": text.len()}))
         .collect();
-    Ok(json!({"files": list, "written": written}))
+    Ok(crate::finding_set::attach_finding_counts(
+        p,
+        json!({"files": list, "written": written}),
+    ))
 }
 
 #[cfg(test)]

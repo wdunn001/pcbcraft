@@ -81,7 +81,11 @@ fn a_newcomer_compares_from_the_file_menu() -> Result<(), String> {
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, "Compare with another design\u{2026}")?;
-    authoring::tests::tap(&ctx, &mut app, "path to the older design file")?;
+    authoring::tests::tap(
+        &ctx,
+        &mut app,
+        &pcbcraft_text::lookup("menu.file.compare.baseline_hint", &[]),
+    )?;
     let typed = egui::Event::Text(baseline.to_string_lossy().into_owned());
     frame(&ctx, &mut app, vec![typed], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Run compare")?;
