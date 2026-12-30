@@ -18,7 +18,8 @@ pub struct ToolRequest {
 }
 
 const UNAUTHORIZED: i64 = -32001;
-const TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a tool call waits for the gate, and so for the user's answer.
+pub(crate) const TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Compare two secrets without stopping at the first differing byte.
 fn same_secret(a: &str, b: &str) -> bool {
@@ -157,6 +158,29 @@ mod tests {
         let good = crate::forward(&address, &call, Some(token))
             .map_err(|e| format!("{}: {e:?}", "connect"))?;
         assert_eq!(good["result"]["content"][0]["text"], "ok");
+        Ok(())
+    }
+
+    /// Reading a change before allowing it takes longer than a few seconds.
+    #[test]
+    fn a_call_answered_after_twenty_seconds_succeeds() -> Result<(), String> {
+        let (tx, rx) = channel::<ToolRequest>();
+        let token = "patient";
+        let port = start_gated_bridge(tx, token.into())?;
+        std::thread::spawn(move || {
+            if let Ok(request) = rx.recv_timeout(Duration::from_secs(5)) {
+                std::thread::sleep(Duration::from_secs(20));
+                let _ = request.reply.send(json!({"content": [], "isError": false}));
+            }
+        });
+        let call = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "execute", "arguments": {}}
+        });
+        let reply = crate::forward(&format!("127.0.0.1:{port}"), &call, Some(token))?;
+        assert_eq!(reply["result"]["isError"], false);
         Ok(())
     }
 

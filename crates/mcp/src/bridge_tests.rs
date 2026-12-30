@@ -115,15 +115,20 @@ fn the_bridge_returns_parse_error_when_the_client_sends_invalid_json() -> Result
 #[test]
 fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), String> {
     let address = free_loopback_port()?;
-    assert!(
-        forward(
-            &address,
-            &json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
-            None
-        )
-        .is_err(),
-        "closed port {address}"
-    );
+    let started = pcbcraft_clock::instant_now();
+    // A tool call may wait minutes for its answer, but not for the connection.
+    for method in ["ping", "tools/call"] {
+        assert!(
+            forward(
+                &address,
+                &json!({"jsonrpc":"2.0","id":1,"method":method}),
+                None
+            )
+            .is_err(),
+            "closed port {address}"
+        );
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
     Ok(())
 }
 

@@ -53,7 +53,8 @@ port on `127.0.0.1`, returns the port to the app, and requires a per-launch rand
 token on every JSON line. Requests without a matching token get error `-32001`
 (unauthorized). `tools/list` is answered locally from the tool registry;
 `tools/call` is handed to the assistant gate and may wait up to 300 seconds while
-the user approves a change.
+the user approves a change. The CLI waits as long for that reply; an app that cannot
+be reached still fails within three seconds.
 
 The agent's MCP entry uses `pcbcraft-cli mcp --connect 127.0.0.1:PORT --token TOKEN`.
 The token is passed on the command line in the agent session setup, not in the agent's

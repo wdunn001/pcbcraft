@@ -26,6 +26,7 @@ use crate::file_dialogs::Mode;
 use crate::footprint_wizard::{FAMILIES, Wizard};
 use crate::library_dock::spawn_read;
 use crate::library_online::import_open;
+use crate::shared_library::Lookup;
 use crate::ui_kit::dialog::{self, Dialog, Outcome};
 use crate::ui_kit::select::select;
 use pcbcraft_library::distributor_place::{
@@ -34,6 +35,7 @@ use pcbcraft_library::distributor_place::{
 use pcbcraft_library::open_library::{FOOTPRINT_SKU_PREFIX, OpenLibrarySource};
 use pcbcraft_library::part_draft::DraftedPart;
 use pcbcraft_library::part_match::{Found, Ranked, Ranking, Wanted, bundled, found_in};
+use pcbcraft_library::shared_parts::{ReviewState, SharedPart};
 use pcbcraft_library::sources::PartResult;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
 use std::collections::BTreeSet;
@@ -83,6 +85,8 @@ pub(crate) enum FootPick {
     Make,
     /// The one the person made from the datasheet.
     Drafted,
+    /// The footprint of another part in the same package, from a shared library.
+    Shared,
     /// The symbol alone.
     Without,
 }
@@ -118,8 +122,10 @@ pub(crate) struct Draft {
     fetching: Option<(Reply, String)>,
     /// Licence notices of fetched definitions, by definition name.
     notices: Vec<(String, Vec<String>)>,
-    touched_symbol: bool,
-    touched_footprint: bool,
+    /// The person picked the symbol, so no later answer replaces it.
+    pub(crate) touched_symbol: bool,
+    /// The person picked the footprint, so no later answer replaces it.
+    pub(crate) touched_footprint: bool,
     installed_name: String,
     pub(crate) installed_symbols: Vec<SymbolDefinition>,
     pub(crate) installed_footprints: Vec<FootprintDefinition>,
@@ -129,6 +135,8 @@ pub(crate) struct Draft {
     error: String,
     /// The part made from the datasheet, when the person has one.
     pub(crate) drafted: Option<DraftedPart>,
+    /// What the shared libraries hold for this part.
+    pub(crate) shared: Lookup,
 }
 
 #[derive(Default)]
@@ -230,7 +238,14 @@ impl Draft {
             note: String::new(),
             error: String::new(),
             drafted: None,
+            shared: Lookup::default(),
         }
+    }
+
+    /// The package as the distributor's text gives it, empty when it names none.
+    fn package_text(&self) -> String {
+        let package = self.suggestion.package.as_ref();
+        package.map(|p| p.label()).unwrap_or_default()
     }
 
     /// Offer a part made from the datasheet, picked for both the symbol and the footprint.
@@ -241,6 +256,33 @@ impl Draft {
         self.touched_symbol = true;
         self.touched_footprint = true;
         self.error.clear();
+    }
+
+    /// The part of a shared library that stands in [`Draft::drafted`].
+    fn shared_part(&self) -> Option<&SharedPart> {
+        let part = self.shared.answer.as_ref()?.part.as_ref()?;
+        (self.drafted.as_ref() == Some(&part.made)).then_some(part)
+    }
+
+    /// The footprint offered for the package text.
+    fn shared_footprint(&self) -> Option<&FootprintDefinition> {
+        let other = self.shared.answer.as_ref()?.same_package.as_ref()?;
+        Some(&other.made.footprint)
+    }
+
+    /// Take the shared libraries' part, unless the person has one of their own. What the person
+    /// already picked stays picked.
+    fn use_shared(&mut self) {
+        let part = self.shared.answer.as_ref().and_then(|a| a.part.as_ref());
+        if self.drafted.is_none()
+            && let Some(made) = part.map(|p| p.made.clone())
+        {
+            let symbol = self.touched_symbol.then(|| self.symbol.clone());
+            let footprint = self.touched_footprint.then(|| self.footprint.clone());
+            self.use_drafted(made);
+            self.symbol = symbol.unwrap_or(SymbolPick::Drafted);
+            self.footprint = footprint.unwrap_or(FootPick::Drafted);
+        }
     }
 
     /// The library matches, surest place first.
@@ -350,6 +392,7 @@ impl Draft {
                 .cloned(),
             FootPick::Make => Some(self.wizard.build()?),
             FootPick::Drafted => self.drafted.as_ref().map(|d| d.footprint.clone()),
+            FootPick::Shared => self.shared_footprint().cloned(),
             FootPick::Without => None,
         })
     }
@@ -358,7 +401,12 @@ impl Draft {
     fn needs_check(&self) -> bool {
         match &self.symbol {
             // Its pins were compared with the datasheet when it was made.
-            SymbolPick::Drafted => self.footprint != FootPick::Drafted,
+            SymbolPick::Drafted => {
+                self.footprint != FootPick::Drafted
+                    || self
+                        .shared_part()
+                        .is_some_and(|p| p.state != ReviewState::Checked)
+            }
             SymbolPick::Choose => false,
             SymbolPick::Shape(shape) => shape.needs_pin_check(),
             SymbolPick::Project(_) | SymbolPick::Installed(_) => true,
@@ -515,6 +563,12 @@ impl App {
         {
             draft.use_drafted(saved.made.clone());
         }
+        draft.shared = self.shared_ask(
+            ctx,
+            &draft.part.manufacturer,
+            &draft.part.mpn,
+            draft.package_text(),
+        );
         self.distributor_place.draft = Some(draft);
     }
 
@@ -681,6 +735,11 @@ impl App {
             return;
         };
         Self::distributor_place_poll(ctx, &mut draft);
+        let (maker, mpn) = (draft.part.manufacturer.clone(), draft.part.mpn.clone());
+        if self.shared_poll(ctx, &mut draft.shared, &maker, &mpn) {
+            draft.use_shared();
+        }
+        let own = self.part_draft.find(&maker, &mpn).cloned();
         self.distributor_place_poll_open(ctx, &mut draft);
         let title = t!("library.place.title", mpn = draft.part.mpn);
         let cancel = (t!("library.place.cancel"), t!("library.place.cancel.tip"));
@@ -697,7 +756,7 @@ impl App {
         };
         let blocked = draft.ready(&self.project).err();
         let mut find = false;
-        let mut make = false;
+        let mut pressed = Row::None;
         let mut tab = 0;
         let (outcome, import_pressed) = dialog::show_with_extra(
             ctx,
@@ -706,7 +765,7 @@ impl App {
             Some((&import.0, &import.1)),
             false,
             |ui, _| {
-                make = draft_row(ui, &draft);
+                pressed = draft_row(ui, own.is_some());
                 find = self.distributor_place_body(ui, &mut draft, blocked.as_deref());
             },
         );
@@ -717,8 +776,10 @@ impl App {
             Outcome::Open => {}
         }
         if keep {
-            if make {
-                self.part_draft_open(ctx, &draft.part);
+            match (pressed, &own) {
+                (Row::Make, _) => self.part_draft_open(ctx, &draft.part),
+                (Row::Share, Some(own)) => self.shared_export(own, &draft.package_text()),
+                _ => {}
             }
             self.distributor_place.draft = Some(draft);
             if import_pressed {
@@ -850,13 +911,18 @@ impl App {
         } else {
             small(ui, t!("library.place.matched", what = matched.join(", ")));
         }
+        crate::shared_library::answer_ui(ui, &draft.shared, muted);
         ui.add_space(8.0);
 
         ui.label(t!("library.place.symbol"));
+        let drafted = match (draft.shared_part(), &draft.shared.answer) {
+            (Some(_), Some(answer)) => crate::shared_library::pick_label(answer),
+            _ => t!("library.place.drafted"),
+        };
         let mut symbols: Vec<(SymbolPick, String)> =
             vec![(SymbolPick::Choose, t!("library.place.symbol.choose"))];
         if draft.drafted.is_some() {
-            symbols.push((SymbolPick::Drafted, t!("library.place.drafted")));
+            symbols.push((SymbolPick::Drafted, drafted.clone()));
         }
         // Matches first, so they are seen before the plain shapes.
         symbols.extend(draft.installed_symbols.iter().map(|s| {
@@ -929,7 +995,13 @@ impl App {
             feet.push((FootPick::Choose, t!("library.place.footprint.choose")));
         }
         if draft.drafted.is_some() {
-            feet.push((FootPick::Drafted, t!("library.place.drafted")));
+            feet.push((FootPick::Drafted, drafted));
+        }
+        if let (Some(f), Some(answer)) = (draft.shared_footprint(), &draft.shared.answer) {
+            feet.push((
+                FootPick::Shared,
+                format!("{}: {}", crate::shared_library::pick_label(answer), f.name),
+            ));
         }
         feet.extend(draft.installed_footprints.iter().map(|f| {
             let included = draft.included.footprints.iter().any(|i| i.name == f.name);
@@ -1139,19 +1211,39 @@ impl Draft {
     }
 }
 
-/// The row that leads to the datasheet window. True when its button was pressed.
-fn draft_row(ui: &mut egui::Ui, draft: &Draft) -> bool {
-    let mut pressed = false;
+/// The button that was pressed in the row above the picks.
+enum Row {
+    None,
+    /// Open the datasheet window.
+    Make,
+    /// Write the person's own part for a shared library.
+    Share,
+}
+
+/// The row that leads to the datasheet window, and for a part of the person's own to sharing it.
+fn draft_row(ui: &mut egui::Ui, own: bool) -> Row {
+    let mut pressed = Row::None;
     ui.horizontal_wrapped(|ui| {
-        let label = if draft.drafted.is_some() {
+        let label = if own {
             t!("library.place.redraft")
         } else {
             t!("library.place.from_sheet")
         };
-        pressed = ui
+        if ui
             .button(label)
             .on_hover_text(t!("library.place.from_sheet.tip"))
-            .clicked();
+            .clicked()
+        {
+            pressed = Row::Make;
+        }
+        if own
+            && ui
+                .button(t!("library.shared.save"))
+                .on_hover_text(t!("library.shared.save.tip"))
+                .clicked()
+        {
+            pressed = Row::Share;
+        }
     });
     ui.add_space(6.0);
     pressed

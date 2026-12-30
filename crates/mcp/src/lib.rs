@@ -1270,6 +1270,8 @@ fn loopback(address: &str) -> Result<std::net::SocketAddr, String> {
 /// # Rules
 /// - The address must be loopback.
 /// - `bridge_token` is added to the request only when the request has no token.
+/// - An app that cannot be reached fails within three seconds. A tool call may wait for the user
+///   to approve it, so its reply gets longer than the gate itself waits.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn forward(
     address: &str,
@@ -1288,8 +1290,13 @@ pub fn forward(
         std::time::Duration::from_secs(3),
     )
     .map_err(|e| e.to_string())?;
+    let reply_wait = if request.get("method").and_then(Value::as_str) == Some("tools/call") {
+        gated_bridge::TOOL_TIMEOUT + std::time::Duration::from_secs(10)
+    } else {
+        std::time::Duration::from_secs(15)
+    };
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(15)))
+        .set_read_timeout(Some(reply_wait))
         .map_err(|e| e.to_string())?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(3)))

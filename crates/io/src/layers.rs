@@ -712,6 +712,8 @@ pub fn copper_shape_counts(p: &Project, top: bool) -> Result<(usize, usize), Str
 
 pub type GerberCopperCounts = ((usize, usize), (usize, usize));
 
+/// Count the pad flashes and filled regions written in the front and back copper Gerber files,
+/// as `((front flashes, front regions), (back flashes, back regions))`.
 pub fn gerber_copper_counts(p: &Project) -> Result<GerberCopperCounts, String> {
     let files = crate::gerber_files(p)?;
     let front = files.get("pcb-F.Cu.gbr").ok_or("missing front copper")?;

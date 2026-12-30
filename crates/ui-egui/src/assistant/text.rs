@@ -98,6 +98,106 @@ pub(super) fn no_agent_body() -> String {
     t!("assistant.no_agent_body")
 }
 
+pub(super) fn permission_caption() -> String {
+    t!("assistant.permission.caption")
+}
+
+pub(super) fn permission_once_tip() -> String {
+    t!("assistant.permission.once.tip")
+}
+
+pub(super) fn permission_always_tip() -> String {
+    t!("assistant.permission.always.tip")
+}
+
+pub(super) fn permission_deny_tip() -> String {
+    t!("assistant.permission.deny.tip")
+}
+
+pub(super) fn permission_auto(title: &str) -> String {
+    t!("assistant.permission.auto", title = title)
+}
+
+pub(super) fn model_pick() -> String {
+    t!("assistant.model.pick")
+}
+
+pub(super) fn model_pick_tip() -> String {
+    t!("assistant.model.pick.tip")
+}
+
+pub(super) fn model_filter() -> String {
+    t!("assistant.model.filter")
+}
+
+pub(super) fn model_filter_tip() -> String {
+    t!("assistant.model.filter.tip")
+}
+
+pub(super) fn mode_pick() -> String {
+    t!("assistant.agent_mode.pick")
+}
+
+pub(super) fn mode_pick_tip() -> String {
+    t!("assistant.agent_mode.pick.tip")
+}
+
+pub(super) fn exited() -> String {
+    t!("assistant.exited")
+}
+
+pub(super) fn unanswered() -> String {
+    t!("assistant.unanswered")
+}
+
+pub(super) fn state_sign_in() -> String {
+    t!("assistant.state_sign_in")
+}
+
+pub(super) fn sign_in_body() -> String {
+    t!("assistant.sign_in.body")
+}
+
+pub(super) fn sign_in_agent_tip() -> String {
+    t!("assistant.sign_in.agent.tip")
+}
+
+pub(super) fn sign_in_copy_tip() -> String {
+    t!("assistant.sign_in.copy.tip")
+}
+
+pub(super) fn sign_in_again() -> String {
+    t!("assistant.sign_in.again")
+}
+
+pub(super) fn sign_in_again_tip() -> String {
+    t!("assistant.sign_in.again.tip")
+}
+
+pub(super) fn connect_title() -> String {
+    t!("assistant.connect.title")
+}
+
+pub(super) fn connect_body() -> String {
+    t!("assistant.connect.body")
+}
+
+pub(super) fn connect_none() -> String {
+    t!("assistant.connect.none")
+}
+
+pub(super) fn connect(name: &str) -> String {
+    t!("assistant.connect.button", name = name)
+}
+
+pub(super) fn connect_tip(name: &str) -> String {
+    t!("assistant.connect.button.tip", name = name)
+}
+
+pub(super) fn copy() -> String {
+    t!("assistant.connect.copy")
+}
+
 pub(super) fn agents_title() -> String {
     t!("assistant.agents.title")
 }
@@ -129,6 +229,14 @@ pub(super) fn add_agent_save() -> String {
 
 pub(super) fn add_agent_save_tip() -> String {
     t!("assistant.agents.add.save.tip")
+}
+
+pub(super) fn other_agents() -> String {
+    t!("assistant.connect.others")
+}
+
+pub(super) fn other_agents_tip() -> String {
+    t!("assistant.connect.others.tip")
 }
 
 pub(super) fn refresh_agents() -> String {

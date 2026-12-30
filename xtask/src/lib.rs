@@ -653,7 +653,10 @@ fn e2e_stories(plan: &ci_select::Plan, shard: Option<&String>) -> Result<(), Str
         println!("e2e: this change needs no story");
         return Ok(());
     };
-    let programs = if test_partition::runs_story_module(plan, "assistant") {
+    let programs = if ["assistant", "assistant_agents"]
+        .iter()
+        .any(|module| test_partition::runs_story_module(plan, module))
+    {
         Some(build_story_programs()?)
     } else {
         None

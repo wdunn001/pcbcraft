@@ -287,6 +287,26 @@ The file can be a text symbol or footprint file, or a binary `.SchLib` symbol li
 
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.
 
+## Shared part libraries
+
+Placing a distributor part first looks for a part you made yourself, then in the shared part libraries, then in
+the other libraries. A shared part library is a public git repository on github.com or gitlab.com that holds
+finished parts: symbol, footprint, 3D sizes, and the parts and layout rules the datasheet asks for around them.
+The app starts with [pcbcraft-parts](https://github.com/wdunn001/pcbcraft-parts); its FORMAT.md and STRUCTURE.md
+describe the files. **Shared part libraries** in the filter menu of the library list adds and removes libraries.
+
+- A part is found by its part number or by another orderable number of the same part.
+- A part marked `generated` was made by a tool and not checked by a person. The dialog says so, and you tick that you
+  compared the pins with the datasheet before it can be placed. A part marked `checked` needs no tick.
+- The dialog lists the parts it needs around it, and separately what is already inside it.
+- When no library has the part but one has another part in the same package, that footprint is offered in the
+  footprint list. It is never picked for you.
+- The list of parts is read again once a day. With no connection the last list and the parts read before still work.
+
+**Save for a shared library** writes the files of a part you made from its datasheet: a folder in your copy of the
+repository, or one archive in the browser. Nothing is sent. Add the folder with a pull request; it is marked
+`generated` until a person checks it there.
+
 ## Part services
 
 Some services publish symbols, footprints and 3D models and do not let apps fetch them.

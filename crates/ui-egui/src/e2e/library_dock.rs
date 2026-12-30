@@ -71,6 +71,25 @@ fn hover_at(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
     }
 }
 
+fn library_card_icon_rect(app: &App, kind: &str, card_key: &str) -> Result<Rect, String> {
+    let id = format!("library-card-{kind}-{card_key}");
+    app.icon_rects()
+        .get(&id)
+        .copied()
+        .ok_or_else(|| format!("{id} is not on screen"))
+}
+
+fn card_row_rect(ctx: &egui::Context, app: &App, label_needle: &str) -> Result<Rect, String> {
+    audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.starts_with("button:") && id.contains(label_needle))
+        })
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("no library card row matches {label_needle:?}"))
+}
+
 fn set_library_aside_width(ctx: &egui::Context, width: f32) {
     let saved = egui::containers::panel::PanelState {
         outer_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0)),
@@ -85,6 +104,39 @@ fn paints_count_on_symbols(ctx: &egui::Context, app: &mut App) -> Result<bool, S
         }
     }
     Ok(false)
+}
+
+#[test]
+fn a_newcomer_hovering_two_cards_gets_the_star_of_each_card() -> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    let resistor_key = "built-in/resistor";
+    let led_key = "built-in/led";
+    app.preferences
+        .library_favourites
+        .push(resistor_key.to_owned());
+    app.preferences.library_favourites.push(led_key.to_owned());
+    settle(&ctx, &mut app);
+    library_card_icon_rect(&app, "star", resistor_key)?;
+    library_card_icon_rect(&app, "star", led_key)?;
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    let led_row = card_row_rect(&ctx, &app, "LED,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let resistor_star = library_card_icon_rect(&app, "star", resistor_key)?;
+    assert!(
+        resistor_row.contains(resistor_star.center()),
+        "the resistor star sits on the resistor card"
+    );
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_star = library_card_icon_rect(&app, "star", led_key)?;
+    assert!(
+        led_row.contains(led_star.center()),
+        "the LED star sits on the LED card"
+    );
+    assert!(
+        (resistor_star.center() - led_star.center()).length() > 10.0,
+        "the two stars are not the same control"
+    );
+    Ok(())
 }
 
 #[test]
@@ -555,7 +607,7 @@ fn builtin_part_open(
     settle(&ctx, &mut app);
     type_into(&ctx, &mut app, "textinput:Keyword or part number", mpn)?;
     let steady = waits_until(&ctx, &mut app, |app| {
-        app.dock.applied == app.dock.requests_sent
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
     assert!(steady, "the dock finished searching for {mpn}");
     // The list draws only the rows in view, so the row can take a few frames to appear.

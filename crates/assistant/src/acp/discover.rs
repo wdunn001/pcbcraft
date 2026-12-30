@@ -215,10 +215,14 @@ fn home() -> Option<PathBuf> {
         .filter(|p| p.is_absolute())
 }
 
-/// PATH, then the usual places npm, Homebrew, nvm, Volta, bun, pipx and Grok put commands.
+/// PATH, then the usual places npm, Homebrew, nvm, Volta, bun, pipx, OpenCode and Grok put commands.
 pub fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
+    search_dirs_in(std::env::var_os("PATH").as_deref(), home().as_deref())
+}
+
+fn search_dirs_in(path: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(p).collect())
         .unwrap_or_default();
     if let Some(prefix) = std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from) {
         dirs.push(if cfg!(windows) {
@@ -227,7 +231,7 @@ pub fn search_dirs() -> Vec<PathBuf> {
             prefix.join("bin")
         });
     }
-    if let Some(h) = home() {
+    if let Some(h) = home {
         for d in [
             ".local/bin",
             ".npm-global/bin",
@@ -235,6 +239,8 @@ pub fn search_dirs() -> Vec<PathBuf> {
             ".volta/bin",
             ".bun/bin",
             ".cargo/bin",
+            // OpenCode's own installer.
+            ".opencode/bin",
             ".grok/bin",
             "bin",
         ] {
@@ -772,6 +778,35 @@ mod tests {
             "Antigravity's server was started to read a version"
         );
         let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// A desktop launcher often passes no useful PATH: OpenCode's own installer folder is still found.
+    #[test]
+    fn opencode_is_found_in_its_own_folder_without_a_path() -> Result<(), String> {
+        let home = std::env::temp_dir().join(format!("pcbcraft-opencode-{}", std::process::id()));
+        let bin = home.join(".opencode").join("bin");
+        std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+        let program = bin.join(names_for("opencode", cfg!(windows)).remove(0));
+        std::fs::write(&program, "#!/bin/sh\necho opencode 1.2.3\n").map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        // Folders outside the fixture could hold this computer's own agents.
+        let mut dirs = search_dirs_in(Some(std::ffi::OsStr::new("")), Some(&home));
+        dirs.retain(|d| d.starts_with(&home));
+        let found = detect_in(&dirs, Some(&home));
+        let _ = std::fs::remove_dir_all(&home);
+        let agent = found.found.first().ok_or("OpenCode was not found")?;
+        assert_eq!(found.found.len(), 1);
+        assert_eq!(agent.id, "opencode");
+        assert_eq!(
+            agent.argv,
+            [program.to_string_lossy().into_owned(), "acp".to_string()]
+        );
         Ok(())
     }
 

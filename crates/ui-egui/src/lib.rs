@@ -134,6 +134,7 @@ mod schematic_port;
 mod selection;
 mod setup_wizard;
 mod shape_preview;
+mod shared_library;
 mod sheet_dimension_tool;
 mod sheet_instances_ui;
 mod sheet_lit;
@@ -991,6 +992,9 @@ struct Preferences {
     /// When on, placing an open-library part also fetches its 3D model into the local cache.
     #[serde(default)]
     fetch_open_library_3d: bool,
+    /// Git repositories of shared parts, asked in this order before anything else.
+    #[serde(default = "shared_library::first_libraries")]
+    shared_libraries: Vec<String>,
     /// Region layout per workspace id; missing means the workspace default.
     #[serde(default)]
     layouts: std::collections::BTreeMap<String, workspace::RegionLayout>,
@@ -1144,6 +1148,7 @@ impl Default for Preferences {
             left_tab: 0,
             library_favourites: Vec::new(),
             fetch_open_library_3d: false,
+            shared_libraries: shared_library::first_libraries(),
             layouts: std::collections::BTreeMap::new(),
             language: default_language(),
             recent_files: Default::default(),
@@ -1651,6 +1656,8 @@ pub struct App {
     protocol_template: protocol_template_dialog::State,
     distributor_place: distributor_place::State,
     part_draft: part_draft::State,
+    /// Shared part libraries: their window and files waiting to be written.
+    shared_library: shared_library::State,
     setup_wizard: setup_wizard::State,
     fabrication_export_confirm: fabrication_export_confirm::State,
     /// Skips one fabrication confirm round trip for a dialog export.
@@ -2634,6 +2641,7 @@ impl App {
             protocol_template: protocol_template_dialog::State::default(),
             distributor_place: distributor_place::State::default(),
             part_draft: part_draft::State::default(),
+            shared_library: Default::default(),
             setup_wizard: setup_wizard::State::default(),
             fabrication_export_confirm: fabrication_export_confirm::State::default(),
             fabrication_export_skip_confirm: false,
@@ -8612,6 +8620,7 @@ impl App {
         self.protocol_template_dialog_window(&ctx);
         self.distributor_place_window(&ctx);
         self.part_draft_window(&ctx);
+        self.shared_window(&ctx);
         self.online_update_dialog_window(&ctx);
         self.recovery_window(ui);
         self.setup_wizard_window(&ctx);

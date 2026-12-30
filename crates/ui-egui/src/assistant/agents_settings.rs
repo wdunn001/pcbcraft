@@ -162,10 +162,7 @@ pub(crate) fn agents_card(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             if let Some(id) = pick {
-                app.assistant.agent_pick = None;
-                app.assistant.agent_prefs.backend = AssistantBackend::Agent { id };
-                app.assistant_save_agent_prefs();
-                app.assistant_reconnect();
+                app.assistant_connect_agent(id);
             }
             if let Some(id) = remove {
                 app.assistant.agent_prefs.custom.retain(|a| a.id != id);
@@ -207,7 +204,7 @@ pub(crate) fn agents_card(app: &mut App, ui: &mut egui::Ui) {
     );
 }
 
-fn login_label(login: pcbcraft_assistant::Login) -> String {
+pub(super) fn login_label(login: pcbcraft_assistant::Login) -> String {
     match login {
         pcbcraft_assistant::Login::LooksLoggedIn => text::signed_in(),
         pcbcraft_assistant::Login::KeyInEnvironment => text::key_in_env(),
@@ -312,10 +309,7 @@ pub(crate) fn agent_add_form(app: &mut App, ui: &mut egui::Ui) {
             name,
             command: command.to_string(),
         });
-        app.assistant.agent_pick = None;
-        app.assistant.agent_prefs.backend = AssistantBackend::Agent { id };
-        app.assistant_save_agent_prefs();
-        app.assistant_reconnect();
+        app.assistant_connect_agent(id);
     } else if !cancel {
         app.assistant.agent_dialog = Some(dialog);
     }

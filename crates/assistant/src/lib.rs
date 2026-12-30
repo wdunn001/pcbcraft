@@ -25,7 +25,7 @@ mod turn;
 
 pub use acp::{
     AcpBackend, Detection as AcpDetection, Found as AcpFound, Login, Missing as AcpMissing,
-    detect as detect_acp_agents, resolve_cli, split_command, test_agent,
+    asks_about_own_tool, detect as detect_acp_agents, resolve_cli, split_command, test_agent,
 };
 pub use agent_prefs::{
     AgentPrefs, AssistantBackend, CustomAgent, load as load_agent_prefs, save as save_agent_prefs,

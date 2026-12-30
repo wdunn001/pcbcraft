@@ -278,7 +278,8 @@ fn value_label_farads(value: f64) -> String {
         }
     } else if value >= 1e-9 {
         let nf = value / 1e-9;
-        format!("{nf:.0} nF")
+        let number = (nf * 100.0).round() / 100.0;
+        format!("{number} nF")
     } else {
         format!("{:.0} pF", value / 1e-12)
     }
@@ -479,6 +480,13 @@ mod tests {
                 assert!(positive_pad_marked(&part.footprint, pinout.positive_pad));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fractional_nanofarad_value_shows_on_the_symbol_not_whole_nf() -> Result<(), String> {
+        let part = generate_tantalum(4.7e-9, "10 V", "A", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "4.7 nF");
         Ok(())
     }
 

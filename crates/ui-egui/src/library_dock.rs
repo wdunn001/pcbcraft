@@ -781,8 +781,13 @@ fn view_tab_bucket(tab: Tab) -> usize {
     }
 }
 
-/// The star in a row's corner. True when it was pressed.
-fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
+/// Stable `record_icon` id for one control on a library card or generator row.
+fn library_card_icon_id(kind: &str, card_key: &str) -> String {
+    format!("library-card-{kind}-{card_key}")
+}
+
+/// The star in a row's corner.
+fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
     let spot = Rect::from_min_size(
         egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
         egui::Vec2::splat(26.0),
@@ -793,7 +798,7 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> bool {
     } else {
         ("star", t!("library.dock.star.tip"))
     };
-    icons::icon_button(&mut child, icon, &tip, starred).clicked()
+    icons::icon_button(&mut child, icon, &tip, starred)
 }
 
 /// A test point generator row label, tooltip, description and picture.
@@ -1963,9 +1968,16 @@ impl App {
             );
             ui.ctx().request_repaint();
         }
-        if (hovered || starred) && star_button(ui, rect, starred) {
-            self.dock_toggle_favourite(key);
-        } else if response.clicked() {
+        let mut over_star = false;
+        if hovered || starred {
+            let star = star_button(ui, rect, starred);
+            self.record_icon(&library_card_icon_id("star", &key), star.rect);
+            over_star = ui.rect_contains_pointer(star.rect);
+            if star.clicked() {
+                self.dock_toggle_favourite(key);
+            }
+        }
+        if !over_star && response.clicked() {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
@@ -2641,15 +2653,6 @@ impl App {
                 label.clone(),
             )
         });
-        let response = match card {
-            Card::Online(_, credit) if !credit.is_empty() => response
-                .on_hover_text(t!("library.dock.pick.tip"))
-                .on_hover_text(t!("library.dock.licence.online", credit = credit)),
-            Card::Project(_) if update_badge.is_some() => response
-                .on_hover_text(t!("library.dock.pick.tip"))
-                .on_hover_text(t!("library.dock.online_update.badge.tip")),
-            _ => response.on_hover_text(t!("library.dock.pick.tip")),
-        };
         let hovered = ui.rect_contains_pointer(rect);
         let accent = self.accent();
         let thumb = self.paint_card_frame(ui, rect, facts.armed, hovered);
@@ -2832,8 +2835,14 @@ impl App {
             facts.licence.clone().into_iter(),
         );
         let mut action: Option<CardAction> = None;
-        if (hovered || starred) && star_button(ui, rect, starred) {
-            action = Some(CardAction::Favourite);
+        let mut over_button = false;
+        if hovered || starred {
+            let star = star_button(ui, rect, starred);
+            self.record_icon(&library_card_icon_id("star", &key), star.rect);
+            over_button |= ui.rect_contains_pointer(star.rect);
+            if star.clicked() {
+                action = Some(CardAction::Favourite);
+            }
         }
         if hovered && self.tab != Tab::Library {
             let spot = Rect::from_min_size(
@@ -2841,14 +2850,15 @@ impl App {
                 egui::Vec2::splat(26.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_button(
+            let open = icons::icon_button(
                 &mut child,
                 "open",
                 &t!("library.dock.open_in_library.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon(&library_card_icon_id("open", &key), open.rect);
+            over_button |= ui.rect_contains_pointer(open.rect);
+            if open.clicked() {
                 action = Some(CardAction::OpenInLibrary);
             }
         }
@@ -2858,15 +2868,16 @@ impl App {
                 egui::vec2(132.0, 24.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let add = icons::icon_label_button(
                 &mut child,
                 "add",
                 &t!("library.dock.add_to_project"),
                 &t!("library.dock.add_to_project.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon(&library_card_icon_id("add", &key), add.rect);
+            over_button |= ui.rect_contains_pointer(add.rect);
+            if add.clicked() {
                 action = Some(CardAction::Import);
             }
         }
@@ -2904,17 +2915,30 @@ impl App {
                 spot = spot.translate(egui::vec2(-100.0, 0.0));
             }
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let place = icons::icon_label_button(
                 &mut child,
                 "move",
                 &t!("library.dock.place_two_click"),
                 &t!("library.dock.place_two_click.tip"),
                 facts.armed,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon(&library_card_icon_id("place", &key), place.rect);
+            over_button |= ui.rect_contains_pointer(place.rect);
+            if place.clicked() {
                 action = Some(CardAction::Arm);
             }
+        }
+        if !over_button {
+            let row = response.clone();
+            let _ = match card {
+                Card::Online(_, credit) if !credit.is_empty() => row
+                    .on_hover_text(t!("library.dock.pick.tip"))
+                    .on_hover_text(t!("library.dock.licence.online", credit = credit)),
+                Card::Project(_) if update_badge.is_some() => row
+                    .on_hover_text(t!("library.dock.pick.tip"))
+                    .on_hover_text(t!("library.dock.online_update.badge.tip")),
+                _ => row.on_hover_text(t!("library.dock.pick.tip")),
+            };
         }
         if let Some(picked) = crate::ui_kit::menu::context(&response, "library-card", || {
             use crate::ui_kit::menu::{Item, Menu};
