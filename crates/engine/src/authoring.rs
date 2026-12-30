@@ -1926,6 +1926,7 @@ pub(super) fn run(
                 clearance: a.clearance,
                 mask_margin: a.mask_margin,
                 paste_margin: a.paste_margin,
+                keepouts: def.rules.take().map(|r| r.keepouts).unwrap_or_default(),
             });
             def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
             Ok(json!({"name": a.name, "rules": def.rules}))
@@ -1938,10 +1939,16 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|s| s.name == a.name)
                 .ok_or_else(missing)?;
-            if def.rules.is_none() {
+            let Some(rules) = def.rules.take() else {
                 return Err(missing());
+            };
+            // The keepout areas are part of the land pattern, not an override.
+            if !rules.keepouts.is_empty() {
+                def.rules = Some(pcbcraft_library::FootprintRules {
+                    keepouts: rules.keepouts,
+                    ..Default::default()
+                });
             }
-            def.rules = None;
             def.validate().map_err(|e| Error::Invalid(e.to_string()))?;
             Ok(json!({"name": a.name}))
         }
@@ -2633,6 +2640,12 @@ pub(super) fn run(
                     .iter_mut()
                     .find(|f| f.name == a.name)
                     .ok_or_else(missing)?;
+                if footprint.pads.iter().filter(|q| q.number == number).count() > 1 {
+                    return Err(Error::Invalid(format!(
+                        "footprint {} has several pads numbered {number}; import the footprint again to change one",
+                        a.name
+                    )));
+                }
                 let replaced = footprint.pads.iter().any(|q| q.number == number);
                 if let Some(existing) = footprint.pads.iter_mut().find(|q| q.number == number) {
                     *existing = a.pad;
@@ -2713,26 +2726,31 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|f| f.name == name)
                 .ok_or_else(missing)?;
-            let pad = footprint
-                .pads
-                .iter_mut()
-                .find(|q| q.number == a.pad)
-                .ok_or_else(|| Error::Invalid(format!("footprint {name} has no pad {}", a.pad)))?;
-            let moved = Point::new(pad.position.x + a.delta.x, pad.position.y + a.delta.y);
-            if !moved.valid() {
-                return Err(Error::Invalid(
-                    "the shifted pad left the board coordinate range".into(),
-                ));
+            if !footprint.pads.iter().any(|q| q.number == a.pad) {
+                return Err(Error::Invalid(format!(
+                    "footprint {name} has no pad {}",
+                    a.pad
+                )));
             }
-            pad.position = moved;
-            if let Some(drill) = &mut pad.drill {
-                let shifted = Point::new(drill.offset.x + a.delta.x, drill.offset.y + a.delta.y);
-                if !shifted.valid() {
+            // All pads of the pin move together.
+            for pad in footprint.pads.iter_mut().filter(|q| q.number == a.pad) {
+                let moved = Point::new(pad.position.x + a.delta.x, pad.position.y + a.delta.y);
+                if !moved.valid() {
                     return Err(Error::Invalid(
-                        "the shifted drill left the board coordinate range".into(),
+                        "the shifted pad left the board coordinate range".into(),
                     ));
                 }
-                drill.offset = shifted;
+                pad.position = moved;
+                if let Some(drill) = &mut pad.drill {
+                    let shifted =
+                        Point::new(drill.offset.x + a.delta.x, drill.offset.y + a.delta.y);
+                    if !shifted.valid() {
+                        return Err(Error::Invalid(
+                            "the shifted drill left the board coordinate range".into(),
+                        ));
+                    }
+                    drill.offset = shifted;
+                }
             }
             footprint
                 .validate()
@@ -2757,37 +2775,42 @@ pub(super) fn run(
                 .iter_mut()
                 .find(|f| f.name == name)
                 .ok_or_else(missing)?;
-            let pad = footprint
-                .pads
-                .iter_mut()
-                .find(|q| q.number == a.pad)
-                .ok_or_else(|| Error::Invalid(format!("footprint {name} has no pad {}", a.pad)))?;
-            if command == "library.footprint.pad_rotate" {
-                if !a.degrees.is_some_and(f64::is_finite) || a.degrees.unwrap_or(0.0).abs() > 1e5 {
-                    return Err(Error::Invalid(
-                        "rotation must be finite and within 100000 degrees".into(),
-                    ));
-                }
-                if a.axis.is_some() {
-                    return Err(Error::Invalid("rotation needs degrees, not an axis".into()));
-                }
-                let rad = a.degrees.unwrap_or(0.0).to_radians();
-                pad.position = rot(pad.position, rad.cos(), rad.sin())?;
-                pad.rotation = turn(pad.rotation, rad.sin(), rad.cos())?;
-                if let Some(drill) = &mut pad.drill {
-                    drill.offset = rot(drill.offset, rad.cos(), rad.sin())?;
-                }
-            } else {
-                if a.axis.as_deref() != Some("y") {
-                    return Err(Error::Invalid("mirror needs axis \"y\"".into()));
-                }
-                if a.degrees.is_some() {
-                    return Err(Error::Invalid("mirror needs an axis, not degrees".into()));
-                }
-                pad.position = flip_x(pad.position);
-                pad.rotation = flip_angle(pad.rotation)?;
-                if let Some(drill) = &mut pad.drill {
-                    drill.offset = flip_x(drill.offset);
+            if !footprint.pads.iter().any(|q| q.number == a.pad) {
+                return Err(Error::Invalid(format!(
+                    "footprint {name} has no pad {}",
+                    a.pad
+                )));
+            }
+            for pad in footprint.pads.iter_mut().filter(|q| q.number == a.pad) {
+                if command == "library.footprint.pad_rotate" {
+                    if !a.degrees.is_some_and(f64::is_finite)
+                        || a.degrees.unwrap_or(0.0).abs() > 1e5
+                    {
+                        return Err(Error::Invalid(
+                            "rotation must be finite and within 100000 degrees".into(),
+                        ));
+                    }
+                    if a.axis.is_some() {
+                        return Err(Error::Invalid("rotation needs degrees, not an axis".into()));
+                    }
+                    let rad = a.degrees.unwrap_or(0.0).to_radians();
+                    pad.position = rot(pad.position, rad.cos(), rad.sin())?;
+                    pad.rotation = turn(pad.rotation, rad.sin(), rad.cos())?;
+                    if let Some(drill) = &mut pad.drill {
+                        drill.offset = rot(drill.offset, rad.cos(), rad.sin())?;
+                    }
+                } else {
+                    if a.axis.as_deref() != Some("y") {
+                        return Err(Error::Invalid("mirror needs axis \"y\"".into()));
+                    }
+                    if a.degrees.is_some() {
+                        return Err(Error::Invalid("mirror needs an axis, not degrees".into()));
+                    }
+                    pad.position = flip_x(pad.position);
+                    pad.rotation = flip_angle(pad.rotation)?;
+                    if let Some(drill) = &mut pad.drill {
+                        drill.offset = flip_x(drill.offset);
+                    }
                 }
             }
             footprint
@@ -4202,6 +4225,9 @@ pub(super) fn run(
                 shift_graphic(art, &shift)?;
                 count += 1;
             }
+            for corner in keepout_corners(footprint) {
+                *corner = shift(*corner)?;
+            }
             if let Some(model) = &mut footprint.model {
                 model.offset = [
                     model.offset[0] - a.delta.x,
@@ -4291,6 +4317,9 @@ pub(super) fn run(
             for art in footprint.graphics.iter_mut() {
                 scale_graphic(art, &scale, scale_dim)?;
                 count += 1;
+            }
+            for corner in keepout_corners(footprint) {
+                *corner = scale(*corner)?;
             }
             if let Some(model) = &mut footprint.model {
                 model.offset = [
@@ -4983,6 +5012,16 @@ fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error>
     Ok((symbol.pins.len(), count))
 }
 
+/// Every corner of the keepout areas a footprint carries, so an edit of the whole
+/// footprint takes them along.
+fn keepout_corners(footprint: &mut FootprintDefinition) -> impl Iterator<Item = &mut Point> {
+    footprint
+        .rules
+        .iter_mut()
+        .flat_map(|r| r.keepouts.iter_mut())
+        .flat_map(|k| k.outline.iter_mut())
+}
+
 /// Turn every pad and footprint graphic about the origin; pad drill offsets turn with them.
 ///
 /// # Rules
@@ -5009,6 +5048,9 @@ fn rotate_footprint(
         rotate_graphic(art, cos, sin)?;
         count += 1;
     }
+    for corner in keepout_corners(footprint) {
+        *corner = rot(*corner, cos, sin)?;
+    }
     Ok((footprint.pads.len(), count))
 }
 
@@ -5032,6 +5074,9 @@ fn mirror_footprint(footprint: &mut FootprintDefinition) -> Result<(usize, usize
     for art in footprint.graphics.iter_mut() {
         mirror_graphic(art)?;
         count += 1;
+    }
+    for corner in keepout_corners(footprint) {
+        *corner = flip_x(*corner);
     }
     Ok((footprint.pads.len(), count))
 }

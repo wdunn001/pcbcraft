@@ -2295,7 +2295,8 @@ fn inspector(ui: &mut egui::Ui) {
     fn every_key_used_by_docks_exists() -> Result<(), String> {
         keys_exist(&[
             ("lib.rs", "dock_frame"),
-            ("lib.rs", "workbench_tabs"),
+            ("workbench_dock.rs", "doc_title"),
+            ("workbench_dock.rs", "doc_tip"),
             ("lib.rs", "builds_tab"),
             ("lib.rs", "shortcut_rows"),
             ("lib.rs", "command_tip"),

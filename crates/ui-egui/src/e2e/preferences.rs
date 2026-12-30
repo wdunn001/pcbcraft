@@ -209,6 +209,32 @@ fn a_newcomer_switches_the_theme_and_the_whole_app_changes_colour() -> Result<()
 }
 
 #[test]
+fn a_newcomer_turns_on_high_contrast_in_preferences() -> Result<(), String> {
+    let (ctx, mut app) = board();
+    open_tab(&ctx, &mut app, "Appearance")?;
+    assert!(
+        !app.preferences.high_contrast,
+        "high contrast is off until the person asks"
+    );
+    tap_id(&ctx, &mut app, "checkbox:High contrast")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(app.preferences.high_contrast, "High contrast is stored");
+    assert_eq!(
+        theme::tokens(&ctx),
+        theme::Tokens::DARK_HIGH_CONTRAST,
+        "the window takes the stronger colours"
+    );
+    tap_id(&ctx, &mut app, "checkbox:High contrast")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert_eq!(
+        theme::tokens(&ctx),
+        theme::Tokens::DARK,
+        "clearing the box brings the normal colours back"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_picks_an_accent_colour_and_sets_size_motion_grid_and_pad_labels() -> Result<(), String>
 {
     let (ctx, mut app) = board();

@@ -1313,7 +1313,8 @@ fn a_newcomer_sees_where_the_last_page_ends() -> Result<(), String> {
     Ok(())
 }
 
-/// Stroke colour of one board track as the Layout canvas paints it.
+/// Stroke colour of one board track as the Layout canvas paints it: one solid
+/// stroke on the top layer, a row of dashes from end to end on the others.
 fn track_stroke_colour(
     ctx: &egui::Context,
     app: &mut App,
@@ -1327,16 +1328,34 @@ fn track_stroke_colour(
     let matches = |a: egui::Pos2, b: egui::Pos2| {
         (near(a, from) && near(b, to)) || (near(a, to) && near(b, from))
     };
+    // How far along the track a point lies, or none when it is off the track.
+    let length = from.distance(to);
+    let direction = (to - from).normalized();
+    let along = |p: egui::Pos2| {
+        let reach = (p - from).dot(direction);
+        let on_track = near(p, from + direction * reach) && reach > -1.0 && reach < length + 1.0;
+        on_track.then_some(reach)
+    };
     let mut found = None;
+    let mut dashes: Vec<(f32, f32, egui::Color32)> = Vec::new();
     fn walk(
         shape: &egui::Shape,
         matches: &dyn Fn(egui::Pos2, egui::Pos2) -> bool,
+        along: &dyn Fn(egui::Pos2) -> Option<f32>,
         out: &mut Option<egui::Color32>,
+        dashes: &mut Vec<(f32, f32, egui::Color32)>,
     ) {
         match shape {
-            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, matches, out)),
+            egui::Shape::Vec(inner) => inner
+                .iter()
+                .for_each(|s| walk(s, matches, along, out, dashes)),
             egui::Shape::LineSegment { stroke, points } if matches(points[0], points[1]) => {
                 *out = Some(stroke.color);
+            }
+            egui::Shape::LineSegment { stroke, points } => {
+                if let (Some(a), Some(b)) = (along(points[0]), along(points[1])) {
+                    dashes.push((a.min(b), a.max(b), stroke.color));
+                }
             }
             egui::Shape::Path(path) if path.points.len() >= 2 => {
                 let first = path.points[0];
@@ -1351,7 +1370,24 @@ fn track_stroke_colour(
         }
     }
     for clipped in &output.shapes {
-        walk(&clipped.shape, &matches, &mut found);
+        walk(&clipped.shape, &matches, &along, &mut found, &mut dashes);
+    }
+    if found.is_none()
+        && dashes.len() > 1
+        && let Some((_, _, colour)) = dashes.first().copied()
+    {
+        if dashes.iter().any(|(_, _, c)| *c != colour) {
+            return Err(format!(
+                "the dashes of the track at y={} are not all one colour",
+                track.start.y
+            ));
+        }
+        // The last dash may stop one gap (at most 5 points) short of the end.
+        let first = dashes.iter().map(|d| d.0).fold(f32::INFINITY, f32::min);
+        let last = dashes.iter().map(|d| d.1).fold(0.0f32, f32::max);
+        if first + (length - last) < 6.0 {
+            found = Some(colour);
+        }
     }
     found.ok_or_else(|| {
         format!(

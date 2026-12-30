@@ -1582,7 +1582,7 @@ fn a_newcomer_routes_a_track_with_the_keyboard_only() -> Result<(), String> {
     assert!(
         matches!(
             &app.tool,
-            Tool::Route(Some(route_drag::RouteEnd::Pad(10, pad))) if pad == "1"
+            Tool::Route(Some(route_drag::RouteEnd::Pad(10, pad, _))) if pad == "1"
         ),
         "Enter on the first pad should start a route: {:?}",
         app.tool

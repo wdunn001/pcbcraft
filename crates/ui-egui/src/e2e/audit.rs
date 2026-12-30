@@ -364,6 +364,13 @@ pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &st
     settle(ctx, app);
     if name == "library-collections" {
         app.open_library_browse();
+        app.library.poll();
+        if app.library.catalog.is_none() && app.library.pending.is_none() {
+            app.library.request(ctx, "library.catalog", json!({}));
+        }
+        if app.library.sources.is_none() && app.library.pending.is_none() {
+            app.library.request(ctx, "library.sources", json!({}));
+        }
     }
     if name == "library-sources" || name == "preferences-libraries" || name == "library-collections"
     {

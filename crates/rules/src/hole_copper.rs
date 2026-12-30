@@ -63,7 +63,7 @@ fn unplated_holes(project: &Project) -> Vec<Unplated> {
                 start: world(d.start),
                 end: world(d.end),
                 radius: d.radius,
-                pad_at: f.pad_position(&pad.number),
+                pad_at: Some(f.pad_world_position(pad)),
             });
         }
     }

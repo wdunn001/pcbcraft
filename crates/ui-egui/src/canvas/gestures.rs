@@ -77,6 +77,8 @@ pub(crate) struct Press {
 #[derive(Clone, Debug)]
 pub(crate) struct Hover {
     pub hit: Hit,
+    /// Where the pointer is, to tell apart pads that share a number.
+    pub at: Point,
     pub action: ClickAction,
 }
 
@@ -408,7 +410,11 @@ impl App {
             bindings,
             tm::Platform::of(ui.ctx()),
         );
-        self.edit.hover = Some(Hover { hit, action });
+        self.edit.hover = Some(Hover {
+            hit,
+            at: pos,
+            action,
+        });
     }
 
     /// Draw the animated outline on the hovered object, if the tool can act on it.
@@ -424,7 +430,7 @@ impl App {
         else {
             return;
         };
-        let Some((shape, net)) = self.hit_outlines(&hover.hit, rect, camera) else {
+        let Some((shape, net)) = self.hit_outlines(&hover.hit, hover.at, rect, camera) else {
             return;
         };
         let key = {
@@ -452,6 +458,7 @@ impl App {
     fn hit_outlines(
         &self,
         hit: &Hit,
+        near: Point,
         rect: Rect,
         camera: Camera,
     ) -> Option<(Outline, Vec<Outline>)> {
@@ -477,12 +484,9 @@ impl App {
                 .map(|at| (dot(at, 6.0), vec![])),
             Hit::Pad(f, pad) => {
                 let footprint = self.project.footprint(*f)?;
-                let at = footprint.pad_position(pad)?;
-                let r = footprint
-                    .pads
-                    .iter()
-                    .find(|p| &p.number == pad)
-                    .map_or(0.5, |p| p.diameter / 2.0);
+                let under = footprint.pad_nearest(pad, near)?;
+                let at = footprint.pad_world_position(under);
+                let r = under.diameter / 2.0;
                 Some((dot(at, (r as f32 * camera.zoom).max(5.0)), vec![]))
             }
             Hit::Junction(id) => {
@@ -593,7 +597,9 @@ impl App {
                 self.tool = Tool::Wire(Some(pin.clone()));
             }
             (ClickAction::StartRoute, Hit::Pad(id, pad)) => {
-                self.tool = Tool::Route(Some(route_drag::RouteEnd::Pad(*id, pad.clone())));
+                if let Some(end) = self.pad_end(*id, pad, pos) {
+                    self.tool = Tool::Route(Some(end));
+                }
             }
             (ClickAction::StartRoute, Hit::TrackEnd(id, end)) => {
                 if let Some(t) = self.project.board.tracks.iter().find(|t| t.id == *id) {
@@ -859,6 +865,16 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Escape during a canvas pointer drag: drop in-flight state without a command.
+    pub(crate) fn cancel_canvas_pointer_drag(&mut self) {
+        if self.edit.press.is_some() {
+            self.press_cancel();
+        } else if self.route_drag.active() {
+            self.cancel_keyboard_route();
+        }
+        self.symbol_resize = None;
     }
 
     /// Move the preview of an in-flight segment or track-end drag onto a copy

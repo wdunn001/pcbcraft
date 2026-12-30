@@ -198,7 +198,8 @@ same import and then places the part: `target` is `schematic` or `layout`, `posi
 is the drop point in that view, and a layout drop also adds the part to the schematic
 at a free spot, with the footprint on the board at `position`. Pad numbers must match
 the symbol pins or the whole command changes nothing. The engine never fetches files;
-the caller reads them with the library crate first.
+the caller reads them with the library crate first. It also takes a `part` record, which is kept in the project library, linked to the
+placed part and always arrives unverified; a record with the same manufacturer and part number is replaced and keeps its id.
 
 `library.save {path}` atomically writes a `.pcbcraft-lib` collection without
 changing history. `library.load {path}` validates and replaces the project-library

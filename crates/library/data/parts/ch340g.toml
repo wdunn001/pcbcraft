@@ -1,0 +1,111 @@
+schema = 1
+
+[datasheet]
+url = "https://datasheet.lcsc.com/datasheet/pdf/e2f14e51aaa60c793f1f0cbc8a5d5faa.pdf"
+revision = "3C"
+retrieved = "2026-12-29"
+
+[part]
+id = "ch340g"
+manufacturer = "WCH"
+mpn = "CH340G"
+description = "USB to serial port converter, SOP-16"
+keywords = "CH340G USB UART serial"
+dock_category = "ic_logic"
+
+[[package]]
+id = "sop16"
+label = "SOP-16"
+pin_count = 16
+body_length_mm = 10.0
+body_width_mm = 3.9
+pinout = "SOP16 pin table, page 4"
+drawing = "Package SOP-16, page 3"
+
+[package.land]
+style = "dual"
+pitch_mm = 1.27
+span_mm = 5.4
+pad_width_mm = 0.6
+pad_length_mm = 1.5
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "2"
+name = "TXD"
+kind = "output"
+
+[[package.pin]]
+number = "3"
+name = "RXD"
+kind = "input"
+
+[[package.pin]]
+number = "4"
+name = "V3"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "UD+"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "6"
+name = "UD-"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "7"
+name = "XI"
+kind = "input"
+
+[[package.pin]]
+number = "8"
+name = "XO"
+kind = "output"
+
+[[package.pin]]
+number = "9"
+name = "CTS#"
+kind = "input"
+
+[[package.pin]]
+number = "10"
+name = "DSR#"
+kind = "input"
+
+[[package.pin]]
+number = "11"
+name = "RI#"
+kind = "input"
+
+[[package.pin]]
+number = "12"
+name = "DCD#"
+kind = "input"
+
+[[package.pin]]
+number = "13"
+name = "DTR#"
+kind = "output"
+
+[[package.pin]]
+number = "14"
+name = "RTS#"
+kind = "output"
+
+[[package.pin]]
+number = "15"
+name = "R232"
+kind = "input"
+
+[[package.pin]]
+number = "16"
+name = "VCC"
+kind = "power_in"

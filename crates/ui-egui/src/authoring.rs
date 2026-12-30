@@ -134,6 +134,8 @@ pub(super) struct Editor {
     poly_points: Vec<Point>,
     arc_points: Vec<Point>,
     drag_anchor: Option<(LibraryPick, Point)>,
+    /// The draft as it was when the canvas drag began, put back by Escape.
+    drag_origin: Option<Draft>,
     /// When set, the matching form row opens on the next editor frame.
     form_reveal: Option<LibraryFormRow>,
     /// Path for symbol export: one library file holding every chosen symbol.
@@ -172,6 +174,7 @@ impl Default for Editor {
             poly_points: Vec::new(),
             arc_points: Vec::new(),
             drag_anchor: None,
+            drag_origin: None,
             form_reveal: None,
         }
     }
@@ -1394,6 +1397,7 @@ impl App {
                 if Self::library_pick_draggable(pick)
                     && let Some(anchor) = Self::library_pick_position(draft, pick)
                 {
+                    self.library.editor.drag_origin = Some(draft.clone());
                     self.library.editor.drag_anchor =
                         Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
                 }
@@ -1402,6 +1406,7 @@ impl App {
                 && let Some(anchor) = Self::library_pick_position(draft, pick)
             {
                 self.library_set_canvas_pick(Some(pick), ui.ctx());
+                self.library.editor.drag_origin = Some(draft.clone());
                 self.library.editor.drag_anchor =
                     Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
             }
@@ -1413,8 +1418,16 @@ impl App {
         {
             Self::library_move_pick(draft, pick, pos.offset(offset));
         }
-        if response.drag_stopped_by(egui::PointerButton::Primary) {
+        if crate::number_entry::edit_cancelled(ui, &response)
+            && let Some(origin) = self.library.editor.drag_origin.take()
+        {
+            *draft = origin;
             self.library.editor.drag_anchor = None;
+        }
+        // Any end of the drag forgets its start, so a later Escape cannot undo a finished move.
+        if !response.dragged() {
+            self.library.editor.drag_anchor = None;
+            self.library.editor.drag_origin = None;
         }
         if response.clicked()
             && let Some(pos) = cursor

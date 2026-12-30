@@ -230,6 +230,10 @@ fn commit_field(
         )
         .on_hover_text(tip);
     name_field(&response, name);
+    if crate::number_entry::edit_cancelled(ui, &response) {
+        ui.data_mut(|d| d.remove_temp::<f64>(key));
+        return None;
+    }
     if response.changed() {
         ui.data_mut(|d| d.insert_temp(key, v));
     }
@@ -272,6 +276,10 @@ fn commit_decoupling_limit(
         )
         .on_hover_text(tip);
     name_field(&response, name);
+    if crate::number_entry::edit_cancelled(ui, &response) {
+        ui.data_mut(|d| d.remove_temp::<f64>(key));
+        return None;
+    }
     if response.changed() {
         ui.data_mut(|d| d.insert_temp(key, v));
     }

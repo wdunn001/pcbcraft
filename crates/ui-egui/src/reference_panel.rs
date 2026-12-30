@@ -3,6 +3,7 @@
 //! The form values live in the egui context so the app struct stays small.
 use super::*;
 use crate::a11y::Named;
+use crate::number_entry::edit_cancelled;
 use pcbcraft_text::{lookup, plural_format};
 use std::collections::BTreeMap;
 
@@ -138,11 +139,10 @@ impl App {
                     t!("board.reference_panel.view_sheet")
                 }
             ));
-            let mut edit = *form
-                .edits
-                .entry(r.id)
-                .or_insert([r.opacity, r.scale, r.x, r.y]);
+            let saved = [r.opacity, r.scale, r.x, r.y];
+            let mut edit = form.edits.remove(&r.id).unwrap_or(saved);
             let mut commit = false;
+            let mut cancelled = false;
             ui.horizontal(|ui| {
                 ui.label(t!("board.reference_panel.opacity"));
                 let resp = ui
@@ -154,6 +154,7 @@ impl App {
                     .named(&t!("a11y.picture_opacity"))
                     .on_hover_text(t!("board.reference_panel.opacity.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
+                cancelled |= edit_cancelled(ui, &resp);
                 ui.label(t!("board.reference_panel.size"));
                 let resp = ui
                     .add(
@@ -165,6 +166,7 @@ impl App {
                     .named(&t!("a11y.picture_size"))
                     .on_hover_text(t!("board.reference_panel.size.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
+                cancelled |= edit_cancelled(ui, &resp);
             });
             ui.horizontal(|ui| {
                 ui.label(t!("board.reference_panel.top_left"));
@@ -186,15 +188,20 @@ impl App {
                         .named(&lookup(name_key, &[]))
                         .on_hover_text(lookup(tip_key, &[]));
                     commit |= resp.drag_stopped() || resp.lost_focus();
+                    cancelled |= edit_cancelled(ui, &resp);
                 }
             });
-            form.edits.insert(r.id, edit);
-            if commit {
-                form.edits.remove(&r.id);
-                self.run(
-                    "reference_image.set",
-                    json!({"id": r.id, "opacity": edit[0], "scale": edit[1], "x": edit[2], "y": edit[3]}),
-                );
+            // A cancelled edit keeps nothing: the next frame shows the saved numbers.
+            if !cancelled && edit != saved {
+                if commit {
+                    let [opacity, scale, x, y] = edit;
+                    self.run(
+                        "reference_image.set",
+                        json!({"id": r.id, "opacity": opacity, "scale": scale, "x": x, "y": y}),
+                    );
+                } else {
+                    form.edits.insert(r.id, edit);
+                }
             }
             ui.horizontal(|ui| {
                 let (show_label, show_tip) = if r.visible {

@@ -27,6 +27,8 @@ mod finding_set;
 #[cfg(feature = "plugin-firmware-target")]
 mod firmware_plugin;
 mod follow;
+#[cfg(test)]
+mod footprint_keepout_tests;
 mod gerber_export;
 mod images;
 mod layer_shape;
@@ -35,6 +37,8 @@ mod legalize;
 pub mod library;
 mod library_binary;
 mod machines;
+#[cfg(test)]
+mod multi_pad_tests;
 mod net_names;
 mod net_properties;
 mod online;
@@ -173,7 +177,7 @@ fn id_schema() -> Value {
     json!({"type":"integer","minimum":1})
 }
 fn endpoint_schema() -> Value {
-    json!({"description":"A pad (footprint and pad number) or a point on the board in millimetres; a route between two points also needs net","oneOf":[schema(json!({"footprint":id_schema(),"pad":{"type":"string"}}),&["footprint","pad"]),point_schema()]})
+    json!({"description":"A pad (footprint and pad number) or a point on the board in millimetres; a route between two points also needs net","oneOf":[schema(json!({"footprint":id_schema(),"pad":{"type":"string"},"near":{"description":"when several pads share the number, take the one nearest this board point; the default is the one nearest the other end","type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"additionalProperties":false}}),&["footprint","pad"]),point_schema()]})
 }
 fn point_schema() -> Value {
     schema(
@@ -4230,6 +4234,23 @@ fn artifact_covers_job_kind(art: &pcbcraft_doc::Artifact, kind: &str) -> bool {
     })
 }
 
+/// True when a linked artifact record should block the direct render for a job
+/// kind, either because it stands in for that kind or because it targets the
+/// same default file path.
+fn linked_record_suppresses_job_kind_render(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+    kind: &str,
+) -> bool {
+    if art.job.as_deref() != Some(job_name) {
+        return false;
+    }
+    if artifact_covers_job_kind(art, kind) {
+        return true;
+    }
+    pcbcraft_doc::legacy_output_kind_to_artifact(kind).is_some_and(|(_, path)| art.path == path)
+}
+
 /// Render one export kind in memory: every file it writes, under the name it
 /// is written with. `creation` pins the date the Gerber job file records, so a
 /// package comes out byte-identical between runs, and `variant` picks the
@@ -5341,10 +5362,12 @@ fn component_pads(c: &Component) -> Vec<Pad> {
                 number: pad.number.clone(),
                 offset: pad.position,
                 diameter: pad.size.x.min(pad.size.y),
+                // Every pad of a pin takes its net; a bare hole has no copper
+                // to carry one, even when it repeats a pin's number.
                 net: c
                     .pins
                     .iter()
-                    .find(|p| p.number == pad.number)
+                    .find(|p| pad.pad_type != "unplated" && p.number == pad.number)
                     .and_then(|p| p.net),
                 castellated: None,
                 geometry: Some(pad.clone()),
@@ -10372,6 +10395,10 @@ struct FinishParams {
 struct PadRef {
     footprint: Id,
     pad: String,
+    /// Which pad is meant when several share the number: the one nearest this
+    /// board point. Without it, the one nearest the other end.
+    #[serde(default)]
+    near: Option<Point>,
 }
 /// Parameters of `track.route`: autoroute copper between two pads or points on one net.
 ///
@@ -10660,40 +10687,48 @@ fn assign(p: &mut Project, net: Id, pins: &[PinRef]) -> Result<(), Error> {
     }
     Ok(())
 }
-fn pad(p: &Project, r: &PadRef, layer: Layer) -> Result<(Point, Id), Error> {
+/// The board point a pad reference aims at, used to pick among the pads of the
+/// other end of a route.
+fn pad_hint(p: &Project, r: &PadRef) -> Option<Point> {
+    r.near
+        .or_else(|| p.footprint(r.footprint)?.pad_position(&r.pad))
+}
+
+fn pad(p: &Project, r: &PadRef, layer: Layer, toward: Option<Point>) -> Result<(Point, Id), Error> {
     let f = p.footprint(r.footprint).ok_or_else(missing)?;
-    let position = f.pad_position(&r.pad).ok_or_else(missing)?;
-    let pad = f
-        .pads
-        .iter()
-        .find(|pad| pad.number == r.pad)
-        .ok_or_else(missing)?;
     let layer_name = p.layer_name(layer);
-    let on_layer = pad
-        .geometry
-        .as_ref()
-        .map(|_| {
-            f.pad_geometry_layers(pad).iter().any(|l| {
-                l == "*.Cu"
-                    || l == &layer_name
-                    || l == layer.name()
-                    || p.resolve_copper_layer(l).ok() == Some(layer)
+    let on_layer = |pad: &&Pad| {
+        pad.geometry
+            .as_ref()
+            .map(|_| {
+                f.pad_geometry_layers(pad).iter().any(|l| {
+                    l == "*.Cu"
+                        || l == &layer_name
+                        || l == layer.name()
+                        || p.resolve_copper_layer(l).ok() == Some(layer)
+                })
             })
-        })
-        .unwrap_or(layer == f.board_side());
-    if !on_layer {
+            .unwrap_or(layer == f.board_side())
+    };
+    if f.pads_numbered(&r.pad).next().is_none() {
+        return Err(missing());
+    }
+    let at = r.near.or(toward);
+    let gap = |pad: &&Pad| at.map_or(0.0, |q| f.pad_world_position(pad).distance(q));
+    let Some(pad) = f
+        .pads_numbered(&r.pad)
+        .filter(on_layer)
+        .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+    else {
         return Err(Error::Invalid(format!(
             "pad {} has no copper on {}",
             r.pad, layer_name
         )));
-    }
-    let net = f
-        .pads
-        .iter()
-        .find(|pad| pad.number == r.pad)
-        .and_then(|pad| pad.net)
+    };
+    let net = pad
+        .net
         .ok_or_else(|| Error::Invalid("pad has no net".into()))?;
-    Ok((position, net))
+    Ok((f.pad_world_position(pad), net))
 }
 fn apply_component_updates(
     p: &mut Project,
@@ -11003,7 +11038,7 @@ fn pad_touches_track_point(p: &Project, point: Point, net: Id, layer: Layer) -> 
             if !on_layer {
                 continue;
             }
-            let anchor = footprint.pad_position(&pad.number).unwrap_or(pad.offset);
+            let anchor = footprint.pad_world_position(pad);
             if point.distance(anchor) <= pad.bounding_radius() + TRACK_ENDPOINT_EPS {
                 return true;
             }
@@ -11103,7 +11138,7 @@ fn select_connected_copper(p: &Project, seed: Id) -> Result<(Vec<Id>, Vec<Value>
     let pad_anchor = |fi: usize, pi: usize| -> Point {
         let f = &p.board.footprints[fi];
         let pad = &f.pads[pi];
-        f.pad_position(&pad.number).unwrap_or(pad.offset)
+        f.pad_world_position(pad)
     };
     let joined = |a: CopperNode, b: CopperNode| -> bool {
         use CopperNode::{Pad, Track, Via};
@@ -16225,63 +16260,62 @@ fn run_command_part_6(
                 .ok_or_else(|| {
                     Error::Invalid(format!("no padstack named {} in the design", a.stack))
                 })?;
-            let (component, mut geometry) = {
-                let footprint = p
-                    .board
-                    .footprints
-                    .iter()
-                    .find(|f| f.id == a.id)
-                    .ok_or_else(missing)?;
-                let has_library = p
-                    .components
-                    .iter()
-                    .find(|c| c.id == footprint.component)
-                    .is_some_and(|c| c.library_footprint.is_some());
-                if !has_library {
-                    return Err(Error::Invalid(
-                        "a pad without an embedded library shape needs an assigned footprint before a stack can reshape it"
-                            .into(),
-                    ));
+            let reshape = |geometry: &mut pcbcraft_library::FootprintPad| {
+                geometry.shape = stack.shape.clone();
+                geometry.size = stack.size;
+                geometry.roundrect_ratio = stack.roundrect_ratio;
+                if let Some(drill) = stack.drill {
+                    geometry.pad_type = "thru_hole".into();
+                    geometry.layers = vec!["*.Cu".into()];
+                    geometry.drill = Some(pcbcraft_library::Drill {
+                        size: Point::new(drill, drill),
+                        offset: Point::new(0.0, 0.0),
+                    });
+                } else {
+                    geometry.pad_type = "smd".into();
+                    geometry.layers = vec!["F.Cu".into()];
+                    geometry.drill = None;
                 }
-                let pad = footprint
-                    .pads
-                    .iter()
-                    .find(|pd| pd.number == a.pad)
-                    .ok_or_else(missing)?;
-                let Some(geometry) = pad.geometry.clone() else {
-                    return Err(Error::Invalid(
-                        "this placed pad carries no library copper to reshape".into(),
-                    ));
-                };
-                (footprint.component, geometry)
             };
-            geometry.shape = stack.shape.clone();
-            geometry.size = stack.size;
-            geometry.roundrect_ratio = stack.roundrect_ratio;
-            if let Some(drill) = stack.drill {
-                geometry.pad_type = "thru_hole".into();
-                geometry.layers = vec!["*.Cu".into()];
-                geometry.drill = Some(pcbcraft_library::Drill {
-                    size: Point::new(drill, drill),
-                    offset: Point::new(0.0, 0.0),
-                });
-            } else {
-                geometry.pad_type = "smd".into();
-                geometry.layers = vec!["F.Cu".into()];
-                geometry.drill = None;
-            }
-            let pad = p
+            let footprint = p
                 .board
                 .footprints
                 .iter_mut()
                 .find(|f| f.id == a.id)
-                .and_then(|f| f.pads.iter_mut().find(|pd| pd.number == a.pad))
                 .ok_or_else(missing)?;
-            if pad.geometry.as_ref() == Some(&geometry) {
+            let component = footprint.component;
+            let has_library = p
+                .components
+                .iter()
+                .find(|c| c.id == component)
+                .is_some_and(|c| c.library_footprint.is_some());
+            if !has_library {
+                return Err(Error::Invalid(
+                    "a pad without an embedded library shape needs an assigned footprint before a stack can reshape it"
+                        .into(),
+                ));
+            }
+            if footprint.pads_numbered(&a.pad).next().is_none() {
+                return Err(missing());
+            }
+            // Every pad of the pin takes the stack and keeps its own place.
+            let mut changed = false;
+            for pad in footprint.pads.iter_mut().filter(|pd| pd.number == a.pad) {
+                let Some(mut geometry) = pad.geometry.clone() else {
+                    return Err(Error::Invalid(
+                        "this placed pad carries no library copper to reshape".into(),
+                    ));
+                };
+                reshape(&mut geometry);
+                if pad.geometry.as_ref() != Some(&geometry) {
+                    changed = true;
+                    pad.diameter = stack.size.x.min(stack.size.y);
+                    pad.geometry = Some(geometry);
+                }
+            }
+            if !changed {
                 return Err(Error::Invalid("that pad already has that stack".into()));
             }
-            pad.diameter = stack.size.x.min(stack.size.y);
-            pad.geometry = Some(geometry.clone());
             if let Some(library) = p
                 .components
                 .iter_mut()
@@ -16289,8 +16323,8 @@ fn run_command_part_6(
                 .and_then(|c| c.library_footprint.as_mut())
             {
                 for source in &mut library.definition.pads {
-                    if source.number == geometry.number {
-                        *source = geometry.clone();
+                    if source.number == a.pad {
+                        reshape(source);
                     }
                 }
             }
@@ -20960,7 +20994,7 @@ fn run_command_part_14(
                     continue;
                 }
                 for pad in &footprint.pads {
-                    let position = footprint.pad_position(&pad.number).unwrap_or(pad.offset);
+                    let position = footprint.pad_world_position(pad);
                     let net = pad
                         .net
                         .and_then(|id| p.nets.iter().find(|n| n.id == id).map(|n| n.name.clone()));
@@ -23869,10 +23903,10 @@ fn run_command_part_19(
                 })
                 .collect();
             for kind in &job_kinds {
-                if p.artifacts.iter().any(|art| {
-                    art.job.as_deref() == Some(job_name.as_str())
-                        && artifact_covers_job_kind(art, kind)
-                }) {
+                if p.artifacts
+                    .iter()
+                    .any(|art| linked_record_suppresses_job_kind_render(art, &job_name, kind))
+                {
                     continue;
                 }
                 if kind == "uv_print" {
@@ -24685,12 +24719,22 @@ fn run_command_part_20(
                     "pad diameter must be within 0 to 100 mm".into(),
                 ));
             }
-            let pad = p
+            let footprint = p
                 .board
                 .footprints
                 .iter_mut()
                 .find(|f| f.id == a.id)
-                .and_then(|f| f.pads.iter_mut().find(|pd| pd.number == a.pad))
+                .ok_or_else(missing)?;
+            if a.offset.is_some() && footprint.pads_numbered(&a.pad).count() > 1 {
+                return Err(Error::Invalid(format!(
+                    "several pads are numbered {}; change their places in the footprint",
+                    a.pad
+                )));
+            }
+            let pad = footprint
+                .pads
+                .iter_mut()
+                .find(|pd| pd.number == a.pad)
                 .ok_or_else(missing)?;
             if pad.geometry.is_some() && a.diameter.is_some() {
                 return Err(Error::Invalid(
@@ -24708,7 +24752,9 @@ fn run_command_part_20(
                 pad.offset = offset;
             }
             if let Some(diameter) = a.diameter {
-                pad.diameter = diameter;
+                for pad in footprint.pads.iter_mut().filter(|pd| pd.number == a.pad) {
+                    pad.diameter = diameter;
+                }
             }
             Ok(json!({"id": a.id, "pad": a.pad}))
         }
@@ -24718,14 +24764,16 @@ fn run_command_part_20(
             if a.pad.is_empty() || a.pad.len() > 32 {
                 return Err(Error::Invalid("pad number must be 1 to 32 bytes".into()));
             }
-            let pad = p
+            let footprint = p
                 .board
                 .footprints
                 .iter_mut()
                 .find(|f| f.id == a.id)
-                .and_then(|f| f.pads.iter_mut().find(|pd| pd.number == a.pad))
+                .filter(|f| f.pads_numbered(&a.pad).next().is_some())
                 .ok_or_else(missing)?;
-            pad.castellated = a.on.then_some(true);
+            for pad in footprint.pads.iter_mut().filter(|pd| pd.number == a.pad) {
+                pad.castellated = a.on.then_some(true);
+            }
             Ok(json!({"id": a.id, "pad": a.pad, "castellated": a.on}))
         }
         // Align a footprint to a board edge.
@@ -24744,10 +24792,8 @@ fn run_command_part_20(
                 .ok_or_else(missing)?;
             let (mut min_x, mut min_y, mut max_x, mut max_y): (f64, f64, f64, f64) =
                 (f64::MAX, f64::MAX, 0.0, 0.0);
-            for pad in footprint.pads.iter().cloned() {
-                let Some(center) = footprint.pad_position(&pad.number) else {
-                    continue;
-                };
+            for pad in &footprint.pads {
+                let center = footprint.pad_world_position(pad);
                 let radius = pad.bounding_radius();
                 min_x = min_x.min(center.x - radius);
                 min_y = min_y.min(center.y - radius);
@@ -25482,10 +25528,10 @@ fn run_command_part_22(
         }
         "track.route_pair" => {
             let a: RoutePairParams = parse(params)?;
-            let (start_p, net_p) = pad(p, &a.from_p, a.layer)?;
-            let (end_p, end_net_p) = pad(p, &a.to_p, a.layer)?;
-            let (start_n, net_n) = pad(p, &a.from_n, a.layer)?;
-            let (end_n, end_net_n) = pad(p, &a.to_n, a.layer)?;
+            let (start_p, net_p) = pad(p, &a.from_p, a.layer, pad_hint(p, &a.to_p))?;
+            let (end_p, end_net_p) = pad(p, &a.to_p, a.layer, Some(start_p))?;
+            let (start_n, net_n) = pad(p, &a.from_n, a.layer, Some(start_p))?;
+            let (end_n, end_net_n) = pad(p, &a.to_n, a.layer, Some(end_p))?;
             if net_p != end_net_p || net_n != end_net_n {
                 return Err(Error::Invalid(
                     "each side must stay on one net between its pads".into(),
@@ -25694,9 +25740,15 @@ fn run_command_part_22(
                 None
             };
             let on_bottom = footprint.board_side() == Layer::Back;
-            for pad in &mut footprint.pads {
+            let ordinals: Vec<usize> = (0..footprint.pads.len())
+                .map(|i| footprint.pad_ordinal(i))
+                .collect();
+            for (pad, ordinal) in footprint.pads.iter_mut().zip(ordinals) {
                 if let Some(sources) = &sources
-                    && let Some(source) = sources.iter().find(|s| s.number == pad.number)
+                    && let Some(source) = sources
+                        .iter()
+                        .filter(|s| s.number == pad.number)
+                        .nth(ordinal)
                 {
                     let geometry = if on_bottom {
                         pcbcraft_doc::mirrored_pad_for_bottom(source)
@@ -44138,6 +44190,119 @@ mod tests {
         assert_eq!(files[0].0, "board.pdf");
         assert_eq!(files[0].1, expected);
         Ok(())
+    }
+
+    #[test]
+    fn a_saved_fabrication_record_for_pdf_is_not_overwritten_by_the_job() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        let mut project = s.project.clone();
+        let record_id = project.ids().max().unwrap_or(0).saturating_add(1);
+        project.artifacts = vec![pcbcraft_doc::Artifact {
+            id: record_id,
+            name: "look".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: json!({}),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("look".into()),
+        }];
+        let tmp = output_job_temp("legacy-pdf-fab")?;
+        let path = tmp.path().join("project.json");
+        pcbcraft_io::save(&project, &path).map_err(Error::Invalid)?;
+        let loaded = pcbcraft_io::load(&path).map_err(Error::Invalid)?;
+        assert_eq!(
+            loaded.artifacts[0].kind, "package",
+            "load should rewrite the legacy record kind"
+        );
+        let directory = tmp.path().join("export");
+        std::fs::create_dir_all(&directory).map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut session = Session {
+            project: loaded,
+            ..Session::default()
+        };
+        session.next_id = session.project.ids().max().unwrap_or(0).saturating_add(1);
+        session.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let expected =
+            pcbcraft_io::pdf_document(&session.project, "pcb").map_err(Error::Invalid)?;
+        let on_disk = std::fs::read(directory.join("board.pdf"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_eq!(
+            on_disk, expected,
+            "board.pdf should match the pcb board drawing, not the fabrication drawing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_record_does_not_leave_the_wrong_drawing_behind() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        project_where_fab_drawing_pdf_refuses(&mut s)?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"legacy board pdf",
+                "kind":"fab_drawing",
+                "path":"board.pdf",
+                "job":"look",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("legacy-pdf-fab-refuse")?;
+        let directory = tmp.path().to_path_buf();
+        let message = match s.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        ) {
+            Err(error) => error.to_string(),
+            Ok(_) => {
+                return Err(Error::Invalid(
+                    "expected output_job.run to refuse when the linked fabrication record fails and nothing else is written".into(),
+                ));
+            }
+        };
+        let detail: Value = serde_json::from_str(&message).map_err(|_| {
+            Error::Invalid(format!(
+                "expected JSON failure detail listing the fabrication failure: {message}"
+            ))
+        })?;
+        let failed = detail
+            .get("failed")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::Invalid("expected failed array in refusal".into()))?;
+        assert!(
+            failed.iter().any(|entry| {
+                entry.get("kind") == Some(&json!("fab_drawing"))
+                    || entry.get("artifact") == Some(&json!("legacy board pdf"))
+            }),
+            "the fabrication record should fail on this board"
+        );
+        let pcb_board_pdf = pcbcraft_io::pdf_document(&s.project, "pcb").map_err(Error::Invalid)?;
+        match std::fs::read(directory.join("board.pdf")) {
+            Err(_) => Ok(()),
+            Ok(bytes) if bytes != pcb_board_pdf => Ok(()),
+            Ok(_) => Err(Error::Invalid(
+                "a refused legacy record must not leave the pcb board pdf from a direct render"
+                    .into(),
+            )),
+        }
     }
 
     fn project_where_fab_drawing_pdf_refuses(session: &mut Session) -> Result<(), Error> {

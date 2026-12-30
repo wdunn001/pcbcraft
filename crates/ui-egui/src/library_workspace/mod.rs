@@ -16,7 +16,7 @@ use crate::theme;
 use crate::ui_kit::{
     button::{Size, primary_button, secondary_button},
     form_row::{FormWidth, form_row},
-    tab_bar::{TabItem, TabSize, tab_bar},
+    tab_bar::{TabBarExtras, TabItem, TabSize, tab_bar},
 };
 use library_dock::Card;
 use pcbcraft_library::sources::{PartResult, PartSource};
@@ -668,13 +668,14 @@ impl App {
         };
         let was = current;
         ui.allocate_ui(egui::vec2(VIEW_TABS_WIDTH, TabSize::Aside.height()), |ui| {
+            let mut pick = None;
             tab_bar(
                 ui,
                 "library-view-tabs",
                 &mut current,
                 &items,
                 TabSize::Aside,
-                None,
+                TabBarExtras::minimal(&mut pick),
             );
         });
         if current != was {
@@ -717,13 +718,14 @@ impl App {
             ui.add_space(8.0);
             let width = (ui.available_width() - 44.0).max(120.0);
             ui.allocate_ui(egui::vec2(width, TabSize::Aside.height()), |ui| {
+                let mut pick = None;
                 let r = tab_bar(
                     ui,
                     "library-part-tabs",
                     &mut current,
                     &items,
                     TabSize::Aside,
-                    None,
+                    TabBarExtras::minimal(&mut pick),
                 );
                 let _ = r;
             });
@@ -874,13 +876,14 @@ impl App {
             .position(|(p, ..)| *p == self.libws.page)
             .unwrap_or(0);
         let was = current;
+        let mut pick = None;
         tab_bar(
             ui,
             "library-page-tabs",
             &mut current,
             &items,
             TabSize::Aside,
-            None,
+            TabBarExtras::minimal(&mut pick),
         );
         if current != was {
             self.libws.page = pages[current].0;

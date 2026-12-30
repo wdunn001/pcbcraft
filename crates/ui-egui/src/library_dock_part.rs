@@ -65,6 +65,8 @@ pub(crate) fn builtin_part_rows(query: &str) -> Vec<BuiltinPartRow> {
         let family = match entry.dock_category.as_str() {
             "ic_regulator" => "regulator ldo linear voltage",
             "ic_analog" => "op amp operational amplifier comparator analog",
+            "ic_logic" => "usb uart bridge serial converter",
+            "connector" => "usb connector receptacle type-c",
             _ => "microcontroller mcu pic",
         };
         let hay = format!(
@@ -77,13 +79,13 @@ pub(crate) fn builtin_part_rows(query: &str) -> Vec<BuiltinPartRow> {
         }
         let packages = entry.package_labels.join(", ");
         rows.push(BuiltinPartRow {
-            id: entry.id,
-            maker: entry.manufacturer,
+            id: entry.id.clone(),
+            maker: entry.manufacturer.clone(),
             mpn: entry.mpn.clone(),
             summary: if entry.description.is_empty() {
-                entry.mpn
+                entry.mpn.clone()
             } else {
-                entry.description
+                entry.description.clone()
             },
             detail: packages,
             dock_category: entry.dock_category.clone(),

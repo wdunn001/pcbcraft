@@ -280,3 +280,27 @@ The file can be a text symbol or footprint file, or a binary `.SchLib` symbol li
 - Vias under a part, keepout shapes, pictures, text frames and symbol text parameters are left out. The message after the import names what was left out.
 
 From a command, `library.import_symbol_file` and `library.import_footprint_file` take `path`, `text` (the contents of a text file) or `data` (the contents of a binary file, as base64), at most 8 MiB, and an optional `notice`. Their answer lists the added `names` and the `notes` about what was left out.
+
+## Making a part from its datasheet
+
+When no library holds a distributor part, **Make from datasheet** in the place window opens the
+datasheet beside the values a symbol and a footprint need. The desktop app fetches the file from the
+part's datasheet link. In the browser, or when the link fails, attach the PDF or drop it on the window.
+
+- Three pages hold the values: **Pins**, **Package** and **Pads**. Each value has the datasheet page it
+  came from, and **Show** turns to that page and boxes it.
+- A value with no page cannot be saved. A value that is not in the text of its page needs the **I see it**
+  tick, because drawings and scans can hold numbers the text does not.
+- The checks compare the pieces: every pin is listed once and matches the lead count, the row of leads fits
+  the body, the pads reach the leads, no pads overlap, and a pad under the part has a pin row.
+- With no recommended pattern in the datasheet, leave **Pads** empty. They are worked out from the lead sizes
+  and tolerances by the usual land pattern method.
+- **Save part** works only when nothing is open and all three pages are ticked as compared. A later change drops
+  the tick of that page.
+- Saved parts stay on this computer, or in this browser, and are picked first the next time the same part is placed.
+
+Packages covered: SOT with 3 to 8 leads, leads on two or four sides, no-lead packages, two-row through hole
+and modules with edge pads. Ball grids, power tabs and connectors are not covered.
+
+The checks and the drawing are in `crates/library/src/part_draft/`, the window in
+`crates/ui-egui/src/part_draft.rs`.

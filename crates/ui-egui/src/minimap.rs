@@ -200,10 +200,9 @@ fn footprint_box(f: &pcbcraft_doc::Footprint) -> (Point, Point) {
     let mut lo = f.position;
     let mut hi = f.position;
     for pad in &f.pads {
-        if let Some(p) = f.pad_position(&pad.number) {
-            lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
-            hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
-        }
+        let p = f.pad_world_position(pad);
+        lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+        hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
     }
     (
         Point::new(lo.x - 1.0, lo.y - 1.0),
@@ -1136,6 +1135,14 @@ impl App {
             });
         // Esc: close the popup first, then the peek. The frame that just opened swallows nothing.
         if !eject_just && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if let Some(grab) = self.minimap.grab.take() {
+                match grab {
+                    Grab::Move { origin } => {
+                        next_prefs.origin = Some([origin.x, origin.y]);
+                    }
+                    Grab::Resize { width } => next_prefs.width = width,
+                }
+            }
             if self.minimap.opacity_open {
                 self.minimap.opacity_open = false;
             } else if self.minimap.drag.is_some() || self.minimap.region.is_some() {
