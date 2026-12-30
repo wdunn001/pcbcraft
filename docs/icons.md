@@ -31,6 +31,8 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | tool-text | Tool strip | both | text |
 | tool-words | Tool strip | both | text |
 | tool-add | Tool strip | both | part |
+| tool-dimension | Tool strip (Draw menu) | both | line |
+| tool-part-table | Tool strip (Add menu) | both | grid |
 | tool-label | Tool strip (Add menu) | both | label |
 | tool-power | Tool strip (Add menu) | both | power |
 | tool-bus | Tool strip (Add menu) | both | bus |
@@ -46,6 +48,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | tool-pad | Tool strip | both | pad-smd |
 | tool-measure | Tool strip | both | measure |
 | tool-arrange | Tool strip | both | grid |
+| tool-shorten-routes | Tool strip | both | route |
 | tool-cleanup | Tool strip | both | trash |
 | tool-array | Tool strip | both | part |
 | tool-round | Tool strip | both | route |
@@ -70,12 +73,12 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | layout-rotate | Layout canvas overlay | icon | rotate |
 | layout-fit | Layout canvas overlay | icon | fit |
 | layout-unpin | Layout canvas overlay | icon | close |
-| view3d-rotate | Board 3D toolbar | icon | rotate |
-| view3d-top | Board 3D toolbar | icon | view-top |
-| view3d-front | Board 3D toolbar | icon | view-front |
-| view3d-side | Board 3D toolbar | icon | view-side |
-| view3d-fit | Board 3D toolbar | icon | fit |
-| view3d-marking | Board 3D toolbar | icon | text |
+| layout-3d-view-angle | Board 3D view presets | both | view-3d / view-top / view-bottom / view-front |
+| board3d-marking | Board 3D toolbar | icon | text |
+| board3d-turn | Board 3D corner buttons | icon | rotate |
+| board3d-zoom-out | Board 3D corner buttons | icon | zoom-out |
+| board3d-zoom-in | Board 3D corner buttons | icon | zoom-in |
+| board3d-fit | Board 3D corner buttons | icon | fit |
 | canvas-zoom-out | Canvas overlay | icon | zoom-out |
 | canvas-zoom-in | Canvas overlay | icon | zoom-in |
 | canvas-fit | Canvas overlay | icon | fit |

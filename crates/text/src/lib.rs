@@ -775,9 +775,14 @@ impl Catalog {
         let (value, key, places) = match unit {
             "mil" => (value_mm / 0.0254, "unit.mil", 1),
             "inch" => (value_mm / 25.4, "unit.inch", 3),
-            _ => (value_mm, "unit.mm", 2),
+            _ => (value_mm, "unit.mm", 3),
         };
-        format!("{value:.places$} {}", self.get(key))
+        let body = if unit == "mm" {
+            trim_fraction_zeros(format!("{value:.3}"))
+        } else {
+            format!("{value:.places$}")
+        };
+        format!("{body} {}", self.get(key))
     }
 
     /// Keys asked for that the active language did not define, once each,
@@ -793,6 +798,19 @@ impl Catalog {
             list.push(key.to_string());
         }
     }
+}
+
+/// Drop trailing fractional zeros from a fixed three-decimal machine string.
+fn trim_fraction_zeros(mut text: String) -> String {
+    if let Some(dot) = text.find('.') {
+        while text.ends_with('0') && text.len() > dot + 1 {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    text
 }
 
 thread_local! {
@@ -821,11 +839,28 @@ pub fn active_number_tag() -> String {
     })
 }
 
+/// The reading direction of the active catalog, or left to right when none is active.
+pub fn active_direction() -> Direction {
+    ACTIVE.with(|slot| match slot.borrow().as_ref() {
+        Some(catalog) => catalog.direction(),
+        None => Direction::Ltr,
+    })
+}
+
 /// Look up `key` in the active catalog (English when none is active).
 pub fn lookup(key: &str, args: &[(&str, &str)]) -> String {
     ACTIVE.with(|slot| match slot.borrow().as_ref() {
         Some(catalog) => catalog.format(key, args),
         None => Catalog::english().format(key, args),
+    })
+}
+
+/// Format a length stored in millimetres for display, using the active
+/// catalog's unit labels. `unit` is the project setting `mm`, `mil` or `inch`.
+pub fn format_length_mm(value_mm: f64, unit: &str) -> String {
+    ACTIVE.with(|slot| match slot.borrow().as_ref() {
+        Some(catalog) => catalog.format_length(value_mm, unit),
+        None => Catalog::english().format_length(value_mm, unit),
     })
 }
 
@@ -1355,7 +1390,8 @@ mod tests {
         assert_eq!(c.format_length(2.54, "mm"), "2.54 mm");
         assert_eq!(c.format_length(2.54, "mil"), "100.0 mil");
         assert_eq!(c.format_length(25.4, "inch"), "1.000 in");
-        assert_eq!(c.format_length(1.0, "furlong"), "1.00 mm");
+        assert_eq!(c.format_length(1.0, "furlong"), "1.000 mm");
+        assert_eq!(c.format_length(0.127, "mm"), "0.127 mm");
     }
 
     #[test]
@@ -1494,8 +1530,9 @@ mod tests {
 /// Source scanning shared by `cargo xtask strings check` and the ui-egui
 /// guard test.
 pub mod scan {
-    /// Calls whose first argument is text a person reads.
-    const TEXT_CALLS: [&str; 7] = [
+    /// Calls whose first argument is text a person reads (compact match for
+    /// converted function bodies).
+    const TEXT_CALLS: [&str; 12] = [
         "button(",
         "on_hover_text(",
         "on_disabled_hover_text(",
@@ -1503,7 +1540,192 @@ pub mod scan {
         "Label::new(",
         "label(",
         "heading(",
+        "hint_text(",
+        "selectable_label(",
+        "checkbox(",
+        "tap_button(",
+        "ComboBox::from_label(",
     ];
+
+    /// Same set as the localization gate in `xtask/src/i18n.rs`, plus method
+    /// names that carry readable text.
+    const UI_TEXT_CALLS: [&str; 16] = [
+        ".button(",
+        ".small_button(",
+        ".label(",
+        ".heading(",
+        ".on_hover_text(",
+        ".on_disabled_hover_text(",
+        ".strong(",
+        ".weak(",
+        "RichText::new(",
+        "Label::new(",
+        "Button::new(",
+        ".hint_text(",
+        ".selectable_label(",
+        ".checkbox(",
+        ".tap_button(",
+        "ComboBox::from_label(",
+    ];
+
+    /// Drop `#[cfg(test)]` items so scans still see production UI after an
+    /// early test-only `mod` declaration.
+    pub fn without_cfg_test_items(source: &str) -> String {
+        let mut out = String::with_capacity(source.len());
+        let mut skip = false;
+        let mut depth = 0i32;
+        for line in source.lines() {
+            let trimmed = line.trim();
+            if trimmed == "#[cfg(test)]" {
+                skip = true;
+                depth = 0;
+                continue;
+            }
+            if trimmed.starts_with("#[cfg(test)] ") {
+                skip = true;
+                depth = 0;
+                let rest = trimmed["#[cfg(test)]".len()..].trim_start();
+                depth += rest.chars().filter(|c| *c == '{').count() as i32;
+                depth -= rest.chars().filter(|c| *c == '}').count() as i32;
+                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                    skip = false;
+                }
+                continue;
+            }
+            if skip {
+                depth += line.chars().filter(|c| *c == '{').count() as i32;
+                depth -= line.chars().filter(|c| *c == '}').count() as i32;
+                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                    skip = false;
+                }
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    fn looks_like_words(text: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        chars
+            .windows(2)
+            .any(|w| w[0].is_alphabetic() && w[1].is_alphabetic())
+    }
+
+    /// The inside of the first `(...)` in `text`, which must start with `(`.
+    fn balanced_parens_inside(text: &str) -> Option<&str> {
+        if !text.starts_with('(') {
+            return None;
+        }
+        let from = 1;
+        let mut depth = 1usize;
+        for (i, c) in text[from..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&text[from..from + i]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Every quoted string in `source`, without escapes expanded.
+    fn quoted_string_literals(source: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let bytes = source.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                i += 1;
+                let mut lit = String::new();
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            lit.push(bytes[i] as char);
+                        }
+                    } else {
+                        lit.push(bytes[i] as char);
+                    }
+                    i += 1;
+                }
+                out.push(lit);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn first_string_literal(after_call: &str) -> Option<String> {
+        let after = after_call.trim_start();
+        if !after.starts_with('"') {
+            return None;
+        }
+        let mut text = String::new();
+        let mut chars = after[1..].chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if let Some(e) = chars.next() {
+                    text.push(e);
+                }
+                continue;
+            }
+            if c == '"' {
+                return Some(text);
+            }
+            text.push(c);
+        }
+        None
+    }
+
+    fn user_visible_literals_after_call(after_call: &str) -> Vec<String> {
+        let after = after_call.trim_start();
+        if after.starts_with('"') {
+            return first_string_literal(after).into_iter().collect();
+        }
+        if let Some(rest) = after.strip_prefix("format!") {
+            let rest = rest.trim_start();
+            if let Some(inner) = balanced_parens_inside(rest) {
+                return quoted_string_literals(inner);
+            }
+        }
+        Vec::new()
+    }
+
+    /// User-visible string literals in production code, for a whole file.
+    pub fn file_ui_literal_excerpts(source: &str) -> Vec<String> {
+        let code = without_cfg_test_items(source);
+        let mut found = Vec::new();
+        for call in UI_TEXT_CALLS {
+            let mut rest: &str = code.as_str();
+            while let Some(at) = rest.find(call) {
+                let after = &rest[at + call.len()..];
+                for lit in user_visible_literals_after_call(after) {
+                    if looks_like_words(&lit) {
+                        let short: String = lit.chars().take(48).collect();
+                        found.push(format!("{call}\"{short}\""));
+                    }
+                }
+                rest = &rest[at + call.len()..];
+            }
+        }
+        let mut rest: &str = code.as_str();
+        const WINDOW: &str = "Window::new(";
+        while let Some(at) = rest.find(WINDOW) {
+            let after = &rest[at + WINDOW.len()..];
+            if first_string_literal(after).is_some() {
+                found.push("Window::new(\"…\")".to_string());
+            }
+            rest = &rest[at + WINDOW.len()..];
+        }
+        found
+    }
 
     /// The `file function` pairs listed in `strings/converted-fns.txt`.
     pub fn converted_fns() -> Vec<(String, String)> {
@@ -1637,8 +1859,8 @@ pub mod scan {
         keys
     }
 
-    /// Problems in the ui-egui sources, one line each: unknown keys, and
-    /// string literals inside converted functions. `files` is
+    /// Problems in the ui-egui sources, one line each: unknown keys, and any
+    /// user-visible string literal outside the catalog. `files` is
     /// `(file name, source)`.
     pub fn problems(files: &[(String, String)]) -> Vec<String> {
         let english: std::collections::BTreeSet<String> = super::parse_json(super::ENGLISH)
@@ -1648,10 +1870,18 @@ pub mod scan {
             .collect();
         let mut out = Vec::new();
         for (file, source) in files {
+            if file.starts_with("e2e/") {
+                continue;
+            }
             for key in referenced_keys(source) {
                 if !english.contains(&key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
+            }
+            for hit in file_ui_literal_excerpts(source) {
+                out.push(format!(
+                    "{file}: literal text outside the catalog near `{hit}`"
+                ));
             }
         }
         for (file, function) in converted_fns() {
@@ -1894,6 +2124,89 @@ mod area_tests {
     }
 
     #[test]
+    fn file_ui_literal_excerpts_finds_a_sample_literal() {
+        let hits = scan::file_ui_literal_excerpts(r#"ui.label("Rows");"#);
+        assert!(
+            hits.iter().any(|h| h.contains("Rows")),
+            "expected a literal excerpt, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn without_cfg_test_items_keeps_ui_after_an_early_test_mod() {
+        let sample = r#"
+#[cfg(test)]
+mod early;
+fn demo(ui: &u8) {
+    ui.label("Pick up where you left off");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("Pick up where you left off"));
+        assert!(!stripped.contains("mod early"));
+    }
+
+    #[test]
+    fn without_cfg_test_items_drops_an_inline_test_module() {
+        let sample = r#"
+ui.label("Save the board");
+#[cfg(test)] mod t { fn f() { ui.label("In a test"); } }
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("Save the board"));
+        assert!(!stripped.contains("In a test"));
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_finds_literals_inside_format() {
+        let hits = scan::file_ui_literal_excerpts(r#"ui.label(format!("Min track {v:.3} mm"));"#);
+        assert!(
+            hits.iter().any(|h| h.contains("Min track")),
+            "format! templates should be scanned: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn file_ui_literal_excerpts_after_early_test_mod_sees_later_ui() {
+        let sample = r#"
+#[cfg(test)]
+mod early;
+fn page(ui: &u8) {
+    ui.label("Pick up where you left off");
+    egui::Window::new("Recovery");
+}
+"#;
+        let hits = scan::file_ui_literal_excerpts(sample);
+        assert!(
+            hits.iter().any(|h| h.contains("Pick up")),
+            "expected a label literal after an early test mod, got {hits:?}"
+        );
+        assert!(
+            hits.iter().any(|h| h.contains("Window::new")),
+            "expected a window title literal, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn problems_checks_converted_fn_literal_violations() {
+        let files = vec![(
+            "lib.rs".into(),
+            r#"
+fn inspector(ui: &mut egui::Ui) {
+    ui.label("width outside catalog");
+}
+"#
+            .into(),
+        )];
+        let out = scan::problems(&files);
+        assert!(
+            out.iter()
+                .any(|line| line.contains("fn inspector") && line.contains("literal")),
+            "converted-fns bodies should be checked: {out:?}"
+        );
+    }
+
+    #[test]
     fn every_key_used_by_settings_exists() -> Result<(), String> {
         keys_exist(&[("lib.rs", "settings_tab"), ("lib.rs", "shortcuts")])
     }
@@ -1960,6 +2273,10 @@ mod area_tests {
             ("editing.rs", "paste_last_copy"),
             ("editing.rs", "measure_click"),
             ("editing.rs", "cleanup_tracks"),
+            (
+                "fabrication_export_confirm.rs",
+                "fabrication_export_confirm_window",
+            ),
             ("lib.rs", "write_make_files"),
             ("lib.rs", "write_uv_print_files"),
             ("lib.rs", "write_job_file"),

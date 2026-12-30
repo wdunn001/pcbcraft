@@ -14,6 +14,7 @@
 //! - Certify compliance claims; they are publisher statements only.
 //! - Copy datasheet PDFs into bundles when terms do not allow it.
 
+mod assumptions;
 mod bundle;
 mod check;
 mod compliance;
@@ -27,6 +28,7 @@ mod spdx;
 mod strip;
 mod zip_read;
 
+pub use assumptions::{scan_assumption_sources, strip_assumption_sources};
 pub use bundle::refused_path;
 pub use compliance::{ComplianceInput, compliance_notes};
 pub use datasheet::{DatasheetRef, check_datasheet_refs, check_embedded_datasheet_bytes};

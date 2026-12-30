@@ -769,6 +769,7 @@ mod tests {
             gerber.contains("positive"),
             "Gerber declares the polarity: {gerber}"
         );
+        crate::assert_gerber_md5_valid(&gerber)?;
         Ok(())
     }
 }

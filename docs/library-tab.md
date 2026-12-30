@@ -27,7 +27,7 @@ of the Schematic and Layout tabs for finding and placing parts. Issues #695, #69
 | 3D model | The part on a small board in the board renderer, the model file, offset, rotation and scale, and the pads drawn over the model's outline. |
 | Edit | The symbol and footprint editor of the Libraries page, a pin map that shows which footprint pad each symbol pin reaches, and a Pad assignments card with a pad picker for every pin and a role picker for every pad. |
 
-In the browser build, dropping a PDF opens the floating reader pane on page one. Dropping on a blocked http(s) link while the library datasheet reader shows link-out attaches the file to that link when page storage has room. Attached copies share page storage with design recovery (about 3 MiB of encoded blob budget, LRU eviction, and browser save may evict or clear them when recovery needs the space); **Clear saved copy** forgets the attachment and shows the link again. Saving a large design may clear saved copies so the design can still be recovered. If recovery still cannot be stored, saved copies are put back. PDFs over 25 MiB are refused before parsing on web open paths.
+In the browser build, dropping a PDF opens the floating reader pane on page one. File > Open picks a PDF the same way. Dropping on a blocked http(s) link while the library datasheet reader shows link-out attaches the file to that link when page storage has room. The File, Edit, View and Help menus stay available while that reader is open. Attached copies share page storage with design recovery (about 3 MiB of encoded blob budget, LRU eviction, and browser save may evict or clear them when recovery needs the space); **Clear saved copy** forgets the attachment and shows the link again. Saving a large design may clear saved copies so the design can still be recovered; the library reader then says saved copies were removed. If recovery still cannot be stored, saved copies are put back. PDFs over 25 MiB are refused before parsing on web open paths.
 
 ## Prices come from cached answers
 
@@ -64,6 +64,8 @@ With Open library switched on, type a chip number such as STM32F103R8 in the par
 click the card. The part is placed with its pins, the package its symbol names, and these fields
 when the symbol states them: Manufacturer, MPN, Datasheet and Description. A chip number also
 finds its family library, so the library name is not needed.
+
+A placed part may have up to 256 pins, and a pin name up to 256 bytes. A larger symbol is refused, and the message names the limit.
 
 On the Schematic tab a card places the part on the page that was open when the card was clicked.
 The placement commands `part.place` and `library.place_online` take a `sheet` page id for this.
@@ -124,20 +126,34 @@ own card.
   Prices are cached values and may have changed since their date.
 - The web app keeps answers in memory only, until the page is closed. See the next section.
 - A distributor card lists stock and price and has no drawing of its own. Placing one (click, drag,
-  double-click or the card menu) opens a dialog. It shows what was matched from the category and
-  description: a symbol shape, a package and a pin count, and the value. Each can be changed, and a
-  symbol or footprint from the project, from the installed libraries (by name), from an imported file
-  or from typed package dimensions can be used instead. A part with nothing matched opens the same
-  dialog with nothing chosen.
+  double-click or the card menu) opens a dialog. It shows what was read from the part's package
+  attributes, category and description: a symbol shape, a package and a pin count, and the value.
+  Each can be changed, and a symbol or footprint from the project, from the installed libraries, from
+  the app, from the open library, from an imported file or from typed package dimensions can be used
+  instead. A part with nothing matched opens the same dialog with nothing chosen.
 - A pin order is never chosen for you. Diodes, LEDs, polarised capacitors and transistors wait for one,
   and every part other than a resistor, unpolarised capacitor or inductor waits for the tick that the
   pins were compared with the datasheet.
 - Place runs `library.place_online` once. The part carries the maker, the maker's part number, the
   distributor's number and link, the datasheet link, stock, the value, and a Price field with the unit
   price at the smallest quantity.
-- Matching is in `crates/library/src/distributor_place.rs`. Footprints are generated for chip sizes,
-  SOT-23, SOD-123, SOD-323, narrow SOIC up to 16 pins, TSSOP, MSOP, DIP and pin headers whose rows and
-  pitch are stated. Other packages are named and left to you.
+- Matching looks in the project, the installed libraries, the parts the app ships and the open
+  library. A part number matches a symbol of the same name, a name with `x` wildcards, or a name the
+  part number extends by an ordering code (`ESP32-WROOM-32E-N4` takes `ESP32-WROOM-32E`). A module
+  never takes the symbol of the chip it carries. A footprint matches by the package: chip size, pin
+  count, pitch, body size and exposed pad, or by the footprint the matched symbol names.
+- A library match is preselected only when nothing the text leaves open separates it from another
+  plain footprint. Otherwise the candidates are listed, best first, and Place waits for your choice on
+  the board. A wide SOIC with no body length, a QFN with no exposed pad size and a module with no
+  library entry are of this kind.
+- The open library is only listed when the dialog opens. A file is fetched when you press its Get
+  button, and it brings its licence notice with it. When the open library is switched off, the dialog
+  has a button that switches it on.
+- With no library match, footprints are made for chip sizes, SOT-23, SOD-123, SOD-323, narrow SOIC
+  up to 16 pins, TSSOP, MSOP, DIP and pin headers whose rows and pitch are stated.
+- The package reader is `crates/library/src/package_text.rs` and the ranking is
+  `crates/library/src/part_match.rs`. The match table of common parts is
+  `crates/library/tests/fixtures/match/parts.tsv`.
 - The sources are built by `configured_sources` in `crates/ui-egui/src/distributors.rs`, which is
   where the other distributors join the list.
 
@@ -194,11 +210,21 @@ library first. The CLI and MCP reach the same edits through `library.pin_pad_ass
 and `only` to keep other pins' pads) and `library.pin_pad_role` (name, pad, role). A refused call,
 for an unknown part, pin, pad or role, changes nothing.
 
+## Open library and distributor stock
+
+When a distributor key is stored, each open-library card in the dock also asks the dated
+distributor cache for the same manufacturer part number and paints stock and price on that card.
+The first distributor that is switched on is asked, one part at a time in the background and only
+after the normal distributor search has answered, so stock appears card by card. A part it does not
+carry keeps its CAD card and is not asked for again until the saved answer expires. With Offline on
+nothing is sent and only saved answers are shown. Once a card has its stock and maker, the list shows
+that one card instead of a second distributor card for the same part number.
+With no key the CAD side and licence stay, and a muted line says to add a key to see stock.
+
 ## Not built yet
 
 - Symbol and footprint canvases side by side on the Edit page; today one editor shows one at a time.
 - Auto-align of the model to the pads, and snapping.
-- Joining the open library part to a distributor listing for stock and price by part number.
 
 ## Machines
 

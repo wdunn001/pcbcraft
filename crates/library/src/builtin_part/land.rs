@@ -9,22 +9,31 @@
 //!
 //! # Dependencies
 //! - crates/library/src/builtin_part/parse.rs
+//! - crates/library/src/footprint_check.rs
 //! - crates/library/src/footprint_generate.rs
 //! - crates/library/src/footprint_generate/leaded.rs
 use crate::builtin_part::parse::{LandStyle, PackageVariant};
+
+use crate::footprint_check::expand_courtyard_to_fit;
 use crate::footprint_generate::{
     LandPatternDensity, base_footprint, bounds_from_pads, smd_roundrect, th_pad,
 };
 use crate::{FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
 
+const KEEP_OUT_LAYER: &str = "pcbcraft.courtyard";
 const CORNER: f64 = 0.25;
 const MARK_GAP: f64 = 0.45;
 
 /// Fabrication rectangle axes after [`upright`], matching `leaded.rs`.
 fn outline_body(style: LandStyle, length: f64, width: f64) -> (f64, f64) {
     match style {
-        LandStyle::Dip | LandStyle::Dual | LandStyle::Sot223 | LandStyle::Sot25 => (width, length),
+        LandStyle::Dip
+        | LandStyle::Dual
+        | LandStyle::Sot223
+        | LandStyle::Sot25
+        | LandStyle::ModuleU
+        | LandStyle::Explicit => (width, length),
         _ => (length, width),
     }
 }
@@ -56,7 +65,19 @@ pub(crate) fn footprint_for_package(
         half_y,
         name.to_owned(),
     );
+    if pkg.body_offset_y_mm != 0.0 {
+        shift_body(&mut footprint, pkg.body_offset_y_mm, body_w);
+    }
     mark_pin_one(&mut footprint, pkg.land.style, body_l, body_w);
+    if let Some(ko) = &pkg.antenna_keepout {
+        footprint.graphics.push(Graphic::Rectangle {
+            start: Point::new(ko.x_min_mm, ko.y_min_mm),
+            end: Point::new(ko.x_max_mm, ko.y_max_mm),
+            width: 0.12,
+            fill: String::new(),
+            layer: KEEP_OUT_LAYER.to_owned(),
+        });
+    }
     footprint.name = name.to_owned();
     footprint.validate().map_err(|e| e.to_string())?;
     Ok(footprint)
@@ -116,11 +137,19 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
             pads = upright(pads);
         }
         LandStyle::Quad => {
-            if !count.is_multiple_of(4) {
+            let thermal = positive(land.tab_width_mm) && positive(land.tab_length_mm);
+            let perimeter = if thermal {
+                if count < 5 || count % 4 != 1 {
+                    return wrong_count();
+                }
+                count - 1
+            } else if !count.is_multiple_of(4) {
                 return wrong_count();
-            }
-            let side = count / 4;
-            for i in 0..count {
+            } else {
+                count
+            };
+            let side = perimeter / 4;
+            for i in 0..perimeter {
                 let along = at(i % side, side);
                 pads.push(match i / side {
                     0 => smd(i + 1, -off, along, long, wide),
@@ -128,6 +157,56 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                     2 => smd(i + 1, off, -along, long, wide),
                     _ => smd(i + 1, -along, -off, wide, long),
                 });
+            }
+            if thermal {
+                pads.push(smd(count, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
+            }
+        }
+        LandStyle::ModuleU => {
+            let left = land.module_left as usize;
+            let bottom = land.module_bottom as usize;
+            let right = land.module_right as usize;
+            let perimeter = left + bottom + right;
+            let thermal = positive(land.tab_width_mm) && positive(land.tab_length_mm);
+            if perimeter == 0 || count != perimeter + usize::from(thermal) {
+                return wrong_count();
+            }
+            let off_x = off;
+            let y_left_start = -(left.saturating_sub(1) as f64) * pitch / 2.0;
+            let row_y = if positive(land.module_bottom_row_y_mm) {
+                land.module_bottom_row_y_mm
+            } else {
+                y_left_start + left as f64 * pitch
+            };
+            let mut number = 1_usize;
+            for i in 0..left {
+                pads.push(smd(
+                    number,
+                    -off_x,
+                    y_left_start + i as f64 * pitch,
+                    long,
+                    wide,
+                ));
+                number += 1;
+            }
+            for j in 0..bottom {
+                pads.push(smd(number, at(j, bottom), row_y, wide, long));
+                number += 1;
+            }
+            // The right column starts level with the last pad of the left one.
+            let y_right_start = -y_left_start;
+            for k in 0..right {
+                pads.push(smd(
+                    number,
+                    off_x,
+                    y_right_start - k as f64 * pitch,
+                    long,
+                    wide,
+                ));
+                number += 1;
+            }
+            if thermal {
+                pads.push(smd(number, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
             }
         }
         LandStyle::Sot223 => {
@@ -151,8 +230,59 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
             pads.push(smd(5, -pitch, off, wide, long));
             pads = upright(pads);
         }
+        LandStyle::Explicit => return explicit_pads(pkg),
     }
     Ok(pads)
+}
+
+fn explicit_pads(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
+    let mut pads = Vec::with_capacity(pkg.land_pad.len());
+    for lp in &pkg.land_pad {
+        let number = lp
+            .number
+            .parse::<usize>()
+            .map_err(|_| format!("package {} has a non-numeric explicit pad number", pkg.id))?;
+        pads.push(smd_roundrect(
+            &number.to_string(),
+            lp.x_mm,
+            lp.y_mm,
+            lp.width_mm,
+            lp.length_mm,
+            CORNER,
+        ));
+    }
+    Ok(pads)
+}
+
+/// Move the body artwork of a module whose body is not centred on its pads.
+///
+/// # Rules
+/// - The outline, its courtyard and the name move by `offset`; pads stay where they are.
+/// - The two silk lines stay outside the moved body.
+/// - The courtyard then grows where needed to enclose the pads and silk.
+fn shift_body(footprint: &mut FootprintDefinition, offset: f64, body_w: f64) {
+    let above = offset - body_w / 2.0 - MARK_GAP;
+    let below = offset + body_w / 2.0 + MARK_GAP;
+    for graphic in &mut footprint.graphics {
+        match graphic {
+            Graphic::Rectangle { start, end, .. } => {
+                start.y += offset;
+                end.y += offset;
+            }
+            Graphic::Text { position, .. } => position.y += offset,
+            Graphic::Line { start, end, .. } => {
+                let y = if start.y < 0.0 {
+                    start.y.min(above)
+                } else {
+                    start.y.max(below)
+                };
+                start.y = y;
+                end.y = y;
+            }
+            _ => {}
+        }
+    }
+    expand_courtyard_to_fit(footprint);
 }
 
 /// Move the silk dot next to pad 1 without covering the body.
@@ -161,7 +291,7 @@ fn mark_pin_one(footprint: &mut FootprintDefinition, style: LandStyle, body_l: f
         return;
     };
     let mark = match style {
-        LandStyle::Quad => {
+        LandStyle::Quad | LandStyle::ModuleU | LandStyle::Explicit => {
             let at = first.position;
             let size = first.size;
             Point::new(at.x - size.x / 2.0 - MARK_GAP, at.y)

@@ -2,7 +2,7 @@
 //!
 //! # Rules
 //! - Draw icons only through the helpers in this file.
-//! - `icon_button` requires an accessible name and a tooltip.
+//! - `icon_button` requires a short accessible name and a longer hover tip.
 //!
 //! # Dependencies
 //! - assets/icons/ui (SVG files)
@@ -92,6 +92,7 @@ static ICONS: &[(&str, &[u8])] = &[
     icon!("rotate"),
     icon!("rotate-ccw"),
     icon!("view-top"),
+    icon!("view-bottom"),
     icon!("view-front"),
     icon!("view-side"),
     icon!("route"),
@@ -492,27 +493,14 @@ mod tests {
     fn icon_names_from_tuple_arrays(path: &std::path::Path, text: &str) -> Vec<String> {
         let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let mut out = Vec::new();
-        match file {
-            "library_dock.rs" => {
-                for group in quoted_strings_per_tuple_in_array(text, "let sources = [") {
-                    if let Some(icon) = group.into_iter().next() {
-                        out.push(icon);
-                    }
-                }
-                out.extend(quoted_strings_in_bracket_array(text, "let icon_names = ["));
-                out.extend(icon_names_from_star_button(text));
-            }
-            "workspace.rs" => {
-                for group in quoted_strings_per_tuple_in_array(
-                    text,
-                    "for (id, name, short, tip, yaw, pitch) in [",
-                ) {
-                    if let Some(name) = group.get(1).cloned() {
-                        out.push(name);
-                    }
+        if file == "library_dock.rs" {
+            for group in quoted_strings_per_tuple_in_array(text, "let sources = [") {
+                if let Some(icon) = group.into_iter().next() {
+                    out.push(icon);
                 }
             }
-            _ => {}
+            out.extend(quoted_strings_in_bracket_array(text, "let icon_names = ["));
+            out.extend(icon_names_from_star_button(text));
         }
         out
     }
@@ -622,9 +610,10 @@ mod tests {
             "rotate-ccw",
             "rotate",
             "close",
+            "view-3d",
             "view-top",
+            "view-bottom",
             "view-front",
-            "view-side",
             "box",
             "folder",
             "library",

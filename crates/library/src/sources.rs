@@ -75,6 +75,9 @@ pub struct PartResult {
     pub product_url: String,
     /// Seconds since the Unix epoch when the source gave this answer.
     pub retrieved_at: u64,
+    /// The source's own package attributes; empty when it sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package: String,
 }
 
 /// What a person has to do before a live source works for them.
@@ -240,11 +243,52 @@ impl ResponseCache {
         self.store(key, now, results.clone());
         Ok(results)
     }
+
+    /// Return a still-fresh fetch entry; a remembered miss is an empty list.
+    pub fn get_fetch_if_fresh(
+        &self,
+        source: &dyn PartSource,
+        mpn: &str,
+        now: u64,
+    ) -> Option<Vec<PartResult>> {
+        let mpn = check_query(mpn).ok()?;
+        let key = Self::fetch_key(source.id(), mpn);
+        let entry = self.entries.get(&key)?;
+        (now.saturating_sub(entry.stored_at) < source.cache_secs()).then(|| entry.results.clone())
+    }
+
+    /// Store one part-number answer the caller already fetched.
+    pub fn remember_fetch(
+        &mut self,
+        source: &dyn PartSource,
+        mpn: &str,
+        now: u64,
+        part: PartResult,
+    ) -> Result<(), SourceError> {
+        let mpn = check_query(mpn)?;
+        let key = Self::fetch_key(source.id(), mpn);
+        self.store(key, now, vec![part]);
+        Ok(())
+    }
+
+    /// Remember that the source had no part for this number.
+    pub fn remember_fetch_miss(
+        &mut self,
+        source: &dyn PartSource,
+        mpn: &str,
+        now: u64,
+    ) -> Result<(), SourceError> {
+        let mpn = check_query(mpn)?;
+        let key = Self::fetch_key(source.id(), mpn);
+        self.store(key, now, Vec::new());
+        Ok(())
+    }
+
     /// Answer a single part number from the cache or the source.
     ///
     /// # Rules
     /// - Uses the same expiry window as [`ResponseCache::search`].
-    /// - `NotFound` from the source is not stored.
+    /// - A remembered miss is returned as `NotFound` without asking again.
     pub fn fetch(
         &mut self,
         source: &dyn PartSource,
@@ -255,14 +299,24 @@ impl ResponseCache {
         let key = Self::fetch_key(source.id(), mpn);
         if let Some(entry) = self.entries.get(&key)
             && now.saturating_sub(entry.stored_at) < source.cache_secs()
-            && let Some(part) = entry.results.first()
         {
-            return Ok(part.clone());
+            if let Some(part) = entry.results.first() {
+                return Ok(part.clone());
+            }
+            return Err(SourceError::NotFound(mpn.to_owned()));
         }
         self.misses += 1;
-        let part = source.fetch(mpn)?;
-        self.store(key, now, vec![part.clone()]);
-        Ok(part)
+        match source.fetch(mpn) {
+            Ok(part) => {
+                self.store(key, now, vec![part.clone()]);
+                Ok(part)
+            }
+            Err(SourceError::NotFound(m)) => {
+                self.store(key, now, Vec::new());
+                Err(SourceError::NotFound(m))
+            }
+            other => other,
+        }
     }
     pub fn len(&self) -> usize {
         self.entries.len()

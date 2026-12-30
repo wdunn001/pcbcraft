@@ -164,6 +164,14 @@ impl App {
     pub(crate) fn schematic_double_click(&mut self, pos: Point, zoom: f32, held: Held) {
         if self.tab == Tab::Schematic {
             let parent = self.schematic_page();
+            if let Some(instance) =
+                crate::sheet_instances_ui::instance_at(&self.project, parent, pos)
+                && let Some(template) =
+                    crate::sheet_instances_ui::template_sheet_for_instance(&self.project, instance)
+            {
+                self.show_page(template);
+                return;
+            }
             if let Some(child) = child_sheet_at(&self.project, parent, pos) {
                 self.show_page(child);
                 return;
@@ -325,6 +333,7 @@ impl App {
                         SegmentedStyle {
                             full_width: true,
                             group_name: Some("schematic.port.direction"),
+                            ..Default::default()
                         },
                     );
                 });

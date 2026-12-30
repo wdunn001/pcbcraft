@@ -18,7 +18,7 @@ use crate::ui_kit::card::card;
 use crate::ui_kit::number_field::{NumberSpec, number_field};
 use pcbcraft_doc::{Component, Footprint, LibraryFootprint, Pad, Project};
 use pcbcraft_geom::Point;
-use pcbcraft_library::{FootprintDefinition, Model3D};
+use pcbcraft_library::{FootprintDefinition, Model3D, Model3dRef, PackageFamily, ParamBody, Part};
 
 /// Id of the part and of its footprint in the one-part project.
 const PART: u64 = 1;
@@ -117,6 +117,88 @@ pub(crate) fn part_project(def: &FootprintDefinition) -> (Project, Point) {
         preserved: Default::default(),
     });
     (p, centre)
+}
+
+/// One-part project for a library part record, using the record's 3D model.
+pub(crate) fn part_project_for_record(part: &Part, def: &FootprintDefinition) -> (Project, Point) {
+    let mut def = def.clone();
+    if let Some(model3d) = &part.model3d {
+        match model3d {
+            Model3dRef::Wrl {
+                path,
+                offset,
+                scale,
+                rotate,
+            }
+            | Model3dRef::Gltf {
+                path,
+                offset,
+                scale,
+                rotate,
+            }
+            | Model3dRef::Step {
+                path,
+                offset,
+                scale,
+                rotate,
+            } => {
+                def.model = Some(Model3D {
+                    path: path.clone(),
+                    offset: *offset,
+                    scale: *scale,
+                    rotate: *rotate,
+                    embedded: String::new(),
+                    cad_part: None,
+                    body_id: None,
+                    raw_source: String::new(),
+                });
+            }
+            Model3dRef::Parametric { .. } => {
+                def.model = None;
+            }
+        }
+    }
+    let (mut project, centre) = part_project(&def);
+    let Some(component) = project.components.first_mut() else {
+        return (project, centre);
+    };
+    if !part.category.is_empty() {
+        component.kind = part.category.clone();
+    }
+    if let Some(Model3dRef::Parametric { body }) = &part.model3d {
+        let json = param_body_field(body);
+        if let Some(field) = component.fields.iter_mut().find(|f| f.key == "body") {
+            field.value = json;
+        } else {
+            component.fields.push(pcbcraft_doc::ComponentField {
+                key: "body".into(),
+                value: json,
+            });
+        }
+    }
+    (project, centre)
+}
+
+fn param_body_field(body: &ParamBody) -> String {
+    let family = package_family_token(body.family);
+    let height = body.key.height_mm;
+    serde_json::json!({ "family": family, "height": height }).to_string()
+}
+
+fn package_family_token(family: PackageFamily) -> &'static str {
+    match family {
+        PackageFamily::Chip => "chip",
+        PackageFamily::Sot => "sot",
+        PackageFamily::GullWing => "soic",
+        PackageFamily::Qfn => "qfn",
+        PackageFamily::Bga => "bga",
+        PackageFamily::Dip => "dip",
+        PackageFamily::PinHeader => "header",
+        PackageFamily::Cylinder => "radial",
+        PackageFamily::Axial => "axial",
+        PackageFamily::Radial => "radial",
+        PackageFamily::Unknown => "chip",
+    }
 }
 
 /// How far the model's body is from the middle of the pads, in millimetres, as `(dx, dy)`.

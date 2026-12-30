@@ -1,7 +1,7 @@
-//! Gerber X2 aperture and file function fidelity (issue #655).
+//! Gerber X2 aperture and file function fidelity (issue #336).
 use pcbcraft_doc::{
-    Component, CopperZone, Footprint, Layer, LayerRecord, Net, Pad, Project, Via, ViaCovering,
-    ZoneConnect, ZonePour,
+    ArtKind, ArtLayer, ArtShape, Component, CopperZone, Footprint, Layer, LayerRecord, Net, Pad,
+    Project, Via, ViaCovering, ZoneConnect, ZonePour,
 };
 use pcbcraft_geom::Point;
 use pcbcraft_library::{Drill, FootprintPad};
@@ -86,6 +86,81 @@ fn a_mask_defined_pad_uses_smdef_for_copper_and_mask() -> Result<(), String> {
         "mask names mask-defined pad"
     );
     Ok(())
+}
+
+fn aperture_functions_for_polarity(
+    text: &str,
+) -> Result<std::collections::BTreeMap<u32, String>, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let mut pending: Option<String> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("%TA.AperFunction,") {
+            let f = rest.trim_end_matches("*%").to_string();
+            pending = Some(f);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("%ADD") {
+            let code = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u32>()
+                .map_err(|_| "aperture code in ADD")?;
+            if let Some(f) = pending.take() {
+                map.insert(code, f);
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Count the flashes of one aperture function, and refuse any that could add
+/// copper (dark polarity) or erase it (written after a pour region).
+fn harmless_flashes(text: &str, function: &str) -> Result<usize, String> {
+    let functions = aperture_functions_for_polarity(text)?;
+    let mut dark = true;
+    let mut poured = false;
+    let mut current = 0u32;
+    let mut count = 0;
+    for line in text.lines() {
+        match line {
+            "%LPC*%" => dark = false,
+            "%LPD*%" => dark = true,
+            "G36*" => poured = true,
+            _ => {}
+        }
+        if let Some(code) = line
+            .strip_prefix('D')
+            .and_then(|rest| rest.strip_suffix('*'))
+            .and_then(|num| num.parse::<u32>().ok())
+        {
+            current = code;
+        }
+        if line.ends_with("D03*") && functions.get(&current).is_some_and(|f| f == function) {
+            if dark {
+                return Err(format!("{function} flash adds copper: {line}"));
+            }
+            if poured {
+                return Err(format!("{function} flash can erase a pour: {line}"));
+            }
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// Whether the written pour regions leave copper at a point: the last region
+/// that covers it decides.
+fn poured_at(text: &str, x: f64, y: f64) -> Result<bool, String> {
+    let layer = pcbcraft_io::parse_gerber_layer(text, "pour")?;
+    let mut copper = false;
+    for (ring, clear) in layer.regions.iter().zip(&layer.region_clear) {
+        let ring: Vec<Point> = ring.iter().map(|(x, y)| Point::new(*x, *y)).collect();
+        if pcbcraft_geom::point_in_polygon(Point::new(x, y), &ring) {
+            copper = !clear;
+        }
+    }
+    Ok(copper)
 }
 
 fn six_layer_plane_board() -> Result<Project, String> {
@@ -193,6 +268,101 @@ fn plane_layers_write_antipad_and_thermal_relief_pad() -> Result<(), String> {
         l2.contains("%TA.AperFunction,ThermalReliefPad*%"),
         "same-net via uses thermal relief on plane layer"
     );
+    assert_eq!(harmless_flashes(l2, "AntiPad")?, 1, "one foreign via");
+    assert_eq!(
+        harmless_flashes(l2, "ThermalReliefPad")?,
+        1,
+        "one via on spokes"
+    );
+    assert!(
+        poured_at(l2, 25.0, 15.0)?,
+        "the plane is poured away from the vias"
+    );
+    assert!(
+        !poured_at(l2, 20.35, 15.0)?,
+        "the clearance round the foreign via holds no copper"
+    );
+    assert!(
+        !poured_at(l2, 12.375, 12.0)?,
+        "the relief gap between spokes holds no copper"
+    );
+    assert!(
+        poured_at(l2, 12.265, 12.265)?,
+        "a spoke still crosses the relief gap"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_mixed_layer_pour_writes_antipad_for_foreign_nets() -> Result<(), String> {
+    let mut p = Project::default();
+    p.board.layer_records = vec![
+        LayerRecord {
+            name: "F.Cu".into(),
+            kind: "copper".into(),
+            thickness: 0.035,
+            copper_role: Some("mixed".into()),
+            ..Default::default()
+        },
+        LayerRecord {
+            name: "B.Cu".into(),
+            kind: "copper".into(),
+            thickness: 0.035,
+            ..Default::default()
+        },
+    ];
+    p.nets.push(Net {
+        id: 1,
+        name: "GND".into(),
+        ..Default::default()
+    });
+    p.nets.push(Net {
+        id: 2,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    p.board.zones.push(CopperZone {
+        id: 11,
+        net: 1,
+        layer: Layer::Front,
+        outline: vec![
+            Point::new(0.0, 0.0),
+            Point::new(40.0, 0.0),
+            Point::new(40.0, 30.0),
+            Point::new(0.0, 30.0),
+            Point::new(0.0, 0.0),
+        ],
+        cutouts: vec![],
+        filled: true,
+        kind: None,
+        pour: Some(ZonePour::default()),
+        preserved: Default::default(),
+    });
+    p.board.vias.push(Via {
+        id: 12,
+        net: 2,
+        position: Point::new(20.0, 15.0),
+        diameter: 0.6,
+        drill: 0.3,
+        from_layer: None,
+        to_layer: None,
+        covering: None,
+        backdrill: Default::default(),
+        covering_bottom: Default::default(),
+        preserved: Default::default(),
+    });
+    p.validate()?;
+    let files = pcbcraft_io::gerber_files(&p)?;
+    let front = files.get("pcb-F.Cu.gbr").ok_or("missing front copper")?;
+    assert_eq!(
+        harmless_flashes(front, "AntiPad")?,
+        1,
+        "a pour on a mixed layer tags foreign-net clearance"
+    );
+    assert!(
+        !poured_at(front, 20.35, 15.0)?,
+        "the clearance round the foreign via holds no copper"
+    );
     Ok(())
 }
 
@@ -277,15 +447,15 @@ fn each_mask_variant_gets_its_file_function_and_outward_index() -> Result<(), St
             ..Default::default()
         },
         LayerRecord {
-            name: "F.Mask".into(),
-            kind: "soldermask".into(),
+            name: "F.Peel".into(),
+            kind: "peelable_mask".into(),
             thickness: 0.01,
             side: Some("top".into()),
             ..Default::default()
         },
         LayerRecord {
-            name: "F.Peel".into(),
-            kind: "peelable_mask".into(),
+            name: "F.Mask".into(),
+            kind: "soldermask".into(),
             thickness: 0.01,
             side: Some("top".into()),
             ..Default::default()
@@ -336,8 +506,26 @@ fn every_gerber_file_carries_an_md5_the_reader_accepts() -> Result<(), String> {
         arc: None,
         preserved: Default::default(),
     });
+    p.board.user_layers.push(ArtLayer {
+        id: 20,
+        name: "User.Silk".into(),
+        kind: ArtKind::Silk,
+        dotted: false,
+        dot_pitch: 1.0,
+        dot_size: 0.5,
+        visible: true,
+        side: Default::default(),
+        shapes: vec![ArtShape::Line {
+            start: Point::new(1.0, 1.0),
+            end: Point::new(2.0, 2.0),
+        }],
+    });
     p.validate()?;
     let files = pcbcraft_io::gerber_files(&p)?;
+    assert!(
+        files.contains_key("user-silk.gbr"),
+        "the drawn layer is in the bundle, so its MD5 is checked below"
+    );
     for (name, text) in &files {
         if !name.ends_with(".gbr") {
             continue;

@@ -547,18 +547,24 @@ fn render_content(
             Ok(out)
         }
         "stencil_cut" => {
+            let cuts = crate::stencil_cut_files(p, &crate::StencilOptions::default())?;
             let mut out = Vec::new();
-            for (file, text) in crate::stencil_cut_files(p, &crate::StencilOptions::default())? {
-                let side = if file.contains("top") {
+            let mut seen: Vec<String> = Vec::with_capacity(cuts.len());
+            for cut in cuts {
+                let side = if cut.side == pcbcraft_doc::Layer::Front {
                     "top"
                 } else {
                     "bottom"
                 };
-                out.push(text_entry(
-                    name(Some(side), None, Some("svg"))?,
-                    &c.kind,
-                    text,
-                ));
+                let entry_name = name(Some(side), None, Some("svg"))?;
+                if seen.contains(&entry_name) {
+                    return Err(format!(
+                        "stencil cut exports share the name {entry_name}; put {{side}} in {}",
+                        c.name
+                    ));
+                }
+                seen.push(entry_name.clone());
+                out.push(text_entry(entry_name, &c.kind, cut.text));
             }
             Ok(out)
         }
@@ -661,7 +667,7 @@ pub fn build_package(
     def: &PackageDef,
     variant: Option<&str>,
 ) -> Result<PackageOutput, String> {
-    build_package_with_previous(p, def, variant, None)
+    build_package_with_previous(p, def, variant, None, None)
 }
 
 /// Builds a package and compares its parts with an earlier package of the same design.
@@ -684,6 +690,7 @@ pub fn build_package_with_previous(
     def: &PackageDef,
     variant: Option<&str>,
     previous: Option<&[u8]>,
+    finding_counts: Option<crate::package::ExportFindingCounts>,
 ) -> Result<PackageOutput, String> {
     let previous_bom = match previous {
         None => None,
@@ -781,10 +788,13 @@ pub fn build_package_with_previous(
     let files = match def.container.as_str() {
         "zip" => {
             let archive = expand(&def.archive, &t, None, None, None)?;
-            vec![(archive, package_zip(p, &def.id, variant, &entries)?)]
+            vec![(
+                archive,
+                package_zip(p, &def.id, variant, &entries, finding_counts)?,
+            )]
         }
         "folder" => {
-            let manifest = package_manifest(p, &def.id, variant, &entries)?;
+            let manifest = package_manifest(p, &def.id, variant, &entries, finding_counts)?;
             let mut files = vec![(
                 crate::package::MANIFEST_NAME.to_string(),
                 manifest.into_bytes(),
@@ -1068,6 +1078,7 @@ mod tests {
             name: "Build A".into(),
             note: None,
             dnp: vec![2],
+            omitted_parts: Default::default(),
             footprints: vec![],
         });
         p.validate()?;
@@ -1157,6 +1168,99 @@ mod tests {
         assert!(
             build_package(&p, &def_list, Some("Build A")).is_err(),
             "build should stay refused after validation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn package_stencil_cut_refuses_a_shared_name_without_side_in_the_template() -> Result<(), String>
+    {
+        use pcbcraft_doc::{Component, Footprint, Layer, PackageContent, PackageDef};
+        use pcbcraft_geom::Point;
+        use std::collections::BTreeMap;
+
+        let mut p = Project {
+            name: "project".into(),
+            ..Default::default()
+        };
+        let at = Point::new(10.0, 20.0);
+        let pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            diameter: 0.8,
+            offset: Point::default(),
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::default(),
+                rotation: 0.0,
+                size: Point::new(1.2, 0.8),
+                layers: vec!["F.Cu".into(), "F.Paste".into(), "F.Mask".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+            castellated: Default::default(),
+            net: Default::default(),
+        };
+        let smd_fp = |footprint_id: u64, component_id: u64, side: Option<Layer>| Footprint {
+            id: footprint_id,
+            component: component_id,
+            position: at,
+            rotation: 0.0,
+            pads: vec![pad.clone()],
+            side,
+            ..Default::default()
+        };
+        p.board.footprints = vec![smd_fp(3, 1, None), smd_fp(4, 2, Some(Layer::Back))];
+        let component = |id: u64, reference: &str| Component {
+            id,
+            reference: reference.into(),
+            value: "part".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        };
+        p.components = vec![component(1, "U1"), component(2, "U2")];
+        crate::test_support::embed_pad_geometry(&mut p);
+        p.validate()?;
+
+        let def = PackageDef {
+            id: "stencil_shared_cut".into(),
+            name: "Stencil cut collision test".into(),
+            audience: "test".into(),
+            container: "zip".into(),
+            archive: "{project}-stencil-{rev}.zip".into(),
+            experimental: false,
+            files: vec![PackageContent {
+                kind: "svg".into(),
+                format: "stencil_cut".into(),
+                options: BTreeMap::new(),
+                name: "{project}-stencil-cut.{ext}".into(),
+            }],
+        };
+        let err = match build_package(&p, &def, None) {
+            Err(message) => message,
+            Ok(_) => return Err("expected stencil cut name collision".into()),
+        };
+        assert!(
+            err.contains("{side}") && err.contains("project-stencil-cut.svg"),
+            "the package builder names the shared file and the fix: {err}"
         );
         Ok(())
     }

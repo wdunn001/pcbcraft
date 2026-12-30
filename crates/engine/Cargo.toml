@@ -13,13 +13,12 @@ default = []
 vendor-handoff = []
 plugin-firmware-target = [
     "dep:pcbcraft-plugin-firmware-target",
-    "dep:pcbcraft-plugin-sdk",
     "pcbcraft-io/plugin-firmware-target",
 ]
 
 [dependencies]
 pcbcraft-plugin-firmware-target = { workspace = true, optional = true }
-pcbcraft-plugin-sdk = { workspace = true, optional = true }
+pcbcraft-plugin-sdk.workspace = true
 pcbcraft-calc.workspace = true
 pcbcraft-clock.workspace = true
 pcbcraft-geom.workspace = true

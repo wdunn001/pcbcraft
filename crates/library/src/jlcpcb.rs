@@ -371,6 +371,7 @@ fn part_from_component(p: ComponentJson, retrieved_at: u64) -> Option<PartResult
             p.product_url
         },
         retrieved_at,
+        package: String::new(),
     })
 }
 

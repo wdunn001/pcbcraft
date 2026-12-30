@@ -23,11 +23,17 @@ pub struct FindingMarkers {
     /// Highlighted parallel-run segment on one track, as two millimetre points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parallel_mm: Option<[[f64; 2]; 2]>,
+    /// Board point a finding names when it has no object id, in millimetres.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_mm: Option<[f64; 2]>,
 }
 
 impl FindingMarkers {
     pub(crate) fn is_empty(&self) -> bool {
-        self.gap_mm.is_none() && self.stitch_mm.is_none() && self.parallel_mm.is_none()
+        self.gap_mm.is_none()
+            && self.stitch_mm.is_none()
+            && self.parallel_mm.is_none()
+            && self.place_mm.is_none()
     }
 }
 

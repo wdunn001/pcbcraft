@@ -1,5 +1,9 @@
 # Interface rule profile schema (excerpt, schema = 1)
 
+Optional `[record]` fields `version` and `date` label the file for library listings. When
+`[record]` is present, `source` must be 1 to 512 bytes. Omitted `kind` loads as
+`interface_profile`.
+
 Known `value_source.field` keys:
 
 - `net_class.clearance`

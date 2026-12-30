@@ -17,7 +17,7 @@ The menus are {{ui:menu.file}}, {{ui:menu.edit}}, {{ui:menu.view}} and {{ui:menu
 | {{ui:docks.workbench_tabs.files}} | See the project, open, import and export. |
 | {{ui:docks.workbench_tabs.schematic}} | Draw the circuit. |
 | {{ui:docks.workbench_tabs.layout}} | Arrange parts and copper on the board. |
-| {{ui:menu.view.analyze}} | Run checks and read probe voltages. |
+| {{ui:docks.workbench_tabs.analyze}} | Run checks, edit rule sets and net classes, and read probe voltages. |
 | {{ui:docks.workbench_tabs.manufacture}} | Write the files and machine jobs. |
 | {{ui:docks.workbench_tabs.library}} | Find, compare and edit parts and machines. |
 
@@ -28,6 +28,7 @@ The menus are {{ui:menu.file}}, {{ui:menu.edit}}, {{ui:menu.view}} and {{ui:menu
 - The tool bar above the drawing holds the drawing tools.
 - The bottom sheet holds {{ui:sheet.tab_findings}}, {{ui:checks.pin_matrix.type.output}}, {{ui:analyze.fw.console}}, {{ui:machines.parts}} and {{ui:sheet.tab_simulation}}.
 - The bottom right corner counts errors and warnings and shows the zoom.
+- {{ui:menu.view}}, then {{ui:menu.view.reset_layout}}, puts the side and bottom panels back to how they started.
 
 ## Moving around a drawing
 

@@ -239,7 +239,7 @@ pub struct DrillTool {
 /// smallest first. Refuses a board with more than 50000 holes.
 pub fn drill_tools(p: &Project) -> Result<Vec<DrillTool>, String> {
     p.validate()?;
-    let hits = collect_drill_hits(p)?;
+    let hits = cam_drill_hits(p)?;
     if hits.len() > MAX_HITS {
         return Err("drill exceeds the drill hit limit".into());
     }
@@ -278,88 +278,19 @@ pub fn drill_tools(p: &Project) -> Result<Vec<DrillTool>, String> {
     Ok(groups)
 }
 
-fn collect_drill_hits(p: &Project) -> Result<Vec<DrillHit>, String> {
-    let mut hits = Vec::new();
-    for v in &p.board.vias {
-        if v.drill > 0.0 {
-            hits.push(DrillHit {
-                x: v.position.x,
-                y: v.position.y,
-                diameter_mm: v.drill,
-                slot_mm: 0.0,
-                slot_ux: 0.0,
-                slot_uy: 0.0,
-                plated: true,
-            });
-        }
-    }
-    for h in &p.board.holes {
-        let slot_len = h.position.distance(h.finish());
-        if slot_len < 1e-9 {
-            hits.push(DrillHit {
-                x: h.position.x,
-                y: h.position.y,
-                diameter_mm: h.diameter,
-                slot_mm: 0.0,
-                slot_ux: 0.0,
-                slot_uy: 0.0,
-                plated: false,
-            });
-        } else {
-            let centre = h.center();
-            let end = h.finish();
-            hits.push(DrillHit {
-                x: centre.x,
-                y: centre.y,
-                diameter_mm: h.diameter,
-                slot_mm: slot_len,
-                slot_ux: end.x - centre.x,
-                slot_uy: end.y - centre.y,
-                plated: false,
-            });
-        }
-    }
-    for f in &p.board.footprints {
-        for pad in &f.pads {
-            let Some(g) = pad.geometry.as_ref() else {
-                continue;
-            };
-            let Some(drill) = g.drill.as_ref() else {
-                continue;
-            };
-            let (wide, narrow) = (
-                drill.size.x.max(drill.size.y),
-                drill.size.x.min(drill.size.y),
-            );
-            if narrow <= 0.0 {
-                continue;
-            }
-            let span = wide - narrow;
-            let local = pad.offset.offset(drill.offset.rotate(-g.rotation));
-            let world = f.place(local);
-            let (ux, uy) = if span < 1e-9 {
-                (0.0, 0.0)
-            } else {
-                let axis = if drill.size.x >= drill.size.y {
-                    Point::new(span / 2.0, 0.0)
-                } else {
-                    Point::new(0.0, span / 2.0)
-                };
-                let dir = f.turn(axis.rotate(-g.rotation));
-                (dir.x, dir.y)
-            };
-            hits.push(DrillHit {
-                x: world.x,
-                y: world.y,
-                diameter_mm: narrow,
-                slot_mm: span,
-                slot_ux: ux,
-                slot_uy: uy,
-                plated: g.pad_type == "thru_hole",
-            });
-        }
-    }
-    Ok(hits)
+fn cam_drill_hits(p: &Project) -> Result<Vec<DrillHit>, String> {
+    Ok(crate::fab_export::collect_drill_hits(p)?
+        .into_iter()
+        .map(|hit| DrillHit {
+            x: hit.x,
+            y: hit.y,
+            diameter_mm: hit.d_um as f64 / 1_000.0,
+            slot_mm: hit.span_um as f64 / 1_000.0,
+            slot_ux: hit.ux,
+            slot_uy: hit.uy,
+            plated: hit.plated,
+        })
+        .collect())
 }
 
 fn effective_drill_diameter(hit: &DrillHit, profile: &CamProfile) -> f64 {
@@ -1077,12 +1008,18 @@ mod tests {
             position: Point::new(20.0, 15.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p.board.holes.push(Hole {
             id: 3,
             position: Point::new(30.0, 20.0),
             diameter: 2.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p
     }
@@ -1202,6 +1139,9 @@ mod tests {
             position: from,
             diameter,
             end: Some(to),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         p
     }
@@ -1245,7 +1185,7 @@ mod tests {
     }
 
     fn one_hit(p: &Project) -> Result<DrillHit, String> {
-        let hits = collect_drill_hits(p)?;
+        let hits = cam_drill_hits(p)?;
         if hits.len() != 1 {
             return Err(format!("expected one hit, got {}", hits.len()));
         }

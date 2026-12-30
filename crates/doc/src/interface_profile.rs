@@ -78,16 +78,27 @@ fn reference_plane_ok(s: &str) -> bool {
     matches!(s, "required" | "recommended" | "optional")
 }
 
+fn default_record_kind() -> String {
+    INTERFACE_PROFILE_RECORD_KIND.to_string()
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 /// Library record header for a shipped profile file.
 pub struct ProfileRecordMeta {
     /// Record kind.
+    #[serde(default = "default_record_kind")]
     pub kind: String,
     /// License SPDX or name.
     pub license: String,
     /// Provenance note.
     pub source: String,
+    /// Optional file format version label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Optional ISO date or provenance timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
     /// Optional SHA-256 hex digest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
@@ -105,6 +116,18 @@ pub struct ProfileMeta {
     pub category: String,
     /// Short description.
     pub summary: String,
+    /// Optional record kind when the `[record]` table is omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Optional version label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Optional provenance note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Optional ISO date or provenance timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -451,6 +474,22 @@ impl InterfaceProfileDocument {
         if !bounded(&self.profile.summary, MAX_SUMMARY) {
             return Err("profile summary must be 1 to 512 bytes".into());
         }
+        if let Some(kind) = self.profile.kind.as_deref()
+            && !optional_bounded(kind, MAX_CATEGORY)
+        {
+            return Err("profile kind must be at most 64 bytes".into());
+        }
+        for (label, value) in [
+            ("profile version", self.profile.version.as_deref()),
+            ("profile source", self.profile.source.as_deref()),
+            ("profile date", self.profile.date.as_deref()),
+        ] {
+            if let Some(text) = value
+                && !optional_bounded(text, MAX_SOURCE_NOTE)
+            {
+                return Err(format!("{label} must be at most 512 bytes"));
+            }
+        }
         if let Some(record) = &self.record {
             if record.kind != INTERFACE_PROFILE_RECORD_KIND {
                 return Err(format!(
@@ -462,6 +501,16 @@ impl InterfaceProfileDocument {
             }
             if !bounded(&record.source, MAX_SOURCE_NOTE) {
                 return Err("record source must be 1 to 512 bytes".into());
+            }
+            for (label, value) in [
+                ("record version", record.version.as_deref()),
+                ("record date", record.date.as_deref()),
+            ] {
+                if let Some(text) = value
+                    && !optional_bounded(text, MAX_SOURCE_NOTE)
+                {
+                    return Err(format!("{label} must be at most 512 bytes"));
+                }
             }
             if let Some(hash) = &record.content_hash
                 && (hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -935,6 +984,7 @@ mod tests {
                 name: "T".into(),
                 category: "bus".into(),
                 summary: "test".into(),
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -952,5 +1002,102 @@ mod tests {
             electrical_class: "single-ended".into(),
         });
         assert!(doc.validate().is_ok());
+    }
+
+    fn minimal_schema1_profile() -> InterfaceProfileDocument {
+        InterfaceProfileDocument {
+            schema: 1,
+            profile: ProfileMeta {
+                id: "t".into(),
+                name: "T".into(),
+                category: "bus".into(),
+                summary: "test".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn record_with_empty_source_is_refused() -> Result<(), String> {
+        let mut doc = minimal_schema1_profile();
+        doc.record = Some(ProfileRecordMeta {
+            kind: INTERFACE_PROFILE_RECORD_KIND.to_string(),
+            license: "MIT".into(),
+            source: String::new(),
+            ..Default::default()
+        });
+        match doc.validate() {
+            Ok(()) => Err("empty record source should be refused".into()),
+            Err(err) if err.contains("record source must be 1 to 512 bytes") => Ok(()),
+            Err(err) => Err(format!("unexpected error: {err}")),
+        }
+    }
+
+    #[test]
+    fn record_table_without_source_is_refused_after_parse() -> Result<(), String> {
+        let text = r#"
+schema = 1
+
+[profile]
+id = "t"
+name = "T"
+category = "bus"
+summary = "test"
+
+[record]
+license = "MIT"
+"#;
+        let doc: InterfaceProfileDocument = toml::from_str(text).map_err(|e| e.to_string())?;
+        match doc.validate() {
+            Ok(()) => Err("missing record source should be refused".into()),
+            Err(err) if err.contains("record source must be 1 to 512 bytes") => Ok(()),
+            Err(err) => Err(format!("unexpected error: {err}")),
+        }
+    }
+
+    #[test]
+    fn record_with_empty_kind_is_refused() -> Result<(), String> {
+        let mut doc = minimal_schema1_profile();
+        doc.record = Some(ProfileRecordMeta {
+            kind: String::new(),
+            license: "MIT".into(),
+            source: "unit test".into(),
+            ..Default::default()
+        });
+        let want = format!("record kind must be {INTERFACE_PROFILE_RECORD_KIND}");
+        match doc.validate() {
+            Ok(()) => Err("empty record kind should be refused".into()),
+            Err(err) if err.contains(&want) => Ok(()),
+            Err(err) => Err(format!("unexpected error: {err}")),
+        }
+    }
+
+    #[test]
+    fn record_with_omitted_kind_still_validates_after_parse() -> Result<(), String> {
+        let text = r#"
+schema = 1
+
+[profile]
+id = "t"
+name = "T"
+category = "bus"
+summary = "test"
+
+[record]
+license = "MIT"
+source = "fixture"
+"#;
+        let doc: InterfaceProfileDocument = toml::from_str(text).map_err(|e| e.to_string())?;
+        let kind = doc
+            .record
+            .as_ref()
+            .map(|r| r.kind.as_str())
+            .ok_or_else(|| "record table missing".to_string())?;
+        if kind != INTERFACE_PROFILE_RECORD_KIND {
+            return Err(format!("record kind should default, got {kind}"));
+        }
+        doc.validate()?;
+        Ok(())
     }
 }

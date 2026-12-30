@@ -5,7 +5,7 @@
 //! file names the preview lists before anything is written, and checks what
 //! the export put in the make folder.
 use super::super::*;
-use super::export::{file_export, in_format_list};
+use super::export::{confirm_fabrication_export_if_blocked, file_export, in_format_list};
 use super::support::{scrolled_to_at, *};
 
 /// The sample board with a fresh make folder.
@@ -46,9 +46,7 @@ fn a_newcomer_exports_a_fab_package_from_the_file_menu() -> Result<(), String> {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     authoring::tests::tap(&ctx, &mut app, "Export package")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let found = names(dir.path())?;
     let zip = found
         .iter()
@@ -114,9 +112,7 @@ fn a_newcomer_exports_an_assembly_package_and_reads_the_bom_headers() -> Result<
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     authoring::tests::tap(&ctx, &mut app, "Export package")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let found = names(dir.path())?;
     let bom = found
         .iter()
@@ -160,9 +156,7 @@ fn a_newcomer_exports_the_documentation_package_with_assembly_drawings() -> Resu
         "picking the package sets package_pick"
     );
     authoring::tests::tap(&ctx, &mut app, "Export package")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let found = names(dir.path())?;
     let zip = found
         .iter()
@@ -196,9 +190,7 @@ fn a_newcomer_exports_a_single_file_ipc2581_package() -> Result<(), String> {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     authoring::tests::tap(&ctx, &mut app, "Export package")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     let found = names(dir.path())?;
     let xml = found.iter().filter(|n| n.ends_with(".xml")).count();
     assert_eq!(xml, 1, "exactly one xml document was written: {found:?}");

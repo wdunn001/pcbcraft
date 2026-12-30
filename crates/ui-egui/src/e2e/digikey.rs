@@ -7,6 +7,8 @@ use super::support::*;
 use crate::library_workspace::Page;
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use pcbcraft_library::open_library::CardScope;
+use pcbcraft_library::sources::{DISTRIBUTOR_KEY_HINT, PartResult};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,11 +29,14 @@ fn recorded(name: &str) -> Result<Vec<u8>, String> {
 struct Recorded {
     token: Vec<u8>,
     search: Vec<u8>,
+    details: Vec<u8>,
     token_status: u16,
     search_status: u16,
     retry_after: Option<String>,
     calls: AtomicUsize,
     searches: Mutex<Vec<String>>,
+    /// The addresses of the single part lookups; only `JOIN_PART` is carried.
+    lookups: Mutex<Vec<String>>,
 }
 
 impl Recorded {
@@ -39,11 +44,13 @@ impl Recorded {
         Ok(Self {
             token: recorded("digikey_token.json")?,
             search: recorded("digikey_search.json")?,
+            details: recorded("digikey_details_rc0603.json")?,
             token_status: 200,
             search_status: 200,
             retry_after: None,
             calls: AtomicUsize::new(0),
             searches: Mutex::new(Vec::new()),
+            lookups: Mutex::new(Vec::new()),
         })
     }
 }
@@ -59,6 +66,15 @@ impl HttpClient for Recorded {
                 v.push(String::from_utf8_lossy(&request.body).into_owned());
             }
             (self.search_status, self.search.clone())
+        } else if request.url.contains("/products/v4/product/") {
+            if let Ok(mut v) = self.lookups.lock() {
+                v.push(request.url.clone());
+            }
+            if request.url.ends_with(JOIN_PART) {
+                (200, self.details.clone())
+            } else {
+                (404, Vec::new())
+            }
         } else {
             return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
         };
@@ -729,6 +745,157 @@ fn a_newcomer_turns_on_an_optional_part_source_from_its_setup_card() -> Result<(
         paints_text_tall(&ctx, &mut app, "The dock now searches element14.")?,
         "the source is on: {}",
         app.distributors_state()
+    );
+    Ok(())
+}
+
+const JOIN_PART: &str = "RC0603FR-0710KL";
+const OPEN_LIBRARY_CREDIT: &str = "Open library \u{b7} CC-BY-SA 4.0";
+
+fn open_library_cad_card(name: &str) -> PartResult {
+    PartResult {
+        source: pcbcraft_library::open_library::SOURCE_NAME.into(),
+        mpn: name.into(),
+        manufacturer: String::new(),
+        description: String::new(),
+        kind: String::new(),
+        distributor: String::new(),
+        sku: format!("Device/{name}"),
+        stock: 0,
+        price_breaks: vec![],
+        lifecycle: String::new(),
+        datasheet_url: String::new(),
+        product_url: "https://example.invalid/cad".into(),
+        retrieved_at: 1,
+        package: String::new(),
+    }
+}
+
+#[test]
+fn a_newcomer_sees_stock_next_to_an_open_library_part() -> Result<(), String> {
+    let (ctx, mut app) = dock(Arc::new(Recorded::good()?), keyed_store()?);
+    use_recorded_library(&mut app, "distributor-join")?;
+    app.set_open_library_cards_for_test(
+        JOIN_PART,
+        CardScope::Symbols,
+        vec![open_library_cad_card(JOIN_PART)],
+    );
+    search_for(&ctx, &mut app, JOIN_PART)?;
+    assert!(
+        waits_until(&ctx, &mut app, |app| {
+            one_card_paints(&ctx, app, OPEN_LIBRARY_CREDIT, "450000 in stock")
+        }),
+        "one open-library card shows licence and stock: {}",
+        app.part_sources_state()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_stock_after_an_unknown_part_and_each_part_is_asked_once() -> Result<(), String> {
+    const UNKNOWN: &str = "GENERIC-SYMBOL";
+    let http = Arc::new(Recorded::good()?);
+    let (ctx, mut app) = dock(http.clone(), keyed_store()?);
+    use_recorded_library(&mut app, "distributor-join-unknown")?;
+    app.set_open_library_cards_for_test(
+        JOIN_PART,
+        CardScope::Symbols,
+        vec![
+            open_library_cad_card(UNKNOWN),
+            open_library_cad_card(JOIN_PART),
+        ],
+    );
+    search_for(&ctx, &mut app, JOIN_PART)?;
+    assert!(
+        waits_until(&ctx, &mut app, |app| {
+            one_card_paints(&ctx, app, OPEN_LIBRARY_CREDIT, "450000 in stock")
+        }),
+        "a part the distributor does not carry leaves the next card its stock: {}",
+        app.part_sources_state()
+    );
+    assert!(
+        app.stock_lookup_ended(UNKNOWN),
+        "the unknown part was looked up first"
+    );
+    // Two seconds of frames: enough for a card that forgets its answer to ask again.
+    for _ in 0..120 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let asked = http.lookups.lock().map_err(|e| e.to_string())?.clone();
+    assert_eq!(
+        asked.len(),
+        2,
+        "each part is asked for once, not on every frame: {asked:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_turns_offline_on_before_open_library_join_and_nothing_is_asked() -> Result<(), String>
+{
+    let http = Arc::new(Recorded::good()?);
+    let flag = Arc::new(AtomicBool::new(true));
+    let (ctx, mut app) = dock(http.clone(), keyed_store()?);
+    app.part_sources_offline_for_test(flag.clone());
+    use_recorded_library(&mut app, "distributor-join-offline")?;
+    app.set_open_library_cards_for_test(
+        JOIN_PART,
+        CardScope::Symbols,
+        vec![open_library_cad_card(JOIN_PART)],
+    );
+    search_for(&ctx, &mut app, JOIN_PART)?;
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.stock_lookup_ended(JOIN_PART)),
+        "the card's lookup ends offline too: {}",
+        app.part_sources_state()
+    );
+    assert_eq!(
+        http.calls.load(Ordering::SeqCst),
+        0,
+        "offline sends no distributor requests for the join"
+    );
+    assert!(
+        one_card_paints(&ctx, &mut app, JOIN_PART, OPEN_LIBRARY_CREDIT),
+        "the open-library card still names the licence"
+    );
+    assert!(
+        !one_card_paints(&ctx, &mut app, OPEN_LIBRARY_CREDIT, "in stock"),
+        "offline leaves the open-library card without distributor stock"
+    );
+    flag.store(false, Ordering::SeqCst);
+    assert!(
+        waits_until(&ctx, &mut app, |app| {
+            one_card_paints(&ctx, app, OPEN_LIBRARY_CREDIT, "450000 in stock")
+        }),
+        "online again the open-library card gains stock: {}",
+        app.part_sources_state()
+    );
+    Ok(())
+}
+
+#[test]
+fn with_no_key_the_open_library_card_shows_a_stock_hint() -> Result<(), String> {
+    let (ctx, mut app) = dock(
+        Arc::new(Recorded::good()?),
+        Arc::new(MemoryKeyStore::default()),
+    );
+    use_recorded_library(&mut app, "distributor-join-no-key")?;
+    app.set_open_library_cards_for_test(
+        JOIN_PART,
+        CardScope::Symbols,
+        vec![open_library_cad_card(JOIN_PART)],
+    );
+    app.part_search = JOIN_PART.into();
+    assert!(
+        waits_until(&ctx, &mut app, |app| {
+            one_card_paints(&ctx, app, OPEN_LIBRARY_CREDIT, DISTRIBUTOR_KEY_HINT)
+        }),
+        "the card names its licence and the missing key: {}",
+        app.part_sources_state()
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "450000 in stock")?,
+        "no distributor stock without a key"
     );
     Ok(())
 }

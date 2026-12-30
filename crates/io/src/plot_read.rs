@@ -540,6 +540,8 @@ pub fn parse_gerber_layer(text: &str, source_name: &str) -> Result<PlotLayer, St
     let mut saw_x2 = false;
     let mut hints = Vec::new();
     let mut apertures: BTreeMap<u32, PlotAperture> = BTreeMap::new();
+    // The function is stated just before the aperture definition it names.
+    let mut next_function: Option<String> = None;
     let mut flashes = Vec::new();
     let mut strokes = Vec::new();
     let mut regions: Vec<Vec<(f64, f64)>> = Vec::new();
@@ -569,14 +571,14 @@ pub fn parse_gerber_layer(text: &str, source_name: &str) -> Result<PlotLayer, St
                 saw_x2 = true;
             } else if let Some(rest) = s.strip_prefix("TA.AperFunction,") {
                 saw_x2 = true;
-                if let Some(ap) = apertures.get_mut(&current_ap) {
-                    ap.function = Some(rest.into());
-                }
+                next_function = Some(rest.into());
             } else if s.starts_with("ADD") {
+                let function = next_function.take();
                 if apertures.len() >= MAX_APERTURES {
                     return Err("plot layer exceeds the aperture limit".into());
                 }
-                if let Some((code, ap)) = parse_add_aperture(&format!("%{s}*"), inch) {
+                if let Some((code, mut ap)) = parse_add_aperture(&format!("%{s}*"), inch) {
+                    ap.function = function;
                     apertures.insert(code, ap);
                 }
             }

@@ -1,8 +1,8 @@
 ---
-type: fix
+type: test
 area: ui-shell
 issues: [1295]
-user_visible: true
+user_visible: false
 docs: n/a: e2e tightens an existing reduce motion check, no doc rule changes
-summary: A running tour shows the final spotlight cutout on the first painted frame when reduce motion is on.
+summary: The tour overlay story checks reduce motion snaps the spotlight cutout after a step change.
 ---

@@ -6,6 +6,7 @@
 use super::super::*;
 use super::modifiers::{click, screen_of};
 use super::support::*;
+use std::collections::BTreeSet;
 
 /// The sample design in an app of the given kind, with a file of its own to save to.
 fn app_with_sample(browser: bool, name: &str) -> (App, egui::Context, String) {
@@ -167,6 +168,100 @@ fn a_newcomer_sees_plain_words_in_the_footer() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_plain_words_in_the_footer_of_the_browser_build() -> Result<(), String> {
     plain_words_story(true)?;
+    Ok(())
+}
+
+/// Painted status-strip text and the footer message must not read like debug output.
+fn status_strip_strings(ctx: &egui::Context, app: &mut App) -> Result<Vec<String>, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    // The replay screen is 940 high, so the status strip is the last 40 rows.
+    let floor = 900.0_f32;
+    let mut lines = BTreeSet::new();
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            let center = text.pos + text.galley.size() / 2.0;
+            if center.y >= floor {
+                let line = text.galley.text().trim();
+                if !line.is_empty() {
+                    lines.insert(line.to_owned());
+                }
+            }
+        }
+    }
+    if !app.message.trim().is_empty() {
+        lines.insert(app.message.clone());
+    }
+    Ok(lines.into_iter().collect())
+}
+
+#[test]
+fn a_newcomer_sees_no_developer_text_in_the_status_strip() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    let ctx = egui::Context::default();
+    for tab in [Tab::Schematic, Tab::Pcb] {
+        app.tab = tab;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        if tab == Tab::Pcb {
+            tap_strip(&ctx, &mut app, "icon:tool-route")?;
+            assert!(
+                matches!(app.tool, Tool::Route(_)),
+                "the Layout strip should arm the Route tool"
+            );
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        let strings = status_strip_strings(&ctx, &mut app)?;
+        assert!(
+            !strings.is_empty(),
+            "the {tab:?} status strip should paint some text to check"
+        );
+        let mut bad = Vec::new();
+        for text in strings {
+            if let Some(why) = crate::ui_kit::gates::developer_wording(&text) {
+                bad.push(format!("{text} ({why})"));
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "the {:?} status strip stays plain: {}",
+            tab,
+            bad.join("; ")
+        );
+    }
+    Ok(())
+}
+
+/// The command panel on Layout starts with things to run, not a paragraph of keys.
+///
+/// Why: the paragraph sat at the top of the panel's list, between the help of the typed
+/// command and the first row. With no command typed the first row is what a person sees
+/// there, so finding that row proves the place was looked at.
+#[test]
+fn a_newcomer_opens_the_command_panel_without_a_key_hint_paragraph() -> Result<(), String> {
+    let (mut app, ctx, _path) = app_with_sample(false, "command-panel");
+    app.tab = Tab::Pcb;
+    app.command_open = true;
+    app.command.clear();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let first_row = match app.tour.command_entries().first() {
+        Some((_, key)) => t!("tour.command.row", label = pcbcraft_text::lookup(key, &[])),
+        None => pcbcraft_engine::commands()
+            .first()
+            .map(|spec| spec.id.to_string())
+            .ok_or("the engine should list commands")?,
+    };
+    assert!(
+        paints_text(&ctx, &mut app, &first_row)?,
+        "the command panel is open and its list starts with {first_row}"
+    );
+    for gone in ["Keyboard on the board", "Shift and arrows move ten steps"] {
+        assert!(
+            !paints_text(&ctx, &mut app, gone)?,
+            "the command panel should not show the key hint text: {gone}"
+        );
+    }
     Ok(())
 }
 

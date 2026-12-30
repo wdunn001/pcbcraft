@@ -12,6 +12,7 @@ serde_json.workspace = true
 pcbcraft-clock.workspace = true
 serde.workspace = true
 pcbcraft-text.workspace = true
+pcbcraft-engine.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

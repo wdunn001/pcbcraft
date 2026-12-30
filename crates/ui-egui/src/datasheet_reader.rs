@@ -125,6 +125,15 @@ impl State {
         self.document.is_some()
     }
 
+    /// Recovery storage took space from cached datasheet PDFs; explain while the reader stays open.
+    pub(crate) fn note_saved_copies_removed_for_recovery(&mut self) {
+        if !self.open {
+            return;
+        }
+        self.saved_in_page_storage = false;
+        self.status = t!("library.datasheet_reader.saved_copies_removed");
+    }
+
     /// Drop the saved copy for this http(s) link and show link-out again.
     pub(crate) fn clear_saved_browser_copy(&mut self) -> Result<(), String> {
         let url = self.source.clone();

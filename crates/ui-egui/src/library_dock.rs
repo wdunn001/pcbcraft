@@ -18,6 +18,7 @@ use super::*;
 use crate::library_builtin;
 use crate::library_dock_part::BuiltinPartRow;
 use crate::library_dock_series::SeriesRow;
+use crate::library_dock_test_point::OpenTestPoint;
 use crate::library_workspace::Active;
 use crate::targets::TapLink;
 use pcbcraft_library::BipolarPolarity;
@@ -25,7 +26,7 @@ use pcbcraft_library::header_generator::HeaderConnectorKind;
 use pcbcraft_library::led_tvs_generator::LedTvsKind;
 use pcbcraft_library::passive_series::PassiveKind;
 use pcbcraft_library::polarized_capacitor_generator::PolarCapKind;
-use pcbcraft_library::sources::PartResult;
+use pcbcraft_library::sources::{DISTRIBUTOR_KEY_HINT, PartResult};
 use pcbcraft_library::timing_generator::TimingKind;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +80,7 @@ const KINDS: [(&str, &str, &str, &[&str]); 4] = [
         "mechanical",
         "library.dock.kind.mechanical",
         "library.dock.kind.mechanical.tip",
-        &["mechanical", "module"],
+        &["mechanical", "module", "test_point"],
     ),
 ];
 
@@ -152,6 +153,8 @@ pub(crate) struct Dock {
     pub(crate) led_tvs: crate::library_dock_led_tvs::LedTvsState,
     /// Resistor network and bridge rectifier generators.
     pub(crate) network: crate::library_dock_network::NetworkDockState,
+    /// The test point generator being configured, if any.
+    pub(crate) test_point: crate::library_dock_test_point::TestPointState,
     /// Frames left in which the row whose form was just opened scrolls to the top.
     reveal: u8,
     /// The "Add downloaded file" area.
@@ -264,6 +267,7 @@ impl Default for Dock {
             builtin_part: Default::default(),
             led_tvs: Default::default(),
             network: Default::default(),
+            test_point: Default::default(),
             reveal: 0,
             drop: Default::default(),
             roots: None,
@@ -310,6 +314,8 @@ impl Dock {
 pub(crate) enum Card {
     BuiltIn(&'static str, &'static str),
     Project(Box<SymbolDefinition>),
+    /// A verified part bundle in the project library (`library.parts`).
+    Record(Id),
     Installed(Installed),
     Online(Box<PartResult>, String),
 }
@@ -320,6 +326,7 @@ impl Card {
         match self {
             Card::BuiltIn(kind, _) => format!("built-in/{kind}"),
             Card::Project(d) => format!("project/{}", d.name),
+            Card::Record(id) => format!("part-record/{id}"),
             Card::Installed(i) => format!("installed/{}/{}", i.path, i.name),
             Card::Online(p, _) => format!("online/{}/{}", p.source, p.mpn),
         }
@@ -329,6 +336,7 @@ impl Card {
         match self {
             Card::BuiltIn(_, label) => (*label).to_owned(),
             Card::Project(d) => d.name.clone(),
+            Card::Record(id) => format!("part-record-{id}"),
             Card::Installed(i) => i.name.clone(),
             Card::Online(p, _) => p.mpn.clone(),
         }
@@ -356,6 +364,7 @@ enum Entry {
     LedTvsGenerator(LedTvsKind),
     ResistorNetworkGenerator,
     BridgeGenerator,
+    TestPoint(OpenTestPoint),
 }
 
 impl Entry {
@@ -388,6 +397,8 @@ impl Entry {
             Entry::LedTvsGenerator(LedTvsKind::Tvs) => "generator/tvs".into(),
             Entry::ResistorNetworkGenerator => "generator/resistor-network".into(),
             Entry::BridgeGenerator => "generator/bridge".into(),
+            Entry::TestPoint(OpenTestPoint::RoundSmd) => "generator/test_point_smd".into(),
+            Entry::TestPoint(OpenTestPoint::RoundThru) => "generator/test_point_thru".into(),
         }
     }
 
@@ -403,7 +414,8 @@ impl Entry {
             | Entry::BuiltinPart(_)
             | Entry::LedTvsGenerator(_)
             | Entry::ResistorNetworkGenerator
-            | Entry::BridgeGenerator => true,
+            | Entry::BridgeGenerator
+            | Entry::TestPoint(_) => true,
         }
     }
 }
@@ -565,6 +577,21 @@ fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
                     None,
                 )
             }
+            Entry::TestPoint(kind) => {
+                let (name, _, summary, _) = test_point_words(*kind);
+                found_for(
+                    &CardFacts {
+                        source: ListingSource::Generated,
+                        source_id: "generator",
+                        source_ref: &name,
+                        mpn: &name,
+                        manufacturer: "",
+                        description: &summary,
+                        package: "",
+                    },
+                    None,
+                )
+            }
             Entry::Part(Card::BuiltIn(kind, label)) => found_for(
                 &CardFacts {
                     source: ListingSource::Fixture,
@@ -586,6 +613,18 @@ fn ranked(query: &str, cards: Vec<Entry>) -> Vec<Entry> {
                     manufacturer: "",
                     description: &d.description,
                     package: d.footprint.trim(),
+                },
+                None,
+            ),
+            Entry::Part(Card::Record(_)) => found_for(
+                &CardFacts {
+                    source: ListingSource::Project,
+                    source_id: "part-record",
+                    source_ref: "part-record",
+                    mpn: "",
+                    manufacturer: "",
+                    description: "",
+                    package: "",
                 },
                 None,
             ),
@@ -738,6 +777,24 @@ fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
     icons::icon_button(&mut child, icon, &name, &tip, starred)
 }
 
+/// A test point generator row label, tooltip, description and picture.
+fn test_point_words(kind: OpenTestPoint) -> (String, String, String, &'static str) {
+    match kind {
+        OpenTestPoint::RoundSmd => (
+            t!("library.dock.test_point.smd.row"),
+            t!("library.dock.test_point.smd.row.tip"),
+            t!("library.dock.test_point.smd.summary"),
+            "pad",
+        ),
+        OpenTestPoint::RoundThru => (
+            t!("library.dock.test_point.thru.row"),
+            t!("library.dock.test_point.thru.row.tip"),
+            t!("library.dock.test_point.thru.summary"),
+            "pad",
+        ),
+    }
+}
+
 /// A generator's name, tooltip, description and picture.
 fn generator_words(generator: DockGenerator) -> (String, String, String, &'static str) {
     match generator {
@@ -828,7 +885,7 @@ fn led_tvs_words(kind: LedTvsKind) -> (String, String, String, &'static str) {
 
 fn card_has_footprint(card: &Card) -> bool {
     match card {
-        Card::BuiltIn(..) | Card::Online(..) => true,
+        Card::BuiltIn(..) | Card::Online(..) | Card::Record(_) => true,
         Card::Project(d) => !d.footprint.trim().is_empty(),
         Card::Installed(i) => !i.package.trim().is_empty(),
     }
@@ -1029,6 +1086,7 @@ impl App {
             Entry::LedTvsGenerator(kind) => self.dock.led_tvs.is_open(*kind),
             Entry::ResistorNetworkGenerator => self.dock.network.resistor.is_open(),
             Entry::BridgeGenerator => self.dock.network.bridge.is_open(),
+            Entry::TestPoint(kind) => self.dock.test_point.is_open(*kind),
             Entry::Part(_) => false,
         });
         let split = open.map_or(cards.len(), |at| at + 1);
@@ -1052,6 +1110,7 @@ impl App {
                 Entry::LedTvsGenerator(kind) => self.dock_led_tvs_panel(ui, *kind),
                 Entry::ResistorNetworkGenerator => self.dock_resistor_network_panel(ui),
                 Entry::BridgeGenerator => self.dock_bridge_panel(ui),
+                Entry::TestPoint(kind) => self.dock_test_point_panel(ui, *kind),
                 Entry::Part(_) => {}
             }
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1177,6 +1236,19 @@ impl App {
                 }
             }
         }
+        if !self.dock.hide_project {
+            for part in &self.project.library.parts {
+                let matches = query.is_empty()
+                    || finds(query, &part.mpn)
+                    || finds(query, &part.manufacturer)
+                    || finds(query, &part.symbol)
+                    || finds(query, &part.footprint);
+                let kind_ok = self.kind_allows(&category_name("", &part.mpn));
+                if matches && kind_ok {
+                    cards.push(Entry::Part(Card::Record(part.id)));
+                }
+            }
+        }
         if !self.dock.hide_built_in && self.dock.tag.is_none() {
             for t in TEMPLATES {
                 let kind_ok = self.kind_allows(&category_name("", t.kind));
@@ -1240,6 +1312,11 @@ impl App {
                     crate::library_dock_network::NetworkCard::Bridge => Entry::BridgeGenerator,
                 });
             }
+            cards.extend(
+                self.dock_test_point_wanted(query)
+                    .into_iter()
+                    .map(Entry::TestPoint),
+            );
         }
         if !self.dock.hide_installed && self.dock.tag.is_none() {
             for item in &self.dock.items {
@@ -1314,6 +1391,7 @@ impl App {
             SegmentedStyle {
                 full_width: true,
                 group_name: Some(group),
+                ..Default::default()
             },
         )
         .changed();
@@ -1701,7 +1779,8 @@ impl App {
                 | Entry::BuiltinPart(_)
                 | Entry::LedTvsGenerator(_)
                 | Entry::ResistorNetworkGenerator
-                | Entry::BridgeGenerator => self.dock_form_card(ui, entry),
+                | Entry::BridgeGenerator
+                | Entry::TestPoint(_) => self.dock_form_card(ui, entry),
             }
         }
         ui.add_space((entries.len() - last) as f32 * ROW_HEIGHT);
@@ -1833,6 +1912,19 @@ impl App {
                 "omega",
                 self.dock.network.bridge.is_open(),
             ),
+            Entry::TestPoint(kind) => {
+                let (name, tip, summary, icon) = test_point_words(*kind);
+                (
+                    name.clone(),
+                    tip,
+                    name,
+                    summary,
+                    t!("library.dock.note.built_in"),
+                    String::new(),
+                    icon,
+                    self.dock.test_point.is_open(*kind),
+                )
+            }
             Entry::Part(_) => return,
         };
         let key = entry.key();
@@ -1907,6 +1999,7 @@ impl App {
                 Entry::LedTvsGenerator(kind) => self.dock_led_tvs_toggle(*kind),
                 Entry::ResistorNetworkGenerator => self.dock_resistor_network_toggle(),
                 Entry::BridgeGenerator => self.dock_bridge_toggle(),
+                Entry::TestPoint(kind) => self.dock_test_point_toggle(*kind),
                 Entry::Part(_) => {}
             }
         }
@@ -1951,6 +2044,12 @@ impl App {
             Card::Project(d) => symbol_use_count(&self.project, &d.name),
             Card::Installed(i) => symbol_use_count(&self.project, &i.name),
             Card::Online(p, _) => symbol_use_count(&self.project, &p.mpn),
+            Card::Record(id) => self
+                .project
+                .components
+                .iter()
+                .filter(|c| c.part == Some(*id))
+                .count(),
         }
     }
 
@@ -1997,6 +2096,50 @@ impl App {
                     outside: false,
                     armed: matches!(&self.tool, Tool::CustomPlace(n, _) if *n == d.name),
                     symbol: Some(key),
+                }
+            }
+            Card::Record(id) => {
+                let empty = CardFacts {
+                    name: t!("part.record.missing"),
+                    what: String::new(),
+                    source: t!("library.dock.note.project"),
+                    meta: String::new(),
+                    licence: None,
+                    outside: false,
+                    armed: false,
+                    symbol: None,
+                };
+                let Some(part) = self.project_part_record(*id).cloned() else {
+                    return empty;
+                };
+                let sym = self
+                    .project
+                    .library
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == part.symbol);
+                let key = format!("part-record/{}/{}", part.id, part.symbol);
+                if let Some(d) = sym
+                    && !self.dock.drawings.contains_key(&key)
+                {
+                    let paths = library::library_geometry_paths(Some(d), None, 1);
+                    self.dock.drawings.insert(key.clone(), paths);
+                }
+                let meta = [part.symbol.as_str(), part.footprint.as_str()]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} ");
+                CardFacts {
+                    name: part.mpn.clone(),
+                    what: part.manufacturer.clone(),
+                    source: t!("part.record.card.source"),
+                    meta,
+                    licence: None,
+                    outside: false,
+                    armed: false,
+                    symbol: sym.map(|_| key),
                 }
             }
             Card::Installed(i) => {
@@ -2060,7 +2203,13 @@ impl App {
                 let alone = p
                     .sku
                     .strip_prefix(pcbcraft_library::open_library::FOOTPRINT_SKU_PREFIX);
-                let mut meta = if let Some(rest) = alone {
+                let mut meta = if from_open
+                    && !self.has_distributor_key()
+                    && p.distributor.is_empty()
+                    && p.price_breaks.is_empty()
+                {
+                    DISTRIBUTOR_KEY_HINT.to_owned()
+                } else if let Some(rest) = alone {
                     rest.split('/').next().unwrap_or_default().to_owned()
                 } else if p.distributor.is_empty() && p.price_breaks.is_empty() {
                     p.sku.clone()
@@ -2171,6 +2320,22 @@ impl App {
             }
             Card::BuiltIn(kind, _) => {
                 (format!("built-in/{kind}"), library_builtin::footprint(kind))
+            }
+            Card::Record(id) => {
+                let part = self.project_part_record(*id)?;
+                if part.footprint.trim().is_empty() {
+                    return None;
+                }
+                let def = self
+                    .project
+                    .library
+                    .footprints
+                    .iter()
+                    .find(|f| f.name == part.footprint)?;
+                (
+                    format!("part-record/{}/{}/{}", part.id, def.name, def.pads.len()),
+                    Some(def.clone()),
+                )
             }
             _ => return None,
         };
@@ -2355,7 +2520,20 @@ impl App {
             Card::Project(d) if self.symbol_has_online_update(&d.name) => {
                 Some(t!("library.dock.online_update.badge"))
             }
+            Card::Record(id) => self
+                .project_part_record(*id)
+                .map(|part| Self::part_record_badge(part).0),
             _ => None,
+        };
+        let badge_ink = match card {
+            Card::Record(id)
+                if self
+                    .project_part_record(*id)
+                    .is_some_and(|part| part.verification.verified) =>
+            {
+                crate::theme::tokens(ui.ctx()).mask
+            }
+            _ => Color32::from_rgb(230, 180, 60),
         };
         let key = card.key();
         let starred = self.preferences.library_favourites.contains(&key);
@@ -2507,6 +2685,25 @@ impl App {
                 }
             }
         }
+        if let Card::Record(id) = card
+            && ui.is_rect_visible(rect)
+            && let Some(part) = self.project_part_record(*id).cloned()
+            && part.model3d.is_some()
+        {
+            let side = THUMB * 0.45;
+            let spot = Rect::from_min_size(
+                egui::pos2(thumb.left() + 2.0, thumb.bottom() - side - 2.0),
+                egui::Vec2::splat(side),
+            );
+            painter.rect_filled(spot, 4.0, self.surface());
+            painter.rect_stroke(
+                spot,
+                4.0,
+                Stroke::new(1.0, self.muted().gamma_multiply(0.5)),
+                egui::StrokeKind::Inside,
+            );
+            self.paint_part_record_3d_thumb(ui, &part, spot.shrink(1.0));
+        }
         // Only an open library part has a drawing to read; a shop's answer is complete.
         if let Card::Online(p, _) = card
             && p.source == pcbcraft_library::open_library::SOURCE_NAME
@@ -2528,7 +2725,7 @@ impl App {
             &facts.what,
             &facts.source,
             facts.outside,
-            update_badge.as_deref(),
+            update_badge.as_deref().map(|text| (text, badge_ink)),
             &facts.meta,
             Some(used.as_str()),
             facts.licence.clone().into_iter(),
@@ -2800,7 +2997,7 @@ impl App {
         what: &str,
         source: &str,
         outside: bool,
-        update_badge: Option<&str>,
+        badge: Option<(&str, Color32)>,
         meta: &str,
         used_count: Option<&str>,
         extra_lines: impl Iterator<Item = String>,
@@ -2849,13 +3046,7 @@ impl App {
                 self.muted().gamma_multiply(0.7),
             ))
         } else {
-            update_badge.map(|text| {
-                (
-                    text.to_owned(),
-                    Color32::from_rgb(230, 180, 60),
-                    Color32::from_rgb(230, 180, 60).gamma_multiply(0.8),
-                )
-            })
+            badge.map(|(text, ink)| (text.to_owned(), ink, ink.gamma_multiply(0.8)))
         };
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
@@ -2970,6 +3161,7 @@ impl App {
                 };
                 self.dock_place(ui.ctx(), card, target, at);
             }
+            Card::Record(_) => self.library_open_part(ui.ctx(), card),
         }
     }
 
@@ -3009,6 +3201,10 @@ impl App {
                     Card::Project(_) => (
                         t!("library.dock.note.project"),
                         t!("library.dock.licence.project"),
+                    ),
+                    Card::Record(_) => (
+                        t!("part.record.card.source"),
+                        t!("part.record.card.licence"),
                     ),
                     Card::Installed(i) => {
                         let library = i
@@ -3093,6 +3289,14 @@ impl App {
                 .get(&p.sku)
                 .and_then(Option::as_ref)
                 .and_then(|(_, f)| f.clone()),
+            Card::Record(id) => self.project_part_record(*id).and_then(|part| {
+                self.project
+                    .library
+                    .footprints
+                    .iter()
+                    .find(|f| f.name == part.footprint)
+                    .cloned()
+            }),
         }
     }
 
@@ -3168,6 +3372,7 @@ impl App {
                     sheet,
                 },
             ),
+            Card::Record(_) => {}
         }
     }
 

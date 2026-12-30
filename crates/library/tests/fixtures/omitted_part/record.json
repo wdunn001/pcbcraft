@@ -1,0 +1,5 @@
+{
+  "reason": "status LED colour option",
+  "first_value": "green LED",
+  "risk": "wrong indicator on the panel"
+}

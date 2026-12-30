@@ -14,7 +14,7 @@
 //! - crates/library/src/lib.rs (`Graphic`)
 use super::{Finding, FindingMarkers};
 use pcbcraft_doc::{Footprint, Id, Layer, Project};
-use pcbcraft_geom::Point;
+use pcbcraft_geom::{Point, point_in_polygon, point_segment};
 use pcbcraft_library::Graphic;
 
 /// Margin added to the drawn extent when a footprint has no courtyard, in
@@ -188,6 +188,31 @@ fn yards_of(project: &Project, f: &Footprint) -> Vec<Yard> {
         }
     }
     yards
+}
+
+/// True when any courtyard polygon of `f` meets the disk around `center` with `radius`.
+pub(crate) fn footprint_meets_hardware_circle(
+    project: &Project,
+    f: &Footprint,
+    center: Point,
+    radius: f64,
+    slack: f64,
+) -> bool {
+    for yard in yards_of(project, f) {
+        let poly = &yard.polygon;
+        if poly.len() < 3 {
+            continue;
+        }
+        if point_in_polygon(center, poly) {
+            return true;
+        }
+        for (a, b) in pcbcraft_geom::polygon_edges(poly) {
+            if point_segment(center, a, b) < radius - slack {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Depth and push direction for two overlapping convex polygons, or `None` when apart.

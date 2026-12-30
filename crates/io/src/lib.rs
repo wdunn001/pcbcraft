@@ -6,7 +6,7 @@
     allow(dead_code, unused_imports, unused_variables)
 )]
 use crate::board_edge::write_dxf_edge;
-use pcbcraft_doc::{Project, ProjectLibrary};
+use pcbcraft_doc::{Project, ProjectLibrary, Variant};
 use pcbcraft_geom::Point;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -138,8 +138,9 @@ pub use board_import::{
 };
 pub use board_mesh::{
     BoardMesh, COPPER_THICKNESS, MASK_THICKNESS, MAX_TRIANGLES, MeshLayers, MeshPart, ModelLookup,
-    ModelPlacement, ModelStatus, PartKind, SILK_THICKNESS, apply_matrix, board_mesh,
-    board_mesh_with_dir, model_matrix, with_models,
+    ModelPlacement, ModelStatus, PartKind, SILK_THICKNESS, apply_matrix,
+    board_carved_outline_rings, board_mesh, board_mesh_with_dir, board_outer_ring, model_matrix,
+    with_models,
 };
 pub use bom_flavour::{
     BomColumn, BomLimits, BomProfile, BomTable, DERIVED_TOKENS, ExportOptions, MissingField,
@@ -288,9 +289,9 @@ pub use neoden_yy1::{
 /// # Dependencies
 /// - crates/io/src/package.rs
 pub use package::{
-    MANIFEST_NAME, MAX_PACKAGE_FILES, MAX_PREVIOUS_PACKAGE_BYTES, PACKAGE_CREATION_DATE,
-    PackageEntry, attach_revision_notes_entry, package_manifest, package_revision_notes,
-    package_stored_zip_entries, package_zip, previous_bom_from_package,
+    ExportFindingCounts, MANIFEST_NAME, MAX_PACKAGE_FILES, MAX_PREVIOUS_PACKAGE_BYTES,
+    PACKAGE_CREATION_DATE, PackageEntry, attach_revision_notes_entry, package_manifest,
+    package_revision_notes, package_stored_zip_entries, package_zip, previous_bom_from_package,
 };
 /// Panel fabrication file and placement text generation.
 /// # Dependencies
@@ -365,8 +366,8 @@ pub use spice_raw::{
 };
 pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
-    AreaRatioWarning, StencilManifest, StencilOptions, area_ratio_warnings, paste_gerber_files,
-    stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
+    AreaRatioWarning, StencilCutFile, StencilManifest, StencilOptions, area_ratio_warnings,
+    paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
     stencil_options_from_settings, validate_stencil_options,
 };
 pub use stencil_laser::{LaserBoardCutOptions, laser_board_cut_dxf, laser_board_cut_svg};
@@ -1007,14 +1008,14 @@ pub fn design_block_read(bytes: &[u8]) -> Result<DesignBlock, String> {
 /// A small vector PDF writer: the drawing is collected as path and text
 /// operations in page space (PostScript points, origin bottom left) and
 /// assembled into a one-page document without any external dependency.
-struct PdfPage {
-    ops: String,
+pub(crate) struct PdfPage {
+    pub(crate) ops: String,
     count: usize,
     scale: f64,
     origin_x: f64,
     origin_y: f64,
     /// True emits PDF font resources; false emits PostScript font setup.
-    pdf_font: bool,
+    pub(crate) pdf_font: bool,
 }
 /// Any surface that can receive the shared view drawing: path outlines,
 /// circles and text, in millimetre design coordinates.
@@ -1023,6 +1024,7 @@ struct PdfPage {
 /// - crates/io/src/lib.rs
 /// - crates/io/src/drawing_frame.rs
 /// - crates/io/src/assembly_drawing.rs
+/// - crates/io/src/fab_drawing.rs
 pub trait DrawPage {
     fn path(&mut self, points: &[Point], rgb: [f64; 3], w: f64, fill: bool) -> Result<(), String>;
     fn circle(
@@ -1071,7 +1073,7 @@ impl PdfPage {
     fn fit(&mut self, min: Point, max: Point) {
         self.fit_to(842.0, 595.0, 28.0, min, max);
     }
-    fn fit_to(&mut self, page_w: f64, page_h: f64, margin: f64, min: Point, max: Point) {
+    pub(crate) fn fit_to(&mut self, page_w: f64, page_h: f64, margin: f64, min: Point, max: Point) {
         let design_w = (max.x - min.x).max(1.0);
         let design_h = (max.y - min.y).max(1.0);
         let fit_w = (page_w - 2.0 * margin) / (design_w * PDF_K);
@@ -1107,7 +1109,7 @@ impl PdfPage {
             .replace('(', r"\(")
             .replace(')', r"\)")
     }
-    fn op(&mut self, text: &str) -> Result<(), String> {
+    pub(crate) fn op(&mut self, text: &str) -> Result<(), String> {
         self.count += 1;
         if self.count > PDF_MAX_OPS {
             return Err("the drawing is too complex for one PDF page".into());
@@ -1116,7 +1118,7 @@ impl PdfPage {
         self.ops.push('\n');
         Ok(())
     }
-    fn color(&mut self, rgb: [f64; 3], stroke: bool) -> Result<(), String> {
+    pub(crate) fn color(&mut self, rgb: [f64; 3], stroke: bool) -> Result<(), String> {
         let [r, g, b] = rgb;
         self.op(&format!(
             "{} {} {} {}",
@@ -1692,7 +1694,7 @@ pub fn pdf_plain_text_document(body: &str) -> Result<Vec<u8>, String> {
 pub fn postscript(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
     if view == "fab" {
-        return Err("fab view is available as PDF and SVG only".into());
+        return fab_drawing::fab_postscript(p);
     }
     if !vector_plot_view_allowed(view) {
         return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
@@ -1751,15 +1753,15 @@ pub fn postscript(p: &Project, view: &str) -> Result<String, String> {
 /// one pen-down polyline in plotter units, circles become 32-segment
 /// polygons, fills plot as outlines and text becomes a box of its own
 /// approximate width so label positions still reach the paper.
-struct Hpgl {
-    body: String,
+pub(crate) struct Hpgl {
+    pub(crate) body: String,
     ops: usize,
     scale: f64,
     ox: f64,
     oy: f64,
 }
 impl Hpgl {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             body: String::new(),
             ops: 0,
@@ -1768,7 +1770,7 @@ impl Hpgl {
             oy: 0.0,
         }
     }
-    fn fit(&mut self, min: Point, max: Point) {
+    pub(crate) fn fit(&mut self, min: Point, max: Point) {
         let w = (max.x - min.x).max(0.001);
         let h = (max.y - min.y).max(0.001);
         self.scale = (950.0 / w).min(700.0 / h);
@@ -1843,7 +1845,7 @@ impl DrawPage for Hpgl {
 pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
     p.validate()?;
     if view == "fab" {
-        return Err("fab view is available as PDF and SVG only".into());
+        return fab_drawing::fab_hpgl(p);
     }
     if !vector_plot_view_allowed(view) {
         return Err("view must be pcb, schematic, assembly-top, or assembly-bottom".into());
@@ -4019,6 +4021,14 @@ fn gerber_files_core(
             ));
             Ok(())
         }
+        /// A clear-polarity flash. Write it before any dark copper, so it names
+        /// a gap in the pour and erases nothing.
+        fn flash_clear(&mut self, code: u32, x: f64, y: f64) -> Result<(), String> {
+            self.body.push_str("%LPC*%\n");
+            self.flash(code, x, y)?;
+            self.body.push_str("%LPD*%\n");
+            Ok(())
+        }
         fn stroke(&mut self, code: u32, points: &[(f64, f64)], closed: bool) -> Result<(), String> {
             self.ops += points.len();
             if self.ops > self.limit {
@@ -4211,6 +4221,13 @@ fn gerber_files_core(
     for (index, zones) in pours {
         let file = &mut copper[index];
         let code = file.code(Ap::Circle(1))?;
+        // Antipad and relief discs come before every pour of the layer: a disc
+        // written later could cut a neighbouring zone or the thermal spokes.
+        for (_, at, diameter, function) in plane_flashes.iter().filter(|f| f.0 == index) {
+            let w = (diameter * 1_000.0).round() as u64;
+            let disc = file.code_fn(Ap::Circle(w.max(1)), Some(*function))?;
+            file.flash_clear(disc, at.x, at.y)?;
+        }
         // Every zone of the layer is thinned and checked against the layer
         // budget on its own, so one oversized pour cannot sink the rest.
         let mut layer_pieces: Vec<pcbcraft_geom::poly::Piece> = Vec::new();
@@ -4258,11 +4275,6 @@ fn gerber_files_core(
                 }
             }
         }
-    }
-    for (index, at, diameter, function) in plane_flashes {
-        let w = (diameter * 1_000.0).round() as u64;
-        let code = copper[index].code_fn(Ap::Circle(w.max(1)), Some(function))?;
-        copper[index].flash(code, at.x, at.y)?;
     }
     for t in &p.board.tracks {
         let index = usize::from(t.layer.index()).min(bottom);
@@ -4639,6 +4651,12 @@ pub struct BomLine {
     pub distributor_pns: Vec<String>,
     /// Values for the extra property columns, in the order of the columns.
     pub property_values: Vec<String>,
+    /// Why the build leaves this part off, when the row is in the DNP section.
+    pub omit_reason: String,
+    /// The first value to try, when the row is in the DNP section.
+    pub omit_first_value: String,
+    /// Risk if the wrong choice is fitted, when the row is in the DNP section.
+    pub omit_risk: String,
 }
 
 /// How to treat parts the variant marks as DNP.
@@ -4827,7 +4845,7 @@ pub fn bom_rows(
 /// - crates/doc/src/lib.rs for `Component` and `Project`
 ///
 /// # Do not
-/// - Do not change the grouped key rule when `group` is true.
+/// - Do not change the grouped key for populated rows when `group` is true.
 pub fn bom_rows_grouped(
     p: &Project,
     fields: &[String],
@@ -4874,7 +4892,21 @@ pub fn bom_rows_grouped(
                     )
             });
         let apart = if group {
-            String::new()
+            if is_dnp {
+                variant
+                    .and_then(|v| v.omitted_parts.get(&c.id))
+                    .map(|rec| {
+                        format!(
+                            "{}\0{}\0{}",
+                            rec.reason.as_deref().unwrap_or(""),
+                            rec.first_value.as_deref().unwrap_or(""),
+                            rec.risk.as_deref().unwrap_or("")
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            }
         } else {
             format!("{}\0{}", c.reference, c.id)
         };
@@ -4893,7 +4925,8 @@ pub fn bom_rows_grouped(
         entry.references.push(c.reference.clone());
     }
     let lines = build_bom_lines(groups);
-    let dnp_lines = build_bom_lines(dnp_groups);
+    let mut dnp_lines = build_bom_lines(dnp_groups);
+    attach_omitted_part_fields(p, variant, &mut dnp_lines);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -4929,9 +4962,38 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
+            omit_reason: String::new(),
+            omit_first_value: String::new(),
+            omit_risk: String::new(),
         });
     }
     lines
+}
+
+fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+    let Some(v) = variant else {
+        return;
+    };
+    for line in lines {
+        let Some(reference) = line.references.first() else {
+            continue;
+        };
+        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
+            continue;
+        };
+        let Some(rec) = v.omitted_parts.get(&c.id) else {
+            continue;
+        };
+        if let Some(reason) = rec.reason.as_deref() {
+            line.omit_reason = reason.to_string();
+        }
+        if let Some(first) = rec.first_value.as_deref() {
+            line.omit_first_value = first.to_string();
+        }
+        if let Some(risk) = rec.risk.as_deref() {
+            line.omit_risk = risk.to_string();
+        }
+    }
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {
@@ -4960,6 +5022,20 @@ fn split_reference_key(r: &str) -> (String, u64, String) {
         }
     }
     (prefix, digits, r.to_string())
+}
+
+fn bom_artifact_row(line: &BomLine) -> Vec<String> {
+    let mut row = vec![
+        bom_reference_ranges(&line.references),
+        line.quantity.to_string(),
+        line.value.clone(),
+        line.footprint.clone(),
+        line.manufacturer.clone(),
+        line.mpn.clone(),
+        line.distributor_pns.join("; "),
+    ];
+    row.extend(line.property_values.iter().cloned());
+    row
 }
 
 /// Build the header and body rows shared by the CSV and workbook writers.
@@ -5029,33 +5105,35 @@ pub fn bom_artifact_table_grouped(
     for (_, label) in &columns {
         header.push(label.clone());
     }
+    let include_omit_columns = artifact.dnp_lines.iter().any(|line| {
+        !line.omit_reason.is_empty()
+            || !line.omit_first_value.is_empty()
+            || !line.omit_risk.is_empty()
+    });
+    if include_omit_columns {
+        header.push("Reason".into());
+        header.push("First value to try".into());
+        header.push("Risk".into());
+    }
     let mut rows = Vec::new();
     for line in &artifact.lines {
-        let mut row = vec![
-            bom_reference_ranges(&line.references),
-            line.quantity.to_string(),
-            line.value.clone(),
-            line.footprint.clone(),
-            line.manufacturer.clone(),
-            line.mpn.clone(),
-            line.distributor_pns.join("; "),
-        ];
-        row.extend(line.property_values.iter().cloned());
+        let mut row = bom_artifact_row(line);
+        if include_omit_columns {
+            row.push(String::new());
+            row.push(String::new());
+            row.push(String::new());
+        }
         rows.push(row);
     }
     if dnp == BomDnp::List && !artifact.dnp_lines.is_empty() {
         rows.push(vec!["DNP".to_string()]);
         for line in &artifact.dnp_lines {
-            let mut row = vec![
-                bom_reference_ranges(&line.references),
-                line.quantity.to_string(),
-                line.value.clone(),
-                line.footprint.clone(),
-                line.manufacturer.clone(),
-                line.mpn.clone(),
-                line.distributor_pns.join("; "),
-            ];
-            row.extend(line.property_values.iter().cloned());
+            let mut row = bom_artifact_row(line);
+            if include_omit_columns {
+                row.push(line.omit_reason.clone());
+                row.push(line.omit_first_value.clone());
+                row.push(line.omit_risk.clone());
+            }
             rows.push(row);
         }
     }
@@ -5370,7 +5448,7 @@ pub fn parts_table_csv(
         out.push_str(&csv_cell(&footprint));
         for (key, _) in &columns {
             out.push(',');
-            out.push_str(&csv_cell(c.field(key).unwrap_or("")));
+            out.push_str(&csv_cell(&c.bom_value(key)));
         }
         out.push('\n');
     }
@@ -5748,15 +5826,7 @@ pub fn manufacturability_lines(p: &Project) -> Vec<String> {
 /// drill tolerance, so a drill press operator can pick tools at a glance.
 pub fn drill_chart_csv(p: &Project) -> Result<String, String> {
     p.validate()?;
-    const MAX_TOOLS: usize = 64;
-    let hits = project_drill_hits(p)?;
-    let mut tools: BTreeMap<(u64, u64, bool), usize> = BTreeMap::new();
-    for hit in hits {
-        *tools.entry((hit.d, hit.span, hit.plated)).or_default() += 1;
-    }
-    if tools.len() > MAX_TOOLS {
-        return Err("drill chart needs 64 or fewer distinct drill tools".into());
-    }
+    let tools = fab_export::drill_tool_counts(p)?;
     let total: usize = tools.values().sum();
     let title = if p.name.trim().is_empty() {
         "untitled board"
@@ -5775,7 +5845,7 @@ pub fn drill_chart_csv(p: &Project) -> Result<String, String> {
             *d as f64 / 1_000.0,
             *span as f64 / 1_000.0,
             if *plated { "yes" } else { "no" },
-            hits
+            hits,
         ));
     }
     out.push_str(&format!("TOTAL,,,,{total}\n"));
@@ -6781,6 +6851,32 @@ pub fn board_text(p: &Project, t: &pcbcraft_doc::BoardText) -> String {
         let token = format!("${{{}}}", field.key);
         if out.contains(&token) {
             out = out.replace(&token, &field.value);
+        }
+    }
+    for key in [
+        "Manufacturer",
+        "MPN",
+        "Description",
+        "Datasheet",
+        "Lifecycle",
+        "Suppliers",
+        "Moisture level",
+        "RoHS",
+        "REACH",
+        "Halogen free",
+        "Packaging",
+        "Stock",
+    ] {
+        let token = format!("${{{key}}}");
+        if out.contains(&token) {
+            out = out.replace(&token, &c.bom_value(key));
+        }
+    }
+    for sp in &c.sourcing.suppliers {
+        let key = format!("Supplier:{}", sp.supplier);
+        let token = format!("${{{key}}}");
+        if out.contains(&token) {
+            out = out.replace(&token, sp.part_number.as_str());
         }
     }
     out
@@ -10190,6 +10286,31 @@ mod tests {
     }
 
     #[test]
+    fn board_text_resolves_typed_sourcing_tokens_without_properties() -> Result<(), String> {
+        let mut p = Project::default();
+        let mut c = pcbcraft_doc::component_template("resistor", 2, "R5".into(), Point::default())
+            .ok_or("template missing")?;
+        c.sourcing.manufacturer = "Yageo".into();
+        c.sourcing.mpn = "RC0603".into();
+        p.components.push(c);
+        let bound = pcbcraft_doc::BoardText {
+            id: 2,
+            text: "${Manufacturer} ${MPN}".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            size: 1.0,
+            layer: pcbcraft_doc::Layer::Front,
+            component: Some(2),
+        };
+        assert_eq!(
+            board_text(&p, &bound),
+            "Yageo RC0603",
+            "export previews must expand typed sourcing tokens"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn gerber_files_at_names_every_layer_file() -> Result<(), String> {
         let mut p = Project::default();
         p.board.width = 20.0;
@@ -10348,6 +10469,9 @@ mod tests {
             position: Point::new(5.0, 5.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.board.tracks.push(pcbcraft_doc::Track {
             id: 503,
@@ -10546,6 +10670,9 @@ mod tests {
             position: Point::new(1.5, 1.5),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.board.machining = Some(pcbcraft_doc::MachiningNotes {
             edge_plating: None,
@@ -10585,18 +10712,27 @@ mod tests {
             position: Point::new(10.0, 10.0),
             diameter: 1.0,
             end: Some(Point::new(14.0, 10.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.board.holes.push(pcbcraft_doc::Hole {
             id: 511,
             position: Point::new(10.0, 20.0),
             diameter: 1.0,
             end: Some(Point::new(14.0, 20.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.board.holes.push(pcbcraft_doc::Hole {
             id: 512,
             position: Point::new(30.0, 10.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let text = drill_chart_csv(&project)?;
@@ -10619,6 +10755,9 @@ mod tests {
             position: Point::new(10.0, 10.0),
             diameter: 1.0,
             end: Some(Point::new(14.0, 10.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let files = gerber_files(&project)?;
@@ -11087,8 +11226,10 @@ mod tests {
             let hpgl = hpgl_plot(&project, view)?;
             assert!(hpgl.starts_with("IN;SP1;"), "{view} HP-GL opens");
         }
-        assert!(postscript(&project, "fab").is_err());
-        assert!(hpgl_plot(&project, "fab").is_err());
+        let fab_ps = postscript(&project, "fab")?;
+        assert!(fab_ps.starts_with("%!PS-Adobe-3.0"), "fab PostScript opens");
+        let fab_hpgl = hpgl_plot(&project, "fab")?;
+        assert!(fab_hpgl.starts_with("IN;SP1;"), "fab HP-GL opens");
         assert!(pdf_document(&project, "layout").is_err());
         assert!(pdf_document(&Project::default(), "pcb")?.starts_with(b"%PDF-1.4"));
         Ok(())
@@ -13870,6 +14011,9 @@ mod tests {
             position: Point::new(2.0, 2.0),
             diameter: 3.0,
             end: Default::default(),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let text = ipc2581_text(&project)?;
@@ -15884,6 +16028,7 @@ mod tests {
             name: "Slim".into(),
             note: None,
             dnp: vec![2],
+            omitted_parts: Default::default(),
             footprints: vec![pcbcraft_doc::FootprintOverride {
                 component: 1,
                 footprint: "R_0603".into(),
@@ -16602,6 +16747,9 @@ mod tests {
             position: Point::new(0.5, 0.5),
             diameter: 3.0,
             end: Default::default(),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.board.texts.push(pcbcraft_doc::BoardText {
             id: 51,
@@ -17686,6 +17834,9 @@ mod tests {
             position: Point::new(3.2, 8.0),
             diameter: 1.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.bindings.push(pcbcraft_doc::Binding {
             object: 5,
@@ -18203,6 +18354,9 @@ mod tests {
             position: Point::new(15.0, 5.0),
             diameter: 3.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let files = gerber_files(&project)?;
@@ -18239,6 +18393,9 @@ mod tests {
             position: Point::new(5.0, 5.0),
             diameter: 3.2,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let files = gerber_files(&project)?;
@@ -18290,6 +18447,9 @@ mod tests {
             position: Point::new(15.0, 5.0),
             diameter: 3.0,
             end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
         });
         project.validate()?;
         let map = drill_map_plot(&project)?;
@@ -19777,6 +19937,7 @@ mod tests {
             name: "Build A".into(),
             note: None,
             dnp: vec![5],
+            omitted_parts: Default::default(),
             footprints: vec![],
         });
         project.validate()?;
@@ -19888,6 +20049,7 @@ mod tests {
             name: "Build A".into(),
             note: None,
             dnp: vec![5],
+            omitted_parts: Default::default(),
             footprints: vec![],
         });
         project.validate()?;

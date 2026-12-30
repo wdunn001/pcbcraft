@@ -131,6 +131,46 @@ impl Compare3dSlots {
         board3d::viewport(view, ui, &mut env, size);
     }
 
+    /// Paint a still 3D thumbnail of `project` into `rect`, kept in the slot for `part_key`.
+    ///
+    /// # Rules
+    /// - The mesh is rebuilt only when `content_key` changes.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preview paint needs project, theme colours and layout at the call site"
+    )]
+    pub(crate) fn paint_still(
+        &mut self,
+        part_key: &str,
+        content_key: &str,
+        config: &pcbcraft_engine::user_config::UserConfig,
+        ui: &egui::Ui,
+        project: &pcbcraft_doc::Project,
+        colours: (egui::Color32, egui::Color32),
+        rect: egui::Rect,
+        design_dir: Option<&std::path::Path>,
+    ) {
+        let revision = self.prepare(part_key, content_key, 1.0, config);
+        let mut env = board3d::Env {
+            project,
+            revision,
+            selected: None,
+            bg: colours.0,
+            muted: colours.1,
+            design_dir,
+            message: None,
+        };
+        board3d::still(self.view_mut(part_key), ui, &mut env, rect);
+    }
+
+    /// Whether a thumbnail or preview for `part_key` holds a built 3D mesh, for end-to-end tests.
+    #[cfg(test)]
+    pub(crate) fn has_mesh_for(&self, part_key: &str) -> bool {
+        self.views
+            .get(part_key)
+            .is_some_and(board3d::View3d::has_mesh)
+    }
+
     /// Matched-scale ratio stored for one part, for end-to-end tests.
     #[cfg(test)]
     pub(crate) fn span_ratio_for(&self, part_key: &str) -> Option<f64> {
@@ -492,6 +532,7 @@ mod tests {
                 datasheet_url: String::new(),
                 product_url: String::new(),
                 retrieved_at: 1_792_540_800,
+                package: String::new(),
             }],
             ..Default::default()
         }

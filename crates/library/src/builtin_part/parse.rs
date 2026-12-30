@@ -96,6 +96,9 @@ pub struct PackageVariant {
     pub body_length_mm: f64,
     /// Nominal body width for the land pattern calculator.
     pub body_width_mm: f64,
+    /// Body centre y from the pad origin, y down; only for `module_u` and `explicit` lands.
+    #[serde(default)]
+    pub body_offset_y_mm: f64,
     /// Datasheet figure or table and page the pin list was read from.
     pub pinout: String,
     /// Datasheet package drawing and page the dimensions were read from.
@@ -104,6 +107,44 @@ pub struct PackageVariant {
     pub land: LandPattern,
     /// Pin names and kinds for this variant only.
     pub pin: Vec<PackagePin>,
+    /// Maker land pattern pad centres when `land.style` is `explicit`.
+    #[serde(default)]
+    pub land_pad: Vec<ExplicitLandPad>,
+    /// On-board antenna keep-out from the module datasheet drawing.
+    #[serde(default)]
+    pub antenna_keepout: Option<AntennaKeepout>,
+}
+
+/// One surface-mount pad position from a maker land pattern figure.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExplicitLandPad {
+    /// Pad number matching the pin list.
+    pub number: String,
+    /// Pad centre x in millimetres, footprint coordinates (y down).
+    pub x_mm: f64,
+    /// Pad centre y in millimetres.
+    pub y_mm: f64,
+    /// Pad width in millimetres.
+    pub width_mm: f64,
+    /// Pad length in millimetres.
+    pub length_mm: f64,
+}
+
+/// Rectangle keep-out over the module antenna area on the carrier board.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AntennaKeepout {
+    /// Datasheet figure and page for the keep-out outline.
+    pub drawing: String,
+    /// Minimum x of the keep-out rectangle in millimetres.
+    pub x_min_mm: f64,
+    /// Maximum x.
+    pub x_max_mm: f64,
+    /// Minimum y.
+    pub y_min_mm: f64,
+    /// Maximum y.
+    pub y_max_mm: f64,
 }
 
 /// Pad arrangement, seen from the top of the made board.
@@ -122,6 +163,10 @@ pub enum LandStyle {
     Sot223,
     /// Three leads on the left, two on the right; pin 4 sits across from pin 3.
     Sot25,
+    /// Module perimeter: left column, bottom row, right column, then optional thermal pad.
+    ModuleU,
+    /// Pad centres copied from the maker land pattern figure.
+    Explicit,
 }
 
 /// Where the pad sizes come from.
@@ -159,6 +204,18 @@ pub struct LandPattern {
     /// Tab pad size away from the body.
     #[serde(default)]
     pub tab_length_mm: f64,
+    /// Pads on the left side of a `module_u` land pattern.
+    #[serde(default)]
+    pub module_left: u32,
+    /// Pads along the bottom edge before the right column.
+    #[serde(default)]
+    pub module_bottom: u32,
+    /// Pads on the right side, after the bottom row.
+    #[serde(default)]
+    pub module_right: u32,
+    /// Bottom-row pad centre on `module_u` parts, when not one pitch below the left column.
+    #[serde(default)]
+    pub module_bottom_row_y_mm: f64,
     /// Where the pad sizes come from.
     pub basis: LandBasis,
 }
@@ -220,6 +277,41 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
                 pkg.pin.len(),
                 pkg.pin_count
             )));
+        }
+        if !pkg.body_offset_y_mm.is_finite() {
+            return Err(bad(format!(
+                "package {} needs a finite body_offset_y_mm",
+                pkg.id
+            )));
+        }
+        if pkg.body_offset_y_mm != 0.0
+            && !matches!(pkg.land.style, LandStyle::ModuleU | LandStyle::Explicit)
+        {
+            return Err(bad(format!(
+                "package {} may set body_offset_y_mm only with module_u or explicit pads",
+                pkg.id
+            )));
+        }
+        if matches!(pkg.land.style, LandStyle::Explicit)
+            && pkg.land_pad.len() != pkg.pin_count as usize
+        {
+            return Err(bad(format!(
+                "package {} lists {} explicit pads but pin_count is {}",
+                pkg.id,
+                pkg.land_pad.len(),
+                pkg.pin_count
+            )));
+        }
+        if pkg.land.style == LandStyle::ModuleU {
+            let land = &pkg.land;
+            let perimeter = land.module_left + land.module_bottom + land.module_right;
+            let thermal = (land.tab_width_mm > 0.0 && land.tab_length_mm > 0.0) as u32;
+            if perimeter == 0 || perimeter + thermal != pkg.pin_count {
+                return Err(bad(format!(
+                    "package {} module_u pad counts do not add up to pin_count",
+                    pkg.id
+                )));
+            }
         }
         let mut numbers = std::collections::BTreeSet::new();
         for p in &pkg.pin {

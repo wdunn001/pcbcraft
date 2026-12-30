@@ -2542,6 +2542,7 @@ impl App {
             );
         }
         self.paint_child_sheet_boxes(painter, rect, camera, p, page, &sc);
+        self.paint_sheet_instance_boxes(painter, rect, camera, p, page, &sc);
         for f in p.no_connects.iter().filter(|f| on_page(p, page, f.id)) {
             if let Some(anchor) = p.pin_position(&f.pin) {
                 let at = camera.screen(anchor, rect);
@@ -2947,11 +2948,7 @@ impl App {
                 .iter()
                 .map(|pt| camera.screen(*pt, rect))
                 .collect();
-            let zone_colour = if z.layer == Layer::Front {
-                self.colours().canvas.front
-            } else {
-                self.colours().canvas.back
-            };
+            let zone_colour = self.copper_layer_base(z.layer);
             let rgb = [zone_colour.r(), zone_colour.g(), zone_colour.b()];
             let far = stack.copper_alpha(z.layer) * self.lit_alpha(z.layer);
             let fill = if self.selected == Some(z.id) {
@@ -3013,12 +3010,9 @@ impl App {
             }
         }
         for ((layer, net, width), segs) in &groups {
-            let colour = if *layer == Layer::Front {
-                self.copper(Some(*net), self.colours().canvas.front)
-            } else {
-                self.copper(Some(*net), self.colours().canvas.back)
-            }
-            .linear_multiply(stack.copper_alpha(*layer) * self.lit_alpha(*layer));
+            let colour = self
+                .copper(Some(*net), self.copper_layer_base(*layer))
+                .linear_multiply(stack.copper_alpha(*layer) * self.lit_alpha(*layer));
             let stroke = Stroke::new(
                 (f64::from_bits(*width) as f32 * camera.zoom).max(1.0),
                 colour,
@@ -3246,15 +3240,8 @@ impl App {
                         painter.add(pad_shape(
                             outline,
                             pad.outline_is_convex(),
-                            self.copper(
-                                pad.net,
-                                if on_bottom {
-                                    self.colours().canvas.back
-                                } else {
-                                    art.top_copper
-                                },
-                            )
-                            .linear_multiply(pad_alpha * lit),
+                            self.copper(pad.net, self.copper_layer_base(mount))
+                                .linear_multiply(pad_alpha * lit),
                         ));
                     }
                     let hole = pad.drill_outline_points();

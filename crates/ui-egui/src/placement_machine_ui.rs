@@ -20,8 +20,10 @@ use crate::ui_kit::{
 };
 use pcbcraft_doc::{
     FIELD_FEEDER, FIELD_NOZZLE, FIELD_PICK_HEIGHT, FIELD_PLACE_HEIGHT, FIELD_SKIP, FIELD_SPEED,
-    MachineProfile, PartPlacement, PlannedPart, plan_placement,
+    MachineProfile, MillTool, PartPlacement, PlannedPart, plan_placement,
 };
+use pcbcraft_geom::Point;
+use serde_json::Value;
 
 const ROW: FormWidth = FormWidth::Aside;
 const SELECTED: &str = "selected-machine-id";
@@ -515,7 +517,9 @@ impl App {
         ui.add_space(8.0);
         if machine.kind != "pick_place" {
             ui.label(&machine.notes);
-            if machine.kind == "laser_galvo" {
+            if machine.kind == "cnc_mill" {
+                self.cnc_mill_preview(ui, &machine);
+            } else if machine.kind == "laser_galvo" {
                 self.fiber_laser_settings_ui(ui, &machine);
             }
             return true;
@@ -539,13 +543,21 @@ impl App {
                     .show(ui, |ui| {
                         for n in &pp.nozzle {
                             ui.label(&n.id);
-                            ui.label(format!("{:.1} mm", n.diameter_mm));
+                            ui.label(t!(
+                                "machines.nozzle_diameter_mm",
+                                diameter = format!("{:.1}", n.diameter_mm)
+                            ));
                             ui.label(n.packages.join(", "));
                             ui.end_row();
                         }
                     });
                 for bank in &pp.feeders {
-                    ui.label(format!("{}: {} to {}", bank.name, bank.first, bank.last));
+                    ui.label(t!(
+                        "machines.feeder_bank",
+                        name = bank.name.as_str(),
+                        first = bank.first,
+                        last = bank.last
+                    ));
                 }
                 if pp.nozzle_slots > 0 {
                     ui.label(t!("machines.slots", count = pp.nozzle_slots));
@@ -690,6 +702,213 @@ impl App {
                 self.run("machine.set", json!({"profile": value}));
             }
         }
+    }
+
+    /// Centre the layout view on a board point in millimetres.
+    pub(crate) fn focus_board_place(&mut self, x: f64, y: f64) {
+        self.change_tab(Tab::Pcb);
+        self.pcb.center = Point::new(x, y);
+        if self.pcb.zoom < 12.0 {
+            self.pcb.zoom = 12.0;
+        }
+    }
+
+    fn cnc_isolation_params(machine: &MachineProfile, tool: &MillTool) -> Value {
+        let max_rpm = machine
+            .mill
+            .spindle
+            .as_ref()
+            .map(|s| s.max_rpm)
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .unwrap_or(18_000.0);
+        let rpm = (max_rpm * tool.spindle_percent / 100.0).round().max(1.0) as u64;
+        let depth = machine
+            .mill
+            .material
+            .as_ref()
+            .map(|m| (m.thickness_mm * 0.05).clamp(0.05, 0.2))
+            .unwrap_or(0.08);
+        json!({
+            "side": "top",
+            "tool": {
+                "diameter_mm": tool.diameter_mm,
+                "feed_mm_min": tool.feed_mm_min,
+                "plunge_mm_min": tool.plunge_mm_min,
+                "depth_mm": depth,
+                "passes": 1,
+                "spindle_rpm": rpm,
+            }
+        })
+    }
+
+    fn cnc_isolation_preview(&self, machine: &MachineProfile) -> Option<Value> {
+        let tool = machine.mill.tool.first()?;
+        let params = Self::cnc_isolation_params(machine, tool);
+        let out = self
+            .session
+            .lock()
+            .ok()?
+            .execute("cam.isolation_paths", params, Some(self.revision))
+            .ok()?;
+        out.pointer("/result").cloned()
+    }
+
+    fn paint_cnc_paths(&self, ui: &mut egui::Ui, paths: &[Value], accent: egui::Color32) {
+        let height = 200.0;
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, self.surface());
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for ring in paths {
+            let Some(points) = ring.as_array() else {
+                continue;
+            };
+            for pt in points {
+                let (Some(x), Some(y)) = (
+                    pt.get("x").and_then(Value::as_f64),
+                    pt.get("y").and_then(Value::as_f64),
+                ) else {
+                    continue;
+                };
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+        if !min_x.is_finite() {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                t!("manufacture.cnc_preview.empty"),
+                crate::fonts::Role::Caption.font(),
+                self.muted(),
+            );
+            return;
+        }
+        let pad = 2.0;
+        min_x -= pad;
+        min_y -= pad;
+        max_x += pad;
+        max_y += pad;
+        let span_x = (max_x - min_x).max(1.0);
+        let span_y = (max_y - min_y).max(1.0);
+        let zoom = (rect.width() / span_x as f32)
+            .min(rect.height() / span_y as f32)
+            .min(40.0);
+        let center = Point::new((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+        let to_screen = |p: Point| -> egui::Pos2 {
+            rect.center()
+                + egui::vec2(
+                    ((p.x - center.x) as f32) * zoom,
+                    ((p.y - center.y) as f32) * zoom,
+                )
+        };
+        let stroke = egui::Stroke::new(1.2, accent);
+        for ring in paths {
+            let Some(points) = ring.as_array() else {
+                continue;
+            };
+            let screen: Vec<egui::Pos2> = points
+                .iter()
+                .filter_map(|pt| {
+                    let x = pt.get("x").and_then(Value::as_f64)?;
+                    let y = pt.get("y").and_then(Value::as_f64)?;
+                    Some(to_screen(Point::new(x, y)))
+                })
+                .collect();
+            for pair in screen.windows(2) {
+                painter.line_segment([pair[0], pair[1]], stroke);
+            }
+        }
+        response.on_hover_text(t!("manufacture.cnc_preview.canvas.tip"));
+    }
+
+    /// Isolation toolpath preview and gap warnings for a milling machine.
+    pub(crate) fn cnc_mill_preview(&mut self, ui: &mut egui::Ui, machine: &MachineProfile) {
+        if machine.mill.tool.is_empty() {
+            ui.label(
+                crate::fonts::caption(t!("manufacture.cnc_preview.no_tool")).color(self.muted()),
+            );
+            return;
+        }
+        section(
+            ui,
+            "cnc-isolation-preview",
+            &t!("manufacture.cnc_preview"),
+            &t!("manufacture.cnc_preview.tip"),
+            |ui| {
+                let Some(result) = self.cnc_isolation_preview(machine) else {
+                    ui.label(
+                        crate::fonts::caption(t!("manufacture.cnc_preview.failed"))
+                            .color(self.muted()),
+                    );
+                    return;
+                };
+                if let Some(sec) = result.get("estimate_s").and_then(Value::as_f64) {
+                    form_row(
+                        ui,
+                        ROW,
+                        &t!("manufacture.cnc_preview.estimate"),
+                        None,
+                        Some(&t!("manufacture.cnc_preview.estimate.tip")),
+                        |ui| {
+                            ui.label(pcbcraft_text::numbers::fmt_ui(
+                                &pcbcraft_text::active_number_tag(),
+                                sec,
+                                1,
+                            ));
+                        },
+                    );
+                }
+                let paths = result
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|a| a.as_slice())
+                    .unwrap_or(&[]);
+                self.paint_cnc_paths(ui, paths, self.accent());
+                let findings = result
+                    .get("findings")
+                    .and_then(Value::as_array)
+                    .map(|a| a.as_slice())
+                    .unwrap_or(&[]);
+                if findings.is_empty() {
+                    return;
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(t!("manufacture.cnc_preview.gaps")).strong())
+                    .on_hover_text(t!("manufacture.cnc_preview.gaps.tip"));
+                for (i, row) in findings.iter().enumerate() {
+                    let Some(message) = row.get("message").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let place = row
+                        .get("markers")
+                        .and_then(|m| m.get("place_mm"))
+                        .and_then(|p| {
+                            let a = p.as_array()?;
+                            Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?])
+                        });
+                    let tip = t!("manufacture.cnc_preview.gap_row.tip");
+                    let resp = ui
+                        .selectable_label(false, message)
+                        .on_hover_text(tip)
+                        .named(&format!("CNC toolpath warning {}", i + 1));
+                    if resp.clicked()
+                        && let Some([x, y]) = place
+                    {
+                        self.focus_board_place(x, y);
+                        self.message = message.to_owned();
+                    }
+                }
+            },
+        );
     }
 }
 

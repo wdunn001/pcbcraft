@@ -354,7 +354,7 @@ impl App {
     }
 
     /// True when at least one distributor has every value of its key stored.
-    fn has_distributor_key(&self) -> bool {
+    pub(super) fn has_distributor_key(&self) -> bool {
         self.distributors.cards.iter().any(|c| c.stored)
     }
 
@@ -423,6 +423,7 @@ impl App {
         d.search_wanted.clear();
         d.search_changed_at = 0.0;
         d.search_retry = false;
+        self.part_sources.forget_stock();
         self.distributors_expire();
     }
 
@@ -678,7 +679,11 @@ impl App {
             .show(ui, |ui| {
                 ui.label(egui::RichText::new(t!("library.dock.source.steps")).strong());
                 for (n, step) in setup.steps.iter().enumerate() {
-                    ui.label(format!("{}. {step}", n + 1));
+                    ui.label(t!(
+                        "library.dock.source.step_line",
+                        n = n + 1,
+                        step = step.as_str()
+                    ));
                 }
                 ui.hyperlink_to(
                     t!("library.dock.source.portal", name = name),
@@ -869,7 +874,6 @@ impl App {
     }
 
     /// True when no search is wanted or the wanted one has answered.
-    #[cfg(test)]
     pub(super) fn distributors_settled(&self) -> bool {
         let d = &self.distributors;
         let query = self.part_search.trim();
@@ -925,6 +929,75 @@ fn ask(
             }
             other => return other,
         }
+    }
+}
+
+impl Distributors {
+    /// Look one part number up at the first configured source, on a worker.
+    ///
+    /// # Rules
+    /// - `None` when no source is on, or while a route that cannot wait has requests out.
+    /// - The answer is `{"part": part or null}`, or `{"wait": seconds}` when it must be asked again.
+    /// - The cache is locked for this one lookup only, never across a pacing wait.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/source_cache.rs `PartSourceCache::fetch_part`
+    pub(super) fn look_up(
+        &self,
+        ctx: &egui::Context,
+        mpn: &str,
+        offline: bool,
+    ) -> Option<library_dock::Reply> {
+        let (http, _) = self.access.as_ref()?;
+        let source = self.sources.first()?.clone();
+        if http.waiting() > 0 {
+            ctx.request_repaint_after(POLL);
+            return None;
+        }
+        let (route, cache, mpn) = (http.clone(), self.cache.clone(), mpn.to_owned());
+        let reply = library_dock::spawn_read(ctx, move || {
+            Ok(fetch_one(
+                route.as_ref(),
+                &cache,
+                source.as_ref(),
+                &mpn,
+                offline,
+            ))
+        });
+        if !http.blocks() {
+            // The page has no worker to wake the window when the answer is in.
+            ctx.request_repaint();
+        }
+        Some(reply)
+    }
+}
+
+/// The worker side of [`Distributors::look_up`]. A failed lookup answers no part, so it is not
+/// asked again for the same list.
+fn fetch_one(
+    http: &dyn HttpClient,
+    cache: &Mutex<PartSourceCache>,
+    source: &dyn PartSource,
+    mpn: &str,
+    offline: bool,
+) -> Value {
+    let before = http.pending_served();
+    let now = pcbcraft_clock::unix_secs();
+    let found = match cache.lock() {
+        Ok(mut c) => {
+            c.set_offline(offline);
+            c.fetch_part(source, mpn, now)
+        }
+        Err(_) => Err(SourceError::Unavailable("the answer cache failed".into())),
+    };
+    match found {
+        Ok(found) => serde_json::json!({"part": found.results.first()}),
+        Err(SourceError::RateLimited { retry_after_secs }) => {
+            serde_json::json!({"wait": retry_after_secs})
+        }
+        // The page has sent the request; ask again when its reply is in.
+        Err(_) if http.pending_served() != before => serde_json::json!({"wait": 0}),
+        Err(_) => serde_json::json!({"part": null}),
     }
 }
 

@@ -1,7 +1,8 @@
 //! The reference circuits of this crate, solved through the `Simulator` trait.
 
 use pcbcraft_sim::{
-    Dune, Element, MAX_STEPS, Netlist, Point, SimError, Simulator, SourceWave, Transient, solve_dc,
+    CANCEL_CHECK_STEPS, Dune, Element, MAX_STEPS, Netlist, Point, SimError, Simulator, SourceWave,
+    Transient, solve_dc,
 };
 
 const MS: u64 = 1_000_000_000;
@@ -382,6 +383,133 @@ fn bounds_and_misuse_are_refused_by_name() -> Result<(), String> {
             Err(error) if error.to_string().contains(want) => {}
             other => return Err(format!("wanted {want}: {other:?}")),
         }
+    }
+    Ok(())
+}
+
+const CANCEL_STEP: u64 = 10 * US;
+
+/// The most a run moves between two questions whether to stop, in picoseconds.
+const CANCEL_SLICE: u64 = CANCEL_CHECK_STEPS as u64 * CANCEL_STEP;
+
+fn wants_cancelled(result: Result<(), SimError>) -> Result<(), String> {
+    match result {
+        Err(SimError::Cancelled) => Ok(()),
+        other => Err(format!("wanted SimError::Cancelled, got {other:?}")),
+    }
+}
+
+/// Starts an advance to `end` and cancels it the `nth` time it asks.
+fn cancel_at_question(run: &mut dyn Transient, end: u64, nth: u32) -> Result<(), String> {
+    let mut asked = 0;
+    wants_cancelled(run.advance_to_unless(end, &mut || {
+        asked += 1;
+        asked >= nth
+    }))?;
+    if asked != nth {
+        return Err(format!("asked {asked} times, wanted {nth}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cancelled_run_stops_and_says_so() -> Result<(), String> {
+    let end = 5 * MS;
+    let mut run = Dune.transient(&rc()?, CANCEL_STEP, end).map_err(text)?;
+    cancel_at_question(run.as_mut(), end, 3)?;
+    let at = run.time_ps();
+    if at == 0 || at >= end {
+        return Err(format!("stopped at {at} ps, wanted between 0 and {end}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cancelled_run_is_readable_to_where_it_stopped() -> Result<(), String> {
+    let net = rc()?;
+    let end = 3 * MS;
+    let mut run = Dune.transient(&net, CANCEL_STEP, end).map_err(text)?;
+    cancel_at_question(run.as_mut(), end, 5)?;
+    let stopped = run.time_ps();
+    let mut whole = Dune.transient(&net, CANCEL_STEP, end).map_err(text)?;
+    whole.advance_to(stopped).map_err(text)?;
+    near(
+        "node 2 volts",
+        run.node_volts(2).ok_or("no node 2")?,
+        whole.node_volts(2).ok_or("no node 2")?,
+        1e-6,
+    )?;
+    let points = run.take_points();
+    let last = points.last().ok_or("a cancelled run kept no points")?;
+    near("last point", last.seconds, stopped as f64 * 1e-12, 1e-9)?;
+    near(
+        "a point before the stop",
+        at(&points, 2, 0.2e-3)?,
+        at(&whole.take_points(), 2, 0.2e-3)?,
+        1e-6,
+    )
+}
+
+#[test]
+fn cancel_before_first_step() -> Result<(), String> {
+    let net = rc()?;
+    let mut between = Dune.transient(&net, CANCEL_STEP, MS).map_err(text)?;
+    between.cancel();
+    wants_cancelled(between.advance_to(MS))?;
+    let mut during = Dune.transient(&net, CANCEL_STEP, MS).map_err(text)?;
+    cancel_at_question(during.as_mut(), MS, 1)?;
+    for run in [between, during] {
+        if run.time_ps() != 0 {
+            return Err(format!("time is {} ps, wanted 0", run.time_ps()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cancel_latency_is_bounded_in_steps() -> Result<(), String> {
+    let net = rc()?;
+    let end = 5 * MS;
+    for slices in [1, 2, 7] {
+        let mut run = Dune.transient(&net, CANCEL_STEP, end).map_err(text)?;
+        run.advance_to(MS).map_err(text)?;
+        let from = run.time_ps();
+        cancel_at_question(run.as_mut(), end, slices + 1)?;
+        let moved = run.time_ps() - from;
+        let slices = u64::from(slices);
+        if moved > slices * CANCEL_SLICE || moved <= (slices - 1) * CANCEL_SLICE {
+            return Err(format!(
+                "moved {moved} ps in {slices} slices of at most {CANCEL_SLICE} ps"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn advancing_after_a_cancel_is_refused_as_cancelled() -> Result<(), String> {
+    let mut run = Dune.transient(&rc()?, CANCEL_STEP, MS).map_err(text)?;
+    cancel_at_question(run.as_mut(), MS, 2)?;
+    let stopped = run.time_ps();
+    wants_cancelled(run.advance_to(MS))?;
+    wants_cancelled(run.set_source("V1", 1.0))?;
+    if run.time_ps() != stopped {
+        return Err(format!("moved from {stopped} to {} ps", run.time_ps()));
+    }
+    Ok(())
+}
+
+/// Asking whether to stop must not use up the step allowance of a long run: 5000 steps stay
+/// close to 5000 points, where one split step in each slice would add over 300.
+#[test]
+fn asking_whether_to_stop_adds_no_steps() -> Result<(), String> {
+    let net = build(
+        3,
+        vec![v("V1", 1, 5.0), r("R1", 1, 2, 1000.0), c("C1", 2, 0, 1e-6)],
+    )?;
+    let points = run(&net, US, 5 * MS)?.len();
+    if !(5_000..=5_100).contains(&points) {
+        return Err(format!("{points} points for 5000 steps"));
     }
     Ok(())
 }

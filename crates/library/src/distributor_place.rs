@@ -10,18 +10,16 @@
 //!   no default order, and [`PartShape::needs_pin_check`] says which shapes
 //!   the person must check against the datasheet.
 //! - A footprint is generated only for a package whose standard dimensions
-//!   are in this file. Any other package is named and left to the person.
+//!   are fixed. Any other package is matched by name or left to the person.
 //!
 //! # Dependencies
-//! - crates/library/src/footprint_generate.rs (`generate_footprint`)
+//! - crates/library/src/package_text.rs (`read_packages`)
 //! - crates/library/src/listing.rs (`category_from`)
 //! - crates/library/src/sources.rs (`PartResult`)
 use crate::listing::{Category, category_from};
+use crate::package_text::{Context, Package, read_packages};
 use crate::sources::PartResult;
-use crate::{
-    FootprintDefinition, Graphic, LandPatternDensity, LandPatternParams, SymbolDefinition,
-    SymbolPin, UnitGraphic, generate_footprint,
-};
+use crate::{FootprintDefinition, Graphic, SymbolDefinition, SymbolPin, UnitGraphic};
 use pcbcraft_geom::Point;
 
 /// Most pins a generated numbered symbol carries.
@@ -150,156 +148,6 @@ impl PartShape {
     }
 }
 
-/// A package the source's text names.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Package {
-    /// A two terminal chip, by its imperial code.
-    Chip(&'static str),
-    /// SOT-23 with 3, 5 or 6 pins.
-    Sot23(u32),
-    /// SOD-123 or SOD-323.
-    Sod(&'static str),
-    /// Narrow small outline, 1.27 mm pitch.
-    Soic(u32),
-    /// 0.65 mm pitch, 4.4 mm body.
-    Tssop(u32),
-    /// 3 mm body; 0.65 mm pitch at 8 pins, 0.5 mm at 10.
-    Msop(u32),
-    /// Through hole dual row, 2.54 mm pitch, 7.62 mm between rows.
-    Dip(u32),
-    /// A straight pin header.
-    Header {
-        /// One or two rows of pins.
-        rows: u32,
-        /// Pins in each row.
-        per_row: u32,
-        /// Distance between pins in millimetres.
-        pitch: f64,
-    },
-    /// Named by the source, with no standard dimensions here.
-    Other(String),
-}
-
-/// Imperial chip code, body length and width in millimetres.
-const CHIPS: [(&str, f64, f64); 9] = [
-    ("0201", 0.6, 0.3),
-    ("0402", 1.0, 0.5),
-    ("0603", 1.6, 0.8),
-    ("0805", 2.0, 1.25),
-    ("1206", 3.2, 1.6),
-    ("1210", 3.2, 2.5),
-    ("1812", 4.5, 3.2),
-    ("2010", 5.0, 2.5),
-    ("2512", 6.35, 3.2),
-];
-
-impl Package {
-    /// The name shown to the person.
-    pub fn label(&self) -> String {
-        match self {
-            Self::Chip(code) => (*code).to_owned(),
-            Self::Sot23(pins) => format!("SOT-23-{pins}"),
-            Self::Sod(code) => format!("SOD-{code}"),
-            Self::Soic(n) => format!("SOIC-{n}"),
-            Self::Tssop(n) => format!("TSSOP-{n}"),
-            Self::Msop(n) => format!("MSOP-{n}"),
-            Self::Dip(n) => format!("DIP-{n}"),
-            Self::Header {
-                rows,
-                per_row,
-                pitch,
-            } => format!("Header {rows}x{per_row} {pitch} mm"),
-            Self::Other(name) => name.clone(),
-        }
-    }
-
-    /// The number of pins the package has, when its name says.
-    pub fn pins(&self) -> Option<u32> {
-        match self {
-            Self::Chip(_) | Self::Sod(_) => Some(2),
-            Self::Sot23(n) | Self::Soic(n) | Self::Tssop(n) | Self::Msop(n) | Self::Dip(n) => {
-                Some(*n)
-            }
-            Self::Header { rows, per_row, .. } => Some(rows * per_row),
-            Self::Other(_) => None,
-        }
-    }
-
-    /// The land pattern from the package's standard dimensions, or `None` when
-    /// this file holds none for it.
-    pub fn footprint(&self) -> Option<FootprintDefinition> {
-        let base =
-            |name: String, pins: u32, pitch: f64, length: f64, width: f64| LandPatternParams {
-                name,
-                pin_count: pins,
-                pitch,
-                body_length: length,
-                body_width: width,
-                ..LandPatternParams::default()
-            };
-        let (family, params) = match self {
-            Self::Chip(code) => {
-                let (_, length, width) = CHIPS.iter().find(|c| c.0 == *code)?;
-                (
-                    "chip_2terminal",
-                    base(format!("CHIP-{code}"), 2, 0.0, *length, *width),
-                )
-            }
-            Self::Sot23(pins) => {
-                let width = if *pins == 3 { 1.3 } else { 1.6 };
-                ("sot", base(self.label(), *pins, 0.95, 2.9, width))
-            }
-            Self::Sod(code) => {
-                let (length, width) = match *code {
-                    "123" => (2.7, 1.6),
-                    "323" => (1.7, 1.25),
-                    _ => return None,
-                };
-                ("sod", base(self.label(), 2, 0.0, length, width))
-            }
-            Self::Soic(n) => (
-                "soic",
-                base(self.label(), *n, 1.27, f64::from(n / 2) * 1.27, 3.9),
-            ),
-            Self::Tssop(n) => (
-                "tssop",
-                base(self.label(), *n, 0.65, f64::from(n / 2) * 0.65 + 0.4, 4.4),
-            ),
-            Self::Msop(n) => (
-                "msop",
-                base(
-                    self.label(),
-                    *n,
-                    if *n == 10 { 0.5 } else { 0.65 },
-                    3.0,
-                    3.0,
-                ),
-            ),
-            Self::Dip(n) => (
-                "dip",
-                base(self.label(), *n, 2.54, f64::from(n / 2) * 2.54, 6.35),
-            ),
-            Self::Header {
-                rows,
-                per_row,
-                pitch,
-            } => {
-                let family = if *rows == 1 {
-                    "header_single"
-                } else {
-                    "header_double"
-                };
-                let name = format!("HDR-{rows}x{per_row:02}-{pitch}mm");
-                let length = f64::from(*per_row) * pitch;
-                let width = f64::from(*rows) * pitch;
-                (family, base(name, rows * per_row, *pitch, length, width))
-            }
-            Self::Other(_) => return None,
-        };
-        generate_footprint(family, LandPatternDensity::Nominal, &params).ok()
-    }
-}
-
 /// What the source's text says about one part. Every field may be unknown.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
@@ -321,19 +169,28 @@ pub fn suggest(part: &PartResult) -> Suggestion {
         .filter(|w| !w.is_empty())
         .collect();
     let shape = shape_of(&words, part);
-    let mut package = package_of(&words, shape);
-    if shape == Some(PartShape::Header)
-        && let Some(found) = header_of(&words)
-    {
-        package = Some(found);
-    }
-    let positions = (shape == Some(PartShape::Header))
-        .then(|| positions_of(&words))
-        .flatten();
+    let context = Context {
+        chip: matches!(
+            shape,
+            Some(
+                PartShape::Resistor
+                    | PartShape::Capacitor
+                    | PartShape::PolarCapacitor
+                    | PartShape::Inductor
+                    | PartShape::Diode
+                    | PartShape::Led
+            )
+        ),
+        diode: matches!(shape, Some(PartShape::Diode | PartShape::Led)),
+        header: shape == Some(PartShape::Header),
+        crystal: words
+            .iter()
+            .any(|w| w.starts_with("CRYSTAL") || w.starts_with("OSCILLATOR")),
+    };
+    let package = read_packages(&part.package, &text, context);
     let pins = package
         .as_ref()
-        .and_then(Package::pins)
-        .or(positions)
+        .and_then(|p| p.pins)
         .or_else(|| shape.and_then(PartShape::fixed_pins));
     Suggestion {
         shape,
@@ -369,10 +226,10 @@ fn shape_of(words: &[&str], part: &PartResult) -> Option<PartShape> {
         });
     }
     if starts(&["MOSFET"]) || any(&["FET"]) {
-        if any(&["P-CH", "P-CHANNEL", "PCH"]) {
+        if any(&["P-CH", "P-CHANNEL", "PCH", "P-CHAN"]) {
             return Some(PartShape::PChannel);
         }
-        if any(&["N-CH", "N-CHANNEL", "NCH"]) {
+        if any(&["N-CH", "N-CHANNEL", "NCH", "N-CHAN"]) {
             return Some(PartShape::NChannel);
         }
         return None;
@@ -417,136 +274,6 @@ fn shape_of(words: &[&str], part: &PartResult) -> Option<PartShape> {
     }
 }
 
-/// `SOIC-8`, `SOIC8` or `8-SOIC` for the family `name`.
-fn counted(word: &str, name: &str) -> Option<u32> {
-    let rest = word
-        .strip_prefix(name)
-        .map(|r| r.trim_start_matches('-'))
-        .or_else(|| word.strip_suffix(name).map(|r| r.trim_end_matches('-')))?;
-    rest.parse()
-        .ok()
-        .filter(|n| (2..=MAX_PLACE_PINS).contains(n))
-}
-
-fn package_of(words: &[&str], shape: Option<PartShape>) -> Option<Package> {
-    // A wide body has other dimensions than the ones kept here.
-    let wide = words
-        .iter()
-        .any(|w| matches!(*w, "WIDE" | "300MIL" | "208MIL"));
-    for word in words {
-        let bare = word.replace('-', "");
-        match bare.as_str() {
-            "SOT23" | "SOT233" => return Some(Package::Sot23(3)),
-            "SOT235" | "TSOT235" => return Some(Package::Sot23(5)),
-            "SOT236" | "TSOT236" => return Some(Package::Sot23(6)),
-            "SOD123" => return Some(Package::Sod("123")),
-            "SOD323" => return Some(Package::Sod("323")),
-            _ => {}
-        }
-        if let Some(n) = counted(word, "TSSOP") {
-            return Some(Package::Tssop(n));
-        }
-        if let Some(n) = counted(word, "MSOP") {
-            return Some(Package::Msop(n));
-        }
-        if let Some(n) = counted(word, "SOIC").or_else(|| counted(word, "SO")) {
-            return Some(if wide || n > 16 {
-                Package::Other(format!("SOIC-{n} wide"))
-            } else {
-                Package::Soic(n)
-            });
-        }
-        if let Some(n) = counted(word, "PDIP").or_else(|| counted(word, "DIP")) {
-            return Some(Package::Dip(n));
-        }
-        let other = [
-            "SOT-223", "SOT-89", "SOT-323", "SOT-363", "TO-92", "TO-220", "TO-252", "TO-263",
-            "DO-214", "SMA", "SMB", "SMC",
-        ];
-        if other.iter().any(|p| word.starts_with(p)) {
-            return Some(Package::Other((*word).to_owned()));
-        }
-        if [
-            "QFN", "DFN", "LQFP", "TQFP", "QFP", "BGA", "LGA", "WLCSP", "SSOP",
-        ]
-        .iter()
-        .any(|f| word.starts_with(f) || word.ends_with(f))
-        {
-            return Some(Package::Other((*word).to_owned()));
-        }
-    }
-    let chip_shape = matches!(
-        shape,
-        Some(
-            PartShape::Resistor
-                | PartShape::Capacitor
-                | PartShape::PolarCapacitor
-                | PartShape::Inductor
-                | PartShape::Diode
-                | PartShape::Led
-        )
-    );
-    words
-        .iter()
-        .filter(|_| chip_shape)
-        .find_map(|w| CHIPS.iter().find(|c| c.0 == *w).map(|c| Package::Chip(c.0)))
-}
-
-/// `8POS`, `8 POS`, `1X8` or `2X05` on a connector.
-fn positions_of(words: &[&str]) -> Option<u32> {
-    let by_grid = words.iter().find_map(|w| {
-        let (rows, per_row) = w.split_once('X')?;
-        let rows: u32 = rows.parse().ok().filter(|r| (1..=2).contains(r))?;
-        let per_row: u32 = per_row.parse().ok()?;
-        rows.checked_mul(per_row)
-    });
-    by_grid
-        .or_else(|| {
-            words.iter().enumerate().find_map(|(i, w)| {
-                if let Some(n) = w.strip_suffix("POS") {
-                    let n = n.trim_end_matches('-');
-                    if n.is_empty() {
-                        return i.checked_sub(1).and_then(|b| words[b].parse().ok());
-                    }
-                    return n.parse().ok();
-                }
-                None
-            })
-        })
-        .filter(|n| (1..=MAX_PLACE_PINS).contains(n))
-}
-
-/// A header's footprint needs its rows, positions and pitch all stated.
-fn header_of(words: &[&str]) -> Option<Package> {
-    let total = positions_of(words)?;
-    let grid_rows = words.iter().find_map(|w| {
-        let (rows, per_row) = w.split_once('X')?;
-        per_row.parse::<u32>().ok()?;
-        rows.parse::<u32>().ok().filter(|r| (1..=2).contains(r))
-    });
-    let rows = grid_rows.or_else(|| {
-        if words.iter().any(|w| matches!(*w, "DUAL" | "DOUBLE")) {
-            Some(2)
-        } else {
-            words
-                .iter()
-                .any(|w| matches!(*w, "SINGLE" | "1ROW"))
-                .then_some(1)
-        }
-    })?;
-    let pitch = words.iter().find_map(|w| match *w {
-        "2.54MM" | ".100\"" | "0.1\"" | "0.100\"" => Some(2.54),
-        "2MM" | "2.0MM" | "2.00MM" => Some(2.0),
-        "1.27MM" => Some(1.27),
-        _ => None,
-    })?;
-    (total % rows == 0).then(|| Package::Header {
-        rows,
-        per_row: total / rows,
-        pitch,
-    })
-}
-
 /// A number with an SI prefix, such as `10K`, `4.7` or `0.1`.
 fn number(text: &str) -> bool {
     !text.is_empty()
@@ -568,6 +295,13 @@ fn value_of(words: &[&str], shape: Option<PartShape>) -> Option<String> {
                 let Some(head) = head else { continue };
                 let head = if head.is_empty() {
                     i.checked_sub(1).map(|b| words[b])?
+                } else {
+                    head
+                };
+                let joined;
+                let head = if matches!(head, "K" | "M") {
+                    joined = format!("{}{head}", i.checked_sub(1).map(|b| words[b])?);
+                    &joined
                 } else {
                     head
                 };
@@ -830,6 +564,7 @@ fn boxed(numbers: &[String]) -> (Vec<SymbolPin>, Vec<Graphic>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package_text::read_package;
 
     fn part(description: &str) -> PartResult {
         PartResult {
@@ -846,6 +581,7 @@ mod tests {
             datasheet_url: String::new(),
             product_url: String::new(),
             retrieved_at: 0,
+            package: String::new(),
         }
     }
 
@@ -853,7 +589,7 @@ mod tests {
     fn a_resistor_line_gives_shape_package_and_value() {
         let s = suggest(&part("RES SMD 10K OHM 1% 1/10W 0603"));
         assert_eq!(s.shape, Some(PartShape::Resistor));
-        assert_eq!(s.package, Some(Package::Chip("0603")));
+        assert_eq!(s.package.map(|p| p.label()).as_deref(), Some("0603"));
         assert_eq!(s.pins, Some(2));
         assert_eq!(s.value.as_deref(), Some("10k"));
     }
@@ -928,46 +664,40 @@ mod tests {
         assert_eq!(suggest(&part("CAP 10UF 25V")).shape, None);
         assert_eq!(suggest(&part("MOSFET 30V SOT23")).shape, None);
         let header = suggest(&part("CONN HEADER 8POS"));
-        assert_eq!(header.package, None, "no pitch, so no footprint");
+        assert!(
+            header.package.and_then(|p| p.footprint()).is_none(),
+            "no pitch, so no footprint"
+        );
         assert_eq!(header.pins, Some(8));
-        assert!(Package::Other("QFN-32".into()).footprint().is_none());
+        let qfn = suggest(&part("IC MCU QFN-32"));
+        assert!(qfn.package.and_then(|p| p.footprint()).is_none());
     }
 
     #[test]
-    fn every_known_package_makes_a_footprint_with_its_pin_count() -> Result<(), String> {
-        let packages = CHIPS.iter().map(|c| Package::Chip(c.0)).chain([
-            Package::Sot23(3),
-            Package::Sot23(5),
-            Package::Sot23(6),
-            Package::Sod("123"),
-            Package::Sod("323"),
-            Package::Soic(8),
-            Package::Soic(16),
-            Package::Tssop(14),
-            Package::Msop(8),
-            Package::Msop(10),
-            Package::Dip(8),
-            Package::Header {
-                rows: 1,
-                per_row: 8,
-                pitch: 2.54,
-            },
-            Package::Header {
-                rows: 2,
-                per_row: 5,
-                pitch: 2.0,
-            },
-        ]);
-        for package in packages {
+    fn every_standard_package_makes_a_footprint_with_its_pin_count() -> Result<(), String> {
+        let context = |chip: bool, header: bool| Context {
+            chip,
+            header,
+            ..Context::default()
+        };
+        let chips = crate::package_text::CHIPS
+            .iter()
+            .map(|c| (c.0, context(true, false)));
+        let named = [
+            "SOT-23-3", "SOT-23-5", "SOT-23-6", "SOD-123", "SOD-323", "SOIC-8", "SOIC-16",
+            "TSSOP-14", "MSOP-8", "MSOP-10", "DIP-8",
+        ]
+        .into_iter()
+        .map(|t| (t, context(false, false)));
+        let headers = ["HEADER 1X8 2.54MM", "HEADER 2X5 2MM"]
+            .into_iter()
+            .map(|t| (t, context(false, true)));
+        for (text, context) in chips.chain(named).chain(headers) {
+            let package = read_package(text, context).ok_or(text)?;
             let fp = package
                 .footprint()
-                .ok_or_else(|| format!("no footprint for {}", package.label()))?;
-            assert_eq!(
-                Some(pad_numbers(&fp).len() as u32),
-                package.pins(),
-                "{}",
-                package.label()
-            );
+                .ok_or_else(|| format!("no footprint for {text}"))?;
+            assert_eq!(Some(pad_numbers(&fp).len() as u32), package.pins, "{text}");
         }
         Ok(())
     }

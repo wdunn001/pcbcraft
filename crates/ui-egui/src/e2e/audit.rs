@@ -975,9 +975,9 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
     for _ in 0..5 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let view3d = filter_icon_ids(&inventory, "view3d-");
-    require_icon_inventory(&view3d, "3D toolbar")?;
-    icon_only_controls_with_tooltips(&ctx, &mut app, view3d, "on the 3D toolbar")?;
+    let board3d = filter_icon_ids(&inventory, "board3d-");
+    require_icon_inventory(&board3d, "3D view")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, board3d, "on the 3D view")?;
     recorded.extend(snapshot_recorded_icons(&app));
 
     let catalog = control_ids_from_docs_inventory()?;

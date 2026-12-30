@@ -1,7 +1,7 @@
 //! User guide checks behind `cargo xtask guide-check`.
 //!
 //! Validates pages under `docs/guide/en/`: catalog directives, shots, prose,
-//! links, the index file, and the reverse coverage ratchet in `doc-ratchet.toml`.
+//! links, the index file, generated reference pages, and the coverage ratchet in `doc-ratchet.toml`.
 //!
 //! # Rules
 //! - Pure checks take text and maps; only `run` reads the tree unless tests pass fixtures.
@@ -12,6 +12,7 @@
 //! - docs/shots/catalog.toml
 //! - crates/text/strings/en.json
 //! - xtask/doc-ratchet.toml
+//! - xtask/src/guide_reference.rs
 //! - xtask/src/main.rs
 //!
 //! # Do not
@@ -455,7 +456,8 @@ pub fn problems(input: &CheckInput<'_>) -> Vec<String> {
             errors.extend(sentence_length_errors(&page.body, &page.rel));
         }
         let shots = shot_directives(&page.body);
-        if shots.is_empty() {
+        let generated = page.body.contains(crate::guide_reference::GENERATED_MARKER);
+        if shots.is_empty() && !generated {
             errors.push(format!("{}: page needs at least one shot:", page.rel));
         }
         if let Some(catalog) = input.shot_ids {
@@ -475,6 +477,16 @@ pub fn problems(input: &CheckInput<'_>) -> Vec<String> {
             "{RATCHET_FILE}: {COVERAGE_KEY} is {count}, the ratchet allows {limit}"
         ));
     }
+    errors
+}
+
+/// Page problems plus stale generated reference pages, same set `run` reports.
+pub fn all_problems(input: &CheckInput<'_>, reference: &BTreeMap<String, String>) -> Vec<String> {
+    let mut errors = problems(input);
+    errors.extend(crate::guide_reference::staleness_errors(
+        reference,
+        input.read_text,
+    ));
     errors
 }
 
@@ -582,7 +594,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    let catalog_keys: BTreeSet<String> = pairs.into_iter().map(|(k, _)| k).collect();
+    let catalog_keys: BTreeSet<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
+    let reference =
+        crate::guide_reference::generate(&pairs, &crate::guide_reference::load_commands(), &|p| {
+            std::fs::read_to_string(root.join(p)).ok()
+        });
+    if args.iter().any(|a| a == "--write-reference") {
+        for (path, text) in &reference {
+            let path_buf = root.join(path);
+            if let Some(parent) = path_buf.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("{}: {e}", parent.display()))?;
+            }
+            std::fs::write(&path_buf, text).map_err(|e| format!("{}: {e}", path_buf.display()))?;
+        }
+        println!("wrote {} reference page(s)", reference.len());
+    }
 
     let catalog_file = root.join(SHOT_CATALOG);
     let shot_ids = if catalog_file.is_file() {
@@ -615,7 +642,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         exists: &exists,
         read_text: &read_text,
     };
-    let errors = problems(&input);
+    let errors = all_problems(&input, &reference);
     let count = unmentioned_coverage_count(&pages, &catalog_keys);
     if count < coverage_limit && !args.iter().any(|a| a == "--write-ratchet") {
         println!(
@@ -888,6 +915,48 @@ mod tests {
     fn a_dotted_filename_does_not_split_early() {
         let sentences = split_sentences("See file.md for details.");
         assert_eq!(sentences.len(), 1);
+    }
+
+    #[test]
+    fn a_stale_reference_page_fails_guide_check() {
+        let pairs = [
+            ("menu.file", "File"),
+            ("menu.file.tip", "Start, open, save."),
+            ("check.clearance", "Clearance"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect::<Vec<_>>();
+        let disk = crate::guide_reference::generate(&pairs, &[], &|_| None);
+        let read = |p: &str| disk.get(p).cloned();
+        let catalog = keys(&["menu.file", "check.clearance"]);
+        let input = CheckInput {
+            pages: &[],
+            catalog_keys: &catalog,
+            shot_ids: None,
+            coverage_limit: None,
+            exists: &|_| true,
+            read_text: &read,
+        };
+        assert!(all_problems(&input, &disk).is_empty());
+        let commands = [crate::guide_reference::CommandRow {
+            id: "new.command".into(),
+            description: "A new one".into(),
+            params: vec![],
+        }];
+        let fresh = crate::guide_reference::generate(&pairs, &commands, &read);
+        let stale = all_problems(&input, &fresh);
+        assert!(stale.iter().all(|e| e.contains("commands.md")), "{stale:?}");
+        assert!(
+            stale.iter().any(|e| e.contains("commands.md is stale")),
+            "{stale:?}"
+        );
+        assert!(
+            stale
+                .iter()
+                .any(|e| e.contains("missing line: | `new.command`")),
+            "{stale:?}"
+        );
     }
 
     #[test]

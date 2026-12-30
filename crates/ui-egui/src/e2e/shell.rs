@@ -145,13 +145,13 @@ fn a_newcomer_finds_everything_where_the_workbench_puts_it() -> Result<(), Strin
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    // The top bar holds the brand and the menus, sitting above the 34 px bar.
+    // The top bar holds the brand and the menus, sitting above the 32 px bar.
     for needle in ["PCBCraft", "File", "Edit", "Help"] {
         let row =
             text_row(&ctx, &mut app, needle).ok_or_else(|| format!("{needle} is not on screen"))?;
         assert!(
             row < App::APP_BAR_HEIGHT,
-            "{needle} sits in the 34 px bar, found at {row}"
+            "{needle} sits in the 32 px bar, found at {row}"
         );
     }
     // The loaded design name appears in the footer, not in the bar itself.
@@ -209,6 +209,29 @@ fn ui_sources(dir: &std::path::Path, base: &std::path::Path) -> Vec<(String, Str
     out
 }
 
+/// Each listed function must appear in converted-fns.txt and carry no string
+/// literals in UI text calls.
+fn converted_fns_have_no_literals(fns: &[(&str, &str)]) -> Result<(), String> {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let listed = pcbcraft_text::scan::converted_fns();
+    for (file, function) in fns {
+        assert!(
+            listed.contains(&(file.to_string(), function.to_string())),
+            "{file} {function} is listed in converted-fns.txt"
+        );
+        let text = std::fs::read_to_string(src.join(file)).map_err(|e| e.to_string())?;
+        let body = pcbcraft_text::scan::fn_body(&text, function)
+            .ok_or_else(|| format!("{file}: no fn {function}"))?;
+        let hits = pcbcraft_text::scan::literal_violations(body);
+        if !hits.is_empty() {
+            return Err(format!(
+                "{file} {function}: literal text outside the catalog: {hits:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn no_user_visible_literal_outside_the_catalog() -> Result<(), String> {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -225,8 +248,7 @@ fn no_user_visible_literal_outside_the_catalog() -> Result<(), String> {
 
 #[test]
 fn board_layout_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "stackup_section"),
         ("lib.rs", "holes_section"),
         ("lib.rs", "fiducials_section"),
@@ -239,37 +261,23 @@ fn board_layout_strings_are_all_catalog_keys() -> Result<(), String> {
         ("canvas.rs", "paint_board"),
         ("canvas.rs", "canvas_click"),
         ("board3d.rs", "show"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn schematic_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "nets_tab"),
         ("lib.rs", "object_detail_rows"),
         ("lib.rs", "type_note"),
         ("lib.rs", "empty_state"),
         ("canvas.rs", "paint_schematic"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn library_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("library.rs", "request"),
         ("library.rs", "search"),
         ("library.rs", "poll"),
@@ -284,83 +292,48 @@ fn library_strings_are_all_catalog_keys() -> Result<(), String> {
         ("lib.rs", "library_starter_symbols"),
         ("library_quality.rs", "quality_badge"),
         ("library_quality.rs", "refresh_footprint_quality"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn rules_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("analyze/rules.rs", "analyze_rule_sets_center"),
         ("lib.rs", "param_help"),
         ("lib.rs", "field_help"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn checks_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "checks_view"),
         ("lib.rs", "human_code"),
         ("lib.rs", "custom_heading"),
         ("lib.rs", "custom_measure_line"),
         ("lib.rs", "empty_state"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn settings_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [("lib.rs", "settings_tab"), ("lib.rs", "shortcuts")] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    converted_fns_have_no_literals(&[("lib.rs", "settings_tab"), ("lib.rs", "shortcuts")])
 }
 
 #[test]
 fn docks_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "dock_frame"),
         ("lib.rs", "workbench_tabs"),
         ("lib.rs", "builds_tab"),
         ("lib.rs", "shortcut_rows"),
         ("lib.rs", "command_tip"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
 fn dialogs_strings_are_all_catalog_keys() -> Result<(), String> {
-    let listed = pcbcraft_text::scan::converted_fns();
-    for (file, function) in [
+    converted_fns_have_no_literals(&[
         ("lib.rs", "start_home"),
         ("lib.rs", "execute_palette_params"),
         ("lib.rs", "params_template"),
@@ -382,13 +355,7 @@ fn dialogs_strings_are_all_catalog_keys() -> Result<(), String> {
         ("lib.rs", "write_uv_print_files"),
         ("lib.rs", "write_job_file"),
         ("lib.rs", "capture"),
-    ] {
-        assert!(
-            listed.contains(&(file.to_string(), function.to_string())),
-            "{file} {function} is listed in converted-fns.txt"
-        );
-    }
-    Ok(())
+    ])
 }
 
 #[test]
@@ -665,7 +632,7 @@ fn a_newcomer_sees_a_slim_bar_with_only_the_brand_and_the_menus() -> Result<(), 
             text_row(&ctx, &mut app, needle).ok_or_else(|| format!("{needle} is not on screen"))?;
         assert!(
             row < App::APP_BAR_HEIGHT,
-            "{needle} sits in the 34 px bar, found at {row}"
+            "{needle} sits in the 32 px bar, found at {row}"
         );
     }
     for gone in [
@@ -933,7 +900,7 @@ fn a_newcomer_generates_fabrication_files_from_the_file_menu() -> Result<(), Str
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "File")?;
     authoring::tests::tap(&ctx, &mut app, "Generate fabrication files")?;
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    super::export::confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         app.project
             .artifacts
@@ -2982,6 +2949,333 @@ fn a_newcomer_in_the_browser_is_told_when_export_is_not_available_yet() -> Resul
             !std::path::Path::new("design.pcbcraft").exists(),
             "{tool} must not write a file in the browser"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_inspector_lengths_in_mils() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    assert!(
+        app.tool_call(
+            "track.route",
+            json!({"from":{"footprint":10,"pad":"1"},"to":{"footprint":11,"pad":"1"},"layer":"F.Cu"}),
+        ),
+        "route a track to inspect: {}",
+        app.message
+    );
+    app.change_tab(Tab::Files);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "mil")?;
+    assert_eq!(app.project.unit, "mil", "the units are stored");
+    let (track, width) = app
+        .project
+        .board
+        .tracks
+        .first()
+        .map(|t| (t.id, t.width))
+        .ok_or_else(|| {
+            format!(
+                "the practice board should have a track to inspect: {}",
+                app.message
+            )
+        })?;
+    app.change_tab(Tab::Pcb);
+    app.select(Some(track));
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let formatted = pcbcraft_text::format_length_mm(width, "mil");
+    assert!(
+        formatted.contains("mil"),
+        "the formatted width should name mils: {formatted}"
+    );
+    let width_note = object_detail_rows(&app.project, track)
+        .into_iter()
+        .find(|(name, _)| name == &t!("schematic.object_detail_rows.width"))
+        .map(|(_, value)| value)
+        .ok_or("the properties should have a width row")?;
+    assert!(
+        width_note.starts_with(&formatted),
+        "the width row should start with {formatted}: {width_note}"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, &width_note)?,
+        "the properties panel should show the track width in mils ({width_note}): {}",
+        app.message
+    );
+    Ok(())
+}
+
+const FRAME_SIZE: Vec2 = Vec2::new(1920.0, 1240.0);
+
+fn panel_rect(ctx: &egui::Context, id: &str) -> Result<Rect, String> {
+    egui::containers::panel::PanelState::load(ctx, egui::Id::new(id))
+        .map(|state| state.outer_rect)
+        .ok_or_else(|| format!("the {id} panel never showed"))
+}
+
+fn sample_frame_app(dark: bool) -> (egui::Context, App) {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(
+        shared,
+        Preferences {
+            dark,
+            offer_tours: false,
+            ..Preferences::default()
+        },
+        None,
+        None,
+    );
+    app.tour.set_unprompted_offers(false);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Pcb);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame_at(&ctx, &mut app, FRAME_SIZE, vec![], egui::Modifiers::NONE);
+    }
+    (ctx, app)
+}
+
+fn approx_eq(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.5
+}
+
+fn paints_text_sized(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: Vec2,
+    needle: &str,
+) -> Result<bool, String> {
+    for _ in 0..3 {
+        let output = frame_at(ctx, app, size, vec![], egui::Modifiers::NONE);
+        if output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                text.galley.text().contains(needle)
+            } else {
+                false
+            }
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[test]
+fn frame_has_slim_menu_bar() -> Result<(), String> {
+    let (ctx, _app) = sample_frame_app(true);
+    let bar = panel_rect(&ctx, "app-bar")?;
+    assert!(
+        approx_eq(bar.height(), 32.0),
+        "the menu bar should be 32 px high, measured {}",
+        bar.height()
+    );
+    assert!(approx_eq(bar.min.y, 0.0), "the menu bar sits at the top");
+    Ok(())
+}
+
+#[test]
+fn menu_bar_has_correct_items() -> Result<(), String> {
+    let (ctx, mut app) = sample_frame_app(true);
+    frame_at(&ctx, &mut app, FRAME_SIZE, vec![], egui::Modifiers::NONE);
+    for needle in ["PCBCraft", "File", "Edit", "View", "Help"] {
+        let row =
+            text_row(&ctx, &mut app, needle).ok_or_else(|| format!("{needle} is not on screen"))?;
+        assert!(
+            row < App::APP_BAR_HEIGHT,
+            "{needle} should sit in the menu bar"
+        );
+    }
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    for needle in [
+        "New",
+        "Open",
+        "Save",
+        "Import",
+        "Export",
+        "Project settings",
+    ] {
+        assert!(
+            paints_text_sized(&ctx, &mut app, FRAME_SIZE, needle)?,
+            "File should list {needle}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tab_nav_has_six_work_areas() -> Result<(), String> {
+    use super::super::theme;
+    use super::super::tour::anchor;
+    let (ctx, _app) = sample_frame_app(true);
+    let tabs = panel_rect(&ctx, "tab-nav")?;
+    assert!(
+        approx_eq(tabs.height(), theme::BAR_HEIGHT),
+        "the tab row should be {} px high",
+        theme::BAR_HEIGHT
+    );
+    for id in [
+        "shell.tab.files",
+        "shell.tab.schematic",
+        "shell.tab.layout",
+        "shell.tab.analyze",
+        "shell.tab.manufacture",
+        "shell.tab.library",
+    ] {
+        anchor::lookup(&ctx, id).ok_or_else(|| format!("the tab row is missing {id}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn tab_nav_has_no_extra_tabs() -> Result<(), String> {
+    use super::super::theme;
+    use super::super::tour::anchor;
+    let (ctx, mut app) = sample_frame_app(true);
+    assert!(
+        anchor::lookup(&ctx, "shell.tab.checks").is_none(),
+        "Checks must not be a workbench tab"
+    );
+    assert!(
+        anchor::lookup(&ctx, "shell.tab.rules").is_none(),
+        "Rules must not be a workbench tab"
+    );
+    let tab_row_top = theme::MENU_BAR_HEIGHT;
+    let tab_row_bottom = tab_row_top + theme::BAR_HEIGHT;
+    for retired in [
+        t!("docks.workbench_tabs.checks"),
+        t!("docks.workbench_tabs.rules"),
+        t!("docks.workbench_tabs.settings"),
+    ] {
+        let row = text_row(&ctx, &mut app, &retired);
+        assert!(
+            row.is_none_or(|y| y < tab_row_top || y > tab_row_bottom),
+            "{retired} must not appear in the tab row"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn status_bar_shows_document_state() -> Result<(), String> {
+    use super::super::theme;
+    let (ctx, mut app) = sample_frame_app(true);
+    let name = app.footer_project_name();
+    assert!(!name.is_empty(), "the open project should have a name");
+    assert!(
+        paints_text_sized(&ctx, &mut app, FRAME_SIZE, &name)?,
+        "the status bar should show the project name"
+    );
+    let bar = panel_rect(&ctx, "status")?;
+    assert!(
+        approx_eq(bar.height(), theme::STATUS_HEIGHT),
+        "the status bar should be {} px high",
+        theme::STATUS_HEIGHT
+    );
+    Ok(())
+}
+
+#[test]
+fn status_bar_shows_error_warning_counts() -> Result<(), String> {
+    let (ctx, mut app) = sample_frame_app(true);
+    let (_, mind) = app.findings().counts().strip();
+    assert!(
+        mind > 0,
+        "the practice board should leave warnings to count"
+    );
+    let label = if mind == 1 {
+        "1 warning".to_owned()
+    } else {
+        format!("{mind} warnings")
+    };
+    assert!(
+        paints_text_sized(&ctx, &mut app, FRAME_SIZE, &label)?,
+        "the status bar should count warnings"
+    );
+    authoring::tests::tap(&ctx, &mut app, &label)?;
+    frame_at(&ctx, &mut app, FRAME_SIZE, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.region().bottom_open,
+        "tapping the warning count should open Findings"
+    );
+    Ok(())
+}
+
+#[test]
+fn status_bar_shows_xy_units_zoom() -> Result<(), String> {
+    let (ctx, mut app) = sample_frame_app(true);
+    frame_at(&ctx, &mut app, FRAME_SIZE, vec![], egui::Modifiers::NONE);
+    let at = app.canvas_rect.center();
+    frame_at(
+        &ctx,
+        &mut app,
+        FRAME_SIZE,
+        vec![egui::Event::PointerMoved(at)],
+        egui::Modifiers::NONE,
+    );
+    let pct = (app.pcb.zoom / 11.0 * 100.0).round() as i32;
+    let zoom = format!("{pct}%");
+    assert!(
+        paints_text_sized(&ctx, &mut app, FRAME_SIZE, &zoom)?,
+        "the status bar should show zoom {zoom}"
+    );
+    let world = app
+        .cursor
+        .ok_or("the pointer should be over the layout canvas")?;
+    let x = format!("{:.2}", world.x);
+    assert!(
+        paints_text_sized(&ctx, &mut app, FRAME_SIZE, &x)?,
+        "the status bar should show the cursor X readout"
+    );
+    Ok(())
+}
+
+#[test]
+fn no_left_navigation_rail() -> Result<(), String> {
+    let (ctx, _app) = sample_frame_app(true);
+    let left = panel_rect(&ctx, "left-aside")?;
+    assert!(
+        approx_eq(left.min.x, 0.0),
+        "the left aside should start at the window edge, not after a rail: {}",
+        left.min.x
+    );
+    assert!(
+        left.width() >= 280.0,
+        "the left aside should be a full panel, not a slim rail: {}",
+        left.width()
+    );
+    Ok(())
+}
+
+#[test]
+fn frame_panels_have_approved_geometry() -> Result<(), String> {
+    use super::super::theme;
+    for dark in [false, true] {
+        let (ctx, _app) = sample_frame_app(dark);
+        let menu = panel_rect(&ctx, "app-bar")?;
+        let tabs = panel_rect(&ctx, "tab-nav")?;
+        let status = panel_rect(&ctx, "status")?;
+        let toolbar = panel_rect(&ctx, "tool-bar")?;
+        assert!(approx_eq(menu.height(), theme::MENU_BAR_HEIGHT));
+        assert!(approx_eq(tabs.height(), theme::BAR_HEIGHT));
+        assert!(approx_eq(status.height(), theme::STATUS_HEIGHT));
+        assert!(approx_eq(toolbar.height(), theme::BAR_HEIGHT));
+        assert!(approx_eq(tabs.min.y, menu.max.y));
+        assert!(
+            approx_eq(status.max.y, FRAME_SIZE.y),
+            "the status bar ends at the window edge, not at {}",
+            status.max.y
+        );
+        assert!(approx_eq(status.width(), FRAME_SIZE.x));
+        assert!(approx_eq(menu.width(), FRAME_SIZE.x));
     }
     Ok(())
 }

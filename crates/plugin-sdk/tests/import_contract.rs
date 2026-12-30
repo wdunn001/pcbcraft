@@ -1,0 +1,78 @@
+//! Import plugin contract checks on the SDK test stub.
+use pcbcraft_doc::Project;
+use pcbcraft_plugin_sdk::{
+    ImportOutcome, ImportPlugin, ImportResultItem, PluginImportKind, PluginManifest,
+    check_import_plugin,
+    empty_truncated_and_oversized_bytes_are_errors as check_empty_truncated_and_oversized,
+    import_kinds_are_stable_and_unique, unknown_import_kinds_are_refused,
+};
+
+static MANIFEST: PluginManifest = PluginManifest {
+    id: "sdk-import-stub",
+    name: "SDK import stub",
+    version: "0.0.0",
+    license: "MIT",
+    description: "Contract harness",
+};
+
+static KINDS: [PluginImportKind; 1] = [PluginImportKind {
+    id: "ping",
+    title: "Ping",
+    summary: "Echo bytes as results",
+    contract_truncated: b"partial",
+    contract_valid: b"ok",
+}];
+
+struct Stub;
+
+impl ImportPlugin for Stub {
+    fn manifest(&self) -> &PluginManifest {
+        &MANIFEST
+    }
+
+    fn import_kinds(&self) -> &[PluginImportKind] {
+        &KINDS
+    }
+
+    fn import(
+        &self,
+        kind: &str,
+        bytes: &[u8],
+        _project: &Project,
+    ) -> Result<ImportOutcome, String> {
+        if kind != "ping" {
+            return Err(format!("unknown import kind {kind}"));
+        }
+        if bytes.len() > pcbcraft_plugin_sdk::MAX_IMPORT_INPUT_BYTES {
+            return Err("input is too large".into());
+        }
+        if bytes.is_empty() || bytes == b"partial" {
+            return Err("input is too short".into());
+        }
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        Ok(ImportOutcome::Results(vec![ImportResultItem {
+            key: "body".into(),
+            value: text.into(),
+        }]))
+    }
+}
+
+#[test]
+fn import_kinds_are_stable_and_unique_on_stub() -> Result<(), String> {
+    import_kinds_are_stable_and_unique(&Stub)
+}
+
+#[test]
+fn unknown_kinds_are_refused() -> Result<(), String> {
+    unknown_import_kinds_are_refused(&Stub, &Project::default())
+}
+
+#[test]
+fn stub_rejects_empty_truncated_and_oversized_bytes() -> Result<(), String> {
+    check_empty_truncated_and_oversized(&Stub, &Project::default())
+}
+
+#[test]
+fn check_import_contract_on_stub() -> Result<(), String> {
+    check_import_plugin(&Stub, &Project::default())
+}

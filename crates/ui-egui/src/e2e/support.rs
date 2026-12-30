@@ -119,6 +119,39 @@ pub(crate) fn waits_for_control(
     }
 }
 
+/// True when one library card paints both `first` and `second`.
+///
+/// A card clips its own words to its row, so two texts with the same clip are on the same card
+/// and words on the card above or below never count.
+pub(crate) fn one_card_paints(
+    ctx: &egui::Context,
+    app: &mut App,
+    first: &str,
+    second: &str,
+) -> bool {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let rows_with = |needle: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains(needle) => {
+                        Some(shape.clip_rect)
+                    }
+                    _ => None,
+                })
+                .filter(|row| row.is_positive())
+                .collect()
+        };
+        let rows = rows_with(second);
+        if rows_with(first).iter().any(|row| rows.contains(row)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// True when the named words appear anywhere on screen this frame or the
 /// next two, so tests can assert what a person actually sees.
 pub(crate) fn paints_text(
@@ -939,6 +972,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
             "tool-measure" => "Measure",
             "tool-probe" => "Probe",
             "tool-arrange" => "Arrange",
+            "tool-shorten-routes" => "Shorten routes",
             other => return Err(format!("{other} has no known name")),
         }
         .to_owned(),
@@ -1032,7 +1066,7 @@ pub(crate) fn tap_segment(
     slot: usize,
     count: usize,
 ) -> Result<(), String> {
-    let prefix = format!("radiobutton:{group}");
+    let prefix = format!("radiobutton:{}", super::audit::fold_label(group));
     let all = super::audit::controls(ctx, app);
     let strip = all
         .iter()
@@ -1050,8 +1084,24 @@ pub(crate) fn tap_segment(
                 .collect();
             format!("the {group} switch is not on screen; radio groups: {radios:?}")
         })?;
-    let part = strip.rect.width() / count as f32;
-    let x = strip.rect.min.x + part * (slot as f32 + 0.5);
+    const TRACK_PADDING: f32 = 2.0;
+    let x = ctx
+        .data(|d| d.get_temp::<Vec<f32>>(strip.widget.with("seg_widths")))
+        .filter(|widths| widths.len() == count)
+        .map(|widths| {
+            let mut edge = strip.rect.min.x + TRACK_PADDING;
+            for (i, width) in widths.iter().enumerate() {
+                if i == slot {
+                    return edge + width * 0.5;
+                }
+                edge += width;
+            }
+            strip.rect.center().x
+        })
+        .unwrap_or_else(|| {
+            let part = strip.rect.width() / count as f32;
+            strip.rect.min.x + part * (slot as f32 + 0.5)
+        });
     tap_at(ctx, app, egui::pos2(x, strip.rect.center().y))
 }
 
@@ -1428,6 +1478,25 @@ pub(crate) fn press_on(ctx: &egui::Context, app: &mut App, row: &str, k: egui::K
         frame(ctx, app, vec![], egui::Modifiers::NONE);
     }
     key(ctx, app, k);
+}
+
+/// Click painted text that reads exactly `label`, anywhere on screen.
+pub(crate) fn tap_label(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let at = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let c = t.pos + t.galley.size() / 2.0;
+                shape.clip_rect.contains(c).then_some(c)
+            }
+            _ => None,
+        })
+        .next_back()
+        .ok_or_else(|| format!("{label} is not on screen"))?;
+    tap_at(ctx, app, at)
 }
 
 /// Click the row of the left aside whose words read exactly `label`, ignoring

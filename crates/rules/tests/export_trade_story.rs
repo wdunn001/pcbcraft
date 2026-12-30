@@ -1,5 +1,5 @@
 //! Story test for issue #697 (runs without the UI crate).
-use pcbcraft_doc::{Component, ComponentField, Project, TariffExposureRow};
+use pcbcraft_doc::{Component, ComponentField, Project, Sourcing, TariffExposureRow};
 use pcbcraft_rules::export_trade_report;
 
 fn part(id: u64, reference: &str, fields: &[(&str, &str)]) -> Component {
@@ -106,5 +106,28 @@ fn a_newcomer_sees_export_codes_and_origin_totals_for_a_bill_of_materials() -> R
             .iter()
             .all(|e| (e.rate_percent - 5.0).abs() < f64::EPSILON)
     );
+    Ok(())
+}
+
+#[test]
+fn typed_manufacturer_without_a_field_matches_party_screening() -> Result<(), String> {
+    let mut project = Project::default();
+    let mut c = part(1, "U1", &[("HTS", "8542.31.0000")]);
+    c.sourcing = Sourcing {
+        manufacturer: "Synth Corp Nine".into(),
+        mpn: "DEMO-1".into(),
+        ..Sourcing::default()
+    };
+    project.components = vec![c];
+    project.validate()?;
+
+    let report = export_trade_report(&project, "2026-06-01")?;
+    assert_eq!(
+        report.screening_hits.len(),
+        1,
+        "typed sourcing must feed party screening"
+    );
+    assert_eq!(report.screening_hits[0].reference, "U1");
+    assert_eq!(report.screening_hits[0].manufacturer, "Synth Corp Nine");
     Ok(())
 }

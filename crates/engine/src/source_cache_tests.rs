@@ -26,6 +26,7 @@ impl Stub {
             datasheet_url: String::new(),
             product_url: String::new(),
             retrieved_at: at,
+            package: String::new(),
         }
     }
 }
@@ -337,6 +338,120 @@ fn offline_answers_from_the_store_before_any_connection_and_says_when_nothing_is
     let out = again.search(&source, "abc", 30)?;
     assert_eq!(out.results[0].retrieved_at, 20);
     assert_eq!(source.hits.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// Carries `TEST-1` alone and counts how often it is asked for one part.
+struct OnePart(Stub);
+
+impl PartSource for OnePart {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn search(&self, q: &str) -> Result<Vec<PartResult>, SourceError> {
+        self.0.search(q)
+    }
+    fn fetch(&self, m: &str) -> Result<PartResult, SourceError> {
+        self.0.hits.fetch_add(1, Ordering::SeqCst);
+        if m.eq_ignore_ascii_case("TEST-1") {
+            Ok(Stub::part(0))
+        } else {
+            Err(SourceError::NotFound(m.into()))
+        }
+    }
+    fn setup(&self) -> SetupCard {
+        self.0.setup()
+    }
+    fn attribution(&self) -> Attribution {
+        self.0.attribution()
+    }
+    fn cache_secs(&self) -> u64 {
+        self.0.cache_secs()
+    }
+    fn requests_per_sec(&self) -> f64 {
+        self.0.requests_per_sec()
+    }
+}
+
+#[test]
+fn a_part_lookup_keeps_its_answer_and_its_miss_until_the_window_ends() -> Result<(), SourceError> {
+    let files = Arc::new(MemoryFiles::default());
+    let source = OnePart(stub(100));
+    let mut cache = session(&files);
+    assert_eq!(cache.fetch_part(&source, "TEST-1", 1_000)?.results.len(), 1);
+    assert!(
+        cache
+            .fetch_part(&source, "MISSING", 1_010)?
+            .results
+            .is_empty()
+    );
+    assert_eq!(source.0.hits.load(Ordering::SeqCst), 2);
+
+    // A new session reads both back, and reading does not make them any younger.
+    let mut later = session(&files);
+    let kept = later.fetch_part(&source, "test-1", 1_090)?;
+    assert_eq!(kept.results[0].retrieved_at, 1_000, "the date stays");
+    assert!(
+        later
+            .fetch_part(&source, "MISSING", 1_090)?
+            .results
+            .is_empty()
+    );
+    assert_eq!(
+        source.0.hits.load(Ordering::SeqCst),
+        2,
+        "a kept part and a kept miss ask nobody"
+    );
+    let fresh = later.fetch_part(&source, "TEST-1", 1_100)?;
+    assert_eq!(fresh.results[0].retrieved_at, 1_100);
+    assert_eq!(
+        source.0.hits.load(Ordering::SeqCst),
+        3,
+        "an old answer is asked again"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_part_lookup_is_paced_and_asks_nobody_offline() -> Result<(), SourceError> {
+    let files = Arc::new(MemoryFiles::default());
+    let source = OnePart(stub(100));
+    let mut cache = session(&files);
+    cache.set_offline(true);
+    assert!(matches!(
+        cache.fetch_part(&source, "TEST-1", 1_000),
+        Err(SourceError::Unavailable(_))
+    ));
+    assert_eq!(
+        source.0.hits.load(Ordering::SeqCst),
+        0,
+        "offline asks nobody"
+    );
+
+    cache.set_offline(false);
+    cache.fetch_part(&source, "TEST-1", 1_000)?;
+    assert!(matches!(
+        cache.fetch_part(&source, "OTHER", 1_000),
+        Err(SourceError::RateLimited { .. })
+    ));
+    assert_eq!(
+        source.0.hits.load(Ordering::SeqCst),
+        1,
+        "a second ask in the same second waits its turn"
+    );
+
+    cache.set_offline(true);
+    let old = cache.fetch_part(&source, "TEST-1", 5_000)?;
+    assert_eq!(
+        old.age,
+        AnswerAge::Stale {
+            retrieved_at: 1_000
+        }
+    );
+    assert_eq!(source.0.hits.load(Ordering::SeqCst), 1);
     Ok(())
 }
 

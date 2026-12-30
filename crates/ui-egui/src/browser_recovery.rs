@@ -31,6 +31,13 @@ pub(crate) enum RecoveryStoreOutcome {
     NotStored,
 }
 
+/// Outcome of a recovery write and whether datasheet rows were removed for it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RecoveryStoreResult {
+    pub outcome: RecoveryStoreOutcome,
+    pub datasheet_cache_cleared: bool,
+}
+
 /// Write the open project into page storage when it fits and the store accepts it.
 ///
 /// When page storage is tight, cached datasheet PDFs are yielded first. If recovery still
@@ -38,14 +45,21 @@ pub(crate) enum RecoveryStoreOutcome {
 pub(crate) fn store_recovery(
     storage: &mut dyn eframe::Storage,
     project: &pcbcraft_doc::Project,
-) -> RecoveryStoreOutcome {
+) -> RecoveryStoreResult {
     let Ok(text) = serde_json::to_string(project) else {
-        return RecoveryStoreOutcome::NotStored;
+        return RecoveryStoreResult {
+            outcome: RecoveryStoreOutcome::NotStored,
+            datasheet_cache_cleared: false,
+        };
     };
     if text.len() > crate::pcbcraft_io_limit() {
-        return RecoveryStoreOutcome::TooLarge;
+        return RecoveryStoreResult {
+            outcome: RecoveryStoreOutcome::TooLarge,
+            datasheet_cache_cleared: false,
+        };
     }
     let cache_snap = crate::browser::snapshot_datasheet_cache().ok();
+    let cache_before = cache_snap.as_ref().map(|snap| snap.len()).unwrap_or(0);
     let _ = crate::browser::yield_storage_for_recovery(text.len());
     storage.set_string("recovery", text.clone());
     if storage.get_string("recovery").as_deref() != Some(text.as_str()) {
@@ -53,7 +67,7 @@ pub(crate) fn store_recovery(
         let _ = crate::browser::yield_storage_for_recovery(text.len());
         storage.set_string("recovery", text.clone());
     }
-    match storage.get_string("recovery") {
+    let outcome = match storage.get_string("recovery") {
         Some(read) if read == text => RecoveryStoreOutcome::Stored,
         _ => {
             if let Some(snap) = cache_snap {
@@ -61,6 +75,27 @@ pub(crate) fn store_recovery(
             }
             RecoveryStoreOutcome::NotStored
         }
+    };
+    let cache_after = if outcome == RecoveryStoreOutcome::Stored {
+        crate::browser::snapshot_datasheet_cache()
+            .ok()
+            .map(|snap| snap.len())
+            .unwrap_or(0)
+    } else {
+        cache_before
+    };
+    RecoveryStoreResult {
+        outcome,
+        datasheet_cache_cleared: outcome == RecoveryStoreOutcome::Stored
+            && cache_before > 0
+            && cache_after < cache_before,
+    }
+}
+
+/// Tell the library datasheet reader when recovery save removed cached PDF rows.
+pub(crate) fn notify_datasheet_cache_cleared_for_recovery(app: &mut App, cleared: bool) {
+    if cleared {
+        app.datasheet.note_saved_copies_removed_for_recovery();
     }
 }
 
@@ -255,7 +290,7 @@ mod tests {
         });
         let mut storage = MemoryStorage::default();
         assert_eq!(
-            store_recovery(&mut storage, &project),
+            store_recovery(&mut storage, &project).outcome,
             RecoveryStoreOutcome::TooLarge,
             "a design over the IO limit must not be written to recovery storage"
         );

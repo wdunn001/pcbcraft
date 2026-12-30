@@ -31,7 +31,9 @@ pub const BUILT_INS: &[BuiltinPart] = &[
     part!("lm1117-33", "lm1117-33.toml"),
     part!("lm317", "lm317.toml"),
     part!("ap2112k-33", "ap2112k-33.toml"),
+    part!("attiny25", "attiny25.toml"),
     part!("attiny85", "attiny85.toml"),
+    part!("atmega168pa", "atmega168pa.toml"),
     part!("atmega328p", "atmega328p.toml"),
     part!("lm741", "lm741.toml"),
     part!("tl071", "tl071.toml"),
@@ -41,6 +43,10 @@ pub const BUILT_INS: &[BuiltinPart] = &[
     part!("tl074", "tl074.toml"),
     part!("lm393", "lm393.toml"),
     part!("lm311", "lm311.toml"),
+    part!("esp32-c3", "esp32-c3.toml"),
+    part!("esp32-s3", "esp32-s3.toml"),
+    part!("esp32", "esp32.toml"),
+    part!("esp32-s3-wroom-1", "esp32-s3-wroom-1.toml"),
 ];
 
 /// Ids of embedded cited parts, in catalog order.
@@ -53,7 +59,9 @@ pub fn builtin_ids() -> &'static [&'static str] {
         "lm1117-33",
         "lm317",
         "ap2112k-33",
+        "attiny25",
         "attiny85",
+        "atmega168pa",
         "atmega328p",
         "lm741",
         "tl071",
@@ -63,6 +71,10 @@ pub fn builtin_ids() -> &'static [&'static str] {
         "tl074",
         "lm393",
         "lm311",
+        "esp32-c3",
+        "esp32-s3",
+        "esp32",
+        "esp32-s3-wroom-1",
     ]
 }
 

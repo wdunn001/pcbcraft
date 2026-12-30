@@ -75,6 +75,7 @@ Contrast: all text pairs are checked at AA. Copper text on its own tint is check
 | board edge | #E6BE5A | #7A5A00 |
 | top copper | #E8834A | #C2571A |
 | bottom copper | #4FA3E0 | #1F6FB5 |
+| inner copper (first of four fixed slots, stack order) | #4FCB8C | #14663F |
 | silkscreen | #EDEBDD | #2A2A24 |
 | courtyard | #B58AE0 | #8A52B8 |
 | ratsnest | #E8F0EB at 70 percent | #3A4A42 |
@@ -206,7 +207,7 @@ Set `expansion = 0` on all so hover does not grow widgets.
 
 **Small widget helpers** (module `ui_kit`): `primary_button`, `secondary_button`, `ghost_button`, `icon_button`, `segmented`, `tab_bar`, `list_row`, `finding_row`, `form_row`, `number_field`, `select`, `empty_state`, `status_item`, `card`, `panel_header`, `chip`, `badge`, `focus_ring`. Every helper takes a `label: &str` and a `tip: &str` and returns a `Response` with `widget_info` set (accessible name). A test walks the AccessKit tree and fails on an unlabeled interactive node (the existing `accessible-name-exemptions.txt` e2e does this today; the exemption list must shrink to zero).
 
-**Dock**: `egui_dock::DockArea` with `Style::from_egui(ctx.style())` then override `tab_bar.bg_fill`, `tab.active.*` and `separator.*` from tokens. The centre area uses the dock's central surface, asides and bottom sheet are dock nodes with fixed splits: left 320, right 340, bottom 232 (36 collapsed). Tab nav, menu bar, tool bar and status bar are plain `TopBottomPanel`s outside the dock. Check the egui_dock release against the egui version before relying on any API named here.
+**Dock**: `egui_dock::DockArea` with `Style::from_egui(ctx.style())` then override `tab_bar.bg_fill`, `tab.active.*` and `separator.*` from tokens. The centre area uses the dock's central surface, asides and bottom sheet are dock nodes with fixed splits: left 320, right 340, bottom 232 (36 collapsed). Tab nav, menu bar, tool bar and status bar are plain `egui::Panel` top and bottom bars outside the dock. Check the egui_dock release against the egui version before relying on any API named here.
 
 **Icons**: ship as SVG files under `crates/ui-egui/assets/icons/` and load with `egui::Image` plus `include_image!` (needs the `svg` loader), tinted with `.tint(color)`; or as `epaint` paths in code. 
 
@@ -249,7 +250,7 @@ PCBCraft pins the shared UI library of the companion CAD app. Anything that libr
 
 **Layers tree.** Each row is a physical board layer with sublayers (silkscreen, copper nets, components). Groups on Layout: Copper, Silkscreen, Mask and paste, Board, User layers, Parts, Nets. Selecting a row sets what the drawing tools draw on (Line on silk is silkscreen, on copper a track, on the edge the outline); there is no layer drop-down in the tool bar. Wires and nets are one thing: a net row expands to its wires, tracks and vias, with no separate Wires group. Top-level Components and Nets branches list every part and net across layers. Adding and editing layers happens in the tree. Rows lock and hide with the lock and eye cells; locking rows is how you limit what can be picked, so there are no selection-filter chips (Parts, Copper, Graphics, Text) in the tool bar. Sheet category rows on Schematic (Symbols, Power symbols, Drawing) have working eye, lock, Properties and right-click; fixed categories cannot be removed and empty ones are hidden by default. Hovering a layer or sublayer previews it (everything above goes semi-transparent); clicking pins that view until you click the same row again, press Esc or press Reset. Page Up and Page Down step through sublayers in physical order.
 
-**Layout view card.** Floating at the top right of the Layout canvas: 2D | 3D, Top | Bottom, rotate 90 degrees left, rotate 90 degrees right, reset. Bottom is the flip: the view from below, mirrored, with reversed z-order. The rotate and reset buttons are icon buttons in the same style as the 3D controls. There is no "From below" button. The canvas paints layers in physical z-order from the viewer's side, with the active layer at full strength, layers above it semi-transparent and layers behind it dimmed.
+**Layout view card.** Floating at the top right of the Layout canvas: 2D | 3D, and in 2D only Top | Bottom, rotate 90 degrees left, rotate 90 degrees right, and reset. Bottom is the 2D flip: the view from below, mirrored, with reversed z-order. In 3D the card keeps 2D | 3D only; camera pitch uses the preset strip at the upper left (Isometric, Top, Bottom, Front). The rotate and reset buttons are icon buttons in the same style as the 3D controls. There is no "From below" button. The canvas paints layers in physical z-order from the viewer's side, with the active layer at full strength, layers above it semi-transparent and layers behind it dimmed.
 
 **Part menu: flip side.** Right-clicking a part on the Layout board offers one row that moves it to the other side of the board. It reads Flip to bottom on a top part and Flip to top on a bottom part, runs the same engine command as the Side control in Properties, and is disabled with a tooltip on a locked part.
 

@@ -1063,6 +1063,13 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
         &new.package_runs,
     );
     push_object0_field(changes, "panel", "panel", &old.panel, &new.panel);
+    push_object0_field(
+        changes,
+        "assumptions",
+        "assumptions",
+        &old.assumptions,
+        &new.assumptions,
+    );
     push_object0_field(changes, "probes", "probes", &old.probes, &new.probes);
     push_object0_field(
         changes,
@@ -1127,6 +1134,20 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
             Some("stitch_distance_mm"),
             Some(format!("{:.6}", old.stitch_distance_mm)),
             Some(format!("{:.6}", new.stitch_distance_mm)),
+        );
+    }
+    if f64_changed(
+        old.testpoint_ground_distance_mm,
+        new.testpoint_ground_distance_mm,
+    ) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "test point ground distance".into(),
+            Some("testpoint_ground_distance_mm"),
+            Some(format!("{:.6}", old.testpoint_ground_distance_mm)),
+            Some(format!("{:.6}", new.testpoint_ground_distance_mm)),
         );
     }
     if f64_changed(old.crosstalk_gap_widths, new.crosstalk_gap_widths) {
@@ -1241,6 +1262,13 @@ fn diff_board_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, new:
         "board fab rules",
         &old.board.rules,
         &new.board.rules,
+    );
+    push_object0_field(
+        changes,
+        "layer_connection",
+        "layer connection",
+        &old.board.layer_connection,
+        &new.board.layer_connection,
     );
     push_object0_field(
         changes,
@@ -1554,25 +1582,38 @@ mod tests {
     fn text_and_json_summaries_list_field_changes_in_stable_order() -> Result<(), String> {
         let old = minimal_project();
         let mut new = minimal_project();
+        new.components[0].reference = "R9".into();
         new.components[0].value = "2k2".into();
         let diff = project_diff(&old, &new);
+        assert_eq!(diff.changes.len(), 2);
         let text = diff.to_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
         assert!(
-            text.contains("changed 10 component R1 value: 1k -> 2k2"),
-            "{text}"
+            lines[0].contains("reference: R1 -> R9"),
+            "first line must sort before value: {text}"
+        );
+        assert!(
+            lines[1].contains("value: 1k -> 2k2"),
+            "second line must follow reference: {text}"
         );
         let json = diff.to_json();
-        assert_eq!(json.get("count").and_then(|v| v.as_u64()), Some(1));
+        assert_eq!(json.get("count").and_then(|v| v.as_u64()), Some(2));
         assert_eq!(json.get("truncated").and_then(|v| v.as_bool()), Some(false));
         let changes = json
             .get("changes")
             .and_then(|v| v.as_array())
             .ok_or("changes array")?;
-        assert_eq!(changes.len(), 1);
-        assert_eq!(
-            changes[0].get("field").and_then(|v| v.as_str()),
-            Some("value")
-        );
+        assert_eq!(changes.len(), 2);
+        let fields: Vec<&str> = changes
+            .iter()
+            .map(|c| {
+                c.get("field")
+                    .and_then(|v| v.as_str())
+                    .ok_or("field string")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(fields, ["reference", "value"]);
         Ok(())
     }
 
@@ -1819,6 +1860,9 @@ mod tests {
                 .iter()
                 .any(|c| c.summary.contains("net class") && c.field.as_deref() == Some("name"))
         );
+        assert!(diff.changes.iter().any(|c| {
+            c.summary.contains("net class") && c.field.as_deref() == Some("clearance")
+        }));
         assert!(
             diff.changes
                 .iter()
@@ -1886,9 +1930,14 @@ mod tests {
                 .iter()
                 .any(|c| c.kind == "added" && c.object == 90)
         );
-        assert!(diff.changes.iter().any(|c| c.object == 91));
-        assert!(diff.changes.iter().any(|c| c.object == 92));
-        assert!(diff.changes.iter().any(|c| c.object == 93));
+        for id in [91, 92, 93] {
+            assert!(
+                diff.changes
+                    .iter()
+                    .any(|c| c.kind == "added" && c.object == id),
+                "object {id} must be an add"
+            );
+        }
     }
 
     #[test]

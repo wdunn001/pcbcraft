@@ -63,6 +63,7 @@ fn stamp(mpn: &str, source: ListingSource, id: &str, manufacturer: &str) -> Foun
         datasheet_url: String::new(),
         product_url: String::new(),
         retrieved_at: 100,
+        package: String::new(),
     };
     let mut listing: PartListing = listing_from_result(&part, &Default::default());
     listing.source = source;

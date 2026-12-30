@@ -102,6 +102,7 @@ fn cad_card(mpn: &str) -> PartResult {
         datasheet_url: String::new(),
         product_url: "https://example.invalid/cad".into(),
         retrieved_at: 1,
+        package: String::new(),
     }
 }
 
@@ -149,4 +150,44 @@ fn join_matches_by_part_number_ignoring_case() -> Result<(), SourceError> {
         "live distributor network stays off by default"
     );
     Ok(())
+}
+
+#[test]
+fn price_and_lifecycle_survive_the_round_trip_to_typed_fields() {
+    use pcbcraft_library::listing::Lifecycle;
+    use pcbcraft_library::records::{AttachSourceListing, records_from_attach};
+    use pcbcraft_library::sources::PriceBreak;
+    let breaks = [PriceBreak {
+        quantity: 1,
+        unit_price: 0.05,
+        currency: "USD".into(),
+    }];
+    let attach = records_from_attach(
+        None,
+        None,
+        None,
+        Default::default(),
+        "resistor",
+        "10k",
+        "Yageo",
+        "RC0603",
+        "https://example.test/d.pdf",
+        "Mouser",
+        "603-RC0603",
+        1_790_000_000,
+        AttachSourceListing {
+            description: "10 k",
+            lifecycle: "Active",
+            product_url: "https://example.test/p",
+            stock: 4000,
+            price_breaks: &breaks,
+        },
+    );
+    let orderable = attach.orderable;
+    assert_eq!(orderable.lifecycle, Lifecycle::Active);
+    assert_eq!(orderable.datasheet_url, "https://example.test/d.pdf");
+    assert_eq!(orderable.snapshots.len(), 1);
+    assert_eq!(orderable.snapshots[0].stock, Some(4000));
+    assert_eq!(orderable.snapshots[0].price_breaks, breaks);
+    assert_eq!(orderable.snapshots[0].at, 1_790_000_000);
 }

@@ -51,7 +51,7 @@ pub(super) fn entity_list_rule(
         if !super::evaluate::role_applies(rule, component) {
             continue;
         }
-        let Some(maker) = component_manufacturer(component) else {
+        let Some(maker) = super::component_manufacturer(component) else {
             push_unverified(out, rule, component, &rule.message_unverified);
             continue;
         };
@@ -153,15 +153,6 @@ fn role_matches(rule: &ComplianceRuleSpec, role: PartRole) -> bool {
     }
     let text = pcbcraft_doc::part_role_text(role);
     rule.roles.iter().any(|r| r == text)
-}
-
-fn component_manufacturer(component: &Component) -> Option<&str> {
-    component
-        .fields
-        .iter()
-        .find(|f| f.key.eq_ignore_ascii_case("Manufacturer"))
-        .map(|f| f.value.as_str())
-        .filter(|v| !v.trim().is_empty())
 }
 
 fn entry_type_suffix(entry_type: &str, added: &str) -> String {
@@ -290,7 +281,7 @@ fn push_finding(
         evidence: format!("Part {}: {evidence}", component.reference),
         citation: rule.citation.clone(),
         objects: vec![component.id],
-        manufacturer: component_manufacturer(component).map(str::to_owned),
+        manufacturer: super::component_manufacturer(component).map(str::to_owned),
         markers: FindingMarkers::default(),
     });
 }
