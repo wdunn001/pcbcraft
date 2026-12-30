@@ -17,11 +17,12 @@ pub struct ToolRequest {
     pub reply: Sender<Value>,
 }
 
-const UNAUTHORIZED: i64 = -32001;
-const TOOL_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const UNAUTHORIZED: i64 = -32001;
+/// How long a tool call waits for the gate, and so for the user's answer.
+pub(crate) const TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Compare two secrets without stopping at the first differing byte.
-fn same_secret(a: &str, b: &str) -> bool {
+pub(crate) fn same_secret(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut diff = a.len() ^ b.len();
     for index in 0..a.len().max(b.len()) {
@@ -31,7 +32,8 @@ fn same_secret(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-fn strip_token(mut request: Value) -> (Option<String>, Value) {
+/// Take the token out of a request, so it goes no further.
+pub(crate) fn strip_token(mut request: Value) -> (Option<String>, Value) {
     let token = request
         .get("token")
         .and_then(Value::as_str)
@@ -157,6 +159,29 @@ mod tests {
         let good = crate::forward(&address, &call, Some(token))
             .map_err(|e| format!("{}: {e:?}", "connect"))?;
         assert_eq!(good["result"]["content"][0]["text"], "ok");
+        Ok(())
+    }
+
+    /// Reading a change before allowing it takes longer than a few seconds.
+    #[test]
+    fn a_call_answered_after_twenty_seconds_succeeds() -> Result<(), String> {
+        let (tx, rx) = channel::<ToolRequest>();
+        let token = "patient";
+        let port = start_gated_bridge(tx, token.into())?;
+        std::thread::spawn(move || {
+            if let Ok(request) = rx.recv_timeout(Duration::from_secs(5)) {
+                std::thread::sleep(Duration::from_secs(20));
+                let _ = request.reply.send(json!({"content": [], "isError": false}));
+            }
+        });
+        let call = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "execute", "arguments": {}}
+        });
+        let reply = crate::forward(&format!("127.0.0.1:{port}"), &call, Some(token))?;
+        assert_eq!(reply["result"]["isError"], false);
         Ok(())
     }
 

@@ -964,6 +964,28 @@ mod tests {
         }
     }
 
+    const SPANISH_DRAG_SHORTCUT_KEYS: [&str; 3] = [
+        "shortcut.keys.drag_on_empty_canvas",
+        "shortcut.keys.middle_drag",
+        "shortcut.keys.space_drag",
+    ];
+
+    #[test]
+    fn spanish_drag_shortcut_labels_name_the_gesture_with_arrastre() {
+        let catalog = parse(SPANISH_ES).0;
+        for key in SPANISH_DRAG_SHORTCUT_KEYS {
+            let value = catalog
+                .iter()
+                .find(|(k, _)| k.as_str() == key)
+                .map(|(_, v)| v.as_str());
+            assert!(
+                value.is_some_and(|value| value.starts_with("Arrastre")),
+                "es.txt key {key} should be defined and start with the noun Arrastre, got {:?}",
+                value
+            );
+        }
+    }
+
     #[test]
     fn spanish_catalog_uses_informal_address() {
         const BANNED: [&str; 59] = [
@@ -1064,8 +1086,8 @@ mod tests {
                 );
             }
             for token in BANNED {
-                // The shortcut label "Middle-drag" is the noun "arrastre".
-                if token == "Arrastre" && key == "shortcut.keys.middle_drag" {
+                // Drag shortcut labels name the gesture with the noun "arrastre".
+                if token == "Arrastre" && SPANISH_DRAG_SHORTCUT_KEYS.contains(&key.as_str()) {
                     continue;
                 }
                 let hit = if token == "librer" || token == "palabre" {
@@ -1665,6 +1687,31 @@ pub mod scan {
         out
     }
 
+    /// Count `{name}(` in production `source`, not the helper's own `fn` line.
+    pub fn plural_message_helper_calls(source: &str, name: &str) -> usize {
+        let code = without_cfg_test_items(source);
+        let needle = format!("{name}(");
+        let mut count = 0usize;
+        let mut from = 0usize;
+        while let Some(at) = code[from..].find(&needle) {
+            let abs = from + at;
+            let line_start = code[..abs].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let line_end = code[abs..]
+                .find('\n')
+                .map(|i| abs + i)
+                .unwrap_or(code.len());
+            let line = &code[line_start..line_end];
+            let rel = abs - line_start;
+            let before_name = line[..rel].trim_end();
+            let is_def = before_name.ends_with("fn") || before_name.ends_with("pub fn");
+            if !is_def {
+                count += 1;
+            }
+            from = abs + needle.len();
+        }
+        count
+    }
+
     fn looks_like_words(text: &str) -> bool {
         let chars: Vec<char> = text.chars().collect();
         chars
@@ -1918,22 +1965,20 @@ pub mod scan {
         keys
     }
 
-    /// Problems in the ui-egui sources, one line each: unknown keys, and any
-    /// user-visible string literal outside the catalog. `files` is
-    /// `(file name, source)`.
-    pub fn problems(files: &[(String, String)]) -> Vec<String> {
-        let english: std::collections::BTreeSet<String> = super::parse_json(super::ENGLISH)
-            .0
-            .into_iter()
-            .map(|(k, _)| k)
-            .collect();
+    /// `t!` keys in ui sources that `english_keys` does not list, and any
+    /// user-visible string literal outside the catalog. Stories under `e2e/`
+    /// are skipped.
+    pub fn catalog_problems(
+        english_keys: &std::collections::BTreeSet<String>,
+        files: &[(String, String)],
+    ) -> Vec<String> {
         let mut out = Vec::new();
         for (file, source) in files {
             if file.starts_with("e2e/") {
                 continue;
             }
             for key in referenced_keys(source) {
-                if !english.contains(&key) {
+                if !english_keys.contains(&key) {
                     out.push(format!("{file}: key `{key}` is not in en.json"));
                 }
             }
@@ -1943,6 +1988,12 @@ pub mod scan {
                 ));
             }
         }
+        out
+    }
+
+    /// String literals inside converted functions listed in converted-fns.txt.
+    pub fn converted_function_problems(files: &[(String, String)]) -> Vec<String> {
+        let mut out = Vec::new();
         for (file, function) in converted_fns() {
             let Some((_, source)) = files.iter().find(|(name, _)| *name == file) else {
                 out.push(format!("converted-fns.txt names missing file {file}"));
@@ -1961,6 +2012,22 @@ pub mod scan {
             }
         }
         out
+    }
+
+    /// Problems in the ui-egui sources, one line each: unknown keys, any
+    /// user-visible string literal outside the catalog, and string literals
+    /// inside converted functions. `english_json` is the contents of
+    /// `strings/en.json`. `files` is `(file name, source)`.
+    pub fn problems(english_json: &str, files: &[(String, String)]) -> Vec<String> {
+        let english: std::collections::BTreeSet<String> = super::parse_json(english_json)
+            .0
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        catalog_problems(&english, files)
+            .into_iter()
+            .chain(converted_function_problems(files))
+            .collect()
     }
 }
 
@@ -2082,17 +2149,19 @@ mod area_tests {
         let ui_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
         let plot =
             std::fs::read_to_string(ui_src.join("plot_viewer.rs")).map_err(|e| e.to_string())?;
-        for hook in ["loaded_layers_message(", "drill_tool_message("] {
+        for helper in ["loaded_layers_message", "drill_tool_message"] {
+            let calls = scan::plural_message_helper_calls(&plot, helper);
             assert!(
-                plot.contains(hook),
-                "plot_viewer.rs must call {hook} for plural messages"
+                calls >= 1,
+                "plot_viewer.rs must call {helper} for plural messages (found {calls} call sites outside its definition)"
             );
         }
         let reference = std::fs::read_to_string(ui_src.join("reference_panel.rs"))
             .map_err(|e| e.to_string())?;
+        let traced = scan::plural_message_helper_calls(&reference, "traced_outline_message");
         assert!(
-            reference.contains("traced_outline_message("),
-            "reference_panel.rs must call traced_outline_message for plural messages"
+            traced >= 1,
+            "reference_panel.rs must call traced_outline_message for plural messages (found {traced} call sites outside its definition)"
         );
         Ok(())
     }
@@ -2191,6 +2260,29 @@ mod area_tests {
     }
 
     #[test]
+    fn plural_message_helper_calls_skips_the_definition_and_test_only_code() {
+        let sample = r#"
+pub fn loaded_layers_message(catalog: &Catalog) -> String { String::new() }
+fn show(catalog: &Catalog) {
+    let _ = loaded_layers_message(catalog, 1, "tmp");
+}
+#[cfg(test)]
+mod plural_tests {
+    fn t() { let _ = loaded_layers_message(&c, 2, "x"); }
+}
+"#;
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            1
+        );
+        let only_def = "pub fn loaded_layers_message(c: &C) -> String { String::new() }\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(only_def, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
     fn without_cfg_test_items_keeps_ui_after_an_early_test_mod() {
         let sample = r#"
 #[cfg(test)]
@@ -2256,7 +2348,7 @@ fn inspector(ui: &mut egui::Ui) {
 "#
             .into(),
         )];
-        let out = scan::problems(&files);
+        let out = scan::problems(ENGLISH, &files);
         assert!(
             out.iter()
                 .any(|line| line.contains("fn inspector") && line.contains("literal")),
@@ -2273,7 +2365,8 @@ fn inspector(ui: &mut egui::Ui) {
     fn every_key_used_by_docks_exists() -> Result<(), String> {
         keys_exist(&[
             ("lib.rs", "dock_frame"),
-            ("lib.rs", "workbench_tabs"),
+            ("workbench_dock.rs", "doc_title"),
+            ("workbench_dock.rs", "doc_tip"),
             ("lib.rs", "builds_tab"),
             ("lib.rs", "shortcut_rows"),
             ("lib.rs", "command_tip"),

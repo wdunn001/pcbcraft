@@ -1,0 +1,66 @@
+{
+  "name": "Narrow and wide package samples",
+  "note": "The three package texts with a width in narrow-wide-attributes.json repeat what public distributor pages showed for LM358DR2G, SN74HC595DWR and SN74LV245ADBR when issue 1303 was researched. The text without a width and the listing rows are made up.",
+  "parts": [
+    {
+      "source": "Sample parts",
+      "mpn": "PKG-LM358-N",
+      "manufacturer": "Example Components",
+      "description": "Dual op amp narrow SOIC 8",
+      "kind": "ic",
+      "distributor": "Sample Shop",
+      "sku": "PKG-LM358-N",
+      "stock": 100,
+      "price_breaks": [],
+      "lifecycle": "Active",
+      "datasheet_url": "https://example.invalid/datasheets/pkg-lm358-n.pdf",
+      "product_url": "https://example.invalid/parts/pkg-lm358-n",
+      "retrieved_at": 1790000000
+    },
+    {
+      "source": "Sample parts",
+      "mpn": "PKG-SN74HC595-W",
+      "manufacturer": "Example Components",
+      "description": "Shift register wide SOIC 16",
+      "kind": "ic",
+      "distributor": "Sample Shop",
+      "sku": "PKG-SN74HC595-W",
+      "stock": 100,
+      "price_breaks": [],
+      "lifecycle": "Active",
+      "datasheet_url": "https://example.invalid/datasheets/pkg-sn74hc595-w.pdf",
+      "product_url": "https://example.invalid/parts/pkg-sn74hc595-w",
+      "retrieved_at": 1790000000
+    },
+    {
+      "source": "Sample parts",
+      "mpn": "PKG-SN74LV245",
+      "manufacturer": "Example Components",
+      "description": "Bus transceiver SSOP 20",
+      "kind": "ic",
+      "distributor": "Sample Shop",
+      "sku": "PKG-SN74LV245",
+      "stock": 100,
+      "price_breaks": [],
+      "lifecycle": "Active",
+      "datasheet_url": "https://example.invalid/datasheets/pkg-sn74lv245.pdf",
+      "product_url": "https://example.invalid/parts/pkg-sn74lv245",
+      "retrieved_at": 1790000000
+    },
+    {
+      "source": "Sample parts",
+      "mpn": "PKG-LM358-BARE",
+      "manufacturer": "Example Components",
+      "description": "Dual op amp SOIC 8 no width in text",
+      "kind": "ic",
+      "distributor": "Sample Shop",
+      "sku": "PKG-LM358-BARE",
+      "stock": 100,
+      "price_breaks": [],
+      "lifecycle": "Active",
+      "datasheet_url": "https://example.invalid/datasheets/pkg-lm358-bare.pdf",
+      "product_url": "https://example.invalid/parts/pkg-lm358-bare",
+      "retrieved_at": 1790000000
+    }
+  ]
+}

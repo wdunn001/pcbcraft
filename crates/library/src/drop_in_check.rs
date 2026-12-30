@@ -1,5 +1,7 @@
 //! Read-only drop-in replacement check: footprint, pinout, ratings and lifecycle.
-use crate::listing::{Category, Lifecycle, PartListing, Unit};
+use crate::listing::{
+    Category, Lifecycle, ListingPackageKeyCompare, PartListing, Unit, compare_listing_package_keys,
+};
 use crate::pin_pad_map::auto_fill;
 use crate::{FootprintDefinition, SymbolDefinition};
 use serde::Deserialize;
@@ -311,7 +313,10 @@ fn lifecycle_rank(l: Lifecycle) -> u8 {
 fn footprint_matches(inc: &DropInPart, cand: &DropInPart) -> DropInFinding {
     let (inc_key, cand_key) = (inc.package_key.trim(), cand.package_key.trim());
     if !inc_key.is_empty() && !cand_key.is_empty() {
-        let pass = inc_key == cand_key;
+        let pass = matches!(
+            compare_listing_package_keys(inc_key, cand_key),
+            ListingPackageKeyCompare::Same | ListingPackageKeyCompare::WidthUnknown
+        );
         return finding(
             "footprint",
             pass,

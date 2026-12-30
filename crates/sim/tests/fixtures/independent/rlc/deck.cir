@@ -1,0 +1,6 @@
+* RLC step, independent reference deck
+V1 1 0 PULSE(0 1 0 1n 1n 1 2)
+R1 1 2 1
+L1 2 3 1m
+C1 3 0 1u
+.end

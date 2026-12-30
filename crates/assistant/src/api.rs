@@ -380,10 +380,10 @@ impl Worker {
                     status: Some(ToolStatus::InProgress),
                     output: None,
                 });
-                let (text, failed) = if self.cancelled() {
-                    ("cancelled by the user".to_string(), true)
+                let (text, failed, done_title) = if self.cancelled() {
+                    ("cancelled by the user".to_string(), true, None)
                 } else if let Err(e) = &c.arguments {
-                    (format!("Not run: {e}"), true)
+                    (format!("Not run: {e}"), true, None)
                 } else if mcp.as_deref() == Some(MODEL_TOOL_NAME) {
                     if let Some(r) = &self.retrieval {
                         let query = args
@@ -396,25 +396,30 @@ impl Worker {
                         if !outcome.links.is_empty() {
                             self.emit(Event::Sources(outcome.links));
                         }
-                        (outcome.text, outcome.failed)
+                        let title = retrieval::activity_title(outcome.count);
+                        (outcome.text, outcome.failed, Some(title))
                     } else {
                         (
                             "search_knowledge is not configured on this connection.".into(),
                             true,
+                            None,
                         )
                     }
                 } else if let Some(mcp) = &mcp {
                     match self.call_tool(mcp, args) {
-                        Ok(r) => tool_text(&r),
-                        Err(e) => (e, true),
+                        Ok(r) => {
+                            let (t, f) = tool_text(&r);
+                            (t, f, None)
+                        }
+                        Err(e) => (e, true, None),
                     }
                 } else {
-                    (format!("unknown tool `{}`", c.name), true)
+                    (format!("unknown tool `{}`", c.name), true, None)
                 };
                 let shown: String = text.chars().take(2000).collect();
                 self.emit(Event::Tool {
                     id: tool_id,
-                    title: None,
+                    title: done_title,
                     kind: None,
                     status: Some(if failed {
                         ToolStatus::Failed

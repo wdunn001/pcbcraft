@@ -18,12 +18,14 @@ enum Pending {
     Authenticate,
     SetMode,
     SetModel,
+    SetOption,
 }
 
 /// Variables the agent doesn't inherit: a control token set for the app's own `--control` port
 /// would otherwise reach the agent and outrank the chat endpoint's own token file.
 const ENV_REMOVE: &[&str] = &["PCBCRAFT_CONTROL_TOKEN"];
 
+/// Live conversation with one coding agent over Agent Client Protocol.
 pub struct AcpBackend {
     proc: AgentProcess,
     cwd: std::path::PathBuf,
@@ -35,6 +37,9 @@ pub struct AcpBackend {
     images: bool,
     documents: bool,
     auth: Vec<AuthMethod>,
+    /// The session options that hold the model and the mode, for agents that report them so.
+    model_option: Option<String>,
+    mode_option: Option<String>,
     /// Open permission questions: our key → the agent's request id.
     permissions: HashMap<u64, Value>,
     next_key: u64,
@@ -91,6 +96,8 @@ impl AcpBackend {
             images: false,
             documents: false,
             auth: Vec::new(),
+            model_option: None,
+            mode_option: None,
             permissions: HashMap::new(),
             next_key: 0,
             exited: false,
@@ -115,6 +122,24 @@ impl AcpBackend {
         self.request(Pending::SessionNew, "session/new", params);
     }
 
+    /// Take the model and the mode from a message's session options.
+    fn read_options(&mut self, message: &Value, out: &mut Vec<Event>) {
+        if let Some(option) = protocol::session_option(message, "model") {
+            self.model_option = Some(option.id);
+            out.push(Event::Models {
+                current: option.current,
+                available: option.values,
+            });
+        }
+        if let Some(option) = protocol::session_option(message, "mode") {
+            self.mode_option = Some(option.id);
+            out.push(Event::Modes {
+                current: option.current,
+                available: option.values.into_iter().map(|v| (v.id, v.name)).collect(),
+            });
+        }
+    }
+
     fn handle(&mut self, msg: Incoming, out: &mut Vec<Event>) {
         match msg {
             Incoming::Reply { id, result } => {
@@ -133,12 +158,15 @@ impl AcpBackend {
                         match v.get("sessionId").and_then(Value::as_str) {
                             Some(s) => {
                                 self.session = Some(s.to_string());
+                                self.model_option = None;
+                                self.mode_option = None;
                                 if let Some((current, available)) = protocol::modes(&v) {
                                     out.push(Event::Modes { current, available });
                                 }
                                 if let Some((current, available)) = protocol::models(&v) {
                                     out.push(Event::Models { current, available });
                                 }
+                                self.read_options(&v, out);
                                 out.push(Event::Documents(self.documents));
                                 out.push(Event::Ready {
                                     agent: self.agent.clone(),
@@ -161,6 +189,8 @@ impl AcpBackend {
                     // Signed in: try the session again.
                     (Pending::Authenticate, Ok(_)) => self.new_session(),
                     (Pending::SetMode | Pending::SetModel, Ok(_)) => {}
+                    // The reply lists the options again: one choice can change another.
+                    (Pending::SetOption, Ok(v)) => self.read_options(&v, out),
                     (what, Err((code, message))) => {
                         let auth = code == protocol::AUTH_REQUIRED
                             || message.to_ascii_lowercase().contains("auth");
@@ -222,6 +252,7 @@ impl AcpBackend {
                 current: m,
                 available: Vec::new(),
             }),
+            Incoming::OptionsChanged(update) => self.read_options(&update, out),
             Incoming::Unsupported { rpc, method } => {
                 self.proc.send(&protocol::reply_error(
                     rpc,
@@ -306,7 +337,13 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_mode(&mut self, mode: &str) {
-        if let Some(s) = self.session.clone() {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if let Some(option) = &self.mode_option {
+            let params = protocol::set_option_params(&s, option, mode);
+            self.request(Pending::SetOption, "session/set_config_option", params);
+        } else {
             self.request(
                 Pending::SetMode,
                 "session/set_mode",
@@ -316,7 +353,13 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_model(&mut self, model: &str) {
-        if let Some(s) = self.session.clone() {
+        let Some(s) = self.session.clone() else {
+            return;
+        };
+        if let Some(option) = &self.model_option {
+            let params = protocol::set_option_params(&s, option, model);
+            self.request(Pending::SetOption, "session/set_config_option", params);
+        } else {
             self.request(
                 Pending::SetModel,
                 "session/set_model",
@@ -396,4 +439,55 @@ pub fn test_agent(argv: &[String], cwd: &std::path::Path) -> Result<String, Stri
     });
     p.shutdown(true);
     result
+}
+
+#[cfg(test)]
+mod resolve_cli_tests {
+    use super::resolve_cli;
+
+    #[test]
+    fn missing_cli_next_to_the_app_is_refused_with_the_expected_sentence() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-cli-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let fake_app = dir.join(if cfg!(windows) {
+            "pcbcraft.exe"
+        } else {
+            "pcbcraft"
+        });
+        std::fs::write(&fake_app, []).map_err(|e| e.to_string())?;
+        let err = match resolve_cli(&fake_app) {
+            Ok(_) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("cli should be missing".into());
+            }
+            Err(e) => e,
+        };
+        assert_eq!(err, "pcbcraft-cli was not found beside the app");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn cli_beside_the_app_is_found() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-cli-present-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let fake_app = dir.join(if cfg!(windows) {
+            "pcbcraft.exe"
+        } else {
+            "pcbcraft"
+        });
+        std::fs::write(&fake_app, []).map_err(|e| e.to_string())?;
+        let cli_name = if cfg!(windows) {
+            "pcbcraft-cli.exe"
+        } else {
+            "pcbcraft-cli"
+        };
+        std::fs::write(dir.join(cli_name), []).map_err(|e| e.to_string())?;
+        let cli = resolve_cli(&fake_app)?;
+        assert_eq!(cli, dir.join(cli_name));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }

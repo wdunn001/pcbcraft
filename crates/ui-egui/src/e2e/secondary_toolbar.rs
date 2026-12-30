@@ -69,11 +69,21 @@ fn toolbar_control_enabled(
     }))
 }
 
+/// Accessible names of the controls on the tool bar.
 fn toolbar_control_names(ctx: &egui::Context, app: &mut App) -> Result<Vec<String>, String> {
     let bar = tool_bar_rect(ctx)?;
+    control_names_in(ctx, app, bar)
+}
+
+/// Accessible names of the controls whose centre lies inside `area`.
+fn control_names_in(
+    ctx: &egui::Context,
+    app: &mut App,
+    area: egui::Rect,
+) -> Result<Vec<String>, String> {
     let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
     let Some(update) = &out.platform_output.accesskit_update else {
-        return Err("no accessibility tree for the tool bar".to_string());
+        return Err("the window has no accessibility tree".to_string());
     };
     let mut names = Vec::new();
     for (_, node) in &update.nodes {
@@ -83,8 +93,8 @@ fn toolbar_control_names(ctx: &egui::Context, app: &mut App) -> Result<Vec<Strin
         let Some(b) = node.bounds() else {
             continue;
         };
-        let center_y = ((b.y0 + b.y1) / 2.0) as f32;
-        if center_y < bar.top() || center_y > bar.bottom() {
+        let center = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        if !area.contains(center) {
             continue;
         }
         if let Some(name) = node.label()
@@ -161,17 +171,43 @@ fn files_tab_shows_correct_tools() -> Result<(), String> {
 fn three_d_tab_shows_correct_tools() -> Result<(), String> {
     let (ctx, mut app) = sample_app();
     app.change_tab(Tab::Board3d);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let names = toolbar_control_names(&ctx, &mut app)?;
+    // The floating controls are placed on the viewport of the frame before.
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let on_bar = toolbar_control_names(&ctx, &mut app)?;
     for want in [
         t!("board.board3d.show_parts"),
         t!("board.board3d.show_silk"),
-        t!("board.board3d.show_mask"),
         t!("board.board3d.show_copper"),
+        t!("board.board3d.show_mask"),
+        t!("board.board3d.part_marking"),
     ] {
         assert!(
-            names.contains(&want),
-            "the 3D tool bar lists layer visibility {want}: {names:?}"
+            on_bar.contains(&want),
+            "the 3D tool bar has a control named {want}: {on_bar:?}"
+        );
+    }
+    // The view controls float on the board view and are not repeated on the bar.
+    let viewport = app.view3d.rect;
+    let on_view = control_names_in(&ctx, &mut app, viewport)?;
+    for want in [
+        t!("board.board3d.view_angle"),
+        t!("workspace.turn"),
+        t!("board.canvas.zoom_out"),
+        t!("board.canvas.zoom_in"),
+        t!("board.board3d.fit_view"),
+    ] {
+        // The angle switch adds its position to its name: "3D view, 1 of 4".
+        let numbered = format!("{want}, ");
+        let named = |name: &String| *name == want || name.starts_with(&numbered);
+        assert!(
+            on_view.iter().any(named),
+            "the 3D view has a control named {want}: {on_view:?}"
+        );
+        assert!(
+            !on_bar.iter().any(named),
+            "{want} is on the 3D view, not on the tool bar: {on_bar:?}"
         );
     }
     Ok(())

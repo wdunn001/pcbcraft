@@ -203,6 +203,22 @@ impl App {
                     },
                 );
                 self.preferences.ui_scale = a11y::clamp_ui_scale((percent / 100.0) as f32);
+                let name = t!("prefs.high_contrast");
+                form_row(
+                    ui,
+                    FormWidth::Page,
+                    &name,
+                    Some(&t!("prefs.high_contrast.hint")),
+                    None,
+                    |ui| {
+                        checkbox(
+                            ui,
+                            &mut self.preferences.high_contrast,
+                            &name,
+                            &t!("prefs.high_contrast.tip"),
+                        );
+                    },
+                );
                 let name = t!("prefs.motion");
                 form_row(
                     ui,

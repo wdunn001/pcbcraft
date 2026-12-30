@@ -18,6 +18,9 @@
 )]
 #![warn(missing_docs)]
 mod a11y;
+mod agent_access;
+#[cfg(not(target_arch = "wasm32"))]
+mod ai_apps;
 mod analyze;
 mod arrange;
 mod art_layer_panel;
@@ -55,6 +58,8 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod help_reference;
+mod help_reference_calc;
 mod hover_affordance;
 mod icons;
 mod impedance_panel;
@@ -104,7 +109,9 @@ mod page_part;
 mod page_scope;
 mod pages;
 mod palette;
+mod part_draft;
 mod part_record_ui;
+mod part_service_ui;
 mod parts_table;
 mod parts_table_layout;
 mod parts_table_variant;
@@ -130,6 +137,7 @@ mod schematic_port;
 mod selection;
 mod setup_wizard;
 mod shape_preview;
+mod shared_library;
 mod sheet_dimension_tool;
 mod sheet_instances_ui;
 mod sheet_lit;
@@ -164,6 +172,7 @@ mod via_tool;
 mod wall_clock;
 mod webfs;
 mod wire_canvas;
+mod workbench_dock;
 mod workspace;
 use crate::a11y::Named;
 use egui::{Align2, Color32, FontId, Rect, Stroke, Vec2};
@@ -986,6 +995,9 @@ struct Preferences {
     /// When on, placing an open-library part also fetches its 3D model into the local cache.
     #[serde(default)]
     fetch_open_library_3d: bool,
+    /// Git repositories of shared parts, asked in this order before anything else.
+    #[serde(default = "shared_library::first_libraries")]
+    shared_libraries: Vec<String>,
     /// Region layout per workspace id; missing means the workspace default.
     #[serde(default)]
     layouts: std::collections::BTreeMap<String, workspace::RegionLayout>,
@@ -1010,6 +1022,9 @@ struct Preferences {
     /// Interface scale, 0.75 to 2.0; 1.0 is normal size.
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
+    /// Stronger text, borders and focus ring for low vision.
+    #[serde(default)]
+    high_contrast: bool,
     /// Cut routed corners at 45 degrees; off allows right-angle corners.
     #[serde(default = "default_true")]
     chamfer_corners: bool,
@@ -1040,6 +1055,9 @@ struct Preferences {
     /// Changes one message may make before the model is told to stop.
     #[serde(default = "default_turn_limit")]
     assistant_turn_limit: u32,
+    /// Optional knowledge retrieval endpoint (key in the keychain under id `retrieval`).
+    #[serde(default)]
+    assistant_retrieval: Option<pcbcraft_assistant::RetrievalConfig>,
     #[serde(default = "default_keymap_profile")]
     active_keymap_profile: String,
     #[serde(default = "default_keymap_profiles")]
@@ -1084,6 +1102,21 @@ struct Preferences {
     /// Show vendor and marketplace features; off hides every such control.
     #[serde(default)]
     vendor_integrations_enabled: bool,
+    /// Let AI agents on this computer edit the open design (see `agent_access`).
+    #[serde(default)]
+    let_agents_connect: bool,
+    /// Add our entry to the AI assistants on this computer when the app starts (see `ai_apps`).
+    #[serde(default = "default_true")]
+    connect_ai_apps: bool,
+    /// Assistants the person disconnected; a start leaves them alone.
+    #[serde(default)]
+    ai_apps_left_out: Vec<String>,
+    /// Assistants already named in a message, so each is named once.
+    #[serde(default)]
+    ai_apps_announced: Vec<String>,
+    /// An entry could not be taken out when the setting was turned off; the next start tries again.
+    #[serde(default)]
+    ai_apps_remove_again: bool,
 }
 fn default_units() -> String {
     "mm".into()
@@ -1133,6 +1166,7 @@ impl Default for Preferences {
             left_tab: 0,
             library_favourites: Vec::new(),
             fetch_open_library_3d: false,
+            shared_libraries: shared_library::first_libraries(),
             layouts: std::collections::BTreeMap::new(),
             language: default_language(),
             recent_files: Default::default(),
@@ -1141,6 +1175,7 @@ impl Default for Preferences {
             reduced_motion: motion::os_prefers_reduced_motion(),
             minimap: Default::default(),
             ui_scale: a11y::DEFAULT_UI_SCALE,
+            high_contrast: false,
             chamfer_corners: true,
             route_shove: false,
             single_key_shortcuts: true,
@@ -1151,6 +1186,7 @@ impl Default for Preferences {
             assistant_modes: Default::default(),
             assistant_always_allow: Default::default(),
             assistant_turn_limit: default_turn_limit(),
+            assistant_retrieval: None,
             active_keymap_profile: default_keymap_profile(),
             keymap_profiles: default_keymap_profiles(),
             modifiers: Default::default(),
@@ -1166,6 +1202,11 @@ impl Default for Preferences {
             library_sources_off: Vec::new(),
             plugin_root: String::new(),
             vendor_integrations_enabled: false,
+            let_agents_connect: false,
+            connect_ai_apps: true,
+            ai_apps_left_out: vec![],
+            ai_apps_announced: vec![],
+            ai_apps_remove_again: false,
         }
     }
 }
@@ -1582,6 +1623,11 @@ pub struct App {
     project_settings: project_settings::State,
     /// The Edit > Preferences dialog.
     prefs_ui: preferences::State,
+    /// The channel for AI agents on this computer.
+    agent_access: agent_access::State,
+    /// The AI assistants on this computer and their window.
+    #[cfg(not(target_arch = "wasm32"))]
+    ai_apps: ai_apps::State,
     /// Board checks running away from the frame (see `board_check`).
     board_check: Option<board_check::Pending>,
     /// While set, a refresh that would run the board checks from scratch starts a worker.
@@ -1590,6 +1636,8 @@ pub struct App {
     repaint: Option<egui::Context>,
     /// Optional workspace tabs the user closed; the + menu reopens them.
     closed_tabs: Vec<Tab>,
+    /// Open workbench documents in the central dock.
+    documents: egui_dock::DockState<workbench_dock::Doc>,
     notes_thick: f64,
     notes_er: f64,
     net_editor: Option<pcbcraft_doc::Id>,
@@ -1635,6 +1683,9 @@ pub struct App {
     /// Apply protocol template for nets picked in the Layers tree.
     protocol_template: protocol_template_dialog::State,
     distributor_place: distributor_place::State,
+    part_draft: part_draft::State,
+    /// Shared part libraries: their window and files waiting to be written.
+    shared_library: shared_library::State,
     setup_wizard: setup_wizard::State,
     fabrication_export_confirm: fabrication_export_confirm::State,
     /// Skips one fabrication confirm round trip for a dialog export.
@@ -1703,6 +1754,7 @@ pub struct App {
     command_open: bool,
     command_query: String,
     shortcuts_open: bool,
+    help_reference: help_reference::State,
     binding_capture: Option<keymap::KeyAction>,
     profile_name_draft: String,
     profile_import_text: String,
@@ -2360,6 +2412,12 @@ impl App {
         }
         let show_home = capture.is_none();
         let mut app = Self::create(session, preferences, capture, tab);
+        if let Some(text) = cc
+            .storage
+            .and_then(|s| s.get_string(part_draft::STORAGE_KEY))
+        {
+            app.part_draft.load(&text);
+        }
         app.home_open = show_home && app.project.components.is_empty();
         app.recovery_open = app.capture.is_none() && !app.recovery_offer.is_empty();
         browser_recovery::apply_browser_recovery_banner(&mut app, cc.storage);
@@ -2420,6 +2478,20 @@ impl App {
         } else {
             tab
         };
+        let initial_tab = match tab {
+            Some("pcb" | "layout") => Tab::Pcb,
+            Some("files") => Tab::Files,
+            Some("library") => Tab::Library,
+            Some("analyze" | "rules") => Tab::Analyze,
+            Some("settings") => Tab::Settings,
+            Some("plots") => Tab::PlotFiles,
+            Some("3d") => Tab::Board3d,
+            // Names of the old Libraries page: it is the Library tab now.
+            Some("libraries" | "project-library" | "symbol-editor" | "footprint-editor") => {
+                Tab::Library
+            }
+            _ => Tab::Schematic,
+        };
         let tour = {
             let tours = tour::data::embedded_for_shell();
             let mut catalog = Vec::new();
@@ -2447,20 +2519,7 @@ impl App {
             project,
             revision: u64::MAX,
             checks: json!({}),
-            tab: match tab {
-                Some("pcb" | "layout") => Tab::Pcb,
-                Some("files") => Tab::Files,
-                Some("library") => Tab::Library,
-                Some("analyze" | "rules") => Tab::Analyze,
-                Some("settings") => Tab::Settings,
-                Some("plots") => Tab::PlotFiles,
-                Some("3d") => Tab::Board3d,
-                // Names of the old Libraries page: it is the Library tab now.
-                Some("libraries" | "project-library" | "symbol-editor" | "footprint-editor") => {
-                    Tab::Library
-                }
-                _ => Tab::Schematic,
-            },
+            tab: initial_tab,
             tool: Tool::Select,
             selected: None,
             subject: selection::Selection::Empty,
@@ -2560,10 +2619,14 @@ impl App {
             stack_edit: None,
             project_settings: Default::default(),
             prefs_ui: Default::default(),
+            agent_access: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ai_apps: Default::default(),
             board_check: None,
             defer_checks: false,
             repaint: None,
             closed_tabs: Vec::new(),
+            documents: workbench_dock::initial_dock_state(initial_tab),
             notes_thick: 1.6,
             notes_er: 4.4,
             net_editor: None,
@@ -2608,6 +2671,8 @@ impl App {
             rules_dialog: rules_dialog::State::default(),
             protocol_template: protocol_template_dialog::State::default(),
             distributor_place: distributor_place::State::default(),
+            part_draft: part_draft::State::default(),
+            shared_library: Default::default(),
             setup_wizard: setup_wizard::State::default(),
             fabrication_export_confirm: fabrication_export_confirm::State::default(),
             fabrication_export_skip_confirm: false,
@@ -2673,6 +2738,7 @@ impl App {
             command_open: false,
             command_query: String::new(),
             shortcuts_open: false,
+            help_reference: help_reference::State::default(),
             about_open: false,
             command_focus: false,
             command_index: 0,
@@ -2756,6 +2822,7 @@ impl App {
         self.about_open
             || self.shortcuts_open
             || self.command_open
+            || self.help_reference.open
             || self.compare_open
             || self.renumber_open
             || self.sheet_instances_ui.repeat_open
@@ -2764,6 +2831,7 @@ impl App {
             || self.rules_dialog.open
             || self.protocol_template.open
             || self.distributor_place.draft.is_some()
+            || self.part_draft.open.is_some()
             || self.edit.dialog.open
             || self.edit.dialog.preview_open
     }
@@ -3238,6 +3306,14 @@ impl App {
     fn accent(&self) -> Color32 {
         self.colours().accent
     }
+    /// Colour of the keyboard focus ring around shell controls.
+    pub(crate) fn focus_ring_colour(&self) -> Color32 {
+        if self.preferences.high_contrast {
+            theme::Tokens::for_appearance(self.preferences.dark, true).text
+        } else {
+            self.accent()
+        }
+    }
     /// Panel fill colour from the active theme.
     fn surface(&self) -> Color32 {
         self.colours().surface
@@ -3416,6 +3492,17 @@ impl App {
         self.tool = Tool::Select;
         self.drag = None;
         self.load_properties();
+    }
+
+    /// Paints one central workbench document: a workspace page or Settings.
+    fn document_page(&mut self, ui: &mut egui::Ui, tab: Tab) {
+        self.page_left = ui.max_rect().left();
+        if let Some(workspace) = workspace::workspace_for(tab) {
+            workspace.center(self, ui);
+        } else if tab == Tab::Settings {
+            egui::ScrollArea::vertical()
+                .show(ui, |ui| Self::margined(ui, |ui| self.settings_tab(ui)));
+        }
     }
     /// True while the sheet row `row` (`symbols`, `power`, `drawing` or
     /// `title`) of page `page` is not hidden in the Layers tree.
@@ -4035,6 +4122,9 @@ impl App {
             KeyAction::ToggleShortcutsHelp => {
                 self.shortcuts_open = !self.shortcuts_open;
             }
+            KeyAction::HelpReference => {
+                self.toggle_help_reference(true);
+            }
             KeyAction::SymbolPalette => {
                 self.palette = true;
             }
@@ -4068,11 +4158,13 @@ impl App {
                 }
             }
             KeyAction::ReturnToSelect => {
+                self.cancel_canvas_pointer_drag();
                 self.cancel_schematic_gestures();
                 self.tool = Tool::Select;
                 self.drag = None;
                 self.palette = false;
                 self.shortcuts_open = false;
+                self.help_reference.open = false;
                 self.binding_capture = None;
                 self.canvas_menu = None;
                 self.edit.box_from = None;
@@ -4315,7 +4407,10 @@ impl App {
             fonts::install(ctx);
             ctx.data_mut(|d| d.insert_temp(fonts_key, true));
         }
-        theme::apply(ctx, &theme::Tokens::for_dark(self.preferences.dark));
+        theme::apply(
+            ctx,
+            &theme::Tokens::for_appearance(self.preferences.dark, self.preferences.high_contrast),
+        );
         let reduced = self.preferences.reduced_motion;
         ctx.style_mut_of(ctx.theme(), |s| {
             s.spacing.interact_size = Vec2::new(40.0, Self::MIN_TARGET);
@@ -4369,96 +4464,6 @@ impl App {
                     ui.horizontal_wrapped(bar);
                 }
             });
-    }
-    /// The tab row: Files, Schematic, Layout, Analyze, Manufacture and Library, left-aligned
-    /// with the active tab underlined. Rules and Settings are reached from the
-    /// File, Edit and View menus; Findings from View and the status bar counts.
-    fn workbench_tabs(&mut self, ui: &mut egui::Ui) {
-        const TAB_ANCHORS: [&str; 6] = [
-            "shell.tab.files",
-            "shell.tab.schematic",
-            "shell.tab.layout",
-            "shell.tab.analyze",
-            "shell.tab.manufacture",
-            "shell.tab.library",
-        ];
-        let shown: [(Tab, String); 6] = [
-            (Tab::Files, t!("docks.workbench_tabs.files")),
-            (Tab::Schematic, t!("docks.workbench_tabs.schematic")),
-            (Tab::Pcb, t!("docks.workbench_tabs.layout")),
-            (Tab::Analyze, t!("docks.workbench_tabs.analyze")),
-            (Tab::PlotFiles, t!("docks.workbench_tabs.manufacture")),
-            (Tab::Library, t!("docks.workbench_tabs.library")),
-        ];
-        let tokens = theme::tokens(ui.ctx());
-        let labels: Vec<(Tab, String, String)> = shown
-            .iter()
-            .map(|(tab, label)| {
-                (
-                    *tab,
-                    label.clone(),
-                    t!(
-                        "docks.workbench_tabs.switch_to_the_label_view2",
-                        label = label
-                    ),
-                )
-            })
-            .collect();
-        let mut current = labels
-            .iter()
-            .position(|(tab, ..)| {
-                self.tab == *tab || (*tab == Tab::Pcb && self.tab == Tab::Board3d)
-            })
-            .unwrap_or(usize::MAX);
-        let was = current;
-        let mut items: Vec<ui_kit::tab_bar::TabItem<'_>> = labels
-            .iter()
-            .map(|(_, label, tip)| ui_kit::tab_bar::TabItem::new(label, tip))
-            .collect();
-        let mut tab_anchors: Vec<&str> = TAB_ANCHORS.to_vec();
-        if self.shell_rtl {
-            items.reverse();
-            tab_anchors.reverse();
-        }
-        let bar_index = if current == usize::MAX {
-            usize::MAX
-        } else {
-            shell_layout::mirror_tab_index(self.shell_rtl, items.len(), current)
-        };
-        egui::Panel::top("tab-nav")
-            .exact_size(theme::BAR_HEIGHT)
-            .frame(
-                egui::Frame::NONE
-                    .fill(tokens.ground)
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
-            )
-            .show(ui, |ui| {
-                // Another page (Rules, Settings) leaves `current` past the end: no tab is active.
-                let mut index = bar_index;
-                let response = ui_kit::tab_bar::tab_bar(
-                    ui,
-                    "workbench-tabs",
-                    &mut index,
-                    &items,
-                    ui_kit::tab_bar::TabSize::Nav,
-                    Some(&tab_anchors),
-                );
-                if response.changed() && index != usize::MAX {
-                    current = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), index);
-                }
-            });
-        if current != was
-            && let Some((tab, ..)) = labels.get(current)
-        {
-            // The Layout workspace remembers whether it was in 3D.
-            let remembered_3d = *tab == Tab::Pcb
-                && self
-                    .preferences
-                    .layouts
-                    .get("layout")
-                    .is_some_and(|l| l.view_3d);
-            self.change_tab(if remembered_3d { Tab::Board3d } else { *tab });
-        }
     }
     /// The welcome overlay: start a design, run the wizard or open a path.
     ///
@@ -5198,6 +5203,7 @@ impl App {
                     ui.close();
                 }
             }
+            self.reopen_document_buttons(ui);
             if ui
                 .button(t!("menu.view.reset_layout"))
                 .on_hover_text(t!("menu.view.reset_layout.tip"))
@@ -5263,6 +5269,25 @@ impl App {
                 self.command_open = !self.command_open;
                 self.command_focus = self.command_open;
                 self.command_index = 0;
+            }
+            if ui
+                .button(t!("menu.help.reference"))
+                .on_hover_text(t!("menu.help.reference.tip"))
+                .clicked()
+            {
+                self.help_reference.open = true;
+                self.help_reference.focus = true;
+                self.help_reference.view = help_reference::View::Browse;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.browser
+                && ui
+                    .button(t!("menu.help.connect_ai"))
+                    .on_hover_text(t!("menu.help.connect_ai.tip"))
+                    .clicked()
+            {
+                self.open_ai_apps();
+                ui.close();
             }
             let tours = ui.menu_button(t!("menu.help.tours"), |ui| {
                 if self.browser {
@@ -5472,13 +5497,18 @@ impl App {
         let response = egui::Frame::NONE
             .inner_margin(egui::Margin::symmetric(8, 0))
             .show(ui, |ui| {
+                let mut pick = None;
                 ui_kit::tab_bar::tab_bar(
                     ui,
                     "left-aside-tabs",
                     &mut current,
                     &items,
                     ui_kit::tab_bar::TabSize::Aside,
-                    Some(&region_refs),
+                    ui_kit::tab_bar::TabBarExtras {
+                        tour_anchors: Some(&region_refs),
+                        context_pick: &mut pick,
+                        context_menu: None,
+                    },
                 )
             })
             .inner;
@@ -7373,13 +7403,14 @@ impl App {
             }
             let logical = usize::from(self.preferences.aside_lower_tab);
             let mut index = shell_layout::mirror_tab_index(self.shell_rtl, items.len(), logical);
+            let mut pick = None;
             let response = ui_kit::tab_bar::tab_bar(
                 ui,
                 "right-aside-tabs",
                 &mut index,
                 &items,
                 ui_kit::tab_bar::TabSize::Aside,
-                None,
+                ui_kit::tab_bar::TabBarExtras::minimal(&mut pick),
             );
             if response.changed() {
                 self.preferences.aside_lower_tab =
@@ -7804,7 +7835,7 @@ impl App {
                         let layer = self.route_layer_status();
                         let tip = t!("board.footer.key_cursor_xy_mm.tip");
                         let cursor = status_item(ui, None, &text, &tip, false);
-                        status_item(ui, None, &layer, &t!("view.layer_status.tip"), false);
+                        status_item(ui, None, &layer, &t!("board.footer.route_layer.tip"), false);
                         a11y::announce_status(ui.ctx(), &cursor, &text);
                     } else if !matches!(self.tool, Tool::Select) {
                         status_item(
@@ -7885,6 +7916,7 @@ impl App {
             edge.top() + theme::BORDER / 2.0,
             egui::Stroke::new(theme::BORDER, tokens.line),
         );
+        help_reference::render(self, ui);
         if self.command_open {
             egui::Panel::bottom("commands")
                 .frame(Self::dock_frame(ui.style()))
@@ -7892,7 +7924,7 @@ impl App {
                 .default_size(220.0)
                 .show(ui, |ui| {
                     let query = self.command_query.clone();
-                    let matches: Vec<_> = pcbcraft_engine::commands()
+                    let mut matches: Vec<_> = pcbcraft_engine::commands()
                         .into_iter()
                         .chain(std::iter::once(board_side::view_command()))
                         .chain(library_workspace::sources::view_commands())
@@ -7902,6 +7934,18 @@ impl App {
                                 || fuzzy_match(&query, spec.description)
                         })
                         .collect();
+                    if !query.is_empty() {
+                        // Stable sort: the exact id first, then id matches, then description-only matches.
+                        matches.sort_by_key(|spec| {
+                            if spec.id.eq_ignore_ascii_case(&query) {
+                                0u8
+                            } else if fuzzy_match(&query, spec.id) {
+                                1
+                            } else {
+                                2
+                            }
+                        });
+                    }
                     ui.set_width(ui.available_width());
                     let row_w = ui.available_width();
                     ui.label(crate::fonts::caption(t!("board.footer.search")).color(self.accent()));
@@ -8610,19 +8654,24 @@ impl App {
         self.browser_recovery_store_warning_banner(ui);
         self.footer(ui);
         self.renumber_window(&ctx);
+        self.dock_import_conflict_frame(&ctx);
         self.repeat_layout_window(&ctx);
         self.design_block_windows(&ctx);
         self.rules_dialog_window(&ctx);
         self.protocol_template_dialog_window(&ctx);
         self.distributor_place_window(&ctx);
+        self.part_draft_window(&ctx);
+        self.shared_window(&ctx);
         self.online_update_dialog_window(&ctx);
         self.recovery_window(ui);
         self.setup_wizard_window(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ai_apps_window(&ctx);
         self.fabrication_export_confirm_window(&ctx);
         if self.home_open {
             self.start_home(ui);
         } else {
-            self.workbench_tabs(ui);
+            self.show_document_tab_nav(ui);
             self.toolbar_panel(ui);
             self.browser(ui);
             self.inspector(ui);
@@ -8633,18 +8682,10 @@ impl App {
                         self.view3d_viewport_chrome(ui.ctx(), self.view3d.rect);
                     }
                     self.bottom_sheet(ui);
-                    self.page_left = ui.max_rect().left();
-                    if let Some(workspace) = workspace::workspace_for(self.tab) {
-                        workspace.center(self, ui);
-                    } else {
-                        if self.tab == Tab::Settings {
-                            egui::ScrollArea::vertical()
-                                .show(ui, |ui| Self::margined(ui, |ui| self.settings_tab(ui)));
-                        }
-                    }
+                    self.show_document_dock(ui);
                 });
         }
-        a11y::paint_focus_ring(&ctx, self.accent());
+        a11y::paint_focus_ring(&ctx, self.focus_ring_colour());
         let muted = self.muted();
         let accent = self.accent();
         tour::paint_offers(
@@ -8661,6 +8702,13 @@ impl App {
     }
 }
 impl eframe::App for App {
+    /// eframe hook: runs before each frame and while the window is hidden, so an agent's call is
+    /// answered with the window behind others.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.ai_apps_tick(ctx);
+        self.agent_access_tick(ctx);
+    }
     /// eframe hook: each painted frame runs `show`.
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.show(ui);
@@ -8671,6 +8719,7 @@ impl eframe::App for App {
     /// Persist preferences, assistant chat and browser recovery when applicable.
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "preferences", &self.preferences);
+        storage.set_string(part_draft::STORAGE_KEY, self.part_draft.store());
         self.assistant_save();
         if self.browser_recovery_forget {
             storage.remove_string("recovery");
@@ -9636,25 +9685,17 @@ mod tests {
     ///
     /// # Rules
     /// - A test session has no folder. Tests must not write the real config, cache or data folders.
-    /// - A child process runs the stories in `COVERED` with empty sentinel folders.
+    /// - A child process runs the stories of the `covered` name filters with empty sentinel folders.
+    /// - The library stories have a child of their own, so neither child has to run them all.
     /// - A source scan fails when a new file names those folders.
     ///
     /// # Do not
-    /// - Add a story that writes on disk without listing its module in `COVERED`.
-    #[test]
-    fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
+    /// - Add a story that writes on disk without listing its module in one of the two tests below.
+    fn stories_leave_the_real_folders_untouched(
+        part: &str,
+        covered: &[&str],
+    ) -> Result<(), String> {
         const INNER: &str = "PCBCRAFT_CONFIG_PROOF_INNER";
-        /// Name filters of the stories the child runs.
-        const COVERED: [&str; 8] = [
-            "e2e::board3d",
-            "e2e::files_home",
-            "e2e::settings",
-            "e2e::library::",
-            "e2e::library_dock",
-            "e2e::datasheet",
-            "e2e::online",
-            "e2e::tours_progress",
-        ];
         if std::env::var_os(INNER).is_some() {
             return Ok(());
         }
@@ -9671,7 +9712,8 @@ mod tests {
                 }
             }
         }
-        let root = std::env::temp_dir().join(format!("pcbcraft-sentinel-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("pcbcraft-sentinel-{}-{part}", std::process::id()));
         let sentinel = |name: &str| -> Result<std::path::PathBuf, String> {
             let folder = root.join(name);
             std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -9686,11 +9728,8 @@ mod tests {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let run = std::process::Command::new(exe)
             .args(["--test-threads=8"])
-            .args(COVERED)
-            .args([
-                "--skip",
-                "the_ui_suite_leaves_the_real_configuration_folder_untouched",
-            ])
+            .args(covered)
+            .args(["--skip", "the_real_configuration_folder_untouched"])
             .env(INNER, "1")
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &config)
@@ -9727,6 +9766,29 @@ mod tests {
             tail.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
         Ok(())
+    }
+
+    #[test]
+    fn the_ui_suite_leaves_the_real_configuration_folder_untouched() -> Result<(), String> {
+        stories_leave_the_real_folders_untouched(
+            "suite",
+            &[
+                "e2e::board3d",
+                "e2e::files_home",
+                "e2e::settings",
+                "e2e::datasheet",
+                "e2e::online",
+                "e2e::tours_progress",
+            ],
+        )
+    }
+
+    #[test]
+    fn the_library_stories_leave_the_real_configuration_folder_untouched() -> Result<(), String> {
+        stories_leave_the_real_folders_untouched(
+            "library",
+            &["e2e::library::", "e2e::library_dock"],
+        )
     }
 
     /// The folders of the real user are named in two places only: the open-library
@@ -9872,7 +9934,11 @@ mod tests {
             ),
             (Tool::Route(None), "first pad"),
             (
-                Tool::Route(Some(route_drag::RouteEnd::Pad(1, "1".into()))),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(
+                    1,
+                    "1".into(),
+                    Point::default(),
+                ))),
                 "second pad",
             ),
             (Tool::Move, "drop"),
@@ -9944,7 +10010,7 @@ mod tests {
         app.canvas_click(from, 1.0);
         assert!(
             matches!(&app.tool,
-                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad))) if *id == 10 && pad == "1"),
+                Tool::Route(Some(route_drag::RouteEnd::Pad(id, pad, _))) if *id == 10 && pad == "1"),
             "clicking a pad starts a track: {:?}",
             app.tool
         );
@@ -10070,7 +10136,7 @@ mod tests {
         // Press on the pad and the pad still wins, so nothing regressed.
         assert!(
             matches!(app.pick_route_end(pad, 8.0),
-                Some(route_drag::RouteEnd::Pad(id, ref n)) if id == 10 && n == "1"),
+                Some(route_drag::RouteEnd::Pad(id, ref n, _)) if id == 10 && n == "1"),
             "the nearer pad still wins: {:?}",
             app.pick_route_end(pad, 8.0)
         );

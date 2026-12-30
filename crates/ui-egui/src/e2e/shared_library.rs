@@ -1,0 +1,255 @@
+//! Stories for shared part libraries. The repository is written here and answers over the same
+//! transport as the open library; no story reaches a host.
+use super::super::*;
+use super::part_draft::{found, ina180, pick};
+use super::support::*;
+use crate::distributor_place::{FootPick, SymbolPick};
+use pcbcraft_library::open_library::{FetchError, Fetcher};
+use pcbcraft_mcp::MemHost;
+use std::collections::BTreeMap;
+
+const RECORD: &str = include_str!("../../../library/fixtures/shared_parts/part.json");
+const SYMBOL: &str = include_str!("../../../library/fixtures/shared_parts/opa1.kicad_sym");
+const FOOTPRINT: &str = include_str!("../../../library/fixtures/shared_parts/sot-23-5.kicad_mod");
+const LIBRARY: &str = "https://raw.githubusercontent.com/wdunn001/pcbcraft-parts/main";
+
+/// A repository with one part.
+struct OnePart(BTreeMap<String, String>);
+
+/// Contract: crates/library/src/open_library.rs
+impl Fetcher for OnePart {
+    fn get(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        match self.0.get(url) {
+            Some(text) => Ok(text.clone().into_bytes()),
+            None => Err(FetchError::NotFound),
+        }
+    }
+}
+
+/// The repository, holding the part under `number`.
+fn repository(number: &str) -> Box<OnePart> {
+    let folder = "parts/texas-instruments/one";
+    let index = json!({"version": 1, "parts": [{
+        "manufacturer": "Texas Instruments", "part_number": number,
+        "packages": ["SOT-23-5"], "state": "generated", "path": folder,
+        "symbol": "one.kicad_sym", "footprint": "one.kicad_mod", "sha256": "1",
+    }]});
+    Box::new(OnePart(BTreeMap::from([
+        (format!("{LIBRARY}/index.json"), index.to_string()),
+        (
+            format!("{LIBRARY}/{folder}/part.json"),
+            RECORD.replace("SM-OPA1", number),
+        ),
+        (
+            format!("{LIBRARY}/{folder}/one.kicad_sym"),
+            SYMBOL.to_owned(),
+        ),
+        (
+            format!("{LIBRARY}/{folder}/one.kicad_mod"),
+            FOOTPRINT.to_owned(),
+        ),
+    ])))
+}
+
+/// The place dialog for the INA180 with the shared library's answer in.
+fn asked(number: &str) -> Result<(egui::Context, App), String> {
+    let (ctx, mut app) = found()?;
+    app.use_open_source(repository(number), None);
+    pick(&ctx, &mut app)?;
+    waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.is_some())
+    });
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+#[test]
+fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Result<(), String> {
+    let (ctx, mut app) = asked("INA180A1IDBVR")?;
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Drafted);
+    assert_eq!(draft.footprint, FootPick::Drafted);
+    for text in ["Found in wdunn001/pcbcraft-parts", "current shunt: 0.01"] {
+        assert!(
+            waits_for_text(&ctx, &mut app, text)?,
+            "the dialog says {text}"
+        );
+    }
+    let parts = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.components.len(),
+        parts,
+        "a part nobody checked is not placed before the pins are compared"
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Place")?;
+    let placed = app.project.components.last().ok_or("not placed")?;
+    assert_eq!(app.project.components.len(), parts + 1, "{}", app.message);
+    assert!(placed.library_footprint.is_some());
+    let record = app.project.library.parts.last().ok_or("no part record")?;
+    assert_eq!(record.requirements.len(), 2, "what it needs stays with it");
+    Ok(())
+}
+
+#[test]
+fn a_part_in_the_same_package_only_offers_its_footprint() -> Result<(), String> {
+    let (ctx, mut app) = asked("SOMETHING-ELSE")?;
+    // The recorded row names no package, so the question is asked again with one.
+    let lookup = app.shared_ask(
+        &ctx,
+        "Texas Instruments",
+        "INA180A1IDBVR",
+        "SOT-23-5".into(),
+    );
+    app.distributor_place
+        .draft
+        .as_mut()
+        .ok_or("no dialog")?
+        .shared = lookup;
+    waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.is_some())
+    });
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    let answer = draft.shared.answer.as_ref().ok_or("no answer")?;
+    assert!(answer.part.is_none());
+    assert!(answer.same_package.is_some());
+    assert_ne!(draft.footprint, FootPick::Shared, "it is never picked");
+    assert!(draft.drafted.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_keeps_an_imported_archive_when_a_shared_part_arrives_later() -> Result<(), String> {
+    let (ctx, mut app) = asked("SOMETHING-ELSE")?;
+    let zip = pcbcraft_io::zip_entries(&[
+        ("one.kicad_sym".into(), SYMBOL.as_bytes().to_vec()),
+        ("one.kicad_mod".into(), FOOTPRINT.as_bytes().to_vec()),
+    ])?;
+    assert!(
+        app.import_part_archive("one.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    // Now a library that does have the part answers.
+    app.use_open_source(repository("INA180A1IDBVR"), None);
+    let lookup = app.shared_ask(&ctx, "Texas Instruments", "INA180A1IDBVR", String::new());
+    app.distributor_place
+        .draft
+        .as_mut()
+        .ok_or("no dialog")?
+        .shared = lookup;
+    let answered = waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.is_some())
+    });
+    assert!(answered, "the shared library answers");
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert!(draft.drafted.is_some(), "the shared part is offered");
+    assert!(
+        matches!(draft.symbol, SymbolPick::Project(_)),
+        "the imported symbol stays picked, not {:?}",
+        draft.symbol
+    );
+    assert!(
+        matches!(draft.footprint, FootPick::Project(_)),
+        "the imported footprint stays picked, not {:?}",
+        draft.footprint
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_and_removes_a_shared_library() -> Result<(), String> {
+    let (ctx, mut app) = found()?;
+    app.shared_library.window = true;
+    let typed = |app: &App| app.preferences.shared_libraries.clone();
+    assert_eq!(typed(&app).len(), 1);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    for (address, kept) in [
+        ("https://example.invalid/a/b", 1),
+        ("https://gitlab.com/someone/parts", 2),
+        ("https://gitlab.com/someone/parts", 2),
+    ] {
+        app.shared_library.typed = address.to_owned();
+        tap_id(&ctx, &mut app, "button:Add")?;
+        assert_eq!(typed(&app).len(), kept, "{address}");
+    }
+    assert!(!app.shared_library.error.is_empty(), "twice is refused");
+    tap_id(
+        &ctx,
+        &mut app,
+        "button:Remove github.com/wdunn#/pcbcraft-parts",
+    )?;
+    assert_eq!(typed(&app), ["https://gitlab.com/someone/parts"]);
+    tap_id(&ctx, &mut app, "button:Done")?;
+    assert!(!app.shared_library.window);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_writes_a_part_of_their_own_for_a_shared_library() -> Result<(), String> {
+    let (ctx, mut app) = found()?;
+    let draft = ina180()?;
+    let (Some(symbol), Some(footprint)) = pcbcraft_library::part_draft::preview(&draft) else {
+        return Err("the sample part does not draw".into());
+    };
+    let mut made = pcbcraft_library::shared_parts::SharedPart::read(
+        &RECORD.replace("SM-OPA1", &draft.mpn),
+        SYMBOL,
+        FOOTPRINT,
+    )?
+    .made;
+    (made.symbol, made.footprint) = (symbol, footprint);
+    made.part.manufacturer = draft.manufacturer.clone();
+    app.part_draft
+        .keep(crate::part_draft::Saved { draft, made });
+    pick(&ctx, &mut app)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // On the desktop the files go below a folder the person picks.
+    tap_id(&ctx, &mut app, "button:Save for a shared library")?;
+    assert!(app.chooser_open());
+    let folder = std::env::temp_dir().join(format!("pcbcraft-shared-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let chosen = folder.to_string_lossy().into_owned();
+    app.shared_write(&chosen);
+    let part = folder.join("parts/texas-instruments/ina180a1idbvr");
+    let files = std::fs::read_dir(&part).map_err(|e| e.to_string())?.count();
+    let message = app.message.clone();
+    std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+    assert_eq!(files, 3, "record, symbol and footprint");
+    assert!(message.contains("Nothing was sent"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn the_browser_downloads_the_files_as_one_archive() -> Result<(), String> {
+    let (_, mut app) = found()?;
+    app.host = Box::new(MemHost::default());
+    let draft = ina180()?;
+    let (Some(symbol), Some(footprint)) = pcbcraft_library::part_draft::preview(&draft) else {
+        return Err("the sample part does not draw".into());
+    };
+    let mut made = pcbcraft_library::shared_parts::SharedPart::read(
+        &RECORD.replace("SM-OPA1", &draft.mpn),
+        SYMBOL,
+        FOOTPRINT,
+    )?
+    .made;
+    (made.symbol, made.footprint) = (symbol, footprint);
+    app.shared_export(&crate::part_draft::Saved { draft, made }, "SOT-23-5");
+    assert!(app.message.contains("ina180a1idbvr.zip"), "{}", app.message);
+    Ok(())
+}

@@ -665,7 +665,10 @@ mod tests {
             }
         }
         for def in &project.library.footprints {
-            for f in pcbcraft_library::check_footprint(def) {
+            for f in pcbcraft_library::check_footprint(def)
+                .into_iter()
+                .chain(pcbcraft_library::check_footprint_drawing_view(def))
+            {
                 count(match f.severity {
                     pcbcraft_library::FindingSeverity::Error => "error",
                     pcbcraft_library::FindingSeverity::Warning => "warning",
@@ -679,7 +682,10 @@ mod tests {
     fn library_findings(project: &Project) -> Vec<String> {
         let mut out = Vec::new();
         for def in &project.library.footprints {
-            for f in pcbcraft_library::check_footprint(def) {
+            for f in pcbcraft_library::check_footprint(def)
+                .into_iter()
+                .chain(pcbcraft_library::check_footprint_drawing_view(def))
+            {
                 out.push(format!("{} {}", def.name, f.code));
             }
         }

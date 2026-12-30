@@ -34,6 +34,17 @@ fn flashes(text: &str) -> Result<Vec<Point>, String> {
     Ok(out)
 }
 
+/// Which way pads 1, 12 and 14 of the USB Type-C connector turn on the board.
+///
+/// The points are board positions, which are y up like the copper files: placing a
+/// footprint negates its y, because part files are y down. The maker layout, seen from
+/// the component side, has A1 (pad 1) on the left, A12 (pad 12) on the right and the
+/// front stake (pad 14) below them. Left, right, then down is clockwise, and with y up
+/// a clockwise turn is negative. Mirrored contacts give a positive turn.
+fn type_c_turn(a1: Point, a12: Point, front: Point) -> f64 {
+    (a12.x - a1.x) * (front.y - a1.y) - (a12.y - a1.y) * (front.x - a1.x)
+}
+
 /// Pads 1, 2, 3 and on turn counter clockwise in the top copper file, seen from the top.
 #[test]
 fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
@@ -42,7 +53,14 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
         for pkg in &file.package {
             let at = format!("{id} {}", pkg.id);
             let part = generate_builtin_part(&file, &pkg.id)?;
-            let count = part.footprint.pads.len();
+            // Locating holes carry no number and no copper.
+            let numbers: Vec<String> = part
+                .footprint
+                .pads
+                .iter()
+                .filter(|p| !p.number.trim().is_empty())
+                .map(|p| p.number.clone())
+                .collect();
             let mut session = Session::default();
             let placed = session
                 .execute(
@@ -62,10 +80,14 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
                 .footprints
                 .first()
                 .ok_or_else(|| format!("{at}: nothing on the board: {placed}"))?;
-            let pads = (1..=count)
-                .map(|n| footprint.pad_position(&n.to_string()))
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| format!("{at}: a pad is missing from the board"))?;
+            let pads = numbers
+                .iter()
+                .map(|n| {
+                    footprint
+                        .pad_position(n)
+                        .ok_or_else(|| format!("{at}: pad {n} is missing from the board"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let files = gerber_files_at(&session.project, "2026-10-29T00:00:00Z")?;
             let copper = files
                 .iter()
@@ -79,6 +101,23 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
                     "{at}: no flash at {pad:?}"
                 );
             }
+            // Only numbered pads go round the part; an exposed pad sits in the middle.
+            let pads: Vec<Point> = numbers
+                .iter()
+                .zip(&pads)
+                .filter(|(n, _)| n.parse::<u32>().is_ok())
+                .map(|(_, p)| *p)
+                .collect();
+            // The contacts are one row, so the winding below follows the shell stakes only.
+            if *id == "usb4105-gf-a" {
+                let pad_at = |number: &str| {
+                    footprint
+                        .pad_position(number)
+                        .ok_or_else(|| format!("{at}: pad {number} is missing from the board"))
+                };
+                let turn = type_c_turn(pad_at("1")?, pad_at("12")?, pad_at("14")?);
+                assert!(turn < 0.0, "{at} has mirrored contacts in the copper file");
+            }
             // A single row has no handedness.
             if pads.iter().all(|p| (p.y - pads[0].y).abs() < 0.001) {
                 continue;
@@ -91,5 +130,92 @@ fn builtin_footprints_face_up_in_the_copper_files() -> Result<(), String> {
             assert!(twice_area > 0.0, "{at} is mirrored in the copper file");
         }
     }
+    Ok(())
+}
+
+/// The Type-C contact check accepts the maker layout and refuses a mirrored contact row.
+///
+/// The positions come from the flashes read back from the top copper file, so the sign
+/// is judged in the file a board maker receives.
+#[test]
+fn the_type_c_contact_check_refuses_a_mirrored_contact_row() -> Result<(), String> {
+    let file = load_builtin("usb4105-gf-a")?;
+    let pkg = file.package.first().ok_or("the connector has no package")?;
+    let part = generate_builtin_part(&file, &pkg.id)?;
+    let local = |number: &str| {
+        part.footprint
+            .pads
+            .iter()
+            .find(|p| p.number == number)
+            .map(|p| p.position)
+            .ok_or_else(|| format!("pad {number} is missing from the part"))
+    };
+    let (a1, a12, front) = (local("1")?, local("12")?, local("14")?);
+    assert!(
+        a1.x < a12.x && a1.y < front.y,
+        "the part file is y down: A1 left of A12, and the contacts above the front stakes"
+    );
+
+    let mut mirrored = part.footprint.clone();
+    for pad in &mut mirrored.pads {
+        if pad.number.parse::<u32>().is_ok_and(|n| n <= 12) {
+            pad.position.x = -pad.position.x;
+        }
+    }
+    let mut turns = Vec::new();
+    for footprint in [&part.footprint, &mirrored] {
+        let mut session = Session::default();
+        session
+            .execute(
+                "part.place",
+                json!({
+                    "target": "board",
+                    "position": {"x": 20.0, "y": 20.0},
+                    "symbol": part.symbol,
+                    "footprint": footprint,
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let placed = session
+            .project
+            .board
+            .footprints
+            .first()
+            .ok_or("nothing on the board")?;
+        let files = gerber_files_at(&session.project, "2026-10-29T00:00:00Z")?;
+        let copper = files
+            .iter()
+            .find(|(name, _)| name.ends_with("F.Cu.gbr"))
+            .map(|(_, text)| text)
+            .ok_or("no copper file")?;
+        let found = flashes(copper)?;
+        let flash_of = |number: &str| {
+            let pad = placed
+                .pad_position(number)
+                .ok_or_else(|| format!("pad {number} is missing from the board"))?;
+            found
+                .iter()
+                .copied()
+                .find(|f| f.distance(pad) < 1e-5)
+                .ok_or_else(|| format!("no flash for pad {number}"))
+        };
+        let (a1, a12, front) = (flash_of("1")?, flash_of("12")?, flash_of("14")?);
+        assert!(
+            a1.y > front.y,
+            "the copper file is y up: the contacts sit above the front stakes"
+        );
+        turns.push((a1.x < a12.x, type_c_turn(a1, a12, front)));
+    }
+    let (left, turn) = turns[0];
+    assert!(
+        left && turn < 0.0,
+        "the maker layout passes the check with A1 on the left: {turn}"
+    );
+    let (left, turn) = turns[1];
+    assert!(
+        !left && turn > 0.0,
+        "a mirrored contact row fails the check: {turn}"
+    );
     Ok(())
 }

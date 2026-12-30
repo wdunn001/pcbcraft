@@ -1,0 +1,5 @@
+* RC step, independent reference deck
+V1 1 0 PULSE(0 5 0 1n 1n 1 2)
+R1 1 2 1k
+C1 2 0 1u
+.end

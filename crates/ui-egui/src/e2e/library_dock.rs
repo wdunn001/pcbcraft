@@ -71,6 +71,25 @@ fn hover_at(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
     }
 }
 
+fn library_card_icon_rect(app: &App, kind: &str, card_key: &str) -> Result<Rect, String> {
+    let id = format!("library-card-{kind}-{card_key}");
+    app.icon_rects()
+        .get(&id)
+        .copied()
+        .ok_or_else(|| format!("{id} is not on screen"))
+}
+
+fn card_row_rect(ctx: &egui::Context, app: &App, label_needle: &str) -> Result<Rect, String> {
+    audit::controls(ctx, app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.starts_with("button:") && id.contains(label_needle))
+        })
+        .map(|c| c.rect)
+        .ok_or_else(|| format!("no library card row matches {label_needle:?}"))
+}
+
 fn set_library_aside_width(ctx: &egui::Context, width: f32) {
     let saved = egui::containers::panel::PanelState {
         outer_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0)),
@@ -85,6 +104,39 @@ fn paints_count_on_symbols(ctx: &egui::Context, app: &mut App) -> Result<bool, S
         }
     }
     Ok(false)
+}
+
+#[test]
+fn a_newcomer_hovering_two_cards_gets_the_star_of_each_card() -> Result<(), String> {
+    let (ctx, mut app) = library_open();
+    let resistor_key = "built-in/resistor";
+    let led_key = "built-in/led";
+    app.preferences
+        .library_favourites
+        .push(resistor_key.to_owned());
+    app.preferences.library_favourites.push(led_key.to_owned());
+    settle(&ctx, &mut app);
+    library_card_icon_rect(&app, "star", resistor_key)?;
+    library_card_icon_rect(&app, "star", led_key)?;
+    let resistor_row = card_row_rect(&ctx, &app, "Resistor,")?;
+    let led_row = card_row_rect(&ctx, &app, "LED,")?;
+    hover_at(&ctx, &mut app, resistor_row.center());
+    let resistor_star = library_card_icon_rect(&app, "star", resistor_key)?;
+    assert!(
+        resistor_row.contains(resistor_star.center()),
+        "the resistor star sits on the resistor card"
+    );
+    hover_at(&ctx, &mut app, led_row.center());
+    let led_star = library_card_icon_rect(&app, "star", led_key)?;
+    assert!(
+        led_row.contains(led_star.center()),
+        "the LED star sits on the LED card"
+    );
+    assert!(
+        (resistor_star.center() - led_star.center()).length() > 10.0,
+        "the two stars are not the same control"
+    );
+    Ok(())
 }
 
 #[test]
@@ -555,7 +607,7 @@ fn builtin_part_open(
     settle(&ctx, &mut app);
     type_into(&ctx, &mut app, "textinput:Keyword or part number", mpn)?;
     let steady = waits_until(&ctx, &mut app, |app| {
-        app.dock.applied == app.dock.requests_sent
+        app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });
     assert!(steady, "the dock finished searching for {mpn}");
     // The list draws only the rows in view, so the row can take a few frames to appear.
@@ -578,6 +630,78 @@ fn footprints_named(app: &App, name: &str) -> usize {
         .iter()
         .filter(|f| f.name.contains(name))
         .count()
+}
+
+#[test]
+fn a_newcomer_places_a_usb_type_c_connector_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(Tab::Library, "USB4105", "button:USB#-GF-A, GCT")?;
+    assert!(
+        paints_text(&ctx, &mut app, "Package")?,
+        "the connector opens its package choices"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one connector is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(
+        placed.value, "USB4105-GF-A",
+        "the part carries the maker part number"
+    );
+    assert!(
+        app.project
+            .library
+            .footprints
+            .iter()
+            .any(|f| f.name.contains("USB4105")),
+        "its footprint joined the project library"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_the_usb_serial_bridges_from_their_cards() -> Result<(), String> {
+    for (mpn, row_id, pads) in [
+        (
+            "CP2102N-A02-GQFN24",
+            "button:CP#N-A#-GQFN#, Silicon Labs",
+            25,
+        ),
+        ("FT232RL", "button:FT#RL, FTDI", 28),
+        ("CH340G", "button:CH#G, WCH", 16),
+    ] {
+        let (ctx, mut app) = builtin_part_open(Tab::Library, mpn, row_id)?;
+        let before = app.project.components.len();
+        tap_id(&ctx, &mut app, "button:Place on schematic")?;
+        settle(&ctx, &mut app);
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "{mpn} is placed: {}",
+            app.message
+        );
+        let placed = app.project.components.last().ok_or("a part was placed")?;
+        assert_eq!(placed.value, mpn, "the part carries the maker part number");
+        let joined: Vec<_> = app
+            .project
+            .library
+            .footprints
+            .iter()
+            .filter(|f| f.name.contains(mpn))
+            .collect();
+        assert_eq!(
+            joined.len(),
+            1,
+            "the footprint of {mpn} joined the project library"
+        );
+        assert_eq!(joined[0].pads.len(), pads, "{mpn} keeps every pad");
+    }
+    Ok(())
 }
 
 #[test]
@@ -1137,6 +1261,7 @@ fn a_newcomer_sees_geometry_in_a_project_part_thumbnail() -> Result<(), String> 
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
