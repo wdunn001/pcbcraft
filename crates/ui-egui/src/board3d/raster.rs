@@ -1226,6 +1226,27 @@ fn board_drop_shadow(
 /// # Rules
 /// - Rings are star polygons around the footprint centre, fanned into triangles.
 /// - Only the bottom ring of each body counts; marks and leads add nothing.
+/// - Instanced bodies read [`MeshPart::prototype`] through [`apply_matrix`].
+///
+/// Vertex positions for one body in board millimetres.
+///
+/// Borrows [`MeshPart::positions`] when the part is flat. Expands
+/// [`MeshPart::prototype`] with [`MeshPart::instance`] when the mesh stores
+/// one shared prototype per placement.
+fn part_world_positions(part: &MeshPart) -> std::borrow::Cow<'_, [[f64; 3]]> {
+    if let (Some(proto), Some(m)) = (&part.prototype, &part.instance) {
+        std::borrow::Cow::Owned(
+            proto
+                .positions
+                .iter()
+                .map(|p| apply_matrix(m, *p))
+                .collect(),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(&part.positions)
+    }
+}
+
 fn contact_shadow(mesh: &BoardMesh, basis: &Basis, w: usize, h: usize) -> Vec<u8> {
     let mut map = vec![0u8; w * h];
     let focal = h as f64 / 2.0 / FOV_TAN;
@@ -1251,8 +1272,8 @@ fn contact_shadow(mesh: &BoardMesh, basis: &Basis, w: usize, h: usize) -> Vec<u8
         };
         let height = hi[2] - lo[2];
         let reach = (0.35 + 0.55 * height).clamp(0.3, 2.4);
-        let mut foot: Vec<(f64, f64)> = part
-            .positions
+        let world = part_world_positions(part);
+        let mut foot: Vec<(f64, f64)> = world
             .iter()
             .filter(|p| p[2] <= lo[2] + 1e-6)
             .map(|p| (p[0], p[1]))
@@ -1757,6 +1778,48 @@ mod mark_tests {
             "a backdrop pixel beside the board should darken when the soft shadow is on"
         );
         Ok(())
+    }
+
+    #[test]
+    fn instanced_bodies_cast_contact_shadow_on_the_board() {
+        use std::sync::Arc;
+
+        use crate::board3d::BenchBasis;
+        use pcbcraft_io::{BoardMesh, BodyPrototype, MeshPart, PartKind};
+
+        let proto = BodyPrototype {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [4.0, 0.0, 0.0],
+                [4.0, 4.0, 0.0],
+                [0.0, 4.0, 0.0],
+                [0.0, 0.0, 2.0],
+                [4.0, 0.0, 2.0],
+                [4.0, 4.0, 2.0],
+                [0.0, 4.0, 2.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6],
+            shell_triangles: 2,
+            color: None,
+            materials: vec![],
+            authored_colors: vec![],
+        };
+        let instance = [
+            1.0, 0.0, 0.0, 10.0, 0.0, 1.0, 0.0, 8.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let mut part = MeshPart::new(PartKind::Body, "u1".into());
+        part.prototype = Some(Arc::new(proto));
+        part.instance = Some(instance);
+        let mesh = BoardMesh {
+            parts: vec![part],
+            warnings: vec![],
+        };
+        let basis = BenchBasis::isometric([12.0, 10.0, 0.0], 40.0).inner();
+        let shadow = contact_shadow(&mesh, basis, 120, 90);
+        assert!(
+            shadow.iter().any(|value| *value > 0),
+            "an instanced body should cast a contact shadow on the board"
+        );
     }
 
     #[test]
