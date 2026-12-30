@@ -875,6 +875,16 @@ fn read_items(
     Ok(name)
 }
 
+/// Rules for a footprint read from a `.PcbLib`: only the margins are carried over.
+fn margin_rules(mask: Option<f64>, paste: Option<f64>) -> Option<FootprintRules> {
+    (mask.is_some() || paste.is_some()).then_some(FootprintRules {
+        clearance: None,
+        mask_margin: mask,
+        paste_margin: paste,
+        keepouts: Vec::new(),
+    })
+}
+
 /// Read every footprint of a `.PcbLib` file.
 ///
 /// # Rules
@@ -971,11 +981,7 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
             pads: r.pads.into_iter().map(|p| p.pad).collect(),
             graphics: r.graphics,
             model,
-            rules: (mask.is_some() || paste.is_some()).then_some(FootprintRules {
-                clearance: None,
-                mask_margin: mask,
-                paste_margin: paste,
-            }),
+            rules: margin_rules(mask, paste),
             box_body: None,
             raw_source: String::new(),
             unsupported: r.unsupported,
@@ -1001,6 +1007,18 @@ pub fn read_pcblib(bytes: &[u8], options: &PcbLibOptions) -> Result<Vec<PcbLibFo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn margins_alone_make_rules_and_carry_no_keepouts() -> Result<(), String> {
+        assert_eq!(margin_rules(None, None), None);
+        for (mask, paste) in [(Some(0.05), None), (None, Some(-0.02))] {
+            let rules = margin_rules(mask, paste).ok_or("no rules")?;
+            assert_eq!((rules.mask_margin, rules.paste_margin), (mask, paste));
+            assert_eq!(rules.clearance, None);
+            assert!(rules.keepouts.is_empty());
+        }
+        Ok(())
+    }
 
     #[test]
     fn copper_over_one_pad_number_joins_it_and_other_copper_stays() -> Result<(), String> {
