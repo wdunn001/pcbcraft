@@ -24,6 +24,7 @@ enum Pending {
 /// would otherwise reach the agent and outrank the chat endpoint's own token file.
 const ENV_REMOVE: &[&str] = &["PCBCRAFT_CONTROL_TOKEN"];
 
+/// Live conversation with one coding agent over Agent Client Protocol.
 pub struct AcpBackend {
     proc: AgentProcess,
     cwd: std::path::PathBuf,
@@ -396,4 +397,55 @@ pub fn test_agent(argv: &[String], cwd: &std::path::Path) -> Result<String, Stri
     });
     p.shutdown(true);
     result
+}
+
+#[cfg(test)]
+mod resolve_cli_tests {
+    use super::resolve_cli;
+
+    #[test]
+    fn missing_cli_next_to_the_app_is_refused_with_the_expected_sentence() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-cli-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let fake_app = dir.join(if cfg!(windows) {
+            "pcbcraft.exe"
+        } else {
+            "pcbcraft"
+        });
+        std::fs::write(&fake_app, []).map_err(|e| e.to_string())?;
+        let err = match resolve_cli(&fake_app) {
+            Ok(_) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err("cli should be missing".into());
+            }
+            Err(e) => e,
+        };
+        assert_eq!(err, "pcbcraft-cli was not found beside the app");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn cli_beside_the_app_is_found() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("pcbcraft-cli-present-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let fake_app = dir.join(if cfg!(windows) {
+            "pcbcraft.exe"
+        } else {
+            "pcbcraft"
+        });
+        std::fs::write(&fake_app, []).map_err(|e| e.to_string())?;
+        let cli_name = if cfg!(windows) {
+            "pcbcraft-cli.exe"
+        } else {
+            "pcbcraft-cli"
+        };
+        std::fs::write(dir.join(cli_name), []).map_err(|e| e.to_string())?;
+        let cli = resolve_cli(&fake_app)?;
+        assert_eq!(cli, dir.join(cli_name));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }

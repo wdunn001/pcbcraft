@@ -28,9 +28,16 @@ page; a server that does not shows the plain "did not answer" reason. Settings l
 "Local model in the browser (WebGPU)" and "WebMCP" as kinds that are not built yet.
 
 Left for later slices: Test for a browser connection (it needs the same transport),
-streaming replies in the browser (`fetch` body streams), the knowledge search tool,
-keys in IndexedDB wrapped with Web Crypto, and the two kinds above. Heavy work such as
-a local model belongs in a Web Worker so the page stays responsive.
+streaming replies in the browser (`fetch` body streams), keys in IndexedDB wrapped with
+Web Crypto, and the two kinds above. Heavy work such as a local model belongs in a Web
+Worker so the page stays responsive.
+
+## Knowledge retrieval
+
+Assistant preferences may hold one retrieval endpoint URL and a key in the keychain (id
+`retrieval`). Test must find `search_knowledge` on that server before the desktop API
+backend offers the tool. Answers can list sources; http(s) links open from the transcript.
+The browser provider backend does not call retrieval yet.
 
 ## Coding agent backend (ACP)
 
@@ -43,11 +50,17 @@ off, and gives the agent one stdio MCP server:
 
 Implementation lives in `crates/assistant/src/acp/` (protocol, process management,
 discovery, and `AcpBackend`). The gated loopback bridge is in `crates/mcp`
-(`start_gated_bridge`).
+(`start_gated_bridge`). Settings lists found agents plus custom commands; the pane
+switcher picks among them and shows the agent's own sign-in methods when needed.
+Custom commands and the active choice are kept in `assistant/agents.json` under
+the user configuration folder.
 
 ### Packaging
 
-Release packages must ship `pcbcraft-cli` next to the `pcbcraft` binary. If the
+Every desktop package ships `pcbcraft-cli` next to the `pcbcraft` binary (inside
+`PCBCraft.app/Contents/MacOS` on macOS), and the package jobs fail if one does
+not (`.github/scripts/check-helpers.sh`). The CLI is the only helper PCBCraft
+provides; the agent itself is the user's own install. If the
 CLI is missing, the ACP backend refuses with: `pcbcraft-cli was not found beside
 the app`.
 

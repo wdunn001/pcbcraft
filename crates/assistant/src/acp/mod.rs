@@ -8,4 +8,5 @@ mod process;
 mod protocol;
 
 pub use client::{AcpBackend, resolve_cli, test_agent};
-pub use discover::{Detection, Found, detect};
+pub use discover::{Detection, Found, Login, Missing, detect};
+pub use protocol::split_command;

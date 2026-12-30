@@ -970,6 +970,7 @@ impl App {
             make_footprint(ui, &mut draft.wizard);
         }
         self.distributor_place_open_rows(ui, draft);
+        crate::part_service_ui::links(ui, &draft.part.mpn, muted);
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui

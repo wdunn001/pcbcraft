@@ -2,7 +2,7 @@
 // Context: the release draft job copies tagged packages to version-less names so
 // `releases/latest/download/<name>` keeps working (see .github/workflows/release.yml).
 // Rules: every `name` here must match a file the draft job attaches; use `latestDownloadUrl` for hrefs.
-// Do not: list tagged-only names (source archives, standalone exe) or paths the workflow skips.
+// Do not: list tagged-only names (source archives) or paths the workflow skips.
 const REPO_URL = 'https://github.com/wdunn001/pcbcraft';
 
 const LINUX_ARCHES = ['x86_64', 'aarch64'];

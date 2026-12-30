@@ -7,6 +7,8 @@
 //! the design, the transcript or any log; reads run at once, everything else waits for an answer.
 //! Keep the pane body in `pane.rs` a self-contained function so the dock work can move it.
 
+mod agents;
+pub(crate) mod agents_settings;
 mod capture;
 mod cards;
 pub(crate) mod pane;
@@ -16,10 +18,13 @@ mod text;
 
 use super::{App, Tab};
 use pcbcraft_assistant::{
-    ApiBackend, ChatBackend, CloudProvider, Event, HttpFn, Item, ModelKeyStore, ModelProvider,
-    PromptPart, ProviderBackend, StartContext, StepState, ThreadTransport, ToolRequest, Transcript,
-    Transport, Turn, Verdict,
+    AcpBackend, AcpDetection, AgentPrefs, ApiBackend, AssistantBackend, AuthMethod, ChatBackend,
+    CloudProvider, Event, HttpFn, Item, ModelKeyStore, ModelProvider, PromptPart, ProviderBackend,
+    StartContext, StepState, ThreadTransport, ToolRequest, Transcript, Transport, Turn, Verdict,
+    load_agent_prefs, save_agent_prefs,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use pcbcraft_mcp::{self, start_gated_bridge};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -90,12 +95,36 @@ pub(crate) struct State {
     tried: bool,
     pub(crate) dialog: Option<settings::Dialog>,
     pub(crate) row_test: Option<(String, settings::SharedTest)>,
+    pub(crate) knowledge_test: settings::SharedTest,
+    /// Normalized URL of the in-flight or finished knowledge Test, until its result is applied once.
+    pub(crate) knowledge_test_url: Option<String>,
+    /// API key sent with the in-flight knowledge Test, saved only if that Test succeeds.
+    pub(crate) knowledge_test_key: Option<String>,
+    /// Typed key for the knowledge endpoint until it is saved in the keychain.
+    pub(crate) knowledge_key: String,
     /// History length right after the last message's changes were merged into one undo step.
     undo_len: Option<usize>,
     /// First step ids of the runs the user opened (a finished run is one line until opened).
     pub(crate) open_runs: std::collections::HashSet<u64>,
     /// Show the name of every changed object on the review card.
     pub(crate) list_all: bool,
+    /// Custom agents and which backend is active.
+    pub(crate) agent_prefs: AgentPrefs,
+    pub(crate) agent_prefs_loaded: bool,
+    /// Latest installed-agent scan (desktop).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) agent_detection: Option<AcpDetection>,
+    #[cfg(not(target_arch = "wasm32"))]
+    detecting: Option<std::sync::mpsc::Receiver<AcpDetection>>,
+    /// Pane switcher override for this session.
+    pub(crate) agent_pick: Option<String>,
+    /// Sign-in methods from the running agent.
+    pub(crate) auth_methods: Vec<AuthMethod>,
+    /// Directory that holds `pcbcraft-cli` beside the app binary.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) app_exe: std::path::PathBuf,
+    pub(crate) agent_dialog: Option<agents_settings::AgentDialog>,
+    pub(crate) agent_test: Option<std::sync::Arc<std::sync::Mutex<agents_settings::AgentTest>>>,
 }
 
 impl Default for State {
@@ -124,9 +153,28 @@ impl Default for State {
             tried: false,
             dialog: None,
             row_test: None,
+            knowledge_test: settings::SharedTest::default(),
+            knowledge_test_url: None,
+            knowledge_test_key: None,
+            knowledge_key: String::new(),
             undo_len: None,
             open_runs: std::collections::HashSet::new(),
             list_all: false,
+            agent_prefs: AgentPrefs::default(),
+            agent_prefs_loaded: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            agent_detection: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            detecting: None,
+            agent_pick: None,
+            auth_methods: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            app_exe: match std::env::current_exe() {
+                Ok(path) => path,
+                Err(_) => std::path::PathBuf::from("."),
+            },
+            agent_dialog: None,
+            agent_test: None,
         }
     }
 }
@@ -202,9 +250,91 @@ impl App {
     /// reported.
     pub(crate) fn assistant_frame(&mut self) {
         if shown(self) {
+            self.assistant_load_agent_prefs();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.assistant_poll_detection();
             self.assistant_autoconnect();
             self.assistant_poll();
         }
+    }
+
+    fn assistant_load_agent_prefs(&mut self) {
+        if self.assistant.agent_prefs_loaded {
+            return;
+        }
+        self.assistant.agent_prefs_loaded = true;
+        self.assistant.agent_prefs = load_agent_prefs(&self.user_config());
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.assistant.agent_detection.is_none() && self.assistant.detecting.is_none() {
+            self.assistant_refresh_agents();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn assistant_poll_detection(&mut self) {
+        if let Some(rx) = self.assistant.detecting.as_ref()
+            && let Ok(found) = rx.try_recv()
+        {
+            self.assistant.agent_detection = Some(found);
+            self.assistant.detecting = None;
+            if self.assistant_uses_agent() && self.assistant.backend.is_none() {
+                self.assistant.tried = false;
+            }
+        }
+    }
+
+    /// Rescan installed agents on a background thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn assistant_refresh_agents(&mut self) {
+        if self.assistant.detecting.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.assistant.detecting = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(pcbcraft_assistant::detect_acp_agents());
+        });
+    }
+
+    pub(crate) fn assistant_save_agent_prefs(&mut self) {
+        if let Err(reason) = save_agent_prefs(&self.user_config(), &self.assistant.agent_prefs) {
+            self.message = reason;
+        }
+    }
+
+    pub(crate) fn assistant_uses_agent(&self) -> bool {
+        matches!(
+            self.assistant.agent_prefs.backend,
+            AssistantBackend::Agent { .. }
+        )
+    }
+
+    pub(crate) fn assistant_has_target(&self) -> bool {
+        if self.assistant_uses_agent() {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                agents::current(
+                    self.assistant.agent_detection.as_ref(),
+                    &self.assistant.agent_prefs,
+                    self.assistant.agent_pick.as_deref(),
+                )
+                .is_some()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        } else {
+            !self.preferences.assistant_connections.is_empty()
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn assistant_work_dir(&self) -> std::path::PathBuf {
+        self.user_config()
+            .folder()
+            .map(|d| d.join("assistant").join("work"))
+            .unwrap_or_else(|| std::env::temp_dir().join("pcbcraft-agent-work"))
     }
 
     /// The default connection as a one-question model, and whether it takes pictures.
@@ -250,7 +380,22 @@ impl App {
     /// Start the default connection's backend, once per change of settings. Nothing starts
     /// without a saved connection and a way to send requests.
     fn assistant_autoconnect(&mut self) {
-        if self.assistant.backend.is_some() || self.assistant.tried {
+        if self.assistant.backend.is_some() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.assistant_uses_agent() {
+            if self.assistant.detecting.is_some() {
+                return;
+            }
+            if self.assistant.tried {
+                return;
+            }
+            self.assistant.tried = true;
+            self.assistant_try_acp();
+            return;
+        }
+        if self.assistant.tried {
             return;
         }
         if self.assistant.host.http.is_none() && self.assistant.host.transport.is_none() {
@@ -277,10 +422,11 @@ impl App {
             None
         };
         let context = self.assistant.start_context(std::path::PathBuf::new());
+        let retrieval = self.assistant_retrieval_client();
         let started: Result<Box<dyn ChatBackend>, String> = if let Some(http) =
             self.assistant.host.http.clone()
         {
-            let config = pcbcraft_assistant::config_for(&connection, key, String::new());
+            let config = pcbcraft_assistant::config_for(&connection, key, String::new(), retrieval);
             ApiBackend::start(config, context, http).map(|b| Box::new(b) as Box<dyn ChatBackend>)
         } else if let (Some(transport), Some(keys)) = (
             self.assistant.host.transport.clone(),
@@ -314,6 +460,65 @@ impl App {
         }
     }
 
+    /// Start the picked coding agent with a gated MCP bridge (desktop).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn assistant_try_acp(&mut self) {
+        let Some(entry) = agents::current(
+            self.assistant.agent_detection.as_ref(),
+            &self.assistant.agent_prefs,
+            self.assistant.agent_pick.as_deref(),
+        ) else {
+            self.assistant.transcript.push(Item::Note {
+                text: text::no_agent_body(),
+                error: true,
+            });
+            return;
+        };
+        if entry.argv.is_empty() {
+            self.assistant.transcript.push(Item::Note {
+                text: text::no_agent_body(),
+                error: true,
+            });
+            return;
+        }
+        let token = match pcbcraft_mcp::http::new_token() {
+            Ok(t) => t,
+            Err(reason) => {
+                self.assistant.transcript.push(Item::Note {
+                    text: reason,
+                    error: true,
+                });
+                return;
+            }
+        };
+        let port = match start_gated_bridge(self.assistant.tools.0.clone(), token.clone()) {
+            Ok(p) => p,
+            Err(reason) => {
+                self.assistant.transcript.push(Item::Note {
+                    text: reason,
+                    error: true,
+                });
+                return;
+            }
+        };
+        let work_dir = self.assistant_work_dir();
+        let _ = std::fs::create_dir_all(&work_dir);
+        let started =
+            AcpBackend::start(&entry.argv, work_dir, port, token, &self.assistant.app_exe)
+                .map(|b| Box::new(b) as Box<dyn ChatBackend>);
+        match started {
+            Ok(backend) => {
+                self.assistant_use(backend);
+                self.assistant.active = Some(entry.id);
+                self.assistant.auth_methods.clear();
+            }
+            Err(reason) => self.assistant.transcript.push(Item::Note {
+                text: reason,
+                error: true,
+            }),
+        }
+    }
+
     /// Drop the running backend so the next frame starts the default connection again.
     pub(crate) fn assistant_reconnect(&mut self) {
         self.assistant_stop();
@@ -324,12 +529,29 @@ impl App {
         self.assistant.ready = false;
         self.assistant.busy = false;
         self.assistant.tried = false;
+        self.assistant.auth_methods.clear();
     }
 
     /// Give the assistant what the shell offers (an HTTP sender, a keychain).
     pub fn with_host(mut self, host: Host) -> Self {
         self.assistant.host = host;
         self
+    }
+
+    /// A retrieval client when settings hold a tested endpoint, else nothing.
+    fn assistant_retrieval_client(&self) -> Option<pcbcraft_assistant::Retrieval> {
+        let cfg = self.preferences.assistant_retrieval.as_ref()?;
+        let key = if cfg.has_key {
+            self.assistant.host.keys.as_ref().and_then(|s| {
+                s.get(pcbcraft_assistant::RETRIEVAL_KEY_ID)
+                    .ok()
+                    .flatten()
+                    .map(|k| k.expose().to_string())
+            })
+        } else {
+            None
+        };
+        pcbcraft_assistant::Retrieval::from_config(cfg, key).ok()
     }
 
     /// Use `backend` for the conversation. It reports `Ready` when it can take a message.
@@ -755,7 +977,19 @@ impl App {
             .unwrap_or_default();
         for event in events {
             match event {
-                Event::Ready { .. } => self.assistant.ready = true,
+                Event::Ready { agent, .. } => {
+                    self.assistant.ready = true;
+                    let _ = agent;
+                }
+                Event::AuthRequired { methods } => {
+                    self.assistant.auth_methods = methods;
+                }
+                Event::AuthStatus(line) => {
+                    self.assistant.transcript.push(Item::Note {
+                        text: line,
+                        error: false,
+                    });
+                }
                 Event::TurnEnded { reason } => {
                     self.assistant.failed = reason == "error";
                     self.assistant_finish_turn();
@@ -864,6 +1098,20 @@ impl App {
             Ok(()) => text::exported(&target.display().to_string()),
             Err(e) => e.to_string(),
         };
+    }
+
+    /// Sign in to the running agent with one of the methods it offered.
+    pub(crate) fn assistant_authenticate(&mut self, method: &str) {
+        if let Some(b) = self.assistant.backend.as_mut() {
+            b.authenticate(method);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn assistant_set_app_exe_for_tests(&mut self, path: std::path::PathBuf) {
+        self.assistant.app_exe = path;
+        self.assistant.tried = false;
+        self.assistant.backend = None;
     }
 
     /// Undo the last message's changes with one `undo` (the Undo button of a finished message).

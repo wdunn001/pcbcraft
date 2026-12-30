@@ -51,7 +51,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "4"
-name = "RA5/MCLR/VPP"
+name = "RA5/~MCLR/VPP"
 kind = "input"
 
 [[package.pin]]
@@ -158,7 +158,7 @@ kind = "bidirectional"
 
 [[package.pin]]
 number = "4"
-name = "RA5/MCLR/VPP"
+name = "RA5/~MCLR/VPP"
 kind = "input"
 
 [[package.pin]]

@@ -560,7 +560,6 @@ pub fn permission_reply(rpc: Value, option: Option<&str>) -> Value {
 
 /// Split a command line into the program and its arguments: whitespace separates, double or
 /// single quotes group, a backslash before a quote keeps it. No shell runs it.
-#[allow(dead_code)]
 pub fn split_command(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();

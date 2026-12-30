@@ -51,11 +51,13 @@ pub mod package_key;
 pub mod package_text;
 mod pad_kind;
 pub mod param_body;
+pub mod part_archive;
 pub mod part_draft;
 pub mod part_import;
 pub mod part_match;
 mod part_record_validation;
 pub mod part_search;
+pub mod part_services;
 pub mod part_sidecar;
 pub mod part_types;
 pub mod part_validation;
@@ -80,6 +82,7 @@ pub mod symbol_inherit;
 pub mod symbol_sourcing;
 mod validation;
 pub mod wall_clock;
+pub mod zip_read;
 pub use component_kind::infer_component_kind;
 pub use drop_in_check::{DropInFinding, DropInPart, DropInPin, DropInReport, drop_in_check};
 pub use omitted_part::OmittedPartRecord;
@@ -112,8 +115,9 @@ pub mod starter_models;
 pub mod vendor_fields;
 pub use builtin_part::{
     BuiltinPartListing, CitedHole, CitedPad, GeneratedBuiltinPart, LandBasis, LandPattern,
-    LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, catalog_listings,
-    generate_builtin_part, library_listings, listing_for, load_builtin, parse_part_file,
+    LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, builtin_part_pin_pad_valid,
+    catalog_listings, generate_builtin_part, library_listings, listing_for, load_builtin,
+    parse_part_file, validate_part_file,
 };
 pub use connector_parametric::{
     ConnectorParametricSpec, PARAMETRIC_MODEL_PATH, body_fits_courtyard, housing_length_mm,
