@@ -4362,9 +4362,19 @@ pub(super) fn run(
                 }
                 id
             };
-            if let Some(symbol_name) = library_symbol_name
+            if library_symbol_name.is_none() && !a.parameters.is_empty() {
+                let component = p
+                    .components
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .ok_or_else(missing)?;
+                for (key, value) in &a.parameters {
+                    set_component_field(component, key, Some(value))?;
+                }
+            } else if let Some(symbol_name) = library_symbol_name
                 && !a.parameters.is_empty()
             {
+                ensure_part_record_capacity(p, &symbol_name)?;
                 let footprint_name = p
                     .library
                     .symbols
@@ -4452,6 +4462,22 @@ pub(super) fn run(
 }
 
 const MAX_PLACED_PART_PARAMETERS: usize = 32;
+const MAX_LIBRARY_PART_RECORDS: usize = 256;
+
+/// Refuse a new library part record when the project already holds the limit.
+fn ensure_part_record_capacity(p: &Project, symbol_name: &str) -> Result<(), Error> {
+    let already_has = p
+        .library
+        .part_sidecars
+        .iter()
+        .any(|record| record.symbol == symbol_name);
+    if !already_has && p.library.part_sidecars.len() >= MAX_LIBRARY_PART_RECORDS {
+        return Err(Error::Invalid(
+            "project library supports at most 256 part records".into(),
+        ));
+    }
+    Ok(())
+}
 
 fn merge_placed_part_sidecar_fields(
     existing: &mut Vec<pcbcraft_library::PartSidecarField>,

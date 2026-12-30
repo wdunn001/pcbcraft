@@ -131,16 +131,23 @@ fn parameters_map(ratings: &BridgeRatings) -> BTreeMap<String, String> {
 }
 
 fn trim_num(v: f64) -> String {
-    let text = format!("{v}");
-    let Some((int_part, frac_part)) = text.split_once('.') else {
-        return text;
-    };
-    let frac = frac_part.trim_end_matches('0');
-    if frac.is_empty() {
-        int_part.to_owned()
-    } else {
-        format!("{int_part}.{frac}")
+    if !v.is_finite() {
+        return format!("{v}");
     }
+    if v == 0.0 {
+        return "0".into();
+    }
+    let abs = v.abs();
+    if abs < 1e-4 || abs >= 1_000_000.0 {
+        let mut text = format!("{v:.3e}");
+        if let Some((mant, exp)) = text.split_once('e') {
+            let mant = mant.trim_end_matches('0').trim_end_matches('.');
+            text = format!("{mant}e{exp}");
+        }
+        return text;
+    }
+    let text = format!("{v:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// Value text for the schematic.
@@ -167,6 +174,9 @@ pub fn generate_bridge(
         return Err("each terminal must use a different pad among 1 to 4".into());
     }
     let name = catalog_name(package, pinout, ratings);
+    if name.len() > 128 {
+        return Err("generated part name is too long for the library".into());
+    }
     let params = footprint_params(package, &name);
     let family = land_family(package);
     let footprint = generate_footprint(family, LandPatternDensity::Nominal, &params)?;
@@ -227,6 +237,31 @@ mod tests {
         let value = bridge_value_text(&ratings);
         if value != "600 V 10 A bridge" {
             return Err(format!("expected 600 V 10 A bridge, got {value}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[test]
+    fn a_tiny_rating_stays_within_the_name_limit() -> Result<(), String> {
+        let pinout = bridge_pinouts()[0];
+        let ratings = BridgeRatings {
+            vrrm_v: 50.0,
+            if_a: 1e-8,
+        };
+        let part = generate_bridge(BridgePackage::Dip4, pinout, &ratings)?;
+        if part.catalog_name.len() > 128 {
+            return Err(format!(
+                "catalog name must fit the library limit, got {} bytes: {}",
+                part.catalog_name.len(),
+                part.catalog_name
+            ));
+        }
+        if !part.catalog_name.contains('e') {
+            return Err(format!(
+                "tiny current should use compact notation, got {}",
+                part.catalog_name
+            ));
         }
         Ok(())
     }
