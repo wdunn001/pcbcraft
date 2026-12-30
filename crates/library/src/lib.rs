@@ -1113,5 +1113,6 @@ pub use test_point_generator::{
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

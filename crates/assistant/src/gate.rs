@@ -98,6 +98,19 @@ const READS: &[&str] = &[
     "design.recents",
     "search_knowledge",
 ];
+/// Engine commands that only read, sent through `execute` or `batch`.
+const READ_COMMANDS: &[&str] = &[
+    "design.summary",
+    "component.find",
+    "footprint.find",
+    "board.bounds",
+    "board.statistics",
+    "net.members",
+    "net.lengths",
+    "net.chain",
+    "schematic.net_pages",
+    "padstack.report",
+];
 /// Tools that touch files or replace the whole design.
 const SESSION_ACTIONS: &[&str] = &[
     "open",
@@ -216,11 +229,23 @@ fn commands_of(tool: &str, args: &Value) -> Vec<Value> {
     }
 }
 
+/// True when an `execute` or `batch` holds nothing but commands that read.
+fn only_reads(tool: &str, args: &Value) -> bool {
+    let commands = commands_of(tool, args);
+    !commands.is_empty()
+        && commands.iter().all(|c| {
+            c.get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|name| READ_COMMANDS.contains(&name))
+        })
+}
+
 /// True when the call edits the design (the turn's change count and undo step).
-pub fn edits_design(tool: &str, _args: &Value) -> bool {
+pub fn edits_design(tool: &str, args: &Value) -> bool {
     match tool {
         "open" | "new_design" | "sample_design" | "undo" | "redo" => true,
         t if READS.contains(&t) || is_file_tool(t) || t == "dry_run" => false,
+        t if only_reads(t, args) => false,
         _ => true,
     }
 }
@@ -249,10 +274,7 @@ pub fn request(
     if READS.contains(&tool) {
         return Verdict::Run { change: false };
     }
-    if tool == "dry_run"
-        || (tool == "execute"
-            && args.get("command").and_then(Value::as_str) == Some("design.summary"))
-    {
+    if tool == "dry_run" || only_reads(tool, args) {
         return Verdict::Run { change: false };
     }
     if tool == "undo" || tool == "redo" {
@@ -579,5 +601,41 @@ mod tests {
             request("execute", &approve, Mode::All, 0, &[]),
             Verdict::Run { change: true }
         );
+    }
+
+    #[test]
+    fn commands_that_only_read_run_without_asking_and_change_nothing() -> Result<(), String> {
+        let mut session = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
+        let part = session.project.components.first().ok_or("no part")?;
+        let (component, pin) = (part.id, part.pins.first().ok_or("no pin")?.number.clone());
+        let net = session.project.nets.first().ok_or("no net")?.id;
+        let mut reads = Vec::new();
+        for name in READ_COMMANDS {
+            let params = match *name {
+                "component.find" | "footprint.find" => json!({"reference": "R*"}),
+                "net.members" | "schematic.net_pages" => json!({"net": net}),
+                "net.chain" => json!({"component": component, "pin": pin}),
+                _ => json!({}),
+            };
+            let call = json!({"command": name, "params": params});
+            let run = Verdict::Run { change: false };
+            assert_eq!(request("execute", &call, Mode::Ask, 0, &[]), run, "{name}");
+            let before = (session.revision, json!(session.project));
+            session
+                .execute(name, params, None)
+                .map_err(|e| format!("{name}: {e}"))?;
+            assert_eq!(before, (session.revision, json!(session.project)), "{name}");
+            reads.push(call);
+        }
+        assert_eq!(
+            request("batch", &json!({"commands": reads}), Mode::Ask, 0, &[]),
+            Verdict::Run { change: false }
+        );
+        reads.push(add("R9"));
+        assert!(matches!(
+            request("batch", &json!({"commands": reads}), Mode::Ask, 0, &[]),
+            Verdict::Ask(_)
+        ));
+        Ok(())
     }
 }

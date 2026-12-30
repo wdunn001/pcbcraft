@@ -2,6 +2,7 @@
 mod acp;
 mod agent_prefs;
 mod api;
+mod attach;
 mod backend;
 mod connections;
 mod context;
@@ -9,6 +10,7 @@ mod describe;
 mod gate;
 mod guard;
 mod http;
+pub mod markdown;
 mod prompt;
 mod provider;
 mod provider_backend;
@@ -34,6 +36,10 @@ pub use api::{
     ApiBackend, ApiConfig, MAX_HISTORY, MAX_REQUESTS_PER_TURN as MAX_API_REQUESTS_PER_TURN,
     MAX_TOOL_TEXT, Protocol, anthropic_model_list, anthropic_tools, endpoint, http_error,
     key_safe_for, model_list, openai_tools, test_anthropic_endpoint, test_endpoint,
+};
+pub use attach::{
+    Attachment, MAX_FILES, MAX_READ_BYTES, Pixels, Takes, attach, attach_pixels, file_parts,
+    files_note,
 };
 pub use backend::{
     AuthKind, AuthMethod, ChatBackend, Event, HttpFn, HttpRequest, HttpResponse, HttpStreamPart,

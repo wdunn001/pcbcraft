@@ -51,6 +51,8 @@ pub(crate) enum Purpose {
     ImportFile(&'static [&'static str]),
     /// Pick the datasheet a part is made from.
     PartSheet,
+    /// Pick a file that goes with a message to the assistant.
+    AssistantFile,
     /// Pick the copy of a shared library a part is written into.
     SharedPart,
     /// Pick a symbol or footprint file to add to the project library.
@@ -74,9 +76,11 @@ impl Purpose {
             Self::LoadLibrary | Self::ImportFile(_) => Kind::File,
             Self::SaveLibrary | Self::ExportSymbol => Kind::Save,
             Self::AddSource | Self::ExportFootprint | Self::SharedPart => Kind::Folder,
-            Self::PreviousPackage | Self::RuleProfile | Self::PartSheet | Self::LibraryPart => {
-                Kind::File
-            }
+            Self::PreviousPackage
+            | Self::RuleProfile
+            | Self::PartSheet
+            | Self::LibraryPart
+            | Self::AssistantFile => Kind::File,
         }
     }
     /// The file name endings of which a file row must carry one to be listed.
@@ -88,6 +92,11 @@ impl Purpose {
             Self::RuleProfile => &["toml"],
             Self::ImportFile(endings) => endings,
             Self::PartSheet => &["pdf"],
+            Self::AssistantFile => &[
+                "png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "csv", "tsv",
+                "json", "yaml", "yml", "toml", "xml", "svg", "log", "ini", "net", "cir", "sp",
+                "lib",
+            ],
             Self::LibraryPart => &["kicad_sym", "kicad_mod", "schlib", "pcblib"],
             _ => &[LIBRARY_EXTENSION],
         }
@@ -103,6 +112,7 @@ impl Purpose {
             Self::RuleProfile => t!("chooser.title.rule_profile"),
             Self::ImportFile(_) => t!("chooser.title.import"),
             Self::PartSheet => t!("chooser.title.part_sheet"),
+            Self::AssistantFile => t!("chooser.title.assistant_file"),
             Self::SharedPart => t!("chooser.title.shared_part"),
             Self::LibraryPart => t!("chooser.title.library_part"),
         }
@@ -123,6 +133,7 @@ impl Purpose {
             Self::RuleProfile => t!("chooser.empty.profiles"),
             Self::ImportFile(_) => t!("chooser.empty.import"),
             Self::PartSheet => t!("chooser.empty.part_sheet"),
+            Self::AssistantFile => t!("chooser.empty.assistant_file"),
             Self::LibraryPart => t!("chooser.empty.library_part"),
             _ => t!("chooser.empty"),
         }

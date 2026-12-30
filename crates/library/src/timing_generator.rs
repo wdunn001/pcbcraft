@@ -116,6 +116,12 @@ pub enum OscillatorPinout {
     VddOnPin4,
 }
 
+/// Lowest accepted timing frequency in hertz.
+pub const TIMING_FREQUENCY_MIN_HZ: f64 = 32_000.0;
+
+/// Highest accepted timing frequency in hertz.
+pub const TIMING_FREQUENCY_MAX_HZ: f64 = 200_000_000.0;
+
 /// Every oscillator pinout the generator offers.
 pub const OSCILLATOR_PINOUTS: [OscillatorPinout; 2] =
     [OscillatorPinout::VddOnPin1, OscillatorPinout::VddOnPin4];
@@ -282,7 +288,7 @@ fn generate_hc49_crystal(frequency_hz: f64, load: &str) -> Result<GeneratedTimin
 }
 
 fn validate_frequency(hz: f64) -> Result<(), String> {
-    if !hz.is_finite() || !(32_000.0..=200_000_000.0).contains(&hz) {
+    if !hz.is_finite() || !(TIMING_FREQUENCY_MIN_HZ..=TIMING_FREQUENCY_MAX_HZ).contains(&hz) {
         return Err("frequency must be from 32 kHz to 200 MHz".into());
     }
     Ok(())
