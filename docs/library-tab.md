@@ -131,8 +131,11 @@ button, Add distributor key, which opens that page.
 ## Searching distributors
 
 With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. Its cards are listed first
-and name it as their source, with stock and the first price break. Every part in an answer has its
-own card.
+and name it as their source, with the distributor's part number, stock and the first price break.
+Every part in an answer has its own card. A Digi-Key product sold under several part numbers, for
+example in different packaging, has one card for each, and the placed part keeps the number on the card
+you picked. A Digi-Key search lists at most 50 cards, and every product keeps one before further part
+numbers fill the rest.
 
 - With no key stored the dock builds no distributor source and shows no error.
 - Answers are kept on disk in the app's own cache folder, each with the date it was taken, and the
@@ -151,7 +154,9 @@ own card.
   attributes, category and description: a symbol shape, a package and a pin count, and the value.
   Each can be changed, and a symbol or footprint from the project, from the installed libraries, from
   the app, from the open library, from an imported file or from typed package dimensions can be used
-  instead. A part with nothing matched opens the same dialog with nothing chosen.
+  instead. A part with nothing matched opens the same dialog with nothing chosen. On the Library tab a
+  single click opens the part's page instead, and a double click goes to the Schematic tab and opens the
+  dialog.
 - A pin order is never chosen for you. Diodes, LEDs, polarised capacitors and transistors wait for one,
   and every part other than a resistor, unpolarised capacitor or inductor waits for the tick that the
   pins were compared with the datasheet.

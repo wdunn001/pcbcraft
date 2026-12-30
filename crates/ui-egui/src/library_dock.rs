@@ -3163,18 +3163,13 @@ impl App {
         }
         let picks_online = self.tab != Tab::Library && matches!(card, Card::Online(..));
         if action.is_none() && response.double_clicked() && self.tab == Tab::Library {
-            if matches!(card, Card::Online(..)) {
+            // A distributor part has no drawing to read here, so a double click places it. Every
+            // other part, one from the open library included, opens on this tab.
+            if matches!(card, Card::Online(..)) && !online_importable {
                 action = Some(CardAction::Place("schematic"));
             } else {
                 self.library_open_part(ui.ctx(), card);
             }
-        } else if action.is_none() && response.double_clicked() && picks_online {
-            let tab_target = if self.tab == Tab::Pcb {
-                "board"
-            } else {
-                "schematic"
-            };
-            action = Some(CardAction::Place(tab_target));
         } else if action.is_none() && response.clicked() && picks_online {
             self.dock_pick_online_once(ui, id, card);
         } else if action.is_none() && response.double_clicked() {
@@ -3527,6 +3522,23 @@ impl App {
     #[cfg(test)]
     pub(crate) fn dock_worker_busy(&self) -> bool {
         self.dock.pending.is_some()
+    }
+
+    /// Test hook: wait for the running card read and act on its answer without drawing a frame,
+    /// so no story time passes between two clicks.
+    #[cfg(test)]
+    pub(crate) fn dock_finish_read_for_test(&mut self) -> Result<(), String> {
+        let pending = self
+            .dock
+            .pending
+            .take()
+            .ok_or("no library card read is running")?;
+        let result = pending
+            .rx
+            .recv_timeout(crate::e2e::support::WORKER_ANSWER_LIMIT)
+            .map_err(|e| e.to_string())?;
+        self.dock_finish(pending.intent, &pending.name, pending.sku, result);
+        Ok(())
     }
 
     /// True while the import name clash window is waiting for a choice.
