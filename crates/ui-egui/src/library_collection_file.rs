@@ -85,6 +85,10 @@ impl App {
             Purpose::PreviousPackage => {
                 self.edit.dialog.previous_package = pick.path;
             }
+            Purpose::PartSheet => match std::fs::read(&pick.path) {
+                Ok(bytes) => self.part_draft_take_file(&file_label(&pick.path), bytes),
+                Err(why) => self.message = why.to_string(),
+            },
             Purpose::RuleProfile => self.preview_profile(json!({"path": pick.path})),
             Purpose::LibraryPart => self.import_library_path(&pick.path),
         }

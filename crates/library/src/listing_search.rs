@@ -14,7 +14,7 @@
 //! - crates/library/src/sources.rs
 //! - crates/library/src/open_library.rs
 use crate::SymbolDefinition;
-use crate::listing::{ListingSource, PartListing, listing_from_result, package_key};
+use crate::listing::{ListingSource, PartListing, listing_from_result, package_matches};
 use crate::listing_adapters::listing_from_symbol;
 use crate::open_library::{CardScope, OpenLibrarySource};
 use crate::sources::{MAX_RESULTS, PartSource, SourceError, check_query};
@@ -168,9 +168,7 @@ fn rank_of(query: &str, listing: &PartListing) -> Rank {
     if !q.is_empty() && mpn == q {
         return Rank::ExactMpn;
     }
-    if !listing.package_key.is_empty()
-        && q.split_whitespace()
-            .any(|w| package_key(w).key == listing.package_key)
+    if !listing.package_key.is_empty() && q.split_whitespace().any(|w| package_matches(w, listing))
     {
         return Rank::Package;
     }

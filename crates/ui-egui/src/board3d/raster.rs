@@ -13,8 +13,10 @@
 //! - crates/ui-egui/src/board3d.rs (`Basis`, `flip`)
 //!
 //! # Do not
-//! - Use the GPU or any thread; it runs in headless tests and the browser build.
-use super::scene::{Drawable, TriSlice, box_corners, box_indices, prepare};
+//! - Use the GPU; it runs in headless tests and the browser build.
+//! - Start threads in the browser build. Native builds use the current rayon
+//!   pool for bands of rows, and the picture never depends on its size.
+use super::scene::{Drawable, Scene, TriSlice, box_corners, box_indices, prepare};
 use super::{Basis, FOV_TAN, NEAR, V, cross, dot, flip, sub, unit};
 use pcbcraft_geom::Point;
 use pcbcraft_io::{BoardMesh, MeshPart, PartKind, apply_matrix};
@@ -559,14 +561,11 @@ pub(super) fn render(
         }
     };
 
-    let mut table: Vec<(usize, F3)> = Vec::new();
     let edge_part = outline.band.filter(|p| !p.indices.is_empty());
     let mut part_list: Vec<&MeshPart> = mesh.parts.iter().collect();
-    if let Some(edge) = &edge_part {
-        part_list.push(edge);
-    }
     let mut scene = prepare(mesh, basis, sw, sh, focal, cx, cy, ss);
-    if let Some(edge) = &edge_part {
+    if let Some(edge) = edge_part {
+        part_list.push(edge);
         // Before board solids so equal depth keeps the edge colour instead of FR4.
         scene.drawables.insert(
             0,
@@ -579,6 +578,134 @@ pub(super) fn render(
             },
         );
     }
+    let view = DepthView {
+        sw,
+        sh,
+        focal,
+        cx,
+        cy,
+        ss,
+    };
+    let workers = workers();
+    // One thread draws each triangle as it is planned; bands need the whole list.
+    let table = if workers > 1 {
+        let mut planned = Vec::new();
+        let table = plan_depth(&scene, &part_list, basis, view, |tri| planned.push(tri));
+        draw_depth_parallel(
+            &planned,
+            sw,
+            workers,
+            &mut depth,
+            &mut ids,
+            &mut flags,
+            &|| {},
+        );
+        table
+    } else {
+        plan_depth(&scene, &part_list, basis, view, |tri| {
+            draw_triangle(&tri, sw, 0, &mut depth, &mut ids, &mut flags);
+        })
+    };
+
+    // Lit triangles are made once per visible face: most of the table is never seen.
+    let mut slot = vec![0u32; table.len()];
+    let mut lit: Vec<Tri> = Vec::new();
+    for &id in &ids {
+        let id = id as usize;
+        if id != 0 && slot[id - 1] == 0 {
+            let (pi, nf) = table[id - 1];
+            lit.push(make_tri(part_list[pi], nf, look, &mats, &rig));
+            slot[id - 1] = lit.len() as u32;
+        }
+    }
+    let shadow = contact_shadow(mesh, basis, w, h);
+    let board_shadow = board_drop_shadow(basis, &rig, w, h, outline.top_rings, outline.thickness);
+    let shade = Shade {
+        w,
+        h,
+        ss,
+        sw,
+        sh,
+        right: v3(basis.right),
+        up: v3(basis.up),
+        fwd: v3(basis.fwd),
+        ids: &ids,
+        flags: &flags,
+        shadow: &shadow,
+        board_shadow: &board_shadow,
+        rig: &rig,
+        slot: &slot,
+        lit: &lit,
+    };
+    let mut out = vec![egui::Color32::BLACK; w * h];
+    if workers > 1 {
+        shade.parallel(&mut out, &|| {});
+    } else {
+        shade.serial(&mut out);
+    }
+    egui::ColorImage::new([w, h], out)
+}
+
+/// Threads of the rayon pool the caller runs in; always 1 in the browser.
+fn workers() -> usize {
+    #[cfg(target_arch = "wasm32")]
+    {
+        1
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rayon::current_num_threads()
+    }
+}
+
+/// Supersampled frame size and projection shared by the depth steps.
+#[derive(Clone, Copy)]
+struct DepthView {
+    sw: usize,
+    sh: usize,
+    focal: f64,
+    cx: f64,
+    cy: f64,
+    ss: usize,
+}
+
+/// One screen triangle ready for the depth buffer.
+struct DepthTri {
+    id: u32,
+    is_mask: bool,
+    is_copper: bool,
+    is_silk: bool,
+    /// Screen x, screen y and 1/z of the three corners.
+    corners: [(f64, f64, f64); 3],
+    /// Change of 1/z per pixel to the right and down.
+    dx: f64,
+    dy: f64,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+}
+
+/// Project, cull and number every triangle of the scene, in scene order.
+///
+/// Hands each screen triangle to `emit` and returns, per id, the index into
+/// `parts` and the lit normal. A drawable whose part is not in `parts` is skipped.
+fn plan_depth(
+    scene: &Scene<'_>,
+    parts: &[&MeshPart],
+    basis: &Basis,
+    view: DepthView,
+    mut emit: impl FnMut(DepthTri),
+) -> Vec<(usize, F3)> {
+    let DepthView {
+        sw,
+        sh,
+        focal,
+        cx,
+        cy,
+        ss,
+    } = view;
+    let mut table: Vec<(usize, F3)> = Vec::new();
     for draw in &scene.drawables {
         // Instanced bodies and level-of-detail boxes become world-space triangles here.
         let owned_positions: Vec<[f64; 3]>;
@@ -605,7 +732,7 @@ pub(super) fn render(
                 (part, &owned_positions[..], &owned_indices[..])
             }
         };
-        let Some(pi) = part_list.iter().position(|p| std::ptr::eq(*p, part)) else {
+        let Some(pi) = parts.iter().position(|p| std::ptr::eq(*p, part)) else {
             continue;
         };
         let is_mask = matches!(part.kind, PartKind::MaskTop | PartKind::MaskBottom);
@@ -621,11 +748,12 @@ pub(super) fn render(
                 let world = flip(*p);
                 let rel = sub(world, basis.eye);
                 let z = dot(rel, basis.fwd);
-                (z > NEAR).then(|| {
-                    let x = dot(rel, basis.right);
-                    let y = dot(rel, basis.up);
-                    (cx + x / z * focal, cy - y / z * focal, 1.0 / z, world)
-                })
+                if z <= NEAR {
+                    return None;
+                }
+                let x = dot(rel, basis.right);
+                let y = dot(rel, basis.up);
+                Some((cx + x / z * focal, cy - y / z * focal, 1.0 / z, world))
             })
             .collect();
         for tri in indices.as_chunks::<3>().0.iter() {
@@ -668,89 +796,200 @@ pub(super) fn render(
             // Depth is linear in screen space once taken as 1/z: a plane.
             let dx = ((b.2 - a.2) * (c.1 - a.1) - (c.2 - a.2) * (b.1 - a.1)) / area;
             let dy = ((c.2 - a.2) * (b.0 - a.0) - (b.2 - a.2) * (c.0 - a.0)) / area;
-            let edges = [(a, b), (b, c), (c, a)];
-            for py in y0..=y1 {
-                let fy = py as f64 + 0.5;
-                let (mut xl, mut xr) = (f64::INFINITY, f64::NEG_INFINITY);
-                for (p, q) in edges {
-                    if (p.1 <= fy) != (q.1 <= fy) {
-                        let x = p.0 + (fy - p.1) / (q.1 - p.1) * (q.0 - p.0);
-                        xl = xl.min(x);
-                        xr = xr.max(x);
-                    }
-                }
-                if xl > xr {
+            emit(DepthTri {
+                id,
+                is_mask,
+                is_copper,
+                is_silk,
+                corners: [(a.0, a.1, a.2), (b.0, b.1, b.2), (c.0, c.1, c.2)],
+                dx,
+                dy,
+                x0,
+                x1,
+                y0,
+                y1,
+            });
+        }
+    }
+    table
+}
+
+/// Depth test one triangle into a band of whole rows that starts at row `band_y0`.
+///
+/// # Rules
+/// - Callers keep mesh order, so a band holds what a whole frame would.
+fn draw_triangle(
+    tri: &DepthTri,
+    sw: usize,
+    band_y0: usize,
+    depth: &mut [f32],
+    ids: &mut [u32],
+    flags: &mut [u8],
+) {
+    let Some(rows) = depth.len().checked_div(sw) else {
+        return;
+    };
+    let Some(band_last) = (band_y0 + rows).checked_sub(1) else {
+        return;
+    };
+    let [a, b, c] = tri.corners;
+    let edges = [(a, b), (b, c), (c, a)];
+    for py in tri.y0.max(band_y0)..=tri.y1.min(band_last) {
+        let fy = py as f64 + 0.5;
+        let (mut xl, mut xr) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (p, q) in edges {
+            if (p.1 <= fy) != (q.1 <= fy) {
+                let x = p.0 + (fy - p.1) / (q.1 - p.1) * (q.0 - p.0);
+                xl = xl.min(x);
+                xr = xr.max(x);
+            }
+        }
+        if xl > xr {
+            continue;
+        }
+        let first = ((xl - 0.5).ceil().max(tri.x0 as f64)) as usize;
+        let last = ((xr - 0.5).floor().min(tri.x1 as f64)) as usize;
+        if (xr - 0.5).floor() < first as f64 {
+            continue;
+        }
+        let row = (py - band_y0) * sw;
+        for px in first..=last {
+            let iz = (a.2 + tri.dx * (px as f64 + 0.5 - a.0) + tri.dy * (fy - a.1)) as f32;
+            let at = row + px;
+            if iz > depth[at] {
+                let old = flags[at];
+                // Ink never lies over an exposed pad: the mask opening clips it.
+                if tri.is_silk && old & F_COPPER != 0 {
                     continue;
                 }
-                let first = ((xl - 0.5).ceil().max(x0 as f64)) as usize;
-                let last = ((xr - 0.5).floor().min(x1 as f64)) as usize;
-                if (xr - 0.5).floor() < first as f64 {
-                    continue;
-                }
-                let row = py * sw;
-                for px in first..=last {
-                    let iz = (a.2 + dx * (px as f64 + 0.5 - a.0) + dy * (fy - a.1)) as f32;
-                    let at = row + px;
-                    if iz > depth[at] {
-                        let old = flags[at];
-                        // Ink never lies over an exposed pad: the mask opening clips it.
-                        if is_silk && old & F_COPPER != 0 {
-                            continue;
-                        }
-                        // Copper no deeper than the mask is thick shows through it.
-                        let covers = is_mask
-                            && old & F_COPPER != 0
-                            && depth[at] > 0.0
-                            && (1.0 / depth[at] as f64 - 1.0 / iz as f64) < 0.08;
-                        depth[at] = iz;
-                        ids[at] = id;
-                        flags[at] = if is_copper {
-                            F_COPPER
-                        } else if covers {
-                            F_COVERED
-                        } else {
-                            0
-                        };
-                    }
-                }
+                // Copper no deeper than the mask is thick shows through it.
+                let covers = tri.is_mask
+                    && old & F_COPPER != 0
+                    && depth[at] > 0.0
+                    && (1.0 / depth[at] as f64 - 1.0 / iz as f64) < 0.08;
+                depth[at] = iz;
+                ids[at] = tri.id;
+                flags[at] = if tri.is_copper {
+                    F_COPPER
+                } else if covers {
+                    F_COVERED
+                } else {
+                    0
+                };
             }
         }
     }
+}
 
-    // Lit triangles are made on first use: most of the table is never visible.
-    let mut slot = vec![0u32; table.len()];
-    let mut lit: Vec<Tri> = Vec::new();
-    let shadow = contact_shadow(mesh, basis, w, h);
-    let board_shadow = board_drop_shadow(basis, &rig, w, h, outline.top_rings, outline.thickness);
-    // Shade: one pass over the samples, averaged into pixels in linear light.
-    let tan = FOV_TAN as f32;
-    let (right, up, fwd) = (v3(basis.right), v3(basis.up), v3(basis.fwd));
-    let mut out = Vec::with_capacity(w * h);
-    let mut flat: Option<(u32, u8, egui::Color32)> = None;
-    let inv = 1.0 / (ss * ss) as f32;
-    let (fw, fh) = (w as f32, h as f32);
-    for y in 0..h {
-        for x in 0..w {
+/// Rows per band: a few bands per worker, so a busy part of the frame is shared.
+fn band_rows(rows: usize, workers: usize) -> usize {
+    rows.div_ceil(workers.max(1) * 4).max(1)
+}
+
+/// [`draw_triangle`] over bands of rows in the current rayon pool.
+///
+/// `on_band` runs as each band starts, so a test can see bands overlap.
+fn draw_depth_parallel(
+    tris: &[DepthTri],
+    sw: usize,
+    workers: usize,
+    depth: &mut [f32],
+    ids: &mut [u32],
+    flags: &mut [u8],
+    on_band: &(dyn Fn() + Sync),
+) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        let Some(rows) = depth.len().checked_div(sw).filter(|&rows| rows > 0) else {
+            return;
+        };
+        let height = band_rows(rows, workers);
+        depth
+            .par_chunks_mut(height * sw)
+            .zip(ids.par_chunks_mut(height * sw))
+            .zip(flags.par_chunks_mut(height * sw))
+            .enumerate()
+            .for_each(|(band, ((depth, ids), flags))| {
+                on_band();
+                for tri in tris {
+                    draw_triangle(tri, sw, band * height, depth, ids, flags);
+                }
+            });
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (workers, on_band);
+        for tri in tris {
+            draw_triangle(tri, sw, 0, depth, ids, flags);
+        }
+    }
+}
+
+/// The last colour of a run inside one flat face: triangle id, flags and colour.
+type Flat = Option<(u32, u8, egui::Color32)>;
+
+/// Read-only inputs of the shade pass: samples averaged into pixels in linear light.
+struct Shade<'a> {
+    w: usize,
+    h: usize,
+    ss: usize,
+    sw: usize,
+    sh: usize,
+    right: F3,
+    up: F3,
+    fwd: F3,
+    ids: &'a [u32],
+    flags: &'a [u8],
+    /// Contact shadow of the parts on the board, per output pixel.
+    shadow: &'a [u8],
+    /// Soft shadow of the board on the backdrop, per output pixel.
+    board_shadow: &'a [u8],
+    rig: &'a Rig,
+    slot: &'a [u32],
+    lit: &'a [Tri],
+}
+
+impl Shade<'_> {
+    /// Whether every sample of the pixel is the same triangle; false at one sample.
+    fn uniform(&self, x: usize, y: usize) -> bool {
+        let (ss, sw) = (self.ss, self.sw);
+        let first = (y * ss) * sw + x * ss;
+        ss > 1
+            && (0..ss).all(|dy| {
+                (0..ss).all(|dx| {
+                    let at = (y * ss + dy) * sw + x * ss + dx;
+                    self.ids[at] == self.ids[first] && self.flags[at] == self.flags[first]
+                })
+            })
+    }
+
+    /// The face and flags of a pixel that may repeat its neighbour's colour;
+    /// `uniform` is what [`Shade::uniform`] said for it.
+    fn run_key(&self, x: usize, y: usize, uniform: bool) -> Option<(u32, u8)> {
+        let first = (y * self.ss) * self.sw + x * self.ss;
+        let id = self.ids[first];
+        (id != 0 && (self.ss == 1 || uniform) && self.shadow[y * self.w + x] == 0)
+            .then_some((id, self.flags[first]))
+    }
+
+    /// Shade row `y` into `out`, reusing and updating the colour carried in `flat`.
+    fn row(&self, y: usize, flat: &mut Flat, out: &mut [egui::Color32]) {
+        let (ss, sw, sh, w) = (self.ss, self.sw, self.sh, self.w);
+        let tan = FOV_TAN as f32;
+        let (right, up, fwd) = (self.right, self.up, self.fwd);
+        let inv = 1.0 / (ss * ss) as f32;
+        let (fw, fh) = (w as f32, self.h as f32);
+        for (x, pixel) in out.iter_mut().enumerate() {
             let mut sum = [0.0f32; 3];
             // Inside a face every sample of the pixel is the same triangle: shade once.
-            let first = (y * ss) * sw + x * ss;
-            let uniform = ss > 1
-                && (0..ss).all(|dy| {
-                    (0..ss).all(|dx| {
-                        let at = (y * ss + dy) * sw + x * ss + dx;
-                        ids[at] == ids[first] && flags[at] == flags[first]
-                    })
-                });
+            let uniform = self.uniform(x, y);
             // A flat, shadow-free run of one triangle repeats its last pixel.
-            let id0 = ids[first];
-            if (uniform || ss == 1)
-                && id0 != 0
-                && let Some((pid, pfl, px)) = flat
-                && pid == id0
-                && pfl == flags[first]
-                && shadow[y * w + x] == 0
+            let key = self.run_key(x, y, uniform);
+            if let (Some(key), Some((id, flags, colour))) = (key, *flat)
+                && key == (id, flags)
             {
-                out.push(px);
+                *pixel = colour;
                 continue;
             }
             let (rows, cols, weight) = if uniform {
@@ -764,28 +1003,23 @@ pub(super) fn render(
                 for dx in 0..cols {
                     let sx = x * ss + dx;
                     let at = sy * sw + sx;
-                    let id = ids[at] as usize;
+                    let id = self.ids[at] as usize;
                     let c = if id == 0 {
                         let mut c = backdrop(x as f32 / fw, y as f32 / fh);
-                        let dark = board_shadow[y * w + x];
+                        let dark = self.board_shadow[y * w + x];
                         if dark > 0 {
                             c = scale3(c, 1.0 - f32::from(dark) / 255.0);
                         }
                         c
                     } else {
-                        if slot[id - 1] == 0 {
-                            let (pi, nf) = table[id - 1];
-                            lit.push(make_tri(part_list[pi], nf, look, &mats, &rig));
-                            slot[id - 1] = lit.len() as u32;
-                        }
-                        let t = &lit[slot[id - 1] as usize - 1];
-                        let mut c = if flags[at] & F_COVERED != 0 {
+                        let t = &self.lit[self.slot[id - 1] as usize - 1];
+                        let mut c = if self.flags[at] & F_COVERED != 0 {
                             t.covered
                         } else {
                             t.diffuse
                         };
                         if t.ground {
-                            let dark = shadow[y * w + x];
+                            let dark = self.shadow[y * w + x];
                             c = scale3(c, 1.0 - f32::from(dark) / 255.0);
                         }
                         if t.shiny {
@@ -805,7 +1039,7 @@ pub(super) fn render(
                                 2.0 * nv * t.n[2] - v[2],
                             ];
                             let k = 6.0 + (1.0 - t.rough).powi(3) * 400.0;
-                            let env = rig.environment(r, k);
+                            let env = self.rig.environment(r, k);
                             let fres = (1.0 - nv).powi(5);
                             let gloss = (1.0 - t.rough).max(0.04);
                             let f = [
@@ -832,17 +1066,67 @@ pub(super) fn render(
                 (px[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
                 (px[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
             );
-            flat = None;
-            if (uniform || ss == 1) && id0 != 0 && shadow[y * w + x] == 0 {
-                let at = slot[id0 as usize - 1] as usize;
-                if at > 0 && !lit[at - 1].shiny {
-                    flat = Some((id0, flags[first], colour));
-                }
-            }
-            out.push(colour);
+            *flat = key.and_then(|(id, flags)| {
+                let lit = &self.lit[self.slot[id as usize - 1] as usize - 1];
+                (!lit.shiny).then_some((id, flags, colour))
+            });
+            *pixel = colour;
         }
     }
-    egui::ColorImage::new([w, h], out)
+
+    /// Every row in order, the flat colour carried from one row to the next.
+    fn serial(&self, out: &mut [egui::Color32]) {
+        let mut flat = None;
+        for (y, row) in out.chunks_mut(self.w.max(1)).enumerate() {
+            self.row(y, &mut flat, row);
+        }
+    }
+
+    /// Rows in the current rayon pool, then the carry between rows put back.
+    ///
+    /// Why: [`Shade::serial`] may start a row with the last colour of the row
+    /// above. Only the leading run of one face can take it, so those pixels
+    /// are repainted in order afterwards and both paths give the same picture.
+    ///
+    /// `on_row` runs as each row starts, so a test can see rows overlap.
+    fn parallel(&self, out: &mut [egui::Color32], on_row: &(dyn Fn() + Sync)) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use rayon::prelude::*;
+            let w = self.w.max(1);
+            let ends: Vec<Flat> = out
+                .par_chunks_mut(w)
+                .enumerate()
+                .map(|(y, row)| {
+                    on_row();
+                    let mut flat = None;
+                    self.row(y, &mut flat, row);
+                    flat
+                })
+                .collect();
+            let mut carried: Flat = None;
+            for (y, (row, end)) in out.chunks_mut(w).zip(ends).enumerate() {
+                if let Some((id, flags, colour)) = carried {
+                    let lead = (0..row.len())
+                        .take_while(|&x| {
+                            self.run_key(x, y, self.uniform(x, y)) == Some((id, flags))
+                        })
+                        .count();
+                    row[..lead].fill(colour);
+                    // A row that is all one face hands the same colour on.
+                    if lead == row.len() {
+                        continue;
+                    }
+                }
+                carried = end;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = on_row;
+            self.serial(out);
+        }
+    }
 }
 
 /// Near-black studio backdrop with a soft pool of light under the board and a
@@ -1113,6 +1397,232 @@ fn blur(map: &mut [u8], w: usize, h: usize) {
 #[cfg(test)]
 mod mark_tests {
     use super::*;
+    use crate::board3d::View3d;
+    use pcbcraft_doc::Project;
+    use pcbcraft_io::{MeshLayers, board_mesh};
+    #[cfg(not(target_arch = "wasm32"))]
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    /// Per-render note of which rayon workers ran a band or row.
+    ///
+    /// A worker that starts a piece of work waits there until a second worker has started one.
+    /// Parallel code always meets, however slow the machine; serial code runs out of time.
+    #[cfg(not(target_arch = "wasm32"))]
+    struct ParallelWitness {
+        started: pcbcraft_clock::Instant,
+        wrong_pool: AtomicBool,
+        worker_bits: AtomicUsize,
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    impl ParallelWitness {
+        fn new() -> Self {
+            Self {
+                started: pcbcraft_clock::instant_now(),
+                wrong_pool: AtomicBool::new(false),
+                worker_bits: AtomicUsize::new(0),
+            }
+        }
+
+        fn record(&self, cap: usize) {
+            if rayon::current_num_threads() != cap {
+                self.wrong_pool.store(true, Ordering::Relaxed);
+            }
+            if let Some(i) = rayon::current_thread_index()
+                && i < usize::BITS as usize
+            {
+                self.worker_bits.fetch_or(1usize << i, Ordering::Relaxed);
+            }
+            while self.workers() < 2 && self.started.elapsed() < std::time::Duration::from_secs(20)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+
+        fn workers(&self) -> u32 {
+            self.worker_bits.load(Ordering::Relaxed).count_ones()
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pool(threads: usize) -> Result<rayon::ThreadPool, String> {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn depth_bands_and_shade_rows_run_at_the_same_time() -> Result<(), String> {
+        let cap = 4;
+        let depth_wit = Arc::new(ParallelWitness::new());
+        // Enough rows that a four-thread pool spreads depth bands; 8 rows can finish on one worker.
+        let (sw, sh) = (8usize, 64usize);
+        let pixels = sw * sh;
+        let (mut depth, mut ids, mut flags) =
+            (vec![0.0f32; pixels], vec![0u32; pixels], vec![0u8; pixels]);
+        let on_band = {
+            let depth_wit = Arc::clone(&depth_wit);
+            move || depth_wit.record(cap)
+        };
+        pool(cap)?.install(|| {
+            draw_depth_parallel(&[], sw, cap, &mut depth, &mut ids, &mut flags, &on_band);
+        });
+        assert!(
+            !depth_wit.wrong_pool.load(Ordering::Relaxed),
+            "depth bands did not run on the capped pool"
+        );
+        assert!(depth_wit.workers() >= 2, "depth bands used only one worker");
+
+        let shade_wit = Arc::new(ParallelWitness::new());
+        // Enough rows that a four-thread pool spreads shade work; 8 rows can finish on one worker.
+        let (sw, sh) = (16usize, 128usize);
+        let pixels = sw * sh;
+        let shadow = vec![0u8; pixels];
+        let rig_at = [0.0f32, 0.0, 1.0];
+        let rig = Rig {
+            key: rig_at,
+            fill: rig_at,
+            rim: rig_at,
+            bounce: rig_at,
+            up: rig_at,
+            eye: rig_at,
+        };
+        let ids = vec![0u32; pixels];
+        let flags = vec![0u8; pixels];
+        let shade = Shade {
+            w: sw,
+            h: sh,
+            ss: 1,
+            sw,
+            sh,
+            right: rig_at,
+            up: rig_at,
+            fwd: rig_at,
+            ids: &ids,
+            flags: &flags,
+            shadow: &shadow,
+            board_shadow: &shadow,
+            rig: &rig,
+            slot: &[],
+            lit: &[],
+        };
+        let mut out = vec![egui::Color32::BLACK; pixels];
+        let on_row = {
+            let shade_wit = Arc::clone(&shade_wit);
+            move || shade_wit.record(cap)
+        };
+        pool(cap)?.install(|| shade.parallel(&mut out, &on_row));
+        assert!(
+            !shade_wit.wrong_pool.load(Ordering::Relaxed),
+            "shade rows did not run on the capped pool"
+        );
+        assert!(shade_wit.workers() >= 2, "shade rows used only one worker");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_flat_colour_is_carried_between_rows_at_any_thread_count() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 600.0;
+        project.board.height = 600.0;
+        let mesh = board_mesh(&project, MeshLayers::default())?;
+        // Close above the middle of a large board: one mask face fills whole rows.
+        let basis = View3d {
+            pitch: std::f64::consts::FRAC_PI_2 - 0.02,
+            dist: 8.0,
+            target: [300.0, 300.0, 0.0],
+            ..View3d::default()
+        }
+        .basis();
+        let look = Look {
+            gold: false,
+            edge: [180, 150, 90],
+            selected: None,
+            ss: 1,
+            mask: MASK_SRGB,
+            silk: SILK_SRGB,
+            show_mask: true,
+        };
+        let draw = || render(&mesh, &basis, 320, 120, &look, ViewOutline::default());
+        let one = pool(1)?.install(draw);
+        let four = pool(4)?.install(draw);
+        assert!(
+            one.pixels == four.pixels,
+            "rows shaded apart must repeat the flat colour of the row above"
+        );
+        Ok(())
+    }
+
+    fn board_slab_normal_z(
+        mesh: &BoardMesh,
+        basis: &Basis,
+        view: DepthView,
+    ) -> Result<Vec<f32>, String> {
+        let scene = prepare(
+            mesh, basis, view.sw, view.sh, view.focal, view.cx, view.cy, view.ss,
+        );
+        let parts: Vec<&MeshPart> = mesh.parts.iter().collect();
+        let table = plan_depth(&scene, &parts, basis, view, |_| {});
+        Ok(table
+            .iter()
+            .filter(|(part, _)| parts[*part].kind == PartKind::Board)
+            .map(|(_, normal)| normal[2])
+            .collect())
+    }
+
+    fn slab_test_view() -> DepthView {
+        DepthView {
+            sw: 128,
+            sh: 128,
+            focal: 64.0 / FOV_TAN,
+            cx: 64.0,
+            cy: 64.0,
+            ss: 1,
+        }
+    }
+
+    #[test]
+    fn the_far_face_of_the_board_slab_is_not_planned() -> Result<(), String> {
+        let mesh = board_mesh(&Project::default(), MeshLayers::default())?;
+        // Looking up at the underside: same path as [`render`], which plans then rasterises.
+        let basis = View3d {
+            pitch: -1.45,
+            dist: 80.0,
+            ..View3d::default()
+        }
+        .basis();
+        let slab = board_slab_normal_z(&mesh, &basis, slab_test_view())?;
+        assert!(slab.iter().any(|z| *z < -0.9), "the underside is drawn");
+        assert!(
+            !slab.iter().any(|z| *z > 0.9),
+            "the top of a closed slab cannot be seen from below"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_near_face_of_the_board_slab_is_planned_from_above() -> Result<(), String> {
+        let mesh = board_mesh(&Project::default(), MeshLayers::default())?;
+        let basis = View3d {
+            pitch: 1.45,
+            dist: 80.0,
+            ..View3d::default()
+        }
+        .basis();
+        let slab = board_slab_normal_z(&mesh, &basis, slab_test_view())?;
+        assert!(slab.iter().any(|z| *z > 0.9), "the top is drawn from above");
+        assert!(
+            !slab.iter().any(|z| *z < -0.9),
+            "the underside of a closed slab cannot be seen from above"
+        );
+        Ok(())
+    }
 
     #[test]
     fn the_edge_colour_comes_from_the_theme_token_in_both_themes() -> Result<(), String> {

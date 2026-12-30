@@ -182,6 +182,7 @@ impl App {
                 p.theme_system = fresh.theme_system;
                 p.accent = fresh.accent;
                 p.ui_scale = fresh.ui_scale;
+                p.high_contrast = fresh.high_contrast;
                 p.reduced_motion = fresh.reduced_motion;
                 p.grid = fresh.grid;
                 p.pad_labels = fresh.pad_labels;

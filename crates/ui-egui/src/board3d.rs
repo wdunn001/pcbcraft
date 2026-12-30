@@ -228,9 +228,14 @@ pub struct BenchBasis(Basis);
 impl BenchBasis {
     /// The fit view angles around `target` at `dist`.
     pub fn isometric(target: V, dist: f64) -> Self {
+        Self::angled(FIT_YAW, FIT_PITCH, target, dist)
+    }
+
+    /// Fixed yaw and pitch in radians around `target` at `dist`.
+    pub fn angled(yaw: f64, pitch: f64, target: V, dist: f64) -> Self {
         let view = View3d {
-            yaw: FIT_YAW,
-            pitch: FIT_PITCH,
+            yaw,
+            pitch,
             dist,
             target,
             ..View3d::default()
@@ -264,12 +269,24 @@ pub fn bench_outline(project: &Project) -> Result<BenchOutline, String> {
     })
 }
 
-/// Headless render entry for performance tests, including the view outline band.
+/// Headless render of the resting picture, including the view outline band.
 pub fn bench_render(
     mesh: &BoardMesh,
     basis: &BenchBasis,
     w: usize,
     h: usize,
+    outline: &BenchOutline,
+) -> egui::ColorImage {
+    bench_render_supersample(mesh, basis, w, h, 2, outline)
+}
+
+/// Headless render at `ss` samples per axis; 1 while the camera moves, 2 at rest.
+pub fn bench_render_supersample(
+    mesh: &BoardMesh,
+    basis: &BenchBasis,
+    w: usize,
+    h: usize,
+    ss: usize,
     outline: &BenchOutline,
 ) -> egui::ColorImage {
     raster::render(
@@ -285,7 +302,7 @@ pub fn bench_render(
                 crate::theme::CanvasColors::DARK.board_edge.b(),
             ],
             selected: None,
-            ss: 2,
+            ss,
             mask: raster::MASK_SRGB,
             silk: raster::SILK_SRGB,
             show_mask: true,
@@ -982,6 +999,13 @@ fn picture(
     Some(id)
 }
 
+/// How tall the footer may grow before it scrolls inside the tab.
+fn board3d_footer_max_height(ui: &egui::Ui, flex_h: f32) -> f32 {
+    let line = ui.spacing().interact_size.y;
+    let cap = line * 5.0;
+    cap.min(flex_h * 0.45).max(line)
+}
+
 /// Caption row under the board: default bodies, mesh warnings, collapsed model list.
 fn paint_3d_status_footer(
     ui: &mut egui::Ui,
@@ -1100,13 +1124,13 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
     let width = flex.x.max(120.0);
     let flex_h = flex.y.max(0.0);
     view.footer_rect = Rect::NOTHING;
+    let footer_cap = board3d_footer_max_height(ui, flex_h);
     ui.allocate_ui_with_layout(
         egui::vec2(width, flex_h),
-        egui::Layout::bottom_up(egui::Align::LEFT),
+        egui::Layout::top_down(egui::Align::LEFT),
         |ui| {
             ui.set_width(width);
-            view.footer_rect = paint_3d_status_footer(ui, view, env, &kept, loading);
-            let viewport_h = ui.available_height().max(0.0);
+            let viewport_h = (ui.available_height() - footer_cap).max(0.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(width, viewport_h), Sense::click_and_drag());
             view.rect = rect;
@@ -1154,6 +1178,17 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
                     Color32::WHITE,
                 );
             }
+            let footer_h = ui.available_height().max(0.0);
+            let footer_outer = ui.allocate_ui(egui::vec2(width, footer_h), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("board3d_status_footer")
+                    .max_height(footer_h)
+                    .show(ui, |ui| {
+                        paint_3d_status_footer(ui, view, env, &kept, loading)
+                    })
+                    .inner
+            });
+            view.footer_rect = footer_outer.response.rect;
         },
     );
     if kept.len() > 3 && view.notes_open {

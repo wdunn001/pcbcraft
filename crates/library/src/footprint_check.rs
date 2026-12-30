@@ -146,7 +146,10 @@ pub(crate) fn push(
 fn check_pad_overlap(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {
     for i in 0..def.pads.len() {
         for j in (i + 1)..def.pads.len() {
-            if pad_outlines_overlap(&def.pads[i], &def.pads[j]) {
+            // Pads of one pin may overlap: a split ground pad with its holes.
+            if def.pads[i].number != def.pads[j].number
+                && pad_outlines_overlap(&def.pads[i], &def.pads[j])
+            {
                 push(
                     findings,
                     "lib_pad_overlap",
@@ -167,9 +170,9 @@ fn check_duplicate_pad_numbers(def: &FootprintDefinition, findings: &mut Vec<Foo
             push(
                 findings,
                 "lib_pad_number_duplicate",
-                FindingSeverity::Error,
+                FindingSeverity::Warning,
                 "More than one pad uses the same number",
-                "Give each pad a unique number starting at 1",
+                "Those pads are one pin and take one net; renumber any that should be separate",
             );
             return;
         }

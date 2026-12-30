@@ -1,0 +1,10 @@
+* Level 3 MOSFET subcircuit, independent reference deck
+.include mosfet.lib
+V1 vcc 0 5
+VG g 0 5
+VOFF goff 0 0
+R1 vcc d 100
+R2 vcc doff 100
+X1 d g 0 MXT7000
+X2 doff goff 0 MXT7000
+.end
