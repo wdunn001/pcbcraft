@@ -44,6 +44,7 @@ toml_edit = "0.22"
 # Pinned: polygon booleans and round offsets for copper pour fill.
 i_overlay = "=9.1.0"
 egui = "0.36"
+egui_dock = { version = "0.21.1", features = ["serde"] }
 egui_extras = { version = "0.36", default-features = false, features = ["svg"] }
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "wgpu", "x11", "wayland", "persistence", "accesskit"] }
 craft-cloud = { git = "https://github.com/wdunn001/craft-libs", rev = "1a3cbfd724bf28ccbe51a1f45f19022f131f15bb" }

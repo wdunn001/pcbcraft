@@ -1544,10 +1544,14 @@ impl App {
         {
             self.sheet_shape_start = Some(camera.world(p, rect));
         }
-        if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(pos) = cursor
-        {
-            self.begin_route_drag(pos, camera.zoom);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            let pos = ui
+                .input(|i| i.pointer.press_origin())
+                .map(|p| camera.world(p, rect))
+                .or(cursor);
+            if let Some(pos) = pos {
+                self.begin_route_drag(pos, camera.zoom);
+            }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && self.route_drag.active()
@@ -1626,8 +1630,8 @@ impl App {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(self.tool, Tool::Cutout) {
             self.cutout_ui.clear();
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.press.is_some() {
-            self.press_cancel();
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cancel_canvas_pointer_drag();
         }
         if response.clicked() {
             self.canvas_menu = None;
@@ -3189,6 +3193,7 @@ impl App {
                 _ => groups.push((k, vec![(t.start, t.end)])),
             }
         }
+        let mut net_cues: Vec<(Pos2, String, f32)> = Vec::new();
         for ((layer, net, width), segs) in &groups {
             let colour = self
                 .copper(Some(*net), self.copper_layer_base(*layer))
@@ -3197,9 +3202,38 @@ impl App {
                 (f64::from_bits(*width) as f32 * camera.zoom).max(1.0),
                 colour,
             );
+            let cue = crate::theme::colour_digit_cue(*net);
+            let mut best_len = 0.0f64;
+            let mut anchor_world: Option<Point> = None;
+            for (start, end) in segs.iter().copied() {
+                let dx = end.x - start.x;
+                let dy = end.y - start.y;
+                let len = dx.hypot(dy);
+                if len > best_len {
+                    best_len = len;
+                    anchor_world =
+                        Some(Point::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5));
+                }
+            }
+            if let Some(world) = anchor_world {
+                let alpha = f32::from(colour.a()) / 255.0;
+                if alpha > 0.0 {
+                    net_cues.push((camera.screen(world, rect), cue, alpha));
+                }
+            }
             for run in crate::track_runs::assemble(segs) {
                 let points: Vec<Pos2> = run.iter().map(|q| camera.screen(*q, rect)).collect();
-                painter.add(egui::Shape::line(points, stroke));
+                if *layer == Layer::Front {
+                    painter.add(egui::Shape::line(points, stroke));
+                } else if p.is_bottom(*layer) {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 4.0, 3.0) {
+                        painter.add(shape);
+                    }
+                } else {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 2.0, 5.0) {
+                        painter.add(shape);
+                    }
+                }
             }
         }
         for t in &ordered {
@@ -3560,6 +3594,25 @@ impl App {
         self.draw_user_layers(painter, rect, camera, p);
         self.paint_board_graphics(painter, rect, camera, p);
         self.paint_rule_areas(painter, rect, camera, p);
+        for (at, cue, alpha) in net_cues {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let font = crate::fonts::Role::Caption.font();
+            let ink = self.muted().linear_multiply(alpha);
+            let galley = painter.layout_no_wrap(cue, font, ink);
+            let pad = 2.0;
+            let bg =
+                egui::Rect::from_center_size(at, galley.size() + egui::vec2(pad * 2.0, pad * 2.0));
+            painter.rect_filled(bg, 2.0, self.surface().linear_multiply(alpha));
+            painter.galley(
+                egui::Align2::CENTER_CENTER
+                    .anchor_size(at, galley.size())
+                    .min,
+                galley,
+                ink,
+            );
+        }
         if self.board_edge_shown() {
             self.paint_board_dimensions(painter, rect, camera, p);
         }

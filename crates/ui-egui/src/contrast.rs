@@ -477,11 +477,13 @@ mod tests {
             .collect()
     }
 
-    /// Both shipped themes pass every token pair.
+    /// Every shipped chrome theme passes every token pair.
     #[test]
     fn every_design_token_pair_meets_contrast_in_both_themes() {
         let mut failures = token_failures("dark", &Tokens::DARK);
         failures.extend(token_failures("light", &Tokens::LIGHT));
+        failures.extend(token_failures("hc-dark", &Tokens::DARK_HIGH_CONTRAST));
+        failures.extend(token_failures("hc-light", &Tokens::LIGHT_HIGH_CONTRAST));
         assert!(
             failures.is_empty(),
             "token pairs below the minimum:\n{}",

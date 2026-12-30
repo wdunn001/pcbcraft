@@ -79,6 +79,8 @@ enum Purpose {
     Import,
     /// Preview as a rule profile.
     RuleProfile,
+    /// Read a part from this datasheet.
+    PartSheet,
     /// Add a symbol or footprint file to the project library.
     LibraryPart,
 }
@@ -166,6 +168,11 @@ impl App {
         self.webfs_request_types(accept, Purpose::Import);
     }
 
+    /// Ask the host for the datasheet a part is made from.
+    pub(crate) fn webfs_pick_part_sheet(&mut self) {
+        self.webfs_request_types(".pdf", Purpose::PartSheet);
+    }
+
     /// Ask the host for a symbol or footprint file to add to the project library.
     pub(crate) fn webfs_pick_library_part(&mut self) {
         self.webfs_request_types(
@@ -200,6 +207,7 @@ impl App {
                 Purpose::Import => self.message = t!("import.pick_after_close"),
                 Purpose::Design if import_open => self.import_take(name, bytes),
                 Purpose::Design => self.webfs_open_bytes(&name, &bytes, ctx),
+                Purpose::PartSheet => self.part_draft_take_file(&name, bytes),
                 Purpose::Library => self.library_load_text(&name, &bytes),
                 Purpose::LibraryPart => self.import_library_file(&name, Ok(bytes)),
                 Purpose::Baseline => self.webfs_compare_bytes(&name, &bytes),
@@ -236,7 +244,7 @@ impl App {
 
     /// Pull PDF drops out of egui's list so the library aside does not also claim them.
     fn webfs_strip_dropped_pdfs(&mut self, ctx: &egui::Context) {
-        if self.import_window_open() {
+        if self.import_window_open() || self.part_draft.open.is_some() {
             return;
         }
         let dropped = ctx.input_mut(|i| {
@@ -261,7 +269,7 @@ impl App {
     /// Read files dropped on the browser window and open designs or PDFs from bytes.
     fn webfs_drop_frame(&mut self, ctx: &egui::Context) {
         // An open Import window takes dropped files itself.
-        let import_open = self.import_window_open();
+        let import_open = self.import_window_open() || self.part_draft.open.is_some();
         let library_active = self.library_drop_active(ctx);
         let show_overlay = ctx.input(|i| {
             !import_open
