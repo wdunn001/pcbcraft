@@ -1485,6 +1485,7 @@ fn mask_paste_project() -> Result<Project, String> {
                     clearance: None,
                     mask_margin: Some(0.1),
                     paste_margin: Some(-0.02),
+                    keepouts: Vec::new(),
                 }),
                 raw_source: String::new(),
                 unsupported: vec![],

@@ -252,7 +252,7 @@ fn pads(p: &Project, base: &Snapshot) -> (Vec<MovedPad>, Vec<Shape>) {
                 .pads
                 .get(index)
                 .filter(|o| o.number == pad.number)
-                .or_else(|| old.pads.iter().find(|o| o.number == pad.number));
+                .or_else(|| old.pads_numbered(&pad.number).nth(f.pad_ordinal(index)));
             let now = Shape::of(p, f, pad);
             let Some(was_pad) = was_pad else {
                 still.push(now);

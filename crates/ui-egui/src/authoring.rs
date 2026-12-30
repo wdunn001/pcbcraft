@@ -134,6 +134,8 @@ pub(super) struct Editor {
     poly_points: Vec<Point>,
     arc_points: Vec<Point>,
     drag_anchor: Option<(LibraryPick, Point)>,
+    /// The draft as it was when the canvas drag began, put back by Escape.
+    drag_origin: Option<Draft>,
     /// When set, the matching form row opens on the next editor frame.
     form_reveal: Option<LibraryFormRow>,
     /// Path for symbol export: one library file holding every chosen symbol.
@@ -172,6 +174,7 @@ impl Default for Editor {
             poly_points: Vec::new(),
             arc_points: Vec::new(),
             drag_anchor: None,
+            drag_origin: None,
             form_reveal: None,
         }
     }
@@ -1394,6 +1397,7 @@ impl App {
                 if Self::library_pick_draggable(pick)
                     && let Some(anchor) = Self::library_pick_position(draft, pick)
                 {
+                    self.library.editor.drag_origin = Some(draft.clone());
                     self.library.editor.drag_anchor =
                         Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
                 }
@@ -1402,6 +1406,7 @@ impl App {
                 && let Some(anchor) = Self::library_pick_position(draft, pick)
             {
                 self.library_set_canvas_pick(Some(pick), ui.ctx());
+                self.library.editor.drag_origin = Some(draft.clone());
                 self.library.editor.drag_anchor =
                     Some((pick, Point::new(anchor.x - pos.x, anchor.y - pos.y)));
             }
@@ -1413,8 +1418,16 @@ impl App {
         {
             Self::library_move_pick(draft, pick, pos.offset(offset));
         }
-        if response.drag_stopped_by(egui::PointerButton::Primary) {
+        if crate::number_entry::edit_cancelled(ui, &response)
+            && let Some(origin) = self.library.editor.drag_origin.take()
+        {
+            *draft = origin;
             self.library.editor.drag_anchor = None;
+        }
+        // Any end of the drag forgets its start, so a later Escape cannot undo a finished move.
+        if !response.dragged() {
+            self.library.editor.drag_anchor = None;
+            self.library.editor.drag_origin = None;
         }
         if response.clicked()
             && let Some(pos) = cursor
@@ -1686,7 +1699,8 @@ impl App {
             return;
         }
         if self.host.takes_bytes() {
-            self.library.editor.notice = Some(t!("library.project_library.export_needs_desktop"));
+            let path = self.library_export_default_path(kind, &names);
+            self.library_export_download(kind, names, &path);
             return;
         }
         self.library.editor.export_pending = Some((kind.to_owned(), names));
@@ -1696,6 +1710,74 @@ impl App {
             crate::path_chooser::Purpose::ExportFootprint
         };
         self.open_chooser(purpose);
+    }
+
+    /// Filename or folder label used when the host accepts a download instead of a disk path.
+    fn library_export_default_path(&self, kind: &str, names: &[String]) -> String {
+        match kind {
+            "symbol" => {
+                if self.library.editor.export_symbol_path.is_empty() {
+                    "symbols.kicad_sym".into()
+                } else {
+                    self.library.editor.export_symbol_path.clone()
+                }
+            }
+            "footprint" if names.len() == 1 => {
+                if self.library.editor.export_footprint_dir.is_empty()
+                    || !self
+                        .library
+                        .editor
+                        .export_footprint_dir
+                        .ends_with(".kicad_mod")
+                {
+                    format!("{}.kicad_mod", names[0])
+                } else {
+                    self.library.editor.export_footprint_dir.clone()
+                }
+            }
+            "footprint" => {
+                if self.library.editor.export_footprint_dir.is_empty() {
+                    "library-footprints".into()
+                } else {
+                    self.library.editor.export_footprint_dir.clone()
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Hand project-library exports to the host as one download or a zip.
+    fn library_export_download(&mut self, kind: &str, names: Vec<String>, path: &str) {
+        if path.trim().is_empty() {
+            self.library.editor.notice = Some(t!("library.project_library.export_path_required"));
+            return;
+        }
+        let params = json!({"kind": kind, "path": path.trim(), "names": names});
+        let files = pcbcraft_mcp::write_tool_files(&self.session, "library.export", &params);
+        let line = match files {
+            Ok(files) if files.is_empty() => {
+                t!("library.project_library.export_pick_at_least_one")
+            }
+            Ok(files) => {
+                let (label, handed) = if let [(name, bytes)] = files.as_slice() {
+                    (name.clone(), self.host.save_download(name, bytes))
+                } else {
+                    let zip_name = if path.ends_with(".zip") {
+                        path.to_owned()
+                    } else {
+                        format!("{path}.zip")
+                    };
+                    let handed = self.host.save_zip(&zip_name, &files);
+                    (zip_name, handed)
+                };
+                match handed {
+                    Ok(()) => t!("library.project_library.export_done", path = label),
+                    Err(e) => e,
+                }
+            }
+            Err(e) => e,
+        };
+        self.library.editor.notice = Some(line);
     }
 
     /// Take the chosen export path and run `library.export`.

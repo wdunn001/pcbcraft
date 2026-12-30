@@ -3,13 +3,16 @@
 //!
 //! Local rules:
 //! - No provider is named and none is contacted.
-//! - Files are read as text and sent to the engine import commands, so desktop
-//!   and browser share one path: a browser has no file path to hand over.
+//! - File contents are sent to the engine import commands, so desktop and browser
+//!   share one path: a browser has no file path to hand over. `.SchLib` and `.PcbLib`
+//!   files are binary and travel as base64.
+//! - What the engine left out of a binary file is shown with the result.
 //! - The typed licence note travels with the import as one undoable step.
 //!
 //! Dependencies: `crates/engine/src/authoring.rs`
 //! (`library.import_symbol_file`, `library.import_footprint_file`).
 use super::*;
+use base64::Engine as _;
 use std::sync::{Arc, Mutex};
 
 /// One dropped file after reading: its name and contents, or why it failed.
@@ -25,12 +28,22 @@ pub(crate) struct DropState {
     inbox: Arc<Mutex<Vec<Read>>>,
 }
 
+/// Endings of the binary library files, in lower case.
+const BINARY_SYMBOLS: &str = ".schlib";
+const BINARY_FOOTPRINTS: &str = ".pcblib";
+
+/// True when the file name is a binary symbol or footprint library.
+pub(crate) fn is_binary_library_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(BINARY_SYMBOLS) || lower.ends_with(BINARY_FOOTPRINTS)
+}
+
 /// The import command for a file name, or `None` when it is no library file.
 fn import_command(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".kicad_sym") {
+    if lower.ends_with(".kicad_sym") || lower.ends_with(BINARY_SYMBOLS) {
         Some("library.import_symbol_file")
-    } else if lower.ends_with(".kicad_mod") {
+    } else if lower.ends_with(".kicad_mod") || lower.ends_with(BINARY_FOOTPRINTS) {
         Some("library.import_footprint_file")
     } else {
         None
@@ -221,6 +234,17 @@ impl App {
             self.message = t!("library.drop.not_library", file = name);
             return;
         };
+        let note = match self.dock.drop.note.as_deref().map(str::trim) {
+            Some(note) => note.to_owned(),
+            None => t!("library.drop.default_note").to_string(),
+        };
+        let bytes = match bytes {
+            Ok(bytes) if is_binary_library_file(name) => {
+                self.import_binary_library(name, &bytes, Some(&note));
+                return;
+            }
+            other => other,
+        };
         let text = bytes.and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()));
         let text = match text {
             Ok(text) => text,
@@ -230,11 +254,6 @@ impl App {
             }
         };
         let mut params = json!({ "text": text });
-        let note = self.dock.drop.note.as_deref().map(str::trim);
-        let note = match note {
-            Some(note) => note.to_owned(),
-            None => t!("library.drop.default_note").to_string(),
-        };
         if !note.is_empty() {
             params["notice"] = json!(note);
         }
@@ -242,6 +261,78 @@ impl App {
         self.run(command, params);
         if self.revision != before {
             self.message = t!("library.dock.added", name = name);
+        }
+    }
+
+    /// Add the binary library file at `path`; true when it was added.
+    pub(crate) fn import_binary_library_path(&mut self, path: &str) -> bool {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+        match pcbcraft_io::read_bytes(std::path::Path::new(path)) {
+            Ok(bytes) => self.import_binary_library(&name, &bytes, None),
+            Err(why) => {
+                self.message = t!("library.drop.unreadable", file = name, why = why);
+                false
+            }
+        }
+    }
+
+    /// Add the symbols or footprints of a binary library file; true when they were added.
+    ///
+    /// # Rules
+    /// - The message names what was left out, so nothing goes missing unnoticed.
+    ///
+    /// # Dependencies
+    /// - crates/engine/src/library_binary.rs
+    pub(crate) fn import_binary_library(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        licence_note: Option<&str>,
+    ) -> bool {
+        let Some(command) = import_command(name) else {
+            self.message = t!("library.drop.not_library", file = name);
+            return false;
+        };
+        let mut params = json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes) });
+        if let Some(note) = licence_note.filter(|n| !n.is_empty()) {
+            params["notice"] = json!(note);
+        }
+        let result = self
+            .session
+            .lock()
+            .map_err(|_| t!("dialogs.run.session_unavailable"))
+            .and_then(|mut s| {
+                s.execute(command, params, Some(self.revision))
+                    .map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(answer) => {
+                self.refresh();
+                let notes: Vec<&str> = answer
+                    .pointer("/result/notes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                self.message = t!("library.dock.added", name = name);
+                if let Some(first) = notes.first() {
+                    self.message.push(' ');
+                    self.message.push_str(first);
+                }
+                if notes.len() > 1 {
+                    self.message.push(' ');
+                    self.message
+                        .push_str(&t!("library.drop.more_notes", count = notes.len() - 1));
+                }
+                true
+            }
+            Err(why) => {
+                self.message = t!("library.drop.unreadable", file = name, why = why);
+                false
+            }
         }
     }
 }

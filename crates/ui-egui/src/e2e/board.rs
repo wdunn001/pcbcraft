@@ -1084,7 +1084,7 @@ fn a_newcomer_right_clicks_a_pad_and_starts_a_route() -> Result<(), String> {
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(
         matches!(&app.tool,
-            Tool::Route(Some(route_drag::RouteEnd::Pad(f, n))) if *f == id && *n == number),
+            Tool::Route(Some(route_drag::RouteEnd::Pad(f, n, _))) if *f == id && *n == number),
         "Start route arms the route tool on that pad: {}",
         app.message
     );
