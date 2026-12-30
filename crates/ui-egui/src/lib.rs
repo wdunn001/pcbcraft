@@ -9656,6 +9656,8 @@ mod tests {
     /// # Rules
     /// - A test session has no folder. Tests must not write the real config, cache or data folders.
     /// - A child process runs the stories in `COVERED` with empty sentinel folders.
+    /// - `e2e::settings::` ends in `::` so it leaves out `settings_freeze`. That module runs the
+    ///   full board checks after every setting, takes minutes and writes no file.
     /// - A source scan fails when a new file names those folders.
     ///
     /// # Do not
@@ -9667,7 +9669,7 @@ mod tests {
         const COVERED: [&str; 8] = [
             "e2e::board3d",
             "e2e::files_home",
-            "e2e::settings",
+            "e2e::settings::",
             "e2e::library::",
             "e2e::library_dock",
             "e2e::datasheet",
