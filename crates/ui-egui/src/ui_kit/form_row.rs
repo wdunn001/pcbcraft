@@ -313,38 +313,43 @@ mod tests {
 
     /// A one-line aside label stays vertically centred on its control when the row is wide.
     #[test]
-    fn a_one_line_aside_label_lines_up_with_its_control_when_the_row_is_wide() {
+    fn a_one_line_aside_label_lines_up_with_its_control_when_the_row_is_wide() -> Result<(), String>
+    {
         let ctx = context(true);
         let out = frame(&ctx, vec![], |ui| {
             ui.set_width(328.0);
             form_row(ui, FormWidth::Aside, "Material", None, None, |ui| {
-                ui.button("value");
+                let _ = ui.button("value");
             });
         });
-        let update = out
-            .platform_output
-            .accesskit_update
-            .expect("accesskit should be on");
+        let Some(update) = out.platform_output.accesskit_update else {
+            return Err("accesskit should be on".into());
+        };
         let mut label_y = None::<f32>;
         let mut control_y = None::<f32>;
         for (_, node) in &update.nodes {
-            if node.label() == Some("Material") {
-                if let Some(b) = node.bounds() {
-                    label_y = Some((b.y0 + b.y1) as f32 / 2.0);
-                }
+            if node.label() == Some("Material")
+                && let Some(b) = node.bounds()
+            {
+                label_y = Some((b.y0 + b.y1) as f32 / 2.0);
             }
-            if node.label() == Some("value") {
-                if let Some(b) = node.bounds() {
-                    control_y = Some((b.y0 + b.y1) as f32 / 2.0);
-                }
+            if node.label() == Some("value")
+                && let Some(b) = node.bounds()
+            {
+                control_y = Some((b.y0 + b.y1) as f32 / 2.0);
             }
         }
-        let label_y = label_y.expect("the Material label should be in the tree");
-        let control_y = control_y.expect("the value control should be in the tree");
+        let Some(label_y) = label_y else {
+            return Err("the Material label should be in the tree".into());
+        };
+        let Some(control_y) = control_y else {
+            return Err("the value control should be in the tree".into());
+        };
         assert!(
             (label_y - control_y).abs() < 2.0,
             "label centre {label_y} and control centre {control_y} should match"
         );
+        Ok(())
     }
 
     /// An aside row stacks at the default Properties width so long labels are not clipped.
