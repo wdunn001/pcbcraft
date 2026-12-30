@@ -384,14 +384,9 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 fn place_on_schematic(ctx: &egui::Context, app: &mut App, before: usize) -> Result<(), String> {
     const PLACE: &str = "button:Place on schematic";
     waits_for_control(ctx, app, PLACE)?;
-    for _ in 0..2 {
-        if app.project.components.len() == before + 1 {
-            return Ok(());
-        }
-        tap_id(ctx, app, PLACE)?;
-        if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
-            return Ok(());
-        }
+    tap_id(ctx, app, PLACE)?;
+    if waits_until(ctx, app, |app| app.project.components.len() == before + 1) {
+        return Ok(());
     }
     Err(format!("one part is placed: {}", app.message))
 }
