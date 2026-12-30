@@ -299,6 +299,54 @@ pub fn secondary_button(
     show(ui, look, label, tip, enabled)
 }
 
+/// A small secondary action whose label wraps when the row is narrower than the label.
+///
+/// Why: a sentence-long label in the right aside would otherwise push the panel wider.
+///
+/// # Rules
+/// - One line of label is the same size as `secondary_button` with `Size::Small`.
+///
+/// # Do not
+/// - Use it in a tool bar or a wrapping row; there the button moves, not its words.
+pub(crate) fn secondary_button_wrapped(ui: &mut Ui, label: &str, tip: &str) -> Response {
+    let t = theme::tokens(ui.ctx());
+    let look = Look {
+        kind: Kind::Secondary,
+        size: Size::Small,
+        icon: None,
+        label: "",
+    };
+    let pad = look.size.padding();
+    let wrap_width = (ui.available_width() - 2.0 * pad).max(0.0);
+    let galley = ui
+        .painter()
+        .layout(label.to_owned(), label_font(look.kind), t.text, wrap_width);
+    let size = Vec2::new(
+        galley.size().x + 2.0 * pad,
+        (galley.size().y + theme::SPACE[0]).max(look.size.height()),
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    if ui.is_rect_visible(rect) {
+        let state = if response.is_pointer_button_down_on() {
+            State::Active
+        } else if response.hovered() {
+            State::Hover
+        } else if response.has_focus() {
+            State::Focus
+        } else {
+            State::Rest
+        };
+        paint_button(ui, rect, &look, state, &t);
+        let pos = pos2(rect.min.x + pad, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, t.text);
+        if response.has_focus() && state != State::Focus {
+            focus::paint_ring(ui.painter(), rect, theme::RADIUS_CONTROL, &t);
+        }
+    }
+    response.on_hover_text(tip)
+}
+
 /// A tertiary action with no fill and no border (Hide, Mute, Reset view).
 ///
 /// # Rules
@@ -425,6 +473,31 @@ mod tests {
     fn disabled_button_has_no_click_sense() -> Result<(), String> {
         let r = run(|ui| secondary_button(ui, None, "Run", "Run the checks", Size::Normal, false))?;
         assert!(!r.sense.senses_click());
+        Ok(())
+    }
+
+    /// A long label wraps inside a narrow row and keeps the small height when it fits.
+    #[test]
+    fn a_wrapped_button_stays_inside_a_narrow_row() -> Result<(), String> {
+        let label = "Give this layer its own shape";
+        let wide = run(move |ui| {
+            ui.set_max_width(400.0);
+            secondary_button_wrapped(ui, label, "Start a shape")
+        })?;
+        assert_eq!(wide.rect.height(), Size::Small.height());
+        let narrow = run(move |ui| {
+            ui.set_max_width(120.0);
+            secondary_button_wrapped(ui, label, "Start a shape")
+        })?;
+        assert!(
+            narrow.rect.width() <= 121.0,
+            "the button should fit the 120 point row, not take {}",
+            narrow.rect.width()
+        );
+        assert!(
+            narrow.rect.height() > wide.rect.height(),
+            "the label should take more than one line in a narrow row"
+        );
         Ok(())
     }
 

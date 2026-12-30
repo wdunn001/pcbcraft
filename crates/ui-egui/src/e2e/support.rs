@@ -387,7 +387,9 @@ pub(crate) fn aside_property_spills(
     }
     for control in super::audit::controls(ctx, app) {
         let rect = control.rect;
-        if !rect.intersects(panel) || rect.center().y < tab_floor {
+        // The status bar shares the panel's bottom edge, and touching rectangles intersect;
+        // a control centred below that edge belongs to the bar, not to the aside.
+        if !rect.intersects(panel) || rect.center().y < tab_floor || rect.center().y > panel.max.y {
             continue;
         }
         if rect.min.x < inner.min.x - 1.0 || rect.max.x > inner.max.x + 1.0 {
