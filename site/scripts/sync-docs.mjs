@@ -93,7 +93,7 @@ export function renderGuide(body, english) {
 }
 
 /** Publishes docs/guide/en/ in the order its index.toml gives. */
-function syncGuide() {
+export function syncGuide() {
   const english = JSON.parse(readFileSync(join(siteDir, '..', 'crates', 'text', 'strings', 'en.json'), 'utf8'));
   const index = readFileSync(join(guideDir, 'index.toml'), 'utf8');
   const pages = [];

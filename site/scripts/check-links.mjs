@@ -14,6 +14,7 @@ import {
   downloadAssetNames,
   parseLatestDownloadNames,
 } from '../src/lib/release-downloads.js';
+import { astroDocRedirects } from './doc-redirects.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..');
@@ -88,6 +89,24 @@ test('a_link_to_a_missing_anchor_fails', () => {
   const result = anchorProblems([page], () => html, () => true);
   assert.equal(result.checked, 2);
   assert.equal(result.problems.length, 1);
+});
+
+function distPage(sitePath) {
+  const rel = sitePath.startsWith(base) ? sitePath.slice(base.length) : sitePath.replace(/^\//, '');
+  const target = join(dist, rel);
+  return target.endsWith('.html') ? target : join(target, 'index.html');
+}
+
+test('each_guide_doc_redirect_has_a_page_that_points_at_the_new_url', () => {
+  const redirects = astroDocRedirects(base);
+  for (const [from, to] of Object.entries(redirects)) {
+    const source = distPage(from);
+    const dest = distPage(to);
+    assert.ok(existsSync(dest), `redirect target missing: ${to}`);
+    assert.ok(existsSync(source), `redirect source missing: ${from}`);
+    const html = readFileSync(source, 'utf8');
+    assert.ok(html.includes(to) || html.includes(to.replace(/\/$/, '')), `${from} does not point at ${to}`);
+  }
 });
 
 test('download_names_match_release_assets', () => {

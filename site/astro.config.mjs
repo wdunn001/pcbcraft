@@ -7,6 +7,7 @@
 // Do not add src/content/docs/index.mdx: it would take over `/` from the marketing page.
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { astroDocRedirects } from './scripts/doc-redirects.mjs';
 
 const site = process.env.SITE_URL || 'https://pcbcraft.net';
 const rawBase = process.env.SITE_BASE || '/';
@@ -19,6 +20,7 @@ export default defineConfig({
   base,
   output: 'static',
   trailingSlash: 'always',
+  redirects: astroDocRedirects(base),
   // The live host sends script-src 'self': no inline scripts. Never inline bundled scripts.
   build: { inlineStylesheets: 'never' },
   vite: { build: { assetsInlineLimit: 0 } },
