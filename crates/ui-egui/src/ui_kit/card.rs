@@ -236,11 +236,11 @@ mod tests {
         });
         if let Some(update) = out.platform_output.accesskit_update {
             for (_, node) in &update.nodes {
-                if node.label() == Some(title) {
-                    if let Some(b) = node.bounds() {
-                        title_min_x = Some(b.x0 as f32);
-                        break;
-                    }
+                if node.label() == Some(title)
+                    && let Some(b) = node.bounds()
+                {
+                    title_min_x = Some(b.x0 as f32);
+                    break;
                 }
             }
         }
