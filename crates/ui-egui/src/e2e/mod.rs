@@ -57,6 +57,7 @@ mod findings_counts;
 mod footer;
 mod glyphs;
 mod header_cards;
+mod help_reference;
 mod hide_board;
 mod hide_layer;
 mod i18n;

@@ -16,6 +16,7 @@ kind: reference
 | Ctrl+S | Save the design to its file | Anywhere |
 | Ctrl+K | Open the command palette | Anywhere |
 | ? | Show or hide this shortcut list | Anywhere |
+| F1 | Open the Help Reference | Anywhere |
 | A | Open the symbol palette | Schematic |
 | W | Wire tool: click two pins to connect them | Schematic |
 | X | Route tool: click two pads to start a track | Layout |

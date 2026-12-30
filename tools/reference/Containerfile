@@ -1,0 +1,28 @@
+# Pinned base image and release 47 sources for the reference circuit simulator.
+# Build on a container host only; record tarball SHA256 and image digest when built.
+# Never run from CI or from the app.
+FROM docker.io/library/fedora:42@sha256:2c5eabc4c35c6c2e96c6ac08667c19a8e8fdd4e5c0be5e3c17eb6c5e62e4ddb0
+
+# Release 47 source tarball URL recorded when the image is built.
+ARG SIM_TARBALL_URL=
+
+RUN dnf install -y gcc gcc-c++ make automake libtool bison flex libX11-devel \
+    libXext-devel libxcb-devel libXinerama-devel cairo-devel readline-devel \
+    ncurses-devel tcl-devel tk-devel fftw-devel libjpeg-turbo-devel curl \
+    && dnf clean all
+
+WORKDIR /src
+RUN test -n "$SIM_TARBALL_URL" \
+    && curl -fsSL -o sim-release-47.tar.gz "$SIM_TARBALL_URL" \
+    && tar xzf sim-release-47.tar.gz \
+    && cd "$(tar tzf sim-release-47.tar.gz | head -1 | cut -d/ -f1)" \
+    && ./autogen.sh \
+    && ./configure --enable-xspice --disable-klu \
+        CFLAGS="-Wno-error=implicit-function-declaration -Wno-error=implicit-int -Wno-error=incompatible-pointer-types" \
+    && make -j"$(nproc)" \
+    && make install
+
+COPY generate.sh /usr/local/bin/generate-independent-goldens
+RUN chmod +x /usr/local/bin/generate-independent-goldens
+
+ENTRYPOINT ["/usr/local/bin/generate-independent-goldens"]
