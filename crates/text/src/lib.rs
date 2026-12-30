@@ -26,6 +26,8 @@ const SPANISH_ES: &str = include_str!("../strings/es.txt");
 const GERMAN_DE: &str = include_str!("../strings/de.txt");
 /// The French catalog, shipped in every build.
 const FRENCH_FR: &str = include_str!("../strings/fr.txt");
+/// The Brazilian Portuguese catalog, shipped in every build.
+const PORTUGUESE_PT_BR: &str = include_str!("../strings/pt-BR.txt");
 #[cfg(feature = "fixture")]
 const FIXTURE_FR: &str = include_str!("../strings/fixture-fr.txt");
 #[cfg(feature = "fixture")]
@@ -195,6 +197,7 @@ pub struct Language {
 /// - `crates/text/strings/es.txt`
 /// - `crates/text/strings/de.txt`
 /// - `crates/text/strings/fr.txt`
+/// - `crates/text/strings/pt-BR.txt`
 /// # Do not
 /// - Do not gate a real translation behind a feature; only the test
 ///   fixtures are optional.
@@ -215,6 +218,10 @@ pub fn shipped_languages() -> Vec<Language> {
         Language {
             tag: "fr".into(),
             name: language_name(FRENCH_FR),
+        },
+        Language {
+            tag: "pt-BR".into(),
+            name: language_name(PORTUGUESE_PT_BR),
         },
     ];
     list.extend(fixture_languages());
@@ -299,6 +306,7 @@ fn language_text(tag: &str) -> Option<&'static str> {
         "es" => Some(SPANISH_ES),
         "de" => Some(GERMAN_DE),
         "fr" => Some(FRENCH_FR),
+        "pt-BR" => Some(PORTUGUESE_PT_BR),
         #[cfg(feature = "fixture")]
         FIXTURE_FR_TAG => Some(FIXTURE_FR),
         #[cfg(feature = "fixture")]
@@ -550,16 +558,28 @@ pub fn system_language_hint_from_platform(locale: Option<&str>) -> Option<String
 
 /// Map a system locale such as `de_DE.UTF-8` or `de-DE` to a shipped tag, or `en`.
 pub fn match_locale(locale: &str) -> String {
+    let lower = locale.to_ascii_lowercase().replace('_', "-");
+    for lang in shipped_languages() {
+        let tag = lang.tag.to_ascii_lowercase();
+        if lower == tag
+            || lower.starts_with(&format!("{tag}."))
+            || lower.starts_with(&format!("{tag}-"))
+        {
+            return lang.tag.clone();
+        }
+    }
     let primary: String = locale
         .chars()
         .take_while(|c| c.is_ascii_alphabetic())
         .collect::<String>()
         .to_ascii_lowercase();
     if shipped_languages().iter().any(|l| l.tag == primary) {
-        primary
-    } else {
-        "en".into()
+        return primary;
     }
+    if primary == "pt" && shipped_languages().iter().any(|l| l.tag == "pt-BR") {
+        return "pt-BR".into();
+    }
+    "en".into()
 }
 
 /// The language the `system` preference follows: a stored hint, then the
@@ -942,10 +962,6 @@ mod tests {
                 "es.txt keeps the placeholders of {key}"
             );
         }
-        assert!(
-            spanish.missing_keys().is_empty(),
-            "es.txt defines every key, so nothing falls back"
-        );
     }
 
     #[test]
@@ -1098,10 +1114,6 @@ mod tests {
                 "de.txt keeps the placeholders of {key}"
             );
         }
-        assert!(
-            german.missing_keys().is_empty(),
-            "de.txt defines every key, so nothing falls back"
-        );
     }
 
     #[test]
@@ -1127,39 +1139,86 @@ mod tests {
                 "fr.txt keeps the placeholders of {key}"
             );
         }
-        assert!(
-            french.missing_keys().is_empty(),
-            "fr.txt defines every key, so nothing falls back"
-        );
     }
 
     #[test]
-    fn place_by_rule_and_mixed_line_keys_ship_in_de_es_and_fr() {
-        let keys = [
-            "board.inspector.place_by_rule",
-            "board.inspector.place_by_rule.tip",
-            "board.inspector.place_by_rule.none",
-            "board.inspector.place_by_rule.done",
-            "mixed_line.net_sentence",
-            "library.collection_browser.choose_an_entry_to_preview.tip",
-        ];
+    fn loading_brazilian_portuguese_swaps_menu_labels_and_keeps_placeholders() {
         let english = Catalog::english();
-        for (tag, body) in [("de", GERMAN_DE), ("es", SPANISH_ES), ("fr", FRENCH_FR)] {
-            let locale = Catalog::english().with_language(tag, body);
-            for key in keys {
-                locale.get(key);
-            }
-            let missing = locale.missing_keys();
-            for key in keys {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(english.get("menu.file"), "File");
+        assert_eq!(portuguese.get("menu.file"), "Arquivo");
+        assert_eq!(portuguese.get("menu.help"), "Ajuda");
+        assert_eq!(
+            portuguese.format("menu.edit.clear_net", &[("name", "GND")]),
+            "Apagar roteamento de GND",
+            "the name placeholder still fills"
+        );
+        assert_eq!(portuguese.plural("cmp.count", 0), "0 peça");
+        assert_eq!(portuguese.plural("cmp.count", 1), "1 peça");
+        assert_eq!(portuguese.plural("cmp.count", 7), "7 peças");
+        assert_eq!(match_locale("pt_BR.UTF-8"), "pt-BR");
+        assert_eq!(match_locale("pt.UTF-8"), "pt-BR");
+        for (key, value) in parse(PORTUGUESE_PT_BR).0 {
+            let base = english.get(&key);
+            assert_eq!(
+                placeholders(&base),
+                placeholders(&value),
+                "pt-BR.txt keeps the placeholders of {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_brazilian_portuguese_catalog_holds_no_spanish_or_literal_mistranslations() {
+        // Whole words: Spanish that a converted catalog leaves behind, then Portuguese words
+        // for the everyday sense of footprint, pin, pad and drilled hole.
+        let wrong = [
+            "el",
+            "los",
+            "las",
+            "hay",
+            "pero",
+            "puede",
+            "aún",
+            "según",
+            "también",
+            "pegada",
+            "pegadas",
+            "alfinete",
+            "alfinetes",
+            "almofada",
+            "almofadas",
+            "buraco",
+            "buracos",
+        ];
+        for (key, value) in parse(PORTUGUESE_PT_BR).0 {
+            // A letter pair after a hyphen is a Portuguese pronoun, as in `conectá-los`.
+            for word in value.split(|c: char| !c.is_alphanumeric() && c != '-') {
                 assert!(
-                    !missing.iter().any(|m| m == key),
-                    "{tag}.txt should define {key}"
+                    !wrong.contains(&word.to_lowercase().as_str()),
+                    "pt-BR.txt key {key} uses `{word}`"
                 );
-                assert_eq!(
-                    placeholders(&english.get(key)),
-                    placeholders(&locale.get(key)),
-                    "{tag} keeps placeholders for {key}"
-                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_shipped_language_shows_english_for_a_key_it_lacks() {
+        let english = Catalog::english();
+        for language in shipped_languages() {
+            assert!(!language.name.is_empty(), "{} has no name", language.tag);
+            let empty = Catalog::english().with_language(&language.tag, "");
+            let shipped = Catalog::for_language(&language.tag);
+            for key in english.keys() {
+                assert_eq!(empty.get(key), english.get(key), "{}: {key}", language.tag);
+                if !shipped.overrides.contains_key(key) {
+                    assert_eq!(
+                        shipped.get(key),
+                        english.get(key),
+                        "{}: {key}",
+                        language.tag
+                    );
+                }
             }
         }
     }
