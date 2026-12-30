@@ -772,6 +772,66 @@ fn a_newcomer_sets_up_a_four_layer_board_with_the_wizard() -> Result<(), String>
 }
 
 #[test]
+fn a_newcomer_keeps_the_setup_wizard_open_when_finish_is_refused() -> Result<(), String> {
+    let mut app = fresh();
+    app.home_open = true;
+    app.preferences.setup_wizard_seen = false;
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "New design")?;
+    settled(&ctx, &mut app);
+    type_into(&ctx, &mut app, "spinbutton:Width", "80")?;
+    type_into(&ctx, &mut app, "spinbutton:Height", "50")?;
+    authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
+    for _ in 0..2 {
+        authoring::tests::tap(&ctx, &mut app, "Next")?;
+        settled(&ctx, &mut app);
+    }
+    type_into(&ctx, &mut app, "spinbutton:Clearance", "0.33")?;
+    type_into(&ctx, &mut app, "spinbutton:Track width", "0.42")?;
+    for _ in 0..2 {
+        authoring::tests::tap(&ctx, &mut app, "Next")?;
+        settled(&ctx, &mut app);
+    }
+    let toolbar_w = app.width;
+    let toolbar_h = app.height;
+    let toolbar_tw = app.track_width;
+    let board_w = app.project.board.width;
+    let board_h = app.project.board.height;
+    let clearance = app.project.board.clearance;
+    let track_width = app.project.board.track_width;
+    let layers = app.project.board.layer_records.len();
+    let classes = app.project.net_classes.len();
+    app.revision = app.revision.wrapping_add(1);
+    authoring::tests::tap(&ctx, &mut app, "Finish")?;
+    settled(&ctx, &mut app);
+    assert!(
+        app.setup_wizard.open,
+        "a refused finish keeps the wizard open: {}",
+        app.message
+    );
+    assert!(
+        (app.width - toolbar_w).abs() < 1e-6
+            && (app.height - toolbar_h).abs() < 1e-6
+            && (app.track_width - toolbar_tw).abs() < 1e-6,
+        "refusal leaves the toolbar fields alone: {}",
+        app.message
+    );
+    assert!(
+        (app.project.board.width - board_w).abs() < 1e-6
+            && (app.project.board.height - board_h).abs() < 1e-6
+            && (app.project.board.clearance - clearance).abs() < 1e-6
+            && (app.project.board.track_width - track_width).abs() < 1e-6
+            && app.project.board.layer_records.len() == layers
+            && app.project.net_classes.len() == classes,
+        "refusal leaves the design unchanged: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_skips_the_design_setup_wizard_without_changing_the_board() -> Result<(), String> {
     let mut app = fresh();
     app.home_open = true;

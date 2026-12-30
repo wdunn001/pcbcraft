@@ -430,12 +430,13 @@ impl App {
                             {
                                 match w.finish_commands() {
                                     Ok(commands) => {
-                                        self.run_batch(commands);
-                                        wizard_seen = true;
-                                        w.open = false;
-                                        self.width = w.width;
-                                        self.height = w.height;
-                                        self.track_width = w.default_width;
+                                        if self.run_batch(commands) {
+                                            wizard_seen = true;
+                                            w.open = false;
+                                            self.width = w.width;
+                                            self.height = w.height;
+                                            self.track_width = w.default_width;
+                                        }
                                     }
                                     Err(e) => self.message = e,
                                 }
@@ -463,7 +464,11 @@ impl App {
         self.setup_wizard = State::open_for_project(&self.project);
     }
 
-    fn run_batch(&mut self, commands: Vec<Command>) {
+    /// Run the wizard finish commands as one undo step.
+    ///
+    /// # Rules
+    /// - False when the batch is refused; the wizard must stay open and skip toolbar updates.
+    fn run_batch(&mut self, commands: Vec<Command>) -> bool {
         let args = json!({
             "commands": commands,
             "expected_revision": self.revision,
@@ -479,6 +484,7 @@ impl App {
                 .map_or_else(|| t!("setup.wizard.failed"), refusal_text)
         };
         self.refresh();
+        success
     }
 }
 
