@@ -118,7 +118,13 @@ fn grouped(groups: Vec<(&str, Vec<(String, String)>)>) -> String {
 /// Menus page: the menus of the top bar, then their entries, one table each.
 fn menus(entries: &[(String, String)]) -> String {
     let rows = labelled(entries, "menu.");
-    let bar = ["menu.file", "menu.edit", "menu.view", "menu.help"];
+    let bar = [
+        "menu.file",
+        "menu.edit",
+        "menu.view",
+        "menu.library",
+        "menu.help",
+    ];
     let mut groups = vec![(
         "Top bar",
         rows.iter()
@@ -126,7 +132,10 @@ fn menus(entries: &[(String, String)]) -> String {
             .cloned()
             .collect(),
     )];
-    for (title, menu) in ["File", "Edit", "View", "Help"].into_iter().zip(bar) {
+    for (title, menu) in ["File", "Edit", "View", "Library", "Help"]
+        .into_iter()
+        .zip(bar)
+    {
         let prefix = format!("{menu}.");
         groups.push((
             title,

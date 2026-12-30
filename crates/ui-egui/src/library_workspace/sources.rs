@@ -1,5 +1,7 @@
 //! The Sources page of the Library tab and the Libraries tab of Preferences: where parts,
-//! symbols and footprints come from.
+//! symbols and footprints come from. On the Library page, choosing a source in the table shows
+//! its symbols and footprints under it: the project's definitions, the built in starter symbols,
+//! or the search and preview of the installed libraries or one linked folder.
 //!
 //! Context: issue #1799 and the approved mockup `library-sources`. The same table and add
 //! folder card are drawn by `library_sources_ui` on Library > Sources and in Edit >
@@ -60,6 +62,42 @@ pub(crate) enum LibrarySourcesSurface {
     Page,
     /// Edit > Preferences > Libraries, with no aside.
     Preferences,
+}
+
+/// Console id that opens the parts page; handled by `App::run`, never sent to the engine.
+pub(crate) const VIEW_LIBRARY_PARTS: &str = "view.library_parts";
+/// Console id that opens the Sources page; handled by `App::run`, never sent to the engine.
+pub(crate) const VIEW_LIBRARY_SOURCES: &str = "view.library_sources";
+
+/// The two Library pages as console entries, so Ctrl+K reaches them like any command.
+///
+/// # Rules
+/// - Each takes an empty object; `App::run` opens the page.
+///
+/// # Do not
+/// - Send these ids to `Session::execute`; the engine does not know them.
+pub(crate) fn view_commands() -> [pcbcraft_engine::CommandSpec; 2] {
+    let spec = |id, description| pcbcraft_engine::CommandSpec {
+        id,
+        description,
+        input_schema: json!({"type":"object","properties":{},"required":[],"additionalProperties":false}),
+    };
+    [
+        spec(VIEW_LIBRARY_PARTS, "Open the parts page of the Library tab"),
+        spec(
+            VIEW_LIBRARY_SOURCES,
+            "See where parts come from, browse their symbols and footprints, and add folders.",
+        ),
+    ]
+}
+
+/// A part of the Sources page another screen can send the person to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    /// The symbols and footprints of the chosen source.
+    Parts,
+    /// The distributor key cards.
+    Keys,
 }
 
 /// One row of the sources table.
@@ -137,19 +175,39 @@ impl App {
     }
 
     /// Read every library folder again, so new files show up in the list.
+    ///
+    /// # Rules
+    /// - Drops the chosen library too, so the browser picks one and lists it after the read.
     pub(crate) fn library_sources_update(&mut self) {
         self.library.catalog = None;
         self.library.sources = None;
+        self.library.path.clear();
         self.library.results = None;
         self.library.preview = None;
+    }
+
+    /// Open the Library tab on its parts page.
+    ///
+    /// # Rules
+    /// - Leaves the start screen, which has the menu bar too.
+    pub(crate) fn open_library_parts(&mut self) {
+        self.home_open = false;
+        self.set_library_left_tab("library");
+        self.libws.page = Page::Overview;
+        if self.tab != Tab::Library {
+            self.change_tab(Tab::Library);
+        }
     }
 
     /// Open the Library tab on its Sources page.
     ///
     /// # Rules
-    /// - Leaves the Machines view, so the page is the one showing.
-    /// - A story-only deep link: the View menu item Library sources opens it too.
+    /// - Leaves the start screen, the Machines view and the datasheet reader, so the page is the
+    ///   one showing. A caller that wants the reader sets `library.editor.mode` afterwards.
+    /// - The menu bar item Library > Library sources opens it too.
     pub(crate) fn open_library_sources(&mut self) {
+        self.home_open = false;
+        self.library.editor.mode = 0;
         self.set_library_left_tab("library");
         self.libws.page = Page::Sources;
         if self.tab != Tab::Library {
@@ -157,13 +215,14 @@ impl App {
         }
     }
 
-    /// Open the Library tab on its Collections page.
-    pub(crate) fn open_library_collections(&mut self) {
-        self.set_library_left_tab("library");
-        self.libws.page = Page::Collections;
-        if self.tab != Tab::Library {
-            self.change_tab(Tab::Library);
-        }
+    /// Open the Library tab on its Sources page, showing the parts of a source that holds
+    /// library files, for example to choose a footprint for a part.
+    ///
+    /// # Rules
+    /// - The source is chosen once the folder listing has arrived.
+    pub(crate) fn open_library_browse(&mut self) {
+        self.open_library_sources();
+        self.libws.sources_want_libraries = true;
     }
 
     /// The rows of the sources table, read from what the app holds now.
@@ -337,6 +396,72 @@ impl App {
             .cloned()
     }
 
+    /// Choose a source with library files when another screen asked to browse them.
+    fn library_source_choose_libraries(&mut self, rows: &[SourceRow]) {
+        if !self.libws.sources_want_libraries || self.library.sources.is_none() {
+            return;
+        }
+        self.libws.sources_want_libraries = false;
+        let footprints = self.library.kind;
+        let holds = |r: &&SourceRow| {
+            (r.key == "installed" || r.folder.is_some())
+                && if footprints {
+                    r.footprints > 0
+                } else {
+                    r.symbols > 0
+                }
+        };
+        let own = footprints && !self.project.library.footprints.is_empty();
+        let key = if own {
+            "project".to_owned()
+        } else {
+            rows.iter()
+                .find(holds)
+                .map_or_else(|| "installed".to_owned(), |r| r.key.clone())
+        };
+        self.libws.sources_selected = Some(key);
+        self.libws.sources_scroll = Some(Section::Parts);
+    }
+
+    /// The symbols and footprints of the chosen source, under the table.
+    ///
+    /// # Rules
+    /// - This project lists its own definitions, with New symbol, New footprint and Generate
+    ///   footprint, load and save, edit, place, export and remove.
+    /// - The installed libraries and a linked folder use one browser, limited to that source.
+    /// - The open library and the distributors are searched from the Parts list.
+    ///
+    /// # Dependencies
+    /// - crates/ui-egui/src/authoring.rs (`project_library`)
+    /// - crates/ui-egui/src/library.rs (`collection_browser`)
+    fn library_source_parts(&mut self, ui: &mut egui::Ui, row: &SourceRow) {
+        let t = theme::tokens(ui.ctx());
+        let browses = row.key == "installed" || row.folder.is_some();
+        if self.libws.sources_scroll == Some(Section::Parts) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+            // Only the browser reads the catalog; the other sources are complete at once.
+            if self.library.pending.is_none() && (!browses || self.library.catalog.is_some()) {
+                self.libws.sources_scroll = None;
+            }
+        }
+        ui.separator();
+        ui.label(fonts::title(t!(
+            "libws.sources.parts_of",
+            source = row.name
+        )));
+        match row.key.as_str() {
+            "project" => {
+                self.library_new_item_buttons(ui);
+                self.project_library(ui);
+            }
+            "built_in" => self.library_starter_symbols(ui),
+            _ if browses => self.collection_browser(ui, &row.key, row.folder.as_deref()),
+            _ => {
+                ui.label(fonts::caption(t!("libws.sources.parts_search_only")).color(t.muted));
+            }
+        }
+    }
+
     /// Ask for the folder listing once and take in a finished read.
     pub(crate) fn library_sources_poll(&mut self, ctx: &egui::Context) {
         self.library.poll();
@@ -430,6 +555,9 @@ impl App {
         let t = theme::tokens(ui.ctx());
         let rows = self.library_source_rows();
         let in_preferences = surface == LibrarySourcesSurface::Preferences;
+        if !in_preferences {
+            self.library_source_choose_libraries(&rows);
+        }
         let selected = if in_preferences {
             None
         } else {
@@ -481,10 +609,15 @@ impl App {
         let mut update = false;
         let mut remove: Option<SourceRow> = None;
         let idle = self.library.pending.is_none();
+        let caption = if in_preferences {
+            t!("libws.sources.table_caption")
+        } else {
+            t!("libws.sources.table_caption_page")
+        };
         card_flush(
             ui,
             &t!("libws.sources.table_title"),
-            Some(&t!("libws.sources.table_caption")),
+            Some(&caption),
             |_| {},
             |ui| {
                 table::head(ui, &cols);
@@ -597,7 +730,16 @@ impl App {
             },
         );
         ui.add_space(theme::SPACE[3]);
+        self.library_sources_feedback_lines(ui, &t);
+        if !in_preferences && let Some(row) = self.library_source_selected(&rows) {
+            self.library_source_parts(ui, &row);
+            ui.add_space(theme::SPACE[3]);
+        }
         if !in_preferences && !self.browser && self.has_reachable_distributor() {
+            if self.libws.sources_scroll == Some(Section::Keys) {
+                self.libws.sources_scroll = None;
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             card(
                 ui,
                 &t!("libws.sources.distributors.title"),
@@ -635,10 +777,7 @@ impl App {
         let browser_page = !in_preferences && self.browser;
         if prefs_readonly {
             ui.label(fonts::caption(t!("prefs.libraries.read_only_add")).color(t.muted));
-            self.library_sources_feedback_lines(ui, &t);
-        } else if browser_page {
-            self.library_sources_feedback_lines(ui, &t);
-        } else {
+        } else if !browser_page {
             self.library_sources_add_card(ui);
         }
         if !self.browser {
@@ -738,7 +877,6 @@ impl App {
                         self.open_chooser(crate::path_chooser::Purpose::AddSource);
                     }
                 });
-                self.library_sources_feedback_lines(ui, &t);
             },
         );
     }
