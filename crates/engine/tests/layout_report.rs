@@ -1104,6 +1104,44 @@ fn decoupling_auto_anchor_uses_the_integrated_circuit_not_a_connector() -> Resul
 }
 
 #[test]
+fn a_power_connector_on_supply_is_not_the_decoupling_anchor() -> Result<(), Error> {
+    let (mut s, u1, c1, _) = board()?;
+    place(&mut s, u1, 10.0, 10.0)?;
+    place(&mut s, c1, 20.0, 10.0)?;
+    let j1 = s
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "J1")
+        .map(|c| c.id)
+        .ok_or(Error::Invalid("no connector".into()))?;
+    for c in &mut s.project.components {
+        if c.id == j1 {
+            c.kind = "connector_power".into();
+            for p in &mut c.pins {
+                if p.number == "1" {
+                    p.electrical_type = "power_in".into();
+                }
+            }
+        }
+    }
+    s.project
+        .components
+        .sort_by_key(|c| match c.reference.as_str() {
+            "J1" => 0,
+            "U1" => 1,
+            _ => 2,
+        });
+    let r = s.execute("layout.rules_for", json!({"component": c1}), None)?["result"].clone();
+    assert_eq!(
+        r["anchor"],
+        json!(u1),
+        "a power connector must not win over the integrated circuit"
+    );
+    Ok(())
+}
+
+#[test]
 fn decoupling_auto_anchor_uses_an_ldo_not_a_connector() -> Result<(), Error> {
     let (mut s, u1, c1, _) = board()?;
     place(&mut s, u1, 10.0, 10.0)?;
@@ -1216,6 +1254,68 @@ fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
     assert!(
         pad <= limit + 1e-3,
         "the crystal pads are {pad} mm apart after apply"
+    );
+    Ok(())
+}
+
+#[test]
+fn crystal_auto_anchor_uses_an_ldo_on_a_shared_signal_net() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.project.auto_sync = false;
+    let u1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"U1","value":"LDO","position":{"x":10,"y":10}}),
+        None,
+    )?)?;
+    let y1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"resistor","reference":"Y1","value":"16 MHz","position":{"x":40,"y":10}}),
+        None,
+    )?)?;
+    let j1 = id(&s.execute(
+        "component.add",
+        json!({"kind":"connector","reference":"J1","value":"Power","position":{"x":30,"y":10}}),
+        None,
+    )?)?;
+    let clk = id(&s.execute("net.create", json!({"name":"CLK"}), None)?)?;
+    for c in &mut s.project.components {
+        if c.id == u1 {
+            c.kind = "ldo".into();
+        }
+        if c.id == y1 {
+            c.kind = "crystal".into();
+        }
+        if c.id == j1 {
+            c.kind = "connector_power".into();
+        }
+    }
+    s.execute(
+        "wire.connect",
+        json!({"net":clk,"from":{"component":u1,"pin":"1"},"to":{"component":y1,"pin":"1"}}),
+        None,
+    )?;
+    s.execute(
+        "wire.connect",
+        json!({"net":clk,"from":{"component":u1,"pin":"1"},"to":{"component":j1,"pin":"1"}}),
+        None,
+    )?;
+    s.execute("board.sync", json!({}), None)?;
+    place(&mut s, u1, 10.0, 10.0)?;
+    place(&mut s, y1, 40.0, 10.0)?;
+    place(&mut s, j1, 60.0, 10.0)?;
+    s.project
+        .components
+        .sort_by_key(|c| match c.reference.as_str() {
+            "J1" => 0,
+            "U1" => 1,
+            _ => 2,
+        });
+    let r = s.execute("layout.rules_for", json!({"component": y1}), None)?["result"].clone();
+    assert_eq!(r["rule"], json!("crystal"));
+    assert_eq!(
+        r["anchor"],
+        json!(u1),
+        "crystal placement must use the LDO, not the power connector"
     );
     Ok(())
 }
