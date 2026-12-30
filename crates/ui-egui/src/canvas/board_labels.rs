@@ -2047,15 +2047,15 @@ mod tests {
     }
 
     // Width constants must match xtask/data/src/showcase/layout.rs.
-    const SHOWCASE_AUDIT_TEXT: &[(&str, super::text_style::TextRole, f64)] = &[
-        ("J1", super::text_style::TextRole::BoardReference, 7.6),
-        ("U3", super::text_style::TextRole::BoardReference, 7.6),
-        ("SW1", super::text_style::TextRole::BoardReference, 7.6),
-        ("USB-C", super::text_style::TextRole::BoardValue, 5.9),
-        ("Charger", super::text_style::TextRole::BoardValue, 5.9),
-        ("16 MHz", super::text_style::TextRole::BoardValue, 5.9),
-        ("Climate", super::text_style::TextRole::BoardValue, 5.9),
-        ("100nF", super::text_style::TextRole::BoardValue, 5.9),
+    const SHOWCASE_AUDIT_TEXT: &[(&str, TextRole, f64)] = &[
+        ("J1", TextRole::BoardReference, 7.6),
+        ("U3", TextRole::BoardReference, 7.6),
+        ("SW1", TextRole::BoardReference, 7.6),
+        ("USB-C", TextRole::BoardValue, 5.9),
+        ("Charger", TextRole::BoardValue, 5.9),
+        ("16 MHz", TextRole::BoardValue, 5.9),
+        ("Climate", TextRole::BoardValue, 5.9),
+        ("100nF", TextRole::BoardValue, 5.9),
     ];
 
     #[test]
