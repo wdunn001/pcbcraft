@@ -611,6 +611,170 @@ fn a_newcomer_group_moves_two_parts_with_the_wire_in_the_selection() -> Result<(
 }
 
 #[test]
+fn a_newcomer_group_move_that_removes_a_wire_reports_nothing_left_behind() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (part, pin) = resistor(&mut app, 20.0, 20.0)?;
+    app.run("net.create", json!({"name": "3V3"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    app.run(
+        "label.place",
+        json!({
+            "kind": "power",
+            "name": "3V3",
+            "position": {"x": pin.x, "y": pin.y},
+            "net": net
+        }),
+    );
+    app.run(
+        "net.connect",
+        json!({"net": net, "pins": [{"component": part, "pin": "1"}]}),
+    );
+    app.set_selection(vec![part]);
+    app.move_selection(11.0, 13.0);
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("moving off the symbol should leave one wire")?
+        .id;
+    app.set_selection(vec![part, wire]);
+    app.move_selection(-11.0, -13.0);
+    assert!(
+        !app.project.drawn_wires.iter().any(|w| w.id == wire),
+        "moving back onto the symbol should remove the wire: {}",
+        app.message
+    );
+    assert!(
+        !app.message.contains("stayed ()") && !app.message.contains("; 1 stayed"),
+        "a removed wire must not count as left behind: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_moves_a_loose_and_an_attached_wire_together() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (a, _) = resistor(&mut app, 0.0, 0.0)?;
+    let (b, _) = resistor(&mut app, 50.0, 18.0)?;
+    let from = app
+        .project
+        .component(a)
+        .and_then(|c| c.pin_position("2"))
+        .ok_or("pin 2 should exist on the first part")?;
+    let to = pin_of(&app, b)?;
+    app.run("net.create", json!({"name": "SIG"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let mid = Point::new((from.x + to.x) / 2.0, from.y);
+    let elbow = Point::new(mid.x, to.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [from, mid, elbow, to],
+            "pins": [
+                {"component": a, "pin": "2"},
+                {"component": b, "pin": "1"}
+            ],
+            "net": net
+        }),
+    );
+    let attached = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the attached wire should be placed")?
+        .id;
+    let attached_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == attached)
+        .map(|w| w.points.clone())
+        .ok_or("the attached wire should remain")?;
+    app.run("net.create", json!({"name": "FLOAT"}));
+    let float_net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the float net should be created")?;
+    let loose_at = Point::new(from.x + 8.0, from.y + 35.0);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [loose_at, Point::new(loose_at.x + 12.0, loose_at.y)],
+            "net": float_net
+        }),
+    );
+    let loose = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the loose wire should be placed")?
+        .id;
+    let loose_before = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == loose)
+        .map(|w| w.points.clone())
+        .ok_or("the loose wire should remain")?;
+    let before_a = app.project.component(a).ok_or("part a")?.position;
+    let before_b = app.project.component(b).ok_or("part b")?.position;
+    app.set_selection(vec![a, b, attached, loose]);
+    app.move_selection(5.0, 0.0);
+    let after_a = app.project.component(a).ok_or("part a")?.position;
+    let after_b = app.project.component(b).ok_or("part b")?.position;
+    assert!(
+        (after_a.x - before_a.x - 5.0).abs() < 1e-6 && (after_b.x - before_b.x - 5.0).abs() < 1e-6,
+        "both parts should slide with the selection: {}",
+        app.message
+    );
+    let attached_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == attached)
+        .map(|w| w.points.clone())
+        .ok_or("the attached wire should remain")?;
+    let shifted: Vec<Point> = attached_before
+        .iter()
+        .map(|q| Point::new(q.x + 5.0, q.y))
+        .collect();
+    assert_eq!(
+        attached_after, shifted,
+        "the attached wire should follow the parts: {attached_after:?}"
+    );
+    let loose_after = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.id == loose)
+        .map(|w| w.points.clone())
+        .ok_or("the loose wire should remain")?;
+    assert_eq!(
+        loose_after, loose_before,
+        "the loose wire should stay put when it is not joined to the moving parts: {loose_after:?}"
+    );
+    assert!(
+        app.message.contains("together") && !app.message.contains("stayed ()"),
+        "the status should report the group move without a false stayed note: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_group_move_counts_only_objects_that_slid() -> Result<(), String> {
     let (mut app, _ctx) = sample(Tab::Schematic);
     let (part, pin) = resistor(&mut app, 0.0, 0.0)?;

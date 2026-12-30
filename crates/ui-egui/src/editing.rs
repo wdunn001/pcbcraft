@@ -647,7 +647,10 @@ impl App {
         let expanded = self.with_group_members(self.selection());
         let non_wires = expanded
             .iter()
-            .filter(|id| !self.follows_selection(**id))
+            .filter(|id| {
+                let was_wire = wire_before.iter().any(|(wire_id, _)| wire_id == *id);
+                !was_wire && !self.follows_selection(**id)
+            })
             .count();
         // A selected wire that did not slide is not part of the move report.
         let asked = non_wires + following_moved;
