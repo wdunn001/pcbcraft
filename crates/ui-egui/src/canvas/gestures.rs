@@ -867,6 +867,16 @@ impl App {
         }
     }
 
+    /// Escape during a canvas pointer drag: drop in-flight state without a command.
+    pub(crate) fn cancel_canvas_pointer_drag(&mut self) {
+        if self.edit.press.is_some() {
+            self.press_cancel();
+        } else if self.route_drag.active() {
+            self.cancel_keyboard_route();
+        }
+        self.symbol_resize = None;
+    }
+
     /// Move the preview of an in-flight segment or track-end drag onto a copy
     /// of the project so the canvas draws it where it will land.
     pub(crate) fn press_preview(&self, visible: &mut Project) {

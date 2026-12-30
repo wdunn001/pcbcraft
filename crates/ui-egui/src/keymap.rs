@@ -664,6 +664,20 @@ fn editing_rows() -> [(String, String); 7] {
     ]
 }
 
+/// Board keyboard cursor keys that are not in the rebindable keymap.
+fn keyboard_cursor_rows() -> [(String, String); 2] {
+    [
+        (
+            "L".to_owned(),
+            t!("shortcut.switch_the_route_layer_between"),
+        ),
+        (
+            t!("shortcut.keys.shift_arrows"),
+            t!("shortcut.move_the_keyboard_cursor_ten"),
+        ),
+    ]
+}
+
 fn spec(action: KeyAction) -> Option<&'static ActionSpec> {
     SPECS.iter().find(|s| s.action == action)
 }
@@ -923,6 +937,9 @@ impl Keymap {
         for (keys, action) in editing_rows() {
             rows.push((keys, action, t!("shortcut.context.canvas")));
         }
+        for (keys, action) in keyboard_cursor_rows() {
+            rows.push((keys, action, t!("shortcut.context.pcb_tab")));
+        }
         rows
     }
 
@@ -1114,6 +1131,8 @@ mod tests {
             "Ctrl+click",
             "Drag on empty canvas",
             "U",
+            "L",
+            "Shift+arrows",
         ] {
             assert!(
                 rows.iter().any(|(k, _, _)| k == key),

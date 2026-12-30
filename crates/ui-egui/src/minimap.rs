@@ -1135,6 +1135,14 @@ impl App {
             });
         // Esc: close the popup first, then the peek. The frame that just opened swallows nothing.
         if !eject_just && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if let Some(grab) = self.minimap.grab.take() {
+                match grab {
+                    Grab::Move { origin } => {
+                        next_prefs.origin = Some([origin.x, origin.y]);
+                    }
+                    Grab::Resize { width } => next_prefs.width = width,
+                }
+            }
             if self.minimap.opacity_open {
                 self.minimap.opacity_open = false;
             } else if self.minimap.drag.is_some() || self.minimap.region.is_some() {

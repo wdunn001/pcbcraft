@@ -4234,6 +4234,23 @@ fn artifact_covers_job_kind(art: &pcbcraft_doc::Artifact, kind: &str) -> bool {
     })
 }
 
+/// True when a linked artifact record should block the direct render for a job
+/// kind, either because it stands in for that kind or because it targets the
+/// same default file path.
+fn linked_record_suppresses_job_kind_render(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+    kind: &str,
+) -> bool {
+    if art.job.as_deref() != Some(job_name) {
+        return false;
+    }
+    if artifact_covers_job_kind(art, kind) {
+        return true;
+    }
+    pcbcraft_doc::legacy_output_kind_to_artifact(kind).is_some_and(|(_, path)| art.path == path)
+}
+
 /// Render one export kind in memory: every file it writes, under the name it
 /// is written with. `creation` pins the date the Gerber job file records, so a
 /// package comes out byte-identical between runs, and `variant` picks the
@@ -23886,10 +23903,10 @@ fn run_command_part_19(
                 })
                 .collect();
             for kind in &job_kinds {
-                if p.artifacts.iter().any(|art| {
-                    art.job.as_deref() == Some(job_name.as_str())
-                        && artifact_covers_job_kind(art, kind)
-                }) {
+                if p.artifacts
+                    .iter()
+                    .any(|art| linked_record_suppresses_job_kind_render(art, &job_name, kind))
+                {
                     continue;
                 }
                 if kind == "uv_print" {
@@ -44173,6 +44190,119 @@ mod tests {
         assert_eq!(files[0].0, "board.pdf");
         assert_eq!(files[0].1, expected);
         Ok(())
+    }
+
+    #[test]
+    fn a_saved_fabrication_record_for_pdf_is_not_overwritten_by_the_job() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        let mut project = s.project.clone();
+        let record_id = project.ids().max().unwrap_or(0).saturating_add(1);
+        project.artifacts = vec![pcbcraft_doc::Artifact {
+            id: record_id,
+            name: "look".into(),
+            kind: "fab_drawing".into(),
+            layers: vec![],
+            settings: json!({}),
+            machine: None,
+            path: "board.pdf".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: Some("look".into()),
+        }];
+        let tmp = output_job_temp("legacy-pdf-fab")?;
+        let path = tmp.path().join("project.json");
+        pcbcraft_io::save(&project, &path).map_err(Error::Invalid)?;
+        let loaded = pcbcraft_io::load(&path).map_err(Error::Invalid)?;
+        assert_eq!(
+            loaded.artifacts[0].kind, "package",
+            "load should rewrite the legacy record kind"
+        );
+        let directory = tmp.path().join("export");
+        std::fs::create_dir_all(&directory).map_err(|e| Error::Invalid(e.to_string()))?;
+        let mut session = Session {
+            project: loaded,
+            ..Session::default()
+        };
+        session.next_id = session.project.ids().max().unwrap_or(0).saturating_add(1);
+        session.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let expected =
+            pcbcraft_io::pdf_document(&session.project, "pcb").map_err(Error::Invalid)?;
+        let on_disk = std::fs::read(directory.join("board.pdf"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_eq!(
+            on_disk, expected,
+            "board.pdf should match the pcb board drawing, not the fabrication drawing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_record_does_not_leave_the_wrong_drawing_behind() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        project_where_fab_drawing_pdf_refuses(&mut s)?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"legacy board pdf",
+                "kind":"fab_drawing",
+                "path":"board.pdf",
+                "job":"look",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("legacy-pdf-fab-refuse")?;
+        let directory = tmp.path().to_path_buf();
+        let message = match s.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        ) {
+            Err(error) => error.to_string(),
+            Ok(_) => {
+                return Err(Error::Invalid(
+                    "expected output_job.run to refuse when the linked fabrication record fails and nothing else is written".into(),
+                ));
+            }
+        };
+        let detail: Value = serde_json::from_str(&message).map_err(|_| {
+            Error::Invalid(format!(
+                "expected JSON failure detail listing the fabrication failure: {message}"
+            ))
+        })?;
+        let failed = detail
+            .get("failed")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::Invalid("expected failed array in refusal".into()))?;
+        assert!(
+            failed.iter().any(|entry| {
+                entry.get("kind") == Some(&json!("fab_drawing"))
+                    || entry.get("artifact") == Some(&json!("legacy board pdf"))
+            }),
+            "the fabrication record should fail on this board"
+        );
+        let pcb_board_pdf = pcbcraft_io::pdf_document(&s.project, "pcb").map_err(Error::Invalid)?;
+        match std::fs::read(directory.join("board.pdf")) {
+            Err(_) => Ok(()),
+            Ok(bytes) if bytes != pcb_board_pdf => Ok(()),
+            Ok(_) => Err(Error::Invalid(
+                "a refused legacy record must not leave the pcb board pdf from a direct render"
+                    .into(),
+            )),
+        }
     }
 
     fn project_where_fab_drawing_pdf_refuses(session: &mut Session) -> Result<(), Error> {
