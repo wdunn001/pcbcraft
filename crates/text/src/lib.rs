@@ -855,6 +855,14 @@ pub fn lookup(key: &str, args: &[(&str, &str)]) -> String {
     })
 }
 
+/// Picks `{base}.one` or `{base}.other` in the active catalog (English when none is active).
+pub fn lookup_plural(base: &str, count: u64) -> String {
+    ACTIVE.with(|slot| match slot.borrow().as_ref() {
+        Some(catalog) => catalog.plural(base, count),
+        None => Catalog::english().plural(base, count),
+    })
+}
+
 /// Format a length stored in millimetres for display, using the active
 /// catalog's unit labels. `unit` is the project setting `mm`, `mil` or `inch`.
 pub fn format_length_mm(value_mm: f64, unit: &str) -> String {
