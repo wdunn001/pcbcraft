@@ -596,15 +596,22 @@ mod tests {
     /// new check appears here without touching this window.
     #[test]
     fn every_signal_integrity_code_has_a_dialog_row() -> Result<(), String> {
+        let rows = signal_integrity_rule_rows();
         for code in SIGNAL_INTEGRITY_CODES {
             assert!(
-                is_signal_integrity_rule(code),
-                "every SI code needs a Rules tab row: {code}"
+                rows.iter().any(|r| *r == *code),
+                "the Signal integrity group must list engine SI code {code}"
             );
         }
-        for code in signal_integrity_rule_rows() {
+        for code in SIGNAL_INTEGRITY_GROUP_EXTRA {
             assert!(
-                CHECK_CODES.iter().any(|(c, _)| *c == code),
+                rows.iter().any(|r| *r == *code),
+                "the Signal integrity group must list companion or test point row {code}"
+            );
+        }
+        for code in &rows {
+            assert!(
+                CHECK_CODES.iter().any(|(c, _)| *c == *code),
                 "the group only lists published checks: {code}"
             );
         }
