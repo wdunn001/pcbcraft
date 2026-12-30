@@ -1927,6 +1927,37 @@ mod area_tests {
                 "CONTRIBUTING build report should name en.json and warn against en.txt".to_string(),
             );
         }
+        let template = text
+            .split("```markdown")
+            .nth(1)
+            .and_then(|rest| rest.split("```").next())
+            .ok_or("CONTRIBUTING build report template fence missing".to_string())?;
+        if template.contains("not `en.txt`") {
+            return Err(
+                "CONTRIBUTING en.json note should sit outside the report template".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn translated_close_tips_name_return_to_the_design() -> Result<(), String> {
+        let keys = ["about.close.tip", "rules.dialog.done.tip"];
+        for (tag, body, design) in [
+            ("de", GERMAN_DE, "Entwurf"),
+            ("es", SPANISH_ES, "diseño"),
+            ("fr", FRENCH_FR, "conception"),
+        ] {
+            let locale = Catalog::english().with_language(tag, body);
+            for key in keys {
+                let tip = locale.get(key);
+                if !tip.contains(design) {
+                    return Err(format!(
+                        "{tag} {key} should say return goes to the design: {tip}"
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 

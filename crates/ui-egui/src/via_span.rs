@@ -82,7 +82,7 @@ impl App {
                 .response
                 .named(&t!("a11y.start_layer"))
                 .on_hover_text(
-                    "The upper copper layer this via touches. Through spans both outer layers; blind stops on an outer layer; buried stays inside; micro is a shallow laser-drilled blind. Only allowed layers are listed.",
+                    "The upper copper layer this via touches. Through spans both outer layers; blind stops on an outer layer; buried stays inside; micro is a blind via from one outer layer to the next layer only. Only allowed layers are listed.",
                 );
         });
         ui.horizontal(|ui| {
@@ -236,8 +236,8 @@ mod tooltip_copy_tests {
         if !tip.contains("upper copper layer") {
             return Err("via start-layer tip should name copper".to_string());
         }
-        if !tip.contains("laser-drilled") {
-            return Err("via start-layer tip should name laser-drilled micro vias".to_string());
+        if !tip.contains("micro") || !tip.contains("outer layer") {
+            return Err("via start-layer tip should explain micro vias in plain words".to_string());
         }
         Ok(())
     }
