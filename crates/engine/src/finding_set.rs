@@ -91,7 +91,8 @@ impl Session {
         let checks = self.checks();
         let mut library = Vec::new();
         for def in &self.project.library.footprints {
-            let findings = pcbcraft_library::check_footprint(def);
+            let mut findings = pcbcraft_library::check_footprint(def);
+            findings.extend(pcbcraft_library::check_footprint_drawing_view(def));
             if findings.is_empty() {
                 continue;
             }
@@ -129,7 +130,9 @@ fn counts_by_hand(checks: &Value, project: &pcbcraft_doc::Project) -> (usize, us
         }
     }
     for def in &project.library.footprints {
-        for f in pcbcraft_library::check_footprint(def) {
+        let mut findings = pcbcraft_library::check_footprint(def);
+        findings.extend(pcbcraft_library::check_footprint_drawing_view(def));
+        for f in findings {
             match f.severity {
                 FindingSeverity::Error => c.0 += 1,
                 FindingSeverity::Warning => c.1 += 1,

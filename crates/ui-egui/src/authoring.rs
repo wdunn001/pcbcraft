@@ -12,12 +12,13 @@
 //!
 use super::*;
 use crate::a11y::Named;
+use crate::ui_kit::segmented::{Segment, SegmentedStyle, segmented_styled};
 use egui::{Pos2, Sense};
 use pcbcraft_geom::point_segment;
 use pcbcraft_library::{
-    ChamferCorners, Drill, FootprintBoxBody, FootprintDefinition, FootprintPad, Graphic,
-    MAX_PAD_POLYGON_VERTICES, PIN_GRAPHICAL_STYLES, PadChamfer, SymbolDefinition, SymbolPin,
-    UnitGraphic,
+    ChamferCorners, Drill, FootprintBoxBody, FootprintDefinition, FootprintDrawingSource,
+    FootprintDrawingView, FootprintPad, Graphic, MAX_PAD_POLYGON_VERTICES, PIN_GRAPHICAL_STYLES,
+    PadChamfer, SymbolDefinition, SymbolPin, UnitGraphic,
 };
 use std::collections::BTreeSet;
 
@@ -61,8 +62,20 @@ fn pin_style_tip(style: &str) -> String {
 /// A half-built symbol or footprint, kept until the editor writes it.
 #[derive(Clone)]
 pub(super) enum Draft {
-    Symbol(SymbolDefinition),
-    Footprint(FootprintDefinition),
+    Symbol(Box<SymbolDefinition>),
+    Footprint(Box<FootprintDefinition>),
+}
+
+impl Draft {
+    /// A symbol draft; both kinds are boxed so the draft stays small.
+    pub(super) fn symbol(def: SymbolDefinition) -> Self {
+        Self::Symbol(Box::new(def))
+    }
+
+    /// A footprint draft.
+    pub(super) fn footprint(def: FootprintDefinition) -> Self {
+        Self::Footprint(Box::new(def))
+    }
 }
 
 /// The tool active in the library editor.
@@ -196,7 +209,7 @@ impl Editor {
 pub(super) fn initial_editor(tab: Option<&str>, project: &Project) -> Editor {
     match tab {
         Some("symbol-editor") => Editor {
-            draft: Some(Draft::Symbol(
+            draft: Some(Draft::symbol(
                 project
                     .library
                     .symbols
@@ -208,7 +221,7 @@ pub(super) fn initial_editor(tab: Option<&str>, project: &Project) -> Editor {
             ..Default::default()
         },
         Some("footprint-editor") => Editor {
-            draft: Some(Draft::Footprint(
+            draft: Some(Draft::footprint(
                 project
                     .library
                     .footprints
@@ -312,6 +325,7 @@ pub(super) fn new_footprint() -> FootprintDefinition {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -580,8 +594,73 @@ fn text_field_tip(label: &str) -> String {
         t!("library.graphic.fill.tip")
     } else if label == t!("library.graphic.text") {
         t!("library.graphic.text.tip")
+    } else if label == t!("library.library_editor.source_document") {
+        t!("library.library_editor.source_document.tip")
     } else {
         t!("library.library_editor.field_default.tip")
+    }
+}
+
+/// Source document, page and drawing view for a footprint draft.
+pub(crate) fn footprint_drawing_source_form(
+    ui: &mut egui::Ui,
+    source: &mut Option<FootprintDrawingSource>,
+) {
+    ui.label(crate::fonts::title(t!(
+        "library.library_editor.drawing_source"
+    )));
+    let slot = source.get_or_insert_with(FootprintDrawingSource::default);
+    text(
+        ui,
+        &t!("library.library_editor.source_document"),
+        &mut slot.document,
+    );
+    let mut page = slot.page.unwrap_or(0) as i32;
+    let page_label = t!("library.library_editor.source_page");
+    ui.horizontal(|ui| {
+        ui.label(&page_label);
+        ui.add(egui::DragValue::new(&mut page).range(0..=10_000).speed(1.0))
+            .named(&page_label)
+            .on_hover_text(t!("library.library_editor.source_page.tip"));
+    });
+    if page <= 0 {
+        slot.page = None;
+    } else {
+        slot.page = Some(page as u32);
+    }
+    let mut idx = match slot.view {
+        FootprintDrawingView::NotConfirmed => 0,
+        FootprintDrawingView::Top => 1,
+        FootprintDrawingView::Bottom => 2,
+    };
+    let view_unconfirmed = t!("library.library_editor.drawing_view_not_confirmed");
+    let view_unconfirmed_tip = t!("library.library_editor.drawing_view_not_confirmed.tip");
+    let view_top = t!("library.library_editor.drawing_view_top");
+    let view_top_tip = t!("library.library_editor.drawing_view_top.tip");
+    let view_bottom = t!("library.library_editor.drawing_view_bottom");
+    let view_bottom_tip = t!("library.library_editor.drawing_view_bottom.tip");
+    let segments = [
+        Segment::text(&view_unconfirmed, &view_unconfirmed_tip),
+        Segment::text(&view_top, &view_top_tip),
+        Segment::text(&view_bottom, &view_bottom_tip),
+    ];
+    segmented_styled(
+        ui,
+        "fp-drawing-view",
+        &mut idx,
+        &segments,
+        SegmentedStyle {
+            group_name: Some("fp-drawing-view"),
+            ..Default::default()
+        },
+    );
+    slot.view = match idx {
+        1 => FootprintDrawingView::Top,
+        2 => FootprintDrawingView::Bottom,
+        _ => FootprintDrawingView::NotConfirmed,
+    };
+    if slot.is_empty() {
+        *source = None;
     }
 }
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f64) {
@@ -1332,8 +1411,8 @@ impl App {
             && response.rect.height() > 40.0
         {
             let (symbol, footprint) = match &draft {
-                Draft::Symbol(s) => (Some(s), None),
-                Draft::Footprint(f) => (None, Some(f)),
+                Draft::Symbol(s) => (Some(&**s), None),
+                Draft::Footprint(f) => (None, Some(&**f)),
             };
             let paths = super::library::library_geometry_paths(
                 symbol,
@@ -1845,7 +1924,7 @@ impl App {
                 .on_hover_text(t!("library.library_workspaces.new_symbol.tip"))
                 .clicked()
             {
-                self.library.editor.draft = Some(Draft::Symbol(new_symbol()));
+                self.library.editor.draft = Some(Draft::symbol(new_symbol()));
                 self.library_show_editor();
             }
             if ui
@@ -1853,7 +1932,7 @@ impl App {
                 .on_hover_text(t!("library.library_workspaces.new_footprint.tip"))
                 .clicked()
             {
-                self.library.editor.draft = Some(Draft::Footprint(new_footprint()));
+                self.library.editor.draft = Some(Draft::footprint(new_footprint()));
                 self.library_show_editor();
             }
             if ui
@@ -1966,7 +2045,7 @@ impl App {
                     .on_hover_text(t!("library.project_library.edit.tip"))
                     .clicked()
                 {
-                    self.library.editor.draft = Some(Draft::Symbol(def.clone()));
+                    self.library.editor.draft = Some(Draft::symbol(def.clone()));
                     self.library_show_editor();
                 }
                 let supported = pcbcraft_doc::library_component(
@@ -2057,7 +2136,7 @@ impl App {
                     .on_hover_text(t!("library.project_library.edit.tip"))
                     .clicked()
                 {
-                    self.library.editor.draft = Some(Draft::Footprint(def.clone()));
+                    self.library.editor.draft = Some(Draft::footprint(def.clone()));
                     self.library_show_editor();
                 }
                 let selected = self.selected.and_then(|id| self.project.component(id));
@@ -2350,6 +2429,7 @@ impl App {
                 ui.label(crate::fonts::title(t!("library.library_editor.footprint_editor")));
                 text(ui, &t!("library.library_editor.name"), &mut def.name);
                 text(ui, &t!("library.library_editor.description"), &mut def.description);
+                footprint_drawing_source_form(ui, &mut def.source);
                 let mut has_body = def.box_body.is_some();
                 if ui
                     .checkbox(&mut has_body, t!("library.library_editor.box_body"))
@@ -2605,7 +2685,7 @@ pub(crate) mod tests {
         let mut definition = new_symbol();
         definition.raw_source = "(original unknown metadata)".into();
         definition.unsupported = vec!["unknown original expression".into()];
-        app.library.editor.draft = Some(Draft::Symbol(definition.clone()));
+        app.library.editor.draft = Some(Draft::symbol(definition.clone()));
         app.library.editor.notice = Some("Original source and data license retained".into());
         let ctx = egui::Context::default();
         let output = frame(&ctx, &mut app, vec![]);
@@ -2817,7 +2897,7 @@ pub(crate) mod tests {
             .draft
             .as_ref()
             .map(|draft| match draft {
-                Draft::Symbol(def) => Ok(def.clone()),
+                Draft::Symbol(def) => Ok((**def).clone()),
                 Draft::Footprint(_) => Err("the draft is a footprint".to_string()),
             })
             .unwrap_or_else(|| Err("there is no draft".to_string()))

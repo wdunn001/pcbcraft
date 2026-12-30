@@ -287,6 +287,7 @@ fn region_function(kind: u8) -> Option<&'static str> {
 }
 
 struct LayerAttrs<'a> {
+    creation: &'a str,
     comment: &'a str,
     file_function: &'a str,
     polarity: &'a str,
@@ -428,14 +429,14 @@ impl GerberLayer {
         Ok(())
     }
 
-    fn finish(&self, creation: &str, attrs: &LayerAttrs<'_>) -> String {
+    fn finish(&self, attrs: &LayerAttrs<'_>) -> String {
         let mo = if self.scale != 1.0 {
             "%MOIN*%"
         } else {
             "%MOMM*%"
         };
         let x2 = crate::gerber::x2_header(
-            creation,
+            attrs.creation,
             attrs.file_function,
             Some(attrs.polarity),
             true,
@@ -810,6 +811,11 @@ fn write_rout(hits: &[DrillHit], scale: f64, origin: Point, inch: bool) -> Resul
 
 /// Gerber drill-map layer with one marker symbol per tool and a legend table.
 pub fn drill_map_plot(p: &Project) -> Result<String, String> {
+    drill_map_plot_at(p, &crate::gerber_job::now_utc())
+}
+
+/// Like [`drill_map_plot`], with the `%TF.CreationDate` the caller pins for packages.
+pub(crate) fn drill_map_plot_at(p: &Project, creation: &str) -> Result<String, String> {
     p.validate()?;
     let inch = p.unit == "inch";
     let scale = if inch { 1.0 / 25.4 } else { 1.0 };
@@ -874,14 +880,12 @@ pub fn drill_map_plot(p: &Project) -> Result<String, String> {
             layer.flash(code, h.x - origin.x, h.y - origin.y)?;
         }
     }
-    Ok(layer.finish(
-        &crate::gerber_job::now_utc(),
-        &LayerAttrs {
-            comment: "drill hole map",
-            file_function: "Drillmap",
-            polarity: "Positive",
-        },
-    ))
+    Ok(layer.finish(&LayerAttrs {
+        creation,
+        comment: "drill hole map",
+        file_function: "Drillmap",
+        polarity: "Positive",
+    }))
 }
 
 /// Plain-text fabrication readme listing bundle files and stackup metadata.
@@ -984,8 +988,11 @@ pub fn fab_readme_text(
     Ok(out)
 }
 
-/// RS-274X fabrication bundle with X2 attributes, split drills, mask and paste.
-pub fn gerber_files_at(p: &Project, creation: &str) -> Result<BTreeMap<String, String>, String> {
+/// Mask, paste, drill extras for the full fabrication bundle in `lib.rs`.
+pub(crate) fn gerber_files_at(
+    p: &Project,
+    creation: &str,
+) -> Result<BTreeMap<String, String>, String> {
     p.validate()?;
     let inch = p.unit == "inch";
     let scale = if inch { 1.0 / 25.4 } else { 1.0 };
@@ -1192,85 +1199,71 @@ pub fn gerber_files_at(p: &Project, creation: &str) -> Result<BTreeMap<String, S
     let mut files = BTreeMap::new();
     files.insert(
         "pcb-F.Cu.gbr".into(),
-        front.finish(
+        front.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "front copper layer",
-                file_function: "Copper,L1,Top",
-                polarity: "Positive",
-            },
-        ),
+            comment: "front copper layer",
+            file_function: "Copper,L1,Top",
+            polarity: "Positive",
+        }),
     );
     files.insert(
         "pcb-B.Cu.gbr".into(),
-        back.finish(
+        back.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "back copper layer",
-                file_function: "Copper,L2,Bot",
-                polarity: "Positive",
-            },
-        ),
+            comment: "back copper layer",
+            file_function: "Copper,L2,Bot",
+            polarity: "Positive",
+        }),
     );
     files.insert(
         "pcb-F.Mask.gbr".into(),
-        mask_front.finish(
+        mask_front.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "front solder mask",
-                file_function: "Soldermask,Top",
-                polarity: "Negative",
-            },
-        ),
+            comment: "front solder mask",
+            file_function: "Soldermask,Top",
+            polarity: "Negative",
+        }),
     );
     files.insert(
         "pcb-B.Mask.gbr".into(),
-        mask_back.finish(
+        mask_back.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "back solder mask",
-                file_function: "Soldermask,Bot",
-                polarity: "Negative",
-            },
-        ),
+            comment: "back solder mask",
+            file_function: "Soldermask,Bot",
+            polarity: "Negative",
+        }),
     );
     files.insert(
         "pcb-F.Paste.gbr".into(),
-        paste_front.finish(
+        paste_front.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "front solder paste",
-                file_function: "Paste,Top",
-                polarity: "Positive",
-            },
-        ),
+            comment: "front solder paste",
+            file_function: "Paste,Top",
+            polarity: "Positive",
+        }),
     );
     files.insert(
         "pcb-B.Paste.gbr".into(),
-        paste_back.finish(
+        paste_back.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "back solder paste",
-                file_function: "Paste,Bot",
-                polarity: "Positive",
-            },
-        ),
+            comment: "back solder paste",
+            file_function: "Paste,Bot",
+            polarity: "Positive",
+        }),
     );
     files.insert(
         "pcb-Edge.gbr".into(),
-        outline.finish(
+        outline.finish(&LayerAttrs {
             creation,
-            &LayerAttrs {
-                comment: "board outline",
-                file_function: profile_fn,
-                polarity: "Positive",
-            },
-        ),
+            comment: "board outline",
+            file_function: profile_fn,
+            polarity: "Positive",
+        }),
     );
     for (name, text) in crate::assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
-    files.insert("pcb-DrillMap.gbr".into(), drill_map_plot(p)?);
+    files.insert("pcb-DrillMap.gbr".into(), drill_map_plot_at(p, creation)?);
     files.extend(crate::backdrill::backdrill_files(
         p, scale, origin, inch, tolerance,
     )?);
@@ -1500,6 +1493,7 @@ fn mask_paste_project() -> Result<Project, String> {
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         }),

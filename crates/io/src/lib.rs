@@ -43,6 +43,10 @@ mod model_vendor_zip;
 mod orientation;
 mod parametric_body;
 mod placement_flavour;
+#[cfg(not(target_arch = "wasm32"))]
+mod replace;
+#[cfg(not(target_arch = "wasm32"))]
+pub use replace::replace_with_backup;
 #[cfg(feature = "plugin-firmware-target")]
 pub mod plugins;
 mod silk_font;
@@ -322,7 +326,10 @@ pub use raster::{
     layer_raster, raster_bmp, raster_job_pngs, raster_png, raster_svg, rasterize_shapes,
 };
 pub use registry::{build_catalogue, generate_index_html, rebuild_site, verify_registry_manifest};
-pub use schematic_sim::{SchematicNetlist, build_schematic_netlist, sim_pins, spice_netlist};
+pub use schematic_sim::{
+    SchematicNetlist, build_schematic_netlist, build_schematic_netlist_for_dc, sim_pins,
+    spice_netlist,
+};
 pub use scope_export::{ScopePngOptions, render_scope_png, write_scope_csv};
 pub use si_export::{impedance_table_csv, si_net_results_csv, touchstone_text};
 pub use snapmaker::{
@@ -4760,7 +4767,7 @@ fn gerber_files_core(
     let origin = p.board.drill_origin;
     let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
     let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
-    let drill_map = fab_export::drill_map_plot(p)?;
+    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     let mut files = BTreeMap::new();
     for (index, file) in copper.iter().enumerate() {
         let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
@@ -4835,7 +4842,7 @@ fn gerber_files_core(
     if gerber_fidelity::board_needs_viafill(p) {
         files.insert(
             "pcb-Viafill.gbr".into(),
-            gerber_fidelity::gerber_viafill(p)?,
+            gerber_fidelity::gerber_viafill_at(p, creation)?,
         );
     }
     // One design origin for every layer: the drill writers already subtract
@@ -10702,6 +10709,7 @@ mod tests {
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         });
@@ -13787,6 +13795,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     model: Default::default(),
                     retained: Default::default(),
                     rules: Default::default(),
@@ -14022,6 +14031,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14130,6 +14140,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14445,6 +14456,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14625,6 +14637,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14964,6 +14977,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15009,6 +15023,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15145,6 +15160,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -15988,6 +16004,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16870,6 +16887,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16943,6 +16961,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: Vec::new(),
             retained: Default::default(),
@@ -17222,6 +17241,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -17390,6 +17410,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -18852,6 +18873,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: Default::default(),
@@ -19660,6 +19682,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -19752,6 +19775,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -20013,6 +20037,7 @@ mod tests {
                         keywords: String::new(),
                         pads: vec![oval_geometry()],
                         graphics: vec![],
+                        source: None,
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
@@ -20468,6 +20493,7 @@ mod tests {
                     model: None,
                     rules: None,
                     box_body: None,
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: Default::default(),
@@ -21145,6 +21171,7 @@ fn idf_library_includes_3d_model_reference_when_present() -> Result<(), String> 
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         }),

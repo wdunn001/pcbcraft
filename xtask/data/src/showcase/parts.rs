@@ -14,9 +14,18 @@
 //! - Read a library file from disk; the generator must stay self-contained.
 use pcbcraft_geom::Point;
 use pcbcraft_library::{
-    ChamferCorners, Drill, FootprintBoxBody, FootprintDefinition, FootprintPad, Graphic,
-    PadChamfer, SymbolDefinition, SymbolPin, UnitGraphic,
+    ChamferCorners, Drill, FootprintBoxBody, FootprintDefinition, FootprintDrawingSource,
+    FootprintDrawingView, FootprintPad, Graphic, PadChamfer, SymbolDefinition, SymbolPin,
+    UnitGraphic,
 };
+
+fn confirmed_datasheet_source() -> FootprintDrawingSource {
+    FootprintDrawingSource {
+        document: String::new(),
+        page: Some(1),
+        view: FootprintDrawingView::Top,
+    }
+}
 
 /// Millimetres between symbol pin grid points.
 pub const GRID: f64 = 2.54;
@@ -501,6 +510,7 @@ fn footprint(
         model: None,
         rules: None,
         box_body: None,
+        source: Some(confirmed_datasheet_source()),
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],

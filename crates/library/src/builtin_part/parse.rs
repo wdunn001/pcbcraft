@@ -58,6 +58,9 @@ pub struct PartMeta {
     /// Library dock kind filter (`ic_mcu`, `ic_regulator`, and similar).
     #[serde(default = "default_dock_category")]
     pub dock_category: String,
+    /// Lifecycle phrase when cited from a distributor or maker page.
+    #[serde(default)]
+    pub lifecycle: String,
 }
 
 fn default_dock_category() -> String {
@@ -208,6 +211,9 @@ pub struct LandPattern {
     /// Tab pad size away from the body, or the length of a centre exposed pad.
     #[serde(default)]
     pub tab_length_mm: f64,
+    /// Side of the square exposed pad numbered `EP` on `quad` packages; zero when none.
+    #[serde(default)]
+    pub thermal_size_mm: f64,
     /// Pads on the left side of a `module_u` land pattern.
     #[serde(default)]
     pub module_left: u32,

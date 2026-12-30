@@ -6,7 +6,6 @@
   Produces, in $env:DIST (default: dist):
     pcbcraft-<dist-tag>-windows-x86_64.msi
     pcbcraft-<dist-tag>-windows-x86_64-portable.zip
-    PCBCraft-<dist-tag>-windows-x86_64.exe   plain app download
 
   Binaries link the C runtime statically (+crt-static). The icon comes from
   $env:PCBCRAFT_ICONS (pcbcraft.ico) or assets/icons/app/windows/exports/.
@@ -105,9 +104,8 @@ $Zip = Join-Path $Dist "pcbcraft-$DistTag-windows-$Arch-portable.zip"
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $Portable -DestinationPath $Zip
 
-$Exe = Join-Path $Dist "PCBCraft-$DistTag-windows-$Arch.exe"
-Copy-Item (Join-Path $Stage 'pcbcraft.exe') $Exe
-$Outputs = @($Msi, $Zip, $Exe)
+# No lone pcbcraft.exe download: every package carries pcbcraft-cli.exe beside the app.
+$Outputs = @($Msi, $Zip)
 
 Invoke-Native 'pcbcraft-cli --help' { & (Join-Path $Stage 'pcbcraft-cli.exe') --help }
 Get-Item $Outputs | Format-Table Name, Length

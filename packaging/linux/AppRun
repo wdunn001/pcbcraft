@@ -6,11 +6,38 @@
 # Wayland compositors can resolve the window app_id to our icon. Opt out with
 # PCBCRAFT_NO_DESKTOP_INTEGRATION=1 or a marker file
 # $XDG_DATA_HOME/pcbcraft/no-desktop-integration.
+#
+# The same step writes pcbcraft-cli in ~/.local/bin: a small script that starts this AppImage in
+# command-line mode, so AI assistants and shells have a path that outlives the AppImage's mount. It is
+# rewritten when the AppImage runs from a new place. A file there that this script did not write is
+# never touched. The same opt-outs apply.
 
 set -u
 
 APPDIR="$(dirname "$(readlink -f "$0")")"
 DESK_ID=io.github.tangency_labs.pcbcraft
+CLI_MARKER="# pcbcraft-cli wrapper written by the PCBCraft AppImage"
+
+# The wrapper in ~/.local/bin: $1 is the AppImage's path, $2 the home folder.
+install_cli() {
+  bin="${XDG_BIN_HOME:-$2/.local/bin}"
+  wrapper="$bin/pcbcraft-cli"
+  # Anything there that is not our wrapper (a file, a link, a folder) is the user's.
+  if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then
+    [ -f "$wrapper" ] && [ ! -L "$wrapper" ] && grep -qF "$CLI_MARKER" "$wrapper" 2>/dev/null || return 0
+  fi
+  mkdir -p "$bin" 2>/dev/null || return 0
+  tmp="$bin/.pcbcraft-cli.tmp.$$"
+  # The $ in the single-quoted text are the wrapper's own, expanded when it runs.
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n%s\napp="%s"\nif [ ! -f "$app" ]; then\n  echo "pcbcraft-cli: the PCBCraft AppImage this command starts is no longer at $app; open PCBCraft once from where it is now to update this command, or delete $0" >&2\n  exit 127\nfi\nPCBCRAFT_APPIMAGE_CLI=1 exec "$app" "$@"\n' "$CLI_MARKER" "$1" >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+  chmod 755 "$tmp" 2>/dev/null
+  if cmp -s "$tmp" "$wrapper" 2>/dev/null; then
+    rm -f "$tmp"
+  else
+    mv -f "$tmp" "$wrapper" 2>/dev/null || rm -f "$tmp"
+  fi
+}
 
 integrate() {
   case "${PCBCRAFT_NO_DESKTOP_INTEGRATION:-}" in
@@ -27,6 +54,7 @@ integrate() {
   [ -n "$home" ] || return 0
   data="${XDG_DATA_HOME:-$home/.local/share}"
   [ -e "$data/pcbcraft/no-desktop-integration" ] && return 0
+  install_cli "$appimage" "$home"
   src_desktop="$APPDIR/usr/share/applications/$DESK_ID.desktop"
   [ -f "$src_desktop" ] || return 0
 
@@ -79,6 +107,12 @@ integrate() {
     fi
   done
 }
+
+# Started through the wrapper install_cli writes: the command-line tool, with no integration.
+if [ "${PCBCRAFT_APPIMAGE_CLI:-}" = 1 ]; then
+  unset PCBCRAFT_APPIMAGE_CLI
+  exec "$APPDIR/usr/bin/pcbcraft-cli" "$@"
+fi
 
 integrate
 exec "$APPDIR/usr/bin/pcbcraft" "$@"

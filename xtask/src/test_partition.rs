@@ -14,7 +14,7 @@
 //!
 //! # Do not
 //! - Build a list of what ran from a filter expression. It comes from the report.
-use crate::ci_select::{CONFIG_PROOF_COVERS, Plan, Stories, UI};
+use crate::ci_select::{CONFIG_PROOF_COVERS, Plan, STANDALONE_TEST_PACKAGES, Stories, UI};
 use std::path::Path;
 
 /// The `ui-egui` tests that drive the window like a user.
@@ -34,10 +34,12 @@ pub fn scope_filter(plan: &Plan) -> String {
     if plan.full {
         return "all()".to_owned();
     }
+    let mut plan = plan.clone();
+    plan.strip_standalone_packages();
     let mut parts: Vec<String> = plan
         .packages
         .iter()
-        .filter(|p| *p != UI)
+        .filter(|p| *p != UI && !STANDALONE_TEST_PACKAGES.contains(&p.as_str()))
         .map(|p| format!("package({p})"))
         .collect();
     if plan.packages.contains(UI) {
@@ -45,7 +47,7 @@ pub fn scope_filter(plan: &Plan) -> String {
             Stories::All => format!("package({UI})"),
             Stories::None => format!("(package({UI}) & not test(/^e2e::/))"),
             Stories::Some(modules) => {
-                let proof = if proves_config(plan) {
+                let proof = if proves_config(&plan) {
                     String::new()
                 } else {
                     format!(" & not {CONFIG_PROOF}")
@@ -65,6 +67,15 @@ fn proves_config(plan: &Plan) -> bool {
         Stories::All => true,
         Stories::None => false,
         Stories::Some(modules) => CONFIG_PROOF_COVERS.iter().any(|m| modules.contains(*m)),
+    }
+}
+
+/// True when the run includes the stories of `module`.
+pub fn runs_story_module(plan: &Plan, module: &str) -> bool {
+    match &plan.stories {
+        Stories::All => true,
+        Stories::None => false,
+        Stories::Some(modules) => modules.contains(module),
     }
 }
 
@@ -229,6 +240,13 @@ mod tests {
     }
 
     #[test]
+    fn standalone_packages_never_reach_nextest_filters() {
+        let plan = selected(&["datasheet-spike", "pcbcraft-io", "xtask"], Stories::None);
+        assert!(!scope_filter(&plan).contains("datasheet-spike"));
+        assert_eq!(unit_filter(&plan), "package(pcbcraft-io) | package(xtask)");
+    }
+
+    #[test]
     fn selected_modules_bound_both_jobs() {
         let plan = selected(&[UI], modules(&["minimap", "shell"]));
         assert_eq!(
@@ -243,6 +261,17 @@ mod tests {
                 "package({UI}) & ((test(/^e2e::(minimap|shell)::/) & ({STORY_TESTS})))"
             ))
         );
+    }
+
+    #[test]
+    fn a_run_knows_whether_it_includes_a_story_module() {
+        let picked = selected(&[UI], modules(&["assistant", "shell"]));
+        assert!(runs_story_module(&picked, "assistant"));
+        let other = selected(&[UI], modules(&["shell"]));
+        assert!(!runs_story_module(&other, "assistant"));
+        assert!(runs_story_module(&Plan::full("main"), "assistant"));
+        let none = selected(&["xtask"], Stories::None);
+        assert!(!runs_story_module(&none, "assistant"));
     }
 
     #[test]

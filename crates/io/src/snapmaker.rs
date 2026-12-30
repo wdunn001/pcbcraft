@@ -470,7 +470,8 @@ fn check_axis(
 /// - Drop preamble, `M2`, `M5`, `M400`. Add the profile lines.
 /// - Refuse `G2`, `G3`, `G91`, `M0`, `M6`, `M3` with no speed.
 /// - Refuse X or Y outside `[0, work]`. Refuse Z past work height.
-/// - Refuse spindle percent outside the profile. Count every returned line.
+/// - Refuse spindle percent outside the profile. Refuse when no `M3` line appears.
+/// - Count every returned line.
 /// # Dependencies
 /// - crates/io/src/cam.rs (generic mill G-code)
 /// - crates/io/src/cam_drill.rs (generic drill G-code)
@@ -485,6 +486,7 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
     let mut at: [Option<f64>; 3] = [None; 3];
     let mut feed = s.work_speed_mm_min;
     let mut seconds = 0.0_f64;
+    let mut spindle_started = false;
     for (i, raw) in input.lines().enumerate() {
         if i >= MAX_LINES {
             return Err("G-code is too long".into());
@@ -525,6 +527,7 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
                 ));
             }
             "M3" => {
+                spindle_started = true;
                 let spindle = if let Some(p) = word(line, 'P') {
                     Spindle::Percent(p.round().clamp(0.0, 255.0) as u8)
                 } else if let Some(r) = word(line, 'S') {
@@ -583,6 +586,9 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
             }
             _ => body.push(line.to_string()),
         }
+    }
+    if !spindle_started {
+        return Err("G-code never starts the spindle".into());
     }
     let mut lines: Vec<String> = Vec::new();
     lines.push(";Header Start".into());

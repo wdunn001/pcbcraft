@@ -425,6 +425,7 @@ fn part_import_user(p: &mut Project, next: &mut Id, params: &Value) -> Result<Va
         limits: Default::default(),
         requirements: vec![],
         layout_notes: vec![format!("imported from {file_name}")],
+        circuit: None,
         verification: Default::default(),
         mpn_source: MpnSource::UserImported,
         attribution: vec![],

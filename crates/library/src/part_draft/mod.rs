@@ -17,10 +17,11 @@ mod accept;
 mod check;
 mod draft;
 mod land;
+mod read;
 mod sheet;
 mod symbol;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use accept::{AcceptError, DraftedPart, Review, accept, preview};
 pub use check::{Issue, IssueLevel, check};
@@ -29,5 +30,6 @@ pub use draft::{
     Section, SheetRef, Span,
 };
 pub use land::{GridSlot, draft_footprint, pad_slots, uses_maker_land};
+pub use read::{Question, ReplyError, Topic, pick_pages, question, take_reply};
 pub use sheet::SheetText;
 pub use symbol::draft_symbol;

@@ -764,8 +764,8 @@ pub fn gerber_silk(p: &Project, layer: Layer) -> Result<String, String> {
     gerber_silk_at(p, layer, &crate::gerber_job::now_utc())
 }
 
-/// Like [`gerber_silk`], with the creation date pinned in the X2 header.
-pub fn gerber_silk_at(p: &Project, layer: Layer, creation: &str) -> Result<String, String> {
+/// Like [`gerber_silk`], with the `%TF.CreationDate` the caller pins for packages.
+pub(crate) fn gerber_silk_at(p: &Project, layer: Layer, creation: &str) -> Result<String, String> {
     p.validate()?;
     let (strokes, dropped_text) = silk_strokes(p, layer);
     let mut sheet = Sheet::new(file_scale(p));
@@ -932,8 +932,7 @@ pub(crate) fn silk_strokes(p: &Project, layer: Layer) -> (Vec<Stroke>, usize) {
     (strokes, dropped_text)
 }
 
-/// Mask for one stack row, with an explicit `%TF.FileFunction` and pinned creation date.
-pub fn gerber_mask_for_stack_row_at(
+pub(crate) fn gerber_mask_for_stack_row_at(
     p: &Project,
     layer: Layer,
     file_function: &str,
@@ -974,8 +973,7 @@ pub fn gerber_mask_for_stack_row_at(
     ))
 }
 
-/// Viafill layer for filled vias.
-pub fn gerber_viafill_layer(p: &Project) -> Result<String, String> {
+pub(crate) fn gerber_viafill_layer_at(p: &Project, creation: &str) -> Result<String, String> {
     use pcbcraft_doc::ViaCovering;
     p.validate()?;
     let mut sheet = Sheet::new(file_scale(p));
@@ -991,13 +989,7 @@ pub fn gerber_viafill_layer(p: &Project) -> Result<String, String> {
         let code = sheet.define(Opening::Circle(microns(diameter)), "ViaPad")?;
         sheet.flash(code, v.position)?;
     }
-    Ok(sheet.finish(
-        &crate::gerber_job::now_utc(),
-        "Viafill",
-        "Positive",
-        "via fill",
-        &[],
-    ))
+    Ok(sheet.finish(creation, "Viafill", "Positive", "via fill", &[]))
 }
 
 #[cfg(test)]
@@ -1125,6 +1117,7 @@ mod tests {
                     model: None,
                     rules,
                     box_body: None,
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: vec![],

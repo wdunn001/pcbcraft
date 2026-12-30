@@ -468,6 +468,7 @@ pub fn draft_footprint(draft: &PartDraft) -> Result<FootprintDefinition, String>
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: Vec::new(),
         retained: Vec::new(),

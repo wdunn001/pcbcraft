@@ -1,0 +1,34 @@
+{
+ "name": "Current sense amplifier with its shunt",
+ "inputs": [
+  {"id": "i_max", "label": "Largest current", "unit": "A", "value": 10.0},
+  {"id": "p_max", "label": "Heat allowed in the shunt", "unit": "W", "value": 0.5},
+  {"id": "supply", "label": "Supply", "unit": "V", "value": 3.3},
+  {"id": "gain", "label": "Gain", "unit": "V/V", "value": 20.0, "page": 4},
+  {"id": "swing", "label": "Output stops below the supply by", "unit": "V", "value": 0.03, "page": 8}
+ ],
+ "parts": [
+  {"id": "shunt", "label": "Shunt resistor", "kind": "resistor", "from": "IN+", "to": "IN-",
+   "value": "shunt_down(min(p_max / i_max^2, (supply - swing) / (gain * i_max)))",
+   "power": "i_max^2 * shunt", "required": true, "page": 22,
+   "quote": "maximum value for the current sense"},
+  {"id": "bypass", "label": "Bypass capacitor", "kind": "capacitor", "from": "VS", "to": "GND",
+   "value": "100e-9", "fit": "at_least", "required": true, "page": 21,
+   "quote": "power-supply bypass capacitor of at least 0.1"},
+  {"id": "filter_r", "label": "Output filter resistor", "kind": "resistor", "from": "OUT", "to": "#adc",
+   "value": "1000", "required": false, "page": 21,
+   "quote": "add an RC filter between the output"},
+  {"id": "filter_c", "label": "Output filter capacitor", "kind": "capacitor", "from": "#adc", "to": "GND",
+   "value": "10e-9", "required": false, "page": 21,
+   "quote": "add an RC filter between the output"}
+ ],
+ "layout": [
+  {"rule": "near", "part": "bypass", "pin": "VS", "max_mm": 3.0, "page": 27},
+  {"rule": "near", "part": "shunt", "pin": "IN+", "max_mm": 10.0, "page": 21},
+  {"rule": "kelvin", "part": "shunt", "pins": ["IN+", "IN-"], "page": 27},
+  {"rule": "matched", "part": "shunt", "pins": ["IN+", "IN-"], "max_mm": 1.0, "page": 27}
+ ],
+ "notes": [
+  {"text": "Keep series resistors at the inputs to 10 ohm or less.", "page": 23}
+ ]
+}
