@@ -41,13 +41,8 @@ impl Default for PlotState {
 /// Draws the simulation plot frame.
 pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String> {
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
-    ui.label(
-        egui::RichText::new(t!(
-            "sheet.sim.plot.trace_count",
-            count = state.trace_limit.max(state.legend.entry_count())
-        ))
-        .weak(),
-    );
+    let trace_count = state.trace_limit.max(state.legend.entry_count());
+    ui.label(egui::RichText::new(t!("sheet.sim.plot.trace_count", count = trace_count)).weak());
     let _ = map_log_axis(1_000_000.0, state.x_axis.min, state.x_axis.max);
     let _ = log_ticks(state.x_axis.min, state.x_axis.max);
     Err(NOT_BUILT.to_owned())
