@@ -142,6 +142,23 @@ impl Web {
             .map_err(|e| e.to_string())
     }
 
+    fn waits_for_keywords(&mut self, want: impl Fn(&[String]) -> bool) -> bool {
+        let started = pcbcraft_clock::instant_now();
+        loop {
+            frame(&self.ctx, &mut self.app, vec![], egui::Modifiers::NONE);
+            if self
+                .keyword_queries()
+                .ok()
+                .is_some_and(|q| want(q.as_slice()))
+            {
+                return true;
+            }
+            if started.elapsed() > WORKER_ANSWER_LIMIT {
+                return false;
+            }
+        }
+    }
+
     fn reply(&mut self, request: &HttpRequest) -> Result<(), String> {
         let body = if request.url.ends_with("/oauth2/token") {
             include_str!("../../../library/tests/fixtures/sources/digikey_token.json")
@@ -281,14 +298,8 @@ fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String>
         "Digi-Key signs in before it searches"
     );
     web.answer_matching(|r| r.url.ends_with("/oauth2/token"))?;
-    let keywords = web.keywords.clone();
     assert!(
-        waits_until(&web.ctx, &mut web.app, |_| {
-            keywords
-                .lock()
-                .ok()
-                .is_some_and(|q| q.iter().any(|s| s == PREFIX))
-        }),
+        web.waits_for_keywords(|q| q.iter().any(|s| s == PREFIX)),
         "the prefix keyword search is dispatched after the pause"
     );
     const SUFFIX: &str = "0603FR";
@@ -304,21 +315,13 @@ fn a_newcomer_never_sees_a_wait_note_from_a_stale_answer() -> Result<(), String>
         }
         if i + 1 < suffix_len {
             assert!(
-                waits_until(&web.ctx, &mut web.app, |_| {
-                    keywords
-                        .lock()
-                        .ok()
-                        .is_some_and(|q| *q == vec![PREFIX.to_owned()])
-                }),
+                web.waits_for_keywords(|q| q == [PREFIX]),
                 "no keyword search goes out for a half-typed part number"
             );
         }
     }
-    let want = vec![PREFIX.to_owned(), FINISHED.to_owned()];
     assert!(
-        waits_until(&web.ctx, &mut web.app, |_| {
-            keywords.lock().ok().is_some_and(|q| *q == want)
-        }),
+        web.waits_for_keywords(|q| q == [PREFIX, FINISHED]),
         "only the prefix and the finished part number were searched"
     );
     Ok(())
