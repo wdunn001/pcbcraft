@@ -678,6 +678,27 @@ fn carve(outline: &[Point], rings: Vec<(Vec<Point>, bool)>) -> Vec<Surface> {
     }
     surfaces
 }
+
+/// Outline pieces and inner holes for the board STEP solid, after the same
+/// carve rules as the 3D slab.
+pub(crate) fn step_board_surfaces_for_solid(
+    outline: &[Point],
+    cutouts: &[pcbcraft_doc::Cutout],
+) -> Result<Vec<Surface>, String> {
+    let outline = clean_ring(outline).ok_or_else(|| "board outline has no area".to_string())?;
+    let rings: Vec<(Vec<Point>, bool)> = cutouts
+        .iter()
+        .filter_map(|cut| {
+            let ring = match cut.as_circle() {
+                Some((center, radius)) => clean_ring(&circle_ring(center, radius))?,
+                None => clean_ring(&cut.ring(pcbcraft_doc::CUTOUT_CHORD_ERROR))?,
+            };
+            Some((ring, true))
+        })
+        .collect();
+    Ok(carve(&outline, rings))
+}
+
 fn convex(ring: &[Point]) -> bool {
     (0..ring.len()).all(|i| {
         cross(

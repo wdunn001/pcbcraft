@@ -879,15 +879,28 @@ fn safe_zip_name(name: &[u8]) -> Result<String, String> {
     Ok(text.split('/').next_back().unwrap_or(text).to_owned())
 }
 
-/// True for a combined drill file when separate plated and unplated files
-/// sit beside it, so its holes are not counted twice.
+/// True for the legacy combined drill file when separate plated and unplated
+/// files sit beside it, so its holes are not counted twice.
 fn skip_combined_drill(name: &str, drill_names: &[String]) -> bool {
     let lower = name.to_ascii_lowercase();
     let split = drill_names.iter().any(|n| {
         let n = n.to_ascii_lowercase();
         n.contains("plated") || n.contains("npth")
     });
-    split && !lower.contains("plated") && !lower.contains("npth")
+    if !split {
+        return false;
+    }
+    lower == "drill.drl" || lower.ends_with("-drill.drl")
+}
+
+/// Pick the Excellon reader that matches how the native exporter wrote the file.
+fn parse_drill_file_text(text: &str) -> Result<(Vec<PlotDrillTool>, Vec<PlotDrillHit>), String> {
+    let rout_moves = text.lines().any(|line| line.trim() == "M15");
+    if rout_moves {
+        parse_xnc_drill(text)
+    } else {
+        parse_excellon_drill(text)
+    }
 }
 
 /// Add one drill file to the running set, renumbering its tools so two files
@@ -940,7 +953,7 @@ pub fn load_plot_folder(path: &Path) -> Result<PlotPackage, String> {
                 continue;
             }
             let text = read_text(&entry)?;
-            let (tools, hits) = parse_excellon_drill(&text)?;
+            let (tools, hits) = parse_drill_file_text(&text)?;
             merge_drill(&mut drill_tools, &mut drill_hits, tools, hits);
             continue;
         }
@@ -1002,34 +1015,60 @@ pub fn load_plot_zip(bytes: &[u8]) -> Result<PlotPackage, String> {
         .windows(22)
         .rposition(|w| w.starts_with(b"PK\x05\x06"))
         .ok_or_else(|| "not a zip archive: no directory".to_string())?;
-    let read_u16 = |at: usize| -> u16 { u16::from_le_bytes([bytes[at], bytes[at + 1]]) };
-    let read_u32 = |at: usize| -> u32 {
-        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    if eocd + 22 > bytes.len() {
+        return Err("corrupt zip directory".into());
+    }
+    let read_u16 = |at: usize| -> Result<u16, String> {
+        let chunk = bytes
+            .get(at..at + 2)
+            .ok_or_else(|| "corrupt zip directory".to_string())?;
+        Ok(u16::from_le_bytes([chunk[0], chunk[1]]))
     };
-    let entries = read_u16(eocd + 10) as usize;
-    let mut at = read_u32(eocd + 16) as usize;
+    let read_u32 = |at: usize| -> Result<u32, String> {
+        let chunk = bytes
+            .get(at..at + 4)
+            .ok_or_else(|| "corrupt zip directory".to_string())?;
+        Ok(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+    };
+    let entries = read_u16(eocd + 10)? as usize;
+    let mut at = read_u32(eocd + 16)? as usize;
+    if at > bytes.len() {
+        return Err("corrupt zip directory".into());
+    }
     let mut collected: Vec<(String, Vec<u8>)> = Vec::new();
     let mut total: u64 = 0;
     for _ in 0..entries {
-        if !bytes[at..].starts_with(b"PK\x01\x02") || at + 46 > bytes.len() {
+        if at + 46 > bytes.len() {
             return Err("corrupt zip directory".into());
         }
-        let size = read_u32(at + 20) as usize;
-        let name_len = read_u16(at + 28) as usize;
-        let extra_len = read_u16(at + 30) as usize;
-        let comment_len = read_u16(at + 32) as usize;
-        let local_at = read_u32(at + 42) as usize;
+        let header = bytes
+            .get(at..at + 4)
+            .ok_or_else(|| "corrupt zip directory".to_string())?;
+        if header != b"PK\x01\x02" {
+            return Err("corrupt zip directory".into());
+        }
+        let size = read_u32(at + 20)? as usize;
+        let name_len = read_u16(at + 28)? as usize;
+        let extra_len = read_u16(at + 30)? as usize;
+        let comment_len = read_u16(at + 32)? as usize;
+        let local_at = read_u32(at + 42)? as usize;
         if name_len == 0 || at + 46 + name_len > bytes.len() {
             return Err("corrupt zip directory entry".into());
         }
         let name_bytes = &bytes[at + 46..at + 46 + name_len];
         let name = safe_zip_name(name_bytes)?;
         if is_plot_name_ext(&name) {
-            if local_at + 30 > bytes.len() || !bytes[local_at..].starts_with(b"PK\x03\x04") {
+            if local_at + 30 > bytes.len() {
                 return Err("corrupt zip entry header".into());
             }
-            let local_name = read_u16(local_at + 26) as usize;
-            let local_extra = read_u16(local_at + 28) as usize;
+            let local_header = bytes
+                .get(local_at..local_at + 4)
+                .ok_or_else(|| "corrupt zip entry header".to_string())?;
+            if local_header != b"PK\x03\x04" {
+                return Err("corrupt zip entry header".into());
+            }
+            let local_name = read_u16(local_at + 26)? as usize;
+            let local_extra = read_u16(local_at + 28)? as usize;
             if local_at + 30 + local_name > bytes.len() {
                 return Err("corrupt zip entry header".into());
             }
@@ -1046,7 +1085,17 @@ pub fn load_plot_zip(bytes: &[u8]) -> Result<PlotPackage, String> {
             }
             collected.push((name, bytes[data_at..data_at + size].to_vec()));
         }
-        at += 46 + name_len + extra_len + comment_len;
+        let step = 46usize
+            .checked_add(name_len)
+            .and_then(|n| n.checked_add(extra_len))
+            .and_then(|n| n.checked_add(comment_len))
+            .ok_or_else(|| "corrupt zip directory".to_string())?;
+        at = at
+            .checked_add(step)
+            .ok_or_else(|| "corrupt zip directory".to_string())?;
+        if at > bytes.len() {
+            return Err("corrupt zip directory".into());
+        }
     }
     if collected.is_empty() {
         return Err("zip holds no plot or drill files".into());
@@ -1068,7 +1117,7 @@ pub fn load_plot_zip(bytes: &[u8]) -> Result<PlotPackage, String> {
             }
             let text =
                 std::str::from_utf8(&data).map_err(|_| "drill file is not UTF-8".to_string())?;
-            let (tools, hits) = parse_excellon_drill(text)?;
+            let (tools, hits) = parse_drill_file_text(text)?;
             merge_drill(&mut drill_tools, &mut drill_hits, tools, hits);
         } else {
             let text =
@@ -1163,6 +1212,75 @@ mod tests {
     }
 
     #[test]
+    fn rout_drill_files_use_g00_slots_while_span_files_still_load() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("plot-rout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(
+            dir.join("pcb-Plated.drl"),
+            "M48\nMETRIC\nT01C0.300\n%\nT01\nX5.000Y5.000\nM30\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("pcb-NPTH.drl"), "M48\nMETRIC\n%\nM30\n")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            dir.join("pcb-Drill-L1-L2.drl"),
+            "M48\nMETRIC\nT01C0.300\n%\nT01\nX7.000Y5.000\nM30\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(
+            dir.join("pcb-Rout.drl"),
+            "M48\nMETRIC\nT01C0.500\n%\nT01\nG00X9.850Y10.000\nM15\nG01X10.150Y10.000\nM16\nM30\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("pcb-F.Cu.gbr"), "%FSLAX24Y24*%\n%MOMM*%\nM02*\n")
+            .map_err(|e| e.to_string())?;
+        let pkg = load_plot_folder(&dir)?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            pkg.drill_hits.len(),
+            3,
+            "plated, blind and routed hits should all load"
+        );
+        assert!(
+            pkg.drill_hits
+                .iter()
+                .any(|h| h.slot_end == Some((10.15, 10.0))),
+            "rout slots should parse through G01"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_combined_drill_is_skipped_when_split_drill_files_exist() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("plot-legacy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(
+            dir.join("pcb-Plated.drl"),
+            "M48\nMETRIC\nT01C0.300\n%\nT01\nX1.000Y1.000\nM30\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("pcb-NPTH.drl"), "M48\nMETRIC\n%\nM30\n")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            dir.join("pcb-drill.drl"),
+            "M48\nMETRIC\nT01C0.300\n%\nT01\nX9.000Y9.000\nM30\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("pcb-F.Cu.gbr"), "%FSLAX24Y24*%\n%MOMM*%\nM02*\n")
+            .map_err(|e| e.to_string())?;
+        let pkg = load_plot_folder(&dir)?;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(pkg.drill_hits.len(), 1);
+        assert!(
+            (pkg.drill_hits[0].x_mm - 1.0).abs() < 1e-3,
+            "only the split plated file should load"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn shaped_pads_fixture_has_x2_copper_top() -> Result<(), String> {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shaped_pads_F_Cu.gbr");
@@ -1170,6 +1288,23 @@ mod tests {
         let layer = parse_gerber_layer(&text, "shaped_pads_F_Cu.gbr")?;
         assert_eq!(layer.kind, PlotLayerKind::FrontCopper);
         assert!(layer.flash_count >= 2);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_zip_directory_offset_past_end_of_file() -> Result<(), String> {
+        let gerber = "%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,0.2*%\nM02*\n";
+        let mut zip = crate::zip_entries(&[("plot.gbr".into(), gerber.as_bytes().to_vec())])?;
+        let eocd = zip
+            .windows(22)
+            .rposition(|w| w.starts_with(b"PK\x05\x06"))
+            .ok_or_else(|| "fixture zip has no end directory".to_string())?;
+        let bad = (zip.len() + 1_000).min(u32::MAX as usize) as u32;
+        zip[eocd + 16..eocd + 20].copy_from_slice(&bad.to_le_bytes());
+        assert!(
+            load_plot_zip(&zip).is_err(),
+            "a directory offset past the file should not panic or load"
+        );
         Ok(())
     }
 }
