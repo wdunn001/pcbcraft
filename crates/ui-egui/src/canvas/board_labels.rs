@@ -2077,7 +2077,7 @@ mod tests {
                 let measured_mm = measured_px / zoom;
                 let audit_mm = text.chars().count() as f64 * *px_per_char / f64::from(zoom);
                 assert!(
-                    measured_mm <= audit_mm + f64::EPSILON,
+                    f64::from(measured_mm) <= audit_mm + f64::EPSILON,
                     "{text} at {zoom} px/mm measures {measured_mm} mm wide; audit allows {audit_mm} mm"
                 );
             }
