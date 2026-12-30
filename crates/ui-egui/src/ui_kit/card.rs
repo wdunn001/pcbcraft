@@ -82,26 +82,22 @@ fn card_with_margin<R>(
             let header = ui.scope(|ui| {
                 ui.set_min_width(width);
                 ui.set_max_width(width);
-                ui.horizontal_top(|ui| {
+                ui.set_min_height(CARD_HEADER_HEIGHT);
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    actions(ui);
                     ui.add_space(16.0);
                     ui.vertical(|ui| {
-                        ui.set_max_width((width - 32.0).max(0.0));
+                        ui.set_max_width(ui.available_width().max(0.0));
                         ui.spacing_mut().item_spacing.y = theme::SPACE[1];
                         ui.label(fonts::title(title).color(t.text));
                         if let Some(caption) = caption {
                             ui.add(egui::Label::new(fonts::caption(caption).color(t.muted)).wrap());
                         }
                     });
-                    ui.with_layout(Layout::right_to_left(egui::Align::TOP), |ui| {
-                        ui.add_space(16.0);
-                        actions(ui);
-                    });
                 });
             });
-            let mut rect = header.response.rect;
-            if rect.height() < CARD_HEADER_HEIGHT {
-                rect.max.y = rect.min.y + CARD_HEADER_HEIGHT;
-            }
+            let rect = header.response.rect;
             header
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
@@ -127,6 +123,7 @@ fn card_with_margin<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui_kit::button::{Size, ghost_button};
     use crate::ui_kit::testing::{context, frame};
     use egui::Vec2;
 
@@ -151,5 +148,66 @@ mod tests {
         });
         assert!(size.y >= CARD_HEADER_HEIGHT + 16.0, "{size:?}");
         assert!(size.x > 700.0, "{size:?}");
+    }
+
+    /// A title-only header still reserves 44 points before the body.
+    #[test]
+    fn body_starts_at_or_below_the_reserved_header_on_a_title_only_card() {
+        let ctx = context(true);
+        let mut body_top = f32::INFINITY;
+        let mut card_top = 0.0f32;
+        frame(&ctx, vec![], |ui| {
+            let card_response = card(
+                ui,
+                "Title only",
+                None,
+                |_| {},
+                |ui| {
+                    body_top = ui.label("Body marker").rect.min.y;
+                },
+            );
+            card_top = card_response.response.rect.min.y;
+        });
+        assert!(
+            body_top >= card_top + CARD_HEADER_HEIGHT - 0.5,
+            "body at {body_top}, card top {card_top}"
+        );
+    }
+
+    /// Header actions stay inside the card when a long caption wraps in a narrow panel.
+    #[test]
+    fn header_actions_stay_inside_when_the_caption_wraps_in_a_narrow_card() {
+        let ctx = context(true);
+        let long_caption =
+            "A long caption that wraps across several lines in a narrow preferences panel.";
+        let mut action_max_x = 0.0f32;
+        let mut card_max_x = 0.0f32;
+        frame(&ctx, vec![], |ui| {
+            ui.set_width(320.0);
+            let card_response = card(
+                ui,
+                "Keys",
+                Some(long_caption),
+                |ui| {
+                    action_max_x = ghost_button(
+                        ui,
+                        None,
+                        "Reset all",
+                        "Restore every shortcut to defaults",
+                        Size::Small,
+                        true,
+                    )
+                    .rect
+                    .max
+                    .x;
+                },
+                |_| {},
+            );
+            card_max_x = card_response.response.rect.max.x;
+        });
+        assert!(
+            action_max_x <= card_max_x + 0.5,
+            "action edge {action_max_x} past card {card_max_x}"
+        );
     }
 }
