@@ -14,6 +14,34 @@ use std::sync::Arc;
 /// Answers the Mouser search with the recorded parts.
 struct Recorded;
 
+/// Answers Digi-Key token and search calls from the library fixtures.
+struct DigiKeyRecorded;
+
+impl HttpClient for DigiKeyRecorded {
+    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        let (status, body) = if request.url.ends_with("/oauth2/token") {
+            (
+                200,
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_token.json")
+                    .to_vec(),
+            )
+        } else if request.url.contains("/search/keyword") {
+            (
+                200,
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_search.json")
+                    .to_vec(),
+            )
+        } else {
+            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
+        };
+        Ok(HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body,
+        })
+    }
+}
+
 /// Contract: crates/platform/src/http.rs
 impl HttpClient for Recorded {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
@@ -40,6 +68,31 @@ fn parts_list() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None)
         .with_distributors(Arc::new(Recorded), store);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.dock.roots = Some(Vec::new());
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+/// The sample design with Digi-Key credentials and a recorded search.
+fn parts_list_digikey() -> Result<(egui::Context, App), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    store
+        .set(keys::DIGIKEY_CLIENT_ID, "fake-digikey-id")
+        .map_err(|e| e.to_string())?;
+    store
+        .set(keys::DIGIKEY_CLIENT_SECRET, "fake-digikey-secret")
+        .map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_distributors(Arc::new(DigiKeyRecorded), store);
     app.refresh();
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
@@ -123,6 +176,12 @@ fn placed_at(app: &App, at: Point) -> Result<(), String> {
         "the part lands under the pointer: {:?} and {at:?}",
         part.position
     );
+    Ok(())
+}
+
+/// Finish placing a matched resistor from the distributor dialog.
+fn confirm_distributor_resistor(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    tap_id(ctx, app, "button:Place")?;
     Ok(())
 }
 
@@ -226,6 +285,76 @@ fn a_newcomer_places_a_distributor_part_with_its_numbers() -> Result<(), String>
         app.project.components.len(),
         before,
         "one undo takes it back"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_distributor_part_at_the_view_center() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.components.len();
+    let center = app.schematic.center;
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    tap_at(&ctx, &mut app, card)?;
+    assert!(
+        app.distributor_place.draft.is_some(),
+        "one click opens the place dialog: {}",
+        app.message
+    );
+    confirm_distributor_resistor(&ctx, &mut app)?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.components.len();
+    let center = app.schematic.center;
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    let none = egui::Modifiers::NONE;
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![button(card, true)], none);
+        frame(&ctx, &mut app, vec![button(card, false)], none);
+    }
+    frame(&ctx, &mut app, vec![], none);
+    assert!(
+        app.distributor_place.draft.is_some(),
+        "a double click opens the place dialog at the view center: {}",
+        app.message
+    );
+    confirm_distributor_resistor(&ctx, &mut app)?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "a double click places one part: {}",
+        app.message
+    );
+    placed_at(&app, center)
+}
+
+#[test]
+fn a_newcomer_parses_a_digikey_search_in_the_parts_list() -> Result<(), String> {
+    let (ctx, mut app) = parts_list_digikey()?;
+    search(&ctx, &mut app, "RC0603FR-0710KL", "RC0603FR-0710KL")?;
+    let before = app.project.components.len();
+    let card = row(&ctx, &mut app, "RC0603FR-0710KL")?;
+    tap_at(&ctx, &mut app, card)?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "Place RC0603FR-0710KL")?,
+        "a Digi-Key row opens the place dialog: {}",
+        app.message
+    );
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let part = app.project.components.last().ok_or("no part")?;
+    assert_eq!(part.sourcing.mpn, "RC0603FR-0710KL");
+    assert_eq!(
+        part.sourcing.supplier_number("Digi-Key"),
+        Some("311-10KLCT-ND")
     );
     Ok(())
 }

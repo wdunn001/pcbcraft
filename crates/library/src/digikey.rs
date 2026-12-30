@@ -214,7 +214,7 @@ impl DigiKeySource {
         Ok(parsed
             .Products
             .into_iter()
-            .filter_map(|p| part_from_product(p, now))
+            .flat_map(|p| parts_from_product(p, now))
             .collect())
     }
 
@@ -417,8 +417,13 @@ struct PriceJson {
 }
 
 fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
+    parts_from_product(p, retrieved_at).into_iter().next()
+}
+
+/// One search row per variation so the stored SKU matches the row the user picked.
+fn parts_from_product(p: ProductJson, retrieved_at: u64) -> Vec<PartResult> {
     if p.ManufacturerProductNumber.is_empty() {
-        return None;
+        return Vec::new();
     }
     let price_breaks = p
         .StandardPricing
@@ -433,27 +438,37 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
             },
         })
         .collect();
-    Some(PartResult {
+    let package = package_text(p.Parameters.unwrap_or_default());
+    let skus: Vec<String> = p
+        .ProductVariations
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.DigiKeyProductNumber.filter(|n| !n.is_empty()))
+        .collect();
+    let build = |sku: String| PartResult {
         source: SOURCE_NAME.into(),
-        mpn: p.ManufacturerProductNumber,
-        manufacturer: p.Manufacturer.Name,
-        description: p.Description.ProductDescription,
-        kind: p.Category.and_then(|c| c.Name).unwrap_or_default(),
-        distributor: SOURCE_NAME.into(),
-        sku: p
-            .ProductVariations
-            .unwrap_or_default()
-            .into_iter()
-            .find_map(|v| v.DigiKeyProductNumber)
+        mpn: p.ManufacturerProductNumber.clone(),
+        manufacturer: p.Manufacturer.Name.clone(),
+        description: p.Description.ProductDescription.clone(),
+        kind: p
+            .Category
+            .as_ref()
+            .and_then(|c| c.Name.clone())
             .unwrap_or_default(),
+        distributor: SOURCE_NAME.into(),
+        sku,
         stock: p.QuantityAvailable,
-        price_breaks,
-        lifecycle: p.ProductStatus.Status,
-        datasheet_url: p.DatasheetUrl,
-        product_url: p.ProductUrl,
+        price_breaks: price_breaks.clone(),
+        lifecycle: p.ProductStatus.Status.clone(),
+        datasheet_url: p.DatasheetUrl.clone(),
+        product_url: p.ProductUrl.clone(),
         retrieved_at,
-        package: package_text(p.Parameters.unwrap_or_default()),
-    })
+        package: package.clone(),
+    };
+    if skus.is_empty() {
+        return vec![build(String::new())];
+    }
+    skus.into_iter().map(build).collect()
 }
 
 fn map_cred_err(e: crate::credentials::CredentialError) -> SourceError {

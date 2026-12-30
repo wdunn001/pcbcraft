@@ -235,6 +235,27 @@ fn import_online_with_a_bad_definition_changes_nothing() -> Result<(), Error> {
 }
 
 #[test]
+fn place_online_keeps_sourcing_on_the_placed_part() -> Result<(), Error> {
+    let mut s = Session::default();
+    let mut params = place_params("schematic", 40.0, 30.0)?;
+    params["sourcing"] = json!({
+        "manufacturer": "Sample Maker",
+        "mpn": "SAMPLE-R10K",
+        "suppliers": [{"supplier": "Mouser", "part_number": "000-SAMPLE-R10K"}],
+    });
+    let out = s.execute("library.place_online", params, None)?;
+    let id = out["result"]["component"].as_u64().ok_or_else(missing)?;
+    let c = s.project.component(id).ok_or_else(missing)?;
+    assert_eq!(c.sourcing.mpn, "SAMPLE-R10K");
+    assert_eq!(c.sourcing.manufacturer, "Sample Maker");
+    assert_eq!(
+        c.sourcing.supplier_number("Mouser"),
+        Some("000-SAMPLE-R10K")
+    );
+    Ok(())
+}
+
+#[test]
 fn place_online_keeps_the_cached_model_on_the_placed_footprint() -> Result<(), Error> {
     let mut s = Session::default();
     let mut params = place_params("layout", 10.0, 10.0)?;

@@ -10,6 +10,7 @@ use std::sync::Arc;
 const TOKEN: &str = include_str!("fixtures/sources/digikey_token.json");
 const SEARCH: &str = include_str!("fixtures/sources/digikey_search.json");
 const MULTI: &str = include_str!("fixtures/sources/digikey_details_multiple.json");
+const VARIATIONS: &str = include_str!("fixtures/sources/digikey_search_variations.json");
 
 fn source_err(e: pcbcraft_library::credentials::CredentialError) -> SourceError {
     SourceError::Unavailable(e.to_string())
@@ -60,9 +61,43 @@ fn digikey_search_parses_a_recorded_response() -> Result<(), SourceError> {
     let found = source.search("RC0603FR-0710KL")?;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].mpn, "RC0603FR-0710KL");
+    assert_eq!(found[0].sku, "311-10KLCT-ND");
     assert!(found[0].stock > 0);
     assert!(!found[0].price_breaks.is_empty());
     assert!(!found[0].product_url.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_gets_the_sku_shown_in_the_row() -> Result<(), SourceError> {
+    let http = Arc::new(RecordedHttp::new(vec![
+        (
+            token_req(),
+            HttpResponse {
+                status: 200,
+                headers: Default::default(),
+                body: TOKEN.as_bytes().to_vec(),
+            },
+        ),
+        (
+            HttpRequest {
+                method: "POST".into(),
+                url: "https://api.digikey.com/products/v4/search/keyword".into(),
+                headers: Default::default(),
+                body: Vec::new(),
+            },
+            HttpResponse {
+                status: 200,
+                headers: Default::default(),
+                body: VARIATIONS.as_bytes().to_vec(),
+            },
+        ),
+    ]));
+    let source = DigiKeySource::new(http, keys().map_err(source_err)?);
+    let found = source.search("NE555P")?;
+    assert_eq!(found.len(), 2);
+    let skus: Vec<&str> = found.iter().map(|p| p.sku.as_str()).collect();
+    assert_eq!(skus, vec!["296-NE555P-ND", "296-NE555PE3-ND"]);
     Ok(())
 }
 
