@@ -119,6 +119,7 @@ mod project_status;
 mod properties;
 mod protocol_template_dialog;
 mod reference_panel;
+mod regulator_ui;
 mod route_drag;
 mod rule_profiles;
 mod rules_dialog;

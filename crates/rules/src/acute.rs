@@ -218,13 +218,61 @@ struct RectPadJoinAccum {
     pads: Vec<(String, Point, f64)>,
 }
 
+/// Join two or more short phrases for findings text: "a and b", or "a, b, and c".
+fn join_natural_language(parts: &[String]) -> String {
+    match parts.len() {
+        0 => String::new(),
+        1 => parts[0].clone(),
+        2 => format!("{} and {}", parts[0], parts[1]),
+        _ => {
+            let (head, tail) = parts.split_at(parts.len() - 1);
+            format!("{}, and {}", head.join(", "), tail[0])
+        }
+    }
+}
+
+fn pad_meet_detail(pad_ref: &str, hit: Point, angle: f64) -> String {
+    format!(
+        "{} at ({:.3}, {:.3}) with a {:.1}° corner",
+        pad_ref, hit.x, hit.y, angle
+    )
+}
+
+/// One clause per distinct pad reference; repeated numbers keep one reference label.
+fn pad_meet_clauses(pads: &[(String, Point, f64)]) -> Vec<String> {
+    let mut groups: Vec<(String, Vec<(Point, f64)>)> = Vec::new();
+    for (pad_ref, hit, angle) in pads {
+        if let Some((_reference, hits)) = groups.iter_mut().find(|(r, _)| r == pad_ref) {
+            hits.push((*hit, *angle));
+        } else {
+            groups.push((pad_ref.clone(), vec![(*hit, *angle)]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(pad_ref, hits)| {
+            if hits.len() == 1 {
+                let (hit, angle) = hits[0];
+                pad_meet_detail(&pad_ref, hit, angle)
+            } else {
+                let mut parts: Vec<String> = Vec::with_capacity(hits.len());
+                for (i, (hit, angle)) in hits.iter().enumerate() {
+                    if i == 0 {
+                        parts.push(pad_meet_detail(&pad_ref, *hit, *angle));
+                    } else {
+                        parts.push(format!(
+                            "at ({:.3}, {:.3}) with a {:.1}° corner",
+                            hit.x, hit.y, angle
+                        ));
+                    }
+                }
+                join_natural_language(&parts)
+            }
+        })
+        .collect()
+}
+
 fn format_rect_pad_join_message(acc: &RectPadJoinAccum) -> String {
-    let name_list = acc
-        .pads
-        .iter()
-        .map(|(r, _, _)| r.as_str())
-        .collect::<Vec<_>>()
-        .join(" and ");
     if acc.pads.len() == 1 {
         let (pad_ref, hit, angle) = &acc.pads[0];
         format!(
@@ -232,9 +280,10 @@ fn format_rect_pad_join_message(acc: &RectPadJoinAccum) -> String {
             acc.net_name, acc.track_id, pad_ref, hit.x, hit.y, angle, acc.limit,
         )
     } else {
+        let joined = join_natural_language(&pad_meet_clauses(&acc.pads));
         format!(
-            "{}: track {} meets {} at shallow corners; at least {:.0}° is easier to etch; route into each pad perpendicular to its edge",
-            acc.net_name, acc.track_id, name_list, acc.limit,
+            "{}: track {} meets {}; at least {:.0}° is easier to etch; route into each pad perpendicular to its edge",
+            acc.net_name, acc.track_id, joined, acc.limit,
         )
     }
 }
@@ -406,9 +455,11 @@ mod tests {
     use super::super::Finding;
     use super::super::drc;
     use super::pad_outline_world;
+    use super::{RectPadJoinAccum, format_rect_pad_join_message};
     use pcbcraft_doc::{Footprint, Id, Layer, Net, Pad, Project, Track, component_template};
     use pcbcraft_geom::Point;
     use pcbcraft_library::{Drill, FootprintPad};
+    use std::collections::BTreeSet;
 
     fn track(p: &mut Project, id: Id, a: Point, b: Point) {
         track_on_layer(p, id, a, b, Layer::Front);
@@ -504,6 +555,14 @@ mod tests {
         let comp_id = fp_id - 10;
         let mut component = component_template("resistor", comp_id, format!("U{fp_id}"), at)
             .ok_or("component template")?;
+        let pin_seed = component
+            .pins
+            .first()
+            .cloned()
+            .ok_or("component template pins")?;
+        while component.pins.len() < pads.len() {
+            component.pins.push(pin_seed.clone());
+        }
         component.pins.truncate(pads.len());
         for (i, pin) in component.pins.iter_mut().enumerate() {
             pin.net = Some(1);
@@ -861,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn shallow_joins_on_two_pads_of_one_footprint_both_report() -> Result<(), String> {
+    fn pad_messages_include_coordinates_and_angles() -> Result<(), String> {
         let mut p = Project::default();
         p.nets.push(Net {
             id: 1,
@@ -885,7 +944,93 @@ mod tests {
         p.validate()?;
         let found = acute(&p);
         assert_eq!(found.len(), 1);
-        assert!(found[0].message.contains("U40.1") && found[0].message.contains("U40.2"));
+        let msg = &found[0].message;
+        assert!(
+            !msg.contains("shallow corners"),
+            "multi-pad joins name each hit: {msg}"
+        );
+        assert!(
+            msg.contains("U40.1 at (") && msg.contains("U40.2 at ("),
+            "each pad keeps coordinates and angle text: {msg}"
+        );
+        assert!(
+            msg.contains('°'),
+            "each pad names its measured angle: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_pad_names_are_deduplicated() -> Result<(), String> {
+        let mut p = Project::default();
+        p.nets.push(Net {
+            id: 1,
+            name: "sig".into(),
+            ..Default::default()
+        });
+        let g1 = rect_pad_geom("1", "rect", None);
+        let g2 = rect_pad_geom("2", "rect", None);
+        rect_pad_with_options(
+            &mut p,
+            40,
+            Point::default(),
+            0.0,
+            None,
+            &[
+                ("1".into(), Point::new(-3.0, 0.0), g1),
+                ("2".into(), Point::new(3.0, 0.0), g2),
+            ],
+        )?;
+        track(&mut p, 80, Point::new(-4.0, 0.5), Point::new(4.0, -0.5));
+        p.validate()?;
+        let fp = p
+            .board
+            .footprints
+            .iter_mut()
+            .find(|f| f.id == 40)
+            .ok_or("footprint")?;
+        for pad in &mut fp.pads {
+            pad.number = "1".into();
+            if let Some(g) = &mut pad.geometry {
+                g.number = "1".into();
+            }
+        }
+        let found = acute(&p);
+        assert_eq!(found.len(), 1);
+        let msg = &found[0].message;
+        assert!(
+            !msg.contains("U40.1 and U40.1"),
+            "the same pad number is named once: {msg}"
+        );
+        assert_eq!(
+            msg.matches("U40.1").count(),
+            1,
+            "the reference label appears once: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn multiple_pad_names_use_comma_separation() -> Result<(), String> {
+        let acc = RectPadJoinAccum {
+            net_name: "sig".into(),
+            track_id: 80,
+            footprint_id: 40,
+            limit: 89.0,
+            seen_pad: BTreeSet::new(),
+            pads: vec![
+                ("U40.1".into(), Point::new(-2.0, 0.25), 82.9),
+                ("U40.2".into(), Point::new(0.0, 0.0), 82.9),
+                ("U40.3".into(), Point::new(2.0, -0.25), 82.9),
+            ],
+        };
+        let msg = format_rect_pad_join_message(&acc);
+        assert!(
+            msg.contains("U40.1 at (")
+                && msg.contains("U40.2 at (")
+                && msg.contains(", and U40.3 at ("),
+            "three pads use commas, not chained and: {msg}"
+        );
         Ok(())
     }
 

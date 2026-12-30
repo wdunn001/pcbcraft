@@ -69,6 +69,9 @@ The design checks, as the Checks tab names them.
 | Electrically long net estimate | `check.net_electrically_long` |
 | Net with no probe pad | `check.testpoint_coverage` |
 | Probe reads outside its expected range | `check.probe_out_of_range` |
+| Regulator inputs incomplete | `check.regulator_not_checked` |
+| Regulator junction temperature too high | `check.regulator_overheat` |
+| Regulator load above rating | `check.regulator_overload` |
 | Toolpaths too close together | `check.toolpath_gap` |
 | Track width | `check.track_width` |
 | Unassigned pin | `check.unassigned_pin` |

@@ -17,6 +17,9 @@
 use crate::user_config::UserConfig;
 use pcbcraft_library::listing::{ListingSource, PartFilter, PartListing};
 use pcbcraft_library::listing_adapters::listings_from_symbols;
+use pcbcraft_library::part_match::{
+    Found, Wanted, pads_agree, rank_footprints, rank_symbols, symbol_footprint,
+};
 use pcbcraft_library::part_search::{
     DEFAULT_SEARCH_LIMIT, MAX_INDEX_PARTS, PartSearchIndex, PartSearchQuery,
 };
@@ -963,6 +966,127 @@ pub fn resolve_footprint_over(
     Err(format!("no installed footprint called {package}"))
 }
 
+/// [`match_part_over`] over the user's own installed folders.
+pub fn match_part(config: &UserConfig, wanted: &Wanted) -> Result<Found, String> {
+    match_part_over(config, paths(config), wanted)
+}
+
+/// The installed symbols and footprints that fit a distributor part: by its
+/// part number, by the package its text states, and by the footprint a matched
+/// symbol names.
+///
+/// # Rules
+/// - Footprints are ranked by file name; only the ranked ones are read, and a
+///   file whose pads disagree with the package is dropped.
+///
+/// # Dependencies
+/// crates/library/src/part_match.rs
+///
+/// # Do not
+/// Run on the frame thread; it reads files.
+pub fn match_part_over(
+    config: &UserConfig,
+    roots: Vec<PathBuf>,
+    wanted: &Wanted,
+) -> Result<Found, String> {
+    let catalog = catalog_paths(config, roots.clone(), 4096)?;
+    let libraries = |key: &str| -> Vec<(String, PathBuf)> {
+        catalog[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| {
+                Some((
+                    l["name"].as_str()?.to_owned(),
+                    PathBuf::from(l["path"].as_str()?),
+                ))
+            })
+            .collect()
+    };
+
+    let footprint_libraries = libraries("footprint_libraries");
+    let mut files: Vec<(String, String, PathBuf)> = Vec::new();
+    for (library, directory) in &footprint_libraries {
+        let (entries, _) = scan_directory(directory, 4096)?;
+        for path in entries {
+            if path.extension().and_then(|e| e.to_str()) != Some("kicad_mod") {
+                continue;
+            }
+            if let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
+                files.push((library.clone(), name.to_owned(), path.clone()));
+            }
+        }
+    }
+    let ranking = rank_footprints(wanted, files.iter().map(|f| (f.0.as_str(), f.1.as_str())));
+    let mut found = Found::default();
+    for (at, candidate) in ranking.candidates.iter().enumerate() {
+        let Some(file) = files
+            .iter()
+            .find(|f| f.0 == candidate.library && f.1 == candidate.name)
+        else {
+            continue;
+        };
+        // One unreadable file does not hide the others.
+        if let Ok(definition) = footprint(&file.2)
+            && pads_agree(wanted, &definition)
+        {
+            found.footprint_confident |= at == 0 && ranking.confident;
+            found.footprints.push(definition);
+        }
+    }
+
+    // A library file is only parsed when it names a symbol that starts alike.
+    let start: String = wanted
+        .mpn
+        .chars()
+        .take(4)
+        .collect::<String>()
+        .to_uppercase();
+    let mut loaded: Vec<(String, Arc<Vec<SymbolDefinition>>)> = Vec::new();
+    for (library, path) in libraries("symbol_libraries") {
+        let Ok(text) = read_library(&path) else {
+            continue;
+        };
+        if start.len() < 4 || !text.to_uppercase().contains(&format!("(SYMBOL \"{start}")) {
+            continue;
+        }
+        if let Ok(definitions) = symbols(&path) {
+            loaded.push((library, definitions));
+        }
+    }
+    let ranking = rank_symbols(
+        wanted,
+        loaded.iter().flat_map(|(library, definitions)| {
+            definitions
+                .iter()
+                .map(move |d| (library.as_str(), d.name.as_str()))
+        }),
+    );
+    found.symbol_confident = ranking.confident;
+    for candidate in &ranking.candidates {
+        let definition = loaded
+            .iter()
+            .filter(|l| l.0 == candidate.library)
+            .flat_map(|l| l.1.iter())
+            .find(|d| d.name == candidate.name);
+        if let Some(definition) = definition {
+            found.symbols.push(definition.clone());
+        }
+    }
+
+    // The footprint the best symbol names is the surest one there is.
+    if found.symbol_confident
+        && let Some(symbol) = found.symbols.first()
+        && let Some((library, name)) = symbol_footprint(wanted, symbol)
+        && let Ok(definition) = resolve_footprint_over(config, roots, &format!("{library}:{name}"))
+    {
+        found.footprints.retain(|f| f.name != definition.name);
+        found.footprints.insert(0, definition);
+        found.footprint_confident = true;
+    }
+    Ok(found)
+}
+
 /// [`resolve_footprint_over`] over the user's own installed folders.
 pub fn resolve_footprint(
     config: &UserConfig,
@@ -1781,6 +1905,7 @@ mod tests {
                 datasheet_url: String::new(),
                 product_url: String::new(),
                 retrieved_at: 0,
+                package: String::new(),
             },
             &Default::default(),
         );

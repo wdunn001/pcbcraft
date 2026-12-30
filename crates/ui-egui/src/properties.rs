@@ -1,7 +1,7 @@
 //! The Properties aside built from kit sections and form rows.
 //!
 //! # Rules
-//! - A part shows GENERAL, POSITION, PINS, MANUFACTURING. Other objects show GENERAL. The board root shows BOARD, STACKUP.
+//! - A part shows GENERAL, POSITION, PINS, MANUFACTURING and, for kind `ldo`, REGULATOR. Other objects show GENERAL. The board root shows BOARD, STACKUP.
 //! - Every edit goes through an engine command. A field commits on Enter or when it loses focus.
 //! - Every control has a catalog tooltip. The Sourcing section lives in `sourcing_panel.rs`.
 //!
@@ -577,6 +577,7 @@ impl App {
             {
                 self.placement_machine_section(ui, c.id);
             }
+            self.regulator_section(ui, c.id, c);
             self.sourcing_section(ui, c);
         }
         egui::Frame::NONE

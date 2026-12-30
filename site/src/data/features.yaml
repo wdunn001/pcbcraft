@@ -554,7 +554,7 @@
 # ---------- Outputs and fabrication ----------
 - area: outputs
   name: Gerber and drill files
-  summary: Write RS-274X copper and outline layers and an Excellon drill file.
+  summary: Write RS-274X copper for every layer in the stack, outline layers and an Excellon drill file.
   status: available
   key: true
   maturity: alpha

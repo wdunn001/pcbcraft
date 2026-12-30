@@ -47,6 +47,7 @@ pub(crate) fn found_for(facts: &CardFacts<'_>, result: Option<&PartResult>) -> F
                 datasheet_url: String::new(),
                 product_url: String::new(),
                 retrieved_at: 0,
+                package: String::new(),
             };
             &blank
         }

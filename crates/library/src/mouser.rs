@@ -237,6 +237,22 @@ struct PartJson {
     ProductDetailUrl: String,
     #[serde(default, deserialize_with = "null_as_default")]
     PriceBreaks: Vec<PriceJson>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    ProductAttributes: Vec<AttributeJson>,
+}
+
+#[derive(Deserialize)]
+struct AttributeJson {
+    #[serde(default, deserialize_with = "null_as_default")]
+    AttributeName: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    AttributeValue: String,
+}
+
+/// `Package / Case` and its kin, not `Packaging`, which says reel or tape.
+fn is_package_attribute(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    !name.contains("packaging") && (name.contains("package") || name.contains("case"))
 }
 
 #[derive(Deserialize)]
@@ -284,6 +300,13 @@ fn part_from_part(p: PartJson, retrieved_at: u64) -> Option<PartResult> {
         datasheet_url: p.DataSheetUrl,
         product_url: p.ProductDetailUrl,
         retrieved_at,
+        package: p
+            .ProductAttributes
+            .into_iter()
+            .filter(|a| is_package_attribute(&a.AttributeName))
+            .map(|a| a.AttributeValue)
+            .collect::<Vec<_>>()
+            .join("; "),
     })
 }
 
@@ -373,6 +396,22 @@ mod tests {
         assert_eq!(parts[0].stock, 0);
         assert_eq!(parts[0].price_breaks.len(), 1);
         assert_eq!(parts[0].price_breaks[0].currency, "USD");
+        Ok(())
+    }
+
+    #[test]
+    fn package_attributes_are_read_and_packaging_is_not() -> Result<(), String> {
+        let body = r#"{"SearchResults": {"Parts": [
+            {"ManufacturerPartNumber": "A", "ProductAttributes": [
+                {"AttributeName": "Packaging", "AttributeValue": "Reel"},
+                {"AttributeName": "Package / Case", "AttributeValue": "SOT-23-5"},
+                {"AttributeName": null, "AttributeValue": null}
+            ]},
+            {"ManufacturerPartNumber": "B", "ProductAttributes": null}
+        ]}, "Errors": []}"#;
+        let parts = parts_from_json(body)?;
+        let packages: Vec<&str> = parts.iter().map(|p| p.package.as_str()).collect();
+        assert_eq!(packages, ["SOT-23-5", ""]);
         Ok(())
     }
 

@@ -385,6 +385,7 @@ pub fn records_from_attach(
             datasheet_url: datasheet.trim().to_string(),
             product_url: source_listing.product_url.trim().to_string(),
             retrieved_at: fetched_at,
+            package: String::new(),
         },
         &BTreeMap::new(),
     );

@@ -336,6 +336,44 @@ struct ProductJson {
     Category: Option<CategoryJson>,
     #[serde(default)]
     ProductVariations: Option<Vec<VariationJson>>,
+    #[serde(default)]
+    Parameters: Option<Vec<ParameterJson>>,
+}
+
+#[derive(Deserialize)]
+struct ParameterJson {
+    #[serde(default)]
+    ParameterText: Option<String>,
+    #[serde(default)]
+    ValueText: Option<String>,
+}
+
+/// The attributes that describe the package, the case first.
+fn package_text(parameters: Vec<ParameterJson>) -> String {
+    const WANTED: [&str; 5] = [
+        "Package / Case",
+        "Supplier Device Package",
+        "Size / Dimension",
+        "Number of Positions",
+        "Pitch - Mating",
+    ];
+    WANTED
+        .iter()
+        .filter_map(|wanted| {
+            let value = parameters
+                .iter()
+                .find(|p| p.ParameterText.as_deref() == Some(*wanted))?
+                .ValueText
+                .as_deref()
+                .filter(|v| *v != "-")?;
+            Some(match *wanted {
+                "Number of Positions" => format!("{value} POS"),
+                "Pitch - Mating" => format!("{value} pitch"),
+                _ => value.to_owned(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[derive(Deserialize)]
@@ -414,6 +452,7 @@ fn part_from_product(p: ProductJson, retrieved_at: u64) -> Option<PartResult> {
         datasheet_url: p.DatasheetUrl,
         product_url: p.ProductUrl,
         retrieved_at,
+        package: package_text(p.Parameters.unwrap_or_default()),
     })
 }
 
@@ -471,4 +510,27 @@ fn url_encode_path(s: &str) -> String {
 
 fn escape_json_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn the_case_the_positions_and_the_pitch_are_read() -> Result<(), serde_json::Error> {
+        let parameters: Vec<ParameterJson> = serde_json::from_str(
+            r#"[
+                {"ParameterText": "Mounting Type", "ValueText": "Surface Mount"},
+                {"ParameterText": "Number of Positions", "ValueText": "6"},
+                {"ParameterText": "Package / Case", "ValueText": "8-SOIC (0.154\", 3.90mm Width)"},
+                {"ParameterText": "Supplier Device Package", "ValueText": "-"},
+                {"ParameterText": "Pitch - Mating", "ValueText": "0.100\" (2.54mm)"}
+            ]"#,
+        )?;
+        assert_eq!(
+            package_text(parameters),
+            "8-SOIC (0.154\", 3.90mm Width); 6 POS; 0.100\" (2.54mm) pitch"
+        );
+        Ok(())
+    }
 }

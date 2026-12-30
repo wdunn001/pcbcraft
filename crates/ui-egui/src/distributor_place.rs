@@ -1,17 +1,23 @@
 //! The "Place a distributor part" dialog. A distributor row has words and
-//! prices and no drawing, so picking one opens this: what was matched, a
-//! symbol and a footprint the person can change, and the part's numbers,
-//! which go onto the placed part.
+//! prices and no drawing, so picking one opens this: what was matched in the
+//! project, installed, included and open libraries, a symbol and a footprint
+//! the person can change, and the part's numbers, which go onto the placed
+//! part.
 //!
 //! # Rules
 //! - Nothing is placed until Place is pressed.
 //! - A pin order has no default. A shape whose pins differ between makers
 //!   needs the person's tick before it is placed.
 //! - Placing runs `library.place_online` once, so one undo takes it back.
-//! - Installed libraries are read on a worker.
+//! - Installed and open libraries are read on a worker.
+//! - A library definition is preselected only when the match is certain; a
+//!   choice the person made is never replaced by a later answer.
+//! - A file is fetched from the open library only when its button is pressed.
 //!
 //! # Dependencies
 //! - crates/library/src/distributor_place.rs (matching and symbols)
+//! - crates/library/src/part_match.rs (ranking)
+//! - crates/ui-egui/src/library_online.rs (`import_open`)
 //! - crates/engine/src/online.rs
 //! - crates/ui-egui/src/footprint_wizard.rs (`Wizard`, for a footprint made here)
 use super::*;
@@ -19,17 +25,23 @@ use crate::a11y::Named;
 use crate::file_dialogs::Mode;
 use crate::footprint_wizard::{FAMILIES, Wizard};
 use crate::library_dock::spawn_read;
+use crate::library_online::import_open;
 use crate::ui_kit::dialog::{self, Dialog, Outcome};
 use crate::ui_kit::select::select;
 use pcbcraft_library::distributor_place::{
     PartShape, Suggestion, pad_numbers, place_name, place_symbol, suggest,
 };
+use pcbcraft_library::open_library::{FOOTPRINT_SKU_PREFIX, OpenLibrarySource};
+use pcbcraft_library::part_match::{Found, Ranked, Ranking, Wanted, bundled, found_in};
 use pcbcraft_library::sources::PartResult;
 use pcbcraft_library::{FootprintDefinition, SymbolDefinition};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 type Reply = Receiver<Result<Value, String>>;
+/// Library and name pairs, as the open library's worker sends them.
+type Names = Vec<(String, String)>;
 
 /// Width of the dialog in points.
 const WIDTH: f32 = 520.0;
@@ -37,6 +49,12 @@ const WIDTH: f32 = 520.0;
 const LIST_WIDTH: f32 = 360.0;
 /// Longest text the engine keeps for a description.
 const TEXT_BYTES: usize = 256;
+/// Seconds between asks while the browser waits for the open library.
+const ASK_AGAIN: f64 = 0.25;
+/// Most asks before the wait is given up.
+const MAX_ASKS: u32 = 200;
+/// Open-library buttons shown for each kind.
+const OFFERED: usize = 4;
 
 /// Which symbol the person has picked.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,6 +70,8 @@ pub(crate) enum SymbolPick {
 /// Which footprint the person has picked.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FootPick {
+    /// The package leaves a choice the person has to make.
+    Choose,
     /// The one made from the package the source names.
     Matched,
     Project(String),
@@ -78,12 +98,29 @@ pub(crate) struct Draft {
     pub(crate) checked: bool,
     pub(crate) value: String,
     wizard: Wizard,
+    wanted: Wanted,
+    /// What the project and the app itself hold.
+    project_found: Found,
+    included: Found,
+    /// What installed libraries hold, once the worker has answered.
+    installed_found: Found,
+    /// Names in the open library that fit, once listed.
+    pub(crate) online: Option<(Ranking, Ranking)>,
+    online_search: Option<Reply>,
+    asks: u32,
+    ask_after: f64,
+    /// The open-library file being fetched.
+    fetching: Option<(Reply, String)>,
+    /// Licence notices of fetched definitions, by definition name.
+    notices: Vec<(String, Vec<String>)>,
+    touched_symbol: bool,
+    touched_footprint: bool,
     installed_name: String,
     pub(crate) installed_symbols: Vec<SymbolDefinition>,
     pub(crate) installed_footprints: Vec<FootprintDefinition>,
-    symbol_search: Option<Reply>,
+    library_search: Option<Reply>,
     footprint_search: Option<Reply>,
-    note: String,
+    pub(crate) note: String,
     error: String,
 }
 
@@ -133,14 +170,6 @@ impl Draft {
     fn new(part: PartResult, target: &str, at: Point, sheet: Option<Id>) -> Self {
         let suggestion = suggest(&part);
         let matched = suggestion.package.as_ref().and_then(|p| p.footprint());
-        let symbol = suggestion
-            .shape
-            .map_or(SymbolPick::Choose, SymbolPick::Shape);
-        let footprint = match (&matched, target) {
-            (Some(_), _) => FootPick::Matched,
-            (None, "board") => FootPick::Make,
-            (None, _) => FootPick::Without,
-        };
         let pins = suggestion.pins.unwrap_or(0);
         let mut wizard = Wizard {
             name: place_name(&part.mpn),
@@ -154,15 +183,33 @@ impl Draft {
             wizard.pin_count = pins;
         }
         let value = suggestion.value.clone().unwrap_or_else(|| part.mpn.clone());
+        let wanted = Wanted {
+            mpn: part.mpn.clone(),
+            package: suggestion.package.clone(),
+            shape: suggestion.shape,
+        };
+        let included = bundled(&wanted, &format!("{} {}", part.kind, part.description));
         Self {
+            wanted,
+            project_found: Found::default(),
+            included,
+            installed_found: Found::default(),
+            online: None,
+            online_search: None,
+            asks: 0,
+            ask_after: 0.0,
+            fetching: None,
+            notices: Vec::new(),
+            touched_symbol: false,
+            touched_footprint: false,
             part,
             target: target.to_owned(),
             at,
             sheet,
             suggestion,
             matched,
-            symbol,
-            footprint,
+            symbol: SymbolPick::Choose,
+            footprint: FootPick::Choose,
             order: 0,
             pins,
             checked: false,
@@ -171,10 +218,88 @@ impl Draft {
             installed_name: String::new(),
             installed_symbols: Vec::new(),
             installed_footprints: Vec::new(),
-            symbol_search: None,
+            library_search: None,
             footprint_search: None,
             note: String::new(),
             error: String::new(),
+        }
+    }
+
+    /// The library matches, surest place first.
+    fn found(&self) -> [&Found; 3] {
+        [&self.project_found, &self.installed_found, &self.included]
+    }
+
+    /// Preselect what the matches allow, leaving the person's own picks.
+    pub(crate) fn settle(&mut self) {
+        let symbol = self
+            .found()
+            .iter()
+            .enumerate()
+            .find_map(|(place, found)| {
+                let name = found.symbols.first().filter(|_| found.symbol_confident)?;
+                Some(if place == 0 {
+                    SymbolPick::Project(name.name.clone())
+                } else {
+                    SymbolPick::Installed(name.name.clone())
+                })
+            })
+            .or_else(|| self.suggestion.shape.map(SymbolPick::Shape));
+        let footprint = self
+            .found()
+            .iter()
+            .enumerate()
+            .find_map(|(place, found)| {
+                let name = found
+                    .footprints
+                    .first()
+                    .filter(|_| found.footprint_confident)?;
+                Some(if place == 0 {
+                    FootPick::Project(name.name.clone())
+                } else {
+                    FootPick::Installed(name.name.clone())
+                })
+            })
+            .or_else(|| self.matched.as_ref().map(|_| FootPick::Matched));
+        if !self.touched_symbol {
+            self.symbol = symbol.unwrap_or_default();
+        }
+        if !self.touched_footprint {
+            let offered = self.found().iter().any(|f| !f.footprints.is_empty());
+            // A part on the board is never given pads nobody chose.
+            self.footprint = footprint.unwrap_or(if offered || self.target == "board" {
+                FootPick::Choose
+            } else {
+                FootPick::Without
+            });
+        }
+        let installed: Vec<SymbolDefinition> = self
+            .installed_found
+            .symbols
+            .iter()
+            .chain(&self.included.symbols)
+            .cloned()
+            .collect();
+        for symbol in installed {
+            if !self.installed_symbols.iter().any(|s| s.name == symbol.name) {
+                self.installed_symbols.push(symbol);
+            }
+        }
+        let installed: Vec<FootprintDefinition> = self
+            .installed_found
+            .footprints
+            .iter()
+            .chain(&self.included.footprints)
+            .cloned()
+            .collect();
+        for footprint in installed {
+            if !self
+                .installed_footprints
+                .iter()
+                .any(|f| f.name == footprint.name)
+            {
+                self.installed_footprints.push(footprint);
+            }
         }
     }
 
@@ -184,6 +309,15 @@ impl Draft {
         project: &pcbcraft_doc::Project,
     ) -> Result<Option<FootprintDefinition>, String> {
         Ok(match &self.footprint {
+            FootPick::Choose if self.target == "board" => {
+                let offered = !self.installed_footprints.is_empty();
+                return Err(if offered {
+                    t!("library.place.need_footprint_pick")
+                } else {
+                    t!("library.place.need_footprint")
+                });
+            }
+            FootPick::Choose => None,
             FootPick::Matched => self.matched.clone(),
             FootPick::Project(name) => project
                 .library
@@ -330,40 +464,102 @@ impl App {
         sheet: Option<Id>,
     ) {
         let mut draft = Box::new(Draft::new(part, target, at, sheet));
-        let mpn = draft.part.mpn.clone();
-        let project = self.project.clone();
+        draft.project_found = found_in(
+            &draft.wanted,
+            &self.project.library.symbols,
+            &self.project.library.footprints,
+        );
+        draft.settle();
+        let wanted = draft.wanted.clone();
         let roots = self.dock.roots.clone();
         let config = self.user_config();
-        draft.symbol_search = Some(spawn_read(ctx, move || {
-            let args = json!({"filter": {"sources": ["installed"], "text": mpn}, "limit": 20});
-            let listed = match roots {
-                Some(roots) => {
-                    pcbcraft_engine::library::list_over(&config, &args, Some(&project), roots)
-                }
-                None => pcbcraft_engine::library::list_with_project(&config, &args, Some(&project)),
+        draft.library_search = Some(spawn_read(ctx, move || {
+            let found = match roots {
+                Some(roots) => pcbcraft_engine::library::match_part_over(&config, roots, &wanted),
+                None => pcbcraft_engine::library::match_part(&config, &wanted),
             }?;
-            let found: Vec<Value> = listed["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|i| {
-                    i["source_ref"]
-                        .as_str()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(&mpn))
-                })
-                .filter_map(|i| {
-                    pcbcraft_engine::library::read_tool(
-                        &config,
-                        "library.inspect_symbol",
-                        &json!({"path": i["source_id"], "name": i["source_ref"]}),
-                    )
-                    .ok()
-                    .and_then(|v| v.get("definition").cloned())
-                })
-                .collect();
-            Ok(Value::Array(found))
+            serde_json::to_value(found).map_err(|e| e.to_string())
         }));
+        if let Some(source) = self.distributor_place_source() {
+            draft.online_search = Some(search_open(ctx, source, draft.wanted.clone()));
+        }
         self.distributor_place.draft = Some(draft);
+    }
+
+    /// The open library, when it is switched on.
+    fn distributor_place_source(&self) -> Option<Arc<OpenLibrarySource>> {
+        self.part_sources.open().filter(|_| !self.dock.hide_online)
+    }
+
+    /// Take in the open library's names and fetched files.
+    fn distributor_place_poll_open(&mut self, ctx: &egui::Context, draft: &mut Draft) {
+        if let Some(rx) = &draft.online_search {
+            match rx.try_recv() {
+                Ok(Ok(value)) => {
+                    let ranked: (Names, Names) = serde_json::from_value(value).unwrap_or_default();
+                    let ranking = |names: Vec<(String, String)>| Ranking {
+                        candidates: names
+                            .into_iter()
+                            .map(|(library, name)| Ranked {
+                                library,
+                                name,
+                                score: 0,
+                            })
+                            .collect(),
+                        confident: false,
+                    };
+                    draft.online = Some((ranking(ranked.0), ranking(ranked.1)));
+                    draft.online_search = None;
+                }
+                Ok(Err(why)) if why.contains("still answering") && draft.asks < MAX_ASKS => {
+                    // The browser has no worker to wait on, so ask again shortly.
+                    let now = ctx.input(|i| i.time);
+                    if draft.ask_after <= 0.0 {
+                        draft.ask_after = now + ASK_AGAIN;
+                    } else if now >= draft.ask_after
+                        && let Some(source) = self.distributor_place_source()
+                    {
+                        draft.ask_after = 0.0;
+                        draft.asks += 1;
+                        draft.online_search = Some(search_open(ctx, source, draft.wanted.clone()));
+                        return;
+                    } else {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                        return;
+                    }
+                    // Keep the answer's place until it is time to ask.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let _ = tx.send(Err(why));
+                    draft.online_search = Some(rx);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Ok(Err(why)) => {
+                    draft.note = why;
+                    draft.online_search = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.online_search = None,
+            }
+        }
+        if let Some((rx, sku)) = &draft.fetching {
+            match rx.try_recv() {
+                Ok(Ok(params)) => {
+                    let footprint_only = sku.starts_with(FOOTPRINT_SKU_PREFIX);
+                    draft.fetching = None;
+                    draft.take_fetched(&params, footprint_only);
+                }
+                Ok(Err(why)) => {
+                    draft.note = why;
+                    draft.fetching = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.fetching = None,
+            }
+        }
     }
 
     /// Look for an installed footprint by the typed name.
@@ -391,20 +587,21 @@ impl App {
 
     /// Take in what the installed library searches found.
     fn distributor_place_poll(ctx: &egui::Context, draft: &mut Draft) {
-        if let Some(rx) = &draft.symbol_search {
+        if let Some(rx) = &draft.library_search {
             match rx.try_recv() {
                 Ok(found) => {
-                    draft.installed_symbols = found
+                    draft.installed_found = found
                         .ok()
                         .and_then(|v| serde_json::from_value(v).ok())
                         .unwrap_or_default();
-                    draft.symbol_search = None;
+                    draft.library_search = None;
+                    draft.settle();
                     ctx.request_repaint();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.symbol_search = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => draft.library_search = None,
             }
         }
         if let Some(rx) = &draft.footprint_search {
@@ -415,6 +612,10 @@ impl App {
                     }) {
                         Ok(footprint) => {
                             draft.footprint = FootPick::Installed(footprint.name.clone());
+                            draft.touched_footprint = true;
+                            draft
+                                .installed_footprints
+                                .retain(|f| f.name != footprint.name);
                             draft.installed_footprints.push(footprint);
                             draft.checked = false;
                         }
@@ -441,6 +642,7 @@ impl App {
             return;
         };
         Self::distributor_place_poll(ctx, &mut draft);
+        self.distributor_place_poll_open(ctx, &mut draft);
         let title = t!("library.place.title", mpn = draft.part.mpn);
         let cancel = (t!("library.place.cancel"), t!("library.place.cancel.tip"));
         let place = (t!("library.place.place"), t!("library.place.place.tip"));
@@ -503,6 +705,24 @@ impl App {
             }),
             draft.sheet,
         );
+        let used = [
+            Some(
+                params["symbol"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            footprint.as_ref().map(|f| f.name.clone()),
+        ];
+        let notices: BTreeSet<&String> = draft
+            .notices
+            .iter()
+            .filter(|(name, _)| used.iter().flatten().any(|u| u == name))
+            .flat_map(|(_, notices)| notices)
+            .collect();
+        if !notices.is_empty() {
+            params["notices"] = json!(notices);
+        }
         if let Some(footprint) = footprint {
             params["footprint"] = json!(footprint);
         }
@@ -573,6 +793,18 @@ impl App {
         ui.label(t!("library.place.symbol"));
         let mut symbols: Vec<(SymbolPick, String)> =
             vec![(SymbolPick::Choose, t!("library.place.symbol.choose"))];
+        // Matches first, so they are seen before the plain shapes.
+        symbols.extend(draft.installed_symbols.iter().map(|s| {
+            let included = draft.included.symbols.iter().any(|i| i.name == s.name);
+            (
+                SymbolPick::Installed(s.name.clone()),
+                if included {
+                    t!("library.place.included", name = s.name)
+                } else {
+                    t!("library.place.installed", name = s.name)
+                },
+            )
+        }));
         symbols.extend(
             PartShape::ALL
                 .iter()
@@ -582,12 +814,6 @@ impl App {
             (
                 SymbolPick::Project(s.name.clone()),
                 t!("library.place.from_project", name = s.name),
-            )
-        }));
-        symbols.extend(draft.installed_symbols.iter().map(|s| {
-            (
-                SymbolPick::Installed(s.name.clone()),
-                t!("library.place.installed", name = s.name),
             )
         }));
         choose(
@@ -634,6 +860,20 @@ impl App {
         ui.add_space(4.0);
         ui.label(t!("library.place.footprint"));
         let mut feet: Vec<(FootPick, String)> = Vec::new();
+        if draft.footprint == FootPick::Choose {
+            feet.push((FootPick::Choose, t!("library.place.footprint.choose")));
+        }
+        feet.extend(draft.installed_footprints.iter().map(|f| {
+            let included = draft.included.footprints.iter().any(|i| i.name == f.name);
+            (
+                FootPick::Installed(f.name.clone()),
+                if included {
+                    t!("library.place.included", name = f.name)
+                } else {
+                    t!("library.place.installed", name = f.name)
+                },
+            )
+        }));
         if let Some(f) = &draft.matched {
             feet.push((
                 FootPick::Matched,
@@ -644,12 +884,6 @@ impl App {
             (
                 FootPick::Project(f.name.clone()),
                 t!("library.place.from_project", name = f.name),
-            )
-        }));
-        feet.extend(draft.installed_footprints.iter().map(|f| {
-            (
-                FootPick::Installed(f.name.clone()),
-                t!("library.place.installed", name = f.name),
             )
         }));
         feet.push((FootPick::Make, t!("library.place.footprint.make")));
@@ -667,6 +901,7 @@ impl App {
         if draft.footprint == FootPick::Make {
             make_footprint(ui, &mut draft.wizard);
         }
+        self.distributor_place_open_rows(ui, draft);
         let mut find = false;
         ui.horizontal(|ui| {
             let field = ui
@@ -696,6 +931,8 @@ impl App {
                 .on_hover_text(t!("library.place.value.tip"));
         });
 
+        draft.touched_symbol |= before.0 != draft.symbol;
+        draft.touched_footprint |= before.1 != draft.footprint;
         if before != (draft.symbol.clone(), draft.footprint.clone(), draft.order) {
             draft.checked = false;
             draft.error.clear();
@@ -716,6 +953,135 @@ impl App {
         }
         find
     }
+}
+
+impl App {
+    /// What the open library holds for the part, one button per file.
+    fn distributor_place_open_rows(&mut self, ui: &mut egui::Ui, draft: &mut Draft) {
+        let muted = self.muted();
+        let small = |ui: &mut egui::Ui, text: String| {
+            ui.add(egui::Label::new(crate::fonts::caption(text).color(muted)).wrap());
+        };
+        ui.add_space(4.0);
+        let Some(source) = self.distributor_place_source() else {
+            small(ui, t!("library.place.open.off"));
+            if ui
+                .button(t!("library.place.open.on"))
+                .on_hover_text(t!("library.place.open.on.tip"))
+                .clicked()
+            {
+                self.dock.hide_online = false;
+                if self.part_sources.open().is_none() {
+                    self.use_open_source(Box::new(crate::sources::CacheOnly), None);
+                }
+                if let Some(source) = self.distributor_place_source() {
+                    draft.online_search = Some(search_open(ui.ctx(), source, draft.wanted.clone()));
+                }
+            }
+            return;
+        };
+        if draft.fetching.is_some() {
+            small(ui, t!("library.place.open.fetching"));
+            return;
+        }
+        let Some((symbols, footprints)) = &draft.online else {
+            if draft.online_search.is_some() {
+                small(ui, t!("library.place.open.looking"));
+            }
+            return;
+        };
+        let mut offered: Vec<(String, String)> = symbols
+            .candidates
+            .iter()
+            .take(OFFERED)
+            .map(|c| {
+                let path = format!("{}/{}", c.library, c.name);
+                (path.clone(), path)
+            })
+            .collect();
+        // A certain local footprint needs no other.
+        if !draft.found().iter().any(|f| f.footprint_confident) {
+            offered.extend(footprints.candidates.iter().take(OFFERED).map(|c| {
+                let path = format!("{}/{}", c.library, c.name);
+                (path.clone(), format!("{FOOTPRINT_SKU_PREFIX}{path}"))
+            }));
+        }
+        if offered.is_empty() {
+            small(ui, t!("library.place.open.nothing"));
+            return;
+        }
+        small(ui, t!("library.place.open.holds"));
+        let mut wanted = None;
+        ui.horizontal_wrapped(|ui| {
+            for (path, sku) in &offered {
+                let text = if sku.starts_with(FOOTPRINT_SKU_PREFIX) {
+                    t!("library.place.open.get_footprint", name = path)
+                } else {
+                    t!("library.place.open.get_part", name = path)
+                };
+                if ui
+                    .button(text)
+                    .on_hover_text(t!("library.place.open.get.tip"))
+                    .clicked()
+                {
+                    wanted = Some(sku.clone());
+                }
+            }
+        });
+        if let Some(sku) = wanted {
+            let fetch_3d = self.preferences.fetch_open_library_3d;
+            let asked = sku.clone();
+            draft.note.clear();
+            draft.fetching = Some((
+                spawn_read(ui.ctx(), move || import_open(&source, &asked, fetch_3d)),
+                sku,
+            ));
+        }
+    }
+}
+
+impl Draft {
+    /// Put a fetched part among the choices and pick it.
+    fn take_fetched(&mut self, params: &Value, footprint_only: bool) {
+        let notices: Vec<String> =
+            serde_json::from_value(params["notices"].clone()).unwrap_or_default();
+        let symbol: Option<SymbolDefinition> =
+            serde_json::from_value(params["symbol"].clone()).ok();
+        let footprint: Option<FootprintDefinition> =
+            serde_json::from_value(params["footprint"].clone()).ok();
+        // A footprint alone comes with a stand-in symbol, which is not offered.
+        if !footprint_only && let Some(symbol) = symbol {
+            self.notices.push((symbol.name.clone(), notices.clone()));
+            self.installed_symbols.retain(|s| s.name != symbol.name);
+            self.symbol = SymbolPick::Installed(symbol.name.clone());
+            self.touched_symbol = true;
+            self.installed_symbols.insert(0, symbol);
+        }
+        if let Some(footprint) = footprint {
+            self.notices.push((footprint.name.clone(), notices));
+            self.installed_footprints
+                .retain(|f| f.name != footprint.name);
+            self.footprint = FootPick::Installed(footprint.name.clone());
+            self.touched_footprint = true;
+            self.installed_footprints.insert(0, footprint);
+        }
+        self.checked = false;
+        self.error.clear();
+    }
+}
+
+/// List the open library's matching names off the frame.
+fn search_open(ctx: &egui::Context, source: Arc<OpenLibrarySource>, wanted: Wanted) -> Reply {
+    spawn_read(ctx, move || {
+        let (symbols, footprints) = source.match_part(&wanted).map_err(|e| e.to_string())?;
+        let pairs = |r: Ranking| {
+            r.candidates
+                .into_iter()
+                .map(|c| (c.library, c.name))
+                .collect::<Vec<_>>()
+        };
+        serde_json::to_value((pairs(symbols), pairs(footprints))).map_err(|e| e.to_string())
+    })
 }
 
 /// A drop-down over `(value, label)` pairs that keeps `picked` by value.

@@ -37,6 +37,7 @@ mod datasheet;
 mod datasheet_browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod digikey;
+mod distributor_match;
 mod distributor_place;
 mod drag_items;
 mod drill_table;
@@ -46,6 +47,7 @@ mod export;
 mod export_packages;
 mod manufacture_findings;
 
+mod a_newcomer_enters_regulator_values_and_sees_the_warning_clear;
 mod a_newcomer_types_a_rise_time_in_nanoseconds;
 mod bipolar_cards;
 mod fiber_laser;

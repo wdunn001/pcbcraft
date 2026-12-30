@@ -17,7 +17,7 @@ The menus are {{ui:menu.file}}, {{ui:menu.edit}}, {{ui:menu.view}} and {{ui:menu
 | {{ui:docks.workbench_tabs.files}} | See the project, open, import and export. |
 | {{ui:docks.workbench_tabs.schematic}} | Draw the circuit. |
 | {{ui:docks.workbench_tabs.layout}} | Arrange parts and copper on the board. |
-| {{ui:docks.workbench_tabs.analyze}} | Run checks and read probe voltages. |
+| {{ui:docks.workbench_tabs.analyze}} | Run checks, edit rule sets and net classes, and read probe voltages. |
 | {{ui:docks.workbench_tabs.manufacture}} | Write the files and machine jobs. |
 | {{ui:docks.workbench_tabs.library}} | Find, compare and edit parts and machines. |
 
