@@ -585,7 +585,8 @@ impl App {
                     egui::DragValue::new(&mut gap)
                         .speed(0.01)
                         .range(0.001..=100.0)
-                        .suffix(format!(" {}", t!("unit.mm"))),
+                        .suffix(format!(" {}", t!("unit.mm")))
+                        .custom_parser(parse_mm_field),
                 )
                 .on_hover_text(t!("rules.fab.pair_gap_new.tip"));
             name_field(&response, &t!("rules.fab.pair_gap_new"));
@@ -628,5 +629,23 @@ mod tests {
     fn garbage_in_a_fabrication_limit_field_is_refused() {
         assert_eq!(parse_mm_field(""), None);
         assert_eq!(parse_mm_field("abc"), None);
+    }
+
+    #[test]
+    fn the_new_class_pair_gap_box_uses_parse_mm_field_not_the_default_parser() {
+        assert_eq!(parse_mm_field("3,5 mm"), Some(3.5));
+        assert!(
+            "3,5".parse::<f64>().is_err(),
+            "egui default parsing rejects a comma decimal"
+        );
+        let source = include_str!("rules_fab.rs");
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
+        let marker = "egui::DragValue::new(&mut gap)";
+        let at = production.find(marker).expect("new pair gap DragValue");
+        let slice = &production[at..at + marker.len() + 400];
+        assert!(
+            slice.contains(".custom_parser(parse_mm_field)"),
+            "new pair gap must parse through parse_mm_field"
+        );
     }
 }
