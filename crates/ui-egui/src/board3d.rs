@@ -121,6 +121,8 @@ pub(crate) struct View3d {
     pub(crate) enclosure_visible_request: Option<bool>,
     /// Where the viewport was painted last frame, so tests and picking agree.
     pub rect: Rect,
+    /// Caption row under the viewport (holes, labels, model notes) for layout tests.
+    pub(crate) footer_rect: Rect,
     /// The last rendered picture and what it was made from.
     frame: Option<Held>,
     /// An angle a capture asked for; applied once the first fit has run.
@@ -203,6 +205,7 @@ impl Default for View3d {
             hint_seen: false,
             enclosure_visible_request: None,
             rect: Rect::NOTHING,
+            footer_rect: Rect::NOTHING,
             frame: None,
             start_angle: None,
             keep_camera: false,
@@ -512,6 +515,13 @@ impl View3d {
     #[cfg(test)]
     pub(crate) fn note_failed(&mut self, id: Id, why: &str) {
         self.notes.insert(id, ModelStatus::Failed(why.into()));
+    }
+    /// Append a mesh build warning as if the mesher reported it.
+    #[cfg(test)]
+    pub(crate) fn push_mesh_warning(&mut self, line: impl Into<String>) {
+        if let Some((_, mesh)) = self.mesh.as_mut() {
+            mesh.warnings.push(line.into());
+        }
     }
     /// How the model file of this part loaded, when it names one.
     pub(crate) fn model_status(&self, id: Id) -> Option<ModelStatus> {
@@ -972,6 +982,57 @@ fn picture(
     Some(id)
 }
 
+/// Caption row under the board: default bodies, mesh warnings, collapsed model list.
+fn paint_3d_status_footer(
+    ui: &mut egui::Ui,
+    view: &mut View3d,
+    env: &Env<'_>,
+    kept: &[String],
+    loading: bool,
+) -> egui::Rect {
+    let footer = ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new(if loading {
+                t!("board.board3d.loading_models_note")
+            } else {
+                t!("board.board3d.part_bodies_are_default_boxes")
+            })
+            .font(crate::fonts::Role::Caption.font())
+            .color(env.muted),
+        );
+        // What the mesh builder had to leave out, such as holes it could not cut.
+        for line in view.mesh.iter().flat_map(|(_, mesh)| &mesh.warnings) {
+            ui.label(
+                egui::RichText::new(t!("board.board3d.mesh_warning", line = line.as_str()))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(env.muted),
+            );
+        }
+        if kept.len() > 3 {
+            let bullet = t!("board.holes_section.text");
+            let missing = t!("board.board3d.models_missing", n = kept.len());
+            ui.label(
+                egui::RichText::new(format!("{0} {1}", bullet, missing))
+                    .font(crate::fonts::Role::Caption.font())
+                    .color(env.muted),
+            );
+            let label = if view.notes_open {
+                t!("board.board3d.models_hide")
+            } else {
+                t!("board.board3d.models_show")
+            };
+            if ui
+                .small_button(label)
+                .on_hover_text(t!("board.board3d.models_show.tip"))
+                .clicked()
+            {
+                view.notes_open = !view.notes_open;
+            }
+        }
+    });
+    footer.response.rect
+}
+
 /// Draw the tab. Returns a component the person picked, by click in the
 /// viewport or by choosing a row in the parts list.
 pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> Option<Id> {
@@ -1035,93 +1096,66 @@ pub(crate) fn show(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>) -> O
             );
         }
     }
-    let size = ui.available_size_before_wrap();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(size.x.max(120.0), (size.y - 28.0).max(120.0)),
-        Sense::click_and_drag(),
-    );
-    view.rect = rect;
-    let response = response.on_hover_text(t!("board.board3d.3d_board_drag_to_turn.tip"));
-    let (shift, secondary, scroll) = ui.input(|i| {
-        (
-            crate::tool_modifiers::Held::new(i.modifiers, crate::tool_modifiers::Platform::host())
-                .shift,
-            i.pointer.button_down(egui::PointerButton::Secondary)
-                || i.pointer.button_down(egui::PointerButton::Middle),
-            i.smooth_scroll_delta.y,
-        )
-    });
-    if response.dragged() {
-        let d = response.drag_delta();
-        if shift || secondary {
-            view.pan(f64::from(d.x), f64::from(d.y), rect);
-        } else {
-            view.orbit(f64::from(d.x), f64::from(d.y));
-        }
-    }
-    if response.hovered() && scroll != 0.0 {
-        view.zoom(f64::from(scroll));
-    }
-    if response.clicked()
-        && let Some(pos) = response.interact_pointer_pos()
-        && let Some((id, _)) = view.pick(rect, pos)
-    {
-        picked = Some(id);
-    }
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, env.bg);
-    let moving = response.dragged() || (response.hovered() && scroll != 0.0);
-    if moving {
-        ui.ctx().request_repaint();
-    }
-    if let Some(texture) = picture(view, ui.ctx(), rect, env, moving) {
-        painter.image(
-            texture,
-            rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            egui::RichText::new(if loading {
-                t!("board.board3d.loading_models_note")
-            } else {
-                t!("board.board3d.part_bodies_are_default_boxes")
-            })
-            .font(crate::fonts::Role::Caption.font())
-            .color(env.muted),
-        );
-        // What the mesh builder had to leave out, such as holes it could not cut.
-        for line in view.mesh.iter().flat_map(|(_, mesh)| &mesh.warnings) {
-            ui.label(
-                egui::RichText::new(t!("board.board3d.mesh_warning", line = line.as_str()))
-                    .font(crate::fonts::Role::Caption.font())
-                    .color(env.muted),
-            );
-        }
-        if kept.len() > 3 {
-            let bullet = t!("board.holes_section.text");
-            let missing = t!("board.board3d.models_missing", n = kept.len());
-            ui.label(
-                egui::RichText::new(format!("{0} {1}", bullet, missing))
-                    .font(crate::fonts::Role::Caption.font())
-                    .color(env.muted),
-            );
-            let label = if view.notes_open {
-                t!("board.board3d.models_hide")
-            } else {
-                t!("board.board3d.models_show")
-            };
-            if ui
-                .small_button(label)
-                .on_hover_text(t!("board.board3d.models_show.tip"))
-                .clicked()
-            {
-                view.notes_open = !view.notes_open;
+    let flex = ui.available_size_before_wrap();
+    let width = flex.x.max(120.0);
+    let flex_h = flex.y.max(0.0);
+    view.footer_rect = Rect::NOTHING;
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, flex_h),
+        egui::Layout::bottom_up(egui::Align::LEFT),
+        |ui| {
+            ui.set_width(width);
+            view.footer_rect = paint_3d_status_footer(ui, view, env, &kept, loading);
+            let viewport_h = ui.available_height().max(0.0);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, viewport_h), Sense::click_and_drag());
+            view.rect = rect;
+            let response = response.on_hover_text(t!("board.board3d.3d_board_drag_to_turn.tip"));
+            let (shift, secondary, scroll) = ui.input(|i| {
+                (
+                    crate::tool_modifiers::Held::new(
+                        i.modifiers,
+                        crate::tool_modifiers::Platform::host(),
+                    )
+                    .shift,
+                    i.pointer.button_down(egui::PointerButton::Secondary)
+                        || i.pointer.button_down(egui::PointerButton::Middle),
+                    i.smooth_scroll_delta.y,
+                )
+            });
+            if response.dragged() {
+                let d = response.drag_delta();
+                if shift || secondary {
+                    view.pan(f64::from(d.x), f64::from(d.y), rect);
+                } else {
+                    view.orbit(f64::from(d.x), f64::from(d.y));
+                }
             }
-        }
-    });
+            if response.hovered() && scroll != 0.0 {
+                view.zoom(f64::from(scroll));
+            }
+            if response.clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+                && let Some((id, _)) = view.pick(rect, pos)
+            {
+                picked = Some(id);
+            }
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 0.0, env.bg);
+            let moving = response.dragged() || (response.hovered() && scroll != 0.0);
+            if moving {
+                ui.ctx().request_repaint();
+            }
+            if let Some(texture) = picture(view, ui.ctx(), rect, env, moving) {
+                painter.image(
+                    texture,
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        },
+    );
     if kept.len() > 3 && view.notes_open {
         let mut open = true;
         egui::Window::new(t!("board.board3d.models_missing", n = kept.len()))
