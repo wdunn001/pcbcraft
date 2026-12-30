@@ -1,4 +1,4 @@
-//! Card: a panel-coloured box with a 44 high header and a padded body.
+//! Card: a panel-coloured box with a header of at least 44 points and a padded body.
 //!
 //! Context: design system 5.16. Cards group the fields of a page or dialog; the
 //! page behind them is `ground`, so the card's `panel` fill and 1 px `line` border
@@ -14,7 +14,7 @@
 //! - Nest a card inside a card.
 use crate::fonts;
 use crate::theme::{self, RADIUS_CARD};
-use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Sense, Stroke, Ui, Vec2};
+use egui::{CornerRadius, Frame, InnerResponse, Layout, Margin, Stroke, Ui, Vec2};
 
 /// Height of a card header in points.
 pub const CARD_HEADER_HEIGHT: f32 = 44.0;
@@ -79,27 +79,32 @@ fn card_with_margin<R>(
         .show(ui, |ui| {
             let width = ui.available_width();
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(width, CARD_HEADER_HEIGHT), Sense::hover());
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
-            let inner = rect.shrink2(Vec2::new(16.0, 0.0));
-            let mut left = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(Layout::left_to_right(egui::Align::Center)),
-            );
-            left.label(fonts::title(title).color(t.text));
-            if let Some(caption) = caption {
-                left.add_space(8.0);
-                left.label(fonts::caption(caption).color(t.muted));
+            let header = ui.scope(|ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width((width - 32.0).max(0.0));
+                        ui.spacing_mut().item_spacing.y = theme::SPACE[1];
+                        ui.label(fonts::title(title).color(t.text));
+                        if let Some(caption) = caption {
+                            ui.add(egui::Label::new(fonts::caption(caption).color(t.muted)).wrap());
+                        }
+                    });
+                    ui.with_layout(Layout::right_to_left(egui::Align::TOP), |ui| {
+                        ui.add_space(16.0);
+                        actions(ui);
+                    });
+                });
+            });
+            let mut rect = header.response.rect;
+            if rect.height() < CARD_HEADER_HEIGHT {
+                rect.max.y = rect.min.y + CARD_HEADER_HEIGHT;
             }
-            let mut right = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(inner)
-                    .layout(Layout::right_to_left(egui::Align::Center)),
-            );
-            actions(&mut right);
+            header
+                .response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
             ui.painter().hline(
                 rect.x_range(),
                 rect.max.y - 0.5,

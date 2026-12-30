@@ -339,10 +339,7 @@ fn spill_line(text: &str, end: f32) -> String {
 
 /// Text that spills past a 320 point window today (issue #217 audit). The walk fails on a
 /// new spill and on a listed one that no longer happens, so the list shrinks as layouts are fixed.
-const KNOWN_REFLOW_DEFECTS: &[&str] = &[
-    "Findings sheet: \"40\" ends at 327",
-    "Preferences, Libraries: \"Searches look in every source \" ends at 366",
-];
+const KNOWN_REFLOW_DEFECTS: &[&str] = &["Findings sheet: \"40\" ends at 327"];
 
 fn spill_at(screen: &str, ctx: &egui::Context, app: &mut App) -> Vec<String> {
     let out = settled_at(ctx, app);
@@ -669,6 +666,38 @@ fn a_newcomer_reads_the_shortcuts_dialog_without_spills_at_320_points() -> Resul
     assert!(
         spills.is_empty(),
         "keyboard shortcut help should wrap inside the dialog: {spills:?}"
+    );
+    Ok(())
+}
+
+fn painted_text_bounds(output: &egui::FullOutput, exact: &str) -> Option<egui::Rect> {
+    output.shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(text) = &shape.shape else {
+            return None;
+        };
+        if text.galley.text() != exact || !shape.clip_rect.contains(text.pos) {
+            return None;
+        }
+        Some(text.galley.rect.translate(text.pos.to_vec2()))
+    })
+}
+
+/// Reset all sits just above the shortcut table when the Keys tab stacks at 320 points.
+#[test]
+fn a_newcomer_sees_reset_all_directly_above_the_shortcut_list_in_a_narrow_window()
+-> Result<(), String> {
+    let (ctx, mut app) = practice();
+    app.open_preferences(preferences::TAB_KEYS);
+    let out = settled_at(&ctx, &mut app);
+    let reset = painted_text_bounds(&out, "Reset all")
+        .ok_or("Reset all should paint on the Keys tab at 320 points")?;
+    let action = painted_text_bounds(&out, "Action")
+        .ok_or("the shortcut table should list actions at 320 points")?;
+    let gap = action.min.y - reset.max.y;
+    let max_gap = crate::theme::SPACE[3] + crate::theme::SPACE[1];
+    assert!(
+        gap >= 0.0 && gap <= max_gap,
+        "Reset all should sit just above the shortcut list (gap {gap:.1}, max {max_gap:.1})"
     );
     Ok(())
 }
