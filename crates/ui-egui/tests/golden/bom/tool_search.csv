@@ -1,4 +1,5 @@
 MPN,Manufacturer,Quantity,Designators
+MP-05A,Maker,1,F1
 MP-100nF,Maker,8,"C10, C13, C14, C15, C16, C7, C8, C9"
 MP-10k,Maker,1,R5
 MP-10uF,Maker,1,C1
@@ -12,7 +13,6 @@ MP-3V3,Maker,1,TP2
 MP-47k,Maker,2,"R8, R9"
 MP-47uF,Maker,2,"C11, C2"
 MP-51k,Maker,2,"R1, R2"
-MP-05A,Maker,1,F1
 MP-Amber,Maker,3,"D1, D6, D7"
 MP-Battery,Maker,1,J2
 MP-Charger,Maker,1,U1

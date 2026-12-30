@@ -1,4 +1,5 @@
 Reference Designators,Manufacturer Part Number,Description,Value,Manufacturer,Supplier,Supplier Part Number
+F1,MP-05A,Resettable fuse,0.5A,Maker,Shop,S-05A
 C10,MP-100nF,Analog supply filter,100nF,Maker,Shop,S-100nF
 C13,MP-100nF,Flash decoupling,100nF,Maker,Shop,S-100nF
 "C14, C15, C16",MP-100nF,Sensor decoupling,100nF,Maker,Shop,S-100nF
@@ -20,7 +21,6 @@ C2,MP-47uF,Battery decoupling,4.7uF,Maker,Shop,S-47uF
 C11,MP-47uF,Bulk capacitor,4.7uF,Maker,Shop,S-47uF
 R1,MP-51k,USB CC1 pull-down,5.1k,Maker,Shop,S-51k
 R2,MP-51k,USB CC2 pull-down,5.1k,Maker,Shop,S-51k
-F1,MP-05A,Resettable fuse,0.5A,Maker,Shop,S-05A
 D1,MP-Amber,Charge indicator,Amber,Maker,Shop,S-Amber
 "D6, D7",MP-Amber,Status LED,Amber,Maker,Shop,S-Amber
 J2,MP-Battery,Two-pin battery connector,Battery,Maker,Shop,S-Battery

@@ -1,4 +1,5 @@
 Comment,Designator,Footprint,Supplier Part #
+0.5A,F1,project:Chip_1206_N,S-05A
 100nF,"C10,C13,C14,C15,C16,C7,C8,C9",project:Chip_0402_N,S-100nF
 10k,R5,project:Chip_0402_N,S-10k
 10uF,C1,project:Chip_0603_N,S-10uF
@@ -14,7 +15,6 @@ Comment,Designator,Footprint,Supplier Part #
 4.7k,"R8,R9",project:Chip_0402_N,S-47k
 4.7uF,"C11,C2",project:Chip_0603_N,S-47uF
 5.1k,"R1,R2",project:Chip_0402_N,S-51k
-0.5A,F1,project:Chip_1206_N,S-05A
 Amber,"D1,D6,D7",project:LED_0603_N,S-Amber
 Battery,J2,project:Battery_2P_N,S-Battery
 Charger,U1,project:SOT-23-5_N,S-Charger
