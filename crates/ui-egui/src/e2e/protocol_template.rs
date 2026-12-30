@@ -342,3 +342,80 @@ fn a_newcomer_applies_the_can_template_with_bus_termination_hints() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_adds_pull_ups_to_prefixed_i2c_nets_and_gets_one_per_line() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    named_connections(&ctx, &mut app, &["I2C_SDA", "I2C_SCL"]);
+    open_dialog_on_net(&ctx, &mut app, "I2C_SDA")?;
+    authoring::tests::tap(&ctx, &mut app, "I2C")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let parts_before = app.project.components.len();
+    authoring::tests::tap(&ctx, &mut app, "Add missing parts")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let placed = app.project.components.len() - parts_before;
+    assert_eq!(
+        placed, 2,
+        "one pull up resistor per prefixed line, got {placed}"
+    );
+    assert!(
+        app.protocol_template
+            .placed_companion_keys
+            .contains("pull_up:I2C_SDA")
+            && app
+                .protocol_template
+                .placed_companion_keys
+                .contains("pull_up:I2C_SCL"),
+        "each prefixed net has its own placed key"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_adds_companions_and_they_land_on_the_active_layer() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.route_layer = pcbcraft_doc::Layer::Back;
+    usb_connections(&ctx, &mut app);
+    open_dialog(&ctx, &mut app)?;
+    authoring::tests::tap(&ctx, &mut app, "USB 2.0 HS")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let parts_before = app.project.components.len();
+    authoring::tests::tap(&ctx, &mut app, "Add missing parts")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        app.project.components.len() > parts_before,
+        "add missing parts placed companions"
+    );
+    assert!(
+        app.selected.is_some(),
+        "the batch selects the last added part"
+    );
+    let new_ids: Vec<_> = app
+        .project
+        .components
+        .iter()
+        .skip(parts_before)
+        .map(|c| c.id)
+        .collect();
+    for id in new_ids {
+        let fp = app
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == id)
+            .ok_or("each new part reached the board with auto sync on")?;
+        assert_eq!(
+            fp.board_side(),
+            pcbcraft_doc::Layer::Back,
+            "companions follow the active bottom layer"
+        );
+    }
+    Ok(())
+}

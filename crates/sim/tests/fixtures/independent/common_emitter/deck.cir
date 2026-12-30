@@ -1,0 +1,11 @@
+* AC coupled common emitter, independent reference deck
+.include bjt.lib
+VCC vcc 0 10
+VIN in 0 SIN(0 0.02 1k)
+C1 in b 1u
+R1 vcc b 100k
+R2 b 0 22k
+RC vcc c 4.7k
+RE e 0 1k
+Q1 c b e QXT3904
+.end

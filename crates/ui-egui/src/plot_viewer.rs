@@ -1,7 +1,8 @@
-//! Read-only fabrication plot viewer: load a folder, overlay layers, measure.
+//! Read-only fabrication plot viewer: load a folder or zip, overlay layers, measure.
 //!
 //! # Rules
-//! - Load reads the folder through `load_plot_folder`; a failed load clears the package.
+//! - Load reads a folder through `load_plot_folder` or a zip through `load_plot_zip`.
+//! - A failed load clears the package.
 //! - Hidden layers stay in the package; drawing and the visible count skip them.
 //! - Measure keeps at most two world points; Esc leaves measure mode.
 //!
@@ -15,7 +16,9 @@
 use crate::a11y::Named;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use pcbcraft_geom::Point;
-use pcbcraft_io::{PlotPackage, distance_mm, layer_bounds, load_plot_folder};
+use pcbcraft_io::{
+    PlotPackage, distance_mm, layer_bounds, load_plot_folder, load_plot_zip, read_bytes,
+};
 use pcbcraft_text::{Catalog, plural_format, t};
 
 /// Maximum width of the plot folder path field so Load and Clear stay on one row.
@@ -94,6 +97,9 @@ pub struct State {
     hint_banner: Option<String>,
     /// When false the Manufacture centre hides the plot viewer card.
     pub(crate) show_preview: bool,
+    /// Last canvas rect from `paint_canvas`; set for end-to-end measure clicks.
+    #[cfg(test)]
+    test_canvas_rect: Option<Rect>,
 }
 
 impl Default for State {
@@ -113,7 +119,23 @@ impl Default for State {
             needs_fit: true,
             hint_banner: None,
             show_preview: true,
+            #[cfg(test)]
+            test_canvas_rect: None,
         }
+    }
+}
+
+/// Read plot files from a folder or a zip path on disk.
+fn load_plot_path(path: &std::path::Path) -> Result<PlotPackage, String> {
+    let zip = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if zip {
+        let bytes = read_bytes(path).map_err(|e| format!("could not read zip: {e}"))?;
+        load_plot_zip(&bytes)
+    } else {
+        load_plot_folder(path)
     }
 }
 
@@ -147,6 +169,24 @@ impl State {
                     .count()
             })
             .unwrap_or(0)
+    }
+
+    /// Canvas rect after the last `ui` pass; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn test_canvas_rect(&self) -> Option<Rect> {
+        self.test_canvas_rect
+    }
+
+    /// Map a board point to screen space for the last canvas rect.
+    #[cfg(test)]
+    pub(crate) fn screen_at(&self, world: Point, rect: Rect) -> Pos2 {
+        self.camera.screen(world, rect)
+    }
+
+    /// Whether measure mode is active; end-to-end tests only.
+    #[cfg(test)]
+    pub(crate) fn measure_active(&self) -> bool {
+        self.measure_mode
     }
 }
 
@@ -234,7 +274,7 @@ pub fn ui(
             .clicked()
         {
             let path = std::path::Path::new(state.folder_path.trim());
-            match load_plot_folder(path) {
+            match load_plot_path(path) {
                 Ok(pkg) => {
                     state.hidden_layers.clear();
                     state.measure_pts.clear();
@@ -475,6 +515,10 @@ fn paint_canvas(
     rect: Rect,
     theme: &Theme,
 ) {
+    #[cfg(test)]
+    {
+        state.test_canvas_rect = Some(rect);
+    }
     let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme.surface);

@@ -43,8 +43,8 @@ pub(crate) fn draw_plot(ui: &mut Ui, state: &mut PlotState) -> Result<(), String
     ui.label(egui::RichText::new(state.x_axis.range_caption()).weak());
     ui.label(
         egui::RichText::new(t!(
-            "sheet.sim.plot.trace_limit",
-            limit = state.trace_limit.max(state.legend.entry_count())
+            "sheet.sim.plot.trace_count",
+            count = state.legend.entry_count()
         ))
         .weak(),
     );

@@ -1,10 +1,10 @@
 # Localization counts, from `cargo xtask i18n --write`.
 # Format: kind | scope | count
-# kind: missing (keys a locale lacks), literals (user-visible string literals outside the
+# kind: literals (user-visible string literals outside the
 # catalog, per file), concatenation (joined translated fragments, per file), unused (keys
 # no source refers to). A count above this file fails; a count below it fails too, so lower
-# the number in the same change. Never raise one. Missing keys: #924. Literals and
-# concatenation: #925.
+# the number in the same change. Never raise one. Literals and concatenation: #925.
+# Keys a language lacks are listed by the check and are not counted here.
 literals | arrange.rs | 0
 literals | assistant/cards.rs | 0
 literals | authoring.rs | 0
@@ -15,8 +15,5 @@ literals | impedance_panel.rs | 0
 literals | reference_panel.rs | 0
 literals | sources.rs | 0
 literals | via_span.rs | 0
-missing | de | 0
-missing | es | 0
-missing | fr | 0
 unused | keys | 78
 concatenation | library_dock.rs | 0

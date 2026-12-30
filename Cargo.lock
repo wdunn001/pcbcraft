@@ -4060,6 +4060,7 @@ dependencies = [
 name = "pcbcraft-library"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hayro",
  "hmac",
  "keyring",
@@ -4182,6 +4183,7 @@ version = "0.1.0"
 dependencies = [
  "dune-core",
  "dune-netlist",
+ "sha2",
  "thiserror 2.0.24",
  "wasm-bindgen-test",
 ]
@@ -4212,6 +4214,7 @@ dependencies = [
  "egui_kittest",
  "image",
  "pcbcraft-assistant",
+ "pcbcraft-calc",
  "pcbcraft-clock",
  "pcbcraft-datasheet",
  "pcbcraft-doc",

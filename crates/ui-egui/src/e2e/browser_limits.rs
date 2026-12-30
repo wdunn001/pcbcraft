@@ -16,7 +16,26 @@ use super::super::browser_recovery::{
 use super::super::*;
 use super::support::*;
 use eframe::Storage as _;
+use pcbcraft_mcp::{MemHost, ProjectHost};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+
+#[derive(Clone)]
+struct BytesHost(Rc<RefCell<MemHost>>);
+
+/// Contract: crates/mcp/src/project_host.rs
+impl ProjectHost for BytesHost {
+    fn takes_bytes(&self) -> bool {
+        true
+    }
+    fn pick_open(&mut self) -> Option<(String, Vec<u8>)> {
+        self.0.borrow_mut().pick_open()
+    }
+    fn save_download(&mut self, filename: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.borrow_mut().save_download(filename, bytes)
+    }
+}
 
 /// Page storage kept in memory, standing in for the browser's local storage.
 #[derive(Default)]
@@ -120,6 +139,64 @@ fn a_newcomer_in_the_browser_reads_the_status_bar_without_desktop_only_wording()
     assert!(
         !paints_text(&ctx, &mut app, "desktop app")?,
         "the Sources page does not send people to the desktop app"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_in_the_browser_downloads_a_project_library_export() -> Result<(), String> {
+    let inner = Rc::new(RefCell::new(MemHost::new()));
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None)
+        .with_project_host(Box::new(BytesHost(inner.clone())));
+    app.browser = true;
+    assert!(
+        app.tool_call("sample_design", json!({})),
+        "sample design loads: {}",
+        app.message
+    );
+    assert!(
+        app.tool_call(
+            "library.footprint.generate",
+            json!({
+                "family": "chip_2terminal",
+                "name": "R_export_test",
+                "pitch": 1.0,
+                "pin_count": 2,
+                "body_x": 2.0,
+                "body_y": 1.25,
+                "body_z": 0.5
+            }),
+        ),
+        "a footprint is added to the project library: {}",
+        app.message
+    );
+    app.refresh();
+    app.open_library_sources();
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text_tall(&ctx, &mut app, "R_export_test")?,
+        "the project library lists the generated footprint"
+    );
+    // The row sits below the fold, so press it on a screen tall enough for the whole page.
+    tap_id(&ctx, &mut app, "button:Export")?;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !paints_text(&ctx, &mut app, "desktop app")?,
+        "library export must not send people to the desktop app"
+    );
+    let downloads = inner.borrow().downloads.clone();
+    assert!(
+        downloads
+            .iter()
+            .any(|(name, bytes)| name == "R_export_test.kicad_mod" && !bytes.is_empty()),
+        "library export should hand R_export_test.kicad_mod to the host for download: {:?}",
+        app.library.editor.notice
     );
     Ok(())
 }

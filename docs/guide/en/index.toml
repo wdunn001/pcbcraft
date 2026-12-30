@@ -7,7 +7,7 @@ pages = ["getting-started.md", "first-board.md", "window.md"]
 
 [howto]
 title = "How to"
-pages = ["schematic.md", "layout.md", "checks.md", "simulation.md", "library.md", "files.md", "edit.md", "board-factory.md", "assembly.md", "fiber-laser.md", "other-machines.md"]
+pages = ["schematic.md", "layout.md", "checks.md", "simulation.md", "library.md", "files.md", "edit.md", "help.md", "board-factory.md", "assembly.md", "fiber-laser.md", "other-machines.md"]
 
 [reference]
 title = "Reference"

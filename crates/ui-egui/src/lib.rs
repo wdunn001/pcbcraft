@@ -55,6 +55,8 @@ mod files_home;
 mod finding_set;
 pub mod fonts;
 mod footprint_wizard;
+mod help_reference;
+mod help_reference_calc;
 mod hover_affordance;
 mod icons;
 mod impedance_panel;
@@ -1703,6 +1705,7 @@ pub struct App {
     command_open: bool,
     command_query: String,
     shortcuts_open: bool,
+    help_reference: help_reference::State,
     binding_capture: Option<keymap::KeyAction>,
     profile_name_draft: String,
     profile_import_text: String,
@@ -2673,6 +2676,7 @@ impl App {
             command_open: false,
             command_query: String::new(),
             shortcuts_open: false,
+            help_reference: help_reference::State::default(),
             about_open: false,
             command_focus: false,
             command_index: 0,
@@ -2756,6 +2760,7 @@ impl App {
         self.about_open
             || self.shortcuts_open
             || self.command_open
+            || self.help_reference.open
             || self.compare_open
             || self.renumber_open
             || self.sheet_instances_ui.repeat_open
@@ -3079,6 +3084,7 @@ impl App {
         {
             return false;
         }
+        let known = board_side::footprint_ids(&self.project);
         let outcome = self
             .session
             .lock()
@@ -3087,13 +3093,39 @@ impl App {
                 s.batch(commands, Some(self.revision))
                     .map_err(|e| e.to_string())
             });
-        let done = outcome.is_ok();
-        if let Err(e) = outcome {
-            self.canvas_refusal = Some(e.clone());
-            self.message = e;
+        match outcome {
+            Ok(v) => {
+                self.canvas_refusal = None;
+                self.message = t!("dialogs.run.command_committed", command = "batch");
+                let mut last_component: Option<pcbcraft_doc::Id> = None;
+                if let Some(results) = v.get("results").and_then(Value::as_array) {
+                    for (result, cmd) in results.iter().zip(commands.iter()) {
+                        if cmd.command != "component.add" {
+                            continue;
+                        }
+                        if let Some(id) = result.get("id").and_then(Value::as_u64) {
+                            last_component = Some(id);
+                        }
+                    }
+                }
+                if let Some(id) = last_component {
+                    if self.selected != Some(id) {
+                        self.selected_unit = 1;
+                    }
+                    self.selected = Some(id);
+                    self.attach_pending_source(id);
+                }
+                self.refresh();
+                self.adopt_active_layer(&known);
+                true
+            }
+            Err(e) => {
+                self.canvas_refusal = Some(e.clone());
+                self.message = e;
+                self.refresh();
+                false
+            }
         }
-        self.refresh();
-        done
     }
     /// Runs one engine command, sets the status line, and returns `/result`, or null on error.
     ///
@@ -4008,6 +4040,9 @@ impl App {
             KeyAction::ToggleShortcutsHelp => {
                 self.shortcuts_open = !self.shortcuts_open;
             }
+            KeyAction::HelpReference => {
+                self.toggle_help_reference(true);
+            }
             KeyAction::SymbolPalette => {
                 self.palette = true;
             }
@@ -4046,6 +4081,7 @@ impl App {
                 self.drag = None;
                 self.palette = false;
                 self.shortcuts_open = false;
+                self.help_reference.open = false;
                 self.binding_capture = None;
                 self.canvas_menu = None;
                 self.edit.box_from = None;
@@ -5236,6 +5272,15 @@ impl App {
                 self.command_open = !self.command_open;
                 self.command_focus = self.command_open;
                 self.command_index = 0;
+            }
+            if ui
+                .button(t!("menu.help.reference"))
+                .on_hover_text(t!("menu.help.reference.tip"))
+                .clicked()
+            {
+                self.help_reference.open = true;
+                self.help_reference.focus = true;
+                self.help_reference.view = help_reference::View::Browse;
             }
             let tours = ui.menu_button(t!("menu.help.tours"), |ui| {
                 if self.browser {
@@ -7858,6 +7903,7 @@ impl App {
             edge.top() + theme::BORDER / 2.0,
             egui::Stroke::new(theme::BORDER, tokens.line),
         );
+        help_reference::render(self, ui);
         if self.command_open {
             egui::Panel::bottom("commands")
                 .frame(Self::dock_frame(ui.style()))
@@ -9968,6 +10014,41 @@ mod tests {
             app.canvas_refusal.is_none(),
             "a command that works clears the refusal: {:?}",
             app.canvas_refusal
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_successful_batch_command_clears_an_earlier_canvas_refusal() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Pcb;
+        app.run(
+            "track.route",
+            json!({"from":{"footprint":10,"pad":"1"},
+                   "to":{"x":-500.0,"y":-500.0},
+                   "layer":"F.Cu","mode":"octilinear"}),
+        );
+        assert!(
+            app.canvas_refusal.is_some(),
+            "a refused route should leave a canvas reason"
+        );
+        let before = app.project.components.len();
+        let ok = app.run_together(&[pcbcraft_engine::Command {
+            command: "component.add".into(),
+            params: json!({"kind":"resistor","position":{"x":12.0,"y":12.0}}),
+        }]);
+        assert!(ok, "the batch should commit: {}", app.message);
+        assert!(
+            app.canvas_refusal.is_none(),
+            "success clears the old refusal: {:?}",
+            app.canvas_refusal
+        );
+        assert!(
+            app.project.components.len() > before,
+            "the batch still adds the part"
         );
         Ok(())
     }
