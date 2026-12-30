@@ -2718,6 +2718,13 @@ fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(
         app.message
     );
     let _tall = TallScope::enter();
+    // The search of the installed libraries starts a moment after the typing, and its line above
+    // the cards moves them. Point at a card only once the list stands still.
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.dock_installed_settled()
+            && !app.dock_online_picture_busy()),
+        "the list should finish searching and loading its pictures"
+    );
     let card = control_center(&ctx, &mut app, R_SMALL_CARD)?;
     let rest_on = |app: &mut App, pos: egui::Pos2| {
         frame(
@@ -2753,13 +2760,13 @@ fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(
     let with_picture = import_button(&app)?.widget;
     app.dock_forget_online_pictures();
     rest_on(&mut app, import);
+    let loading = import_button(&app)?;
     assert_eq!(
-        import_button(&app)?.widget,
-        with_picture,
+        loading.widget, with_picture,
         "Import stays the same button while the card's picture loads"
     );
     let before = app.project.library.symbols.len();
-    tap_at(&ctx, &mut app, import)?;
+    tap_at(&ctx, &mut app, loading.rect.center())?;
     wait_online_worker(&ctx, &mut app);
     assert_eq!(
         app.project.library.symbols.len(),

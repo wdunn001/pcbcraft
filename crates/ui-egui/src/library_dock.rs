@@ -3494,6 +3494,13 @@ impl App {
         self.dock.online_request.is_some()
     }
 
+    /// True when the installed libraries have answered for the words in the search box. Until
+    /// then the line about that search comes and goes above the cards and moves them.
+    #[cfg(test)]
+    pub(crate) fn dock_installed_settled(&self) -> bool {
+        self.dock.sent == self.dock.wanted && self.dock.inflight.is_empty()
+    }
+
     /// Forget every online card's picture, so the cards show their spinners and read again.
     #[cfg(test)]
     pub(crate) fn dock_forget_online_pictures(&mut self) {
