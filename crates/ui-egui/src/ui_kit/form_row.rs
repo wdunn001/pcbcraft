@@ -90,27 +90,21 @@ pub fn form_row<R>(
     let rtl = pcbcraft_text::active_direction() == pcbcraft_text::Direction::Rtl;
     let aside = width == FormWidth::Aside;
     let label_block = |ui: &mut Ui| {
-        let layout = if aside {
-            Layout::top_down(egui::Align::Min)
-        } else {
-            Layout::left_to_right(egui::Align::Center)
-        };
         ui.allocate_ui_with_layout(
-            Vec2::new(width.label_width(), if aside { 0.0 } else { h }),
-            layout,
+            Vec2::new(width.label_width(), h),
+            Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.set_width(width.label_width());
-                if !aside {
-                    ui.set_min_size(Vec2::new(width.label_width(), h));
-                }
+                ui.set_min_size(Vec2::new(width.label_width(), h));
                 if let Some(hint) = hint {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text))
-                                .wrap(),
-                        );
+                        let text = fonts::text(fonts::Role::Body, label).color(t.text);
+                        if aside {
+                            ui.add(egui::Label::new(text).wrap());
+                        } else {
+                            ui.label(text);
+                        }
                         ui.label(fonts::caption(hint).color(t.muted));
                     });
                 } else if aside {
@@ -154,8 +148,8 @@ pub fn form_row<R>(
         )
         .inner
     };
-    let result = if aside {
-        ui.horizontal_top(|ui| {
+    let result = ui
+        .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.set_min_height(h);
             if rtl {
@@ -167,22 +161,7 @@ pub fn form_row<R>(
                 control_block(ui)
             }
         })
-        .inner
-    } else {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.set_min_height(h);
-            if rtl {
-                let result = control_block(ui);
-                label_block(ui);
-                result
-            } else {
-                label_block(ui);
-                control_block(ui)
-            }
-        })
-        .inner
-    };
+        .inner;
     let bottom = ui.min_rect().max.y;
     ui.painter().hline(
         start.x..=start.x + total,
@@ -330,6 +309,42 @@ mod tests {
             );
             assert!(y_span >= h && y_span < h + 4.0, "{width:?}: y {y_span}");
         }
+    }
+
+    /// A one-line aside label stays vertically centred on its control when the row is wide.
+    #[test]
+    fn a_one_line_aside_label_lines_up_with_its_control_when_the_row_is_wide() {
+        let ctx = context(true);
+        let out = frame(&ctx, vec![], |ui| {
+            ui.set_width(328.0);
+            form_row(ui, FormWidth::Aside, "Material", None, None, |ui| {
+                ui.button("value");
+            });
+        });
+        let update = out
+            .platform_output
+            .accesskit_update
+            .expect("accesskit should be on");
+        let mut label_y = None::<f32>;
+        let mut control_y = None::<f32>;
+        for (_, node) in &update.nodes {
+            if node.label() == Some("Material") {
+                if let Some(b) = node.bounds() {
+                    label_y = Some((b.y0 + b.y1) as f32 / 2.0);
+                }
+            }
+            if node.label() == Some("value") {
+                if let Some(b) = node.bounds() {
+                    control_y = Some((b.y0 + b.y1) as f32 / 2.0);
+                }
+            }
+        }
+        let label_y = label_y.expect("the Material label should be in the tree");
+        let control_y = control_y.expect("the value control should be in the tree");
+        assert!(
+            (label_y - control_y).abs() < 2.0,
+            "label centre {label_y} and control centre {control_y} should match"
+        );
     }
 
     /// An aside row stacks at the default Properties width so long labels are not clipped.
