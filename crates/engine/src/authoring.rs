@@ -1269,7 +1269,6 @@ fn apply_model_transform(
 }
 
 /// Turn a footprint name into a single path segment for `<name>.step`.
-#[cfg(not(target_arch = "wasm32"))]
 fn sanitized_step_basename(footprint_name: &str) -> Result<String, Error> {
     if footprint_name.is_empty() || footprint_name.len() > 128 {
         return Err(Error::Invalid(
@@ -1616,15 +1615,19 @@ pub(super) fn run(
             }
         }
         "library.footprint.export_body_step" => {
-            #[cfg(target_arch = "wasm32")]
-            {
-                Err(Error::Invalid(
-                    "exporting a parametric body as STEP needs the desktop app".into(),
-                ))
-            }
+            let a: ExportBodyStepParams = parse(params)?;
+            let def = p
+                .library
+                .footprints
+                .iter()
+                .find(|s| s.name == a.name)
+                .ok_or_else(missing)?;
+            let body =
+                pcbcraft_library::ParamBody::from_footprint(def, None).map_err(Error::Invalid)?;
+            let text = pcbcraft_io::step_param_body(&body).map_err(Error::Invalid)?;
+            let file_name = format!("{}.step", sanitized_step_basename(&a.name)?);
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let a: ExportBodyStepParams = parse(params)?;
                 if a.directory.is_empty() || a.directory.len() > 1024 {
                     return Err(Error::Invalid(
                         "export directory must be 1 to 1024 bytes".into(),
@@ -1639,23 +1642,22 @@ pub(super) fn run(
                         "export directory must not contain ..".into(),
                     ));
                 }
-                let def = p
-                    .library
-                    .footprints
-                    .iter()
-                    .find(|s| s.name == a.name)
-                    .ok_or_else(missing)?;
-                let body = pcbcraft_library::ParamBody::from_footprint(def, None)
-                    .map_err(Error::Invalid)?;
-                let text = pcbcraft_io::step_param_body(&body).map_err(Error::Invalid)?;
                 std::fs::create_dir_all(directory).map_err(|e| Error::Invalid(e.to_string()))?;
-                let file_name = format!("{}.step", sanitized_step_basename(&a.name)?);
                 let path = directory.join(&file_name);
                 pcbcraft_io::atomic_write(&path, text.as_bytes()).map_err(Error::Invalid)?;
                 Ok(json!({
                     "name": a.name,
                     "path": path.to_string_lossy(),
                     "file": file_name,
+                }))
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = a.directory;
+                Ok(json!({
+                    "name": a.name,
+                    "file": file_name,
+                    "text": text,
                 }))
             }
         }

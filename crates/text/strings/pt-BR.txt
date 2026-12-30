@@ -852,7 +852,6 @@ library.project_library.chosen_symbol_export = Arquivo de exportação: {path}
 library.project_library.chosen_symbol_export.tip = O último arquivo de exportação de símbolos que você escolheu.
 library.project_library.chosen_footprint_export = Pasta de exportação: {path}
 library.project_library.chosen_footprint_export.tip = A última pasta de exportação de footprints que você escolheu.
-library.project_library.export_needs_desktop = Escolha um caminho de exportação no aplicativo de desktop.
 library.project_library.export_pick_at_least_one = Escolha pelo menos uma definição para exportar.
 library.project_library.export_path_required = Escolha onde a exportação deve ser gravada.
 library.project_library.export_done = Exportado para {path}

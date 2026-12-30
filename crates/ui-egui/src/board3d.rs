@@ -225,9 +225,14 @@ pub struct BenchBasis(Basis);
 impl BenchBasis {
     /// The fit view angles around `target` at `dist`.
     pub fn isometric(target: V, dist: f64) -> Self {
+        Self::angled(FIT_YAW, FIT_PITCH, target, dist)
+    }
+
+    /// Fixed yaw and pitch in radians around `target` at `dist`.
+    pub fn angled(yaw: f64, pitch: f64, target: V, dist: f64) -> Self {
         let view = View3d {
-            yaw: FIT_YAW,
-            pitch: FIT_PITCH,
+            yaw,
+            pitch,
             dist,
             target,
             ..View3d::default()
@@ -261,12 +266,24 @@ pub fn bench_outline(project: &Project) -> Result<BenchOutline, String> {
     })
 }
 
-/// Headless render entry for performance tests, including the view outline band.
+/// Headless render of the resting picture, including the view outline band.
 pub fn bench_render(
     mesh: &BoardMesh,
     basis: &BenchBasis,
     w: usize,
     h: usize,
+    outline: &BenchOutline,
+) -> egui::ColorImage {
+    bench_render_supersample(mesh, basis, w, h, 2, outline)
+}
+
+/// Headless render at `ss` samples per axis; 1 while the camera moves, 2 at rest.
+pub fn bench_render_supersample(
+    mesh: &BoardMesh,
+    basis: &BenchBasis,
+    w: usize,
+    h: usize,
+    ss: usize,
     outline: &BenchOutline,
 ) -> egui::ColorImage {
     raster::render(
@@ -282,7 +299,7 @@ pub fn bench_render(
                 crate::theme::CanvasColors::DARK.board_edge.b(),
             ],
             selected: None,
-            ss: 2,
+            ss,
             mask: raster::MASK_SRGB,
             silk: raster::SILK_SRGB,
             show_mask: true,

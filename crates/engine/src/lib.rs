@@ -2305,9 +2305,9 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "help.glossary",
-            "Search the electronics glossary and engine command list; read only and does not edit the design",
+            "Search the electronics glossary and engine command list; an empty query lists glossary terms only; read only and does not edit the design",
             schema(
-                json!({"query":{"type":"string","minLength":1,"maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}}),
+                json!({"query":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":256,"default":20}}),
                 &["query"],
             ),
         ),
@@ -3565,9 +3565,9 @@ impl Session {
             candidate.validate()?;
         }
         // Every command is one undo step, even when it leaves the design equal to
-        // what it was (a link set to its current value, a glossary lookup). Only
-        // commands that write files or the clipboard and never edit the design
-        // leave history alone.
+        // what it was (a link set to its current value). Only commands that never
+        // edit the design (exports, clipboard copies, help lookups) leave history
+        // alone, so reading help keeps the redo stack.
         if candidate != self.project || commands.iter().any(|c| !command_never_edits(&c.command)) {
             self.commit(candidate);
         }
@@ -3999,6 +3999,36 @@ fn help_command_description<'a>(specs: &'a [CommandSpec], id: &str) -> &'a str {
         .find(|s| s.id == id)
         .map(|s| s.description)
         .unwrap_or("")
+}
+
+/// Browse glossary hits for an empty query (terms only, no command rows).
+///
+/// # Rules
+/// - Returns at most `limit` hits.
+///
+/// # Dependencies
+/// - crates/calc/src/lib.rs (list_glossary)
+fn help_glossary_browse_json(limit: usize) -> Value {
+    let mut hits: Vec<Value> = Vec::new();
+    for hit in pcbcraft_calc::list_glossary(limit) {
+        let t = hit.term;
+        let calc = if t.calculator.is_empty() {
+            Value::Null
+        } else {
+            json!(t.calculator)
+        };
+        hits.push(json!({
+            "kind": "term",
+            "id": t.id,
+            "term": t.term,
+            "short": t.short,
+            "category": t.category,
+            "in_pcbcraft": t.in_pcbcraft,
+            "calculator": calc,
+            "matched_field": hit.matched_field,
+        }));
+    }
+    json!({"hits": hits, "count": hits.len()})
 }
 
 /// Search the glossary and command list, returning ranked JSON hits.
@@ -10504,8 +10534,8 @@ fn bus_members(
     Ok((members, created))
 }
 
-/// Commands that export or copy and never edit the design: running one adds no
-/// undo step and leaves the revision alone.
+/// Commands that export, copy or look something up and never edit the design:
+/// running one adds no undo step and leaves the revision alone.
 fn command_never_edits(command: &str) -> bool {
     matches!(
         command,
@@ -10523,6 +10553,8 @@ fn command_never_edits(command: &str) -> bool {
             | "netlist.export"
             | "components.table.export"
             | "laser_job.package"
+            | "help.glossary"
+            | "help.term"
     ) || machines::writes_folder_only(command)
         || collab::reads_the_design(command)
 }
@@ -22028,15 +22060,19 @@ fn run_command_part_16(
         "help.glossary" => {
             let a: HelpGlossaryParams = parse(params)?;
             let q = a.query.trim();
-            if q.is_empty() || q.len() > 128 {
+            if q.len() > 128 {
                 return Err(Error::Invalid(
-                    "query must be 1 to 128 non whitespace characters".into(),
+                    "query must be at most 128 characters".into(),
                 ));
             }
-            if !(1..=100).contains(&a.limit) {
-                return Err(Error::Invalid("limit must be 1 to 100".into()));
+            if !(1..=256).contains(&a.limit) {
+                return Err(Error::Invalid("limit must be 1 to 256".into()));
             }
-            Ok(help_glossary_json(q, a.limit as usize))
+            if q.is_empty() {
+                Ok(help_glossary_browse_json(a.limit as usize))
+            } else {
+                Ok(help_glossary_json(q, a.limit as usize))
+            }
         }
         "help.term" => {
             let a: HelpTermParams = parse(params)?;
@@ -51114,7 +51150,7 @@ mod tests {
             None,
         )?["result"]
             .clone();
-        assert_eq!(s.revision, rev + 1);
+        assert_eq!(s.revision, rev, "a glossary lookup is not an edit");
         assert_eq!(s.project.nets.len(), nets_before);
         let hits = out["hits"]
             .as_array()
@@ -51145,7 +51181,7 @@ mod tests {
         assert!(
             s.execute(
                 "help.glossary",
-                json!({"query": "volt", "limit": 101}),
+                json!({"query": "volt", "limit": 257}),
                 None,
             )
             .is_err()
