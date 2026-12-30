@@ -137,6 +137,28 @@ fn a_land_pattern_that_is_not_complete_gives_no_footprint() -> Result<(), Boxed>
 }
 
 #[test]
+fn definitions_that_share_a_name_in_the_file_are_all_kept() -> Result<(), Boxed> {
+    let table = "<PackageTerminalMap><TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap></PackageTerminalMap>";
+    let part = read_part_model(&format!(
+        "<PartModel><OrderablePartNumber><PartNumber>TWO</PartNumber></OrderablePartNumber>{table}{table}</PartModel>"
+    ))?;
+    let names: Vec<&str> = part.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["TWO", "TWO 2"]);
+
+    let (head, rest) = CURRENT.split_once("<Package>").ok_or("no package")?;
+    let (package, tail) = rest.split_once("</Package>").ok_or("no package end")?;
+    let second = package.replacen("<ID>p</ID>", "<ID>q</ID>", 1);
+    let part = read_part_model(&format!(
+        "{head}<Package>{package}</Package><Package>{second}</Package>{tail}"
+    ))?;
+    let names: Vec<&str> = part.footprints.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["DR5", "DR5 2"]);
+    let symbol = part.symbols.first().ok_or("no symbol")?;
+    assert_eq!(symbol.footprint, "DR5");
+    Ok(())
+}
+
+#[test]
 fn damaged_and_foreign_files_are_refused() {
     assert!(read_part_model("<PartModel>").is_err());
     assert!(read_part_model("<Other/>").is_err());

@@ -134,6 +134,8 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
         .to_owned();
 
     let mut footprint_of: BTreeMap<&str, String> = BTreeMap::new();
+    let mut footprint_names = BTreeSet::new();
+    let mut symbol_names = BTreeSet::new();
     if packages.is_empty() {
         missing.insert("The file describes no package.".into());
     }
@@ -143,8 +145,13 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
             code => code,
         };
         match land_pattern(*package, code) {
-            Ok(footprint) => {
-                footprint_of.insert(text(*package, "ID"), footprint.name.clone());
+            Ok(mut footprint) => {
+                footprint.name = unused_name(&footprint.name, &mut footprint_names);
+                // A package without an id cannot be told apart by a pin table.
+                let id = text(*package, "ID");
+                if !id.is_empty() || packages.len() == 1 {
+                    footprint_of.insert(id, footprint.name.clone());
+                }
                 out.footprints.push(footprint);
             }
             Err(why) => {
@@ -169,6 +176,7 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
         } else {
             part.clone()
         };
+        let name = unused_name(&name, &mut symbol_names);
         if table.iter().any(|t| t.kind.is_none()) {
             missing.insert(
                 "Some pins have no clear direction, or are power pins. Their type is unspecified."
@@ -191,6 +199,18 @@ pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
     }
     out.missing = missing.into_iter().collect();
     Ok(out)
+}
+
+/// `base`, or `base` with the first free number behind it when the file used that name before.
+/// The project library replaces by name, so a repeated name would lose a definition.
+fn unused_name(base: &str, taken: &mut BTreeSet<String>) -> String {
+    let mut name = base.to_owned();
+    let mut next = 2;
+    while !taken.insert(name.clone()) {
+        name = format!("{base} {next}");
+        next += 1;
+    }
+    name
 }
 
 fn part_name(root: Node<'_, '_>) -> Option<String> {
