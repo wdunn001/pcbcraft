@@ -166,11 +166,11 @@ fn follows_the_view(kind: Kind) -> Result<(), String> {
                 let from = start - cam.screen(anchor(), rect);
                 let (across, above) = (from.dot(run), from.dot(up));
                 match kind {
-                    Kind::Label => assert!(
+                    Kind::Label | Kind::ArtWords => assert!(
                         across > -3.0 && above > -3.0,
                         "{case}: starts at {across}, {above} from the lower left anchor"
                     ),
-                    Kind::ArtWords | Kind::DrawnWords => assert!(
+                    Kind::DrawnWords => assert!(
                         across > -3.0 && above < 3.0,
                         "{case}: starts at {across}, {above} from the upper left anchor"
                     ),

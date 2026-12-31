@@ -963,11 +963,11 @@ impl App {
         rect: Rect,
         camera: Camera,
         graphic: &pcbcraft_library::Graphic,
-        transform: (Point, f64),
+        // Where the drawing sits, how it is turned and whether it is on the back.
+        transform: (Point, f64, bool),
         color: Color32,
-        back: bool,
     ) {
-        let (origin, rotation) = transform;
+        let (origin, rotation, back) = transform;
         // Only the board view is y up; symbols and footprint previews stay as authored.
         let (put, turn): (&dyn Fn(Point) -> Point, f64) = if camera.up {
             (
@@ -1977,7 +1977,9 @@ impl App {
                             board_text::Placement {
                                 anchor: *at,
                                 angle: *rotate,
-                                hold: board_text::Hold::TopLeft,
+                                // The anchor is the baseline start, as the
+                                // cutting files and picking take it.
+                                hold: board_text::Hold::BottomLeft,
                                 back: layer.side == pcbcraft_doc::ArtSide::Bottom,
                             },
                             text,
@@ -2914,9 +2916,8 @@ impl App {
                     rect,
                     camera,
                     &g.primitive,
-                    (c.position, c.rotation),
+                    (c.position, c.rotation, false),
                     color,
-                    false,
                 );
             }
             for pin in library.definition.pins.iter().filter(|p| {
@@ -3452,9 +3453,8 @@ impl App {
                         rect,
                         camera,
                         g,
-                        (f.position, f.rotation),
+                        (f.position, f.rotation, on_bottom),
                         color,
-                        on_bottom,
                     );
                 }
             } else if let Some((silk, _)) = boxes.as_ref().filter(|_| self.part_artwork_shown(f)) {
@@ -3706,9 +3706,8 @@ mod library_render_tests {
                     rect,
                     camera,
                     &text,
-                    (Point::default(), 45.0),
+                    (Point::default(), 45.0, false),
                     Color32::WHITE,
-                    false,
                 );
                 let body = pcbcraft_library::Graphic::Rectangle {
                     start: Point::new(-1.0, -1.0),
@@ -3722,9 +3721,8 @@ mod library_render_tests {
                     rect,
                     camera,
                     &body,
-                    (Point::default(), 0.0),
+                    (Point::default(), 0.0, false),
                     Color32::WHITE,
-                    false,
                 );
             });
         });

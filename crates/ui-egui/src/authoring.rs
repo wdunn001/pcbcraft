@@ -1539,9 +1539,8 @@ impl App {
                         response.rect,
                         camera,
                         &g.primitive,
-                        (Point::default(), 0.0),
+                        (Point::default(), 0.0, false),
                         accent,
-                        false,
                     );
                 }
                 for (i, pin) in def.pins.iter().enumerate().take(64) {
@@ -1571,9 +1570,8 @@ impl App {
                         response.rect,
                         camera,
                         g,
-                        (Point::default(), 0.0),
+                        (Point::default(), 0.0, false),
                         accent,
-                        false,
                     );
                 }
                 for (i, pad) in def.pads.iter().enumerate().take(64) {
