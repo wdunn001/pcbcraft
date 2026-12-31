@@ -493,11 +493,23 @@ fn a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip() -> 
         tour::state::MenuAction::Start,
     );
     let ctx = egui::Context::default();
+    let target = "shell.tab.layout";
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(paints_text(&ctx, &mut app, "New here?")?, "step one title");
     assert!(
         paints_text(&ctx, &mut app, "Step 1 of 3")?,
         "step one counter"
+    );
+    let anchor_rect = anchor::lookup(&ctx, target)
+        .ok_or_else(|| format!("expected anchor `{target}` on the spotlight step"))?;
+    let layout = tour::step_layout(ctx.content_rect(), target, Some(anchor_rect), "bottom");
+    let hole = tour::test_shown_hole(&ctx).ok_or("step one should paint a spotlight cutout")?;
+    let expected = layout
+        .hole
+        .ok_or("step one should define a cutout around the target")?;
+    assert_eq!(
+        hole, expected,
+        "step one should draw a spotlight cutout around the Layout tab"
     );
     authoring::tests::tap(&ctx, &mut app, "Next")?;
     assert!(paints_text(&ctx, &mut app, "Show me")?, "step two title");
