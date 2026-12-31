@@ -363,6 +363,33 @@ pub(crate) fn text_strokes(
     strokes
 }
 
+/// Strokes for text on the back face, in the same top view coordinates.
+///
+/// The text fills the box that [`text_strokes`] would fill, mirrored left to
+/// right along its baseline, so it reads correctly from below.
+///
+/// # Rules
+/// - Anchor, size and rotation mean what they mean for [`text_strokes`].
+pub(crate) fn back_text_strokes(
+    text: &str,
+    at: Point,
+    size: f64,
+    rotation_deg: f64,
+) -> Vec<(Point, Point)> {
+    let advances = text.chars().count().saturating_sub(1) as f64;
+    let width = (advances * TEXT_ADVANCE + 0.6) * size;
+    let mirror = |p: Point| Point::new(at.x + width - (p.x - at.x), p.y);
+    let turn = |p: Point| {
+        Point::new(p.x - at.x, p.y - at.y)
+            .rotate(rotation_deg)
+            .offset(at)
+    };
+    text_strokes(text, at, size, 0.0)
+        .into_iter()
+        .map(|(a, b)| (turn(mirror(a)), turn(mirror(b))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,6 +433,28 @@ mod tests {
         let (start, end) = strokes[0];
         assert!((start.x - end.x).abs() < 0.001);
         assert!((start.y - end.y).abs() > 1.0);
+    }
+
+    #[test]
+    fn back_text_is_mirrored_inside_the_front_text_box() {
+        let at = Point::new(10.0, 10.0);
+        let front = text_strokes("L", at, 2.0, 0.0);
+        let back = back_text_strokes("L", at, 2.0, 0.0);
+        // The stem of an L moves from the left side of the cell to the right.
+        let stem = |strokes: &[(Point, Point)]| {
+            strokes
+                .iter()
+                .find(|(a, b)| (a.x - b.x).abs() < 1e-9)
+                .map(|(a, _)| a.x)
+        };
+        assert_eq!(stem(&front), Some(10.0));
+        assert_eq!(stem(&back), Some(11.2));
+        let turned = back_text_strokes("L", at, 2.0, 90.0);
+        assert!(
+            turned
+                .iter()
+                .all(|(a, b)| a.y >= 10.0 - 1e-9 && b.y >= 10.0 - 1e-9)
+        );
     }
 
     #[test]

@@ -829,7 +829,12 @@ pub(crate) fn silk_strokes(p: &Project, layer: Layer) -> (Vec<Stroke>, usize) {
             continue;
         }
         let width = (text.size * 0.12).clamp(0.1, 0.5);
-        let segs = silk_font::text_strokes(&text.text, text.position, text.size, text.rotation);
+        let draw = if layer == Layer::Front {
+            silk_font::text_strokes
+        } else {
+            silk_font::back_text_strokes
+        };
+        let segs = draw(&text.text, text.position, text.size, text.rotation);
         for (start, end) in segs {
             strokes.push(Stroke { start, end, width });
         }

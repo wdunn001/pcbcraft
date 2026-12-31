@@ -330,6 +330,7 @@ fn courtyard_screen_bounds(boxes: &(Vec<Pos2>, Vec<Pos2>)) -> Rect {
 }
 
 mod board_art;
+mod board_text;
 pub(crate) mod context;
 pub(crate) mod gestures;
 pub(crate) mod ghost;
@@ -964,6 +965,7 @@ impl App {
         graphic: &pcbcraft_library::Graphic,
         transform: (Point, f64),
         color: Color32,
+        back: bool,
     ) {
         let (origin, rotation) = transform;
         // Only the board view is y up; symbols and footprint previews stay as authored.
@@ -983,23 +985,30 @@ impl App {
             ..
         } = graphic
         {
+            let font = font_mm(size.y as f32, camera.zoom, false);
+            if camera.up {
+                board_text::paint(
+                    painter,
+                    rect,
+                    camera,
+                    board_text::Placement {
+                        anchor: put(*position),
+                        angle: angle + turn,
+                        hold: board_text::Hold::Center,
+                        back,
+                    },
+                    text,
+                    font,
+                    color,
+                );
+                return;
+            }
             let center = camera.screen(put(*position), rect);
-            let galley = painter.layout_no_wrap(
-                text.clone(),
-                font_mm(size.y as f32, camera.zoom, false),
-                color,
-            );
+            let galley = painter.layout_no_wrap(text.clone(), font, color);
             let top_left = Align2::CENTER_CENTER.anchor_size(center, galley.size()).min;
             painter.add(
                 egui::epaint::TextShape::new(top_left, galley, color).with_angle_and_anchor(
-                    camera.text_angle(
-                        (if camera.up {
-                            angle + turn
-                        } else {
-                            turn - angle
-                        })
-                        .to_radians(),
-                    ),
+                    camera.text_angle((turn - angle).to_radians()),
                     Align2::CENTER_CENTER,
                 ),
             );
@@ -1955,10 +1964,22 @@ impl App {
                         ring.push(ring[0]);
                         Self::push_art(painter, ring, stroke, dotted);
                     }
-                    pcbcraft_doc::ArtShape::Text { at, text, size, .. } => {
-                        painter.text(
-                            camera.screen(*at, rect),
-                            Align2::LEFT_TOP,
+                    pcbcraft_doc::ArtShape::Text {
+                        at,
+                        text,
+                        size,
+                        rotate,
+                    } => {
+                        board_text::paint(
+                            painter,
+                            rect,
+                            camera,
+                            board_text::Placement {
+                                anchor: *at,
+                                angle: *rotate,
+                                hold: board_text::Hold::TopLeft,
+                                back: layer.side == pcbcraft_doc::ArtSide::Bottom,
+                            },
                             text,
                             font_mm(*size as f32, camera.zoom, false),
                             colour,
@@ -2895,6 +2916,7 @@ impl App {
                     &g.primitive,
                     (c.position, c.rotation),
                     color,
+                    false,
                 );
             }
             for pin in library.definition.pins.iter().filter(|p| {
@@ -3425,7 +3447,15 @@ impl App {
                     } else {
                         g
                     };
-                    self.paint_graphic(painter, rect, camera, g, (f.position, f.rotation), color);
+                    self.paint_graphic(
+                        painter,
+                        rect,
+                        camera,
+                        g,
+                        (f.position, f.rotation),
+                        color,
+                        on_bottom,
+                    );
                 }
             } else if let Some((silk, _)) = boxes.as_ref().filter(|_| self.part_artwork_shown(f)) {
                 painter.add(egui::Shape::closed_line(
@@ -3480,23 +3510,11 @@ impl App {
                         if !label.is_empty() {
                             if pad.geometry.as_ref().is_some_and(|g| g.drill.is_some()) {
                                 // The drill hole fills the middle, so the
-                                // number sits beside the pad.
-                                // outline_points carries the pad offset, so
-                                // its own x extent measures from the part
-                                // origin rather than from this pad. Reading it
-                                // as a half width put every label a whole part
-                                // width away from the pad it names. The pad
-                                // offset comes back off here, and the part
-                                // rotation goes on, so the reach is the pad's
-                                // half width along the screen x axis.
-                                let reach = pad.outline_points().iter().fold(0.0f64, |m, q| {
-                                    m.max(
-                                        f.turn(Point::new(q.x - pad.offset.x, q.y - pad.offset.y))
-                                            .x
-                                            .abs(),
-                                    )
-                                }) as f32
-                                    * camera.zoom;
+                                // number sits beside the pad, clear of its
+                                // width as the view shows it.
+                                let reach = pad.outline_points().into_iter().fold(0.0, |m, q| {
+                                    (camera.screen(f.place(q), rect).x - center.x).abs().max(m)
+                                });
                                 painter.text(
                                     center + Vec2::new(reach + 4.0, 0.0),
                                     Align2::LEFT_CENTER,
@@ -3572,25 +3590,7 @@ impl App {
                 art.text.linear_multiply(silk_fade * lit),
             );
         }
-        for t in p.board.texts.iter().filter(|t| {
-            sub_on(t.layer, crate::layer_visibility::SubLayer::Text)
-                && sub_on(t.layer, crate::layer_visibility::SubLayer::Silk)
-        }) {
-            let at = camera.screen(t.position, rect);
-            let color = if t.layer == pcbcraft_doc::Layer::Front {
-                self.ink()
-            } else {
-                self.ink().gamma_multiply(0.75)
-            }
-            .linear_multiply(self.silk_view_alpha(t.layer != pcbcraft_doc::Layer::Front));
-            painter.text(
-                at,
-                Align2::LEFT_BOTTOM,
-                &t.text,
-                crate::fonts::scaled(false, (t.size as f32 * camera.zoom).max(1.0)),
-                color,
-            );
-        }
+        self.paint_board_texts(painter, rect, camera, p);
         self.draw_user_layers(painter, rect, camera, p);
         self.paint_board_graphics(painter, rect, camera, p);
         self.paint_rule_areas(painter, rect, camera, p);
@@ -3708,6 +3708,7 @@ mod library_render_tests {
                     &text,
                     (Point::default(), 45.0),
                     Color32::WHITE,
+                    false,
                 );
                 let body = pcbcraft_library::Graphic::Rectangle {
                     start: Point::new(-1.0, -1.0),
@@ -3723,6 +3724,7 @@ mod library_render_tests {
                     &body,
                     (Point::default(), 0.0),
                     Color32::WHITE,
+                    false,
                 );
             });
         });

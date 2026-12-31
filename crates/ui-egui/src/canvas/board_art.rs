@@ -38,9 +38,16 @@ impl App {
                     painter.add(egui::Shape::closed_line(points, stroke));
                 }
             } else if let Some(anchor) = g.points.first() {
-                painter.text(
-                    camera.screen(*anchor, rect),
-                    Align2::LEFT_TOP,
+                board_text::paint(
+                    painter,
+                    rect,
+                    camera,
+                    board_text::Placement {
+                        anchor: *anchor,
+                        angle: 0.0,
+                        hold: board_text::Hold::TopLeft,
+                        back: self.graphic_layer(g) != Layer::Front,
+                    },
                     &g.text,
                     text_style::font_mm(g.width as f32, camera.zoom, false),
                     color,

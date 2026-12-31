@@ -59,23 +59,31 @@ pub(super) fn paint(
             continue;
         };
         let [w, h] = tex.size();
-        let corner = Point::new(
-            reference.x + w as f64 * reference.scale,
-            reference.y + h as f64 * reference.scale,
-        );
-        let target = Rect::from_two_pos(
-            camera.screen(Point::new(reference.x, reference.y), rect),
-            camera.screen(corner, rect),
-        );
-        if !target.intersects(rect) {
+        let (x0, y0) = (reference.x, reference.y);
+        let x1 = x0 + w as f64 * reference.scale;
+        let y1 = y0 + h as f64 * reference.scale;
+        // The picture's first row is the upper edge: the larger y on the y-up board.
+        let (top, bottom) = if camera.up { (y1, y0) } else { (y0, y1) };
+        let tint = Color32::WHITE.gamma_multiply(reference.opacity as f32);
+        let mut mesh = egui::Mesh::with_texture(tex.id());
+        for (x, y, u, v) in [
+            (x0, top, 0.0, 0.0),
+            (x1, top, 1.0, 0.0),
+            (x0, bottom, 0.0, 1.0),
+            (x1, bottom, 1.0, 1.0),
+        ] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: camera.screen(Point::new(x, y), rect),
+                uv: Pos2::new(u, v),
+                color: tint,
+            });
+        }
+        if !mesh.calc_bounds().intersects(rect) {
             continue;
         }
-        painter.image(
-            tex.id(),
-            target,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE.gamma_multiply(reference.opacity as f32),
-        );
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        painter.add(egui::Shape::mesh(mesh));
     }
 }
 
