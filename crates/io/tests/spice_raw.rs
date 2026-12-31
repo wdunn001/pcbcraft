@@ -125,6 +125,20 @@ fn an_ac_sweep_reads_complex_values() -> Result<(), String> {
 }
 
 #[test]
+fn a_short_file_with_a_huge_point_count_is_refused() -> Result<(), String> {
+    use pcbcraft_io::MAX_POINTS;
+    let n_points = MAX_POINTS;
+    let text = format!(
+        "Title: generated\nPlotname: Transient Analysis\nFlags: real forward\nNo. Variables: 1\nNo. Points: {n_points}\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n"
+    );
+    match read_spice_raw(text.as_bytes()) {
+        Err(msg) if msg.contains("needs at least") => Ok(()),
+        Err(msg) => Err(format!("expected early Values line refusal, got: {msg}")),
+        Ok(_) => Err("a huge point count with one Values line was accepted".to_string()),
+    }
+}
+
+#[test]
 fn a_crlf_binary_header_reads_back() -> Result<(), String> {
     let bytes = load("op_point_binary.raw")?;
     let marker = b"\nBinary:\n";

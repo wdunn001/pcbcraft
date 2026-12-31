@@ -15,6 +15,7 @@
 //! - xtask/src/guide_check.rs
 //! - xtask/src/tooltips.rs
 //! - xtask/src/status_data.rs
+//! - xtask/src/status_refresh_doc.rs
 //! - xtask/src/status_git.rs
 //! - xtask/src/i18n.rs
 //! - xtask/src/a11y.rs
@@ -32,6 +33,7 @@ mod ci_select;
 mod commands;
 mod coverage;
 mod doc_check;
+mod doc_cosim_interface;
 mod doc_cosim_protocol;
 mod doc_hitl_serial_usb;
 mod doc_issue_refs;
@@ -46,6 +48,7 @@ mod packaging_id;
 mod release_signing;
 mod status_data;
 mod status_git;
+mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
@@ -398,13 +401,9 @@ fn test(without_stories: bool) -> Result<(), String> {
         if plan.full {
             doc.push("--workspace");
         } else {
+            let metadata = workspace_metadata()?;
             for package in &plan.packages {
-                if root()?
-                    .join("crates")
-                    .join(package.trim_start_matches("pcbcraft-"))
-                    .join("src/lib.rs")
-                    .is_file()
-                {
+                if package_has_lib_target(&metadata, package) {
                     doc.extend(["-p", package]);
                 }
             }
@@ -415,7 +414,9 @@ fn test(without_stories: bool) -> Result<(), String> {
     } else {
         run_env("cargo", &["test", "--workspace", "--locked"], &pinned)?
     }
-    shots_tests()?;
+    if plan.runs_shots_harness() {
+        shots_tests()?;
+    }
     datasheet_spike()
 }
 
@@ -928,6 +929,35 @@ fn deny() -> Result<(), String> {
     cargo(&["deny", "--workspace", "--all-features", "check"])
 }
 
+/// True when the named workspace package has a library target (doctests apply).
+fn package_has_lib_target(metadata: &serde_json::Value, package: &str) -> bool {
+    let Some(packages) = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    let Some(entry) = packages
+        .iter()
+        .find(|p| p.get("name").and_then(serde_json::Value::as_str) == Some(package))
+    else {
+        return false;
+    };
+    entry
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|target| {
+            target
+                .get("kind")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|kind| kind.as_str() == Some("lib"))
+        })
+}
+
 /// Reads `cargo metadata` for the workspace without dependencies.
 fn workspace_metadata() -> Result<serde_json::Value, String> {
     let output = Command::new("cargo")
@@ -1325,6 +1355,7 @@ fn lint_stage(args: &[String]) -> Result<(), String> {
         lint::timed("conflict-markers", || lint::conflict_markers(&root)),
         lint::timed("workflows", || lint::workflows(&root)),
         lint::timed("release-signing", || release_signing::run(&root)),
+        lint::timed("status-refresh-doc", || status_refresh_doc::run(&root)),
         lint::timed("ci-contract", || ci_contract::check(&root)),
         lint::timed("releasing-guide", || lint::releasing_guide(&root)),
         lint::timed("fmt", fmt),
@@ -1576,6 +1607,27 @@ fn collect_rs(base: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Resul
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod doctest_package_tests {
+    use super::package_has_lib_target;
+
+    const METADATA: &str = r#"{"packages":[
+        {"name":"pcbcraft-web","targets":[{"kind":["lib"]},{"kind":["bin"]}]},
+        {"name":"pcbcraft-cli","targets":[{"kind":["bin"]}]},
+        {"name":"pcbcraft-engine","targets":[{"kind":["lib"]}]}
+    ]}"#;
+
+    #[test]
+    fn partial_plans_include_apps_with_a_library_target() -> Result<(), String> {
+        let metadata: serde_json::Value =
+            serde_json::from_str(METADATA).map_err(|e| e.to_string())?;
+        assert!(package_has_lib_target(&metadata, "pcbcraft-web"));
+        assert!(!package_has_lib_target(&metadata, "pcbcraft-cli"));
+        assert!(package_has_lib_target(&metadata, "pcbcraft-engine"));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 //! - One call reads the first plot only; further plots in the file are ignored.
 //!   Complex plots store `re,im` in ASCII and pairs of doubles in binary.
 //! - `MAX_RAW_BYTES`, `MAX_HEADER_LINES`, `MAX_VARIABLES` and `MAX_POINTS` bound input.
+//! - ASCII `Values:` columns reserve capacity only after the section has enough lines.
 //!
 //! # Dependencies
 //! - crates/sim/src/wave.rs (`MAX_SAMPLES`)
@@ -307,6 +308,15 @@ fn read_ascii_values(
     n_points: usize,
     complex: bool,
 ) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let need_lines = n_points
+        .checked_mul(n_vars)
+        .ok_or("the Values point and variable counts overflow".to_string())?;
+    let have_lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+    if have_lines < need_lines {
+        return Err(format!(
+            "the Values section has {have_lines} lines but needs at least {need_lines} for {n_points} points and {n_vars} variables"
+        ));
+    }
     let mut columns = vec![Vec::with_capacity(n_points); n_vars];
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     for point in 0..n_points {

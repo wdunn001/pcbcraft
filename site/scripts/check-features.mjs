@@ -97,6 +97,15 @@ test('net_class_decoupling_limit_doc_matches_the_field', () => {
   );
 });
 
+test('library_part_3d_doc_matches_the_viewport', () => {
+  const text = readFileSync(here('../../docs/page-layouts.md'), 'utf8');
+  const library = text.slice(text.indexOf('### Library'), text.indexOf('### Schematic'));
+  assert.ok(
+    library.includes('view-only gold outline edge') && library.includes('soft ground shadow'),
+    'page-layouts Library should say the part 3D viewport has the edge and shadow',
+  );
+});
+
 test('a_default_value_gets_no_badge', () => {
   const none = { state: null, maturity: null, proof: null };
   assert.deepEqual(badgeLabelsForFeature({ state: 'unlinked', maturity: 'alpha', proof: 'no-test' }), none);

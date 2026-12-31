@@ -57,6 +57,7 @@ pub mod part_archive;
 pub mod part_draft;
 pub mod part_import;
 pub mod part_match;
+pub mod part_model;
 mod part_record_validation;
 pub mod part_search;
 pub mod part_services;
@@ -120,8 +121,9 @@ pub mod vendor_fields;
 pub use builtin_part::{
     BuiltinPartListing, CitedHole, CitedPad, GeneratedBuiltinPart, LandBasis, LandPattern,
     LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, builtin_part_pin_pad_valid,
-    catalog_listings, generate_builtin_part, library_listings, listing_for, load_builtin,
-    parse_part_file, validate_part_file,
+    catalog_listings, generate_builtin_catalog_part, generate_builtin_from_listing,
+    generate_builtin_part, library_listings, listing_for, load_builtin, parse_part_file,
+    validate_part_file,
 };
 pub use connector_parametric::{
     ConnectorParametricSpec, PARAMETRIC_MODEL_PATH, body_fits_courtyard, housing_length_mm,

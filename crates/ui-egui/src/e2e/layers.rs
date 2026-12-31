@@ -100,7 +100,7 @@ fn type_tree(ctx: &egui::Context, app: &mut App, text: &str) {
     frame(ctx, app, vec![], egui::Modifiers::NONE);
 }
 
-/// One frame with a key press and the text event a real key also sends.
+/// One frame with a key press and the text event a real key also sends, then a release.
 fn key_press_with_text(ctx: &egui::Context, app: &mut App, which: egui::Key, text: &str) {
     frame(
         ctx,
@@ -117,7 +117,18 @@ fn key_press_with_text(ctx: &egui::Context, app: &mut App, which: egui::Key, tex
         ],
         egui::Modifiers::NONE,
     );
-    key(ctx, app, which);
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::Key {
+            key: which,
+            physical_key: Some(which),
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        egui::Modifiers::NONE,
+    );
 }
 
 #[test]
@@ -208,7 +219,7 @@ fn a_newcomer_toggles_a_layer_with_the_keyboard() -> Result<(), String> {
         "the top layer starts visible"
     );
     focus_tree_row(&ctx, &mut app, "side:top");
-    key(&ctx, &mut app, egui::Key::Space);
+    key_press_with_text(&ctx, &mut app, egui::Key::Space, " ");
     assert!(
         app.preferences
             .hidden_layers
@@ -217,7 +228,7 @@ fn a_newcomer_toggles_a_layer_with_the_keyboard() -> Result<(), String> {
         "Space hides the top layer row: {}",
         app.message
     );
-    key(&ctx, &mut app, egui::Key::Space);
+    key_press_with_text(&ctx, &mut app, egui::Key::Space, " ");
     assert!(
         !app.preferences
             .hidden_layers
@@ -227,13 +238,13 @@ fn a_newcomer_toggles_a_layer_with_the_keyboard() -> Result<(), String> {
         app.message
     );
     focus_tree_row(&ctx, &mut app, "side:top/copper");
-    key(&ctx, &mut app, egui::Key::L);
+    key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
     assert!(
         app.tree.locked.contains("copper:front"),
         "L locks the tracks row from the keyboard: {}",
         app.message
     );
-    key(&ctx, &mut app, egui::Key::L);
+    key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
     assert!(
         !app.tree.locked.contains("copper:front"),
         "L again unlocks the row: {}",
@@ -300,7 +311,17 @@ fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     focus_tree_row(&ctx, &mut app, "side:top");
     let before = app.tree.cursor.clone();
+    assert!(
+        !app.tree.locked.contains("copper:front"),
+        "the top layer starts unlocked: {}",
+        app.message
+    );
     key_press_with_text(&ctx, &mut app, egui::Key::L, "l");
+    assert!(
+        app.tree.locked.contains("copper:front"),
+        "L locks the layer on the first press with a text event: {}",
+        app.message
+    );
     assert_eq!(
         app.tree.cursor, before,
         "L must not jump to the next label starting with l: {}",
@@ -308,7 +329,14 @@ fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
     );
     focus_tree_row(&ctx, &mut app, "side:top/copper");
     let before = app.tree.cursor.clone();
+    assert_eq!(app.focus_layer, None, "nothing is focused yet");
     key_press_with_text(&ctx, &mut app, egui::Key::F, "f");
+    assert_eq!(
+        app.focus_layer.as_deref(),
+        Some("copper:front"),
+        "F focuses the layer on the first press with a text event: {}",
+        app.message
+    );
     assert_eq!(
         app.tree.cursor, before,
         "F must not jump to the next label starting with f: {}",
@@ -316,7 +344,23 @@ fn layer_shortcuts_ignore_the_matching_text_event() -> Result<(), String> {
     );
     focus_tree_row(&ctx, &mut app, "side:top");
     let before = app.tree.cursor.clone();
+    assert!(
+        !app.preferences
+            .hidden_layers
+            .iter()
+            .any(|h| h == "group:side:top"),
+        "the top layer group starts visible: {}",
+        app.message
+    );
     key_press_with_text(&ctx, &mut app, egui::Key::Space, " ");
+    assert!(
+        app.preferences
+            .hidden_layers
+            .iter()
+            .any(|h| h == "group:side:top"),
+        "Space hides the layer on the first press with a text event: {}",
+        app.message
+    );
     assert_eq!(
         app.tree.cursor, before,
         "Space must not feed the type-ahead buffer: {}",

@@ -550,6 +550,73 @@ mod tests {
     }
 
     #[test]
+    fn sim_dc_solves_zero_inductor_as_short() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"0R","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"L1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"L1","pin":"2"},{"reference":"R1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "L1", "L", "")?;
+        stamp(&mut s, "R1", "R", "")?;
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let nets = out["result"]["nets"].as_array().ok_or_else(missing)?;
+        let vcc = nets
+            .iter()
+            .find(|n| n["name"] == "VCC")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        let mid = nets
+            .iter()
+            .find(|n| n["name"] == "MID")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        if (vcc - mid).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "0 V across L1 wanted equal VCC and MID, got {vcc} and {mid}"
+            )));
+        }
+        if (mid - 10.0).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "wanted 10 V after the zero inductor short, got {mid} V on MID"
+            )));
+        }
+        let why = pcbcraft_io::spice_netlist(&s.project)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        if !why.contains("L1") {
+            return Err(Error::Invalid(format!(
+                "spice export should still refuse zero L1, got: {why}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sim_dc_solves_when_a_ferrite_has_no_readable_inductance() -> Result<(), Error> {
         let mut s = Session::default();
         s.execute("net.create", json!({"name":"GND"}), None)?;

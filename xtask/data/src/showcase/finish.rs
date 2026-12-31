@@ -21,7 +21,10 @@ fn closed_rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Value> {
     vec![pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1), pt(x0, y0)]
 }
 
-/// Mounting holes, a lanyard cutout and assembly marks.
+/// Mounting holes and assembly marks.
+///
+/// # Do not
+/// - Add a cut-out or a cut layer that nothing on the board needs.
 pub fn fittings(g: &mut Gen) -> Res<()> {
     for (x, y) in [(2.8, 2.8), (69.2, 2.8), (2.8, 57.2), (69.2, 57.2)] {
         g.cmd(
@@ -29,10 +32,6 @@ pub fn fittings(g: &mut Gen) -> Res<()> {
             json!({"position": pt(x, up(y)), "diameter": 2.2}),
         )?;
     }
-    g.cmd(
-        "board.cutout.add",
-        json!({"center": pt(42.0, up(57.3)), "radius": 1.5}),
-    )?;
     for (x, y) in [(14.0, 57.0), (57.0, 57.2), (69.4, 22.0)] {
         g.cmd(
             "board.fiducial_place",
@@ -130,32 +129,17 @@ pub fn planes(g: &mut Gen) -> Res<()> {
         println!("no plane via: {f}");
     }
     let outline = board::closed_ring(0.5);
-    let hole = |r: f64| -> Vec<Value> {
-        (0..=16)
-            .map(|i| {
-                let a = f64::from(i % 16) * std::f64::consts::TAU / 16.0;
-                pt(
-                    ((42.0 + r * a.cos()) * 1000.0).round() / 1000.0,
-                    up(57.3 + r * a.sin()),
-                )
-            })
-            .collect()
-    };
-    let z = zone(g, "In1.Cu", "GND", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
+    zone(g, "In1.Cu", "GND", outline.clone())?;
     // The sensor rail is an island of the inner power layer; the main 3V3 pour
     // leaves a gap round it.
     let rail = |grow: f64| -> Vec<Value> {
         closed_rect(61.9 - grow, up(48.6 + grow), 70.6 + grow, up(3.4 - grow))
     };
     let z = zone(g, "In2.Cu", "3V3", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
     g.cmd("zone.cutout", json!({"zone": z, "outline": rail(0.5)}))?;
     zone(g, "In2.Cu", "3V3S", rail(0.0))?;
-    let back = zone(g, "B.Cu", "GND", outline.clone())?;
-    g.cmd("zone.cutout", json!({"zone": back, "outline": hole(2.2)}))?;
-    let z = zone(g, "F.Cu", "GND", outline)?;
-    g.cmd("zone.cutout", json!({"zone": z, "outline": hole(2.2)}))?;
+    zone(g, "B.Cu", "GND", outline.clone())?;
+    zone(g, "F.Cu", "GND", outline)?;
     for round in 0..4 {
         let mut any = false;
         for net in ["GND", "3V3", "3V3S"] {
@@ -443,7 +427,7 @@ pub fn decoupling_ground_vias(g: &mut Gen) -> Res<()> {
     Err("decoupling ground vias did not clear after 8 rounds".into())
 }
 
-/// Silkscreen, the logo layer and the cut line.
+/// Silkscreen and the logo layer.
 pub fn artwork(g: &mut Gen) -> Res<()> {
     for (text, x, y, size) in [
         ("SENSOR NODE", 2.5, 22.5, 1.2),
@@ -477,23 +461,6 @@ pub fn artwork(g: &mut Gen) -> Res<()> {
         g.cmd(
             "board.layer_poly_add",
             json!({"layer": logo, "points": pts}),
-        )?;
-    }
-    let cut = g.cmd(
-        "board.layer_add",
-        json!({"name": "Cut line", "kind": "cut"}),
-    )?["id"]
-        .as_u64()
-        .ok_or("layer id")?;
-    for ((x1, y1), (x2, y2)) in [
-        ((3.0, 20.5), (15.5, 20.5)),
-        ((15.5, 20.5), (15.5, 41.5)),
-        ((15.5, 41.5), (3.0, 41.5)),
-        ((3.0, 41.5), (3.0, 20.5)),
-    ] {
-        g.cmd(
-            "board.layer_line_add",
-            json!({"layer": cut, "x1": x1, "y1": up(y1), "x2": x2, "y2": up(y2)}),
         )?;
     }
     Ok(())

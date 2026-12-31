@@ -248,6 +248,24 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
         )?,
         "each multi-template export button says export and names the template"
     );
+    let tsv_at = multi_template_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Tab-separated pin map for tooling",
+    )?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, tsv_at, "pin-map.tsv")?,
+        "hovering the first export button names the template output file in its tooltip"
+    );
+    let csv_at = multi_template_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Comma-separated pin map for spreadsheets",
+    )?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, csv_at, "pin-map.csv")?,
+        "hovering the second export button names the template output file in its tooltip"
+    );
     authoring::tests::tap(
         &ctx,
         &mut app,

@@ -3,8 +3,8 @@
 //! # Rules
 //! - Values are parsed numbers in plain exponent form (`1e-06`); stored text is never copied.
 //! - One comment per node maps its number to the net name.
-//! - A waveform is written as `PWL`, `PULSE` or `SIN`; a step at `at` is
-//!   `PWL(at before at+1e-12 after)`.
+//! - A waveform is written as `PWL`, `PULSE` or `SIN`; a step at `at` is a
+//!   four-point `PWL` whose second time is strictly after the first in text.
 //! - The transient card is `.tran step stop`, before `.END`. Lines end with LF.
 //! - The golden file is crates/io/tests/fixtures/sim/rc_step.cir.
 //!
@@ -19,6 +19,27 @@ use pcbcraft_sim::{Element, Netlist, Pulse, Sine, SourceWave};
 
 /// Seconds after a step time where the next level starts in written `PWL`.
 const STEP_EDGE_S: f64 = 1e-12;
+
+/// Second time in a step `PWL`, always strictly later than `at` once formatted.
+///
+/// # Rules
+/// - Prefer `at + STEP_EDGE_S` when that adds time and formats to a different string.
+/// - Otherwise advance by the next representable `f64` until the formatted time changes.
+fn step_pwl_second_time(at: f64) -> f64 {
+    let preferred = at + STEP_EDGE_S;
+    if preferred > at && spice_number(preferred) != spice_number(at) {
+        return preferred;
+    }
+    let mut t = if preferred > at {
+        preferred
+    } else {
+        at.next_up()
+    };
+    while spice_number(t) == spice_number(at) {
+        t = t.next_up();
+    }
+    t
+}
 
 /// The transient analysis card of a netlist, in seconds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +86,7 @@ fn write_wave(wave: &SourceWave) -> String {
             "PWL({} {} {} {})",
             spice_number(*at),
             spice_number(*before),
-            spice_number(*at + STEP_EDGE_S),
+            spice_number(step_pwl_second_time(*at)),
             spice_number(*after),
         ),
         SourceWave::Pulse(Pulse {

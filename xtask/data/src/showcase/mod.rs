@@ -767,7 +767,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xd9b8_ac68_a2d5_556f, 108_993),
+            (0x655b_123e_0082_8647, 107_100),
             "the schematic drawing changed the board"
         );
         Ok(())
@@ -916,6 +916,26 @@ mod tests {
         Ok(())
     }
 
+    /// A machine follows every cut-out and cut layer, so the sample holds none
+    /// that the board does not need.
+    fn showcase_has_no_cuts_inside_the_outline() -> Result<(), String> {
+        let b = &shared()?.board;
+        assert!(b.cutouts.is_empty(), "cut-outs: {:?}", b.cutouts);
+        let cut: Vec<&str> = b
+            .user_layers
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.kind,
+                    pcbcraft_doc::ArtKind::Cut | pcbcraft_doc::ArtKind::Perforation
+                )
+            })
+            .map(|l| l.name.as_str())
+            .collect();
+        assert!(cut.is_empty(), "cut layers: {cut:?}");
+        Ok(())
+    }
+
     fn showcase_copper_runs_at_multiples_of_45_degrees() -> Result<(), String> {
         for t in &shared()?.board.tracks {
             let (dx, dy) = ((t.end.x - t.start.x).abs(), (t.end.y - t.start.y).abs());
@@ -951,6 +971,7 @@ mod tests {
         showcase_board_counts_are_stable()?;
         showcase_copper_runs_at_multiples_of_45_degrees()?;
         showcase_labels_do_not_overlap()?;
+        showcase_has_no_cuts_inside_the_outline()?;
         Ok(())
     }
 }

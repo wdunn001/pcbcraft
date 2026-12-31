@@ -852,11 +852,11 @@ impl App {
             return self.import_archive_file(d.picked.as_ref(), path);
         }
         if let Some((name, bytes)) = &d.picked
-            && crate::library_drop::is_binary_library_file(name)
+            && crate::library_drop::is_noted_library_file(name)
         {
             return self.import_binary_library(name, bytes, None);
         }
-        if crate::library_drop::is_binary_library_file(path) && !self.host.takes_bytes() {
+        if crate::library_drop::is_noted_library_file(path) && !self.host.takes_bytes() {
             return self.import_binary_library_path(path);
         }
         let (name, mut params) = if let Some((name, bytes)) = &d.picked {

@@ -1,5 +1,6 @@
-//! A newcomer opens the showcase board and can select, edit and delete its
-//! cut-out and mounting holes from the Layers tree, and undo the deletes.
+//! A newcomer opens the showcase board and can select, edit and delete a
+//! cut-out and its mounting holes from the Layers tree, and undo the deletes.
+//! The sample holds no cut-out of its own, so each story cuts one first.
 
 use super::super::*;
 use super::support::*;
@@ -14,6 +15,15 @@ fn showcase_layout() -> Result<(egui::Context, App), String> {
     authoring::tests::tap(&ctx, &mut app, "Showcase board")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.change_tab(Tab::Pcb);
+    assert!(
+        app.tool_call(
+            "board.cutout.add",
+            json!({"center": {"x": 42.0, "y": 2.7}, "radius": 1.5}),
+        ),
+        "a round cut-out is accepted: {}",
+        app.message
+    );
+    app.refresh();
     app.region().left_tab = "layers".to_owned();
     app.tree.expanded.insert("edge".to_owned());
     app.tree.expanded.insert("drills".to_owned());

@@ -8,7 +8,8 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, HtmlInputElement, Url};
 
 /// Design, library and baseline pickers. A picked PDF opens in the datasheet reader.
-const OPEN_ACCEPT: &str = ".pcbcraft,.zip,.pcbcraft-lib,.kicad_sym,.kicad_mod,.schlib,.pcblib,.pdf";
+const OPEN_ACCEPT: &str =
+    ".pcbcraft,.zip,.pcbcraft-lib,.kicad_sym,.kicad_mod,.schlib,.pcblib,.xml,.pdf";
 
 thread_local! {
     static PENDING_OPEN: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };

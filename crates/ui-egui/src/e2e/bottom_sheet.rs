@@ -4,6 +4,7 @@ use super::super::bottom_sheet::SheetTab;
 use super::super::*;
 use super::layers::pcb_app;
 use super::support::*;
+use crate::ui_kit::rows::{self, OutputLineStatus};
 use pcbcraft_assistant::Item;
 use pcbcraft_doc::Id;
 
@@ -147,6 +148,15 @@ fn frame_paints(output: &egui::FullOutput, needle: &str) -> bool {
     })
 }
 
+fn frame_paints_status_icon(output: &egui::FullOutput) -> bool {
+    output.shapes.iter().any(|shape| {
+        matches!(
+            &shape.shape,
+            egui::Shape::Circle(c) if c.stroke.width > 0.0 && c.radius >= 3.0
+        )
+    })
+}
+
 /// Stale artifacts and a folder unique to `tag` for parallel sheet output stories.
 /// `copper_count` gerber plots are queued before a placement file written last.
 fn sheet_output_run_fixtures(
@@ -223,6 +233,41 @@ fn a_newcomer_keeps_the_bottom_sheet_collapsed_after_reopening_the_app() -> Resu
         again.region().bottom_tab,
         "console",
         "the tab choice should stay when the sheet is folded"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_a_time_and_status_on_each_output_line() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (ids, dir) = sheet_output_run_fixtures(&mut app, "log-stamp", 1)?;
+    app.begin_sheet_output_run(ids, dir.clone());
+    assert!(
+        waits_until(&ctx, &mut app, |a| {
+            a.sheet.output_run.is_none() && !a.sheet.output_lines.is_empty()
+        }),
+        "the run finishes and leaves one log line"
+    );
+    let (at_secs, status, line_text) = {
+        let line = app.sheet.output_lines.last().ok_or("no output line")?;
+        (line.at_secs, line.status, line.text.to_string())
+    };
+    assert_eq!(status, OutputLineStatus::Ok, "a finished run is marked ok");
+    let stamp = rows::output_line_time_hhmm(at_secs);
+    app.open_sheet(SheetTab::Output);
+    settle(&ctx, &mut app);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        frame_paints(&output, &stamp),
+        "the Output tab paints the line time {stamp}"
+    );
+    assert!(
+        frame_paints(&output, &line_text),
+        "the Output tab paints the run message"
+    );
+    assert!(
+        frame_paints_status_icon(&output),
+        "the Output tab paints a status icon on the log line"
     );
     Ok(())
 }

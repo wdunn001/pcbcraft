@@ -796,7 +796,8 @@ impl Catalog {
     /// Millimetres use three decimals with trailing zeros dropped. Mils keep
     /// at least two decimals below ten and at least one above. Inches keep at
     /// least five decimals below one hundredth and at least three above, so
-    /// narrow tracks do not all read as `0.005 in`.
+    /// narrow tracks do not all read as `0.005 in`. Minimum fraction digits
+    /// follow the value after rounding at the format precision, not before.
     ///
     /// # Dependencies
     /// `trim_fraction_zeros` for the numeric body.
@@ -810,8 +811,10 @@ impl Catalog {
             "mm" => (value_mm, "unit.mm", "mm"),
             _ => (value_mm, "unit.mm", "mm_unknown"),
         };
-        let (max_places, min_fraction) = length_fraction_limits(kind, value);
-        let body = trim_fraction_zeros(format!("{value:.max_places$}"), min_fraction);
+        let max_places = length_max_fraction_digits(kind);
+        let rounded = round_length_for_display(value, max_places);
+        let min_fraction = length_min_fraction_digits(kind, rounded);
+        let body = trim_fraction_zeros(format!("{rounded:.max_places$}"), min_fraction);
         format!("{body} {}", self.get(key))
     }
 
@@ -830,21 +833,36 @@ impl Catalog {
     }
 }
 
-/// Max fraction digits to format, and the minimum to keep after trimming.
-fn length_fraction_limits(unit: &str, value_in_unit: f64) -> (usize, usize) {
+/// Max fraction digits when formatting a length in `unit`.
+fn length_max_fraction_digits(unit: &str) -> usize {
     match unit {
-        "mil" => {
-            let min = usize::from(value_in_unit.abs() < 10.0) + 1;
-            (3, min)
-        }
-        "inch" => {
-            let min = if value_in_unit.abs() < 0.01 { 5 } else { 3 };
-            (6, min)
-        }
-        "mm" => (3, 0),
-        "mm_unknown" => (3, 3),
-        _ => (3, 0),
+        "mil" | "mm" | "mm_unknown" => 3,
+        "inch" => 6,
+        _ => 3,
     }
+}
+
+/// Minimum fraction digits to keep after trimming, from the rounded display value.
+fn length_min_fraction_digits(unit: &str, rounded_in_unit: f64) -> usize {
+    match unit {
+        "mil" => usize::from(rounded_in_unit.abs() < 10.0) + 1,
+        "inch" => {
+            if rounded_in_unit.abs() < 0.01 {
+                5
+            } else {
+                3
+            }
+        }
+        "mm" => 0,
+        "mm_unknown" => 3,
+        _ => 0,
+    }
+}
+
+/// Round `value` to `places` fractional digits for length display.
+fn round_length_for_display(value: f64, places: usize) -> f64 {
+    let factor = 10_f64.powi(places as i32);
+    (value * factor).round() / factor
 }
 
 /// Drop trailing fractional zeros, but never below `min_fraction` digits.
@@ -1591,6 +1609,34 @@ mod tests {
         let c = Catalog::english();
         assert_eq!(c.format_length(0.127, "inch"), "0.00500 in");
         assert_eq!(c.format_length(0.127, "mil"), "5.00 mil");
+    }
+
+    #[test]
+    fn nine_point_nine_nine_nine_mil_displays_as_ten_point_zero_mil() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.9999 * 0.0254, "mil"), "10.0 mil");
+    }
+
+    #[test]
+    fn sub_threshold_mil_values_keep_two_decimals_after_rounding() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.994 * 0.0254, "mil"), "9.994 mil");
+        assert_eq!(c.format_length(9.999 * 0.0254, "mil"), "9.999 mil");
+    }
+
+    #[test]
+    fn inch_value_rounding_up_to_zero_point_zero_one_displays_as_zero_point_zero_one() {
+        let c = Catalog::english();
+        let mm = 0.00999995 * 25.4;
+        assert_eq!(c.format_length(mm, "inch"), "0.010 in");
+    }
+
+    #[test]
+    fn just_below_mil_and_inch_thresholds() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.999 * 0.0254, "mil"), "9.999 mil");
+        let mm = 0.009999 * 25.4;
+        assert_eq!(c.format_length(mm, "inch"), "0.009999 in");
     }
 
     #[test]
@@ -2661,14 +2707,31 @@ fn inspector(ui: &mut egui::Ui) {
         ])
     }
 
+    fn contributing_build_report_template(text: &str) -> Result<&str, String> {
+        const OPEN: &str = "Do not repeat it in an issue comment. Format:\n\n```markdown\n";
+        let start = text
+            .find(OPEN)
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template opener".to_string())?
+            + OPEN.len();
+        let rest = &text[start..];
+        let end = rest
+            .find("\n```\n")
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template closer".to_string())?;
+        Ok(&rest[..end])
+    }
+
     #[test]
     fn build_report_docs_name_en_json_not_en_txt() -> Result<(), String> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTRIBUTING.md");
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("read CONTRIBUTING.md: {e}"))?;
         if !text.contains("crates/text/strings/en.json") || !text.contains("not `en.txt`") {
+            return Err("CONTRIBUTING should name en.json and warn against en.txt".to_string());
+        }
+        let template = contributing_build_report_template(&text)?;
+        if template.contains("crates/text/strings/en.json") || template.contains("not `en.txt`") {
             return Err(
-                "CONTRIBUTING build report should name en.json and warn against en.txt".to_string(),
+                "en.json guidance must sit outside the build report template fence".to_string(),
             );
         }
         Ok(())

@@ -44,7 +44,9 @@ pub enum HttpError {
 /// - crates/library/tests/sources_mouser.rs (`Capture`, test only)
 /// - crates/ui-egui/src/e2e/digikey.rs (test only)
 /// - crates/ui-egui/src/e2e/distributor_place.rs (test only)
+/// - crates/ui-egui/src/e2e/inventree.rs (test only)
 /// - crates/ui-egui/src/e2e/part_draft.rs (test only)
+/// - crates/ui-egui/src/e2e/part_db.rs (test only)
 ///
 /// # Do not
 /// - Add a method without a default unless every listed implementation is updated.

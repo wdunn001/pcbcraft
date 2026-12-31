@@ -2,6 +2,7 @@
 //!
 //! # Rules
 //! - The header is `time (s)` then `name (unit)` per waveform; one row per sample.
+//! - A unit ` (` sequence is written as word-joiner plus `(`; names are not encoded.
 //! - All waveforms of a file share one time axis; a writer refuses a set that does not.
 //! - Numbers have 10 significant digits in exponent form (`1.000000000e-3`) with a dot.
 //!   A write then read round trip keeps each sample within 1e-9 relative of the original.
@@ -94,7 +95,10 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
     Ok(set)
 }
 
+const UNIT_SPACE_OPEN: &str = "\u{2060}(";
+
 fn wave_header_label(name: &str, unit: &str) -> String {
+    let unit = unit.replace(" (", UNIT_SPACE_OPEN);
     format!("{name} ({unit})")
 }
 
@@ -114,8 +118,8 @@ fn parse_wave_header(cell: &str) -> Result<(String, String), String> {
         return Err(format!("column {cell} is not name (unit)"));
     }
     let name = cell[..open].to_string();
-    let unit = cell[open + 2..cell.len() - 1].to_string();
-    if name.is_empty() || unit.is_empty() {
+    let unit = cell[open + 2..cell.len() - 1].replace(UNIT_SPACE_OPEN, " (");
+    if name.is_empty() {
         return Err(format!("column {cell} is not name (unit)"));
     }
     Ok((name, unit))

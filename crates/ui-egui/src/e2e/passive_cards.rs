@@ -299,3 +299,49 @@ fn a_newcomer_places_both_inductor_pinouts_as_separate_library_symbols() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_types_an_inductor_rating_picks_package_and_decade_places_on_the_board_and_undoes()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    settle(&ctx, &mut app);
+    open_card(&ctx, &mut app, "Inductor generator")?;
+    press(&ctx, &mut app, "Button E24")?;
+    press(&ctx, &mut app, "Button 0805")?;
+    press(&ctx, &mut app, "Button 1 uH")?;
+    press(&ctx, &mut app, "Button 2.2 uH")?;
+    type_into(&ctx, &mut app, "textinput:# A", "2 A")?;
+    settle(&ctx, &mut app);
+    let made = generate_inductor(
+        ESeries::E24,
+        2.2e-6,
+        "0805",
+        5,
+        "2 A",
+        InductorPinout::Pin1AtPad1,
+    )?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, &format!("Makes {}, 2.2 uH, 2 A", made.mpn))?,
+        "the form shows the part number, value and typed current rating"
+    );
+    let parts = app.project.components.len();
+    let feet = app.project.board.footprints.len();
+    tap_id(&ctx, &mut app, "button:Place on board")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), parts + 1, "{}", app.message);
+    assert_eq!(app.project.board.footprints.len(), feet + 1);
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "2.2 uH");
+    let field = placed
+        .fields
+        .iter()
+        .find(|f| f.key == "Current rating")
+        .ok_or("current rating field was stored")?;
+    assert_eq!(field.value, "2 A");
+    undo(&mut app)?;
+    assert_eq!(app.project.components.len(), parts);
+    assert_eq!(app.project.board.footprints.len(), feet);
+    Ok(())
+}

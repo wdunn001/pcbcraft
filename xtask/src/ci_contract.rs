@@ -5,7 +5,9 @@
 //! - `ci.yml` ends with one aggregating job named `CI result`.
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
+//! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
 //! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy`; comment lines do not count.
+//! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -55,9 +57,11 @@ pub fn check(root: &Path) -> Result<(), String> {
     draft_tag_release(&release_yml)?;
     local_toolchain_lists_clippy(root)?;
     standalone_test_packages_file(root)?;
+    site_screenshot_doc(&ci_doc)?;
+    guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
-        "ci-contract: gate, nightly packages, screenshots, draft release and local toolchain match docs"
+        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc and local toolchain match docs"
     );
     Ok(())
 }
@@ -88,6 +92,30 @@ fn standalone_test_packages_file(root: &Path) -> Result<(), String> {
             "{STANDALONE_PACKAGES_FILE} ({from_file:?}) must match ci_select::STANDALONE_TEST_PACKAGES ({from_rust:?})"
         ))
     }
+}
+
+/// The workflow must treat guide and shot paths like `Plan::guide`, not as documentation-only.
+fn guide_test_paths_in_changes(ci_yml: &str) -> Result<(), String> {
+    let needle = "^docs/(guide|shots)/";
+    if !ci_yml.contains(needle) {
+        let prefixes: Vec<&str> = crate::ci_select::GUIDE_TEST_PREFIXES.to_vec();
+        return Err(format!(
+            "{GATE_WORKFLOW} must enable Rust stages for paths under {}",
+            prefixes.join(" or ")
+        ));
+    }
+    for prefix in crate::ci_select::GUIDE_TEST_PREFIXES {
+        let segment = prefix
+            .strip_prefix("docs/")
+            .and_then(|rest| rest.strip_suffix('/'))
+            .ok_or_else(|| format!("unexpected guide prefix: {prefix}"))?;
+        if !ci_yml.contains(segment) {
+            return Err(format!(
+                "{GATE_WORKFLOW} must mention `{segment}` so {prefix} changes run the guide tests"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn gate_job(ci_yml: &str) -> Result<(), String> {
@@ -154,6 +182,18 @@ fn nightly_packages(nightly_yml: &str) -> Result<(), String> {
     } else {
         Err(format!(
             "{NIGHTLY_WORKFLOW} must call {DIST_WORKFLOW} for platform packages"
+        ))
+    }
+}
+
+/// The CI doc must describe the headless site reshoot script, not the old xvfb capture flow.
+fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
+    const RESHOOT: &str = "site/scripts/reshoot.sh";
+    if ci_doc.contains(RESHOOT) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
         ))
     }
 }
@@ -271,7 +311,7 @@ fn components_array_lists_clippy(array_text: &str) -> bool {
                 .trim_start_matches('[')
                 .trim_end_matches(']')
                 .trim()
-                .trim_matches('"');
+                .trim_matches(&['"', '\''][..]);
             if token == "clippy" {
                 return true;
             }
@@ -325,6 +365,12 @@ mod tests {
     #[test]
     fn pipeline_contract_holds_on_this_repository() -> Result<(), String> {
         check(&fixture_root())
+    }
+
+    #[test]
+    fn changes_must_enable_rust_for_guide_test_paths() -> Result<(), String> {
+        let root = fixture_root();
+        guide_test_paths_in_changes(&read(&root, GATE_WORKFLOW)?)
     }
 
     #[test]
@@ -389,8 +435,26 @@ mod tests {
     }
 
     #[test]
-    fn parses_clippy_in_a_one_line_components_array_literal() {
+    fn single_quoted_clippy_component_is_accepted() {
+        assert!(components_array_lists_clippy("['clippy']"));
+    }
+
+    #[test]
+    fn double_quoted_clippy_component_is_still_accepted() {
         assert!(components_array_lists_clippy("[\"clippy\"]"));
+    }
+
+    #[test]
+    fn commented_out_clippy_component_is_still_refused() {
+        assert!(!components_array_lists_clippy(
+            "[\n  \"rustfmt\",\n  # \"clippy\",\n]"
+        ));
+    }
+
+    #[test]
+    fn accepts_single_quoted_components_including_clippy() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = ['clippy']\n";
+        assert!(toolchain_text_lists_clippy(text));
     }
 
     #[test]
@@ -412,6 +476,12 @@ mod tests {
     fn refuses_clippy_inside_comment_in_multiline_components_array() {
         let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\n  \"rustfmt\",\n  # \"clippy\",\n]\n";
         assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn site_screenshot_doc_requires_reshoot_script() {
+        assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
+        assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
     }
 
     #[test]

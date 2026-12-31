@@ -9,8 +9,8 @@
 //! Local rules: every refusal is a plain sentence naming the value and its limit.
 use super::*;
 use pcbcraft_io::{
-    DrillDialect, DrillMillTool, DrillOptions, DrillOrder, OutlineCompensation, OutlineOptions,
-    Side, SnapmakerSettings, Spindle, Tabs, ToolChange,
+    DrillOptions, DrillOrder, OutlineCompensation, OutlineOptions, Side, SnapmakerSettings,
+    Spindle, Tabs, ToolChange, drill_mill_tool, resolve_mill_tool, snapmaker_drill_cam_profile,
 };
 
 const COMMANDS: [&str; 3] = [
@@ -100,40 +100,6 @@ fn positive_number(params: &Value, key: &str) -> Result<Option<f64>, String> {
     }
 }
 
-struct Pick {
-    diameter_mm: f64,
-    feed_mm_min: f64,
-    plunge_mm_min: f64,
-    spindle_percent: f64,
-}
-
-fn pick_tool(profile: &MachineProfile, id: &str, params: &Value) -> Result<Pick, String> {
-    let tool = profile
-        .mill
-        .tool
-        .iter()
-        .find(|t| t.id == id)
-        .ok_or_else(|| format!("profile {} has no tool named {id}", profile.id))?;
-    let feed = positive_number(params, "feed_mm_min")?.unwrap_or(tool.feed_mm_min);
-    let plunge = positive_number(params, "plunge_mm_min")?.unwrap_or(tool.plunge_mm_min);
-    let percent = match params.get("spindle_percent") {
-        None | Some(Value::Null) => tool.spindle_percent,
-        Some(v) => v
-            .as_f64()
-            .filter(|n| n.is_finite())
-            .ok_or_else(|| "spindle_percent must be a number".to_string())?,
-    };
-    if feed <= 0.0 || plunge <= 0.0 {
-        return Err("feed and plunge must be greater than zero".into());
-    }
-    Ok(Pick {
-        diameter_mm: tool.diameter_mm,
-        feed_mm_min: feed,
-        plunge_mm_min: plunge,
-        spindle_percent: percent,
-    })
-}
-
 fn lookup(p: &Project, params: &Value) -> Result<(MachineProfile, SnapmakerSettings), String> {
     let id = text(params, "profile_id")?;
     let profile = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
@@ -144,10 +110,6 @@ fn lookup(p: &Project, params: &Value) -> Result<(MachineProfile, SnapmakerSetti
         .unwrap_or(false);
     let settings = pcbcraft_io::snapmaker_settings(&profile, quick)?;
     Ok((profile, settings))
-}
-
-fn rpm_for(percent: f64, s: &SnapmakerSettings) -> u32 {
-    (percent * s.max_rpm / 100.0).round().clamp(100.0, 60_000.0) as u32
 }
 
 fn percent_checked(percent: f64, s: &SnapmakerSettings) -> Result<u8, String> {
@@ -184,7 +146,7 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
     let (profile, s) = lookup(p, params)?;
     match command {
         "cam.snapmaker_isolation" => {
-            let tool = pick_tool(&profile, text(params, "tool_id")?, params)?;
+            let resolved = resolve_mill_tool(&profile, text(params, "tool_id")?, params)?;
             let depth = positive_number(params, "depth_mm")?
                 .ok_or_else(|| "depth_mm must be greater than zero".to_string())?;
             if depth > p.board.thickness {
@@ -206,13 +168,13 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                 .get("overlap_pct")
                 .and_then(Value::as_u64)
                 .unwrap_or(50);
-            let percent = percent_checked(tool.spindle_percent, &s)?;
+            let percent = percent_checked(resolved.spindle_percent, &s)?;
             let opts = pcbcraft_io::IsolationOptions {
                 side,
                 tool: pcbcraft_io::Tool {
-                    diameter_mm: tool.diameter_mm,
-                    feed_mm_min: tool.feed_mm_min,
-                    plunge_mm_min: tool.plunge_mm_min,
+                    diameter_mm: resolved.diameter_mm,
+                    feed_mm_min: resolved.feed_mm_min,
+                    plunge_mm_min: resolved.plunge_mm_min,
                     depth_mm: depth,
                     passes: passes as u8,
                     spindle: Spindle::Percent(percent),
@@ -240,15 +202,14 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                 let id = id
                     .as_str()
                     .ok_or_else(|| "tool_ids must be names".to_string())?;
-                let t = pick_tool(&profile, id, params)?;
-                percent_checked(t.spindle_percent, &s)?;
-                tools.push(DrillMillTool {
-                    number: (i + 1) as u8,
-                    diameter_mm: t.diameter_mm,
-                    spindle_rpm: rpm_for(t.spindle_percent, &s),
-                    cut_feed_mm_min: t.feed_mm_min,
-                    plunge_feed_mm_min: t.plunge_mm_min,
-                });
+                let resolved = resolve_mill_tool(&profile, id, params)?;
+                percent_checked(resolved.spindle_percent, &s)?;
+                tools.push(drill_mill_tool(
+                    &profile,
+                    &resolved,
+                    (i + 1) as u8,
+                    Some(&s),
+                )?);
             }
             let options = DrillOptions {
                 tools,
@@ -257,14 +218,14 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                 alignment_holes: vec![],
                 tool_change: ToolChange::NewFile,
             };
-            let files = pcbcraft_io::drill_gcode(p, &options, &mill_profile(&s))?;
+            let files = pcbcraft_io::drill_gcode(p, &options, &snapmaker_drill_cam_profile(&s))?;
             Ok(files_json(
                 pcbcraft_io::snapmaker_files(files, &s)?,
                 &s.profile_id,
             ))
         }
         _ => {
-            let tool = pick_tool(&profile, text(params, "tool_id")?, params)?;
+            let resolved = resolve_mill_tool(&profile, text(params, "tool_id")?, params)?;
             let pass = positive_number(params, "pass_depth_mm")?.unwrap_or(0.5);
             if pass > p.board.thickness {
                 return Err(format!(
@@ -272,19 +233,13 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                     p.board.thickness
                 ));
             }
-            let percent = percent_checked(tool.spindle_percent, &s)?;
+            percent_checked(resolved.spindle_percent, &s)?;
             let tabs = params.get("tabs").and_then(Value::as_u64).unwrap_or(4);
             if tabs > 16 {
                 return Err("tabs must be 0 to 16".into());
             }
             let options = OutlineOptions {
-                tool: DrillMillTool {
-                    number: 1,
-                    diameter_mm: tool.diameter_mm,
-                    spindle_rpm: rpm_for(f64::from(percent), &s),
-                    cut_feed_mm_min: tool.feed_mm_min,
-                    plunge_feed_mm_min: tool.plunge_mm_min,
-                },
+                tool: drill_mill_tool(&profile, &resolved, 1, Some(&s))?,
                 pass_depth_mm: pass,
                 tabs: Tabs {
                     count: tabs as u8,
@@ -294,25 +249,12 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                 compensation: OutlineCompensation::Outside,
                 cutouts: false,
             };
-            let text = pcbcraft_io::outline_gcode(p, &options, &mill_profile(&s))?;
+            let text = pcbcraft_io::outline_gcode(p, &options, &snapmaker_drill_cam_profile(&s))?;
             Ok(files_json(
                 pcbcraft_io::snapmaker_files(vec![("board-outline.nc".into(), text)], &s)?,
                 &s.profile_id,
             ))
         }
-    }
-}
-
-fn mill_profile(s: &SnapmakerSettings) -> pcbcraft_io::CamProfile {
-    pcbcraft_io::CamProfile {
-        dialect: DrillDialect::Grbl,
-        work_x_mm: s.work_x_mm,
-        work_y_mm: s.work_y_mm,
-        safe_z_mm: s.safe_z_mm,
-        retract_z_mm: (s.safe_z_mm / 2.5).max(0.1),
-        direction: pcbcraft_io::CutDirection::Conventional,
-        plating_allowance_mm: 0.0,
-        fab_plated: false,
     }
 }
 
@@ -334,6 +276,33 @@ mod tests {
     }
 
     const A350T: &str = "snapmaker-2-a350t-200w-cnc";
+
+    #[test]
+    fn mill_tool_helpers_are_defined_only_in_io_snapmaker() -> Result<(), Error> {
+        let engine_src = include_str!("snapmaker.rs");
+        for needle in [
+            concat!("fn pick_", "tool("),
+            concat!("fn rpm_", "for("),
+            concat!("fn mill_", "profile("),
+        ] {
+            if engine_src.contains(needle) {
+                return Err(Error::Invalid(format!(
+                    "engine snapmaker must not redefine {needle}"
+                )));
+            }
+        }
+        let io_src = include_str!("../../io/src/snapmaker.rs");
+        for needle in [
+            "pub fn resolve_mill_tool(",
+            "pub fn mill_spindle_rpm(",
+            "pub fn snapmaker_drill_cam_profile(",
+        ] {
+            if !io_src.contains(needle) {
+                return Err(Error::Invalid(format!("io snapmaker missing {needle}")));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn cam_snapmaker_artifact_refuses_depth_past_board_thickness() -> Result<(), Error> {

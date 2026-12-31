@@ -72,6 +72,7 @@ pub enum GeneratedOutput {
 /// # Dependencies
 /// - `crates/doc/src/lib.rs` for `Project::migrate_output_jobs_to_artifacts`
 /// - `crates/doc/src/lib.rs` for `Project::migrate_legacy_pdf_fab_drawing_artifacts`
+/// - `crates/doc/src/lib.rs` for `Project::prune_variant_component_refs`
 ///
 /// # Do not
 /// - Call it after validation; `load` runs it before `validate`.
@@ -86,6 +87,7 @@ pub fn migrate_loaded_project(project: &mut Project) -> Result<(), String> {
     // each part the kind its symbol and footprint imply.
     project.migrate_component_kinds();
     project.migrate_layer_connection_from_machines();
+    project.prune_variant_component_refs();
     Ok(())
 }
 
@@ -1901,6 +1903,57 @@ mod generate_tests {
     }
 
     #[test]
+    fn snapmaker_drill_artifact_without_tool_ids_uses_drill_bits_only() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 1,
+            position: pcbcraft_geom::Point::new(10.0, 10.0),
+            diameter: 0.8,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project.board.holes.push(pcbcraft_doc::Hole {
+            id: 2,
+            position: pcbcraft_geom::Point::new(20.0, 15.0),
+            diameter: 0.2,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        project
+            .machine_profiles
+            .push(crate::machine_profile::builtin_machine_profile(
+                SNAPMAKER_A350T,
+            )?);
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({}),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let out = generate(&project, &artifact)?;
+        let GeneratedOutput::Files(map) = out else {
+            return Err("expected files".into());
+        };
+        assert_eq!(map.len(), 1);
+        let body = map.values().next().ok_or("missing drill file")?;
+        assert_snapmaker_body(body)?;
+        Ok(())
+    }
+
+    #[test]
     fn snapmaker_drill_artifact_yields_one_file_per_profile_tool_with_header() -> Result<(), String>
     {
         let project = snapmaker_drill_project()?;
@@ -2133,6 +2186,173 @@ mod generate_tests {
             .err()
             .ok_or("expected refusal")?;
         assert!(err.contains("deeper than"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_isolation_artifact_refuses_path_outside_work_area() -> Result<(), String> {
+        let mut project = track_project_for_isolation();
+        project.board.width = 350.0;
+        project.board.tracks[0].start = pcbcraft_geom::Point::new(300.0, 10.0);
+        project.board.tracks[0].end = pcbcraft_geom::Point::new(330.0, 10.0);
+        let artifact = Artifact {
+            id: 1,
+            name: "iso".into(),
+            kind: "isolation_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "side":"top",
+                "tool":{"diameter_mm":0.2,"feed_mm_min":300.0,"plunge_mm_min":100.0,"depth_mm":0.08,"passes":1,"spindle_rpm":18000}
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(
+            err.contains("work area") || err.contains("outside"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_hole_outside_work_area() -> Result<(), String> {
+        let mut project = snapmaker_drill_project()?;
+        // Mounting holes need larger bits than the single tool in settings; only the via is past reach.
+        project.board.holes.clear();
+        project.board.vias[0].position = pcbcraft_geom::Point::new(350.0, 10.0);
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3"]
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(
+            err.contains("work area") || err.contains("outside"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_zero_feed() -> Result<(), String> {
+        let project = snapmaker_drill_project()?;
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["drill-0.3"],
+                "feed_mm_min":0.0
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("feed") && err.contains("zero"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_zero_feed() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let artifact = Artifact {
+            id: 1,
+            name: "outline".into(),
+            kind: "outline_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_id":"iso-0.2",
+                "pass_depth_mm":0.5,
+                "feed_mm_min":0.0
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "outline.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("feed") && err.contains("zero"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_unknown_tool() -> Result<(), String> {
+        let project = snapmaker_drill_project()?;
+        let artifact = Artifact {
+            id: 1,
+            name: "drill".into(),
+            kind: "drill_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_ids":["no-such-bit"]
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "cam/".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("no tool named"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_unknown_tool() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.width = 40.0;
+        project.board.height = 30.0;
+        project.board.thickness = 1.6;
+        let artifact = Artifact {
+            id: 1,
+            name: "outline".into(),
+            kind: "outline_gcode".into(),
+            layers: vec![],
+            settings: serde_json::json!({
+                "tool_id":"no-such-bit",
+                "pass_depth_mm":0.5
+            }),
+            machine: Some(SNAPMAKER_A350T.into()),
+            path: "outline.nc".into(),
+            generated_at_revision: None,
+            generated_hash: None,
+            job: None,
+        };
+        let err = generate(&project, &artifact)
+            .err()
+            .ok_or("expected refusal")?;
+        assert!(err.contains("no tool named"), "{err}");
         Ok(())
     }
 }

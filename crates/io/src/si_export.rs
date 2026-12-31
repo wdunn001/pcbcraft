@@ -11,7 +11,7 @@
 //! # Do not
 //! - Name other design tools in user-facing strings.
 
-use crate::schematic_sim::build_schematic_netlist;
+use crate::schematic_sim::build_schematic_netlist_for_dc;
 use pcbcraft_doc::{Id, Layer, Project};
 use pcbcraft_geom::impedance as imp;
 use pcbcraft_sim::solve_dc;
@@ -192,7 +192,7 @@ pub fn si_net_results_csv(p: &Project) -> Result<String, String> {
     };
     let rows = impedance_rows(p)?;
     let mut dc_by_net: BTreeMap<Id, f64> = BTreeMap::new();
-    if let Ok(built) = build_schematic_netlist(p)
+    if let Ok(built) = build_schematic_netlist_for_dc(p)
         && let Ok(solution) = solve_dc(&built.net)
     {
         for (net_id, node) in &built.node_by_net {
@@ -298,5 +298,19 @@ mod tests {
         let p = Project::default();
         let err = touchstone_text(&p).err().unwrap_or_default();
         assert!(err.contains("touchstone.s2p"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn ferrite_without_readable_l_si_net_results_csv_includes_dc_volts() -> Result<(), String> {
+        let p = crate::schematic_sim::ferrite_divider_project();
+        let csv = si_net_results_csv(&p)?;
+        let vin = csv
+            .lines()
+            .find(|line| line.starts_with("VIN,"))
+            .ok_or_else(|| format!("missing VIN row: {csv}"))?;
+        if !vin.contains(",10.000,") {
+            return Err(format!("VIN should show 10 V DC: {vin}"));
+        }
+        Ok(())
     }
 }

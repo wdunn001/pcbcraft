@@ -944,7 +944,9 @@ pub(crate) fn gerber_mask_for_stack_row_at(
     for f in &p.board.footprints {
         let margin = footprint_margin(p, f, true).unwrap_or(default_margin);
         for pad in &f.pads {
-            if !f.pad_on_copper(pad, layer) {
+            // `layer` is a stackup index, so a bottom part must be matched by
+            // the board's real bottom layer, not by `Layer::Back`.
+            if !p.pad_on_copper(f, pad, layer) {
                 continue;
             }
             let at = f.pad_world_position(pad);

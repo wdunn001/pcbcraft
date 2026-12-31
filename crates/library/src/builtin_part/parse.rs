@@ -215,6 +215,12 @@ pub struct LandPattern {
     /// Tab pad size away from the body, or the length of a centre exposed pad.
     #[serde(default)]
     pub tab_length_mm: f64,
+    /// Exposed-pad centre x on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_x_mm: f64,
+    /// Exposed-pad centre y on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_y_mm: f64,
     /// Side of the square exposed pad numbered `EP` on `quad` packages; zero when none.
     #[serde(default)]
     pub thermal_size_mm: f64,
@@ -401,6 +407,54 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
 
 fn validate_land_pattern(pkg: &PackageVariant) -> Result<(), String> {
     let land = &pkg.land;
+    if land.style == LandStyle::Explicit {
+        if pkg.land_pad.is_empty() {
+            return Err(bad(format!(
+                "package {} explicit land pattern needs land_pad rows",
+                pkg.id
+            )));
+        }
+        let mut pad_numbers = std::collections::BTreeSet::new();
+        for lp in &pkg.land_pad {
+            if lp.number.trim().is_empty() {
+                return Err(bad(format!(
+                    "package {} has an explicit land pad with no number",
+                    pkg.id
+                )));
+            }
+            if !pad_numbers.insert(lp.number.clone()) {
+                return Err(bad(format!(
+                    "package {} repeats explicit land pad number {}",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.width_mm.is_finite()
+                || !lp.length_mm.is_finite()
+                || lp.width_mm <= 0.0
+                || lp.length_mm <= 0.0
+            {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs positive width and length",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.x_mm.is_finite() || !lp.y_mm.is_finite() {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs finite coordinates",
+                    pkg.id, lp.number
+                )));
+            }
+        }
+        for pin in &pkg.pin {
+            if !pad_numbers.contains(&pin.number) {
+                return Err(bad(format!(
+                    "package {} pin {} has no explicit land pad",
+                    pkg.id, pin.number
+                )));
+            }
+        }
+        return Ok(());
+    }
     if land.style == LandStyle::Cited {
         if land.pad.is_empty() {
             return Err(bad(format!(

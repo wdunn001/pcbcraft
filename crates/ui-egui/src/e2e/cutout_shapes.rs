@@ -587,6 +587,11 @@ fn a_newcomer_moves_the_keyboard_cursor_instead_of_nudging_a_picked_side() -> Re
             ));
         }
     }
+    assert!(
+        app.key_cursor.is_none(),
+        "the keyboard cursor should stay off until K: {}",
+        app.message
+    );
     key(&ctx, &mut app, egui::Key::K);
     assert!(
         app.key_cursor.is_some(),
@@ -671,6 +676,12 @@ fn a_newcomer_moves_a_board_outline_side_with_offset_on_the_curve_marker() -> Re
     let marker = screen_of(&app, probe);
     click(&ctx, &mut app, marker, Modifiers::NONE);
     frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert_eq!(
+        app.outline_ui.side(),
+        None,
+        "the click should not pick the side stroke: {}",
+        app.message
+    );
     assert_eq!(
         app.outline_ui.curve(),
         Some(side),

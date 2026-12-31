@@ -175,10 +175,11 @@ impl App {
 
     /// Ask the host for a symbol or footprint file to add to the project library.
     pub(crate) fn webfs_pick_library_part(&mut self) {
-        self.webfs_request_types(
-            ".kicad_sym,.kicad_mod,.schlib,.pcblib",
-            Purpose::LibraryPart,
-        );
+        let endings: Vec<String> = library_drop::PART_EXTENSIONS
+            .iter()
+            .map(|e| format!(".{e}"))
+            .collect();
+        self.webfs_request_types(&endings.join(","), Purpose::LibraryPart);
     }
 
     /// Ask the host for a rule profile file; it is previewed when it arrives.

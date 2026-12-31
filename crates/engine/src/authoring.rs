@@ -33,6 +33,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.export","Write project-library symbols to one symbol library file or footprints to a folder or single footprint file on disk without changing the design",schema(json!({"kind":{"type":"string","enum":["symbol","footprint"]},"path":{"type":"string","minLength":1,"maxLength":1024},"names":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":128}}}),&["kind","path","names"])),
         ("library.import_footprint_file","Read the footprints from a footprint library file, given as a path on disk or as its contents, and add or replace them in the project library as one undoable transaction; .PcbLib files bring their 3D models along, and notes list anything left out",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"contents of a text library file, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"contents of a .SchLib or .PcbLib file as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
         ("library.import_symbol_file","Read the symbols from a symbol library file, given as a path on disk or as its contents, and add or replace them in the project library as one undoable transaction; .SchLib files are read too, and notes list anything left out",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"contents of a text library file, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"contents of a .SchLib or .PcbLib file as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
+        ("library.import_part_model","Read a JEDEC JEP30 PartModel file (XML), given as a path on disk or as its contents, and add the symbol of its pin table and the footprints of its recommended land patterns to the project library as one undoable transaction; notes list what the file does not state",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"file contents as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
         ("library.import_manufacturer_file","Import one symbol, footprint or STEP file the user downloaded from a manufacturer page into the project library with a not-redistributed notice; only Samtec is supported today and STEP files need the footprint name to attach the model path",schema(json!({"manufacturer":{"type":"string","enum":["samtec"]},"mpn":{"type":"string","minLength":1,"maxLength":64},"path":{"type":"string","minLength":1,"maxLength":1024},"footprint":{"type":"string","description":"project-library footprint name when path is a STEP file"}}),&["manufacturer","mpn","path"])),
         ("library.import_footprint_dir","Read every footprint library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
@@ -2378,7 +2379,9 @@ pub(super) fn run(
             p.library = file.library;
             Ok(json!({"symbols":p.library.symbols.len(),"footprints":p.library.footprints.len()}))
         }
-        "library.import_footprint_file" | "library.import_symbol_file" => {
+        "library.import_footprint_file"
+        | "library.import_symbol_file"
+        | "library.import_part_model" => {
             let a: FileImportParams = parse(params)?;
             let notice = a.notice.map(|n| n.trim().to_string());
             if notice
@@ -2418,12 +2421,16 @@ pub(super) fn run(
             } else {
                 String::from_utf8(bytes.clone()).map_err(|e| Error::Invalid(e.to_string()))?
             };
-            if binary {
+            if binary && command != "library.import_part_model" {
                 let added = if command == "library.import_footprint_file" {
                     library_binary::add_footprints(p, &bytes)?
                 } else {
                     library_binary::add_symbols(p, &bytes)?
                 };
+                imported = added.names;
+                notes = added.notes;
+            } else if command == "library.import_part_model" {
+                let added = library_binary::add_part_model(p, &text)?;
                 imported = added.names;
                 notes = added.notes;
             } else if command == "library.import_footprint_file" {

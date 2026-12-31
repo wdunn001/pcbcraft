@@ -76,8 +76,11 @@ pub use compliance::{
 pub use courtyard::{CourtyardPair, courtyard_pairs};
 pub use extremes::{smallest_copper_gap, smallest_mask_web};
 pub use eye_diagram::{
-    EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask, eye_estimate,
-    eye_input_from_controls, usb_high_speed_teaching_mask,
+    EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+    EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
+    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask,
+    eye_estimate, eye_input_from_controls, eye_input_from_default_panel,
+    usb_high_speed_teaching_mask,
 };
 /// Optional overlay points on signal-integrity [`Finding`] values.
 pub use finding_markers::FindingMarkers;
@@ -2600,21 +2603,23 @@ pub fn drc(project: &Project) -> Vec<Finding> {
             ""
         };
         if group.same_layer {
+            let mut group_layer: Option<Layer> = None;
             for net in &group.nets {
-                let front = board
+                let net_layers: BTreeSet<Layer> = board
                     .tracks
                     .iter()
-                    .any(|t| t.net == *net && t.layer == Layer::Front);
-                let back = board
-                    .tracks
-                    .iter()
-                    .any(|t| t.net == *net && t.layer == Layer::Back);
-                if front && back {
+                    .filter(|t| t.net == *net)
+                    .map(|t| t.layer)
+                    .collect();
+                if net_layers.is_empty() {
+                    continue;
+                }
+                if net_layers.len() > 1 {
                     result.push(Finding {
                         code: "layer_change",
                         severity: project.rule_severity("layer_change", "error"),
                         message: format!(
-                            "{} runs on both copper layers, {} wants one layer",
+                            "{} runs on more than one copper layer, {} wants one layer",
                             project.net_name(*net),
                             group.name
                         ),
@@ -2622,6 +2627,30 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                         hint: None,
                         markers: FindingMarkers::default(),
                     });
+                    continue;
+                }
+                let Some(layer) = net_layers.into_iter().next() else {
+                    continue;
+                };
+                match group_layer {
+                    None => group_layer = Some(layer),
+                    Some(expected) if expected == layer => {}
+                    Some(expected) => {
+                        result.push(Finding {
+                            code: "layer_change",
+                            severity: project.rule_severity("layer_change", "error"),
+                            message: format!(
+                                "{} is routed on {}, {} wants every member on {}",
+                                project.net_name(*net),
+                                project.layer_name(layer),
+                                group.name,
+                                project.layer_name(expected),
+                            ),
+                            objects: vec![*net],
+                            hint: None,
+                            markers: FindingMarkers::default(),
+                        });
+                    }
                 }
             }
         }
@@ -7558,8 +7587,8 @@ mod tests {
 mod pour_tests {
     use super::*;
     use pcbcraft_doc::{
-        CopperZone, Cutout, DiffPair, Footprint, Id, Keepout, Label, LengthGroup, Net, NetClass,
-        Pad, RuleArea, RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
+        CopperZone, Cutout, DiffPair, Footprint, Id, Keepout, Label, LayerRecord, LengthGroup, Net,
+        NetClass, Pad, RuleArea, RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
     };
     use pcbcraft_library::{Drill, FootprintPad};
 
@@ -8151,6 +8180,20 @@ mod pour_tests {
         });
     }
 
+    fn four_layer_project() -> Project {
+        let mut p = Project::default();
+        for name in ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] {
+            p.board.layer_records.push(LayerRecord {
+                name: name.into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                copper_role: None,
+                ..Default::default()
+            });
+        }
+        p
+    }
+
     fn length_group(id: Id, name: &str, nets: Vec<Id>, tolerance: f64) -> LengthGroup {
         LengthGroup {
             id,
@@ -8269,11 +8312,95 @@ mod pour_tests {
         let layers: Vec<&Finding> = found.iter().filter(|f| f.code == "layer_change").collect();
         assert_eq!(layers.len(), 1, "one member changed layer");
         assert_eq!(layers[0].objects, vec![2]);
-        assert!(layers[0].message.contains("both copper layers"));
+        assert!(layers[0].message.contains("more than one copper layer"));
         assert!(
             !found.iter().any(|f| f.code == "length_group_skew"),
             "a wide tolerance keeps the skew quiet"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_same_layer_group_reports_when_members_use_different_single_layers() -> Result<(), String> {
+        let mut p = Project::default();
+        length_net(&mut p, 1, "D0", 10.0);
+        p.board.tracks.push(Track {
+            id: 301,
+            net: 2,
+            start: Point::new(0.0, 24.0),
+            end: Point::new(10.0, 24.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.nets.push(Net {
+            id: 2,
+            name: "D1".into(),
+            ..Default::default()
+        });
+        let mut group = length_group(60, "lanes", vec![1, 2], 20.0);
+        group.same_layer = true;
+        p.board.length_groups.push(group);
+        p.validate()?;
+        let found = drc(&p);
+        let layers: Vec<&Finding> = found.iter().filter(|f| f.code == "layer_change").collect();
+        assert_eq!(
+            layers.len(),
+            1,
+            "the back-only member should conflict with the front-only member"
+        );
+        assert_eq!(layers[0].objects, vec![2]);
+        assert!(
+            layers[0].message.contains("B.Cu") && layers[0].message.contains("F.Cu"),
+            "finding names both layers, got {}",
+            layers[0].message
+        );
+        assert!(
+            !found.iter().any(|f| f.code == "length_group_skew"),
+            "layer mismatch is separate from skew"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_same_layer_group_reports_when_members_use_different_inner_layers() -> Result<(), String> {
+        let mut p = four_layer_project();
+        let in1 = Layer::from_index(1).map_err(|e| e.to_string())?;
+        let in2 = Layer::from_index(2).map_err(|e| e.to_string())?;
+        for (id, name, layer) in [(1, "D0", in1), (2, "D1", in2)] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+            p.board.tracks.push(Track {
+                id: id + 100,
+                net: id,
+                start: Point::new(0.0, 20.0),
+                end: Point::new(10.0, 20.0),
+                width: 0.25,
+                layer,
+                arc: None,
+                preserved: Default::default(),
+            });
+        }
+        let mut group = length_group(60, "lanes", vec![1, 2], 20.0);
+        group.same_layer = true;
+        p.board.length_groups.push(group);
+        p.validate()?;
+        let findings = drc(&p);
+        let layers: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.code == "layer_change")
+            .collect();
+        assert_eq!(
+            layers.len(),
+            1,
+            "inner layers should participate in the group layer check"
+        );
+        assert_eq!(layers[0].objects, vec![2]);
+        assert!(layers[0].message.contains("In2.Cu") && layers[0].message.contains("In1.Cu"));
         Ok(())
     }
 
