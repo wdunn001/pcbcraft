@@ -7589,15 +7589,6 @@ impl Project {
                 {
                     return Err("invalid component field".into());
                 }
-                if f.key == EXPECTED_READING_FIELD
-                    && component_is_test_point(c)
-                    && parse_expected_reading_volts(&f.value).is_err()
-                {
-                    return Err(format!(
-                        "{} {} is not a voltage in volts",
-                        c.reference, EXPECTED_READING_FIELD
-                    ));
-                }
             }
             if let Some(part_id) = c.part
                 && !self.library.parts.iter().any(|p| p.id == part_id)

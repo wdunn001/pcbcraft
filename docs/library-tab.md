@@ -132,7 +132,7 @@ button, Add distributor key, which opens that page.
 
 With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. Its cards are listed first
 and name it as their source, with stock and the first price break. Every part in an answer has its
-own card.
+own card, and keeps it after the part is placed, so the same card places it again.
 
 - With no key stored the dock builds no distributor source and shows no error.
 - Answers are kept on disk in the app's own cache folder, each with the date it was taken, and the

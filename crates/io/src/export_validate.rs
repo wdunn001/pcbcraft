@@ -152,11 +152,25 @@ pub fn validate_odb_package(bytes: &[u8]) -> Result<(), String> {
     if copper_layers_in_matrix == 0 {
         return Err("ODB++ matrix lists no copper layers".into());
     }
+    let features_prefix = format!("{prefix}features/");
+    for name in &names {
+        if name.starts_with(&features_prefix) && name.as_str() != misc_path.as_str() {
+            let rest = name
+                .strip_prefix(&features_prefix)
+                .filter(|rest| !rest.is_empty())
+                .ok_or_else(|| {
+                    format!("ODB++ copper feature path is empty under {features_prefix}")
+                })?;
+            if rest.contains('/') {
+                return Err(format!(
+                    "ODB++ package nests copper features at {name}; each copper layer must use one path segment under features/"
+                ));
+            }
+        }
+    }
     let copper_features: Vec<&String> = names
         .iter()
-        .filter(|name| {
-            name.starts_with(&format!("{prefix}features/")) && name.as_str() != misc_path.as_str()
-        })
+        .filter(|name| name.starts_with(&features_prefix) && name.as_str() != misc_path.as_str())
         .collect();
     if copper_features.len() != copper_layers_in_matrix {
         return Err(format!(

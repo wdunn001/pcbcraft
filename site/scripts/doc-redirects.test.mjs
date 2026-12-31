@@ -23,3 +23,12 @@ test('astro_doc_redirects_honour_site_base', () => {
   assert.ok(Object.hasOwn(withBase, key));
   assert.equal(withBase[key], '/demo/docs/guide/getting-started/');
 });
+
+test('passive_series_old_url_redirects_to_library_or_passive_topic', () => {
+  assert.equal(allDocRedirects['reference/passive-series/'], 'howto/library/');
+  const root = astroDocRedirects('/');
+  assert.equal(
+    root['/docs/reference/passive-series/'],
+    '/docs/howto/library/',
+  );
+});

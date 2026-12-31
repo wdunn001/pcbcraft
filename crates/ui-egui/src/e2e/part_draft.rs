@@ -132,22 +132,19 @@ pub(crate) fn found() -> Result<(egui::Context, App), String> {
     Ok((ctx, app))
 }
 
-/// Click the row, which opens the place dialog.
+/// Click the distributor's row, which opens the place dialog.
+///
+/// Once placed, the project's own symbol and part record have rows with the same part number,
+/// so the row is found by its part number and its source.
 pub(crate) fn pick(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    // Once placed, the project's own symbol has the same name in a row above this one.
-    let mut below = 0.0;
-    for _ in 0..3 {
-        let at =
-            leftmost_painted_text_center_filtered(ctx, app, MPN, |c| c.y > below && c.x < 400.0)?
-                .ok_or("the row is not painted")?;
-        tap_at(ctx, app, at)?;
-        if app.distributor_place.draft.is_some() {
-            return Ok(());
-        }
-        key(ctx, app, egui::Key::Escape);
-        below = at.y + 1.0;
+    let label = format!("{MPN}, Mouser");
+    let id = format!("button:{}", super::audit::fold_label(&label));
+    tap_id_in_left_dock(ctx, app, &id, &label)?;
+    if app.distributor_place.draft.is_some() {
+        Ok(())
+    } else {
+        Err(format!("the row opens no dialog: {}", app.message))
     }
-    Err(format!("no row opens the dialog: {}", app.message))
 }
 
 /// Click the row and open the datasheet window, with the page text read.

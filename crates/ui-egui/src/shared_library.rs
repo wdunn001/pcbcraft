@@ -24,6 +24,7 @@ use pcbcraft_library::shared_parts::{
     Repository, ReviewState, SharedFiles, SharedLibrary, SharedPart, share,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
@@ -115,32 +116,15 @@ impl App {
                     cache: source.cache(),
                     now: pcbcraft_clock::unix_secs(),
                 };
-                let mut trouble = |why: FetchError| match why {
-                    FetchError::Pending => answer.pending = true,
-                    // The Offline switch is the person's own choice.
-                    FetchError::Offline(_) => {}
-                    FetchError::NotFound => {
-                        answer.trouble = t!("library.shared.no_index", name = repository.name());
-                    }
-                    FetchError::RateLimited { .. } => {
-                        answer.trouble = t!("library.shared.busy", name = repository.name());
-                    }
-                    FetchError::Failed(why) => {
-                        answer.trouble = t!(
-                            "library.shared.trouble",
-                            name = repository.name(),
-                            why = why
-                        );
-                    }
-                };
+                let name = repository.name();
                 let found = library.find(&manufacturer, &mpn).unwrap_or_else(|why| {
-                    trouble(why);
+                    note_shared_fetch_trouble(&mut answer, name, why);
                     None
                 });
                 let same_package = match &found {
                     Some(_) => None,
                     None => library.find_package(&package).unwrap_or_else(|why| {
-                        trouble(why);
+                        note_shared_fetch_trouble(&mut answer, name, why);
                         None
                     }),
                 };
@@ -159,6 +143,15 @@ impl App {
         }))
     }
 
+    fn shared_lookup_label(&self) -> String {
+        match self.preferences.shared_libraries.first() {
+            Some(address) => Repository::parse(address)
+                .map(|repository| repository.name().to_owned())
+                .unwrap_or_else(|| t!("library.shared.menu")),
+            None => t!("library.shared.menu"),
+        }
+    }
+
     /// Take the answer when it is there. True on the frame it arrives.
     pub(crate) fn shared_poll(
         &self,
@@ -171,13 +164,17 @@ impl App {
         let Some(running) = &lookup.running else {
             return false;
         };
+        let label = self.shared_lookup_label();
         let answer = match running.try_recv() {
             Err(TryRecvError::Empty) => {
                 ctx.request_repaint_after(AGAIN);
                 return false;
             }
-            Ok(Ok(value)) => serde_json::from_value::<Answer>(value).unwrap_or_default(),
-            Ok(Err(_)) | Err(TryRecvError::Disconnected) => Answer::default(),
+            Ok(Ok(value)) => decode_shared_answer(&label, value),
+            Ok(Err(why)) => lookup_poll_trouble(&label, why),
+            Err(TryRecvError::Disconnected) => {
+                lookup_poll_trouble(&label, t!("library.shared.lookup_stopped"))
+            }
         };
         if answer.pending {
             lookup.running = self.shared_start(ctx, manufacturer, mpn, &lookup.package);
@@ -443,4 +440,113 @@ pub(crate) fn answer_ui(
 /// The label of a pick that came from a shared library.
 pub(crate) fn pick_label(answer: &Answer) -> String {
     t!("library.place.from_shared", name = answer.library)
+}
+
+/// Remember why one library could not answer. Offline is left quiet on purpose.
+fn note_shared_fetch_trouble(answer: &mut Answer, name: &str, why: FetchError) {
+    match why {
+        FetchError::Pending => answer.pending = true,
+        FetchError::Offline(_) => {}
+        FetchError::NotFound => {
+            answer.trouble = t!("library.shared.no_index", name = name);
+        }
+        FetchError::RateLimited { .. } => {
+            answer.trouble = t!("library.shared.busy", name = name);
+        }
+        FetchError::Failed(why) => {
+            answer.trouble = t!("library.shared.trouble", name = name, why = why);
+        }
+    }
+}
+
+fn lookup_poll_trouble(label: &str, why: String) -> Answer {
+    Answer {
+        trouble: t!("library.shared.trouble", name = label, why = why),
+        ..Default::default()
+    }
+}
+
+fn decode_shared_answer(label: &str, value: Value) -> Answer {
+    match serde_json::from_value::<Answer>(value) {
+        Ok(answer) => answer,
+        Err(_) => lookup_poll_trouble(label, t!("library.shared.bad_reply")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Preferences;
+    use egui::Color32;
+    use std::sync::mpsc::channel;
+
+    fn app() -> App {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        App::create(shared, Preferences::default(), None, None)
+    }
+
+    fn lookup_with_reply(value: Result<Value, String>) -> Lookup {
+        let (sender, receiver) = channel();
+        let _ = sender.send(value);
+        Lookup {
+            running: Some(receiver),
+            package: String::new(),
+            answer: None,
+        }
+    }
+
+    fn trouble_in_place_dialog(lookup: &Lookup) -> bool {
+        let ctx = crate::ui_kit::testing::context(false);
+        let muted = Color32::from_gray(128);
+        crate::ui_kit::testing::frame(&ctx, vec![], |ui| {
+            answer_ui(ui, lookup, None, muted);
+        });
+        lookup
+            .answer
+            .as_ref()
+            .is_some_and(|answer| !answer.trouble.is_empty())
+    }
+
+    #[test]
+    fn error_reply_sets_trouble_the_place_dialog_can_show() -> Result<(), String> {
+        let mut lookup = lookup_with_reply(Err("the reader could not start".into()));
+        let ctx = egui::Context::default();
+        let app = app();
+        assert!(app.shared_poll(&ctx, &mut lookup, "", ""));
+        assert!(trouble_in_place_dialog(&lookup));
+        Ok(())
+    }
+
+    #[test]
+    fn undecodable_reply_sets_trouble_the_place_dialog_can_show() -> Result<(), String> {
+        let mut lookup = lookup_with_reply(Ok(Value::String("not an answer".into())));
+        let ctx = egui::Context::default();
+        let app = app();
+        assert!(app.shared_poll(&ctx, &mut lookup, "", ""));
+        assert!(trouble_in_place_dialog(&lookup));
+        Ok(())
+    }
+
+    #[test]
+    fn real_library_miss_still_shows_no_error() -> Result<(), String> {
+        let body = serde_json::to_value(Answer::default()).map_err(|e| e.to_string())?;
+        let mut lookup = lookup_with_reply(Ok(body));
+        let ctx = egui::Context::default();
+        let app = app();
+        assert!(app.shared_poll(&ctx, &mut lookup, "", ""));
+        assert!(!trouble_in_place_dialog(&lookup));
+        Ok(())
+    }
+
+    #[test]
+    fn offline_switch_still_shows_no_error() -> Result<(), String> {
+        let mut answer = Answer::default();
+        note_shared_fetch_trouble(
+            &mut answer,
+            "owner/repo",
+            FetchError::Offline("offline".into()),
+        );
+        assert!(answer.trouble.is_empty());
+        Ok(())
+    }
 }

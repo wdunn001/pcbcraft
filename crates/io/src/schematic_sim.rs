@@ -28,6 +28,16 @@ const DC_INDUCTOR_PLACEHOLDER_H: f64 = 1.0;
 const NO_STAMPED_RLVI_MSG: &str =
     "no parts have sim.model set to R, L, V or I; mark the parts you want in the netlist first";
 
+fn part_stamps_r_l_v_or_i(comp: &Component) -> bool {
+    let Some(model) = comp.field("sim.model") else {
+        return false;
+    };
+    matches!(
+        model.trim().to_ascii_uppercase().as_str(),
+        "R" | "L" | "V" | "I"
+    )
+}
+
 /// One node in the solved schematic, with its SPICE index and net name.
 #[derive(Clone, Debug)]
 pub struct SimNode {
@@ -131,8 +141,8 @@ fn build_schematic_netlist_inner(
     allow_inductor_without_value: bool,
 ) -> Result<SchematicNetlist, String> {
     p.validate()?;
-    // Missing R, L, V or I is reported before any ground question.
-    if !p.components.iter().any(|c| c.field("sim.model").is_some()) {
+    // At least one R, L, V or I is required before any ground question; C, D and ignore alone are not enough.
+    if !p.components.iter().any(part_stamps_r_l_v_or_i) {
         return Err(NO_STAMPED_RLVI_MSG.into());
     }
     let ground = pick_ground(p)?;
@@ -425,6 +435,155 @@ mod tests {
         let p = Project::default();
         let err = build_schematic_netlist(&p).err().unwrap_or_default();
         error_lists_r_l_v_and_i(&err);
+    }
+
+    fn two_pin_capacitor_on_nets(net_a: u64, net_b: u64) -> Component {
+        Component {
+            id: 10,
+            reference: "C1".into(),
+            value: "1u".into(),
+            kind: "capacitor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_a),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(net_b),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "C".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        }
+    }
+
+    #[test]
+    fn capacitor_only_without_ground_asks_for_r_l_v_or_i() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N2".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(two_pin_capacitor_on_nets(1, 2));
+        let err = build_schematic_netlist(&p)
+            .err()
+            .ok_or("expected an error for C-only design without ground")?;
+        error_lists_r_l_v_and_i(&err);
+        if err.contains("no ground net") {
+            return Err(format!(
+                "wanted R/L/V/I hint before ground error, got: {err}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn resistor_without_ground_still_reports_ground_error() -> Result<(), String> {
+        let mut p = Project {
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "N1".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "N2".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 11,
+            reference: "R1".into(),
+            value: "1k".into(),
+            kind: "resistor".into(),
+            position: pcbcraft_geom::Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(1),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: pcbcraft_geom::Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "R".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        let err = build_schematic_netlist(&p)
+            .err()
+            .ok_or("expected a ground error for R without GND")?;
+        if !err.contains("no ground net") {
+            return Err(format!("wanted ground error, got: {err}"));
+        }
+        Ok(())
     }
 
     #[test]

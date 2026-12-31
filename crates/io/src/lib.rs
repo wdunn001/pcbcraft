@@ -2048,7 +2048,14 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
     for layer in &copper_layers {
-        copper_feats.insert(fab_layers::odb_features_key(p, *layer), Feat::new());
+        let key = fab_layers::odb_features_key(p, *layer);
+        let layer_name = p.layer_name(*layer);
+        if copper_feats.contains_key(&key) {
+            return Err(format!(
+                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
+            ));
+        }
+        copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(
         copper_feats: &'a mut BTreeMap<String, Feat>,
@@ -5256,10 +5263,10 @@ pub fn bom_rows_grouped(
             entry.distributor_pns.insert(distributor_pn);
         }
         entry.references.push(c.reference.clone());
+        entry.component_ids.push(c.id);
     }
-    let lines = build_bom_lines(groups);
-    let mut dnp_lines = build_bom_lines(dnp_groups);
-    attach_omitted_part_fields(p, variant, &mut dnp_lines);
+    let lines = build_bom_lines(groups, variant, false);
+    let dnp_lines = build_bom_lines(dnp_groups, variant, true);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -5274,18 +5281,26 @@ pub fn bom_rows_grouped(
 #[derive(Default)]
 struct BomGroup {
     references: Vec<String>,
+    component_ids: Vec<u64>,
     manufacturer: String,
     distributor_pns: BTreeSet<String>,
 }
 
 fn build_bom_lines(
     groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
+    variant: Option<&Variant>,
+    attach_omit_fields: bool,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
     for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
+        let (omit_reason, omit_first_value, omit_risk) = if attach_omit_fields {
+            omitted_part_strings(variant, &group.component_ids)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         lines.push(BomLine {
             references,
             quantity,
@@ -5295,38 +5310,32 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
-            omit_reason: String::new(),
-            omit_first_value: String::new(),
-            omit_risk: String::new(),
+            omit_reason,
+            omit_first_value,
+            omit_risk,
         });
     }
     lines
 }
 
-fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+fn omitted_part_strings(
+    variant: Option<&Variant>,
+    component_ids: &[u64],
+) -> (String, String, String) {
     let Some(v) = variant else {
-        return;
+        return (String::new(), String::new(), String::new());
     };
-    for line in lines {
-        let Some(reference) = line.references.first() else {
-            continue;
-        };
-        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
-            continue;
-        };
-        let Some(rec) = v.omitted_parts.get(&c.id) else {
-            continue;
-        };
-        if let Some(reason) = rec.reason.as_deref() {
-            line.omit_reason = reason.to_string();
-        }
-        if let Some(first) = rec.first_value.as_deref() {
-            line.omit_first_value = first.to_string();
-        }
-        if let Some(risk) = rec.risk.as_deref() {
-            line.omit_risk = risk.to_string();
-        }
-    }
+    let Some(id) = component_ids.first() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let Some(rec) = v.omitted_parts.get(id) else {
+        return (String::new(), String::new(), String::new());
+    };
+    (
+        rec.reason.clone().unwrap_or_default(),
+        rec.first_value.clone().unwrap_or_default(),
+        rec.risk.clone().unwrap_or_default(),
+    )
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {
@@ -11536,6 +11545,109 @@ mod tests {
         assert!(
             in1.contains(".Line 0.250000"),
             "the inner plane track is written in the in1_cu feature file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "NET1".into(),
+            ..Default::default()
+        });
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 100,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(5.0, 0.0),
+            width: 0.25,
+            layer: pcbcraft_doc::Layer::from_index(1)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        assert!(
+            names
+                .iter()
+                .any(|n| n == &format!("{prefix}/features/gnd_pwr")),
+            "inner slash layer must land in one features file, not a nested folder"
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("/features/gnd/pwr")),
+            "slash in the layer name must not create nested feature folders"
+        );
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer gnd_pwr GP") || matrix.contains(".Layer gnd_pwr SG"),
+            "matrix row must use the same key as the features file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a/b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let err = odb_package(&project)
+            .err()
+            .ok_or("two rewritten layer names must not share one features key")?;
+        assert!(
+            err.contains("a b") || err.contains("a/b"),
+            "refusal must name the layer: {err}"
         );
         Ok(())
     }

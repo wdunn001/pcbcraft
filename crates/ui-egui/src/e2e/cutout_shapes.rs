@@ -452,6 +452,81 @@ fn a_newcomer_deletes_a_board_corner() -> Result<(), String> {
 }
 
 #[test]
+fn a_newcomer_keeps_a_picked_board_corner_when_removal_is_refused_after_an_external_edit()
+-> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.tool = Tool::Select;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    click_board(&ctx, &mut app, 60.0, 40.0);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    let picked = app
+        .outline_ui
+        .corner()
+        .ok_or("a board corner should be picked")?;
+    let before = app.project.board.outline.as_ref().map(Vec::len);
+    let app_revision = app.revision;
+    edit_session_without_refresh(
+        &app,
+        "board.resize",
+        json!({
+            "width": app.project.board.width + 1.0,
+            "height": app.project.board.height
+        }),
+    )?;
+    assert_eq!(app.revision, app_revision, "the app view stays stale");
+    assert!(
+        app.remove_picked_corner(),
+        "removal runs before refresh picks up the edit: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        before,
+        "no corner was removed: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("stale revision"),
+        "the refusal is explained: {}",
+        app.message
+    );
+    assert_eq!(
+        app.outline_ui.corner(),
+        Some(picked),
+        "the pick stays on the corner: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clears_the_board_corner_pick_after_accepted_removal() -> Result<(), String> {
+    let (ctx, mut app) = bare_board()?;
+    app.tool = Tool::Select;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    click_board(&ctx, &mut app, 60.0, 40.0);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert!(
+        app.outline_ui.corner().is_some(),
+        "a corner is picked before removal: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        Some(3),
+        "a corner was removed: {}",
+        app.message
+    );
+    assert!(
+        app.outline_ui.corner().is_none(),
+        "the pick clears after a successful removal: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_keeps_a_picked_board_corner_when_delete_is_refused() -> Result<(), String> {
     let (ctx, mut app) = bare_board()?;
     app.tool = Tool::Select;

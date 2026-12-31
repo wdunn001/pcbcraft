@@ -88,6 +88,62 @@ fn csv_roundtrip_name_with_line_break() -> Result<(), String> {
 }
 
 #[test]
+fn f64_max_and_neg_max_round_trip_within_relative_tolerance() -> Result<(), String> {
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        "edge",
+        "V",
+        vec![0.0, 1e-3],
+        vec![f64::MAX, -f64::MAX],
+    )?)?;
+    let read = read_wave_csv(&write_wave_csv(&waves)?)?;
+    let got = read
+        .waves()
+        .first()
+        .ok_or("one waveform was written")?
+        .values();
+    let want = waves
+        .waves()
+        .first()
+        .ok_or("one waveform was written")?
+        .values();
+    for (k, (original, back)) in want.iter().zip(got).enumerate() {
+        if !back.is_finite() || !original.is_finite() {
+            return Err(format!("row {k}: sample is not finite"));
+        }
+        let denom = original.abs().max(1.0);
+        if (back - original).abs() > ROUNDTRIP_REL_EPS * denom {
+            return Err(format!("row {k}: {back} vs {original}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn read_wave_csv_still_rejects_infinity() -> Result<(), String> {
+    let why = read_wave_csv("time (s),a (V)\n0,inf\n")
+        .err()
+        .ok_or("infinity was read")?;
+    if why.contains("not a finite number") {
+        Ok(())
+    } else {
+        Err(why)
+    }
+}
+
+#[test]
+fn read_wave_csv_still_rejects_nan() -> Result<(), String> {
+    let why = read_wave_csv("time (s),a (V)\n0,nan\n")
+        .err()
+        .ok_or("NaN was read")?;
+    if why.contains("not a finite number") {
+        Ok(())
+    } else {
+        Err(why)
+    }
+}
+
+#[test]
 fn csv_refuses_ragged_row() -> Result<(), String> {
     let why = read_wave_csv("time (s),a (V)\n0,1\n1\n")
         .err()

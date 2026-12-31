@@ -122,13 +122,17 @@ pub fn odb_features_key(p: &Project, layer: Layer) -> String {
     } else if p.copper_layer_count() <= 2 && layer.index() == 1 {
         "bottom".into()
     } else {
-        let normalized = p.layer_name(layer).replace('.', "_");
-        normalized
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join("_")
-            .to_ascii_lowercase()
+        odb_features_key_from_layer_name(&p.layer_name(layer))
     }
+}
+
+fn odb_features_key_from_layer_name(name: &str) -> String {
+    let normalized = name.replace(['.', '/', '\\'], "_");
+    normalized
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_lowercase()
 }
 
 #[cfg(test)]
@@ -222,6 +226,93 @@ mod tests {
         project.set_copper_layer_plane_role(inner, "ground")?;
         project.validate()?;
         assert_eq!(odb_layer_suffix(&project, inner), "GP");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_slash_becomes_single_path_segment() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let key = odb_features_key(&project, Layer::from_index(1)?);
+        assert!(
+            !key.contains('/') && !key.contains('\\'),
+            "slash must not reach the features path: {key}"
+        );
+        assert_eq!(key, "gnd_pwr");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_backslash_becomes_single_path_segment() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: r"PWR\GND".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let key = odb_features_key(&project, Layer::from_index(1)?);
+        assert_eq!(key, "pwr_gnd");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_matrix_and_feature_file_use_same_key_after_rewrite() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "Sig/Pwr".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let layer = Layer::from_index(1)?;
+        let key = odb_features_key(&project, layer);
+        assert_eq!(key, "sig_pwr");
+        assert_eq!(
+            key,
+            odb_features_key_from_layer_name(&project.layer_name(layer))
+        );
         Ok(())
     }
 

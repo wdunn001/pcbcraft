@@ -98,6 +98,35 @@ fn odb_validation_rejects_a_package_when_a_copper_feature_file_is_missing() -> R
 }
 
 #[test]
+fn odb_validation_rejects_nested_copper_feature_paths() -> Result<(), String> {
+    let bytes = odb_package(&sample_odb_project()?)?;
+    let names = stored_zip_entry_names(&bytes)?;
+    let prefix = names[0]
+        .split('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or("sample package should name a job folder")?;
+    let mut entries: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|name| stored_zip_entry(&bytes, name).map(|body| (name.clone(), body)))
+        .collect::<Result<_, _>>()?;
+    let nested = format!("{prefix}/features/gnd/pwr");
+    entries.push((
+        nested.clone(),
+        b"UnitsType=MM\n.Features\n\t.EndFeatures\n".to_vec(),
+    ));
+    let bad = zip_entries(&entries)?;
+    let err = validate_odb_package(&bad)
+        .err()
+        .ok_or("nested feature paths must fail layout validation")?;
+    assert!(
+        err.contains("nests copper features") && err.contains(&nested),
+        "nested paths are reported: {err}"
+    );
+    Ok(())
+}
+
+#[test]
 fn odb_validation_rejects_an_archive_without_the_job_tree() -> Result<(), String> {
     let err = validate_odb_package(b"PK\x03\x04not-a-tree")
         .err()

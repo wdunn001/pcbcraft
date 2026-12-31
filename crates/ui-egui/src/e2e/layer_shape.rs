@@ -422,6 +422,96 @@ fn a_newcomer_starts_from_a_rectangle_in_a_small_window() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_keeps_a_picked_layer_corner_when_removal_is_refused_after_an_external_edit()
+-> Result<(), String> {
+    let (ctx, mut app) = empty_board()?;
+    app.run(
+        "board.layer_shape_set",
+        json!({"layer": "F.Cu", "points": l_shape()}),
+    );
+    open_tree_row(&ctx, &mut app, "side:top");
+    let corners = |app: &App| {
+        app.project
+            .board
+            .layer_shapes
+            .get("F.Cu")
+            .map(|s| s.outline.len())
+    };
+    assert_eq!(corners(&app), Some(6), "the layer shape has six corners");
+    assert!(app.try_pick_outline(Point::new(40.0, 0.0), 20.0));
+    let picked = app
+        .outline_ui
+        .corner()
+        .ok_or("a layer corner should be picked")?;
+    let app_revision = app.revision;
+    edit_session_without_refresh(
+        &app,
+        "board.resize",
+        json!({
+            "width": app.project.board.width + 1.0,
+            "height": app.project.board.height
+        }),
+    )?;
+    assert_eq!(app.revision, app_revision, "the app view stays stale");
+    assert!(
+        app.remove_picked_corner(),
+        "removal runs before refresh picks up the edit: {}",
+        app.message
+    );
+    assert_eq!(
+        corners(&app),
+        Some(6),
+        "no corner was removed from the layer shape: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("stale revision"),
+        "the refusal is explained: {}",
+        app.message
+    );
+    assert_eq!(
+        app.outline_ui.corner(),
+        Some(picked),
+        "the pick stays on the layer corner: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_clears_the_layer_corner_pick_after_accepted_removal() -> Result<(), String> {
+    let (ctx, mut app) = empty_board()?;
+    app.run(
+        "board.layer_shape_set",
+        json!({"layer": "F.Cu", "points": l_shape()}),
+    );
+    open_tree_row(&ctx, &mut app, "side:top");
+    assert!(app.try_pick_outline(Point::new(40.0, 0.0), 20.0));
+    assert!(
+        app.outline_ui.corner().is_some(),
+        "a corner is picked before removal: {}",
+        app.message
+    );
+    key(&ctx, &mut app, egui::Key::Delete);
+    assert_eq!(
+        app.project
+            .board
+            .layer_shapes
+            .get("F.Cu")
+            .map(|s| s.outline.len()),
+        Some(5),
+        "a corner was removed: {}",
+        app.message
+    );
+    assert!(
+        app.outline_ui.corner().is_none(),
+        "the pick clears after a successful removal: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_adds_and_removes_a_corner_without_the_shape_moving() -> Result<(), String> {
     let (ctx, mut app) = empty_board()?;
     let start = [
