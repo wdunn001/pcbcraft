@@ -3,8 +3,9 @@
 use pcbcraft_doc::Project;
 use pcbcraft_geom::Point;
 use pcbcraft_io::{
-    ipc2581_text, odb_package, validate_fabrication_package_file, validate_ipc2581_document,
-    validate_odb_package,
+    ipc2581_text, odb_package, stored_zip_entry, stored_zip_entry_names,
+    validate_fabrication_package_file, validate_ipc2581_document, validate_odb_package,
+    zip_entries,
 };
 
 const BROKEN_IPC2581: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -69,6 +70,59 @@ fn sample_board_odb_package_passes_layout_validation() -> Result<(), String> {
     let bytes = odb_package(&sample_odb_project()?)?;
     validate_odb_package(&bytes)?;
     validate_fabrication_package_file("odb", "board.odb.zip", &bytes)?;
+    Ok(())
+}
+
+#[test]
+fn odb_validation_rejects_a_package_when_a_copper_feature_file_is_missing() -> Result<(), String> {
+    let bytes = odb_package(&sample_odb_project()?)?;
+    let names = stored_zip_entry_names(&bytes)?;
+    let missing = names
+        .iter()
+        .find(|name| name.contains("/features/") && !name.ends_with("/misc"))
+        .ok_or("sample package should list a copper feature file")?;
+    let entries: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .filter(|name| *name != missing)
+        .map(|name| stored_zip_entry(&bytes, name).map(|body| (name.clone(), body)))
+        .collect::<Result<_, _>>()?;
+    let trimmed = zip_entries(&entries)?;
+    let err = validate_odb_package(&trimmed)
+        .err()
+        .ok_or("a copper layer file is required for every matrix row")?;
+    assert!(
+        err.contains("copper layers in the matrix") && err.contains("copper feature files"),
+        "missing layer files are reported: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn odb_validation_rejects_nested_copper_feature_paths() -> Result<(), String> {
+    let bytes = odb_package(&sample_odb_project()?)?;
+    let names = stored_zip_entry_names(&bytes)?;
+    let prefix = names[0]
+        .split('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or("sample package should name a job folder")?;
+    let mut entries: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|name| stored_zip_entry(&bytes, name).map(|body| (name.clone(), body)))
+        .collect::<Result<_, _>>()?;
+    let nested = format!("{prefix}/features/gnd/pwr");
+    entries.push((
+        nested.clone(),
+        b"UnitsType=MM\n.Features\n\t.EndFeatures\n".to_vec(),
+    ));
+    let bad = zip_entries(&entries)?;
+    let err = validate_odb_package(&bad)
+        .err()
+        .ok_or("nested feature paths must fail layout validation")?;
+    assert!(
+        err.contains("nests copper features") && err.contains(&nested),
+        "nested paths are reported: {err}"
+    );
     Ok(())
 }
 

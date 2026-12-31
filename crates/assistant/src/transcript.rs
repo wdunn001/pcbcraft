@@ -61,6 +61,8 @@ pub enum Item {
     Suggestions(Vec<Suggestion>),
     Queued {
         text: String,
+        /// Files that go with it.
+        files: Vec<crate::Attachment>,
     },
     Note {
         text: String,
@@ -92,7 +94,7 @@ impl Transcript {
         self.items
             .iter()
             .filter_map(|i| match i {
-                Item::User { text } | Item::Assistant { text } | Item::Queued { text } => {
+                Item::User { text } | Item::Assistant { text } | Item::Queued { text, .. } => {
                     Some(text.clone())
                 }
                 _ => None,
@@ -105,6 +107,13 @@ impl Transcript {
             .iter()
             .filter(|i| matches!(i, Item::Permission { answer: None, .. }))
             .count()
+    }
+
+    /// Every open permission question counts as cancelled (the message stopped or the agent ended).
+    pub fn cancel_questions(&mut self) {
+        for index in 0..self.items.len() {
+            self.answer(index, None);
+        }
     }
 
     /// Answer the agent's permission question at `index` (`None`: cancelled).

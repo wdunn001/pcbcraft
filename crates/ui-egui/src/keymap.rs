@@ -665,17 +665,22 @@ fn editing_rows() -> [(String, String); 7] {
 }
 
 /// Board keyboard cursor keys that are not in the rebindable keymap.
-fn keyboard_cursor_rows() -> [(String, String); 2] {
-    [
-        (
+///
+/// The L row follows the single-key shortcuts preference, same as
+/// `keyboard_cursor_key_step` in `keyboard_cursor.rs`.
+fn keyboard_cursor_rows(single_key_shortcuts: bool) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if single_key_shortcuts {
+        rows.push((
             "L".to_owned(),
             t!("shortcut.switch_the_route_layer_between"),
-        ),
-        (
-            t!("shortcut.keys.shift_arrows"),
-            t!("shortcut.move_the_keyboard_cursor_ten"),
-        ),
-    ]
+        ));
+    }
+    rows.push((
+        t!("shortcut.keys.shift_arrows"),
+        t!("shortcut.move_the_keyboard_cursor_ten"),
+    ));
+    rows
 }
 
 fn spec(action: KeyAction) -> Option<&'static ActionSpec> {
@@ -913,7 +918,7 @@ impl Keymap {
         None
     }
 
-    pub fn rows_for_help(&self) -> Vec<(String, String, String)> {
+    pub fn rows_for_help(&self, single_key_shortcuts: bool) -> Vec<(String, String, String)> {
         let mut rows = Vec::new();
         let mut covered = HashSet::new();
         for entry in SPECS {
@@ -937,7 +942,7 @@ impl Keymap {
         for (keys, action) in editing_rows() {
             rows.push((keys, action, t!("shortcut.context.canvas")));
         }
-        for (keys, action) in keyboard_cursor_rows() {
+        for (keys, action) in keyboard_cursor_rows(single_key_shortcuts) {
             rows.push((keys, action, t!("shortcut.context.pcb_tab")));
         }
         rows
@@ -1120,7 +1125,7 @@ mod tests {
 
     #[test]
     fn help_rows_include_non_rebindable_gestures() {
-        let rows = Keymap::default_bindings().rows_for_help();
+        let rows = Keymap::default_bindings().rows_for_help(true);
         assert!(rows.iter().any(|(k, _, _)| k == "Middle-drag"));
         assert!(rows.iter().any(|(k, _, _)| k == "Scroll"));
         for key in [
@@ -1139,6 +1144,24 @@ mod tests {
                 "the shortcut list must mention {key}"
             );
         }
+    }
+
+    #[test]
+    fn help_hides_route_layer_l_when_single_key_shortcuts_off() {
+        let rows = Keymap::default_bindings().rows_for_help(false);
+        assert!(
+            !rows.iter().any(|(k, _, _)| k == "L"),
+            "L must not appear when single-key shortcuts are off"
+        );
+    }
+
+    #[test]
+    fn help_shows_route_layer_l_when_single_key_shortcuts_on() {
+        let rows = Keymap::default_bindings().rows_for_help(true);
+        assert!(
+            rows.iter().any(|(k, _, _)| k == "L"),
+            "L must appear when single-key shortcuts are on"
+        );
     }
 
     #[test]

@@ -275,6 +275,7 @@ fn practice_at(size: Vec2) -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
+    app.assistant.agent_detection = Some(super::a11y_gate::no_agent());
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
@@ -1401,6 +1402,12 @@ fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String
             .map(|f| (f.id, f.position.x, f.position.y, f.rotation))
             .collect()
     };
+    let error_count = |app: &App| -> usize {
+        pcbcraft_rules::drc(&app.project)
+            .iter()
+            .filter(|f| f.severity == "error")
+            .count()
+    };
     let error_set = |app: &App| -> BTreeSet<(String, Vec<u64>)> {
         pcbcraft_rules::drc(&app.project)
             .into_iter()
@@ -1413,7 +1420,7 @@ fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String
             .collect()
     };
     let at = |list: &[(u64, f64, f64, f64)], id: u64| list.iter().copied().find(|p| p.0 == id);
-    let (before, errors_before) = (places(&app), error_set(&app));
+    let (before, errors_before, count_before) = (places(&app), error_set(&app), error_count(&app));
     tap_strip(&ctx, &mut app, "icon:tool-arrange")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     app.refresh();
@@ -1429,6 +1436,12 @@ fn a_newcomer_polishes_a_layout_without_breaking_any_rule() -> Result<(), String
         "polishing must not add a new error code or object: {:?} not subset of {:?}",
         after_errors,
         errors_before
+    );
+    assert!(
+        error_count(&app) <= count_before,
+        "polishing must not add another error: {} -> {}",
+        count_before,
+        error_count(&app)
     );
     assert_eq!(
         at(&before, ids[2]),

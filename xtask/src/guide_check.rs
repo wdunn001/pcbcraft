@@ -281,7 +281,9 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
             continue;
         }
         for sentence in split_sentences(t) {
-            let words = sentence.split_whitespace().count();
+            let words = strip_list_marker(sentence.trim())
+                .split_whitespace()
+                .count();
             if words > MAX_WORDS {
                 errors.push(format!(
                     "{rel}: sentence has {words} words (limit {MAX_WORDS}): {sentence}"
@@ -292,11 +294,64 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
     errors
 }
 
+/// Drops leading markdown list, blockquote, and task-box markers so word counts cover prose only.
+fn strip_list_marker(text: &str) -> &str {
+    let mut t = text.trim_start();
+    loop {
+        let mut stripped = false;
+        if let Some(rest) = t.strip_prefix('>') {
+            t = rest.trim_start();
+            stripped = true;
+        }
+        if !stripped && let Some(rest) = strip_ordered_list_marker(t) {
+            t = rest;
+            stripped = true;
+        }
+        if !stripped {
+            for prefix in ["- ", "* ", "+ ", "[ ] ", "[x] ", "[X] "] {
+                if let Some(rest) = t.strip_prefix(prefix) {
+                    t = rest;
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    t
+}
+
+fn strip_ordered_list_marker(text: &str) -> Option<&str> {
+    let digit_end = text
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    if digit_end == 0 {
+        return None;
+    }
+    let rest = &text[digit_end..];
+    let after_dot = rest.strip_prefix('.')?;
+    if after_dot.is_empty() {
+        return Some("");
+    }
+    if after_dot.chars().next().is_some_and(|c| c.is_whitespace()) {
+        Some(after_dot.trim_start())
+    } else {
+        None
+    }
+}
+
 /// Splits prose into sentences for the word-count rule.
 ///
-/// Stops on `!` and `?`. Stops on `.` only when it is not an ordinal marker (`1.`),
-/// a one-letter abbreviation (`e.` before `g.`), or glued to the next token (`file.md`).
-/// Multi-letter abbreviations like `Dr.` can still split early; keep those rare in the guide.
+/// Stops on `!` and `?`. Stops on `.` when `period_ends_sentence` agrees. Ordinals use only
+/// digit-only text before the dot; `e.g.`/`i.e.` use the one-letter token before each dot.
+/// After a closing `"`, `'`, `)` or `]`, splits when `.`/`!`/`?` sits under stacked closers and
+/// the next word starts with an uppercase letter.
+/// A `.` before `(` does not end the sentence when the parenthetical starts with a lowercase
+/// label. Multi-letter abbrevs like `Dr.` can still split early.
 fn split_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -309,6 +364,11 @@ fn split_sentences(text: &str) -> Vec<String> {
         if ch == '.' && period_ends_sentence(text, i) {
             push_sentence(text, start, i, &mut out);
             start = i + 1;
+            continue;
+        }
+        if matches!(ch, '"' | '\'' | ')' | ']') && closing_delimiter_ends_sentence(text, i) {
+            push_sentence(text, start, i, &mut out);
+            start = i + ch.len_utf8();
         }
     }
     let tail = text[start..].trim();
@@ -328,24 +388,111 @@ fn push_sentence(text: &str, start: usize, end_inclusive: usize, out: &mut Vec<S
     }
 }
 
+/// True when a `.` at `dot_index` ends a guide sentence for the word-count rule.
 fn period_ends_sentence(text: &str, dot_index: usize) -> bool {
-    let before = text[..dot_index].trim_start();
-    if before.chars().all(|c| c.is_ascii_digit()) {
+    let token = token_before_dot(text, dot_index);
+    if is_ordinal_list_marker(text, dot_index) {
         return false;
     }
-    if before.len() == 1
-        && before
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic())
-    {
+    if is_one_letter_abbrev_before_dot(text, dot_index, token) {
         return false;
     }
     match text[dot_index + 1..].chars().next() {
         None => true,
-        Some(next) if next.is_whitespace() => true,
+        Some(next) if next.is_whitespace() => {
+            let rest = text[dot_index + 1..].trim_start();
+            if let Some('(') = rest.chars().next() {
+                let after_open = rest[1..].trim_start();
+                after_open
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_uppercase())
+            } else {
+                true
+            }
+        }
+        Some('"') | Some('\'') | Some(')') | Some(']') => false,
         _ => false,
     }
+}
+
+/// True when a list marker like `1.` ends at `dot_index` (digits only before the dot).
+fn is_ordinal_list_marker(text: &str, dot_index: usize) -> bool {
+    let before = &text[..dot_index];
+    let trimmed = before.trim();
+    !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit())
+}
+
+/// True when `e.` or the second dot of `e.g.` should not end a sentence.
+fn is_one_letter_abbrev_before_dot(text: &str, dot_index: usize, token: &str) -> bool {
+    if token.len() != 1 {
+        return false;
+    }
+    let Some(letter) = token.chars().next() else {
+        return false;
+    };
+    if !letter.is_ascii_alphabetic() {
+        return false;
+    }
+    if text[..dot_index].trim_start() == token {
+        return true;
+    }
+    is_letter_dot_letter_immediately_before_dot(text, dot_index)
+}
+
+fn is_letter_dot_letter_immediately_before_dot(text: &str, dot_index: usize) -> bool {
+    let mut rev = text[..dot_index].chars().rev();
+    let c = rev.next();
+    let dot = rev.next();
+    let a = rev.next();
+    if !matches!(
+        (a, dot, c),
+        (Some(a), Some('.'), Some(c)) if a.is_ascii_alphabetic() && c.is_ascii_alphabetic()
+    ) {
+        return false;
+    }
+    rev.next()
+        .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '\'')
+}
+
+fn token_before_dot(text: &str, dot_index: usize) -> &str {
+    let before = &text[..dot_index];
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !c.is_ascii_alphanumeric() && *c != '\'')
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    &before[start..]
+}
+
+/// True when prose after a closing quote or bracket starts a new sentence.
+fn closing_delimiter_ends_sentence(text: &str, close_index: usize) -> bool {
+    let ch = text[close_index..].chars().next().unwrap_or('\0');
+    if ch == '"' && text[..close_index].chars().filter(|&c| c == '"').count() % 2 == 0 {
+        return false;
+    }
+    if !sentence_punctuation_before_closer(text, close_index) {
+        return false;
+    }
+    let after = text[close_index + ch.len_utf8()..].trim_start();
+    after.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+}
+
+/// True when `.`, `!` or `?` sits just before `close_index`, skipping stacked closers.
+fn sentence_punctuation_before_closer(text: &str, close_index: usize) -> bool {
+    let mut end = close_index;
+    while end > 0 {
+        let Some((i, ch)) = text[..end].char_indices().next_back() else {
+            break;
+        };
+        if matches!(ch, '"' | '\'' | ')' | ']') {
+            end = i;
+            continue;
+        }
+        return matches!(ch, '.' | '!' | '?');
+    }
+    false
 }
 
 fn resolve_link(from_rel: &str, target: &str) -> String {
@@ -899,6 +1046,76 @@ mod tests {
         assert!(bad.iter().any(|m| m.contains("fancy dash forbidden")));
     }
 
+    fn sample_words(count: usize) -> String {
+        (0..count)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_twenty_word_open_task_box_line_passes() {
+        let words = sample_words(20);
+        let line = format!("- [ ] {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_twenty_word_checked_task_box_line_passes() {
+        let words = sample_words(20);
+        let line = format!("- [x] {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_twenty_word_quoted_list_line_passes() {
+        let words = sample_words(20);
+        let line = format!("> - {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn an_open_task_box_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("- [ ] {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_checked_task_box_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("- [x] {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_quoted_list_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("> - {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_list_marker_does_not_count_toward_the_word_limit() {
+        let words: String = (0..20)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("1. {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.is_empty(), "{errors:?}");
+        let long: String = (0..21)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let over = format!("- {long}.");
+        let errors = sentence_length_errors(&format!("{over}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
     #[test]
     fn a_numbered_step_is_one_sentence_for_length() {
         let words: String = (0..18)
@@ -915,6 +1132,78 @@ mod tests {
     fn a_dotted_filename_does_not_split_early() {
         let sentences = split_sentences("See file.md for details.");
         assert_eq!(sentences.len(), 1);
+    }
+
+    #[test]
+    fn eg_abbreviation_mid_line_stays_one_sentence() {
+        let sentences = split_sentences("Prefer tabs, e.g. when the guide names a shortcut.");
+        assert_eq!(sentences.len(), 1, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_period_inside_a_quote_splits_at_the_closing_quote() {
+        let sentences = split_sentences(r#"Say "stop." Then continue."#);
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+        assert_eq!(sentences[0], r#"Say "stop.""#);
+        assert_eq!(sentences[1], "Then continue.");
+    }
+
+    #[test]
+    fn a_period_inside_a_paren_splits_when_the_next_word_is_capitalized() {
+        let sentences = split_sentences("See fig. (a.) Next step.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+        assert_eq!(sentences[0], "See fig. (a.)");
+        assert_eq!(sentences[1], "Next step.");
+    }
+
+    #[test]
+    fn a_period_inside_a_paren_stays_in_one_sentence_when_prose_continues() {
+        let sentences = split_sentences("See note (fig.) for art.");
+        assert_eq!(sentences.len(), 1, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_possessive_apostrophe_does_not_fake_a_one_letter_abbrev() {
+        let sentences = split_sentences("Save the board's. Then close.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_contraction_apostrophe_does_not_fake_a_one_letter_abbrev() {
+        let sentences = split_sentences("If you don't. Then save.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_sentence_ending_number_splits_mid_line() {
+        let sentences = split_sentences("Needs WebGL 2. A recent browser works.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_single_letter_word_mid_line_ends_a_sentence() {
+        let sentences = split_sentences("Press X. Then wait.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_quoted_ui_label_stays_one_sentence() {
+        let sentences = split_sentences(r#"Click "Open" now."#);
+        assert_eq!(sentences.len(), 1, "{sentences:?}");
+    }
+
+    #[test]
+    fn a_real_sentence_before_a_paren_splits() {
+        let sentences = split_sentences("Save the file. (This takes a moment.)");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
+        assert_eq!(sentences[0], "Save the file.");
+        assert_eq!(sentences[1], "(This takes a moment.)");
+    }
+
+    #[test]
+    fn a_curly_apostrophe_before_a_period_does_not_panic() {
+        let sentences = split_sentences("Save the board\u{2019}s. Then close.");
+        assert_eq!(sentences.len(), 2, "{sentences:?}");
     }
 
     #[test]

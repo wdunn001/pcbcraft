@@ -6,7 +6,7 @@
 //!
 //! # Rules
 //! - Only pitches, row counts and pinouts the library crate offers are shown.
-//! - A pinout change rebuilds the default pin to pad map; the person may edit pads before place.
+//! - Pinout, row count or positions per row changes clear a custom pin to pad map; pads may be edited before place.
 //!
 //! # Dependencies
 //! - crates/library/src/header_generator.rs (`generate_header`, `HeaderPinout`)
@@ -88,6 +88,13 @@ impl HeaderState {
     pub(crate) fn set_pinout(&mut self, pinout: HeaderPinout) {
         self.pinout = pinout;
         self.pin_pad_map = None;
+    }
+
+    pub(crate) fn set_positions(&mut self, positions: u32) {
+        if self.positions != positions {
+            self.positions = positions;
+            self.pin_pad_map = None;
+        }
     }
 
     fn input(&self, kind: HeaderConnectorKind) -> HeaderGeneratorInput {
@@ -216,7 +223,7 @@ impl App {
                     let text = n.to_string();
                     let tip = t!("library.dock.header.positions.tip", count = n);
                     if chip(ui, &text, &tip, state.positions == n) {
-                        state.positions = n;
+                        state.set_positions(n);
                     }
                 }
             });
@@ -425,5 +432,22 @@ mod tests {
     fn a_search_keeps_headers_when_the_word_matches() {
         assert_eq!(header_cards("header").len(), 1);
         assert_eq!(header_cards("").len(), 2);
+    }
+
+    #[test]
+    fn changing_positions_clears_a_custom_pin_pad_map() -> Result<(), String> {
+        let mut state = HeaderState::default();
+        state.start(HeaderConnectorKind::PinHeader);
+        let part = state.make(HeaderConnectorKind::PinHeader)?;
+        let physical = header_physical_pad_labels(part.pinout, part.positions_per_row, part.rows);
+        let mut map = part.pin_pad_map.clone();
+        swap_pin_pad_on_strip(&mut map, "1", physical[1].as_str());
+        swap_pin_pad_on_strip(&mut map, "2", physical[0].as_str());
+        state.pin_pad_map = Some(map);
+        state.set_positions(16);
+        let after = state.make(HeaderConnectorKind::PinHeader)?;
+        assert_eq!(after.positions_per_row, 16);
+        assert!(after.name.contains("1x16"));
+        Ok(())
     }
 }

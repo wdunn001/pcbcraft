@@ -67,7 +67,8 @@ csp_warnings() {
   local policy="$HERE/../apps/pcbcraft-web/content-security-policy.txt" served origin
   served="$(curl -s -L -I --max-time 30 "$1/demo/" | tr -d '\r' | grep -i '^content-security-policy:' || true)"
   [ -n "$served" ] || return 0
-  grep -oE 'https://[A-Za-z0-9.-]+' "$policy" | while read -r origin; do
+  # Every source the policy lists for connect-src, the bare "https:" included.
+  grep -oE 'connect-src [^;]+' "$policy" | tr ' ' '\n' | grep -E '^https?:' | while read -r origin; do
     case "$served " in
     *" $origin "* | *" $origin;"*) ;;
     *) echo "::warning::the served policy does not allow $origin" >&2 ;;

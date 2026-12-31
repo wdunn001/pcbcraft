@@ -326,6 +326,15 @@ fn circuits_the_engine_would_solve_silently_are_refused() -> Result<(), String> 
 }
 
 #[test]
+fn a_run_that_stores_too_many_points_is_refused() -> Result<(), String> {
+    let net = rc()?;
+    let end_ps = MAX_STEPS as u64 * US;
+    let mut run = Dune.transient(&net, US, end_ps).map_err(text)?;
+    wants_too_long(run.advance_to(end_ps))?;
+    wants_too_long(run.advance_to(end_ps))
+}
+
+#[test]
 fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
     let net = rc()?;
     circuit_refusal(
@@ -370,6 +379,9 @@ fn every_bound_is_refused_through_the_adapter() -> Result<(), String> {
         Dune.transient(&crowded, US, 3_000_000_000).map(|_| ()),
         "corners",
     )?;
+    let mut many_corners = build(2, vec![v("V1", 1, 1.0), r("R1", 1, 0, 1000.0)])?;
+    many_corners.set_wave("V1", SourceWave::parse("pulse 0 1 0 0 0 1p 2p")?)?;
+    circuit_refusal(Dune.transient(&many_corners, US, MS).map(|_| ()), "corners")?;
     Ok(())
 }
 
@@ -429,6 +441,13 @@ fn wants_cancelled(result: Result<(), SimError>) -> Result<(), String> {
     match result {
         Err(SimError::Cancelled) => Ok(()),
         other => Err(format!("wanted SimError::Cancelled, got {other:?}")),
+    }
+}
+
+fn wants_too_long(result: Result<(), SimError>) -> Result<(), String> {
+    match result {
+        Err(SimError::TooLong) => Ok(()),
+        other => Err(format!("wanted SimError::TooLong, got {other:?}")),
     }
 }
 

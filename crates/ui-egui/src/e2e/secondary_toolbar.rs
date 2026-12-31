@@ -442,7 +442,7 @@ fn toolbar_buttons_have_accessible_names() -> Result<(), String> {
         "Preview",
     ] {
         assert!(
-            names.iter().any(|n| n == want),
+            names.iter().any(|name| name == want),
             "{want} is named for screen readers: {names:?}"
         );
     }

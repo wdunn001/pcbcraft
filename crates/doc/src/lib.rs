@@ -4396,6 +4396,8 @@ impl ObjectGroup {
 ///
 /// # Rules
 /// - `omitted_parts` keys must appear in `dnp` and pass `OmittedPartRecord::valid`.
+/// - Ids in `dnp` and `omitted_parts` for deleted components are dropped by
+///   `Project::prune_object_refs`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Variant {
     /// Variant name, unique within the project.
@@ -5959,12 +5961,14 @@ impl Project {
                 .iter()
                 .any(|f| f.id == id && f.locked.unwrap_or(false))
     }
-    /// Drop group members and lock entries whose object was deleted, and
-    /// dissolve groups left with fewer than two members. Runs after every
-    /// engine command so deletes never leave dangling ids.
+    /// Drop group members and lock entries whose object was deleted, dissolve
+    /// groups left with fewer than two members, and drop variant DNP ids and
+    /// omitted-part notes for deleted components. Runs after every engine
+    /// command so deletes never leave dangling ids.
     pub fn prune_object_refs(&mut self) {
         self.prune_probes();
         self.prune_assumptions();
+        self.prune_variant_refs();
         if self.object_groups.is_empty()
             && self.locked_objects.is_empty()
             && self.constraints.is_empty()
@@ -5987,6 +5991,23 @@ impl Project {
             .filter(|id| self.is_lockable(*id))
             .collect();
         self.prune_constraints();
+    }
+    /// Drop variant DNP ids and omitted-part notes for components that no
+    /// longer exist.
+    ///
+    /// Runs after every engine command so a delete never leaves dangling
+    /// variant refs.
+    pub fn prune_variant_refs(&mut self) {
+        if self.variants.is_empty() {
+            return;
+        }
+        let live_component = |id: Id| self.components.iter().any(|component| component.id == id);
+        for variant in &mut self.variants {
+            variant.dnp.retain(|id| live_component(*id));
+            variant
+                .omitted_parts
+                .retain(|id, _| live_component(*id) && variant.dnp.contains(id));
+        }
     }
     /// The copper span of a via as (upper, lower) layers; an unset end is the
     /// outer layer on that side of this board.
@@ -7568,15 +7589,6 @@ impl Project {
                 {
                     return Err("invalid component field".into());
                 }
-                if f.key == EXPECTED_READING_FIELD
-                    && component_is_test_point(c)
-                    && parse_expected_reading_volts(&f.value).is_err()
-                {
-                    return Err(format!(
-                        "{} {} is not a voltage in volts",
-                        c.reference, EXPECTED_READING_FIELD
-                    ));
-                }
             }
             if let Some(part_id) = c.part
                 && !self.library.parts.iter().any(|p| p.id == part_id)
@@ -8868,6 +8880,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -9687,6 +9700,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -9727,6 +9741,7 @@ mod drill_tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],

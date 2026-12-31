@@ -2,11 +2,10 @@
 use pcbcraft_doc::{Component, Footprint, Hole, Layer, Net, Pad, Pin, Project, Track, Via};
 use pcbcraft_geom::Point;
 use pcbcraft_io::{
-    CamProfile, CutDirection, DrillDialect, DrillMillTool, DrillOptions, DrillOrder,
-    IsolationOptions, OutlineCompensation, OutlineOptions, RubRegion, Side, Spindle, Tabs, Tool,
-    ToolChange, builtin_machine_profile, drill_gcode, isolation_gcode, outline_gcode,
-    snapmaker_cnc_profile, snapmaker_files, snapmaker_finalize, snapmaker_settings,
-    spindle_percent,
+    DrillMillTool, DrillOptions, DrillOrder, IsolationOptions, OutlineCompensation, OutlineOptions,
+    RubRegion, Side, Spindle, Tabs, Tool, ToolChange, builtin_machine_profile, drill_gcode,
+    isolation_gcode, outline_gcode, snapmaker_cnc_profile, snapmaker_drill_cam_profile,
+    snapmaker_files, snapmaker_finalize, snapmaker_settings, spindle_percent,
 };
 
 const A350T: &str = "snapmaker-2-a350t-200w-cnc";
@@ -182,19 +181,6 @@ fn isolation_file(p: &Project, s: &pcbcraft_io::SnapmakerSettings) -> Result<Str
         .ok_or_else(|| "no file".to_string())
 }
 
-fn mill_profile(s: &pcbcraft_io::SnapmakerSettings) -> CamProfile {
-    CamProfile {
-        dialect: DrillDialect::Grbl,
-        work_x_mm: s.work_x_mm,
-        work_y_mm: s.work_y_mm,
-        safe_z_mm: s.safe_z_mm,
-        retract_z_mm: 2.0,
-        direction: CutDirection::Conventional,
-        plating_allowance_mm: 0.0,
-        fab_plated: false,
-    }
-}
-
 fn drill_tool(number: u8, d: f64) -> DrillMillTool {
     DrillMillTool {
         number,
@@ -311,10 +297,23 @@ fn snapmaker_drill_on_a_board_with_no_holes_is_refused() -> Result<(), String> {
         alignment_holes: vec![],
         tool_change: ToolChange::NewFile,
     };
-    let plain = drill_gcode(&p, &options, &mill_profile(&s))?;
+    let plain = drill_gcode(&p, &options, &snapmaker_drill_cam_profile(&s))?;
     assert_eq!(plain.len(), 1);
     let err = snapmaker_files(plain, &s).err().ok_or("expected refusal")?;
-    assert!(err.contains("spindle"), "{err}");
+    assert!(err.contains("no holes to drill"), "{err}");
+    assert!(!err.contains("spindle"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn snapmaker_finalize_still_refuses_when_spindle_never_starts_for_other_input() -> Result<(), String>
+{
+    let s = settings(A350T)?;
+    let err = snapmaker_finalize("G0 X1 Y1\nM5\n", &s)
+        .err()
+        .ok_or("expected refusal")?;
+    assert!(err.contains("never starts the spindle"), "{err}");
+    assert!(!err.contains("no holes to drill"), "{err}");
     Ok(())
 }
 
@@ -369,7 +368,10 @@ fn snapmaker_drill_three_tool_sizes_yields_three_files_each_with_header_and_boun
         alignment_holes: vec![],
         tool_change: ToolChange::NewFile,
     };
-    let files = snapmaker_files(drill_gcode(&p, &options, &mill_profile(&s))?, &s)?;
+    let files = snapmaker_files(
+        drill_gcode(&p, &options, &snapmaker_drill_cam_profile(&s))?,
+        &s,
+    )?;
     assert_eq!(files.len(), 3);
     let mut max_xs = Vec::new();
     for (_, text) in &files {
@@ -408,7 +410,10 @@ fn snapmaker_outline_file_has_header_and_no_arcs() -> Result<(), String> {
         compensation: OutlineCompensation::Outside,
         cutouts: false,
     };
-    let text = snapmaker_finalize(&outline_gcode(&p, &options, &mill_profile(&s))?, &s)?;
+    let text = snapmaker_finalize(
+        &outline_gcode(&p, &options, &snapmaker_drill_cam_profile(&s))?,
+        &s,
+    )?;
     assert!(text.starts_with(";Header Start\n"));
     assert!(!text.lines().any(arc_word));
     assert!(text.ends_with("M400\nM5\n"));

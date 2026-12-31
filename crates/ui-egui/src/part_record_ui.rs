@@ -46,6 +46,15 @@ impl App {
         }
     }
 
+    /// Catalog hover help for the verification badge on a record.
+    pub(crate) fn part_record_badge_tip(part: &Part) -> String {
+        if part.verification.verified {
+            t!("part.record.verified.tip")
+        } else {
+            t!("part.record.unverified.tip")
+        }
+    }
+
     /// A small 3D preview from the record's model on a library card.
     pub(crate) fn paint_part_record_3d_thumb(
         &mut self,
@@ -96,11 +105,7 @@ impl App {
         let Some(part) = self.project_part_record(part_id).cloned() else {
             return;
         };
-        let badge_tip = if part.verification.verified {
-            t!("part.record.verified.tip")
-        } else {
-            t!("part.record.unverified.tip")
-        };
+        let badge_tip = Self::part_record_badge_tip(&part);
         section(
             ui,
             "part-record",

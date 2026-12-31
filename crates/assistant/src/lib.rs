@@ -1,6 +1,8 @@
 //! Assistant conversation model: backend seam, transcript, and turn accounting (no UI).
 mod acp;
+mod agent_prefs;
 mod api;
+mod attach;
 mod backend;
 mod connections;
 mod context;
@@ -8,6 +10,7 @@ mod describe;
 mod gate;
 mod guard;
 mod http;
+pub mod markdown;
 mod prompt;
 mod provider;
 mod provider_backend;
@@ -23,13 +26,20 @@ mod transcript;
 mod turn;
 
 pub use acp::{
-    AcpBackend, Detection as AcpDetection, Found as AcpFound, detect as detect_acp_agents,
-    resolve_cli, test_agent,
+    AcpBackend, Detection as AcpDetection, Found as AcpFound, Login, Missing as AcpMissing,
+    asks_about_own_tool, detect as detect_acp_agents, resolve_cli, split_command, test_agent,
+};
+pub use agent_prefs::{
+    AgentPrefs, AssistantBackend, CustomAgent, load as load_agent_prefs, save as save_agent_prefs,
 };
 pub use api::{
     ApiBackend, ApiConfig, MAX_HISTORY, MAX_REQUESTS_PER_TURN as MAX_API_REQUESTS_PER_TURN,
     MAX_TOOL_TEXT, Protocol, anthropic_model_list, anthropic_tools, endpoint, http_error,
     key_safe_for, model_list, openai_tools, test_anthropic_endpoint, test_endpoint,
+};
+pub use attach::{
+    Attachment, MAX_FILES, MAX_READ_BYTES, Pixels, Takes, attach, attach_pixels, file_parts,
+    files_note,
 };
 pub use backend::{
     AuthKind, AuthMethod, ChatBackend, Event, HttpFn, HttpRequest, HttpResponse, HttpStreamPart,
@@ -40,8 +50,8 @@ pub use connections::{Connection, PRESETS, Preset, config_for, key_id, new_id, n
 pub use context::{Context, MAX_NOTE, MAX_PICTURE_BYTES, Selection, Sent, note, picture};
 pub use describe::summary_text;
 pub use gate::{
-    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, Verdict, describe, edits_design, request,
-    tool_key,
+    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, Verdict, describe, edits_design,
+    engine_commands, request, tool_key,
 };
 pub use guard::{Blocked, can_send};
 pub use http::{MAX_BODY, plain_http, plain_request};

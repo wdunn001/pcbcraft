@@ -2338,6 +2338,49 @@ mod tests {
     }
 
     #[test]
+    fn relocated_save_skips_unreferenced_companion_files_in_the_tree() -> Check {
+        let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let model_rel = "companion-cad/design/pkg/pkg.solidcraft";
+        let model_dir = source_root
+            .path()
+            .join("companion-cad")
+            .join("design")
+            .join("pkg");
+        std::fs::create_dir_all(&model_dir).map_err(|e| e.to_string())?;
+        std::fs::write(model_dir.join("pkg.solidcraft"), b"referenced")
+            .map_err(|e| e.to_string())?;
+        let orphan_dir = source_root.path().join("companion-cad").join("orphan");
+        std::fs::create_dir_all(&orphan_dir).map_err(|e| e.to_string())?;
+        std::fs::write(orphan_dir.join("unused.solidcraft"), b"not-copied")
+            .map_err(|e| e.to_string())?;
+        let previous = source_root.path().join("design.pcbcraft");
+        let new_design = dest_root.path().join("design.pcbcraft");
+        let project = project_with_companion_model_path(model_rel)?;
+        copy_companion_folder_for_relocated_save(&project, &previous, &new_design)?;
+        assert!(
+            dest_root
+                .path()
+                .join("companion-cad")
+                .join("design")
+                .join("pkg")
+                .join("pkg.solidcraft")
+                .is_file(),
+            "referenced companion models must copy beside the new design"
+        );
+        assert!(
+            !dest_root
+                .path()
+                .join("companion-cad")
+                .join("orphan")
+                .join("unused.solidcraft")
+                .exists(),
+            "save as must not copy every file under companion-cad"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn relocated_save_refuses_companion_model_path_that_escapes_with_parent_dir() -> Check {
         let source_root = tempfile::tempdir().map_err(|e| e.to_string())?;
         let dest_root = tempfile::tempdir().map_err(|e| e.to_string())?;

@@ -3,6 +3,7 @@
 //! # Rules
 //! - `schema` must be 1.
 //! - Datasheet `url` and `revision` are required.
+//! - A non-empty `[part].lifecycle` needs a non-empty `[part].lifecycle_source_url`.
 //! - Each package must list every pin on that variant.
 //!
 //! # Dependencies
@@ -61,6 +62,9 @@ pub struct PartMeta {
     /// Lifecycle phrase when cited from a distributor or maker page.
     #[serde(default)]
     pub lifecycle: String,
+    /// Public page URL where the lifecycle phrase was read.
+    #[serde(default)]
+    pub lifecycle_source_url: String,
 }
 
 fn default_dock_category() -> String {
@@ -316,6 +320,11 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
     }
     if file.part.id.is_empty() || file.part.mpn.is_empty() || file.part.manufacturer.is_empty() {
         return Err(bad("part needs id, manufacturer and mpn"));
+    }
+    if !file.part.lifecycle.trim().is_empty() && file.part.lifecycle_source_url.trim().is_empty() {
+        return Err(bad(
+            "part needs a lifecycle source url when lifecycle is set",
+        ));
     }
     if file.package.is_empty() {
         return Err(bad("part needs at least one package"));

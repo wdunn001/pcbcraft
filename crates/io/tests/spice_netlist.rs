@@ -72,6 +72,25 @@ fn rc_fixture_netlist_golden() -> Result<(), String> {
 }
 
 #[test]
+fn title_and_net_names_replace_control_characters() -> Result<(), String> {
+    let (net, mut names) = rc(1e-6)?;
+    names[2] = "O\x0aUT".to_string();
+    let text = write_spice_netlist("rc\x0dextra", &net, &names, None)?;
+    if !text.starts_with("* SPICE netlist for rc extra\n") {
+        return Err(text.clone());
+    }
+    if !text.contains("* net O UT is SPICE node 2\n") {
+        return Err(text.clone());
+    }
+    for line in text.lines() {
+        if line == "extra" || line.starts_with(".tran") {
+            return Err(format!("control text became a card: {line}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn net_names_mapped_in_comments() -> Result<(), String> {
     let (net, names) = rc(1e-6)?;
     let text = write_spice_netlist("rc", &net, &names, Some(CARD))?;

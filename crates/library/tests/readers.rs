@@ -585,6 +585,105 @@ fn a_broken_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn session_routes_fixture(resolution: &str, network_body: &str) -> String {
+    format!("(session (routes (resolution {resolution}) (network_out (net GND {network_body}))))")
+}
+
+#[test]
+fn session_routes_honour_mm_inch_mil_and_cm_resolution() -> Result<(), Box<dyn std::error::Error>> {
+    let cases: [(&str, &str, f64); 4] = [
+        ("mm 1000", "TOP 1000 1500 0 0 0", 1.5),
+        ("inch 1000", "TOP 1000 1000 0 0 0", 25.4),
+        ("mil 1000", "TOP 1000 1000 0 0 0", 0.0254),
+        ("cm 1000", "TOP 1000 1000 0 0 0", 10.0),
+    ];
+    for (resolution, path, expected_x) in cases {
+        let session = session_routes_fixture(resolution, &format!("(wire (path {path}))"));
+        let routes = read_session_routes(session.as_bytes())?;
+        assert_eq!(routes.wires.len(), 1);
+        assert!(
+            (routes.wires[0].points[0].x - expected_x).abs() < 1e-6,
+            "resolution {resolution} should read x as {expected_x}"
+        );
+    }
+    assert!(
+        read_session_routes(
+            session_routes_fixture("nm 1000", "(wire (path TOP 1000 0 0 1000 0))").as_bytes()
+        )
+        .is_err(),
+        "an unknown resolution unit is refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_session_with_too_many_routed_wires_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let wire = "(wire (path TOP 1000 0 0 1000 0))";
+    let at_limit = session_routes_fixture("um 1000", &wire.repeat(8_192));
+    assert_eq!(
+        read_session_routes(at_limit.as_bytes())?.wires.len(),
+        8_192,
+        "8192 wires are accepted"
+    );
+    let over = session_routes_fixture("um 1000", &wire.repeat(8_193));
+    assert!(
+        read_session_routes(over.as_bytes()).is_err(),
+        "more than 8192 wires are refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_session_wire_with_too_many_path_points_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let coords_at_limit = (0..256)
+        .flat_map(|i| [format!("{}", i * 1000), "0".into()])
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ok = session_routes_fixture(
+        "um 1000",
+        &format!("(wire (path TOP 1000 {coords_at_limit}))"),
+    );
+    assert_eq!(
+        read_session_routes(ok.as_bytes())?.wires[0].points.len(),
+        256,
+        "256 path points are accepted"
+    );
+    let coords_over = (0..257)
+        .flat_map(|i| [format!("{}", i * 1000), "0".into()])
+        .collect::<Vec<_>>()
+        .join(" ");
+    let bad = session_routes_fixture("um 1000", &format!("(wire (path TOP 1000 {coords_over}))"));
+    assert!(
+        read_session_routes(bad.as_bytes()).is_err(),
+        "more than 256 path points are refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_session_with_too_many_vias_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let via_at_limit = (0..4_096)
+        .map(|i| format!("(via V{i} 0 0)"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let ok = session_routes_fixture("um 1000", &via_at_limit);
+    assert_eq!(
+        read_session_routes(ok.as_bytes())?.vias.len(),
+        4_096,
+        "4096 vias are accepted"
+    );
+    let via_over = (0..4_097)
+        .map(|i| format!("(via V{i} 0 0)"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let bad = session_routes_fixture("um 1000", &via_over);
+    assert!(
+        read_session_routes(bad.as_bytes()).is_err(),
+        "more than 4096 vias are refused"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_oversized_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let many = (0..257)

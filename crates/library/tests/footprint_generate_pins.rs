@@ -195,6 +195,52 @@ fn ssop14_matches_the_db0014a_land_pattern() -> Result<(), String> {
     pad(&def, "8", (3.5, 1.95), (1.85, 0.45))
 }
 
+/// ST 5V_FP_V2 (DS12991 Figure 31, LQFP32 at 0.8 mm pitch on a 7 mm body).
+#[test]
+fn lqfp32_matches_its_datasheet_footprint() -> Result<(), String> {
+    let def = build("qfp", 0.8, 32, (7.0, 7.0), 0.0)?;
+    let side = (1.2, 0.5);
+    let end = (0.5, 1.2);
+    let expected: [((f64, f64), (f64, f64)); 32] = [
+        ((-4.25, -2.8), side),
+        ((-4.25, -2.0), side),
+        ((-4.25, -1.2), side),
+        ((-4.25, -0.4), side),
+        ((-4.25, 0.4), side),
+        ((-4.25, 1.2), side),
+        ((-4.25, 2.0), side),
+        ((-4.25, 2.8), side),
+        ((-2.8, 4.25), end),
+        ((-2.0, 4.25), end),
+        ((-1.2, 4.25), end),
+        ((-0.4, 4.25), end),
+        ((0.4, 4.25), end),
+        ((1.2, 4.25), end),
+        ((2.0, 4.25), end),
+        ((2.8, 4.25), end),
+        ((4.25, 2.8), side),
+        ((4.25, 2.0), side),
+        ((4.25, 1.2), side),
+        ((4.25, 0.4), side),
+        ((4.25, -0.4), side),
+        ((4.25, -1.2), side),
+        ((4.25, -2.0), side),
+        ((4.25, -2.8), side),
+        ((2.8, -4.25), end),
+        ((2.0, -4.25), end),
+        ((1.2, -4.25), end),
+        ((0.4, -4.25), end),
+        ((-0.4, -4.25), end),
+        ((-1.2, -4.25), end),
+        ((-2.0, -4.25), end),
+        ((-2.8, -4.25), end),
+    ];
+    for (index, (at, size)) in expected.iter().enumerate() {
+        pad(&def, &(index + 1).to_string(), *at, *size)?;
+    }
+    Ok(())
+}
+
 /// ST LQFP48 footprint example, turned so pin 1 is at the top of the left side.
 #[test]
 fn lqfp48_matches_the_st_footprint() -> Result<(), String> {

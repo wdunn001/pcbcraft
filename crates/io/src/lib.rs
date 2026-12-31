@@ -43,6 +43,10 @@ mod model_vendor_zip;
 mod orientation;
 mod parametric_body;
 mod placement_flavour;
+#[cfg(not(target_arch = "wasm32"))]
+mod replace;
+#[cfg(not(target_arch = "wasm32"))]
+pub use replace::replace_with_backup;
 #[cfg(feature = "plugin-firmware-target")]
 pub mod plugins;
 mod silk_font;
@@ -322,7 +326,10 @@ pub use raster::{
     layer_raster, raster_bmp, raster_job_pngs, raster_png, raster_svg, rasterize_shapes,
 };
 pub use registry::{build_catalogue, generate_index_html, rebuild_site, verify_registry_manifest};
-pub use schematic_sim::{SchematicNetlist, build_schematic_netlist, sim_pins, spice_netlist};
+pub use schematic_sim::{
+    SchematicNetlist, build_schematic_netlist, build_schematic_netlist_for_dc, sim_pins,
+    spice_netlist,
+};
 pub use scope_export::{ScopePngOptions, render_scope_png, write_scope_csv};
 pub use si_export::{impedance_table_csv, si_net_results_csv, touchstone_text};
 pub use snapmaker::{
@@ -368,7 +375,7 @@ pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
     AreaRatioWarning, StencilCutFile, StencilManifest, StencilOptions, area_ratio_warnings,
     paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
-    stencil_options_from_settings, validate_stencil_options,
+    stencil_options_from_settings, validate_stencil_kerf_mm, validate_stencil_options,
 };
 pub use stencil_laser::{LaserBoardCutOptions, laser_board_cut_dxf, laser_board_cut_svg};
 pub use step_read::STEP_TOLERANCE_MM;
@@ -478,9 +485,9 @@ pub fn atomic_write(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
 }
 /// Save a project to a JSON file at the given path.
 ///
-/// When `previous_path` names another file and the new path sits in a different folder, the
-/// `companion-cad` tree beside the old design is copied beside the new one so folder-relative
-/// companion model paths keep working.
+/// When `previous_path` names another file and the new path sits in a different folder, each
+/// referenced companion model file and its STEP sidecars are copied beside the new design so
+/// folder-relative companion model paths keep working.
 /// # Rules
 /// - Validates the project before saving
 /// - Uses atomic write to prevent corruption
@@ -2041,7 +2048,14 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
     for layer in &copper_layers {
-        copper_feats.insert(fab_layers::odb_features_key(p, *layer), Feat::new());
+        let key = fab_layers::odb_features_key(p, *layer);
+        let layer_name = p.layer_name(*layer);
+        if copper_feats.contains_key(&key) {
+            return Err(format!(
+                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
+            ));
+        }
+        copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(
         copper_feats: &'a mut BTreeMap<String, Feat>,
@@ -2206,9 +2220,10 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let mut matrix_layers = String::new();
     for (i, layer) in copper_layers.iter().enumerate() {
         let row = i + 1;
+        let name = fab_layers::odb_features_key(p, *layer);
         let suffix = fab_layers::odb_layer_suffix(p, *layer);
         matrix_layers.push_str(&format!(
-            "\t\t.Layer L{row} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
+            "\t\t.Layer {name} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
         ));
     }
     let misc_row = copper_layers.len() + 1;
@@ -4760,7 +4775,7 @@ fn gerber_files_core(
     let origin = p.board.drill_origin;
     let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
     let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
-    let drill_map = fab_export::drill_map_plot(p)?;
+    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     let mut files = BTreeMap::new();
     for (index, file) in copper.iter().enumerate() {
         let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
@@ -4788,7 +4803,7 @@ fn gerber_files_core(
     ] {
         files.insert(
             format!("pcb-{name}.SilkS.gbr"),
-            gerber::gerber_silk(p, layer)?,
+            gerber::gerber_silk_at(p, layer, creation)?,
         );
     }
     files.insert(
@@ -4804,7 +4819,7 @@ fn gerber_files_core(
     for (name, text) in assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
-    let extras = fab_export::gerber_files(p)?;
+    let extras = fab_export::gerber_files_at(p, creation)?;
     for key in [
         "pcb-F.Mask.gbr",
         "pcb-B.Mask.gbr",
@@ -4829,13 +4844,13 @@ fn gerber_files_core(
     if !files.contains_key("pcb-Plated.drl") {
         files.insert("pcb-Plated.drl".into(), plated_drill);
     }
-    for (name, text) in gerber_fidelity::mask_stack_gerber_files(p)? {
+    for (name, text) in gerber_fidelity::mask_stack_gerber_files_at(p, creation)? {
         files.insert(name, text);
     }
     if gerber_fidelity::board_needs_viafill(p) {
         files.insert(
             "pcb-Viafill.gbr".into(),
-            gerber_fidelity::gerber_viafill(p)?,
+            gerber_fidelity::gerber_viafill_at(p, creation)?,
         );
     }
     // One design origin for every layer: the drill writers already subtract
@@ -5219,6 +5234,7 @@ pub fn bom_rows_grouped(
             if is_dnp {
                 variant
                     .and_then(|v| v.omitted_parts.get(&c.id))
+                    .filter(|rec| !rec.is_empty())
                     .map(|rec| {
                         format!(
                             "{}\0{}\0{}",
@@ -5247,10 +5263,10 @@ pub fn bom_rows_grouped(
             entry.distributor_pns.insert(distributor_pn);
         }
         entry.references.push(c.reference.clone());
+        entry.component_ids.push(c.id);
     }
-    let lines = build_bom_lines(groups);
-    let mut dnp_lines = build_bom_lines(dnp_groups);
-    attach_omitted_part_fields(p, variant, &mut dnp_lines);
+    let lines = build_bom_lines(groups, variant, false);
+    let dnp_lines = build_bom_lines(dnp_groups, variant, true);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -5265,18 +5281,26 @@ pub fn bom_rows_grouped(
 #[derive(Default)]
 struct BomGroup {
     references: Vec<String>,
+    component_ids: Vec<u64>,
     manufacturer: String,
     distributor_pns: BTreeSet<String>,
 }
 
 fn build_bom_lines(
     groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
+    variant: Option<&Variant>,
+    attach_omit_fields: bool,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
     for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
+        let (omit_reason, omit_first_value, omit_risk) = if attach_omit_fields {
+            omitted_part_strings(variant, &group.component_ids)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         lines.push(BomLine {
             references,
             quantity,
@@ -5286,38 +5310,32 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
-            omit_reason: String::new(),
-            omit_first_value: String::new(),
-            omit_risk: String::new(),
+            omit_reason,
+            omit_first_value,
+            omit_risk,
         });
     }
     lines
 }
 
-fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+fn omitted_part_strings(
+    variant: Option<&Variant>,
+    component_ids: &[u64],
+) -> (String, String, String) {
     let Some(v) = variant else {
-        return;
+        return (String::new(), String::new(), String::new());
     };
-    for line in lines {
-        let Some(reference) = line.references.first() else {
-            continue;
-        };
-        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
-            continue;
-        };
-        let Some(rec) = v.omitted_parts.get(&c.id) else {
-            continue;
-        };
-        if let Some(reason) = rec.reason.as_deref() {
-            line.omit_reason = reason.to_string();
-        }
-        if let Some(first) = rec.first_value.as_deref() {
-            line.omit_first_value = first.to_string();
-        }
-        if let Some(risk) = rec.risk.as_deref() {
-            line.omit_risk = risk.to_string();
-        }
-    }
+    let Some(id) = component_ids.first() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let Some(rec) = v.omitted_parts.get(id) else {
+        return (String::new(), String::new(), String::new());
+    };
+    (
+        rec.reason.clone().unwrap_or_default(),
+        rec.first_value.clone().unwrap_or_default(),
+        rec.risk.clone().unwrap_or_default(),
+    )
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {
@@ -5375,6 +5393,8 @@ fn bom_artifact_row(line: &BomLine) -> Vec<String> {
 /// - The header and body are returned as separate vectors so callers can
 ///   serialize them in different formats.
 /// - Property columns use the same key selection rule as bom_rows.
+/// - Reason, first value and risk columns appear only when DNP rows are listed
+///   and at least one omitted part has text for them.
 ///
 /// # Dependencies
 ///
@@ -5429,11 +5449,12 @@ pub fn bom_artifact_table_grouped(
     for (_, label) in &columns {
         header.push(label.clone());
     }
-    let include_omit_columns = artifact.dnp_lines.iter().any(|line| {
-        !line.omit_reason.is_empty()
-            || !line.omit_first_value.is_empty()
-            || !line.omit_risk.is_empty()
-    });
+    let include_omit_columns = dnp == BomDnp::List
+        && artifact.dnp_lines.iter().any(|line| {
+            !line.omit_reason.is_empty()
+                || !line.omit_first_value.is_empty()
+                || !line.omit_risk.is_empty()
+        });
     if include_omit_columns {
         header.push("Reason".into());
         header.push("First value to try".into());
@@ -10702,6 +10723,7 @@ mod tests {
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         });
@@ -11385,8 +11407,8 @@ mod tests {
             "the tree carries matrix, symbols, feature and component files"
         );
         assert!(
-            text.contains(".Layer L1 GTL") && text.contains(".Layer L2 GBL"),
-            "both copper layers are listed in the matrix"
+            text.contains(".Layer top GTL") && text.contains(".Layer bottom GBL"),
+            "matrix row names match the copper feature paths"
         );
         assert!(
             text.contains(".Symbol C600") && text.contains(".EndSymbol"),
@@ -11498,16 +11520,176 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let package = odb_package(&project)?;
         validate_odb_package(&package)?;
-        let text = String::from_utf8_lossy(&package);
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
         assert!(
-            text.contains(".Layer L1 GTL")
-                && text.contains(".Layer L2 GP")
-                && text.contains(".Layer L3 GP")
-                && text.contains(".Layer L4 GBL"),
-            "the matrix lists every copper layer in order"
+            matrix.contains(".Layer f_cu GTL")
+                && matrix.contains(".Layer in1_cu GP")
+                && matrix.contains(".Layer in2_cu SG")
+                && matrix.contains(".Layer b_cu GBL"),
+            "matrix row names and types match each copper feature file"
         );
-        assert!(text.contains("untitled_circuit/features/in1_cu"));
-        assert!(text.contains(".Line 0.250000"), "inner track is exported");
+        let in1 = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/in1_cu"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "in1_cu features are not UTF-8".to_string())?;
+        assert!(
+            in1.contains(".Line 0.250000"),
+            "the inner plane track is written in the in1_cu feature file"
+        );
+        for other in ["f_cu", "in2_cu", "b_cu"] {
+            let text = String::from_utf8(
+                stored_zip_entry(&package, &format!("{prefix}/features/{other}"))
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|_| format!("{other} features are not UTF-8"))?;
+            assert!(
+                !text.contains(".Line 0.250000"),
+                "the inner plane track must only appear in the in1_cu feature file, not {other}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "NET1".into(),
+            ..Default::default()
+        });
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 100,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(5.0, 0.0),
+            width: 0.25,
+            layer: pcbcraft_doc::Layer::from_index(1)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        assert!(
+            names
+                .iter()
+                .any(|n| n == &format!("{prefix}/features/gnd_pwr")),
+            "inner slash layer must land in one features file, not a nested folder"
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("/features/gnd/pwr")),
+            "slash in the layer name must not create nested feature folders"
+        );
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer gnd_pwr GP") || matrix.contains(".Layer gnd_pwr SG"),
+            "matrix row must use the same key as the features file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a/b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let err = odb_package(&project)
+            .err()
+            .ok_or("two rewritten layer names must not share one features key")?;
+        assert!(
+            err.contains("a b") || err.contains("a/b"),
+            "refusal must name the layer: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn four_layer_odb_package_passes_when_inner_copper_name_contains_spaces() -> Result<(), String>
+    {
+        let mut project = four_layer_sig_gnd_fixture()?;
+        for rec in &mut project.board.layer_records {
+            if rec.name == "In1.Cu" {
+                rec.name = "Inner GND".into();
+                break;
+            }
+        }
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer inner_gnd GP"),
+            "matrix type token must stay one word when the layer name has spaces"
+        );
         Ok(())
     }
 
@@ -13787,6 +13969,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     model: Default::default(),
                     retained: Default::default(),
                     rules: Default::default(),
@@ -14022,6 +14205,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14130,6 +14314,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         model: Default::default(),
                         retained: Default::default(),
                         rules: Default::default(),
@@ -14445,6 +14630,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14625,6 +14811,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -14964,6 +15151,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15009,6 +15197,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -15145,6 +15334,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -15988,6 +16178,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16870,6 +17061,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -16943,6 +17135,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: Vec::new(),
             retained: Default::default(),
@@ -17222,6 +17415,7 @@ mod tests {
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
+                        source: None,
                         retained: Default::default(),
                     },
                 }),
@@ -17390,6 +17584,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -18852,6 +19047,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: Default::default(),
@@ -19660,6 +19856,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -19752,6 +19949,7 @@ mod tests {
                     raw_source: String::new(),
                     unsupported: vec![],
                     box_body: Default::default(),
+                    source: None,
                     retained: Default::default(),
                 },
             }),
@@ -20013,6 +20211,7 @@ mod tests {
                         keywords: String::new(),
                         pads: vec![oval_geometry()],
                         graphics: vec![],
+                        source: None,
                         raw_source: String::new(),
                         unsupported: vec![],
                         box_body: Default::default(),
@@ -20468,6 +20667,7 @@ mod tests {
                     model: None,
                     rules: None,
                     box_body: None,
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: Default::default(),
@@ -21145,6 +21345,7 @@ fn idf_library_includes_3d_model_reference_when_present() -> Result<(), String> 
                 raw_source: String::new(),
                 unsupported: vec![],
                 box_body: Default::default(),
+                source: None,
                 retained: Default::default(),
             },
         }),

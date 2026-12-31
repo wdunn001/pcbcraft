@@ -75,8 +75,11 @@ fn filled_rects(out: &egui::FullOutput, fill: Color32) -> Vec<egui::Rect> {
         .collect()
 }
 
-/// A raised track with a copper segment inside it, matching `segmented::paint`.
-fn has_segmented_track_and_selection(out: &egui::FullOutput, t: &Tokens) -> bool {
+/// How many segmented demos the tabs gallery must paint with a visible selection.
+const SEGMENTED_GALLERY_DEMOS: usize = 3;
+
+/// Raised tracks that contain a copper segment, matching `segmented::paint`.
+fn segmented_gallery_demo_selection_count(out: &egui::FullOutput, t: &Tokens) -> usize {
     let segment_height = TRACK_HEIGHT - 4.0;
     let tracks: Vec<_> = filled_rects(out, t.raised)
         .into_iter()
@@ -86,11 +89,22 @@ fn has_segmented_track_and_selection(out: &egui::FullOutput, t: &Tokens) -> bool
         .into_iter()
         .filter(|r| rect_height_near(r.height(), segment_height))
         .collect();
-    tracks.iter().any(|track| {
-        segments
-            .iter()
-            .any(|segment| track.contains(segment.center()))
-    })
+    tracks
+        .iter()
+        .filter(|track| {
+            segments
+                .iter()
+                .any(|segment| track.contains(segment.center()))
+        })
+        .count()
+}
+
+/// Every demo on the tabs gallery page shows a track with a selected segment.
+fn all_segmented_gallery_demos_have_track_and_selection(
+    out: &egui::FullOutput,
+    t: &Tokens,
+) -> bool {
+    segmented_gallery_demo_selection_count(out, t) == SEGMENTED_GALLERY_DEMOS
 }
 
 fn caption_bottom(out: &egui::FullOutput, caption: &str) -> Option<f32> {
@@ -145,9 +159,11 @@ fn a_newcomer_sees_segmented_control_in_gallery() -> Result<(), String> {
             t.theme
         );
         assert!(
-            has_segmented_track_and_selection(&out, &t),
-            "theme {:?} missing a raised 28 px track with a copper segment inside it",
-            t.theme
+            all_segmented_gallery_demos_have_track_and_selection(&out, &t),
+            "theme {:?}: expected {} segmented demos each with a raised 28 px track and a copper segment, found {}",
+            t.theme,
+            SEGMENTED_GALLERY_DEMOS,
+            segmented_gallery_demo_selection_count(&out, &t)
         );
     }
     Ok(())
@@ -293,6 +309,33 @@ fn a_newcomer_navigates_tabs_with_arrow_keys() -> Result<(), String> {
     assert_eq!(current, 1, "ArrowRight should select the second tab");
     frame(&ctx, key(Key::ArrowLeft), |ui| draw(ui, &mut current));
     assert_eq!(current, 0, "ArrowLeft should return to the first tab");
+    Ok(())
+}
+
+/// The gallery check fails when fewer than three segmented demos paint a selection.
+#[test]
+fn segmented_gallery_check_fails_when_a_demo_loses_its_selection() -> Result<(), String> {
+    let t = Tokens::for_dark(true);
+    let ctx = context(true);
+    let mut first = 0usize;
+    let mut second = 0usize;
+    let pair = [
+        Segment::text("One", "first option"),
+        Segment::text("Two", "second option"),
+    ];
+    let out = frame(&ctx, vec![], |ui| {
+        segmented(ui, "short-a", &mut first, &pair);
+        segmented(ui, "short-b", &mut second, &pair);
+    });
+    assert_eq!(
+        segmented_gallery_demo_selection_count(&out, &t),
+        2,
+        "two controls should count as two demos with selection"
+    );
+    assert!(
+        !all_segmented_gallery_demos_have_track_and_selection(&out, &t),
+        "the tabs gallery check must fail unless all three demos show a selection"
+    );
     Ok(())
 }
 

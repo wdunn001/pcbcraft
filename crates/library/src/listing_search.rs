@@ -4,7 +4,8 @@
 //!
 //! # Rules
 //! - No network, keys or files here. Providers wrap `PartSource`, `OpenLibrarySource`, or parsed symbols.
-//! - Rank by exact MPN, package match, then name; ties favour nearer sources.
+//! - Rank by exact MPN, package, name prefix, name or description, then maker;
+//!   ties favour nearer sources.
 //! - A failed source never hides the others; the failure sits beside the hits.
 //! - Each listing keeps source, licence, fetch time and a stable id.
 //!
@@ -47,6 +48,8 @@ pub enum Rank {
     NamePrefix,
     /// The part number or description holds the query.
     NameContains,
+    /// Every word of the query appears in the maker name.
+    Maker,
     /// The source returned it for another reason.
     Other,
 }
@@ -177,6 +180,10 @@ fn rank_of(query: &str, listing: &PartListing) -> Rank {
     }
     if !q.is_empty() && (mpn.contains(&q) || listing.description.to_lowercase().contains(&q)) {
         return Rank::NameContains;
+    }
+    let maker = listing.manufacturer.trim().to_lowercase();
+    if !q.is_empty() && !maker.is_empty() && q.split_whitespace().all(|w| maker.contains(w)) {
+        return Rank::Maker;
     }
     Rank::Other
 }

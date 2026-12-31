@@ -73,8 +73,10 @@ pub enum FetchError {
 /// - `crates/library/src/web_transport.rs`
 /// - `crates/ui-egui/src/e2e/distributor_match.rs`
 /// - `crates/ui-egui/src/e2e/support.rs`
-/// - `crates/ui-egui/src/e2e/multi_pad.rs`
 /// - `crates/ui-egui/src/e2e/footprint_keepout.rs`
+/// - `crates/ui-egui/src/e2e/multi_pad.rs`
+/// - `crates/ui-egui/src/e2e/shared_library.rs`
+/// - `crates/library/src/shared_parts/tests.rs`
 /// - `crates/library/tests/open_library.rs`
 /// - `crates/ui-egui/src/sources.rs`
 /// - `apps/pcbcraft-web/src/transport.rs`
@@ -357,6 +359,11 @@ impl OpenLibrarySource {
     pub fn with_clock(mut self, clock: Box<dyn Fn() -> u64 + Send + Sync>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// The transport, for another library read over the same connection and Offline switch.
+    pub fn fetcher(&self) -> &dyn Fetcher {
+        self.fetcher.as_ref()
     }
 
     /// The cache, so a settings page can show its size or purge it.

@@ -714,6 +714,42 @@ mod tests {
     }
 
     #[test]
+    fn site_feature_changeset_passes_when_docs_are_na() -> Result<(), String> {
+        const SLUG: &str = "cur-issue-1374";
+        const CHANGESET: &str = ".changes/cur-issue-1374.md";
+        const NA_DOCS: &str =
+            "docs: n/a: site feature list and yaml gate only; no path under docs/";
+        const OLD_DOCS: &str = "docs: [site/src/data/features.yaml, site/src/lib/features-core.js, .changes/docs-site-browser-statuses.md]";
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !text.contains(NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {NA_DOCS:?}",
+                path.display()
+            ));
+        }
+        let pr = files(&[
+            CHANGESET,
+            "site/src/data/features.yaml",
+            "site/src/lib/features-core.js",
+        ]);
+        let good = text.clone();
+        let read_good = move |p: &str| (p == CHANGESET).then(|| good.clone());
+        check(&pr, &[], &read_good)
+            .map_err(|e| format!("on-disk {CHANGESET} should pass check: {e}"))?;
+        let bad = text.replace(NA_DOCS, OLD_DOCS);
+        let read_bad = move |p: &str| (p == CHANGESET).then(|| bad.clone());
+        if check(&pr, &[], &read_bad).is_ok() {
+            return Err(format!(
+                "restored {OLD_DOCS:?} on {CHANGESET} should fail check"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn changelog_groups_by_area_and_type() -> Result<(), String> {
         let a = parse("a", GOOD).map_err(|e| format!("{}: {e:?}", "a"))?;
         let mut b = a.clone();
@@ -757,15 +793,90 @@ mod tests {
         ))
     }
 
+    /// Fails when `bytes` does not end with exactly one `\n` byte.
+    fn assert_changeset_ends_with_exactly_one_newline(
+        bytes: &[u8],
+        label: &str,
+        issue_note: &str,
+    ) -> Result<(), String> {
+        let trailing = bytes.iter().rev().take_while(|b| **b == b'\n').count();
+        if trailing != 1 {
+            return Err(format!("{label} must end with one newline ({issue_note})"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_file_with_two_trailing_newlines_fails() -> Result<(), String> {
+        let err = assert_changeset_ends_with_exactly_one_newline(b"x\n\n", "sample", "check")
+            .err()
+            .ok_or("expected failure")?;
+        if !err.contains("must end with one newline") {
+            return Err(format!("unexpected error: {err}"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_file_with_no_trailing_newline_fails() -> Result<(), String> {
+        assert_changeset_ends_with_exactly_one_newline(b"x", "sample", "check")
+            .err()
+            .ok_or("expected failure")?;
+        Ok(())
+    }
+
+    #[test]
+    fn changeset_file_with_exactly_one_trailing_newline_passes() -> Result<(), String> {
+        assert_changeset_ends_with_exactly_one_newline(b"x\n", "sample", "check")?;
+        Ok(())
+    }
+
     #[test]
     fn cur_issue_1287_changeset_ends_with_one_newline() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let path = find_changeset_file(&root, "cur-issue-1287")?;
         let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        assert_changeset_ends_with_exactly_one_newline(
+            &bytes,
+            &path.display().to_string(),
+            "issue #1417",
+        )
+    }
+
+    #[test]
+    fn cur_issue_1603_changeset_ends_with_one_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, "cur-fix-main-52500571349")?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        assert_changeset_ends_with_exactly_one_newline(
+            &bytes,
+            &path.display().to_string(),
+            "issue #1603",
+        )
+    }
+
+    const ISSUE_1330_TOOLTIP_DOC_SLUG: &str = "cur-issue-1330";
+    const ISSUE_1330_TOOLTIP_DOC_SUMMARY: &str = "Tooltip doc examples must name catalog keys that exist in en.json and appear as t!(...) in the UI.";
+
+    #[test]
+    fn cur_issue_1330_tooltip_doc_changeset_summary_and_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, ISSUE_1330_TOOLTIP_DOC_SLUG)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         if !bytes.ends_with(b"\n") {
             return Err(format!(
-                "{} must end with one newline (issue #1417)",
+                "{} must end with one newline (issue #2040)",
                 path.display()
+            ));
+        }
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(ISSUE_1330_TOOLTIP_DOC_SLUG, &text)
+            .map_err(|e| format!("parse tooltip doc changeset: {e}"))?;
+        if c.summary != ISSUE_1330_TOOLTIP_DOC_SUMMARY {
+            return Err(format!(
+                "expected summary {ISSUE_1330_TOOLTIP_DOC_SUMMARY:?}, got {:?} (issue #2040)",
+                c.summary
             ));
         }
         Ok(())
@@ -802,6 +913,132 @@ mod tests {
                     "library tab summary must not mention {needle:?} (issue #319 has its own note)"
                 ));
             }
+        }
+        Ok(())
+    }
+
+    const MAIN_GUIDE_REFRESH_SLUG: &str = "cur-fix-main-52618517694";
+    const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
+
+    const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+
+    #[test]
+    fn cur_issue_1181_plugin_export_changeset_is_feature() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PLUGIN_EXPORT_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PLUGIN_EXPORT_SLUG, &text)
+            .map_err(|e| format!("parse plugin export changeset: {e}"))?;
+        if c.kind != "feature" {
+            return Err(format!(
+                "plugin export templates changeset must be type feature, not {:?} (issue #1932)",
+                c.kind
+            ));
+        }
+        if c.issues != [1181] {
+            return Err(format!(
+                "plugin export changeset must stay on issue 1181, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    const PIC_R2_SLUG: &str = "cur-issue-992-r2";
+    const PIC_FEATURE_SLUG: &str = "cur-issue-992";
+    const PIC_R2_CHANGESET: &str = ".changes/cur-issue-992-r2.md";
+    const PIC_R2_NA_DOCS: &str =
+        "docs: n/a: tests only, the PIC parts and their documentation are already in the app";
+    const PIC_R2_SUMMARY: &str =
+        "Tests now check built-in PIC pinouts, pad layout, fabrication outline, and MCU category.";
+
+    #[test]
+    fn cur_issue_992_r2_changeset_is_a_test_note_not_a_second_pic_feature() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let r2_path = find_changeset_file(&root, PIC_R2_SLUG)?;
+        let feature_path = find_changeset_file(&root, PIC_FEATURE_SLUG)?;
+        let r2_text = std::fs::read_to_string(&r2_path)
+            .map_err(|e| format!("read {}: {e}", r2_path.display()))?;
+        let feature_text = std::fs::read_to_string(&feature_path)
+            .map_err(|e| format!("read {}: {e}", feature_path.display()))?;
+        let r2 = parse(PIC_R2_SLUG, &r2_text)
+            .map_err(|e| format!("parse {PIC_R2_SLUG} changeset: {e}"))?;
+        let feature = parse(PIC_FEATURE_SLUG, &feature_text)
+            .map_err(|e| format!("parse {PIC_FEATURE_SLUG} changeset: {e}"))?;
+        if r2.summary == feature.summary {
+            return Err(
+                "cur-issue-992-r2 must not repeat cur-issue-992 summary (issue #2105)".into(),
+            );
+        }
+        if r2.kind != "test" {
+            return Err(format!(
+                "cur-issue-992-r2 must be type test, not {:?} (issue #2105)",
+                r2.kind
+            ));
+        }
+        if r2.user_visible {
+            return Err("cur-issue-992-r2 must keep user_visible false (issue #2105)".into());
+        }
+        if !r2_text.contains(PIC_R2_NA_DOCS) {
+            return Err(format!(
+                "changeset at {} must keep {PIC_R2_NA_DOCS:?} (issue #2105)",
+                r2_path.display()
+            ));
+        }
+        if r2.summary != PIC_R2_SUMMARY {
+            return Err(format!(
+                "expected summary {PIC_R2_SUMMARY:?}, got {:?} (issue #2105)",
+                r2.summary
+            ));
+        }
+        let pr = files(&[
+            PIC_R2_CHANGESET,
+            "crates/library/tests/builtin_part_pic.rs",
+            "crates/ui-egui/src/library_dock_part.rs",
+        ]);
+        let good = r2_text.clone();
+        let read_good = move |p: &str| (p == PIC_R2_CHANGESET).then(|| good.clone());
+        check(&pr, &[], &read_good)
+            .map_err(|e| format!("on-disk {PIC_R2_CHANGESET} should pass check: {e}"))?;
+        let stale_docs = r2_text.replace(
+            PIC_R2_NA_DOCS,
+            "docs: [crates/library/data/parts/SCHEMA.md, crates/library/src/builtin_part/mod.rs, crates/ui-egui/src/library_dock_part.rs]",
+        );
+        let read_stale = move |p: &str| (p == PIC_R2_CHANGESET).then(|| stale_docs.clone());
+        if check(&pr, &[], &read_stale).is_ok() {
+            return Err(format!(
+                "restored feature docs list on {PIC_R2_CHANGESET} should fail check (issue #2105)"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_1781_main_guide_refresh_changeset_lists_both_reference_docs() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, MAIN_GUIDE_REFRESH_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(MAIN_GUIDE_REFRESH_SLUG, &text)
+            .map_err(|e| format!("parse main guide refresh changeset: {e}"))?;
+        let cmds = "docs/guide/en/reference/commands.md";
+        let checks = "docs/guide/en/reference/checks.md";
+        if c.docs != vec![cmds.to_string(), checks.to_string()] {
+            return Err(format!(
+                "expected docs [{cmds}, {checks}], got {:?}",
+                c.docs
+            ));
+        }
+        if c.summary != MAIN_GUIDE_REFRESH_SUMMARY {
+            return Err(format!(
+                "expected summary {MAIN_GUIDE_REFRESH_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        if c.summary.to_ascii_lowercase().contains("again") {
+            return Err("main guide refresh summary must not say again (issue #1781)".into());
         }
         Ok(())
     }
