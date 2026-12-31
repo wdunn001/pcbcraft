@@ -570,6 +570,11 @@ fn pressable_label_center(output: &egui::FullOutput, label: &str) -> Result<egui
     Err(format!("Draw menu row {label} is not on screen"))
 }
 
+/// The Draw shape submenu is open when its row labels are pressable buttons on screen.
+fn draw_menu_is_open(output: &egui::FullOutput) -> bool {
+    pressable_label_center(output, "Line").is_ok()
+}
+
 /// Press Tab until the named control holds focus.
 fn tab_to_focus(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
     for _ in 0..250 {
@@ -609,7 +614,11 @@ fn a_newcomer_reaches_every_shape_tool_by_keyboard() -> Result<(), String> {
         );
     }
     key(&ctx, &mut app, egui::Key::Escape);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let after_close = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !draw_menu_is_open(&after_close),
+        "the Draw menu must be closed before the row loop so Enter on Draw opens it"
+    );
     ctx.all_styles_mut(|style| {
         style.interaction.tooltip_delay = 0.0;
         style.interaction.tooltip_grace_time = 0.0;
@@ -648,6 +657,37 @@ fn a_newcomer_reaches_every_shape_tool_by_keyboard() -> Result<(), String> {
         key(&ctx, &mut app, egui::Key::Escape);
         assert!(matches!(app.tool, Tool::Select), "Esc returns to Select");
     }
+    Ok(())
+}
+
+#[test]
+fn menu_closed_before_loop_so_enter_does_not_toggle_shut() -> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    ctx.enable_accesskit();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tab_to_focus(&ctx, &mut app, "Draw")?;
+    frame(&ctx, &mut app, vec![enter_key()], egui::Modifiers::NONE);
+    let open = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        draw_menu_is_open(&open),
+        "Enter on Draw should open the shape menu"
+    );
+    tab_to_focus(&ctx, &mut app, "Draw")?;
+    frame(&ctx, &mut app, vec![enter_key()], egui::Modifiers::NONE);
+    let toggled = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !draw_menu_is_open(&toggled),
+        "Enter on Draw while the menu is still open toggles it shut"
+    );
+    key(&ctx, &mut app, egui::Key::Escape);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tab_to_focus(&ctx, &mut app, "Draw")?;
+    frame(&ctx, &mut app, vec![enter_key()], egui::Modifiers::NONE);
+    let reopened = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        draw_menu_is_open(&reopened),
+        "Esc then Enter on Draw should open the menu again for the row loop"
+    );
     Ok(())
 }
 
