@@ -120,6 +120,30 @@ mod tests {
     }
 
     #[test]
+    fn sample_adr_pins_passes_check() -> Result<(), String> {
+        let errs = check_text(sample_adr_pins());
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("\n"))
+        }
+    }
+
+    #[test]
+    fn missing_frame_format_options_fails() -> Result<(), String> {
+        let sample = sample_adr_pins().replace(
+            "JSON text frames Chosen Binary frames Rejected data channels Rejected",
+            "",
+        );
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("frame format")) {
+            Ok(())
+        } else {
+            Err(format!("expected frame format error, got {errs:?}"))
+        }
+    }
+
+    #[test]
     fn missing_no_code_editing_fails() -> Result<(), String> {
         let sample = sample_adr_pins().replace("No code editing happens in PCBCraft", "");
         let errs = check_text(&sample);
