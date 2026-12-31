@@ -223,6 +223,9 @@ impl App {
         if let Some(h) = b.holes.iter().find(|h| h.id == id) {
             return Some(around(h.position, h.diameter / 2.0));
         }
+        if let Some(l) = b.user_layers.iter().find(|l| l.id == id) {
+            return l.bounds();
+        }
         if let Some(t) = b.texts.iter().find(|t| t.id == id) {
             let width = t.size * 0.6 * t.text.chars().count().max(1) as f64;
             let corners = [(0.0, 0.0), (width, 0.0), (width, t.size), (0.0, t.size)]
@@ -274,6 +277,7 @@ impl App {
             candidates.extend(board.cutouts.iter().map(|c| c.id));
             candidates.extend(board.holes.iter().map(|h| h.id));
             candidates.extend(board.texts.iter().map(|t| t.id));
+            candidates.extend(board.user_layers.iter().map(|l| l.id));
             candidates.extend(board.fiducials.iter().map(|f| f.id));
             candidates.extend(board.netties.iter().map(|t| t.id));
             candidates.extend(board.datums.iter().map(|d| d.id));
@@ -408,6 +412,11 @@ impl App {
             })
             .or_else(|| b.vias.iter().find(|v| v.id == id).map(|v| v.position))
             .or_else(|| b.texts.iter().find(|t| t.id == id).map(|t| t.position))
+            .or_else(|| {
+                let layer = b.user_layers.iter().find(|l| l.id == id)?;
+                let (low, high) = layer.bounds()?;
+                Some(Point::new((low.x + high.x) / 2.0, (low.y + high.y) / 2.0))
+            })
             .or_else(|| {
                 b.zones
                     .iter()

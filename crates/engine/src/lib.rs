@@ -2608,6 +2608,14 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "board.layer_transform",
+            "Turn and resize a whole drawn layer about its middle, such as a logo on the silkscreen",
+            schema(
+                json!({"layer":id_schema(),"degrees":{"type":"number","minimum":-360,"maximum":360,"description":"turn counter clockwise; defaults to 0"},"factor":{"type":"number","minimum":0.01,"maximum":100,"description":"size multiplier; defaults to 1"}}),
+                &["layer"],
+            ),
+        ),
+        (
             "rules.area_remove",
             "Remove one rule area by id",
             schema(json!({"id":id_schema()}), &["id"]),
@@ -5181,6 +5189,15 @@ fn translate_object(p: &mut Project, id: Id, dx: f64, dy: f64) -> Result<(), Err
             return Err(Error::Invalid("nudged position is out of range".into()));
         }
         t.position = position;
+        return Ok(());
+    }
+    if let Some(layer) = p.board.user_layers.iter_mut().find(|l| l.id == id) {
+        let mut moved = layer.clone();
+        moved.translate(dx, dy);
+        if !moved.figures_valid() {
+            return Err(Error::Invalid("nudged position is out of range".into()));
+        }
+        *layer = moved;
         return Ok(());
     }
     let moved = |pt: Point| {
@@ -7862,6 +7879,20 @@ struct LayerTextParams {
 struct LayerShapeParams {
     layer: Id,
     index: usize,
+}
+/// Parameters of `board.layer_transform`: turn and resize a whole drawn layer.
+///
+/// # Rules
+/// - `degrees` is 0 and `factor` is 1 when left out.
+///
+/// # Dependencies
+/// - crates/doc/src/lib.rs
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayerTransformParams {
+    layer: Id,
+    degrees: Option<f64>,
+    factor: Option<f64>,
 }
 /// Map a layer job kind string to `ArtKind` for laser or art exports.
 ///
@@ -13112,6 +13143,7 @@ fn run_command(
         | "board.layer_poly_add"
         | "board.layer_text_add"
         | "board.layer_shape_delete"
+        | "board.layer_transform"
         | "board.set_machining"
         | "board.clear_machining"
         | "board.set_conformal_coat_keepout"
@@ -23294,6 +23326,29 @@ fn run_command_part_18(
             });
             Ok(json!({"index": layer.shapes.len() - 1}))
         }
+        "board.layer_transform" => {
+            let a: LayerTransformParams = parse(params)?;
+            let degrees = a.degrees.unwrap_or(0.0);
+            let factor = a.factor.unwrap_or(1.0);
+            if !(-360.0..=360.0).contains(&degrees) || !(0.01..=100.0).contains(&factor) {
+                return Err(Error::Invalid(
+                    "turn up to 360 degrees and scale 0.01 to 100 times".into(),
+                ));
+            }
+            if p.is_locked(a.layer) {
+                return Err(Error::Invalid("the object is locked".into()));
+            }
+            let Some(layer) = p.board.user_layers.iter_mut().find(|l| l.id == a.layer) else {
+                return Err(Error::Invalid("unknown drawn layer".into()));
+            };
+            let mut turned = layer.clone();
+            turned.transform(degrees, factor);
+            if !turned.figures_valid() {
+                return Err(Error::Invalid("layer figure is out of range".into()));
+            }
+            *layer = turned;
+            Ok(json!({"id": a.layer}))
+        }
         "board.layer_shape_delete" => {
             let a: LayerShapeParams = parse(params)?;
             let Some(layer) = p.board.user_layers.iter_mut().find(|l| l.id == a.layer) else {
@@ -26186,6 +26241,7 @@ fn run_command_part_23(
             p.drawn_wires
                 .retain(|w| w.id != a.id && w.net.is_none_or(|n| n != a.id));
             p.graphics.retain(|g| g.id != a.id);
+            p.board.user_layers.retain(|l| l.id != a.id);
             for group in p.graphic_groups.iter_mut() {
                 group.graphics.retain(|gid| *gid != a.id);
             }

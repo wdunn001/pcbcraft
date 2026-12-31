@@ -116,6 +116,23 @@ impl App {
                 })
                 .map(|t| t.id),
         );
+        // A drawn layer is one object: taken by any of its strokes, and a
+        // silkscreen drawing also by the space it covers.
+        found.extend(
+            board
+                .user_layers
+                .iter()
+                .filter(|l| self.art_layer_shown(l))
+                .filter(|l| {
+                    l.shapes.iter().any(|s| near(s.pick_distance(pos)))
+                        || (l.kind == pcbcraft_doc::ArtKind::Silk
+                            && l.bounds().is_some_and(|(low, high)| {
+                                (low.x..=high.x).contains(&pos.x)
+                                    && (low.y..=high.y).contains(&pos.y)
+                            }))
+                })
+                .map(|l| l.id),
+        );
         found.extend(
             self.project
                 .graphics
@@ -317,6 +334,9 @@ impl App {
         }
         if let Some(d) = b.datums.iter().find(|d| d.id == id) {
             return t!("item.datum", name = d.name.clone());
+        }
+        if let Some(l) = b.user_layers.iter().find(|l| l.id == id) {
+            return l.name.clone();
         }
         if let Some(t) = b.texts.iter().find(|t| t.id == id) {
             return t!("item.text", name = t.text.clone());

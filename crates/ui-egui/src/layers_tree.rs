@@ -1130,6 +1130,20 @@ fn layout_children(env: &Env, key: &str) -> Vec<Row> {
                 r.select = Some(g.id);
                 out.push(r);
             }
+            // A drawing on this silkscreen, such as a logo, is one object.
+            for art in board.user_layers.iter().filter(|l| {
+                l.kind == pcbcraft_doc::ArtKind::Silk
+                    && (l.side == pcbcraft_doc::ArtSide::Top) == (s == Layer::Front)
+            }) {
+                let mut r = row(
+                    key,
+                    &format!("art:{}", art.id),
+                    RowKind::Shape,
+                    art.name.clone(),
+                );
+                r.select = Some(art.id);
+                out.push(r);
+            }
         }
         [side, "components"] => {
             let front = path_layer(env, side) == Layer::Front;
@@ -1794,6 +1808,17 @@ pub(crate) fn reveal_path(env: &Env, id: Id) -> Option<(Vec<String>, String)> {
                 format!("{}/copper/net:{}/zone:{id}", side_key(z.layer), z.net)
             } else if let Some(x) = board.texts.iter().find(|x| x.id == id) {
                 format!("{}/silk/text:{id}", side_key(x.layer))
+            } else if let Some(l) = board.user_layers.iter().find(|l| l.id == id) {
+                if l.kind == pcbcraft_doc::ArtKind::Silk {
+                    let side = if l.side == pcbcraft_doc::ArtSide::Top {
+                        Layer::Front
+                    } else {
+                        project.bottom_layer()
+                    };
+                    format!("{}/silk/art:{id}", side_key(side))
+                } else {
+                    format!("user/art:{id}")
+                }
             } else if board.cutouts.iter().any(|c| c.id == id) {
                 format!("edge/cut:{id}")
             } else if board.holes.iter().any(|h| h.id == id) {

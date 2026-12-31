@@ -1893,6 +1893,21 @@ impl App {
             if !self.art_layer_shown(layer) {
                 continue;
             }
+            if self.selection().contains(&layer.id)
+                && let Some((low, high)) = layer.bounds()
+            {
+                let ring = [
+                    low,
+                    Point::new(high.x, low.y),
+                    high,
+                    Point::new(low.x, high.y),
+                ]
+                .map(|c| camera.screen(c, rect));
+                painter.add(egui::Shape::closed_line(
+                    ring.to_vec(),
+                    Stroke::new(1.5, self.accent()),
+                ));
+            }
             let colour = match layer.kind {
                 pcbcraft_doc::ArtKind::Cut => self.colours().canvas.front,
                 pcbcraft_doc::ArtKind::Perforation => self.colours().canvas.pad,
@@ -2059,6 +2074,9 @@ impl App {
         }
         if board.holes.iter().any(|h| h.id == id) {
             return self.drills_shown();
+        }
+        if let Some(l) = board.user_layers.iter().find(|l| l.id == id) {
+            return self.art_layer_shown(l);
         }
         if let Some(t) = board.texts.iter().find(|t| t.id == id) {
             return self.layer_part_shown(t.layer, SubLayer::Text)

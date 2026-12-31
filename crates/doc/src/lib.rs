@@ -3890,6 +3890,123 @@ pub struct ArtLayer {
     pub shapes: Vec<ArtShape>,
 }
 impl ArtLayer {
+    /// The box round every figure of the layer, none when it holds no figure.
+    ///
+    /// # Rules
+    /// - A circle counts its whole disc and words their estimated box.
+    pub fn bounds(&self) -> Option<(Point, Point)> {
+        let mut points: Vec<Point> = Vec::new();
+        for shape in &self.shapes {
+            if let Some((center, radius)) = shape.circle() {
+                points.push(Point::new(center.x - radius, center.y - radius));
+                points.push(Point::new(center.x + radius, center.y + radius));
+            } else if let ArtShape::Text {
+                at,
+                text,
+                size,
+                rotate,
+            } = shape
+            {
+                let (width, height) = art_text_extent(text, *size);
+                points.extend(
+                    [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
+                        .map(|(x, y)| at.offset(Point::new(x, y).rotate(*rotate))),
+                );
+            } else {
+                for path in shape.paths() {
+                    points.extend(path.points);
+                }
+            }
+        }
+        let first = *points.first()?;
+        Some(points.iter().fold((first, first), |(low, high), p| {
+            (
+                Point::new(low.x.min(p.x), low.y.min(p.y)),
+                Point::new(high.x.max(p.x), high.y.max(p.y)),
+            )
+        }))
+    }
+
+    /// Move every figure by (`dx`, `dy`) millimetres.
+    pub fn translate(&mut self, dx: f64, dy: f64) {
+        let by = Point::new(dx, dy);
+        for shape in &mut self.shapes {
+            match shape {
+                ArtShape::Line { start, end } => {
+                    *start = start.offset(by);
+                    *end = end.offset(by);
+                }
+                ArtShape::Rect { x, y, .. } => {
+                    *x += dx;
+                    *y += dy;
+                }
+                ArtShape::Circle { center, .. } => *center = center.offset(by),
+                ArtShape::Poly { points } => {
+                    for p in points {
+                        *p = p.offset(by);
+                    }
+                }
+                ArtShape::Text { at, .. } => *at = at.offset(by),
+            }
+        }
+    }
+
+    /// Turn every figure `degrees` counter clockwise and scale it by `factor`,
+    /// both about the middle of the layer's box, so it stays where it is.
+    pub fn transform(&mut self, degrees: f64, factor: f64) {
+        let Some((low, high)) = self.bounds() else {
+            return;
+        };
+        let middle = Point::new((low.x + high.x) / 2.0, (low.y + high.y) / 2.0);
+        let map = |p: Point| {
+            let from = Point::new((p.x - middle.x) * factor, (p.y - middle.y) * factor);
+            middle.offset(from.rotate(degrees))
+        };
+        for shape in &mut self.shapes {
+            match shape {
+                ArtShape::Line { start, end } => {
+                    *start = map(*start);
+                    *end = map(*end);
+                }
+                ArtShape::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    rotate,
+                } => {
+                    let center = map(Point::new(*x + *width / 2.0, *y + *height / 2.0));
+                    *width *= factor;
+                    *height *= factor;
+                    *x = center.x - *width / 2.0;
+                    *y = center.y - *height / 2.0;
+                    *rotate = (*rotate + degrees) % 360.0;
+                }
+                ArtShape::Circle { center, radius } => {
+                    *center = map(*center);
+                    *radius *= factor;
+                }
+                ArtShape::Poly { points } => {
+                    for p in points {
+                        *p = map(*p);
+                    }
+                }
+                ArtShape::Text {
+                    at, size, rotate, ..
+                } => {
+                    *at = map(*at);
+                    *size *= factor;
+                    *rotate = (*rotate + degrees) % 360.0;
+                }
+            }
+        }
+    }
+
+    /// True when every figure is still inside the accepted ranges.
+    pub fn figures_valid(&self) -> bool {
+        self.shapes.iter().all(ArtShape::valid)
+    }
+
     fn valid(&self) -> bool {
         !self.name.trim().is_empty()
             && self.name.len() <= 64
@@ -5965,6 +6082,7 @@ impl Project {
             || self.board.rule_areas.iter().any(|a| a.id == id)
             || self.labels.iter().any(|l| l.id == id)
             || self.ports.iter().any(|q| q.id == id)
+            || self.board.user_layers.iter().any(|l| l.id == id)
     }
     /// True when the object is locked: a footprint by its own flag, any other
     /// kind by an entry in `locked_objects`.

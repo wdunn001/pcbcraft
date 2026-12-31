@@ -4100,6 +4100,8 @@ impl App {
                     "footprint.rotate",
                     json!({"id":id,"degrees":f.rotation+90.0}),
                 );
+            } else if self.project.board.user_layers.iter().any(|l| l.id == id) {
+                self.run("board.layer_transform", json!({"layer":id,"degrees":90.0}));
             }
         }
     }

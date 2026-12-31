@@ -69,6 +69,7 @@ The commands the engine accepts. The command line and the assistant server use t
 | `board.layer_shape_set` | Give one copper layer its own shape: a closed polygon of 3 to 64 distinct corners, optionally with arcs. Silkscreen, mask and paste follow the shape of their copper layer. Layer shapes may differ and overlap | `arcs` (optional), `layer`, `points` |
 | `board.layer_shapes` | List every copper layer in stack order with whether it follows the board outline and how many corners its shape has, plus the extent that covers the board and all layer shapes |  |
 | `board.layer_text_add` | Write pen text on a drawn layer with a cap height in millimetres, for printed notes and labels | `layer`, `size` (optional), `text`, `x`, `y` |
+| `board.layer_transform` | Turn and resize a whole drawn layer about its middle, such as a logo on the silkscreen | `degrees` (optional), `factor` (optional), `layer` |
 | `board.layer_visible_set` | Show or hide a drawn layer on screen without deleting it | `layer`, `on` |
 | `board.materials` | List the built-in laminate table: name, dk, df, the frequency the figures were stated at and a source note |  |
 | `board.nettie_move` | Move a net tie and optionally turn its pad axis | `id`, `position`, `rotation` (optional) |

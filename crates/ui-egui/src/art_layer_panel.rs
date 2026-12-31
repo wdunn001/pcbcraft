@@ -19,6 +19,7 @@
 use super::*;
 use crate::ui_kit::checkbox::checkbox;
 use crate::ui_kit::form_row::{FormWidth, form_row};
+use crate::ui_kit::number_field::{NumberSpec, number_field};
 use crate::ui_kit::segmented::{Segment, SegmentedStyle, segmented_styled};
 use egui::Ui;
 
@@ -155,5 +156,66 @@ impl App {
                 d.insert_temp(key.with("d"), dotted);
             });
         }
+        self.art_layer_size(ui, id);
+    }
+
+    /// Width, turn and delete for the layer's drawing as one object.
+    fn art_layer_size(&mut self, ui: &mut Ui, id: u64) {
+        let Some((low, high)) = self
+            .project
+            .board
+            .user_layers
+            .iter()
+            .find(|l| l.id == id)
+            .and_then(pcbcraft_doc::ArtLayer::bounds)
+        else {
+            return;
+        };
+        ui.add_space(8.0);
+        let width = high.x - low.x;
+        if width > 0.0 {
+            let mut wanted = width;
+            let name = t!("tree.art_layer.width");
+            let tip = t!("tree.art_layer.width.tip");
+            let spec = NumberSpec {
+                unit: "mm",
+                min: 0.5,
+                max: 2000.0,
+                step: 0.5,
+                width: 110.0,
+                ..NumberSpec::default()
+            };
+            form_row(ui, FormWidth::Aside, &name, None, None, |ui| {
+                if number_field(ui, ("art-width", id), &mut wanted, &spec, &name, &tip).changed()
+                    && (wanted - width).abs() > 1e-9
+                {
+                    self.run(
+                        "board.layer_transform",
+                        json!({ "layer": id, "factor": wanted / width }),
+                    );
+                }
+            });
+        }
+        if ui
+            .button(t!("tree.art_layer.turn"))
+            .on_hover_text(t!("tree.art_layer.turn.tip"))
+            .clicked()
+        {
+            self.run(
+                "board.layer_transform",
+                json!({ "layer": id, "degrees": 90.0 }),
+            );
+        }
+        if ui
+            .button(t!("board.inspector.delete"))
+            .on_hover_text(t!("board.inspector.delete.tip"))
+            .clicked()
+        {
+            self.run("board.layer_delete", json!({ "layer": id }));
+            self.select(None);
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
