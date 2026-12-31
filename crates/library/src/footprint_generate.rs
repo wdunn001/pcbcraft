@@ -20,6 +20,8 @@ const SILK_LAYER: &str = "F.SilkS";
 const FAB_LAYER: &str = "F.Fab";
 const CHIP_ROUNDRECT: f64 = 0.244;
 const GRID_MM: f64 = 0.01;
+// IPC-7351 fabrication text prefix for moulded polarised chip capacitors (unpolarised uses CAPC).
+const MOLDED_POLARISED_CAP_FAB_PREFIX: &str = "CAPMP";
 
 /// Land pattern density level (IPC-7351B) governs clearance, pad size and silk stroke.
 ///
@@ -212,7 +214,7 @@ fn require_pin_count(count: u32, min: u32, max: u32, label: &str) -> Result<u32,
 ///
 /// # Rules
 /// - Pad centres and sizes follow nominal IPC land tables for the body length and width.
-/// - Fabrication text uses the capacitor molded prefix `CAPC`, not `RESC`.
+/// - Fabrication text uses prefix `CAPMP` for moulded polarised chip capacitors, not `RESC` or unpolarised `CAPC`.
 ///
 /// # Dependencies
 /// - crates/library/src/footprint_generate.rs [`LandPatternParams`], [`base_footprint`]
@@ -238,7 +240,8 @@ fn tantalum_molded(
         half_x,
         half_y,
         format!(
-            "CAPC{metric}X70{density}",
+            "{prefix}{metric}X70{density}",
+            prefix = MOLDED_POLARISED_CAP_FAB_PREFIX,
             metric = metric_code(body_l, body_w),
             density = density.suffix()
         ),

@@ -189,8 +189,9 @@ impl App {
     /// - Two point-form ends carry the net with them, since neither names one.
     ///
     /// # Dependencies
-    /// - `crates/ui-egui/src/canvas.rs` `pair_mates`; engine commands `track.route`,
-    ///   `track.route_pair` in `crates/engine/src/lib.rs`.
+    /// - `crates/ui-egui/src/canvas.rs` `pair_mates`
+    /// - `crates/engine/src/lib.rs` for `track.route`
+    /// - `crates/engine/src/lib.rs` for `track.route_pair`
     ///
     /// # Do not
     /// - Pick the mode here from anything but `route_mode`.

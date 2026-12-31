@@ -76,3 +76,56 @@ fn stub_rejects_empty_truncated_and_oversized_bytes() -> Result<(), String> {
 fn check_import_contract_on_stub() -> Result<(), String> {
     check_import_plugin(&Stub, &Project::default())
 }
+
+static BAD_KINDS: [PluginImportKind; 1] = [PluginImportKind {
+    id: "too-many",
+    title: "Too many",
+    summary: "Returns more result rows than allowed",
+    contract_truncated: b"partial",
+    contract_valid: b"ok",
+}];
+
+struct TooManyResultsStub;
+
+impl ImportPlugin for TooManyResultsStub {
+    fn manifest(&self) -> &PluginManifest {
+        &MANIFEST
+    }
+
+    fn import_kinds(&self) -> &[PluginImportKind] {
+        &BAD_KINDS
+    }
+
+    fn import(
+        &self,
+        kind: &str,
+        bytes: &[u8],
+        _project: &Project,
+    ) -> Result<ImportOutcome, String> {
+        if kind != "too-many" {
+            return Err(format!("unknown import kind {kind}"));
+        }
+        if bytes.len() > pcbcraft_plugin_sdk::MAX_IMPORT_INPUT_BYTES {
+            return Err("input is too large".into());
+        }
+        if bytes.is_empty() || bytes == b"partial" {
+            return Err("input is too short".into());
+        }
+        let limit = pcbcraft_plugin_sdk::MAX_IMPORT_RESULT_ITEMS.saturating_add(1);
+        let items = (0..limit)
+            .map(|index| ImportResultItem {
+                key: format!("row{index}"),
+                value: "x".into(),
+            })
+            .collect();
+        Ok(ImportOutcome::Results(items))
+    }
+}
+
+#[test]
+fn contract_rejects_out_of_bounds_import_outcomes() -> Result<(), String> {
+    match check_import_plugin(&TooManyResultsStub, &Project::default()) {
+        Err(_) => Ok(()),
+        Ok(()) => Err("out of bounds import outcome should fail contract".into()),
+    }
+}

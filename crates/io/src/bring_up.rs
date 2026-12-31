@@ -1,6 +1,6 @@
 //! Generated bring-up checklist: power rails, headers, continuity and gaps.
 //! Non-numeric rail expectations use prose in the what-to-check column, not a trailing V unit.
-use crate::schematic_sim::build_schematic_netlist;
+use crate::schematic_sim::build_schematic_netlist_for_dc;
 use pcbcraft_doc::{Component, Id, NetTie, Project};
 use pcbcraft_rules::testpoint::{self, CoverageReport, ProbeSettings};
 use pcbcraft_sim::solve_dc;
@@ -72,7 +72,7 @@ fn r3(v: f64) -> f64 {
 
 fn dc_volts_by_net(project: &Project) -> BTreeMap<Id, f64> {
     let mut dc_by_net = BTreeMap::new();
-    if let Ok(built) = build_schematic_netlist(project)
+    if let Ok(built) = build_schematic_netlist_for_dc(project)
         && let Ok(solution) = solve_dc(&built.net)
     {
         for (net_id, node) in &built.node_by_net {
@@ -578,6 +578,17 @@ mod tests {
             });
         }
         p
+    }
+
+    #[test]
+    fn ferrite_without_readable_l_bring_up_matches_si_dc_volts() -> Result<(), String> {
+        let p = crate::schematic_sim::ferrite_divider_project();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        if !csv.contains("rail,VIN,10.000,dc solution,") {
+            return Err(format!("VIN should show 10 V from the dc solution: {csv}"));
+        }
+        Ok(())
     }
 
     #[test]

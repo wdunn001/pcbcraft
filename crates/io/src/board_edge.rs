@@ -238,13 +238,12 @@ fn chain_raw_segments(raw: &[DxfRawSeg]) -> Result<Vec<DxfRawSeg>, String> {
     Err("edge segments do not form one closed loop".into())
 }
 
+/// Midpoint on a DXF arc along the counter-clockwise sweep from start to end.
 fn dxf_arc_mid(center: Point, radius: f64, start_deg: f64, end_deg: f64) -> Option<Point> {
     let (start, end) = dxf_arc_endpoints(center, radius, start_deg, end_deg);
     let mut sweep = (end_deg - start_deg).to_radians();
-    if sweep <= -PI {
+    if sweep <= 0.0 {
         sweep += 2.0 * PI;
-    } else if sweep > PI {
-        sweep -= 2.0 * PI;
     }
     let mid_angle = start_deg.to_radians() + sweep / 2.0;
     let mid = Point::new(
@@ -490,9 +489,45 @@ mod tests {
         let imported = dxf_import_outline(&entities)?.ok_or("mixed lines and arc should chain")?;
         assert_eq!(imported.0, DxfOutlineSource::Chained);
         assert_eq!(imported.1.len(), 5);
+        let arc_mid = imported
+            .2
+            .iter()
+            .filter_map(|m| *m)
+            .next()
+            .ok_or("arc segment should keep a midpoint")?;
+        let r = 3.0 * FRAC_1_SQRT_2;
+        let expect = p(12.0 + r, 9.0 + r);
         assert!(
-            imported.2.iter().any(|m| m.is_some()),
-            "arc segment should keep a midpoint"
+            points_close(arc_mid, expect),
+            "270 degree arc midpoint should lie on the counter-clockwise sweep, got ({}, {})",
+            arc_mid.x,
+            arc_mid.y
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_arc_under_180_degrees_midpoint_on_ccw_sweep() -> Result<(), String> {
+        let center = Point::new(0.0, 0.0);
+        let mid =
+            dxf_arc_mid(center, 10.0, 0.0, 90.0).ok_or("quarter arc should have a midpoint")?;
+        let expect = Point::new(10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2);
+        assert!(
+            points_close(mid, expect),
+            "midpoint should sit at 45 degrees on the counter-clockwise sweep"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dxf_import_arc_crossing_zero_degrees_midpoint_on_ccw_sweep() -> Result<(), String> {
+        let center = Point::new(50.0, 50.0);
+        let mid = dxf_arc_mid(center, 10.0, 350.0, 10.0)
+            .ok_or("small arc crossing 0 degrees should have a midpoint")?;
+        let expect = Point::new(60.0, 50.0);
+        assert!(
+            points_close(mid, expect),
+            "midpoint should sit on the counter-clockwise sweep across 0 degrees"
         );
         Ok(())
     }

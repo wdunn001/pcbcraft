@@ -3096,7 +3096,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "variant.set_omitted_part",
-            "Record why a build leaves one unpopulated part off, the first value to try and any risk; clears the record when every field is blank",
+            "Record why a build leaves one unpopulated part off, the first value to try and any risk; omitted fields stay as they are; clears the record when every field is blank",
             schema(
                 json!({"name":{"type":"string","minLength":1,"maxLength":64},"component":id_schema(),"reason":{"type":["string","null"],"maxLength":256},"first_value":{"type":["string","null"],"maxLength":128},"risk":{"type":["string","null"],"maxLength":256}}),
                 &["name", "component"],
@@ -4263,21 +4263,62 @@ fn artifact_covers_job_kind(art: &pcbcraft_doc::Artifact, kind: &str) -> bool {
     })
 }
 
-/// True when a linked artifact record should block the direct render for a job
-/// kind, either because it stands in for that kind or because it targets the
-/// same default file path.
+/// True when a linked artifact record stands in for a job kind, so the run does
+/// not render that kind at all.
 fn linked_record_suppresses_job_kind_render(
     art: &pcbcraft_doc::Artifact,
     job_name: &str,
     kind: &str,
 ) -> bool {
+    art.job.as_deref() == Some(job_name) && artifact_covers_job_kind(art, kind)
+}
+
+/// True when a linked artifact record owns an output path, so a direct render
+/// must not write that file before the record exports.
+fn linked_record_blocks_direct_render_file(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+    file_name: &str,
+) -> bool {
     if art.job.as_deref() != Some(job_name) {
         return false;
     }
-    if artifact_covers_job_kind(art, kind) {
-        return true;
+    if linked_record_shares_gerber_folder_without_covering_gerbers(art, job_name)
+        && file_name.starts_with("gerber/")
+    {
+        return false;
     }
-    pcbcraft_doc::legacy_output_kind_to_artifact(kind).is_some_and(|(_, path)| art.path == path)
+    art.path == file_name
+}
+
+/// True when a linked record owns the default gerber folder path but not the
+/// gerbers kind, so layer files share that folder on a direct render.
+fn linked_record_shares_gerber_folder_without_covering_gerbers(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+) -> bool {
+    let Some((_, default_path)) = pcbcraft_doc::legacy_output_kind_to_artifact("gerbers") else {
+        return false;
+    };
+    art.job.as_deref() == Some(job_name)
+        && art.path == default_path
+        && !artifact_covers_job_kind(art, "gerbers")
+}
+
+/// Disk-relative path for one direct-rendered file from an output job.
+fn direct_render_relative_name(p: &Project, job_name: &str, kind: &str, base_name: &str) -> String {
+    let Some((_, folder)) = pcbcraft_doc::legacy_output_kind_to_artifact("gerbers") else {
+        return base_name.to_string();
+    };
+    if kind == "gerbers"
+        && p.artifacts
+            .iter()
+            .any(|art| linked_record_shares_gerber_folder_without_covering_gerbers(art, job_name))
+    {
+        format!("{folder}{base_name}")
+    } else {
+        base_name.to_string()
+    }
 }
 
 /// Render one export kind in memory: every file it writes, under the name it
@@ -8292,7 +8333,7 @@ struct VariantDnpParams {
 ///
 /// # Rules
 /// - The component must already be unpopulated on the variant.
-/// - Blank or null fields clear that slice of the record.
+/// - Absent fields leave that slice unchanged; blank or null clears it.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -8302,12 +8343,12 @@ struct VariantDnpParams {
 struct VariantOmittedPartParams {
     name: String,
     component: Id,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    first_value: Option<String>,
-    #[serde(default)]
-    risk: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    first_value: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    risk: Option<Option<String>>,
 }
 /// Parameters of `variant.set_footprint` and `variant.clear_footprint`: swap or restore one component footprint on a variant.
 ///
@@ -10827,29 +10868,7 @@ fn apply_component_updates(
             component.sourcing = next;
         }
         if let Some(field) = entry.field.clone() {
-            let existing = component.fields.iter().position(|f| f.key == field.key);
-            match (&field.value, existing) {
-                (Some(value), Some(index)) => {
-                    component.fields[index].value = value.clone();
-                }
-                (Some(value), None) => {
-                    if component.fields.len() >= 32 {
-                        return Err(Error::Invalid(
-                            "a component carries at most 32 fields".into(),
-                        ));
-                    }
-                    component.fields.push(ComponentField {
-                        key: field.key,
-                        value: value.clone(),
-                    });
-                }
-                (None, Some(index)) => {
-                    component.fields.remove(index);
-                }
-                (None, None) => {
-                    return Err(Error::Invalid("component has no such field".into()));
-                }
-            }
+            set_component_field(component, &field.key, field.value.as_deref())?;
         }
     }
     let mut refs = std::collections::BTreeSet::new();
@@ -23991,14 +24010,26 @@ fn run_command_part_19(
                 match render_kind(p, kind, None, None, &mut skipped, Some(directory)) {
                     Ok(rendered) => {
                         for (name, bytes) in rendered {
+                            let rel = direct_render_relative_name(p, &job_name, kind, &name);
+                            if p.artifacts.iter().any(|art| {
+                                linked_record_blocks_direct_render_file(art, &job_name, &rel)
+                            }) {
+                                continue;
+                            }
+                            let dest = directory.join(&rel);
+                            if let Some(parent) =
+                                dest.parent().filter(|p| !p.as_os_str().is_empty())
+                            {
+                                std::fs::create_dir_all(parent)
+                                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                            }
                             if let Err(error) =
-                                pcbcraft_io::atomic_write(&directory.join(&name), &bytes)
-                                    .map_err(Error::Invalid)
+                                pcbcraft_io::atomic_write(&dest, &bytes).map_err(Error::Invalid)
                             {
                                 failed.push(json!({"kind": kind, "reason": error.to_string()}));
                                 break;
                             }
-                            written.push(name);
+                            written.push(rel);
                         }
                     }
                     Err(error) => {
@@ -24504,23 +24535,21 @@ fn run_command_part_20(
                     "the part must be left off this build before you record a reason".into(),
                 ));
             }
-            let reason = a
-                .reason
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let first_value = a
-                .first_value
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let risk = a
-                .risk
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let record = pcbcraft_library::OmittedPartRecord {
-                reason,
-                first_value,
-                risk,
+            let mut record = v
+                .omitted_parts
+                .get(&a.component)
+                .cloned()
+                .unwrap_or_default();
+            let merge_text = |slot: &mut Option<String>, patch: Option<Option<String>>| {
+                if let Some(v) = patch {
+                    *slot = v
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_string());
+                }
             };
+            merge_text(&mut record.reason, a.reason);
+            merge_text(&mut record.first_value, a.first_value);
+            merge_text(&mut record.risk, a.risk);
             if !record.valid() {
                 return Err(Error::Invalid(
                     "reason and risk hold at most 256 bytes; first value holds at most 128".into(),
@@ -34941,6 +34970,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn variant_set_omitted_part_keeps_other_fields_when_one_is_updated() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option","first_value":"DNP","risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"cost-down build"}),
+            None,
+        )?;
+        let note = s.project.variants[0]
+            .omitted_parts
+            .get(&r1)
+            .ok_or_else(missing)?;
+        if note.reason.as_deref() != Some("cost-down build") {
+            return Err(Error::Invalid(
+                "reason should update without wiping the other fields".into(),
+            ));
+        }
+        if note.first_value.as_deref() != Some("DNP") {
+            return Err(Error::Invalid(
+                "first value should stay when only reason is sent".into(),
+            ));
+        }
+        if note.risk.as_deref() != Some("wrong colour") {
+            return Err(Error::Invalid(
+                "risk should stay when only reason is sent".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
     fn variant_omitted_part_notes_reach_the_grouped_bill() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s
@@ -34990,6 +35063,43 @@ mod tests {
         assert!(
             s.project.variants[0].omitted_parts.is_empty(),
             "removing DNP clears the note"
+        );
+        Ok(())
+    }
+    #[test]
+    fn deleting_a_component_clears_its_variant_dnp_and_omitted_part() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option"}),
+            None,
+        )?;
+        assert!(
+            s.project.variants[0].dnp.contains(&r1),
+            "the build leaves the part off before delete"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.contains_key(&r1),
+            "the build keeps the leave-off reason before delete"
+        );
+        s.execute("object.delete", json!({"id": r1}), None)?;
+        assert!(
+            s.project.variants[0].dnp.is_empty(),
+            "deleting the component clears its id from the leave-off list"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.is_empty(),
+            "deleting the component clears its leave-off note"
         );
         Ok(())
     }
@@ -44608,6 +44718,154 @@ mod tests {
     }
 
     #[test]
+    fn a_job_listing_gerbers_still_writes_gerbers_when_linked_assembly_drawing_is_at_gerber_slash()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"fab","kinds":["gerbers"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"assy at gerber dir",
+                "kind":"assembly_drawing",
+                "path":"gerber/",
+                "job":"fab",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("gerbers-with-assy-path")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"fab","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let gerber_dir = directory.join("gerber");
+        assert!(
+            gerber_dir.is_dir(),
+            "gerber output should still be written when a linked assembly record points at gerber/"
+        );
+        let has_layer = std::fs::read_dir(&gerber_dir)
+            .map_err(|e| Error::Invalid(e.to_string()))?
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "gbr" || ext == "gbrjob")
+            });
+        assert!(
+            has_layer,
+            "the gerber folder should contain at least one layer file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_idf_still_writes_library_idf_when_linked_record_at_board_idf_is_another_kind()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"mech","kinds":["idf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"wrong path owner",
+                "kind":"bom",
+                "path":"board.idf",
+                "job":"mech",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("idf-partial-block")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"mech","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        assert!(
+            directory.join("library.idf").exists(),
+            "library.idf should still be written when another kind owns board.idf"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_ipc356_still_writes_testpoints_csv_when_linked_record_at_test_brd_is_another_kind()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"test","kinds":["ipc356"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"wrong path owner",
+                "kind":"bom",
+                "path":"test.brd",
+                "job":"test",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("ipc356-partial-block")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"test","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        assert!(
+            directory.join("testpoints.csv").exists(),
+            "testpoints.csv should still be written when another kind owns test.brd"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_pdf_does_not_overwrite_linked_fab_drawing_at_board_pdf() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"fab at board pdf",
+                "kind":"fab_drawing",
+                "path":"board.pdf",
+                "job":"look",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("pdf-fab-linked")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let pcb_board_pdf = pcbcraft_io::pdf_document(&s.project, "pcb").map_err(Error::Invalid)?;
+        let on_disk = std::fs::read(directory.join("board.pdf"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_ne!(
+            on_disk, pcb_board_pdf,
+            "the pdf kind must not overwrite a linked fab_drawing record at board.pdf"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn export_step_reports_a_model_that_could_not_be_read() -> Result<(), Error> {
         let mut s = Session::default();
         let definition = pcbcraft_library::read_footprint(
@@ -48077,9 +48335,17 @@ mod tests {
                     && (now.position.y - was.position.y).abs() < 1e-9,
                 "mirroring flips across the vertical axis"
             );
+            let mut want_angle = 180.0 - was.angle;
+            while want_angle > 180.0 {
+                want_angle -= 360.0;
+            }
+            while want_angle <= -180.0 {
+                want_angle += 360.0;
+            }
             assert!(
-                (now.angle + was.angle).abs() < 1e-9,
-                "pins point the other way after a flip"
+                (now.angle - want_angle).abs() < 1e-9,
+                "pins face correctly after a flip: {} vs {want_angle}",
+                now.angle
             );
         }
         let turned_fp = s.execute(
@@ -48221,6 +48487,15 @@ mod tests {
             None,
         )?;
         assert_eq!(symbol(&s, "LM358")?.extends, None);
+        assert!(
+            s.execute(
+                "library.symbol.clear_extends",
+                json!({"name": "LM358", "extends": "LM2904"}),
+                None
+            )
+            .is_err(),
+            "extends on clear_extends is refused"
+        );
         assert!(
             s.execute(
                 "library.symbol.clear_extends",

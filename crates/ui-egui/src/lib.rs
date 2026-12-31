@@ -1044,6 +1044,11 @@ struct Preferences {
     /// Id of the connection used by default.
     #[serde(default)]
     assistant_default: String,
+    /// The assistant is in its own window, and where that was last.
+    #[serde(default)]
+    assistant_window: bool,
+    #[serde(default)]
+    assistant_window_place: Option<assistant::window::Place>,
     /// What the assistant may do without asking.
     #[serde(default)]
     assistant_mode: pcbcraft_assistant::Mode,
@@ -1183,6 +1188,8 @@ impl Default for Preferences {
             assistant_enabled: true,
             assistant_connections: Vec::new(),
             assistant_default: String::new(),
+            assistant_window: false,
+            assistant_window_place: None,
             assistant_mode: pcbcraft_assistant::Mode::Ask,
             assistant_modes: Default::default(),
             assistant_always_allow: Default::default(),
@@ -1488,7 +1495,7 @@ impl Camera {
         )
     }
 }
-pub use assistant::Host;
+pub use assistant::{Copied, Host};
 pub use motion::{
     ReducedMotionReaderGuard, clear_reduced_motion_reader, reduced_motion_reader_scope,
     set_reduced_motion_reader,
@@ -3138,6 +3145,7 @@ impl App {
     ///
     /// # Rules
     /// - Uses the same stale revision guard as `run`.
+    /// - One command names that command on success; more than one uses `batch`.
     ///
     /// # Dependencies
     /// - crates/engine/src/lib.rs (`Session::batch`)
@@ -3160,7 +3168,12 @@ impl App {
         match outcome {
             Ok(v) => {
                 self.canvas_refusal = None;
-                self.message = t!("dialogs.run.command_committed", command = "batch");
+                let status_command = if commands.len() == 1 {
+                    commands[0].command.as_str()
+                } else {
+                    "batch"
+                };
+                self.message = t!("dialogs.run.command_committed", command = status_command);
                 let mut last_component: Option<pcbcraft_doc::Id> = None;
                 if let Some(results) = v.get("results").and_then(Value::as_array) {
                     for (result, cmd) in results.iter().zip(commands.iter()) {
@@ -7423,7 +7436,11 @@ impl App {
                 .inner_margin(theme::aside_margin())
                 .begin(ui);
             self.tour_panel_hints(&mut padded.content_ui);
-            assistant::pane::show(self, &mut padded.content_ui);
+            if self.preferences.assistant_window {
+                self.assistant_elsewhere(&mut padded.content_ui);
+            } else {
+                assistant::pane::show(self, &mut padded.content_ui);
+            }
             padded.end(ui);
             return;
         }
@@ -8101,6 +8118,8 @@ impl App {
         self.store_library_source_prefs();
         if self.shortcuts_open {
             let muted = self.muted();
+            let single_key = self.single_key_shortcuts_enabled();
+            let help_rows = self.preferences.active_keymap().rows_for_help(single_key);
             // The list is longer than a laptop screen, so it scrolls inside the window.
             let tallest = ui.ctx().content_rect().height() * 0.7;
             egui::Window::new(t!("board.footer.keyboard_shortcuts"))
@@ -8112,9 +8131,7 @@ impl App {
                         .max_height(tallest)
                         .show(ui, |ui| {
                             ui.set_width(width);
-                            for (keys, action, context) in
-                                self.preferences.active_keymap().rows_for_help()
-                            {
+                            for (keys, action, context) in &help_rows {
                                 ui.horizontal_top(|ui| {
                                     ui.label(crate::fonts::mono(keys).strong());
                                     ui.vertical(|ui| {
@@ -8627,6 +8644,7 @@ impl App {
             self.preferences.dark = system == egui::Theme::Dark;
         }
         a11y::sync_ui_scale(&ctx, &mut self.preferences.ui_scale);
+        self.assistant_stop_key(&ctx);
         self.assistant_frame();
         if self.style(&ctx) {
             // The font set takes effect on the next pass; painting now would
@@ -8669,6 +8687,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         self.ai_apps_window(&ctx);
         self.fabrication_export_confirm_window(&ctx);
+        self.assistant_window_frame(&ctx);
         if self.home_open {
             self.start_home(ui);
         } else {
@@ -10097,6 +10116,94 @@ mod tests {
         assert!(
             app.project.components.len() > before,
             "the batch still adds the part"
+        );
+        assert!(
+            app.message.contains("component.add"),
+            "one command in a batch names that command: {}",
+            app.message
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn outline_edit_status_line_shows_set_outline_committed() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.tab = Tab::Pcb;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        let want = t!(
+            "dialogs.run.command_committed",
+            command = "board.set_outline"
+        );
+        assert_eq!(
+            app.message, want,
+            "the status line names the outline command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn layer_shape_edit_status_line_shows_layer_shape_set_committed() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.run(
+            "board.layer_shape_set",
+            json!({
+                "layer": "F.Cu",
+                "points": [
+                    {"x": 0.0, "y": 0.0},
+                    {"x": 72.0, "y": 0.0},
+                    {"x": 72.0, "y": 60.0},
+                    {"x": 0.0, "y": 60.0}
+                ]
+            }),
+        );
+        app.tab = Tab::Pcb;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        let want = t!(
+            "dialogs.run.command_committed",
+            command = "board.layer_shape_set"
+        );
+        assert_eq!(
+            app.message, want,
+            "the status line names the layer shape command"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn refused_shape_edit_status_line_shows_refusal_reason() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("new_design", json!({}));
+        app.run(
+            "board.set_rectangle",
+            json!({"width": 72.0, "height": 60.0}),
+        );
+        app.tab = Tab::Pcb;
+        shared
+            .lock()
+            .map_err(|_| "session unavailable".to_owned())?
+            .execute("board.resize", json!({"width": 73.0, "height": 60.0}), None)
+            .map_err(|e| e.to_string())?;
+        app.outline_move_side(0, Point::new(1.0, 0.0));
+        assert!(
+            app.message.contains("stale revision"),
+            "a refused shape edit keeps the engine reason on the status line: {}",
+            app.message
         );
         Ok(())
     }

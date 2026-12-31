@@ -281,7 +281,9 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
             continue;
         }
         for sentence in split_sentences(t) {
-            let words = sentence.split_whitespace().count();
+            let words = strip_list_marker(sentence.trim())
+                .split_whitespace()
+                .count();
             if words > MAX_WORDS {
                 errors.push(format!(
                     "{rel}: sentence has {words} words (limit {MAX_WORDS}): {sentence}"
@@ -290,6 +292,56 @@ fn sentence_length_errors(body: &str, rel: &str) -> Vec<String> {
         }
     }
     errors
+}
+
+/// Drops leading markdown list, blockquote, and task-box markers so word counts cover prose only.
+fn strip_list_marker(text: &str) -> &str {
+    let mut t = text.trim_start();
+    loop {
+        let mut stripped = false;
+        if let Some(rest) = t.strip_prefix('>') {
+            t = rest.trim_start();
+            stripped = true;
+        }
+        if !stripped && let Some(rest) = strip_ordered_list_marker(t) {
+            t = rest;
+            stripped = true;
+        }
+        if !stripped {
+            for prefix in ["- ", "* ", "+ ", "[ ] ", "[x] ", "[X] "] {
+                if let Some(rest) = t.strip_prefix(prefix) {
+                    t = rest;
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    t
+}
+
+fn strip_ordered_list_marker(text: &str) -> Option<&str> {
+    let digit_end = text
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    if digit_end == 0 {
+        return None;
+    }
+    let rest = &text[digit_end..];
+    let after_dot = rest.strip_prefix('.')?;
+    if after_dot.is_empty() {
+        return Some("");
+    }
+    if after_dot.chars().next().is_some_and(|c| c.is_whitespace()) {
+        Some(after_dot.trim_start())
+    } else {
+        None
+    }
 }
 
 /// Splits prose into sentences for the word-count rule.
@@ -897,6 +949,76 @@ mod tests {
         };
         let bad = problems(&input);
         assert!(bad.iter().any(|m| m.contains("fancy dash forbidden")));
+    }
+
+    fn sample_words(count: usize) -> String {
+        (0..count)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_twenty_word_open_task_box_line_passes() {
+        let words = sample_words(20);
+        let line = format!("- [ ] {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_twenty_word_checked_task_box_line_passes() {
+        let words = sample_words(20);
+        let line = format!("- [x] {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn a_twenty_word_quoted_list_line_passes() {
+        let words = sample_words(20);
+        let line = format!("> - {words}.");
+        assert!(sentence_length_errors(&format!("{line}\n"), "x.md").is_empty());
+    }
+
+    #[test]
+    fn an_open_task_box_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("- [ ] {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_checked_task_box_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("- [x] {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_quoted_list_line_with_twenty_one_words_fails() {
+        let words = sample_words(21);
+        let line = format!("> - {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
+    }
+
+    #[test]
+    fn a_list_marker_does_not_count_toward_the_word_limit() {
+        let words: String = (0..20)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let line = format!("1. {words}.");
+        let errors = sentence_length_errors(&format!("{line}\n"), "x.md");
+        assert!(errors.is_empty(), "{errors:?}");
+        let long: String = (0..21)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let over = format!("- {long}.");
+        let errors = sentence_length_errors(&format!("{over}\n"), "x.md");
+        assert!(errors.iter().any(|m| m.contains("sentence has")));
     }
 
     #[test]

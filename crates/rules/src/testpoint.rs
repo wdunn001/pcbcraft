@@ -294,18 +294,36 @@ fn nearest_ground_distance_mm(project: &Project, at: Point, ground: &BTreeSet<Id
 }
 
 /// Findings for test points with no ground pad or via within the project limit.
+/// When the board has test points but no ground net name, reports that the check could not run.
 pub fn ground_findings(project: &Project) -> Vec<Finding> {
     const CODE: &str = "testpoint_ground";
     if project.rule_disabled(CODE) {
         return vec![];
     }
+    let severity = project.rule_severity(CODE, "warning");
+    let refs: BTreeMap<u64, &Component> = project.components.iter().map(|c| (c.id, c)).collect();
     let ground = ground_net_ids(project);
     if ground.is_empty() {
+        let has_test_point = project.board.footprints.iter().any(|f| {
+            refs.get(&f.component)
+                .is_some_and(|c| component_is_test_point(c))
+        });
+        if has_test_point {
+            return vec![Finding {
+                code: CODE,
+                severity,
+                message: "Test point ground check could not run: no net is named as ground".into(),
+                objects: vec![],
+                hint: Some(
+                    "Name a ground net GND, VSS, GROUND or EARTH so the check can measure distance."
+                        .into(),
+                ),
+                markers: FindingMarkers::default(),
+            }];
+        }
         return vec![];
     }
     let limit = project.testpoint_ground_distance_mm;
-    let severity = project.rule_severity(CODE, "warning");
-    let refs: BTreeMap<u64, &Component> = project.components.iter().map(|c| (c.id, c)).collect();
     let mut out = Vec::new();
     for f in &project.board.footprints {
         let Some(c) = refs.get(&f.component) else {

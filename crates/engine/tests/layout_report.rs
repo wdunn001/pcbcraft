@@ -1156,7 +1156,7 @@ fn decoupling_auto_anchor_refuses_when_only_a_connector_has_supply() -> Result<(
 }
 
 #[test]
-fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
+fn crystal_placement_lands_within_limit_after_apply() -> Result<(), Error> {
     let mut s = Session::default();
     s.project.auto_sync = false;
     let u1 = id(&s.execute(
@@ -1207,6 +1207,13 @@ fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
         assert!(dist <= limit + 1e-6, "crystal candidate too far");
     }
     let best = candidates[0]["position"].clone();
+    let errors = |s: &Session| {
+        pcbcraft_rules::drc(&s.project)
+            .iter()
+            .filter(|f| f.severity == "error")
+            .count()
+    };
+    let before = errors(&s);
     s.execute(
         "layout.place_apply",
         json!({"component": y1, "position": best}),
@@ -1216,6 +1223,10 @@ fn crystal_placement_returns_candidates_within_limit() -> Result<(), Error> {
     assert!(
         pad <= limit + 1e-3,
         "the crystal pads are {pad} mm apart after apply"
+    );
+    assert!(
+        errors(&s) <= before,
+        "applying the candidate added an error"
     );
     Ok(())
 }

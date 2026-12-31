@@ -962,6 +962,54 @@ fn next_path_reads_next_when_link_commas_have_no_space() -> Result<(), String> {
 }
 
 #[test]
+fn next_path_reads_next_when_the_url_contains_a_comma() -> Result<(), String> {
+    let link = r#"<https://api.github.com/list?q=a,b&after=c1>; rel="next""#;
+    assert_eq!(next_path(link)?, Some("list?q=a,b&after=c1".to_string()));
+    Ok(())
+}
+
+struct CommaInNextUrlClient {
+    calls: Vec<String>,
+}
+
+impl ApiClient for CommaInNextUrlClient {
+    fn get(&mut self, path: &str, _etag: Option<&str>) -> Result<ApiReply, String> {
+        self.calls.push(path.to_string());
+        if self.calls.len() == 1 {
+            Ok(ApiReply {
+                status: 200,
+                body: "[1]".to_string(),
+                etag: None,
+                rate_remaining: None,
+                link: Some(
+                    r#"<https://api.github.com/list?q=a,b&after=c1>; rel="next""#.to_string(),
+                ),
+            })
+        } else if path == "list?q=a,b&after=c1" {
+            Ok(ApiReply {
+                status: 200,
+                body: "[2]".to_string(),
+                etag: None,
+                rate_remaining: None,
+                link: None,
+            })
+        } else {
+            Err(format!("unexpected path {path}"))
+        }
+    }
+}
+
+#[test]
+fn a_next_link_with_a_comma_in_the_url_is_followed() -> Result<(), String> {
+    let mut client = CommaInNextUrlClient { calls: Vec::new() };
+    let (items, _) = api_pages(&mut client, &mut RequestStats::default(), "list", None)?;
+    assert_eq!(items.map(|list| list.len()), Some(2));
+    assert_eq!(client.calls.len(), 2);
+    assert_eq!(client.calls[1].as_str(), "list?q=a,b&after=c1");
+    Ok(())
+}
+
+#[test]
 fn api_pages_stops_when_link_has_no_next_not_on_short_page() -> Result<(), String> {
     struct OneFullPageNoLink;
     impl ApiClient for OneFullPageNoLink {
@@ -1057,6 +1105,49 @@ fn stable_needs_a_release() {
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `layout-layer-record` is stable but state is built")
     }));
+}
+
+#[test]
+fn available_claim_needs_built_or_released() {
+    let doc = make(&snapshot());
+    let yaml = "- area: access\n  id: access-planned-dialog\n  name: Planned dialog\n  summary: x\n  status: desktop\n  claim: available\n  issues: [607]\n  evidence: [test:a_newcomer_opens_the_planned_dialog]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `access-planned-dialog` claims available but state is in-progress")
+    }));
+    let ok = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(ok, &doc).is_ok());
+}
+
+#[test]
+fn feature_state_skips_epic_issues_for_least_advanced() {
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 9100,
+            "title": "Epic placeholder",
+            "url": "https://example.com/9100",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+    let yaml = "- area: test\n  id: epic-skip\n  name: Epic skip\n  summary: x\n  status: browser\n  issues: [9100, 642]\n  evidence: [command:layer.record]\n";
+    let doc = generate(
+        &snap,
+        yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(issue(&doc, 9100)["state"], "planned");
+    assert_eq!(issue(&doc, 642)["state"], "built");
+    assert_eq!(
+        feature(&doc, "Epic skip")["state"],
+        "built",
+        "a counted epic would pull state down to planned"
+    );
 }
 
 #[test]

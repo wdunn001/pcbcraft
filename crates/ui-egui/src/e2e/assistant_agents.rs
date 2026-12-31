@@ -235,7 +235,7 @@ impl ChatBackend for PlayedAgent {
             .map(|part| match part {
                 PromptPart::Text(text) => text.lines().last().unwrap_or(""),
                 PromptPart::Picture { .. } => "[picture]",
-                _ => "[other]",
+                PromptPart::Document { .. } => "[document]",
             })
             .collect();
         if let Ok(mut heard) = self.heard.lock() {
@@ -244,15 +244,30 @@ impl ChatBackend for PlayedAgent {
         self.events
             .extend(self.prompts.pop_front().unwrap_or_default());
     }
-    fn cancel(&mut self) {}
+    fn cancel(&mut self) {
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push("stop".into());
+        }
+        self.events.push(Event::TurnEnded {
+            reason: "cancelled".into(),
+        });
+    }
     fn new_session(&mut self) {
         self.events
             .extend(self.sessions.pop_front().unwrap_or_default());
     }
     fn answer_permission(&mut self, _: u64, _: Option<&str>) {}
     fn authenticate(&mut self, _: &str) {}
-    fn set_model(&mut self, _: &str) {}
-    fn set_mode(&mut self, _: &str) {}
+    fn set_model(&mut self, model: &str) {
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push(format!("model {model}"));
+        }
+    }
+    fn set_mode(&mut self, mode: &str) {
+        if let Ok(mut heard) = self.heard.lock() {
+            heard.push(format!("mode {mode}"));
+        }
+    }
     fn shutdown(&mut self, _: bool) {}
 }
 
@@ -358,5 +373,367 @@ fn a_change_nobody_answers_is_declined_before_the_agent_gives_up() -> Result<(),
         &mut app,
         "not answered within four minutes"
     )?);
+    Ok(())
+}
+
+/// Press one key in the message box.
+fn key(ctx: &egui::Context, app: &mut App, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        let press = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        frame(ctx, app, vec![press], modifiers);
+    }
+    settle(ctx, app);
+}
+
+fn queued(app: &App) -> Vec<&str> {
+    let items = app.assistant.transcript.items.iter();
+    items
+        .filter_map(|item| match item {
+            pcbcraft_assistant::Item::Queued { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_newcomer_edits_removes_and_sends_waiting_messages() -> Result<(), String> {
+    // The first message never ends by itself.
+    let (agent, lines) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    for words in ["first", "second", "third"] {
+        say(&ctx, &mut app, words)?;
+    }
+    assert_eq!(queued(&app), ["second", "third"]);
+    authoring::tests::tap(&ctx, &mut app, "Edit")?;
+    assert_eq!(app.assistant.input, "third");
+    assert_eq!(queued(&app), ["second"]);
+    authoring::tests::tap(&ctx, &mut app, "Remove")?;
+    assert!(queued(&app).is_empty());
+    say(&ctx, &mut app, "third again")?;
+    authoring::tests::tap(&ctx, &mut app, "Send now")?;
+    settle(&ctx, &mut app);
+    assert_eq!(heard(&lines)?, ["first", "stop", "third again"]);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_uses_the_keys_of_the_message_box() -> Result<(), String> {
+    let (agent, lines) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    authoring::tests::tap(
+        &ctx,
+        &mut app,
+        "Ask for a change, for example: add a 10k resistor",
+    )?;
+    app.assistant.input = "one".into();
+    key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::SHIFT);
+    assert!(app.assistant.input.contains('\n'), "Shift+Enter: new line");
+    key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(heard(&lines)?, ["one"], "Enter sends");
+    app.assistant.input = "two".into();
+    let ctrl = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND);
+    key(&ctx, &mut app, egui::Key::Enter, ctrl);
+    assert_eq!(heard(&lines)?, ["one", "stop", "two"], "Ctrl+Enter cuts in");
+    assert!(app.assistant.typing, "the box keeps the keyboard");
+    key(&ctx, &mut app, egui::Key::Escape, egui::Modifiers::NONE);
+    assert_eq!(heard(&lines)?.last().map(String::as_str), Some("stop"));
+    assert_eq!(app.assistant.phase(), crate::assistant::Phase::Stopped);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_sends_files_with_her_message() -> Result<(), String> {
+    let folder = std::env::temp_dir().join(format!("pcbcraft-attach-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let write = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok::<_, String>(path)
+    };
+    let sheet = write("sheet.pdf", b"%PDF-1.7 example")?;
+    let notes = write("notes.txt", b"use 0402 parts")?;
+    let empty = write("empty.txt", b"")?;
+    let (mut agent, lines) = PlayedAgent::new(vec![], vec![]);
+    agent.events.push(Event::Documents(true));
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    for path in [&sheet, &notes, &empty] {
+        app.assistant_attach_path(path);
+    }
+    assert!(app.message.contains("empty"), "{}", app.message);
+    settle(&ctx, &mut app);
+    let names: Vec<&str> = app
+        .assistant
+        .files
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(names, ["sheet.pdf", "notes.txt"]);
+    say(&ctx, &mut app, "read these")?;
+    assert!(app.assistant.files.is_empty(), "they went with the message");
+    assert_eq!(
+        heard(&lines)?,
+        ["``` [document]"],
+        "the text file ends the words"
+    );
+    app.assistant_attach_path(&notes);
+    settle(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "notes.txt  \u{d7}")?;
+    assert!(
+        app.assistant.files.is_empty(),
+        "pressing a file takes it off"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_removes_the_agent_in_use_and_it_stops() -> Result<(), String> {
+    let (agent, _) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    let prefs = &mut app.assistant.agent_prefs;
+    prefs.custom.push(pcbcraft_assistant::CustomAgent {
+        id: "custom-1".into(),
+        name: "Mine".into(),
+        command: "example".into(),
+    });
+    prefs.backend = pcbcraft_assistant::AssistantBackend::Agent {
+        id: "custom-1".into(),
+    };
+    app.assistant_remove_agent("custom-1");
+    settle(&ctx, &mut app);
+    assert_eq!(app.assistant.phase(), crate::assistant::Phase::Off);
+    assert!(app.assistant.agent_prefs.custom.is_empty());
+    assert!(!app.assistant_uses_agent(), "none is chosen");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_moves_the_assistant_to_its_own_window_and_back() -> Result<(), String> {
+    let (agent, lines) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    authoring::tests::tap(&ctx, &mut app, "Own window")?;
+    settle(&ctx, &mut app);
+    assert!(paints_text(
+        &ctx,
+        &mut app,
+        "The assistant is open in its own window."
+    )?);
+    say(&ctx, &mut app, "hello")?;
+    assert_eq!(heard(&lines)?, ["hello"], "the window talks to the agent");
+    authoring::tests::tap(&ctx, &mut app, "Back to side panel")?;
+    settle(&ctx, &mut app);
+    assert!(!app.preferences.assistant_window);
+    assert!(
+        paints_text(&ctx, &mut app, "hello")?,
+        "the conversation came along"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_disconnects_her_agent_and_a_new_chat_asks_first() -> Result<(), String> {
+    let (agent, _) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.agent_prefs.backend = pcbcraft_assistant::AssistantBackend::Agent {
+        id: "example".into(),
+    };
+    say(&ctx, &mut app, "hello")?;
+    authoring::tests::tap(&ctx, &mut app, "New chat")?;
+    settle(&ctx, &mut app);
+    assert!(paints_text(&ctx, &mut app, "Start a new conversation?")?);
+    authoring::tests::tap(&ctx, &mut app, "Keep")?;
+    assert!(!app.assistant.transcript.items.is_empty(), "Keep keeps it");
+    authoring::tests::tap(&ctx, &mut app, "Disconnect")?;
+    for _ in 0..4 {
+        settle(&ctx, &mut app);
+    }
+    assert_eq!(app.assistant.phase(), crate::assistant::Phase::Off);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_pastes_a_copied_picture_into_her_message() -> Result<(), String> {
+    let (agent, lines) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.host.clipboard = Some(std::sync::Arc::new(|| crate::Copied {
+        files: Vec::new(),
+        picture: Some(pcbcraft_assistant::Pixels {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }),
+    }));
+    authoring::tests::tap(
+        &ctx,
+        &mut app,
+        "Ask for a change, for example: add a 10k resistor",
+    )?;
+    let ctrl = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND);
+    key(&ctx, &mut app, egui::Key::V, ctrl);
+    assert_eq!(app.assistant.files.len(), 1);
+    say(&ctx, &mut app, "what is this")?;
+    assert!(
+        heard(&lines)?.iter().any(|line| line.contains("[picture]")),
+        "the picture goes with the message"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_a_model_and_a_mode_and_a_new_chat_keeps_the_model() -> Result<(), String> {
+    let model = |id: &str, name: &str| pcbcraft_assistant::ModelInfo {
+        id: id.into(),
+        name: name.into(),
+        description: String::new(),
+    };
+    let session = || {
+        vec![
+            Event::Models {
+                current: "one".into(),
+                available: vec![model("one", "Example One"), model("two", "Example Two")],
+            },
+            Event::Modes {
+                current: "build".into(),
+                available: vec![
+                    ("build".into(), "Build it".into()),
+                    ("plan".into(), "Plan only".into()),
+                ],
+            },
+            agent_ready(),
+        ]
+    };
+    let (mut agent, lines) = PlayedAgent::new(vec![], vec![session()]);
+    agent.events = session();
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.active = Some("example".into());
+    authoring::tests::tap(&ctx, &mut app, "Example One")?;
+    authoring::tests::tap(&ctx, &mut app, "Example Two")?;
+    authoring::tests::tap(&ctx, &mut app, "Build it")?;
+    authoring::tests::tap(&ctx, &mut app, "Plan only")?;
+    assert_eq!(heard(&lines)?, ["model two", "mode plan"]);
+    authoring::tests::tap(&ctx, &mut app, "New chat")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        heard(&lines)?,
+        ["model two", "mode plan", "stop", "model two"]
+    );
+    assert_eq!(app.assistant.model, "two");
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_sign_in_command_without_a_program_starts_with_the_agents_own() -> Result<(), String> {
+    let needs_sign_in = vec![Event::AuthRequired {
+        methods: vec![pcbcraft_assistant::AuthMethod {
+            id: "login".into(),
+            name: "Example login".into(),
+            description: String::new(),
+            kind: pcbcraft_assistant::AuthKind::Terminal {
+                args: vec!["login".into()],
+                command: None,
+            },
+        }],
+    }];
+    let (agent, _) = PlayedAgent::new(vec![needs_sign_in], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agents(&ctx, Default::default())?;
+    app.assistant_use(Box::new(agent));
+    settle(&ctx, &mut app);
+    app.assistant.agent_detection = Some(pcbcraft_assistant::AcpDetection {
+        found: vec![pcbcraft_assistant::AcpFound {
+            id: "example",
+            name: "Example agent",
+            argv: vec!["example-agent".into(), "acp".into()],
+            version: None,
+            login: pcbcraft_assistant::Login::Unknown,
+        }],
+        ..Default::default()
+    });
+    app.assistant.agent_prefs.backend = pcbcraft_assistant::AssistantBackend::Agent {
+        id: "example".into(),
+    };
+    say(&ctx, &mut app, "add a fuse")?;
+    assert_eq!(app.assistant.phase(), crate::assistant::Phase::SignIn);
+    assert!(paints_text(&ctx, &mut app, "example-agent login")?);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_lets_one_agent_edit_and_the_next_still_asks() -> Result<(), String> {
+    use pcbcraft_assistant::Mode;
+    let (agent, _) = PlayedAgent::new(vec![], vec![]);
+    let ctx = egui::Context::default();
+    let mut app = with_agent(&ctx, agent);
+    app.assistant.active = Some("example".into());
+    app.assistant_choose_mode(Mode::Edits);
+    assert_eq!(app.assistant_shown_mode(), Some(Mode::Edits));
+    let (second, _) = PlayedAgent::new(vec![], vec![]);
+    app.assistant_use(Box::new(second));
+    app.assistant.active = Some("second".into());
+    settle(&ctx, &mut app);
+    assert_eq!(app.assistant_shown_mode(), Some(Mode::Ask));
+    let (again, _) = PlayedAgent::new(vec![], vec![]);
+    app.assistant_use(Box::new(again));
+    app.assistant.active = Some("example".into());
+    settle(&ctx, &mut app);
+    assert_eq!(app.assistant_shown_mode(), Some(Mode::Edits));
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_reaches_send_in_a_long_chat_beside_the_drawing() -> Result<(), String> {
+    let ctx = egui::Context::default();
+    let mut app = with_agents(&ctx, Default::default())?;
+    let pane = app.assistant.pane.ok_or("the pane is not drawn")?;
+    let (mut agent, _) = PlayedAgent::new(vec![], vec![]);
+    agent.events.extend([
+        Event::Models {
+            current: "one".into(),
+            available: vec![pcbcraft_assistant::ModelInfo {
+                id: "one".into(),
+                name: "Example maker / A model with a long name".into(),
+                description: String::new(),
+            }],
+        },
+        Event::Modes {
+            current: "build".into(),
+            available: vec![("build".into(), "Build it".into())],
+        },
+    ]);
+    app.assistant_use(Box::new(agent));
+    app.assistant.active = Some("example".into());
+    app.assistant_choose_mode(pcbcraft_assistant::Mode::Edits);
+    for n in 0..60 {
+        let text = format!("line {n}");
+        let error = false;
+        let note = pcbcraft_assistant::Item::Note { text, error };
+        app.assistant.transcript.push(note);
+    }
+    for _ in 0..3 {
+        settle(&ctx, &mut app);
+    }
+    let now = app.assistant.pane.ok_or("the pane is not drawn")?;
+    assert_eq!(pane.width(), now.width(), "the panel keeps its width");
+    let send = painted_text_at(&ctx, &mut app, "Send")?.ok_or("Send is not on screen")?;
+    assert!(send.y + 16.0 < now.bottom(), "{send:?} in {now:?}");
     Ok(())
 }

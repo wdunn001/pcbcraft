@@ -14,6 +14,14 @@ use pcbcraft_assistant::{Item, StepState};
 /// Draw the pane into `ui`.
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let muted = app.muted();
+    let pane = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+    app.assistant.pane = Some(pane);
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.assistant_drop_here(ui.ctx()) {
+        for file in ui.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)) {
+            app.assistant_attach_path(file.path());
+        }
+    }
     egui::Frame::new()
         .inner_margin(egui::Margin::ZERO)
         .show(ui, |ui| {
@@ -22,19 +30,32 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
             if app.assistant.confirm_forget {
                 forget_bar(app, ui);
             }
+            if app.assistant.confirm_new {
+                new_chat_bar(app, ui);
+            }
             ui.add_space(12.0);
             if app.assistant.phase() == Phase::Off {
                 off_state(app, ui);
             }
+            // As drawn last time: its buttons take more rows in a narrow panel.
+            let foot = app.assistant.composer_height.max(110.0);
             let waiting = app.assistant.waiting();
             // Questions waiting for an answer sit below the conversation so they are never
             // scrolled out of sight.
             let waiting_height = if waiting == 0 {
                 0.0
             } else {
-                (ui.available_height() - 200.0).clamp(140.0, 600.0)
+                (ui.available_height() - 90.0 - foot).clamp(140.0, 600.0)
             };
-            let height = (ui.available_height() - 110.0 - waiting_height).max(40.0);
+            let queued = app
+                .assistant
+                .transcript
+                .items
+                .iter()
+                .filter(|i| matches!(i, Item::Queued { .. }))
+                .count();
+            let queue_height = (queued as f32 * QUEUED_ROW).min(3.0 * QUEUED_ROW);
+            let height = (ui.available_height() - foot - waiting_height - queue_height).max(40.0);
             let mut pressed = None;
             let history = app.session.lock().map_or(0, |s| s.history_len());
             let live = app.assistant.live_undo(history);
@@ -48,13 +69,14 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                     let view = cards::View {
                         muted,
                         undo_live: false,
+                        at: 0,
                         list_all: app.assistant.list_all,
                     };
                     let working = matches!(phase, Phase::Working | Phase::Waiting);
                     let mut n = 0;
                     while n < items.len() {
                         let it = &items[n];
-                        if cards::waits(it) {
+                        if cards::waits(it) || matches!(it, Item::Queued { .. }) {
                             n += 1;
                             continue;
                         }
@@ -109,6 +131,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                         let v = cards::View {
                             undo_live: live == Some(n),
+                            at: n,
                             ..view
                         };
                         if let Some(p) = cards::item(ui, it, &v) {
@@ -141,6 +164,7 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                                     &cards::View {
                                         muted,
                                         undo_live: false,
+                                        at: 0,
                                         list_all: app.assistant.list_all,
                                     },
                                 )
@@ -150,6 +174,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                         }
                     });
             }
+            if queued > 0
+                && let Some(p) = queue(app, ui, queue_height)
+            {
+                pressed = Some(p);
+            }
             match pressed {
                 Some(Pressed::Allow(id)) => app.assistant_answer(id, true, false),
                 Some(Pressed::AlwaysAllow(id)) => app.assistant_answer(id, true, true),
@@ -157,6 +186,11 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 Some(Pressed::ApplyEach(id)) => app.assistant_answer_each(id),
                 Some(Pressed::Permission(key, option)) => {
                     app.assistant_answer_permission(key, &option);
+                }
+                Some(Pressed::QueuedNow(at)) => app.assistant_queued_now(at),
+                Some(Pressed::QueuedEdit(at)) => app.assistant_edit_queued(at),
+                Some(Pressed::QueuedRemove(at)) => {
+                    app.assistant_unqueue(at);
                 }
                 Some(Pressed::Undo) => app.assistant_undo(),
                 Some(Pressed::ToggleRun(id)) => {
@@ -168,8 +202,99 @@ pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
                 Some(Pressed::Pick(title)) => app.assistant_pick(title),
                 None => {}
             }
+            let top = ui.cursor().top();
             composer(app, ui);
+            let drawn = ui.cursor().top() - top;
+            if (drawn - app.assistant.composer_height).abs() > 0.5 {
+                app.assistant.composer_height = drawn;
+                ui.ctx().request_repaint();
+            }
         });
+}
+
+/// Height of the row of files above the message box.
+const FILES_ROW: f32 = 34.0;
+
+/// The files that go with the next message; pressing one takes it off.
+fn file_chips(app: &mut App, ui: &mut egui::Ui) {
+    if app.assistant.files.is_empty() {
+        return;
+    }
+    let mut remove = None;
+    egui::ScrollArea::horizontal()
+        .id_salt("assistant-files")
+        .max_height(FILES_ROW)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (at, file) in app.assistant.files.iter().enumerate() {
+                    if ui
+                        .button(text::file_chip(&file.name))
+                        .on_hover_text(text::file_chip_tip(&file.name))
+                        .clicked()
+                    {
+                        remove = Some(at);
+                    }
+                }
+            });
+        });
+    if let Some(at) = remove {
+        app.assistant.files.remove(at);
+    }
+}
+
+/// Height of one waiting message above the message box.
+const QUEUED_ROW: f32 = 30.0;
+
+/// The messages waiting for their turn, just above the message box, each with what can be done.
+fn queue(app: &App, ui: &mut egui::Ui, height: f32) -> Option<Pressed> {
+    use crate::ui_kit::button::{self, Size};
+    let mut pressed = None;
+    egui::ScrollArea::vertical()
+        .id_salt("assistant-queue")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (at, item) in app.assistant.transcript.items.iter().enumerate() {
+                let Item::Queued { text, files } = item else {
+                    continue;
+                };
+                ui.push_id(at, |ui| {
+                    ui.horizontal(|ui| {
+                        for (word, tip, press) in [
+                            (
+                                text::queued_now(),
+                                text::queued_now_tip(),
+                                Pressed::QueuedNow(at),
+                            ),
+                            (
+                                text::queued_edit(),
+                                text::queued_edit_tip(),
+                                Pressed::QueuedEdit(at),
+                            ),
+                            (
+                                text::queued_remove(),
+                                text::queued_remove_tip(),
+                                Pressed::QueuedRemove(at),
+                            ),
+                        ] {
+                            if button::ghost_button(ui, None, &word, &tip, Size::Small, true)
+                                .clicked()
+                            {
+                                pressed = Some(press);
+                            }
+                        }
+                        let mut line = crate::t!("assistant.queued_line", text = text.as_str());
+                        for file in files {
+                            line.push_str(&format!(" [{}]", file.name));
+                        }
+                        ui.add(egui::Label::new(crate::fonts::caption(line)).truncate())
+                            .on_hover_text(text.as_str())
+                            .on_hover_text(text::queued_tip());
+                    });
+                });
+            }
+        });
+    pressed
 }
 
 /// The empty state: connect an installed coding agent with one press, copy an install command
@@ -341,7 +466,20 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             .on_hover_text(text::new_chat_tip())
             .clicked()
         {
-            app.assistant_new_chat();
+            if app.assistant.transcript.items.is_empty() {
+                app.assistant_new_chat();
+            } else {
+                app.assistant.confirm_new = true;
+            }
+        }
+        if app.assistant_uses_agent()
+            && phase != Phase::Off
+            && ui
+                .button(text::disconnect())
+                .on_hover_text(text::disconnect_tip())
+                .clicked()
+        {
+            app.assistant_disconnect();
         }
         if ui
             .add_enabled(phase != Phase::Off, egui::Button::new(text::clear()))
@@ -360,6 +498,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         {
             app.assistant_export();
         }
+        super::window::button(app, ui);
     });
 }
 
@@ -376,7 +515,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
             .header_response
             .on_hover_text(text::show_sent_tip());
     }
-    let off = app.assistant.phase() == Phase::Off;
+    let off = !app.assistant_can_type();
+    file_chips(app, ui);
     let next = matches!(
         app.assistant.transcript.items.last(),
         Some(Item::Suggestions(_))
@@ -386,23 +526,80 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
     } else {
         text::input_hint()
     };
+    // A fixed id keeps the keyboard here when rows above come and go.
+    let message_id = ui.make_persistent_id("assistant-message");
     let edit = ui.add_enabled(
         !off,
         egui::TextEdit::multiline(&mut app.assistant.input)
+            .id(message_id)
             .desired_rows(2)
+            .return_key(egui::KeyboardShortcut::new(
+                egui::Modifiers::SHIFT,
+                egui::Key::Enter,
+            ))
             .desired_width(f32::INFINITY)
             .hint_text(&hint),
     );
     use crate::a11y::Named;
+    let typing = edit.has_focus();
+    app.assistant.typing = typing;
+    // Escape takes the focus away before the box is drawn.
+    let left = edit.lost_focus();
     edit.named(&hint).on_hover_text(if off {
         text::disabled_tip()
     } else {
         text::input_tip()
     });
-    let send_key = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
-    ui.horizontal(|ui| {
+    let (send_key, now_key, stop_key) = ui.input(|i| {
+        let enter = i.key_pressed(egui::Key::Enter);
+        (
+            typing && enter && i.modifiers.matches_exact(egui::Modifiers::NONE),
+            enter && i.modifiers.command,
+            (typing || left) && i.key_pressed(egui::Key::Escape),
+        )
+    });
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut app.assistant.attach, text::attach())
             .on_hover_text(text::attach_tip());
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui
+            .add_enabled(!off, egui::Button::new(text::add_file()))
+            .on_hover_text(text::add_file_tip())
+            .clicked()
+        {
+            app.open_chooser(crate::path_chooser::Purpose::AssistantFile);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.assistant.host.clipboard.is_some() {
+            let asked = ui
+                .add_enabled(!off, egui::Button::new(text::paste_file()))
+                .on_hover_text(text::paste_file_tip())
+                .clicked();
+            // The window sends no paste event for a copied picture; only the key coming up shows.
+            let key = typing
+                && ui.input(|i| {
+                    let pasted = |e: &egui::Event| match e {
+                        egui::Event::Key {
+                            key: egui::Key::V,
+                            pressed: false,
+                            modifiers,
+                            ..
+                        } => modifiers.command,
+                        _ => false,
+                    };
+                    i.events.iter().any(pasted)
+                });
+            let words = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+            // Text went into the box when the key went down.
+            if words {
+                app.assistant.pasted_words = true;
+            }
+            let picture = key && !std::mem::take(&mut app.assistant.pasted_words);
+            if asked || picture {
+                app.assistant_paste(asked);
+            }
+        }
+        permission_picker(app, ui);
     });
     ui.horizontal(|ui| {
         let busy = matches!(app.assistant.phase(), Phase::Working | Phase::Waiting);
@@ -418,6 +615,9 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
         {
             app.assistant_send();
         }
+        if now_key {
+            app.assistant_send_now();
+        }
         if app.assistant.failed
             && ui
                 .button(text::retry())
@@ -430,10 +630,62 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
             .add_enabled(busy, egui::Button::new(text::stop()))
             .on_hover_text(text::stop_tip())
             .clicked()
+            || stop_key && busy
         {
             app.assistant_stop();
         }
     });
+}
+
+/// Start a new row when a drop-down showing `words` would not fit in this one: it does not wrap
+/// by itself, and would make the panel wider.
+fn row_for(ui: &mut egui::Ui, words: &str) {
+    let text = egui::WidgetText::from(words).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    let space = ui.spacing();
+    let around = space.icon_width + space.icon_spacing + 2.0 * space.button_padding.x;
+    let width = text.size().x.max(space.combo_width) + around;
+    if width > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+}
+
+/// What the running agent or connection may do without asking.
+fn permission_picker(app: &mut App, ui: &mut egui::Ui) {
+    use pcbcraft_assistant::Mode;
+    let Some(now) = app.assistant_shown_mode() else {
+        return;
+    };
+    let mut chosen = None;
+    row_for(ui, now.label());
+    egui::ComboBox::from_id_salt("assistant-permission")
+        .selected_text(now.label())
+        .show_ui(ui, |ui| {
+            for mode in Mode::ALL {
+                let tip = match mode {
+                    Mode::Ask => text::mode_ask_tip(),
+                    Mode::Edits => text::mode_edits_tip(),
+                    Mode::All => text::mode_all_tip(),
+                };
+                if ui
+                    .selectable_label(mode == now, mode.label())
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    chosen = Some(mode);
+                }
+            }
+        })
+        .response
+        .named(&text::permission_pick())
+        .on_hover_text(text::permission_pick_tip());
+    if let Some(mode) = chosen {
+        app.assistant_choose_mode(mode);
+    }
 }
 
 /// The question before a conversation is deleted. Escape keeps it.
@@ -451,6 +703,25 @@ fn forget_bar(app: &mut App, ui: &mut egui::Ui) {
         let keep = ui.button(text::keep()).on_hover_text(text::keep_tip());
         if keep.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             app.assistant.confirm_forget = false;
+        }
+    });
+}
+
+/// The question before New chat clears the conversation. Escape keeps it.
+fn new_chat_bar(app: &mut App, ui: &mut egui::Ui) {
+    ui.label(text::new_chat_question());
+    ui.horizontal(|ui| {
+        if ui
+            .button(text::new_chat_start())
+            .on_hover_text(text::new_chat_tip())
+            .clicked()
+        {
+            app.assistant_new_chat();
+            app.assistant.confirm_new = false;
+        }
+        let keep = ui.button(text::keep()).on_hover_text(text::keep_tip());
+        if keep.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.assistant.confirm_new = false;
         }
     });
 }
@@ -474,6 +745,7 @@ fn picker_switcher(app: &mut App, ui: &mut egui::Ui) {
             .map(|e| e.name)
             .unwrap_or_default();
             let mut chosen = None;
+            row_for(ui, &current);
             egui::ComboBox::from_id_salt("assistant-agent")
                 .selected_text(current)
                 .show_ui(ui, |ui| {
@@ -502,6 +774,7 @@ fn picker_switcher(app: &mut App, ui: &mut egui::Ui) {
             .find(|c| c.id == app.preferences.assistant_default)
             .map_or_else(String::new, |c| c.name.clone());
         let mut chosen = None;
+        row_for(ui, &current);
         egui::ComboBox::from_id_salt("assistant-connection")
             .selected_text(current)
             .show_ui(ui, |ui| {
@@ -527,12 +800,18 @@ fn picker_switcher(app: &mut App, ui: &mut egui::Ui) {
 /// A list longer than this gets a box to type part of the name into.
 const FILTER_FROM: usize = 12;
 
+/// Width of the model drop-down; longer names are cut.
+const MODEL_WIDTH: f32 = 180.0;
+
 /// The models the running agent offers, when it reports some.
 fn model_picker(app: &mut App, ui: &mut egui::Ui) {
     if app.assistant.models.is_empty() {
         return;
     }
     let mut chosen = None;
+    if ui.available_size_before_wrap().x < MODEL_WIDTH {
+        ui.end_row();
+    }
     let state = &mut app.assistant;
     let shown = state
         .models
@@ -542,7 +821,7 @@ fn model_picker(app: &mut App, ui: &mut egui::Ui) {
     egui::ComboBox::from_id_salt("assistant-model")
         .selected_text(egui::RichText::new(shown))
         .truncate()
-        .width(180.0)
+        .width(MODEL_WIDTH)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             if state.models.len() > FILTER_FROM {
@@ -593,6 +872,7 @@ fn mode_picker(app: &mut App, ui: &mut egui::Ui) {
         .iter()
         .find(|(id, _)| *id == state.mode)
         .map_or(state.mode.as_str(), |(_, name)| name.as_str());
+    row_for(ui, shown);
     egui::ComboBox::from_id_salt("assistant-agent-mode")
         .selected_text(shown)
         .show_ui(ui, |ui| {

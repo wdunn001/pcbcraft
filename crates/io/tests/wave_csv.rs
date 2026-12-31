@@ -3,6 +3,9 @@
 use pcbcraft_io::{read_wave_csv, write_wave_csv};
 use pcbcraft_sim::{WaveSet, Waveform};
 
+/// Matches the writer: ten significant digits bound round-trip error below this factor.
+const ROUNDTRIP_REL_EPS: f64 = 1e-9;
+
 fn set(times: &[f64], volts: &[f64], amps: &[f64]) -> Result<WaveSet, String> {
     let mut waves = WaveSet::default();
     waves.push(Waveform::listed(
@@ -50,14 +53,94 @@ fn csv_roundtrip_1000_rows() -> Result<(), String> {
         for (k, (want, got)) in before.values().iter().zip(after.values()).enumerate() {
             let time = after.time(k).unwrap_or(f64::NAN);
             let want_time = before.time(k).unwrap_or(f64::NAN);
-            if (got - want).abs() > 1e-8 * want.abs()
-                || (time - want_time).abs() > 1e-8 * want_time.abs()
+            if (got - want).abs() > ROUNDTRIP_REL_EPS * want.abs()
+                || (time - want_time).abs() > ROUNDTRIP_REL_EPS * want_time.abs()
             {
                 return Err(format!("row {k}: {time} {got}"));
             }
         }
     }
     Ok(())
+}
+
+#[test]
+fn csv_roundtrip_name_with_line_break() -> Result<(), String> {
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        "probe\nline",
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 1.0],
+    )?)?;
+    let text = write_wave_csv(&waves)?;
+    let read = read_wave_csv(&text)?;
+    let got = read.waves().first().ok_or("one waveform was written")?;
+    if got.name() != "probe\nline" || got.unit() != "V" {
+        return Err(format!(
+            "name {} ({}) came back as {} ({})",
+            "probe\\nline",
+            "V",
+            got.name(),
+            got.unit()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn f64_max_and_neg_max_round_trip_within_relative_tolerance() -> Result<(), String> {
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        "edge",
+        "V",
+        vec![0.0, 1e-3],
+        vec![f64::MAX, -f64::MAX],
+    )?)?;
+    let read = read_wave_csv(&write_wave_csv(&waves)?)?;
+    let got = read
+        .waves()
+        .first()
+        .ok_or("one waveform was written")?
+        .values();
+    let want = waves
+        .waves()
+        .first()
+        .ok_or("one waveform was written")?
+        .values();
+    for (k, (original, back)) in want.iter().zip(got).enumerate() {
+        if !back.is_finite() || !original.is_finite() {
+            return Err(format!("row {k}: sample is not finite"));
+        }
+        let denom = original.abs().max(1.0);
+        if (back - original).abs() > ROUNDTRIP_REL_EPS * denom {
+            return Err(format!("row {k}: {back} vs {original}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn read_wave_csv_still_rejects_infinity() -> Result<(), String> {
+    let why = read_wave_csv("time (s),a (V)\n0,inf\n")
+        .err()
+        .ok_or("infinity was read")?;
+    if why.contains("not a finite number") {
+        Ok(())
+    } else {
+        Err(why)
+    }
+}
+
+#[test]
+fn read_wave_csv_still_rejects_nan() -> Result<(), String> {
+    let why = read_wave_csv("time (s),a (V)\n0,nan\n")
+        .err()
+        .ok_or("NaN was read")?;
+    if why.contains("not a finite number") {
+        Ok(())
+    } else {
+        Err(why)
+    }
 }
 
 #[test]

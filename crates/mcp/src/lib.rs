@@ -24,7 +24,7 @@ pub mod http;
 mod live;
 pub use core_tools::ToolSet;
 #[cfg(not(target_arch = "wasm32"))]
-pub use gated_bridge::{ToolRequest, start_gated_bridge};
+pub use gated_bridge::{GatedBridge, ToolRequest, start_gated_bridge};
 #[cfg(not(target_arch = "wasm32"))]
 pub use live::{
     LiveError, LiveServer, WINDOW_TOOLS, WindowCall, WindowLink, serve_window, tool_reply,

@@ -1,6 +1,8 @@
 //! Stories for project-library part records: verification badge and Verify now.
 use super::super::*;
-use super::support::{frame, paints_text, scrolled_to};
+use super::support::{
+    frame, leftmost_painted_text_center_filtered, paints_text, paints_while_hovering, scrolled_to,
+};
 use super::workbench::{centre_of, settled};
 use pcbcraft_library::{
     LandPatternDensity, LandPatternParams, Model3dRef, ParamBody, PinKind, PinSpec, Requirement,
@@ -113,6 +115,15 @@ fn a_newcomer_sees_why_a_part_is_not_verified() -> Result<(), String> {
     assert!(
         paints_text(&ctx, &mut app, "Unverified")?,
         "the library card carries the unverified badge"
+    );
+    let card_tip = t!("part.record.unverified.tip");
+    let pill_at = leftmost_painted_text_center_filtered(&ctx, &mut app, "Unverified", |c| {
+        c.x > 120.0 && c.x < 720.0
+    })?
+    .ok_or("the library card should paint the Unverified pill")?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, pill_at, &card_tip)?,
+        "hovering the library card pill shows the same tip as the properties badge"
     );
     assert!(
         app.libws

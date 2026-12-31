@@ -6,6 +6,8 @@
 //!
 //! # Rules
 //! - HTTPS only, to a host on the route's list, with no user info or port in the address.
+//! - Also under the address of a server the person runs ([`HttpClient::permit`]): HTTPS, or
+//!   HTTP to this computer. Nothing outside that address becomes reachable.
 //! - A request already out is not sent again until it replies or hits [`REQUEST_LIMIT`].
 //! - A good reply is kept for [`KEEP_GOOD`], any other for [`KEEP_FAILED`], so a caller
 //!   that needs several calls in a row finds the earlier ones answered.
@@ -15,7 +17,8 @@
 //! # Dependencies
 //! - crates/library/src/http_client.rs
 //! - apps/pcbcraft-web/src/browser_http.rs (the one `HttpDispatch` that talks to the browser)
-//! - apps/pcbcraft-web/content-security-policy.txt (must allow every host in [`WEB_HOSTS`])
+//! - apps/pcbcraft-web/content-security-policy.txt (must allow [`WEB_HOSTS`] and any server
+//!   address [`web_can_reach`] accepts)
 use crate::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use pcbcraft_clock::Instant;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,7 +36,31 @@ pub const REQUEST_LIMIT: Duration = Duration::from_secs(30);
 /// Plain error when no reply arrives within [`REQUEST_LIMIT`].
 pub const REQUEST_TIMEOUT_MSG: &str = "The distributor did not answer in time.";
 /// Requests remembered at most.
-const MAX_KEPT: usize = 32;
+const MAX_KEPT: usize = 96;
+/// Most server addresses permitted at once.
+const MAX_SERVERS: usize = 8;
+
+/// Whether the page can call a server at `base`: by `https`, or by `http` on this computer.
+///
+/// # Rules
+/// - Browsers block a secure page from plain `http` anywhere but this computer.
+///
+/// # Dependencies
+/// - apps/pcbcraft-web/content-security-policy.txt
+pub fn web_can_reach(base: &str) -> bool {
+    let base = base.trim();
+    if base.contains("..") || base.contains('@') {
+        return false;
+    }
+    if let Some(rest) = base.strip_prefix("https://") {
+        return !rest.is_empty() && !rest.starts_with('/');
+    }
+    base.strip_prefix("http://").is_some_and(|rest| {
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = authority.split(':').next().unwrap_or_default();
+        host == "localhost" || host == "127.0.0.1"
+    })
+}
 
 /// Starts one browser request. The web app implements it; tests record.
 ///
@@ -84,6 +111,7 @@ impl Kept {
 pub struct WebHttp {
     dispatch: Box<dyn HttpDispatch>,
     hosts: Vec<String>,
+    servers: Mutex<Vec<String>>,
     offline: Arc<AtomicBool>,
     pending_limit: Duration,
     keep_failed: Duration,
@@ -108,6 +136,7 @@ impl WebHttp {
         Self {
             dispatch,
             hosts: hosts.iter().map(|h| (*h).to_ascii_lowercase()).collect(),
+            servers: Mutex::new(Vec::new()),
             offline,
             pending_limit,
             keep_failed,
@@ -135,7 +164,21 @@ impl WebHttp {
         kept.retain(|k| !k.expired(self.pending_limit, self.keep_failed));
     }
 
+    /// True when `url` is under an address a server source permitted.
+    fn under_server(&self, url: &str) -> bool {
+        !url.contains("..")
+            && self.servers.lock().is_ok_and(|held| {
+                held.iter().any(|base| {
+                    url.strip_prefix(base.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+            })
+    }
+
     fn check(&self, url: &str) -> Result<(), HttpError> {
+        if self.under_server(url) {
+            return Ok(());
+        }
         let host = url
             .strip_prefix("https://")
             .and_then(|rest| rest.split(['/', '?', '#']).next())
@@ -150,6 +193,18 @@ impl WebHttp {
 
 /// Contract: crates/platform/src/http.rs
 impl HttpClient for WebHttp {
+    fn permit(&self, base: &str) {
+        if web_can_reach(base)
+            && let Ok(mut held) = self.servers.lock()
+            && !held.iter().any(|b| b == base)
+        {
+            if held.len() >= MAX_SERVERS {
+                held.remove(0);
+            }
+            held.push(base.to_owned());
+        }
+    }
+
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if self.offline.load(Ordering::SeqCst) {
             return Err(HttpError::Failed("Offline mode is on.".into()));

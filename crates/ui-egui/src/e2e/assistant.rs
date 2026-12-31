@@ -278,6 +278,7 @@ fn settings_app(
         http: Some(fake_http(calls)),
         transport: None,
         keys: Some(keys),
+        clipboard: None,
     });
     app.refresh();
     app.open_preferences(crate::preferences::TAB_ASSISTANT);
@@ -523,6 +524,7 @@ fn app_with_http(http: &pcbcraft_assistant::CountingHttp, connected: bool) -> Ap
         http: Some(http.http()),
         transport: None,
         keys: None,
+        clipboard: None,
     });
     app.refresh();
     app.preferences.aside_lower_tab = 1;
@@ -653,11 +655,9 @@ fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<()
         "the state word reads Stopped"
     );
     assert!(
-        app.assistant
-            .transcript
-            .items
-            .iter()
-            .any(|i| matches!(i, pcbcraft_assistant::Item::Queued { text } if text == "second")),
+        app.assistant.transcript.items.iter().any(
+            |i| matches!(i, pcbcraft_assistant::Item::Queued { text, .. } if text == "second")
+        ),
         "the queued message stays"
     );
     Ok(())
@@ -775,6 +775,32 @@ fn a_newcomer_watches_the_assistant_steps_and_expands_one() -> Result<(), String
     authoring::tests::tap(&ctx, &mut app, "Show commands")?;
     settle(&ctx, &mut app);
     assert!(paints_text(&ctx, &mut app, "component.add")?);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reviews_a_command_the_agent_calls_by_its_own_name() -> Result<(), String> {
+    let part = add_command("R1", 20.0)["params"].clone();
+    let mut app = with_calls(vec![
+        ("component.find".into(), json!({"reference": "R*"})),
+        ("component.add".into(), part),
+    ]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    for row in ["Add resistor R1 (10k)", "Parts added", "Objects untouched"] {
+        assert!(paints_text(&ctx, &mut app, row)?, "the card shows {row}");
+    }
+    assert!(!has_r1(&app), "nothing is on the board before Apply");
+    authoring::tests::tap(&ctx, &mut app, "Apply")?;
+    settle(&ctx, &mut app);
+    assert!(has_r1(&app));
+    assert!(
+        paints_text(&ctx, &mut app, "1 change made")?,
+        "the lookup is not counted as a change"
+    );
     Ok(())
 }
 
@@ -1250,6 +1276,7 @@ fn app_with_knowledge(http: pcbcraft_assistant::HttpFn) -> App {
         http: Some(http),
         transport: None,
         keys: Some(std::sync::Arc::new(FakeKeychain::default())),
+        clipboard: None,
     });
     app.refresh();
     app.preferences.aside_lower_tab = 1;

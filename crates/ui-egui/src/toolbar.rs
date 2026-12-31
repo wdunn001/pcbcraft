@@ -82,6 +82,56 @@ const GROUP_GAP: f32 = 8.0;
 /// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
 const TOOLBAR_HINT_MAX: f32 = 220.0;
 
+/// Width to reserve when another tool may not fit and the More control will appear.
+pub(crate) fn toolbar_more_reserve_width(ui: &egui::Ui) -> f32 {
+    let more_label = t!("toolbar.more");
+    let look = button::Look {
+        kind: Kind::Ghost,
+        size: Size::Normal,
+        icon: None,
+        label: &more_label,
+    };
+    button::measure(ui, &look).x + 16.0 + 8.0
+}
+
+/// The ghost More control and its overflow menu; the row-specific entries live in `menu`.
+///
+/// # Rules
+/// - Matches the Layout and Schematic strips and the Analyze tool bar.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/ui_kit/button.rs (`paint_button`, `measure`)
+/// - crates/ui-egui/src/ui_kit/icons.rs (`CHEVRON_DOWN`)
+pub(crate) fn toolbar_more_overflow(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    menu: impl FnOnce(&mut egui::Ui),
+) {
+    let more_label = t!("toolbar.more");
+    let look = button::Look {
+        kind: Kind::Ghost,
+        size: Size::Normal,
+        icon: None,
+        label: &more_label,
+    };
+    let size = button::measure(ui, &look) + Vec2::new(16.0, 0.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let state = if resp.hovered() {
+        button::State::Hover
+    } else {
+        button::State::Rest
+    };
+    button::paint_button(ui, rect, &look, state, t);
+    let chev = Rect::from_center_size(pos2(rect.max.x - 14.0, rect.center().y), Vec2::splat(16.0));
+    (kit_icons::CHEVRON_DOWN.0)(ui.painter(), chev, t.muted);
+    crate::a11y::name_control(&resp, &more_label, None);
+    let resp = resp.on_hover_text(t!("toolbar.more.tip"));
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(200.0);
+        menu(ui);
+    });
+}
+
 fn label_width(ui: &egui::Ui, text: &str) -> f32 {
     ui.painter()
         .layout_no_wrap(
@@ -922,29 +972,7 @@ impl App {
             }
             if shown < items.len() {
                 let rest = &items[shown..];
-                let look = button::Look {
-                    kind: Kind::Ghost,
-                    size: Size::Normal,
-                    icon: None,
-                    label: &more_label,
-                };
-                let size = button::measure(ui, &look) + Vec2::new(16.0, 0.0);
-                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                let state = if resp.hovered() {
-                    button::State::Hover
-                } else {
-                    button::State::Rest
-                };
-                button::paint_button(ui, rect, &look, state, &t);
-                let chev = Rect::from_center_size(
-                    pos2(rect.max.x - 14.0, rect.center().y),
-                    Vec2::splat(16.0),
-                );
-                (kit_icons::CHEVRON_DOWN.0)(ui.painter(), chev, t.muted);
-                crate::a11y::name_control(&resp, &more_label, None);
-                let resp = resp.on_hover_text(t!("toolbar.more.tip"));
-                egui::Popup::menu(&resp).show(|ui| {
-                    ui.set_min_width(200.0);
+                toolbar_more_overflow(ui, &t, |ui| {
                     let flat = rest.iter().flat_map(|i| {
                         if i.menu.is_empty() {
                             std::slice::from_ref(i).iter()
@@ -1063,5 +1091,34 @@ impl App {
                 self.keepout_options(ui, t);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod more_overflow {
+    #[test]
+    fn layout_and_analyze_toolbars_share_the_more_overflow_helper() {
+        let toolbar = include_str!("toolbar.rs");
+        let analyze = include_str!("analyze/mod.rs");
+        let toolbar_src = toolbar.split("\n#[cfg(test)]").next().unwrap_or(toolbar);
+        let analyze_src = analyze.split("\n#[cfg(test)]").next().unwrap_or(analyze);
+        assert!(
+            toolbar_src.contains("pub(crate) fn toolbar_more_overflow"),
+            "toolbar.rs defines toolbar_more_overflow"
+        );
+        assert_eq!(
+            toolbar_src.matches("toolbar_more_overflow(").count(),
+            2,
+            "toolbar.rs defines and calls toolbar_more_overflow once"
+        );
+        assert_eq!(
+            analyze_src.matches("toolbar_more_overflow(").count(),
+            1,
+            "analyze/mod.rs calls toolbar_more_overflow once"
+        );
+        assert!(
+            !analyze_src.contains("(kit_icons::CHEVRON_DOWN.0)(ui.painter()"),
+            "analyze must not paint its own More chevron"
+        );
     }
 }

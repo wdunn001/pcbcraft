@@ -40,6 +40,7 @@ lib.rs library_starter_symbols
 library_quality.rs quality_badge
 library_quality.rs refresh_footprint_quality
 lib.rs field_help
+rule_profiles.rs profile_list_ui
 analyze/rules.rs analyze_rule_sets_center
 analyze/rules.rs analyze_rule_sets_properties
 analyze/rules.rs board_areas_section

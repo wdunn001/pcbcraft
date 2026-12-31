@@ -86,3 +86,17 @@ fn library_list_finds_a_regulator_by_its_category() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn library_list_finds_lm358_and_lm393_from_the_builtin_parts() -> Result<(), String> {
+    let config = UserConfig::detached();
+    for (id, mpn) in [("lm358", "LM358"), ("lm393", "LM393")] {
+        let out = read_tool(&config, "library.list", &json!({"filter": {"text": mpn}}))
+            .map_err(|e| format!("{id}: {e}"))?;
+        assert!(
+            out.to_string().contains(&format!("\"{mpn}\"")),
+            "{mpn} is not listed: {out}"
+        );
+    }
+    Ok(())
+}

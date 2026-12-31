@@ -1,0 +1,143 @@
+//! Ultra Librarian is a download-by-hand part service: search links only, no live API.
+use pcbcraft_library::part_services::{PART_SERVICES, part_service};
+use pcbcraft_library::source_hosts::DOCUMENTED_HOSTS;
+use std::path::PathBuf;
+
+const PART_SERVICES_HEADING: &str = "## Part services";
+const ULTRA_LIBRARIAN_ROW_PREFIX: &str = "| Ultra Librarian |";
+
+fn part_services_section(text: &str) -> Result<&str, String> {
+    text.split(PART_SERVICES_HEADING)
+        .nth(1)
+        .ok_or_else(|| "part services section missing from library-tab.md".to_string())
+}
+
+fn ultra_librarian_row(text: &str) -> Result<&str, String> {
+    let section = part_services_section(text)?;
+    section
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(ULTRA_LIBRARIAN_ROW_PREFIX))
+        .ok_or_else(|| "Ultra Librarian row missing from part services table".to_string())
+}
+
+fn assert_ultra_librarian_terms_link_and_interface(row: &str) -> Result<(), String> {
+    if !row.contains("app.ultralibrarian.com") {
+        return Err(
+            "library-tab.md should link to the Ultra Librarian site in the Ultra Librarian row"
+                .to_string(),
+        );
+    }
+    let lower = row.to_lowercase();
+    if !lower.contains("end user agreement") {
+        return Err(
+            "library-tab.md should mention the end user agreement in the Ultra Librarian row"
+                .to_string(),
+        );
+    }
+    if !lower.contains("need an account") {
+        return Err(
+            "library-tab.md should say downloads need an account in the Ultra Librarian row"
+                .to_string(),
+        );
+    }
+    if !row.contains("No public interface") {
+        return Err(
+            "library-tab.md should say Ultra Librarian has no public interface in the Ultra Librarian row"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_before_implementation() -> Result<(), String> {
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/library-tab.md");
+    let text = std::fs::read_to_string(&docs).map_err(|e| e.to_string())?;
+    let row = ultra_librarian_row(&text)?;
+    assert_ultra_librarian_terms_link_and_interface(row)
+}
+
+#[test]
+fn only_ultra_librarian_row_is_used_for_terms_link_and_interface_checks() -> Result<(), String> {
+    let text = "\
+## Part services
+| Other | x | unrelated |
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. No public interface is documented. \
+";
+    let row = ultra_librarian_row(text)?;
+    assert_ultra_librarian_terms_link_and_interface(row)
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_ultra_librarian_row_is_missing() -> Result<(), String>
+{
+    let text = "\
+## Part services
+| Other | x | No public interface is documented. app.ultralibrarian.com end user agreement Register |
+";
+    assert!(ultra_librarian_row(text).is_err());
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_no_public_interface_removed_from_ultra_librarian_row()
+-> Result<(), String> {
+    let text = "\
+## Part services
+| Component Search Engine | x | No public interface is documented. |
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. \
+";
+    let row = ultra_librarian_row(text)?;
+    assert!(assert_ultra_librarian_terms_link_and_interface(row).is_err());
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_account_or_terms_wording_removed_from_ultra_librarian_row()
+-> Result<(), String> {
+    let text = "\
+## Part services
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) only. No public interface is documented. \
+";
+    let row = ultra_librarian_row(text)?;
+    assert!(assert_ultra_librarian_terms_link_and_interface(row).is_err());
+    Ok(())
+}
+
+#[test]
+fn ultra_librarian_search_link_encodes_the_part_number() -> Result<(), String> {
+    let service = part_service("ultra-librarian").ok_or("ultra-librarian missing")?;
+    assert!(service.archive);
+    assert_eq!(service.name, "Ultra Librarian");
+    assert_eq!(
+        service.search_url("LM358").as_deref(),
+        Some("https://app.ultralibrarian.com/search?queryText=LM358")
+    );
+    assert_eq!(
+        service.search_url("a b/c").as_deref(),
+        Some("https://app.ultralibrarian.com/search?queryText=a%20b%2Fc")
+    );
+    Ok(())
+}
+
+#[test]
+fn fixtures_never_contact_ultra_librarian_service() -> Result<(), String> {
+    assert!(
+        !DOCUMENTED_HOSTS
+            .iter()
+            .any(|host| host.contains("ultralibrarian")),
+        "Ultra Librarian must not be a documented fetch host"
+    );
+    let service = part_service("ultra-librarian").ok_or("ultra-librarian missing")?;
+    let url = service.search_url("X").ok_or("search url missing")?;
+    assert!(
+        url.starts_with("https://app.ultralibrarian.com/search?queryText="),
+        "expected a search page only, got {url}"
+    );
+    assert!(
+        PART_SERVICES.iter().any(|s| s.id == "ultra-librarian"),
+        "Ultra Librarian should stay in the part service table"
+    );
+    Ok(())
+}

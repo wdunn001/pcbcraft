@@ -5,6 +5,8 @@
 //! - Parent symbols needed for `extends` ship in the same pack and load through
 //!   [`crate::symbol_inherit::read_symbol_with_parents`].
 //! - No disk or network access; bytes come from `include_str!`.
+//! - Symbol paths and digests in `EMBEDDED` must match the symbol rows in
+//!   `library/common/manifest.toml`; CI tests enforce this.
 //!
 //! # Dependencies
 //! - library/common/manifest.toml (hashes and upstream revision)
@@ -454,6 +456,14 @@ pub fn manifest_text() -> &'static str {
 /// Read and parse the embedded manifest.
 pub fn parse_manifest() -> Result<CommonManifest, SourceError> {
     toml::from_str(MANIFEST).map_err(|e| SourceError::Invalid(e.to_string()))
+}
+
+/// Path relative to `library/common/` and SHA-256 hex for each embedded symbol row.
+pub fn embedded_symbol_manifest_rows() -> Vec<(&'static str, &'static str)> {
+    EMBEDDED
+        .iter()
+        .map(|entry| (entry.upstream_path, entry.sha256))
+        .collect()
 }
 
 /// Upstream licence text that ships beside the symbol files.

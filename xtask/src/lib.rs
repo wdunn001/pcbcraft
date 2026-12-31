@@ -15,6 +15,7 @@
 //! - xtask/src/guide_check.rs
 //! - xtask/src/tooltips.rs
 //! - xtask/src/status_data.rs
+//! - xtask/src/status_refresh_doc.rs
 //! - xtask/src/status_git.rs
 //! - xtask/src/i18n.rs
 //! - xtask/src/a11y.rs
@@ -46,6 +47,7 @@ mod packaging_id;
 mod release_signing;
 mod status_data;
 mod status_git;
+mod status_refresh_doc;
 mod status_schema;
 mod test_partition;
 mod test_standards;
@@ -1325,6 +1327,7 @@ fn lint_stage(args: &[String]) -> Result<(), String> {
         lint::timed("conflict-markers", || lint::conflict_markers(&root)),
         lint::timed("workflows", || lint::workflows(&root)),
         lint::timed("release-signing", || release_signing::run(&root)),
+        lint::timed("status-refresh-doc", || status_refresh_doc::run(&root)),
         lint::timed("ci-contract", || ci_contract::check(&root)),
         lint::timed("releasing-guide", || lint::releasing_guide(&root)),
         lint::timed("fmt", fmt),

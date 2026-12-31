@@ -159,4 +159,28 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn components_update_refuses_non_voltage_expected_reading_on_a_test_point_and_leaves_project_unchanged()
+    -> Result<(), Error> {
+        let mut s = divider_with_test_point()?;
+        let id = s
+            .project
+            .components
+            .iter()
+            .find(|c| c.reference == "TP1")
+            .map(|c| c.id)
+            .ok_or_else(missing)?;
+        let before = s.inspect()["project"].clone();
+        assert!(
+            s.execute(
+                "components.update",
+                json!({"updates":[{"id":id,"field":{"key":EXPECTED_READING_FIELD,"value":"high"}}]}),
+                None,
+            )
+            .is_err()
+        );
+        assert_eq!(s.inspect()["project"], before);
+        Ok(())
+    }
 }

@@ -821,6 +821,33 @@ mod tests {
         Ok(())
     }
 
+    const ISSUE_1330_TOOLTIP_DOC_SLUG: &str = "cur-issue-1330";
+    const ISSUE_1330_TOOLTIP_DOC_SUMMARY: &str = "Tooltip doc examples must name catalog keys that exist in en.json and appear as t!(...) in the UI.";
+
+    #[test]
+    fn cur_issue_1330_tooltip_doc_changeset_summary_and_newline() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, ISSUE_1330_TOOLTIP_DOC_SLUG)?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        if !bytes.ends_with(b"\n") {
+            return Err(format!(
+                "{} must end with one newline (issue #2040)",
+                path.display()
+            ));
+        }
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(ISSUE_1330_TOOLTIP_DOC_SLUG, &text)
+            .map_err(|e| format!("parse tooltip doc changeset: {e}"))?;
+        if c.summary != ISSUE_1330_TOOLTIP_DOC_SUMMARY {
+            return Err(format!(
+                "expected summary {ISSUE_1330_TOOLTIP_DOC_SUMMARY:?}, got {:?} (issue #2040)",
+                c.summary
+            ));
+        }
+        Ok(())
+    }
+
     #[test]
     fn library_tab_changeset_keeps_its_original_summary() -> Result<(), String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -852,6 +879,63 @@ mod tests {
                     "library tab summary must not mention {needle:?} (issue #319 has its own note)"
                 ));
             }
+        }
+        Ok(())
+    }
+
+    const MAIN_GUIDE_REFRESH_SLUG: &str = "cur-fix-main-52618517694";
+    const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
+
+    const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+
+    #[test]
+    fn cur_issue_1181_plugin_export_changeset_is_feature() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PLUGIN_EXPORT_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PLUGIN_EXPORT_SLUG, &text)
+            .map_err(|e| format!("parse plugin export changeset: {e}"))?;
+        if c.kind != "feature" {
+            return Err(format!(
+                "plugin export templates changeset must be type feature, not {:?} (issue #1932)",
+                c.kind
+            ));
+        }
+        if c.issues != [1181] {
+            return Err(format!(
+                "plugin export changeset must stay on issue 1181, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cur_issue_1781_main_guide_refresh_changeset_lists_both_reference_docs() -> Result<(), String>
+    {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, MAIN_GUIDE_REFRESH_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(MAIN_GUIDE_REFRESH_SLUG, &text)
+            .map_err(|e| format!("parse main guide refresh changeset: {e}"))?;
+        let cmds = "docs/guide/en/reference/commands.md";
+        let checks = "docs/guide/en/reference/checks.md";
+        if c.docs != vec![cmds.to_string(), checks.to_string()] {
+            return Err(format!(
+                "expected docs [{cmds}, {checks}], got {:?}",
+                c.docs
+            ));
+        }
+        if c.summary != MAIN_GUIDE_REFRESH_SUMMARY {
+            return Err(format!(
+                "expected summary {MAIN_GUIDE_REFRESH_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        if c.summary.to_ascii_lowercase().contains("again") {
+            return Err("main guide refresh summary must not say again (issue #1781)".into());
         }
         Ok(())
     }

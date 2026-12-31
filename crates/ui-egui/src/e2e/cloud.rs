@@ -6,7 +6,8 @@ use super::support::{
     waits_until,
 };
 use crate::cloud::{
-    Account, CloudBackend, Event, Fault, Job, Post, open_entry, save, start, status,
+    Account, CloudBackend, Event, Fault, Job, Post, READ_ONLY_SAVE_REFUSAL_MARK, open_entry, save,
+    start, status,
 };
 use crate::files_home::Command;
 use craft_cloud::{Capability, Entry, EntryKind, Share, ShareTarget};
@@ -15,10 +16,6 @@ use pcbcraft_io::save_bytes;
 use serde_json::json;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-
-/// Matches craft_ui::cloud::save when the open cloud entry is read-only.
-const READ_ONLY_CLOUD_SAVE_REFUSAL: &str =
-    "this document was shared with you for reading only. Save As keeps a copy of your own.";
 
 fn sample_bytes() -> Result<Vec<u8>, String> {
     save_bytes(
@@ -390,7 +387,7 @@ fn a_read_only_shared_design_saves_as_a_copy() -> Result<(), String> {
         return Err("a read-only shared design must not save in place".into());
     }
     press_save_shortcut(&ctx, &mut app);
-    if app.message != READ_ONLY_CLOUD_SAVE_REFUSAL {
+    if !app.message.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
         return Err(format!(
             "Save on a read-only share should show the cloud refusal once: {}",
             app.message
@@ -451,7 +448,7 @@ fn a_read_only_share_save_tool_offers_save_as_a_copy() -> Result<(), String> {
     if app.tool_call("save", serde_json::json!({"path": path})) {
         return Err("the save tool must not succeed on a read-only cloud share".into());
     }
-    if app.message != READ_ONLY_CLOUD_SAVE_REFUSAL {
+    if !app.message.contains(READ_ONLY_SAVE_REFUSAL_MARK) {
         return Err(format!(
             "the save tool on a read-only share should show the cloud refusal: {}",
             app.message
