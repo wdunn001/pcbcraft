@@ -27,6 +27,8 @@ mod tests {
     const SWATCH_TILE_HEIGHT: u32 = 40;
     /// Viewport width that used to clip the ninth tile in the first row.
     const CLIPPED_VIEWPORT_WIDTH: f32 = 920.0;
+    /// Inset when sampling swatch fill; clears the 4px corner radius and 1px inside stroke.
+    const SWATCH_FILL_INSET: u32 = 6;
 
     fn render_swatch_page_sized(dark: bool, viewport: Vec2) -> Result<RgbaImage, String> {
         let renderer = super::super::record_renderer_from_fresh_state()?;
@@ -108,9 +110,8 @@ mod tests {
                 "ninth swatch needs x<{x_right} but image width is {w}"
             ));
         }
-        const INSET: u32 = 3;
-        let x_in_left = x_left + INSET;
-        let x_in_right = x_right.saturating_sub(INSET + 1);
+        let x_in_left = x_left + SWATCH_FILL_INSET;
+        let x_in_right = x_right.saturating_sub(SWATCH_FILL_INSET + 1);
         let mut ymin = h;
         let mut ymax = 0u32;
         for y in 0..h {
@@ -130,8 +131,8 @@ mod tests {
                 "ninth swatch colour band is {band}px tall, expected about {SWATCH_TILE_HEIGHT}px"
             ));
         }
-        let y_top = ymin + INSET;
-        let y_bot = ymin + SWATCH_TILE_HEIGHT - INSET - 1;
+        let y_top = ymin + SWATCH_FILL_INSET;
+        let y_bot = ymin + SWATCH_TILE_HEIGHT - SWATCH_FILL_INSET - 1;
         for (x, y) in [
             (x_in_left, y_top),
             (x_in_right, y_top),
