@@ -311,6 +311,25 @@ fn a_newcomer_drops_the_output_run_when_closing_or_switching_projects() -> Resul
 }
 
 #[test]
+fn a_newcomer_reads_earlier_status_lines_in_the_console_tab() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    app.message = "undo · reverted".into();
+    app.open_sheet(SheetTab::Console);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    app.message = "net.create · committed".into();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "undo · reverted")?,
+        "the console keeps an earlier status line"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "net.create · committed")?,
+        "the console shows the latest status line too"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_reads_the_assistant_tail_in_the_console_tab() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     app.assistant.transcript.items.push(Item::User {

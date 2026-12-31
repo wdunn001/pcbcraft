@@ -96,6 +96,10 @@ pub(crate) struct SheetState {
     pub(crate) output_run: Option<OutputRun>,
     /// Console tab: show tool commands and other technical lines.
     pub(crate) console_detail: bool,
+    /// Status lines kept for the Console tab, oldest first.
+    pub(crate) message_log: Vec<String>,
+    /// Last `App::message` folded into [`Self::message_log`].
+    message_log_seen: String,
     /// Plain lines from recent output runs, newest last.
     pub(crate) output_lines: Vec<String>,
 }
@@ -227,6 +231,25 @@ impl App {
         }
     }
 
+    /// Pushes the previous status line into [`SheetState::message_log`] when
+    /// [`App::message`] changes.
+    fn sync_sheet_message_log(&mut self) {
+        if self.message == self.sheet.message_log_seen {
+            return;
+        }
+        if !self.sheet.message_log_seen.is_empty() {
+            self.sheet
+                .message_log
+                .push(self.sheet.message_log_seen.clone());
+            const KEEP: usize = 50;
+            if self.sheet.message_log.len() > KEEP {
+                let drop = self.sheet.message_log.len() - KEEP;
+                self.sheet.message_log.drain(0..drop);
+            }
+        }
+        self.sheet.message_log_seen = self.message.clone();
+    }
+
     /// Draws the sheet at the bottom of the centre area.
     ///
     /// # Rules
@@ -235,6 +258,7 @@ impl App {
     /// # Do not
     /// Draw it across the asides; it sits under the canvas only.
     pub(crate) fn bottom_sheet(&mut self, ui: &mut egui::Ui) {
+        self.sync_sheet_message_log();
         let findings = self.findings();
         let count = findings.counts();
         let open = self.region().bottom_open;
@@ -923,6 +947,9 @@ impl App {
                     .on_hover_text(t!("sheet.console_detail.tip"));
             });
         });
+        for line in &self.sheet.message_log {
+            ui.label(egui::RichText::new(line).color(self.muted()));
+        }
         if !self.message.is_empty() {
             ui.label(egui::RichText::new(&self.message).color(self.muted()));
         }
