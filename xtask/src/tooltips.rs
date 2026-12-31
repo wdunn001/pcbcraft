@@ -506,13 +506,56 @@ pub fn apply_exemptions(
     (kept, stale)
 }
 
+/// True when a backtick segment is Rust code, not a catalog key or file name.
+fn looks_like_code_segment(segment: &str) -> bool {
+    segment.contains("::") || segment.contains('(') || segment.contains(')')
+}
+
+/// True when a backtick segment is a bare file name (`lib.rs`), not a path or catalog key.
+fn looks_like_bare_filename(segment: &str) -> bool {
+    use crate::doc_check::repo_file_extension;
+
+    if segment.contains('/') || segment.contains('\\') || looks_like_code_segment(segment) {
+        return false;
+    }
+    if segment.chars().filter(|&c| c == '.').count() != 1 {
+        return false;
+    }
+    let path = Path::new(segment);
+    path.file_stem().is_some_and(|s| !s.is_empty())
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(repo_file_extension)
+}
+
 /// True when a backtick segment from the doc is a catalog key, not a file path.
 fn is_catalog_key(segment: &str) -> bool {
-    segment.contains('.')
+    !looks_like_bare_filename(segment)
+        && !looks_like_code_segment(segment)
+        && segment.contains('.')
         && !segment.contains('/')
         && segment
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
+/// Catalog keys named on one Examples heading line (`**...**` with backticks).
+fn example_heading_catalog_keys(line: &str) -> Vec<&str> {
+    line.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|segment| is_catalog_key(segment))
+        .collect()
+}
+
+/// True when a segment looks like a catalog key name but uses invalid characters.
+fn is_mistyped_catalog_key(segment: &str) -> bool {
+    !looks_like_bare_filename(segment)
+        && !looks_like_code_segment(segment)
+        && segment.contains('.')
+        && !segment.contains('/')
+        && !is_catalog_key(segment)
 }
 
 /// Catalog keys named in the Examples section of `docs/tooltips.md`.
@@ -530,9 +573,33 @@ fn doc_example_catalog_keys(doc: &str) -> Vec<String> {
         if !in_examples || !line.starts_with("**") {
             continue;
         }
+        for segment in example_heading_catalog_keys(line) {
+            keys.push(segment.to_string());
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Catalog-like segments in Examples that use uppercase, hyphens, or other invalid characters.
+fn doc_mistyped_catalog_keys(doc: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut in_examples = false;
+    for line in doc.lines() {
+        if line.starts_with("## Examples") {
+            in_examples = true;
+            continue;
+        }
+        if line.starts_with("## Checklist") {
+            break;
+        }
+        if !in_examples || !line.starts_with("**") {
+            continue;
+        }
         let parts: Vec<&str> = line.split('`').collect();
         for segment in parts.iter().skip(1).step_by(2) {
-            if is_catalog_key(segment) {
+            if is_mistyped_catalog_key(segment) {
                 keys.push((*segment).to_string());
             }
         }
@@ -564,6 +631,27 @@ fn ui_source_haystack(root: &Path) -> Result<String, String> {
         );
     }
     Ok(hay)
+}
+
+/// True when UI sources pass `key` as the first argument to a `t!(...)` call.
+fn sources_reference_t_key(sources: &str, key: &str) -> bool {
+    let mut from = 0;
+    while let Some(rel) = sources[from..].find("t!(") {
+        let at = from + rel + 3;
+        from = at.saturating_add(1);
+        let rest = sources[at..].trim_start();
+        let Some((lit, after)) = take_string(rest) else {
+            continue;
+        };
+        if lit != key {
+            continue;
+        }
+        let after = after.trim_start();
+        if after.starts_with(')') || after.starts_with(',') {
+            return true;
+        }
+    }
+    false
 }
 
 /// Read the catalog and every scanned UI source into one haystack.
@@ -607,10 +695,36 @@ pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
             ));
         }
     }
+    if let Some(key) = doc_mistyped_catalog_keys(&doc).into_iter().next() {
+        return Err(format!(
+            "{TOOLTIP_DOC} names invalid catalog key (use lowercase letters, digits, underscores and dots only): {key}"
+        ));
+    }
     let catalog_text =
         std::fs::read_to_string(root.join(CATALOG)).map_err(|e| format!("{CATALOG}: {e}"))?;
     let catalog_keys = catalog_key_set(&catalog_text)?;
+    let mut in_examples = false;
+    for line in doc.lines() {
+        if line.starts_with("## Examples") {
+            in_examples = true;
+            continue;
+        }
+        if line.starts_with("## Checklist") {
+            break;
+        }
+        if in_examples && line.starts_with("**") && example_heading_catalog_keys(line).is_empty() {
+            return Err(format!(
+                "{TOOLTIP_DOC} Examples section must name at least one catalog key"
+            ));
+        }
+    }
     let named_keys = doc_example_catalog_keys(&doc);
+    let has_examples_section = doc.lines().any(|line| line.starts_with("## Examples"));
+    if has_examples_section && named_keys.is_empty() {
+        return Err(format!(
+            "{TOOLTIP_DOC} Examples section must name at least one catalog key"
+        ));
+    }
     for key in &named_keys {
         if !catalog_keys.contains(key) {
             return Err(format!(
@@ -620,8 +734,7 @@ pub fn check_tooltip_standard_doc(root: &Path) -> Result<(), String> {
     }
     let sources = ui_source_haystack(root)?;
     for key in &named_keys {
-        let needle = format!(r#"t!("{key}")"#);
-        if !sources.contains(&needle) {
+        if !sources_reference_t_key(&sources, key) {
             return Err(format!(
                 "{TOOLTIP_DOC} catalog key not used as t!(...) in {SOURCE_DIR}: {key}"
             ));
@@ -762,6 +875,78 @@ mod tests {
     }
 
     #[test]
+    fn doc_mistyped_catalog_keys_collect_uppercase_and_hyphen_segments() {
+        let doc = "## Examples\n\n**Save** (`Menu.File.Save`, `menu.file-save.tip`, `crates/ui-egui/src/lib.rs`)\n\n## Checklist\n";
+        assert_eq!(
+            doc_mistyped_catalog_keys(doc),
+            vec![
+                "Menu.File.Save".to_string(),
+                "menu.file-save.tip".to_string(),
+            ]
+        );
+        assert_eq!(doc_example_catalog_keys(doc), Vec::<String>::new());
+    }
+
+    #[test]
+    fn two_part_catalog_keys_with_one_dot_are_still_checked() {
+        assert!(is_catalog_key("app.home"));
+        assert!(!is_mistyped_catalog_key("app.home"));
+        let doc = "## Examples\n\n**Home** (`app.home`)\n\n## Checklist\n";
+        assert_eq!(doc_example_catalog_keys(doc), vec!["app.home".to_string()]);
+    }
+
+    #[test]
+    fn single_dot_key_with_uppercase_is_still_reported_as_mistyped() {
+        assert!(is_mistyped_catalog_key("Menu.File"));
+        assert!(!is_catalog_key("Menu.File"));
+        let doc = "## Examples\n\n**File** (`Menu.File`)\n\n## Checklist\n";
+        assert_eq!(
+            doc_mistyped_catalog_keys(doc),
+            vec!["Menu.File".to_string()]
+        );
+    }
+
+    #[test]
+    fn bare_lowercase_filename_is_not_a_catalog_key() {
+        assert!(!is_catalog_key("lib.rs"));
+        assert!(!is_mistyped_catalog_key("lib.rs"));
+    }
+
+    #[test]
+    fn bare_filename_with_hyphen_or_uppercase_is_not_invalid_or_missing_key() {
+        assert!(!is_catalog_key("Cargo-x.toml"));
+        assert!(!is_mistyped_catalog_key("Cargo-x.toml"));
+    }
+
+    #[test]
+    fn code_segment_with_method_call_and_dot_is_not_a_catalog_key() {
+        assert!(!is_catalog_key("Button::on_hover_text(x.y)"));
+        assert!(!is_mistyped_catalog_key("Button::on_hover_text(x.y)"));
+    }
+
+    #[test]
+    fn dotted_key_with_uppercase_segments_is_still_a_catalog_key() {
+        assert!(is_mistyped_catalog_key("Menu.File.Save"));
+        assert!(!is_catalog_key("Menu.File.Save"));
+    }
+
+    #[test]
+    fn dotted_key_with_hyphen_in_segment_is_still_a_catalog_key() {
+        assert!(is_mistyped_catalog_key("menu.file-save.tip"));
+        assert!(!is_catalog_key("menu.file-save.tip"));
+    }
+
+    #[test]
+    fn doc_example_catalog_keys_ignore_bare_filenames_and_code() {
+        let doc = "## Examples\n\n**Hover** (`lib.rs`, `Cargo-x.toml`, `Button::on_hover_text(x.y)`, `menu.file.save.tip`)\n\n## Checklist\n";
+        assert_eq!(
+            doc_example_catalog_keys(doc),
+            vec!["menu.file.save.tip".to_string()]
+        );
+        assert!(doc_mistyped_catalog_keys(doc).is_empty());
+    }
+
+    #[test]
     fn tooltip_standard_doc_links_from_agents_and_examples_exist_in_sources() -> Result<(), String>
     {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -852,6 +1037,79 @@ fn fixture_ui() {
     }
 
     #[test]
+    fn tooltip_standard_doc_fixture_rejects_examples_without_catalog_keys() -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("examples_no_keys");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let doc_path = root.join(TOOLTIP_DOC);
+        let doc = std::fs::read_to_string(&doc_path).map_err(|e| e.to_string())?;
+        let stripped = doc.replace(
+            "**Save** (`menu.file.save.tip`, `crates/ui-egui/src/lib.rs`)",
+            "**Save** (`crates/ui-egui/src/lib.rs`)",
+        );
+        std::fs::write(&doc_path, stripped).map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("must name at least one catalog key"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    const FIXTURE_DOC_NO_KEY_HEADINGS: &str = "\
+# Tooltip standard
+
+## Examples
+
+### Save
+
+\"Write the design to its file on disk. Ctrl+S does the same.\"
+
+### Library
+
+\"Search the parts you can place.\"
+
+### Search
+
+\"Type any part name; the list below narrows as you type.\"
+
+### 3D
+
+\"3D board. Drag to turn it, right-drag or Shift-drag to move it, scroll to zoom, click a part to select it.\"
+
+### Undo
+
+Enabled: \"Step back one action; every edit here is one undoable step. Ctrl+Z does the same.\"
+Disabled: \"Nothing to undo yet: make an edit first.\"
+
+## Checklist
+
+1. One
+";
+
+    #[test]
+    fn tooltip_standard_doc_fixture_rejects_examples_with_no_catalog_key_headings()
+    -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("examples_no_key_headings");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        std::fs::write(root.join(TOOLTIP_DOC), FIXTURE_DOC_NO_KEY_HEADINGS)
+            .map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("must name at least one catalog key"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
     fn tooltip_standard_doc_fixture_rejects_an_example_key_missing_from_catalog()
     -> Result<(), String> {
         let root = fresh_tooltip_doc_fixture_dir("missing_catalog");
@@ -869,6 +1127,53 @@ fn fixture_ui() {
             .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
         assert!(
             err.contains("fixture.missing.tip") && err.contains(&format!("missing from {CATALOG}")),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_standard_doc_fixture_accepts_multiline_t_and_args() -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("multiline_t");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let ui_path = root.join(SOURCE_DIR).join("fixture_ui.rs");
+        let ui = r#"
+fn fixture_ui() {
+    let _ = t!(
+        "menu.file.save.tip"
+    );
+    let _ = t!("library.browser.tab_library.tip");
+    let _ = t!(
+        "library.browser.search_parts_by_name.tip",
+        extra = 1
+    );
+    let _ = t!("board.board3d.3d_board_drag_to_turn.tip");
+    let _ = t!("menu.edit.undo.tip");
+    let _ = t!("menu.edit.undo.none");
+}
+"#;
+        std::fs::write(&ui_path, ui).map_err(|e| e.to_string())?;
+        check_tooltip_standard_doc(&root)?;
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn tooltip_standard_doc_fixture_rejects_a_mistyped_example_catalog_key() -> Result<(), String> {
+        let root = fresh_tooltip_doc_fixture_dir("mistyped_key");
+        let _ = std::fs::remove_dir_all(&root);
+        write_tooltip_standard_doc_fixture(&root)?;
+        let doc_path = root.join(TOOLTIP_DOC);
+        let mut doc = std::fs::read_to_string(&doc_path).map_err(|e| e.to_string())?;
+        doc = doc.replace("menu.file.save.tip", "menu.file-save.tip");
+        std::fs::write(&doc_path, doc).map_err(|e| e.to_string())?;
+        let err = check_tooltip_standard_doc(&root)
+            .err()
+            .ok_or_else(|| "expected check_tooltip_standard_doc to fail".to_string())?;
+        assert!(
+            err.contains("menu.file-save.tip") && err.contains("invalid catalog key"),
             "unexpected error: {err}"
         );
         let _ = std::fs::remove_dir_all(&root);

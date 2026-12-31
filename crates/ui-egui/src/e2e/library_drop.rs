@@ -198,6 +198,70 @@ fn a_newcomer_imports_a_binary_library_file_by_its_path() -> Result<(), String> 
 }
 
 #[test]
+fn a_newcomer_drops_a_part_model_file_and_reads_what_it_lacks() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    const OLD: &str = include_str!("../../../library/tests/fixtures/part_model/first_edition.xml");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    drop_file(&ctx, &mut app, "TEST100.xml", FULL);
+    assert_eq!(app.project.library.symbols.len(), 1, "{}", app.message);
+    assert_eq!(app.project.library.footprints.len(), 1);
+    drop_file(&ctx, &mut app, "OLD7.xml", OLD);
+    assert_eq!(app.project.library.symbols.len(), 2);
+    assert!(
+        app.message.contains("No footprint for package X2"),
+        "{}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_part_model_file_with_the_button() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    let folder = story_folder("import-part-model")?;
+    std::fs::write(folder.join("Maker.xml"), FULL).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Parts.SchLib"), BINARY_SYMBOLS).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Pads.PcbLib"), BINARY_FOOTPRINTS).map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Library);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Import symbol/footprint file")?;
+    tap_id(&ctx, &mut app, "button:Choose file")?;
+    chooser_goes_to(&ctx, &mut app, &folder)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let names = on_screen_names(&ctx, &app);
+    for row in ["button:Parts.SchLib", "button:Pads.PcbLib"] {
+        assert!(
+            names.iter().any(|n| n == row),
+            "the chooser lists binary library files too, but {row} is missing: {names:?}"
+        );
+    }
+    tap_id(&ctx, &mut app, "button:Maker.xml")?;
+    tap_id(&ctx, &mut app, "button:Add this file")?;
+    assert_eq!(
+        app.project.library.symbols.len(),
+        1,
+        "the pin table arrives as a symbol: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("power pins"),
+        "the message says what the file leaves open: {}",
+        app.message
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_imports_a_footprint_file_with_the_button() -> Result<(), String> {
     let folder = story_folder("import-part")?;
     std::fs::write(folder.join("Drop_R.kicad_mod"), FOOTPRINT).map_err(|e| e.to_string())?;

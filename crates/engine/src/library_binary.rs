@@ -1,4 +1,4 @@
-//! Adds the symbols or footprints of a `.SchLib` or `.PcbLib` file to the project library.
+//! Adds the parts of a `.SchLib`, `.PcbLib` or PartModel file to the project library.
 //!
 //! # Rules
 //! - Runs inside the caller's `Session::batch` step, so one undo takes the whole file back.
@@ -9,6 +9,7 @@
 //! # Dependencies
 //! - crates/library/src/schlib.rs
 //! - crates/library/src/pcblib.rs
+//! - crates/library/src/part_model.rs
 //! - crates/engine/src/authoring.rs (`import_symbol`, `import_footprint`)
 //! - crates/io/src/import_cache.rs (reads the STEP model)
 //!
@@ -16,6 +17,7 @@
 //! - Read files here; the caller hands over the bytes.
 use super::authoring::{import_footprint, import_symbol};
 use super::*;
+use pcbcraft_library::part_model::read_part_model;
 use pcbcraft_library::pcblib::{PcbLibOptions, read_pcblib};
 use pcbcraft_library::schlib::read_schlib;
 
@@ -43,6 +45,39 @@ fn check_count(count: usize) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+/// Add the symbols and footprints of a PartModel file.
+///
+/// # Rules
+/// - A file that gives neither is refused, and the error says what it lacks.
+///
+/// # Dependencies
+/// - crates/library/src/part_model.rs
+///
+/// # Do not
+/// - Fill in what the file does not state.
+pub(super) fn add_part_model(p: &mut Project, xml: &str) -> Result<Added, Error> {
+    let found = read_part_model(xml).map_err(invalid)?;
+    if found.symbols.is_empty() && found.footprints.is_empty() {
+        return Err(Error::Invalid(format!(
+            "the file holds no part to add. {}",
+            found.missing.join(" ")
+        )));
+    }
+    let mut names = Vec::new();
+    for symbol in found.symbols {
+        names.push(symbol.name.clone());
+        import_symbol(p, symbol);
+    }
+    for footprint in found.footprints {
+        names.push(footprint.name.clone());
+        import_footprint(p, footprint);
+    }
+    Ok(Added {
+        names,
+        notes: found.missing,
+    })
 }
 
 /// Add every symbol of a `.SchLib` file.
@@ -171,6 +206,29 @@ mod tests {
             .as_ref()
             .ok_or_else(|| format!("no model: {}", out["result"]["notes"]))?;
         assert!(!model.embedded.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_model_adds_its_symbol_and_footprint_and_says_what_it_lacks() -> Result<(), String> {
+        const FULL: &str = include_str!("../../library/tests/fixtures/part_model/current.xml");
+        const OLD: &str = include_str!("../../library/tests/fixtures/part_model/first_edition.xml");
+        let mut s = Session::default();
+        let out = s
+            .execute("library.import_part_model", json!({"text": FULL}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(out["result"]["names"], json!(["TEST100", "DR5"]));
+        assert!(out["result"]["notes"].to_string().contains("power pins"));
+        s.undo().map_err(|e| e.to_string())?;
+        assert!(s.project.library.symbols.is_empty());
+        let out = s
+            .execute("library.import_part_model", json!({"text": OLD}), None)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(out["result"]["names"], json!(["OLD7"]));
+        let notes = out["result"]["notes"].to_string();
+        assert!(notes.contains("no recommended land pattern"), "{notes}");
+        let refused = s.execute("library.import_part_model", json!({"text": "<a/>"}), None);
+        assert!(refused.is_err());
         Ok(())
     }
 

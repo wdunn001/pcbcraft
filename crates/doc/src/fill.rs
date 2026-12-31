@@ -734,6 +734,57 @@ fn distance_point_segment(at: Point, start: Point, end: Point) -> f64 {
     at.distance(Point::new(start.x + t * dx, start.y + t * dy))
 }
 
+fn angle_on_arc(arc: pcbcraft_geom::Arc, angle: f64) -> bool {
+    let wrap = |a: f64| {
+        let mut a = a % (2.0 * std::f64::consts::PI);
+        if a < 0.0 {
+            a += 2.0 * std::f64::consts::PI;
+        }
+        a
+    };
+    let a0 = arc.start_angle;
+    let ccw = wrap(arc.start_angle + arc.sweep - a0);
+    let on = wrap(angle - a0);
+    if arc.sweep >= 0.0 {
+        on <= ccw + 1e-9
+    } else {
+        on >= ccw - 1e-9
+    }
+}
+
+fn distance_point_arc(at: Point, arc: pcbcraft_geom::Arc) -> f64 {
+    let angle = (at.y - arc.center.y).atan2(at.x - arc.center.x);
+    if angle_on_arc(arc, angle) {
+        (at.distance(arc.center) - arc.radius).abs()
+    } else {
+        at.distance(arc.point_at(0.0))
+            .min(at.distance(arc.point_at(1.0)))
+    }
+}
+
+fn zone_copper_piece(zone: &CopperZone) -> Option<Region> {
+    let outline = ring(&zone.outline)?;
+    let mut copper: Region = vec![vec![outline]];
+    for cut in &zone.cutouts {
+        if let Some(cut_ring) = ring(cut) {
+            copper = poly::difference(&copper, &[vec![cut_ring]]);
+        }
+    }
+    Some(copper)
+}
+
+/// True when a disc at `at` with `radius` overlaps the zone fill.
+fn pad_disc_overlaps_zone(at: Point, radius: f64, zone: &CopperZone) -> bool {
+    if radius <= 0.0 || !radius.is_finite() {
+        return point_in_zone(at, zone);
+    }
+    let Some(zone_piece) = zone_copper_piece(zone) else {
+        return false;
+    };
+    let pad = poly::capsule(at, at, radius);
+    !poly::intersect(std::slice::from_ref(&pad), &zone_piece).is_empty()
+}
+
 /// Whether a plated pad or via is tied to copper on `layer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlatedConnectKind {
@@ -756,7 +807,12 @@ pub fn plated_item_connected_on_layer(
         .iter()
         .filter(|t| t.layer == layer && t.net == net)
     {
-        if distance_point_segment(at, track.start, track.end) <= reach + track.width / 2.0 {
+        let limit = reach + track.width / 2.0;
+        let close = match track.curve() {
+            None => distance_point_segment(at, track.start, track.end) <= limit,
+            Some(arc) => distance_point_arc(at, arc) <= limit,
+        };
+        if close {
             return true;
         }
     }
@@ -774,7 +830,7 @@ pub fn plated_item_connected_on_layer(
         if connect == ZoneConnect::None {
             continue;
         }
-        if point_in_zone(at, zone) {
+        if pad_disc_overlaps_zone(at, contact_radius, zone) {
             return true;
         }
     }
@@ -787,6 +843,60 @@ pub fn plated_item_connected_on_layer(
             continue;
         }
         if at.distance(via.position) <= reach + via.diameter / 2.0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a through-hole pad ties to same-net copper on `layer` using its outline.
+fn plated_pad_connected_on_layer(
+    project: &Project,
+    footprint: &Footprint,
+    pad: &Pad,
+    layer: Layer,
+) -> bool {
+    let net = pad.net.unwrap_or(0);
+    let Some(pad_piece) = piece_of(&pad.outline_points(), |point| footprint.place(point)) else {
+        return false;
+    };
+    let pad_ref = std::slice::from_ref(&pad_piece);
+    let margin = pad.outline_error() + LAYER_CONNECT_EPS;
+    for track in project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == layer && t.net == net)
+    {
+        let track_piece = poly::capsule(track.start, track.end, track.width / 2.0 + margin);
+        if !poly::intersect(pad_ref, std::slice::from_ref(&track_piece)).is_empty() {
+            return true;
+        }
+    }
+    for zone in project
+        .board
+        .zones
+        .iter()
+        .filter(|z| z.layer == layer && z.net == net && z.filled)
+    {
+        if zone.pour_settings().pad_connect == ZoneConnect::None {
+            continue;
+        }
+        let Some(outline) = ring(&zone.outline) else {
+            continue;
+        };
+        let mut zone_piece = vec![outline];
+        zone_piece.extend(zone.cutouts.iter().filter_map(|cutout| ring(cutout)));
+        if !poly::intersect(pad_ref, std::slice::from_ref(&zone_piece)).is_empty() {
+            return true;
+        }
+    }
+    for via in project.board.vias.iter().filter(|v| v.net == net) {
+        if !project.via_span_layers(via).contains(&layer) {
+            continue;
+        }
+        let via_piece = poly::circle(via.position, via.diameter / 2.0 + margin);
+        if !poly::intersect(pad_ref, std::slice::from_ref(&via_piece)).is_empty() {
             return true;
         }
     }
@@ -817,15 +927,7 @@ pub fn pad_exports_on_layer(
     if net == 0 {
         return false;
     }
-    let at = footprint.pad_world_position(pad);
-    plated_item_connected_on_layer(
-        project,
-        net,
-        at,
-        pad.contact_radius(),
-        layer,
-        PlatedConnectKind::Pad,
-    )
+    plated_pad_connected_on_layer(project, footprint, pad, layer)
 }
 
 /// Whether a pad has copper on `layer` of this board: a through-hole pad on

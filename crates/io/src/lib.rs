@@ -375,7 +375,7 @@ pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
     AreaRatioWarning, StencilCutFile, StencilManifest, StencilOptions, area_ratio_warnings,
     paste_gerber_files, stencil_cut_files, stencil_cut_svg, stencil_files, stencil_manifest_text,
-    stencil_options_from_settings, validate_stencil_options,
+    stencil_options_from_settings, validate_stencil_kerf_mm, validate_stencil_options,
 };
 pub use stencil_laser::{LaserBoardCutOptions, laser_board_cut_dxf, laser_board_cut_svg};
 pub use step_read::STEP_TOLERANCE_MM;
@@ -485,9 +485,9 @@ pub fn atomic_write(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
 }
 /// Save a project to a JSON file at the given path.
 ///
-/// When `previous_path` names another file and the new path sits in a different folder, the
-/// `companion-cad` tree beside the old design is copied beside the new one so folder-relative
-/// companion model paths keep working.
+/// When `previous_path` names another file and the new path sits in a different folder, each
+/// referenced companion model file and its STEP sidecars are copied beside the new design so
+/// folder-relative companion model paths keep working.
 /// # Rules
 /// - Validates the project before saving
 /// - Uses atomic write to prevent corruption
@@ -864,8 +864,9 @@ pub fn archive_project(bytes: &[u8]) -> Result<Project, String> {
     }
     let design = design.ok_or_else(|| "archive holds no design.json".to_string())?;
     let text = std::str::from_utf8(design).map_err(|_| "design.json is not UTF-8".to_string())?;
-    let project =
+    let mut project =
         migrate::parse_project(text).map_err(|e| format!("design.json is invalid: {e}"))?;
+    project.prune_variant_component_refs();
     project
         .validate()
         .map_err(|e| format!("archived design is invalid: {e}"))?;
@@ -1903,6 +1904,7 @@ pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
 /// dependency.
 pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     p.validate()?;
+    fab_layers::ensure_odb_features_stems_distinct(p)?;
     const MAX_FEATURES: usize = 100_000;
     const MAX_SYMBOLS: usize = 256;
     const MAX_COMPONENTS: usize = 5_000;
@@ -2048,7 +2050,14 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let copper_layers = p.copper_layers();
     let mut copper_feats: BTreeMap<String, Feat> = BTreeMap::new();
     for layer in &copper_layers {
-        copper_feats.insert(fab_layers::odb_features_key(p, *layer), Feat::new());
+        let key = fab_layers::odb_features_key(p, *layer);
+        let layer_name = p.layer_name(*layer);
+        if copper_feats.contains_key(&key) {
+            return Err(format!(
+                "odb export cannot map copper layer \"{layer_name}\" to features/{key}: another layer already uses that key"
+            ));
+        }
+        copper_feats.insert(key, Feat::new());
     }
     fn copper_feat<'a>(
         copper_feats: &'a mut BTreeMap<String, Feat>,
@@ -2213,9 +2222,10 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     let mut matrix_layers = String::new();
     for (i, layer) in copper_layers.iter().enumerate() {
         let row = i + 1;
+        let name = fab_layers::odb_features_key(p, *layer);
         let suffix = fab_layers::odb_layer_suffix(p, *layer);
         matrix_layers.push_str(&format!(
-            "\t\t.Layer L{row} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
+            "\t\t.Layer {name} {suffix} {row} 0 0 Polarity\n\t\t.EndLayer\n"
         ));
     }
     let misc_row = copper_layers.len() + 1;
@@ -4767,7 +4777,7 @@ fn gerber_files_core(
     let origin = p.board.drill_origin;
     let plated_drill = excellon_drill_file(&hits, origin, inch, scale, Some(true))?;
     let npth_drill = excellon_drill_file(&hits, origin, inch, scale, Some(false))?;
-    let drill_map = fab_export::drill_map_plot(p)?;
+    let drill_map = fab_export::drill_map_plot_at(p, creation)?;
     let mut files = BTreeMap::new();
     for (index, file) in copper.iter().enumerate() {
         let layer = pcbcraft_doc::Layer::from_index(index as u8)?;
@@ -4795,7 +4805,7 @@ fn gerber_files_core(
     ] {
         files.insert(
             format!("pcb-{name}.SilkS.gbr"),
-            gerber::gerber_silk(p, layer)?,
+            gerber::gerber_silk_at(p, layer, creation)?,
         );
     }
     files.insert(
@@ -4811,7 +4821,9 @@ fn gerber_files_core(
     for (name, text) in assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
-    let extras = fab_export::gerber_files(p)?;
+    let stack_masks = gerber_fidelity::mask_stack_gerber_files_at(p, creation)?;
+    let skip_fab_masks = gerber_fidelity::fab_soldermask_keys_superseded_by_stack(p);
+    let extras = fab_export::gerber_files_at(p, creation)?;
     for key in [
         "pcb-F.Mask.gbr",
         "pcb-B.Mask.gbr",
@@ -4821,6 +4833,9 @@ fn gerber_files_core(
         "pcb-NPTH.drl",
         "pcb-Rout.drl",
     ] {
+        if skip_fab_masks.contains(&key) {
+            continue;
+        }
         if let Some(text) = extras.get(key) {
             files.insert(key.to_string(), text.clone());
         }
@@ -4836,13 +4851,13 @@ fn gerber_files_core(
     if !files.contains_key("pcb-Plated.drl") {
         files.insert("pcb-Plated.drl".into(), plated_drill);
     }
-    for (name, text) in gerber_fidelity::mask_stack_gerber_files(p)? {
+    for (name, text) in stack_masks {
         files.insert(name, text);
     }
     if gerber_fidelity::board_needs_viafill(p) {
         files.insert(
             "pcb-Viafill.gbr".into(),
-            gerber_fidelity::gerber_viafill(p)?,
+            gerber_fidelity::gerber_viafill_at(p, creation)?,
         );
     }
     // One design origin for every layer: the drill writers already subtract
@@ -5213,19 +5228,12 @@ pub fn bom_rows_grouped(
         let mpn = c.bom_value("MPN");
         let distributor_pn = c.bom_value("Distributor PN");
         let property_values: Vec<String> = keys.iter().map(|key| c.bom_value(key)).collect();
-        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id))
-            || c.fields.iter().any(|f| {
-                let name = f.key.to_lowercase();
-                (name == "dnp" || name == "exclude from bom")
-                    && matches!(
-                        f.value.trim().to_lowercase().as_str(),
-                        "yes" | "y" | "true" | "x" | "dnp" | "1"
-                    )
-            });
+        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id)) || c.field_marks_left_off();
         let apart = if group {
             if is_dnp {
                 variant
                     .and_then(|v| v.omitted_parts.get(&c.id))
+                    .filter(|rec| !rec.is_empty())
                     .map(|rec| {
                         format!(
                             "{}\0{}\0{}",
@@ -5254,10 +5262,10 @@ pub fn bom_rows_grouped(
             entry.distributor_pns.insert(distributor_pn);
         }
         entry.references.push(c.reference.clone());
+        entry.component_ids.push(c.id);
     }
-    let lines = build_bom_lines(groups);
-    let mut dnp_lines = build_bom_lines(dnp_groups);
-    attach_omitted_part_fields(p, variant, &mut dnp_lines);
+    let lines = build_bom_lines(groups, variant, false);
+    let dnp_lines = build_bom_lines(dnp_groups, variant, true);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -5272,18 +5280,26 @@ pub fn bom_rows_grouped(
 #[derive(Default)]
 struct BomGroup {
     references: Vec<String>,
+    component_ids: Vec<u64>,
     manufacturer: String,
     distributor_pns: BTreeSet<String>,
 }
 
 fn build_bom_lines(
     groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
+    variant: Option<&Variant>,
+    attach_omit_fields: bool,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
     for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
+        let (omit_reason, omit_first_value, omit_risk) = if attach_omit_fields {
+            omitted_part_strings(variant, &group.component_ids)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         lines.push(BomLine {
             references,
             quantity,
@@ -5293,38 +5309,32 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
-            omit_reason: String::new(),
-            omit_first_value: String::new(),
-            omit_risk: String::new(),
+            omit_reason,
+            omit_first_value,
+            omit_risk,
         });
     }
     lines
 }
 
-fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+fn omitted_part_strings(
+    variant: Option<&Variant>,
+    component_ids: &[u64],
+) -> (String, String, String) {
     let Some(v) = variant else {
-        return;
+        return (String::new(), String::new(), String::new());
     };
-    for line in lines {
-        let Some(reference) = line.references.first() else {
-            continue;
-        };
-        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
-            continue;
-        };
-        let Some(rec) = v.omitted_parts.get(&c.id) else {
-            continue;
-        };
-        if let Some(reason) = rec.reason.as_deref() {
-            line.omit_reason = reason.to_string();
-        }
-        if let Some(first) = rec.first_value.as_deref() {
-            line.omit_first_value = first.to_string();
-        }
-        if let Some(risk) = rec.risk.as_deref() {
-            line.omit_risk = risk.to_string();
-        }
-    }
+    let Some(id) = component_ids.first() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let Some(rec) = v.omitted_parts.get(id) else {
+        return (String::new(), String::new(), String::new());
+    };
+    (
+        rec.reason.clone().unwrap_or_default(),
+        rec.first_value.clone().unwrap_or_default(),
+        rec.risk.clone().unwrap_or_default(),
+    )
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {
@@ -5382,6 +5392,8 @@ fn bom_artifact_row(line: &BomLine) -> Vec<String> {
 /// - The header and body are returned as separate vectors so callers can
 ///   serialize them in different formats.
 /// - Property columns use the same key selection rule as bom_rows.
+/// - Reason, first value and risk columns appear only when DNP rows are listed
+///   and at least one omitted part has text for them.
 ///
 /// # Dependencies
 ///
@@ -5436,11 +5448,12 @@ pub fn bom_artifact_table_grouped(
     for (_, label) in &columns {
         header.push(label.clone());
     }
-    let include_omit_columns = artifact.dnp_lines.iter().any(|line| {
-        !line.omit_reason.is_empty()
-            || !line.omit_first_value.is_empty()
-            || !line.omit_risk.is_empty()
-    });
+    let include_omit_columns = dnp == BomDnp::List
+        && artifact.dnp_lines.iter().any(|line| {
+            !line.omit_reason.is_empty()
+                || !line.omit_first_value.is_empty()
+                || !line.omit_risk.is_empty()
+        });
     if include_omit_columns {
         header.push("Reason".into());
         header.push("First value to try".into());
@@ -6332,7 +6345,10 @@ pub fn stackup_text(p: &Project) -> Result<String, String> {
             let label = fab_layers::copper_fabrication_label(p, layer);
             let name = p.layer_name(layer);
             let function = fab_layers::copper_gerber_file_function(p, layer);
-            out.push_str(&format!("{position},{label},{name},{function}\n"));
+            out.push_str(&format!(
+                "{position},{label},{name},{}\n",
+                csv_cell(&function)
+            ));
         }
     }
     if let Some(m) = &p.board.machining {
@@ -11393,8 +11409,8 @@ mod tests {
             "the tree carries matrix, symbols, feature and component files"
         );
         assert!(
-            text.contains(".Layer L1 GTL") && text.contains(".Layer L2 GBL"),
-            "both copper layers are listed in the matrix"
+            text.contains(".Layer top GTL") && text.contains(".Layer bottom GBL"),
+            "matrix row names match the copper feature paths"
         );
         assert!(
             text.contains(".Symbol C600") && text.contains(".EndSymbol"),
@@ -11506,16 +11522,176 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let package = odb_package(&project)?;
         validate_odb_package(&package)?;
-        let text = String::from_utf8_lossy(&package);
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
         assert!(
-            text.contains(".Layer L1 GTL")
-                && text.contains(".Layer L2 GP")
-                && text.contains(".Layer L3 GP")
-                && text.contains(".Layer L4 GBL"),
-            "the matrix lists every copper layer in order"
+            matrix.contains(".Layer f_cu GTL")
+                && matrix.contains(".Layer in1_cu GP")
+                && matrix.contains(".Layer in2_cu SG")
+                && matrix.contains(".Layer b_cu GBL"),
+            "matrix row names and types match each copper feature file"
         );
-        assert!(text.contains("untitled_circuit/features/in1_cu"));
-        assert!(text.contains(".Line 0.250000"), "inner track is exported");
+        let in1 = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/in1_cu"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "in1_cu features are not UTF-8".to_string())?;
+        assert!(
+            in1.contains(".Line 0.250000"),
+            "the inner plane track is written in the in1_cu feature file"
+        );
+        for other in ["f_cu", "in2_cu", "b_cu"] {
+            let text = String::from_utf8(
+                stored_zip_entry(&package, &format!("{prefix}/features/{other}"))
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|_| format!("{other} features are not UTF-8"))?;
+            assert!(
+                !text.contains(".Line 0.250000"),
+                "the inner plane track must only appear in the in1_cu feature file, not {other}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn three_copper_layers_with_slash_in_layer_name_odb_export_single_features_tree()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.nets.push(pcbcraft_doc::Net {
+            id: 1,
+            name: "NET1".into(),
+            ..Default::default()
+        });
+        project.board.tracks.push(pcbcraft_doc::Track {
+            id: 100,
+            net: 1,
+            start: Point::new(0.0, 0.0),
+            end: Point::new(5.0, 0.0),
+            width: 0.25,
+            layer: pcbcraft_doc::Layer::from_index(1)?,
+            arc: None,
+            preserved: Default::default(),
+        });
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        assert!(
+            names
+                .iter()
+                .any(|n| n == &format!("{prefix}/features/gnd_pwr")),
+            "inner slash layer must land in one features file, not a nested folder"
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("/features/gnd/pwr")),
+            "slash in the layer name must not create nested feature folders"
+        );
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer gnd_pwr GP") || matrix.contains(".Layer gnd_pwr SG"),
+            "matrix row must use the same key as the features file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_export_refuses_two_copper_layers_that_share_a_features_key_after_rewrite()
+    -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a/b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let err = odb_package(&project)
+            .err()
+            .ok_or("two rewritten layer names must not share one features key")?;
+        assert!(
+            err.contains("a b") || err.contains("a/b"),
+            "refusal must name the layer: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn four_layer_odb_package_passes_when_inner_copper_name_contains_spaces() -> Result<(), String>
+    {
+        let mut project = four_layer_sig_gnd_fixture()?;
+        for rec in &mut project.board.layer_records {
+            if rec.name == "In1.Cu" {
+                rec.name = "Inner GND".into();
+                break;
+            }
+        }
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let matrix_path = format!("{prefix}/matrix/matrix");
+        let matrix =
+            String::from_utf8(stored_zip_entry(&package, &matrix_path).map_err(|e| e.to_string())?)
+                .map_err(|_| "matrix file is not UTF-8".to_string())?;
+        assert!(
+            matrix.contains(".Layer inner_gnd GP"),
+            "matrix type token must stay one word when the layer name has spaces"
+        );
         Ok(())
     }
 
@@ -11540,8 +11716,8 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let stackup = stackup_text(&project)?;
         assert!(stackup.contains("POSITION,LABEL,NAME,GERBER_FUNCTION"));
-        assert!(stackup.contains("2,Inner 1,In1.Cu,Copper,L2,Inr,Plane"));
-        assert!(stackup.contains("4,Bottom,B.Cu,Copper,L4,Bot"));
+        assert!(stackup.contains("2,Inner 1,In1.Cu,\"Copper,L2,Inr,Plane\""));
+        assert!(stackup.contains("4,Bottom,B.Cu,\"Copper,L4,Bot\""));
         Ok(())
     }
 

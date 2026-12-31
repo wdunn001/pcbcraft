@@ -31,6 +31,8 @@ The app also adds the entry by itself each time it starts, to every assistant fo
 disconnected in that window. This gives an assistant the command only; window access stays off
 until it is turned on. Preferences, Assistant, **Make PCBCraft available to AI apps on this
 computer** turns this off and takes the entries out. A development build never does it.
+Resetting the Assistant tab in Preferences does not clear that disconnect list or turn this
+checkbox on when it was off.
 
 From a terminal:
 
@@ -190,6 +192,10 @@ filter (`categories`, `packages`, `value_min`, `value_max`, `voltage_min`,
 numeric filter. Results are grouped by source in each source's own order and are
 not ranked across sources. Optional `listings` carries already loaded
 distributor pages to filter with the same rules. It is read-only.
+Embedded cited parts (`source_id` `builtin-part`) include `symbol`, `footprint` and
+`package_key` for the default package. Call `library.builtin.generate` with that
+row (or with `part_id` and optional `package_id`), then `part.place` with the
+returned symbol and footprint objects.
 
 `library.catalog` discovers host folders and returns `configurable_connectors` (the embedded Samtec series catalog; see docs/samtec-library.md). `library.search` accepts `path`, `kind`
 (`symbol` or `footprint`), optional `query`, and `limit` (1–100). A symbol path is

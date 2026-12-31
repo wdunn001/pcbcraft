@@ -76,8 +76,11 @@ pub use compliance::{
 pub use courtyard::{CourtyardPair, courtyard_pairs};
 pub use extremes::{smallest_copper_gap, smallest_mask_web};
 pub use eye_diagram::{
-    EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask, eye_estimate,
-    eye_input_from_controls, usb_high_speed_teaching_mask,
+    EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+    EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
+    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask,
+    eye_estimate, eye_input_from_controls, eye_input_from_default_panel,
+    usb_high_speed_teaching_mask,
 };
 /// Optional overlay points on signal-integrity [`Finding`] values.
 pub use finding_markers::FindingMarkers;
@@ -502,6 +505,21 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                     pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
+                if let Some(h) = item.hole.as_ref()
+                    && h.radius > 0.0
+                    && project.via_conducting_layers(v).contains(&layer)
+                {
+                    let mut barrel = item.clone();
+                    barrel.layer = layer;
+                    barrel.start = h.start;
+                    barrel.end = h.end;
+                    barrel.radius = h.radius;
+                    barrel.contact_radius = h.radius;
+                    barrel.conservative = false;
+                    barrel.outline = None;
+                    barrel.outline_error = 0.0;
+                    result.push(barrel);
+                }
                 continue;
             }
             let mut pad = item.clone();
@@ -2585,21 +2603,23 @@ pub fn drc(project: &Project) -> Vec<Finding> {
             ""
         };
         if group.same_layer {
+            let mut group_layer: Option<Layer> = None;
             for net in &group.nets {
-                let front = board
+                let net_layers: BTreeSet<Layer> = board
                     .tracks
                     .iter()
-                    .any(|t| t.net == *net && t.layer == Layer::Front);
-                let back = board
-                    .tracks
-                    .iter()
-                    .any(|t| t.net == *net && t.layer == Layer::Back);
-                if front && back {
+                    .filter(|t| t.net == *net)
+                    .map(|t| t.layer)
+                    .collect();
+                if net_layers.is_empty() {
+                    continue;
+                }
+                if net_layers.len() > 1 {
                     result.push(Finding {
                         code: "layer_change",
                         severity: project.rule_severity("layer_change", "error"),
                         message: format!(
-                            "{} runs on both copper layers, {} wants one layer",
+                            "{} runs on more than one copper layer, {} wants one layer",
                             project.net_name(*net),
                             group.name
                         ),
@@ -2607,6 +2627,30 @@ pub fn drc(project: &Project) -> Vec<Finding> {
                         hint: None,
                         markers: FindingMarkers::default(),
                     });
+                    continue;
+                }
+                let Some(layer) = net_layers.into_iter().next() else {
+                    continue;
+                };
+                match group_layer {
+                    None => group_layer = Some(layer),
+                    Some(expected) if expected == layer => {}
+                    Some(expected) => {
+                        result.push(Finding {
+                            code: "layer_change",
+                            severity: project.rule_severity("layer_change", "error"),
+                            message: format!(
+                                "{} is routed on {}, {} wants every member on {}",
+                                project.net_name(*net),
+                                project.layer_name(layer),
+                                group.name,
+                                project.layer_name(expected),
+                            ),
+                            objects: vec![*net],
+                            hint: None,
+                            markers: FindingMarkers::default(),
+                        });
+                    }
                 }
             }
         }
@@ -3457,8 +3501,9 @@ fn fab_findings(project: &Project, board: &Board) -> Vec<Finding> {
 mod tests {
     use super::*;
     use pcbcraft_doc::{
-        Component, FabRules, Footprint, Label, LayerRecord, LibraryFootprint, LibrarySymbol, Net,
-        NoConnectFlag, Pad, Pin, PinRef, Track, Via, component_template,
+        BackDrill, BackDrillFrom, Component, CopperZone, FabRules, Footprint, Label, LayerRecord,
+        LibraryFootprint, LibrarySymbol, Net, NoConnectFlag, Pad, Pin, PinRef, Track, Via,
+        component_template,
     };
     use pcbcraft_library::{Drill, FootprintDefinition, FootprintPad, SymbolDefinition};
 
@@ -6911,6 +6956,138 @@ mod tests {
     }
 
     #[test]
+    fn a_via_barrel_is_kept_on_inner_layers_when_the_pad_is_removed() -> Result<(), String> {
+        let mut p = six_layer_project();
+        let via_id = 20;
+        span_via(&mut p, via_id, None, None);
+        span_track(&mut p, 21, 0);
+        span_track(&mut p, 22, 5);
+        p.validate()?;
+        let items = copper(&p);
+        let inner = Layer::from_index(2).map_err(|e| e.to_string())?;
+        let inner_barrel = items
+            .iter()
+            .find(|c| c.id == via_id && c.pad && c.layer == inner)
+            .ok_or("inner via barrel copper missing")?;
+        assert!(
+            (inner_barrel.radius - 0.2).abs() < 1e-6,
+            "inner rule copper should be drill-sized, not the full land"
+        );
+        let top = items
+            .iter()
+            .find(|c| c.id == via_id && c.pad && c.layer == Layer::Front)
+            .ok_or("top via pad copper missing")?;
+        assert!(
+            top.radius > inner_barrel.radius,
+            "the top end layer should still carry the full land"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_foreign_net_track_through_a_removed_inner_via_barrel_still_fails_drc() -> Result<(), String>
+    {
+        let mut p = six_layer_project();
+        let via_id = 30;
+        span_via(&mut p, via_id, None, None);
+        span_track(&mut p, 31, 0);
+        span_track(&mut p, 32, 5);
+        let track_id = 40;
+        let inner = Layer::from_index(2).map_err(|e| e.to_string())?;
+        // Beside the drill-sized barrel (0.2 mm radius here), not through its centre.
+        // 0.35 mm from the via axis leaves under 0.2 mm clearance to the track edge.
+        p.board.tracks.push(Track {
+            id: track_id,
+            net: 2,
+            start: Point::new(11.0, 10.35),
+            end: Point::new(13.0, 10.35),
+            width: 0.25,
+            layer: inner,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.rules = Some(FabRules {
+            hole_to_copper_via: Some(0.6),
+            ..Default::default()
+        });
+        p.validate()?;
+        let findings = drc(&p);
+        assert!(
+            findings.iter().any(|f| {
+                (f.code == "clearance" || f.code == "copper_short")
+                    && f.objects.contains(&via_id)
+                    && f.objects.contains(&track_id)
+            }),
+            "clearance should see the plated via barrel on the inner layer: {findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| {
+                f.code == "hole_to_copper_via"
+                    && f.objects.contains(&via_id)
+                    && f.objects.contains(&track_id)
+            }),
+            "hole-to-copper should probe the via barrel on the inner layer: {findings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_back_drilled_via_under_a_foreign_filled_inner_pour_reports_no_short() -> Result<(), String>
+    {
+        let mut p = six_layer_project();
+        p.board.width = 40.0;
+        p.board.height = 40.0;
+        let via_id = 30;
+        let zone_id = 40;
+        span_via(&mut p, via_id, None, None);
+        span_track(&mut p, 31, 0);
+        span_track(&mut p, 32, 5);
+        let plane = Layer::from_index(4).map_err(|e| e.to_string())?;
+        let must_not_cut = Layer::from_index(2).map_err(|e| e.to_string())?;
+        if let Some(via) = p.board.vias.iter_mut().find(|v| v.id == via_id) {
+            via.backdrill = Some(BackDrill {
+                from: BackDrillFrom::Bottom,
+                must_not_cut,
+                max_stub: 0.5,
+                diameter: 0.5,
+            });
+        }
+        p.board.zones.push(CopperZone {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: zone_id,
+            net: 2,
+            layer: plane,
+            outline: vec![
+                Point::new(5.0, 5.0),
+                Point::new(35.0, 5.0),
+                Point::new(35.0, 35.0),
+                Point::new(5.0, 35.0),
+                Point::new(5.0, 5.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            pour: None,
+        });
+        p.validate()?;
+        let items = copper(&p);
+        assert!(
+            !items.iter().any(|c| c.id == via_id && c.layer == plane),
+            "a back-drilled layer should not get via rule copper"
+        );
+        let findings = drc(&p);
+        assert!(
+            !findings.iter().any(|f| {
+                f.code == "copper_short"
+                    && f.objects.contains(&via_id)
+                    && f.objects.contains(&zone_id)
+            }),
+            "foreign pour on a drilled-out layer must not short against via copper: {findings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_foreign_net_track_through_a_removed_inner_pad_drill_still_fails_drc() -> Result<(), String>
     {
         let mut p = six_layer_project();
@@ -7410,8 +7587,8 @@ mod tests {
 mod pour_tests {
     use super::*;
     use pcbcraft_doc::{
-        CopperZone, Cutout, DiffPair, Footprint, Id, Keepout, Label, LengthGroup, Net, NetClass,
-        Pad, RuleArea, RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
+        CopperZone, Cutout, DiffPair, Footprint, Id, Keepout, Label, LayerRecord, LengthGroup, Net,
+        NetClass, Pad, RuleArea, RuleRegion, Track, Via, ZoneIslands, ZonePour, component_template,
     };
     use pcbcraft_library::{Drill, FootprintPad};
 
@@ -8003,6 +8180,20 @@ mod pour_tests {
         });
     }
 
+    fn four_layer_project() -> Project {
+        let mut p = Project::default();
+        for name in ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] {
+            p.board.layer_records.push(LayerRecord {
+                name: name.into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                copper_role: None,
+                ..Default::default()
+            });
+        }
+        p
+    }
+
     fn length_group(id: Id, name: &str, nets: Vec<Id>, tolerance: f64) -> LengthGroup {
         LengthGroup {
             id,
@@ -8121,11 +8312,95 @@ mod pour_tests {
         let layers: Vec<&Finding> = found.iter().filter(|f| f.code == "layer_change").collect();
         assert_eq!(layers.len(), 1, "one member changed layer");
         assert_eq!(layers[0].objects, vec![2]);
-        assert!(layers[0].message.contains("both copper layers"));
+        assert!(layers[0].message.contains("more than one copper layer"));
         assert!(
             !found.iter().any(|f| f.code == "length_group_skew"),
             "a wide tolerance keeps the skew quiet"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_same_layer_group_reports_when_members_use_different_single_layers() -> Result<(), String> {
+        let mut p = Project::default();
+        length_net(&mut p, 1, "D0", 10.0);
+        p.board.tracks.push(Track {
+            id: 301,
+            net: 2,
+            start: Point::new(0.0, 24.0),
+            end: Point::new(10.0, 24.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.nets.push(Net {
+            id: 2,
+            name: "D1".into(),
+            ..Default::default()
+        });
+        let mut group = length_group(60, "lanes", vec![1, 2], 20.0);
+        group.same_layer = true;
+        p.board.length_groups.push(group);
+        p.validate()?;
+        let found = drc(&p);
+        let layers: Vec<&Finding> = found.iter().filter(|f| f.code == "layer_change").collect();
+        assert_eq!(
+            layers.len(),
+            1,
+            "the back-only member should conflict with the front-only member"
+        );
+        assert_eq!(layers[0].objects, vec![2]);
+        assert!(
+            layers[0].message.contains("B.Cu") && layers[0].message.contains("F.Cu"),
+            "finding names both layers, got {}",
+            layers[0].message
+        );
+        assert!(
+            !found.iter().any(|f| f.code == "length_group_skew"),
+            "layer mismatch is separate from skew"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_same_layer_group_reports_when_members_use_different_inner_layers() -> Result<(), String> {
+        let mut p = four_layer_project();
+        let in1 = Layer::from_index(1).map_err(|e| e.to_string())?;
+        let in2 = Layer::from_index(2).map_err(|e| e.to_string())?;
+        for (id, name, layer) in [(1, "D0", in1), (2, "D1", in2)] {
+            p.nets.push(Net {
+                id,
+                name: name.into(),
+                ..Default::default()
+            });
+            p.board.tracks.push(Track {
+                id: id + 100,
+                net: id,
+                start: Point::new(0.0, 20.0),
+                end: Point::new(10.0, 20.0),
+                width: 0.25,
+                layer,
+                arc: None,
+                preserved: Default::default(),
+            });
+        }
+        let mut group = length_group(60, "lanes", vec![1, 2], 20.0);
+        group.same_layer = true;
+        p.board.length_groups.push(group);
+        p.validate()?;
+        let findings = drc(&p);
+        let layers: Vec<&Finding> = findings
+            .iter()
+            .filter(|f| f.code == "layer_change")
+            .collect();
+        assert_eq!(
+            layers.len(),
+            1,
+            "inner layers should participate in the group layer check"
+        );
+        assert_eq!(layers[0].objects, vec![2]);
+        assert!(layers[0].message.contains("In2.Cu") && layers[0].message.contains("In1.Cu"));
         Ok(())
     }
 

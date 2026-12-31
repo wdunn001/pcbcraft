@@ -50,8 +50,8 @@ pub use connections::{Connection, PRESETS, Preset, config_for, key_id, new_id, n
 pub use context::{Context, MAX_NOTE, MAX_PICTURE_BYTES, Selection, Sent, note, picture};
 pub use describe::summary_text;
 pub use gate::{
-    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, Verdict, describe, edits_design, request,
-    tool_key,
+    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, Verdict, describe, edits_design,
+    engine_commands, request, tool_key,
 };
 pub use guard::{Blocked, can_send};
 pub use http::{MAX_BODY, plain_http, plain_request};

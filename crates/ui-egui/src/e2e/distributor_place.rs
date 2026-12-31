@@ -116,6 +116,11 @@ fn drop_point(app: &App, screen: egui::Pos2) -> Point {
     canvas::snap(app.schematic.world(screen, app.canvas_rect))
 }
 
+/// Where a card place from its menu or double click lands on the schematic.
+fn at_view_center(app: &App) -> Point {
+    canvas::snap(app.schematic.center)
+}
+
 fn placed_at(app: &App, at: Point) -> Result<(), String> {
     let part = app.project.components.last().ok_or("nothing was placed")?;
     assert!(
@@ -149,6 +154,70 @@ fn a_newcomer_clicks_a_row_and_then_clicks_the_schematic() -> Result<(), String>
     placed_at(&app, expected)
 }
 
+/// Right click a search row and choose Place on schematic.
+fn place_from_card_menu(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    let card = row(ctx, app, label)?;
+    let secondary = egui::PointerButton::Secondary;
+    let none = egui::Modifiers::NONE;
+    frame(ctx, app, vec![egui::Event::PointerMoved(card)], none);
+    frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::PointerButton {
+                pos: card,
+                button: secondary,
+                pressed: true,
+                modifiers: none,
+            },
+            egui::Event::PointerButton {
+                pos: card,
+                button: secondary,
+                pressed: false,
+                modifiers: none,
+            },
+        ],
+        none,
+    );
+    assert!(
+        paints_text(ctx, app, "Place on schematic")?,
+        "a right click on the row opens its menu: {}",
+        app.message
+    );
+    authoring::tests::tap(ctx, app, "Place on schematic")?;
+    frame(ctx, app, vec![], none);
+    Ok(())
+}
+
+/// Confirm a matched resistor in the place dialog.
+fn confirm_resistor_dialog(ctx: &egui::Context, app: &mut App, mpn: &str) -> Result<(), String> {
+    assert!(
+        waits_for_text(ctx, app, &format!("Place {mpn}"))?,
+        "placing opens the dialog: {}",
+        app.message
+    );
+    tap_id(ctx, app, "button:Place")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_distributor_part_from_its_menu_at_the_view_center() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.components.len();
+    let expected = at_view_center(&app);
+    place_from_card_menu(&ctx, &mut app, "SAMPLE-R10K")?;
+    confirm_resistor_dialog(&ctx, &mut app, "SAMPLE-R10K")?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "the menu entry places the part: {}",
+        app.message
+    );
+    placed_at(&app, expected)
+}
+
 #[test]
 fn a_newcomer_double_clicks_a_row_to_place_it() -> Result<(), String> {
     let (ctx, mut app) = parts_list()?;
@@ -168,6 +237,30 @@ fn a_newcomer_double_clicks_a_row_to_place_it() -> Result<(), String> {
         app.message
     );
     Ok(())
+}
+
+#[test]
+fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.components.len();
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    let expected = at_view_center(&app);
+    let none = egui::Modifiers::NONE;
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![button(card, true)], none);
+        frame(&ctx, &mut app, vec![button(card, false)], none);
+    }
+    frame(&ctx, &mut app, vec![], none);
+    confirm_resistor_dialog(&ctx, &mut app, "SAMPLE-R10K")?;
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "a double click places one part: {}",
+        app.message
+    );
+    placed_at(&app, expected)
 }
 
 #[test]

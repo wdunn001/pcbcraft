@@ -1372,9 +1372,10 @@ impl App {
                     }
                 };
                 let id = call;
+                let title = self.assistant_title(&request.name, &request.args);
                 self.assistant.transcript.push(Item::Approval {
                     id,
-                    title: pcbcraft_assistant::describe(&request.name, &request.args),
+                    title,
                     detail,
                     summary,
                     answer: None,
@@ -1391,28 +1392,24 @@ impl App {
         }
     }
 
-    /// For `execute` and `batch`: run them on a copy and say what they would change.
+    /// What the call does, for the title of its review card.
+    fn assistant_title(&self, tool: &str, args: &Value) -> String {
+        let session = self.session.lock().ok();
+        pcbcraft_assistant::describe(tool, args, session.as_deref())
+    }
+
+    /// For a call with engine commands: run them on a copy and say what they would change.
     /// A call the engine refuses on the copy is refused with its reason.
     fn assistant_preview(
         &self,
         request: &ToolRequest,
     ) -> Result<(String, Option<pcbcraft_engine::ChangeSummary>), String> {
-        let commands: Vec<pcbcraft_engine::Command> = match request.name.as_str() {
-            "execute" => vec![pcbcraft_engine::Command {
-                command: request
-                    .args
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                params: request.args.get("params").cloned().unwrap_or(Value::Null),
-            }],
-            "batch" => {
-                serde_json::from_value(request.args.get("commands").cloned().unwrap_or(Value::Null))
-                    .map_err(|e| e.to_string())?
-            }
-            _ => return Ok((String::new(), None)),
-        };
+        let list = pcbcraft_assistant::engine_commands(&request.name, &request.args);
+        if list.is_empty() {
+            return Ok((String::new(), None));
+        }
+        let commands: Vec<pcbcraft_engine::Command> =
+            serde_json::from_value(Value::Array(list)).map_err(|e| e.to_string())?;
         let expected = request
             .args
             .get("expected_revision")

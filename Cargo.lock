@@ -4096,6 +4096,7 @@ dependencies = [
  "pcbcraft-datasheet",
  "pcbcraft-geom",
  "pcbcraft-platform",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha1",

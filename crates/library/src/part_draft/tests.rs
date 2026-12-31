@@ -369,6 +369,119 @@ fn a_value_from_a_page_that_was_not_sent_is_dropped() -> Outcome {
     Ok(())
 }
 
+const MIN_PINS_FORM: &str = r#"{"package": "SOT-23-5", "pins": [{"number": "1", "name": "OUT", "kind": "output", "unit": 1, "page": 4}]}"#;
+
+const MIN_PACKAGE_FORM: &str =
+    r#"{"label": "SOT-23-5", "package": {"body_x": {"nom": 1.6, "page": 40}}}"#;
+
+const MIN_CIRCUIT_FORM: &str = r#"{"parts": [{"id": "bypass", "label": "Bypass", "kind": "capacitor", "from": "VS", "to": "GND",
+ "value": "100e-9", "required": true, "page": 21, "quote": "bypass"}]}"#;
+
+#[test]
+fn empty_object_in_prose_before_filled_pins_form_is_read() -> Outcome {
+    let mut draft = blank(&read(INA180)?);
+    let reply = format!("Here is the form: {{}}\n{MIN_PINS_FORM}");
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins[0].name, "OUT");
+    Ok(())
+}
+
+#[test]
+fn empty_object_in_prose_before_filled_package_form_is_read() -> Outcome {
+    let mut draft = blank(&read(INA180)?);
+    let reply = format!("{{}}\n{MIN_PACKAGE_FORM}");
+    take_reply(Topic::Package, &reply, &[40], &mut draft).map_err(|e| e.to_string())?;
+    assert!(draft.field(F::BodyX).value.is_some());
+    Ok(())
+}
+
+#[test]
+fn empty_object_in_prose_before_filled_circuit_form_is_read() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    let reply = format!("{{}}\n{MIN_CIRCUIT_FORM}");
+    take_reply(Topic::Circuit, &reply, &[21], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.circuit.as_ref().ok_or("no circuit")?.parts.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn fenced_example_object_before_real_form_reads_real_form() -> Outcome {
+    let mut draft = blank(&read(INA180)?);
+    let reply = format!(
+        "Example:\n```json\n{{\"package\": \"SOT-23-5\"}}\n```\nAnswer:\n```json\n{MIN_PINS_FORM}\n```"
+    );
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins.len(), 1);
+    assert_eq!(draft.pins[0].name, "OUT");
+    Ok(())
+}
+
+#[test]
+fn only_object_with_none_of_asked_values_leaves_draft_unchanged() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    assert_eq!(
+        take_reply(Topic::Pins, r#"{"package": "SOT-23-5"}"#, &[4], &mut draft),
+        Err(ReplyError::Empty)
+    );
+    assert_eq!(draft, wanted);
+    Ok(())
+}
+
+#[test]
+fn valid_object_then_prose_with_braces_is_read() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = blank(&wanted);
+    let reply = format!("{MIN_PINS_FORM}\nNote: keepout region {{x}} on page 4.");
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins.len(), 1);
+    assert_eq!(draft.pins[0].name, "OUT");
+    Ok(())
+}
+
+#[test]
+fn prose_with_braces_before_valid_object_is_read() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = blank(&wanted);
+    let reply = format!("Symbols like {{A}} and }}junk{{\n{MIN_PINS_FORM}");
+    take_reply(Topic::Pins, &reply, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins[0].number, "1");
+    Ok(())
+}
+
+#[test]
+fn object_inside_code_fence_is_still_read() -> Outcome {
+    let pins = include_str!("../../fixtures/part_draft/replies/ina180a1-pins.txt");
+    let mut draft = blank(&read(INA180)?);
+    take_reply(Topic::Pins, pins, &[4], &mut draft).map_err(|e| e.to_string())?;
+    assert_eq!(draft.pins.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn answer_with_no_valid_object_is_refused_and_draft_unchanged() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    let bad = "Set {{foo}} then }} broken {{ and no object";
+    assert!(take_reply(Topic::Pins, bad, &[4], &mut draft).is_err());
+    assert_eq!(draft, wanted);
+    Ok(())
+}
+
+#[test]
+fn reply_size_limit_still_applies() -> Outcome {
+    let wanted = read(INA180)?;
+    let mut draft = wanted.clone();
+    let long = "x".repeat(256 * 1024 + 1);
+    assert_eq!(
+        take_reply(Topic::Pins, &long, &[4], &mut draft),
+        Err(ReplyError::TooLong)
+    );
+    assert_eq!(draft, wanted);
+    Ok(())
+}
+
 #[test]
 fn an_answer_that_is_no_form_changes_nothing() -> Outcome {
     let wanted = read(INA180)?;
@@ -456,6 +569,52 @@ fn the_3d_body_has_the_datasheet_sizes() -> Outcome {
     };
     assert!(y - height / 2.0 + 25.5 / 2.0 >= 6.18, "{radio}");
     assert!(y + height / 2.0 < 25.5 / 2.0, "{radio}");
+    Ok(())
+}
+
+fn accepted_heights(draft: &PartDraft) -> Result<(f64, f64), String> {
+    let made = accept(draft, &facts(draft), &all_ticked(draft)).map_err(|e| e.to_string())?;
+    let body: serde_json::Value = serde_json::from_str(&made.body).map_err(|e| e.to_string())?;
+    let record = made.part.package_key.height_mm;
+    let body_mm = body["height_mm"]
+        .as_f64()
+        .ok_or_else(|| format!("no body height in {body}"))?;
+    Ok((record, body_mm))
+}
+
+#[test]
+fn accept_uses_maximum_height_in_part_record_and_body_when_max_exceeds_typical() -> Outcome {
+    let draft = read(INA180)?;
+    let (record, body) = accepted_heights(&draft)?;
+    assert_eq!(record, 1.45);
+    assert_eq!(body, 1.45);
+    assert_eq!(record, body);
+    Ok(())
+}
+
+#[test]
+fn accept_uses_single_height_in_part_record_and_body_when_only_one_is_given() -> Outcome {
+    let mut draft = read(INA180)?;
+    draft.package.height.value = Some(Span::exact(2.1));
+    let (record, body) = accepted_heights(&draft)?;
+    assert_eq!(record, 2.1);
+    assert_eq!(body, 2.1);
+    assert_eq!(record, body);
+    Ok(())
+}
+
+#[test]
+fn accept_checks_part_record_height_and_body_height_for_typical_and_maximum_draft() -> Outcome {
+    let mut draft = read(INA180)?;
+    draft.package.height.value = Some(Span {
+        min: Some(1.0),
+        nom: Some(1.5),
+        max: Some(2.0),
+    });
+    let (record, body) = accepted_heights(&draft)?;
+    assert_eq!(record, 2.0);
+    assert_eq!(body, 2.0);
+    assert_eq!(record, body);
     Ok(())
 }
 

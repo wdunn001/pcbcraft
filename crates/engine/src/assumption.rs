@@ -1,7 +1,8 @@
 //! Assumption register commands.
 //!
 //! # Rules
-//! - `assumption.verify` and `assumption.remove` are refused for [`SessionActor::Agent`].
+//! - `assumption.verify` and `assumption.remove` are refused for [`SessionActor::Agent`];
+//!   other session actors are accepted.
 //! - `assumption.add` sets author assistant when the actor is agent, otherwise person.
 //! - `assumption.list` is read-only and never changes the design.
 //!
@@ -27,7 +28,7 @@ pub enum SessionActor {
     /// Ordinary UI and batch commands; assumption add counts as person.
     #[default]
     Default,
-    /// Explicit app person for verify and remove commands.
+    /// App-person session actor; verify and remove accept this and the default actor.
     AppPerson,
     /// Assistant agent; assumption add counts as assistant.
     Agent,
@@ -77,7 +78,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         },
         CommandSpec {
             id: "assumption.verify",
-            description: "Mark the current field value as verified by the app person with an optional note; refused for the agent actor",
+            description: "Mark the current field value as verified with an optional note; refused for the agent actor, other callers accepted",
             input_schema: json!({
                 "type":"object",
                 "properties":{

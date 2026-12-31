@@ -554,7 +554,12 @@ fn a_newcomer_places_a_samtec_header_from_its_series_card() -> Result<(), String
         "two rows of five make the part number the series table gives"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    tap_id_in_left_dock(
+        &ctx,
+        &mut app,
+        "button:Place on schematic",
+        "Place on schematic",
+    )?;
     settle(&ctx, &mut app);
     assert_eq!(
         app.project.components.len(),

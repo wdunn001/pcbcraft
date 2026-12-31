@@ -90,6 +90,22 @@ fn a_model_that_does_not_read_leaves_the_drawings_in() -> Result<(), Error> {
 }
 
 #[test]
+fn ultra_librarian_import_keeps_a_source_notice() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute(
+        "library.import_part_archive",
+        json!({"data":archive(STEP)?,"service":"ultra-librarian","part_number":"LM358"}),
+        None,
+    )?;
+    assert!(
+        s.project.library.notices[0].starts_with("LM358: downloaded by hand from Ultra Librarian."),
+        "{:?}",
+        s.project.library.notices
+    );
+    Ok(())
+}
+
+#[test]
 fn bad_parameters_change_nothing() -> Result<(), Error> {
     let mut s = Session::default();
     let before = s.inspect();

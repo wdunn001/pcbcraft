@@ -571,6 +571,43 @@ fn open_usb_preview(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+fn open_profile_list(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(ctx, app, "Rules")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    tap_id(ctx, app, "button:Add profile")?;
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(())
+}
+
+#[test]
+fn open_profile_picker_reads_profiles_once_while_it_stays_open() -> Result<(), String> {
+    crate::rule_profiles::reset_profile_list_reads_for_test();
+    let (ctx, mut app) = usb_board();
+    open_profile_list(&ctx, &mut app)?;
+    for _ in 0..8 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        crate::rule_profiles::profile_list_reads_for_test(),
+        1,
+        "the profile folder is read once when the list opens, not on every frame"
+    );
+    tap_id(&ctx, &mut app, "button:Close")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    crate::rule_profiles::reset_profile_list_reads_for_test();
+    tap_id(&ctx, &mut app, "button:Add profile")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(
+        crate::rule_profiles::profile_list_reads_for_test(),
+        1,
+        "opening the list again reads profiles once"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule() -> Result<(), String> {
     let (ctx, mut app) = usb_board();
@@ -696,5 +733,49 @@ fn a_newcomer_backs_out_of_a_profile_and_looks_for_a_file() -> Result<(), String
         "Close puts the list away"
     );
     assert!(app.project.net_classes.is_empty(), "nothing changed");
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_an_oversized_profile_named_in_the_picker() -> Result<(), String> {
+    let (config, _folder) = private_config("oversized-rule-profile")?;
+    let profiles_dir = config.subfolder("interface-profiles")?;
+    std::fs::create_dir_all(&profiles_dir).map_err(|e| e.to_string())?;
+    let path = profiles_dir.join("too-big.toml");
+    let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    file.set_len(pcbcraft_io::MAX_FILE_BYTES + 1)
+        .map_err(|e| e.to_string())?;
+    let shared = session_with(&config);
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Add profile")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text_tall(&ctx, &mut app, "These profile files were not loaded")?,
+        "the picker names files that could not load"
+    );
+    assert!(
+        paints_text_tall(&ctx, &mut app, "too-big: profile file exceeds 8 MiB")?,
+        "the picker shows the file name and why it was skipped"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_no_skip_message_when_every_profile_loads() -> Result<(), String> {
+    let (ctx, mut app) = usb_board();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::open_page(&ctx, &mut app, "Rules")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Add profile")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        !paints_text_tall(&ctx, &mut app, "These profile files were not loaded")?,
+        "nothing extra shows when every profile file loads"
+    );
     Ok(())
 }

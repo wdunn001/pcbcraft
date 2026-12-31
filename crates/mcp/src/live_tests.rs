@@ -196,12 +196,10 @@ fn a_picture_of_the_window_needs_a_window() -> Result<(), String> {
 #[test]
 fn a_file_left_by_a_window_that_crashed_is_skipped_and_cleaned_up() -> Result<(), String> {
     let dir = folder()?;
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        listener.local_addr().map_err(|e| e.to_string())?
-    };
+    // Port 1 is outside the range the system hands out. A port that was only just closed can be
+    // given to another program, or to the next window, and then the file is rightly kept.
     let dead = dir.path().join("dead.json");
-    let text = json!({"address": closed.to_string(), "token": "t".repeat(64)}).to_string();
+    let text = json!({"address": "127.0.0.1:1", "token": "t".repeat(64)}).to_string();
     std::fs::write(&dead, text).map_err(|e| e.to_string())?;
     assert!(find_window(dir.path()).is_none());
     let (server, _session, _calls) = window(dir.path())?;

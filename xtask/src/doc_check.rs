@@ -11,6 +11,7 @@
 //! # Dependencies
 //! - docs/doc-standard.md
 //! - xtask/doc-ratchet.toml
+//! - xtask/src/doc_cosim_interface.rs
 //! - xtask/src/doc_cosim_protocol.rs
 //! - xtask/src/doc_hitl_serial_usb.rs
 //! - xtask/src/doc_simulation_decision.rs
@@ -35,9 +36,12 @@ const README_MD: &str = "README.md";
 const DOCS_README_MD: &str = "docs/README.md";
 const SOURCES_RS: &str = "crates/library/src/sources.rs";
 const BACKEND_RS: &str = "crates/assistant/src/backend.rs";
+const SHEET_TEXT_TOOL_RS: &str = "crates/ui-egui/src/sheet_text_tool.rs";
+const SHOT_CATALOG_RS: &str = "crates/ui-egui/src/shots/catalog.rs";
+const E2E_SESSION_RS: &str = "crates/ui-egui/src/e2e_session.rs";
 const ROOT_DOC_LINK_FILES: [&str; 3] = ["CONTRIBUTING.md", "README.md", "AGENTS.md"];
 
-/// A run of consecutive `///` or `//!` lines, prefix removed.
+/// A run of consecutive lines with the same doc prefix (`///` or `//!`), prefix removed.
 struct Block {
     start: usize,
     lines: Vec<String>,
@@ -73,25 +77,43 @@ pub struct Ratchet {
     pending: BTreeSet<String>,
 }
 
+/// True when `line` is an inner (`//!`) or outer (`///`) doc comment.
+fn doc_prefix_inner(line: &str) -> Option<bool> {
+    let t = line.trim_start();
+    if t.starts_with("//!") {
+        Some(true)
+    } else if t.starts_with("///") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Strips the `///` or `//!` prefix and one optional space from one doc line.
+fn doc_line_body(line: &str) -> String {
+    let t = line.trim_start();
+    let rest = t.get(3..).unwrap_or("");
+    rest.strip_prefix(' ').unwrap_or(rest).to_string()
+}
+
 /// Collects the doc blocks of one file in order.
 fn parse_blocks(text: &str) -> Vec<Block> {
     let all: Vec<&str> = text.lines().collect();
     let mut blocks = Vec::new();
     let mut i = 0;
     while i < all.len() {
-        let is_doc = |s: &str| {
-            let t = s.trim_start();
-            t.starts_with("///") || t.starts_with("//!")
-        };
-        if !all.get(i).is_some_and(|s| is_doc(s)) {
+        let Some(inner) = all.get(i).and_then(|s| doc_prefix_inner(s)) else {
             i += 1;
             continue;
-        }
+        };
         let start = i;
         let mut lines = Vec::new();
-        while let Some(s) = all.get(i).filter(|s| is_doc(s)) {
-            let body = s.trim_start().get(3..).unwrap_or("");
-            lines.push(body.strip_prefix(' ').unwrap_or(body).to_string());
+        while all
+            .get(i)
+            .and_then(|s| doc_prefix_inner(s))
+            .is_some_and(|same| same == inner)
+        {
+            lines.push(doc_line_body(all[i]));
             i += 1;
         }
         let mut j = i;
@@ -107,20 +129,53 @@ fn parse_blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
+/// True when `line` continues the previous `- ` item on the next doc line.
+fn list_item_continuation(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && !t.starts_with("# ") && !t.starts_with("- ")
+}
+
+/// True when `line` continues a list item after a blank line (indented body text).
+fn list_item_indented_continuation(line: &str) -> bool {
+    line.starts_with(char::is_whitespace) && list_item_continuation(line)
+}
+
 /// Splits a block into `# Name` sections with their `- ` items.
 fn sections(block: &Block) -> Vec<Section> {
     let mut out: Vec<Section> = Vec::new();
+    let mut list_item_open = false;
+    let mut after_blank = false;
     for (offset, line) in block.lines.iter().enumerate() {
         let t = line.trim();
+        if t.is_empty() {
+            after_blank = true;
+            continue;
+        }
         if let Some(name) = t.strip_prefix("# ") {
+            list_item_open = false;
+            after_blank = false;
             out.push(Section {
                 name: name.trim().to_string(),
                 items: Vec::new(),
             });
         } else if let (Some(item), Some(section)) = (t.strip_prefix("- "), out.last_mut()) {
+            list_item_open = true;
+            after_blank = false;
             section
                 .items
                 .push((block.start + offset, item.trim().to_string()));
+        } else if let Some(section) = out.last_mut()
+            && list_item_open
+            && list_item_continuation(line)
+            && (!after_blank || list_item_indented_continuation(line))
+            && let Some((_, item)) = section.items.last_mut()
+        {
+            after_blank = false;
+            item.push(' ');
+            item.push_str(t);
+        } else {
+            list_item_open = false;
+            after_blank = false;
         }
     }
     out
@@ -138,22 +193,87 @@ fn item_path(item: &str) -> String {
     token.split('#').next().unwrap_or("").to_string()
 }
 
-/// True when `token` names a file named in a dependency or implementations list.
-fn pathish_list_token(token: &str) -> bool {
-    let t = token.trim();
-    !t.is_empty() && Path::new(t).extension().is_some()
+/// Top-level folders that mark a word without a file extension as a directory path, not prose like `I/O`.
+const REPO_PATH_PREFIXES: &[&str] = &[
+    ".cargo/",
+    ".changes/",
+    ".cursor/",
+    ".github/",
+    "apps/",
+    "assets/",
+    "crates/",
+    "docs/",
+    "examples/",
+    "packaging/",
+    "site/",
+    "vendor/",
+    "xtask/",
+];
+
+/// Trailing punctuation stripped before classifying a dependency token.
+fn normalized_path_token(token: &str) -> String {
+    token
+        .trim()
+        .trim_matches('`')
+        .trim_end_matches(['.', ',', ';', ':'])
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
-/// True when `token` is a repo-root file or directory path on a dependency line.
-fn dependency_path_token(token: &str) -> bool {
-    let t = token.trim();
-    if t.is_empty() {
+/// True when `ext` is a normal repo file suffix, not an engine command segment like `add`.
+pub(crate) fn repo_file_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "rs" | "md"
+            | "toml"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "lock"
+            | "svg"
+            | "html"
+            | "sh"
+            | "py"
+            | "txt"
+            | "png"
+    )
+}
+
+/// True when `token` is an engine command id (`track.add`), not a repo path.
+fn command_name_token(token: &str) -> bool {
+    let t = token.trim().trim_matches('`');
+    if !t.contains('.') || t.contains('/') {
         return false;
     }
-    if Path::new(t).extension().is_some() {
-        return true;
+    if let Some(ext) = Path::new(t).extension().and_then(|e| e.to_str())
+        && repo_file_extension(ext)
+    {
+        return false;
     }
-    t.contains('/')
+    t.chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
+/// True when `token` has a file extension, with or without a directory in front, and is not a command id.
+fn file_path_token(token: &str) -> bool {
+    let t = normalized_path_token(token);
+    !command_name_token(&t) && Path::new(&t).extension().is_some_and(|ext| !ext.is_empty())
+}
+
+/// True when a word in prose or parentheses is a file, or a path under a known top-level folder.
+fn prose_path_token(token: &str) -> bool {
+    let t = normalized_path_token(token);
+    file_path_token(&t)
+        || REPO_PATH_PREFIXES
+            .iter()
+            .any(|prefix| t.starts_with(prefix))
+}
+
+/// True when the first token of a clause is a path: any file, or anything with a `/`.
+fn dependency_path_token(token: &str) -> bool {
+    file_path_token(token) || token.contains('/')
 }
 
 /// Splits a list item on commas and ` and ` not inside parentheses.
@@ -198,7 +318,7 @@ fn depth_zero_clauses(item: &str) -> Vec<String> {
         .collect()
 }
 
-/// File paths named inside `(...)` on a dependency list item, for example `also a.rs, b.rs`.
+/// Paths named inside `(...)` on a dependency list item, for example `also a.rs, crates/b`.
 fn parenthetical_path_tokens(item: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut depth = 0i32;
@@ -219,8 +339,9 @@ fn parenthetical_path_tokens(item: &str) -> Vec<String> {
                     for fragment in inner.split(',') {
                         for word in fragment.split_whitespace() {
                             let word = word.trim_end_matches(',');
-                            if pathish_list_token(word) {
-                                out.push(word.to_string());
+                            let token = list_item_word_token(word);
+                            if prose_path_token(&token) {
+                                out.push(token);
                                 break;
                             }
                         }
@@ -247,12 +368,12 @@ fn list_item_word_token(word: &str) -> String {
         .to_string()
 }
 
-/// File paths in `item` that contain `/` and a file extension, anywhere in the line.
-fn slash_file_path_tokens(item: &str) -> Vec<String> {
+/// Files with a `/` and known repo directories, anywhere in the item text.
+fn slash_path_tokens(item: &str) -> Vec<String> {
     let mut out = Vec::new();
     for word in item.split_whitespace() {
         let token = list_item_word_token(word);
-        if token.contains('/') && Path::new(&token).extension().is_some() {
+        if token.contains('/') && prose_path_token(&token) {
             out.push(token);
         }
     }
@@ -269,7 +390,7 @@ fn item_lists_multiple_paths(item: &str) -> bool {
         }
     }
     path_count += parenthetical_path_tokens(item).len();
-    path_count = path_count.max(slash_file_path_tokens(item).len());
+    path_count = path_count.max(slash_path_tokens(item).len());
     path_count > 1
 }
 
@@ -280,6 +401,9 @@ fn push_path_existence_error(
     path: &str,
     exists: &dyn Fn(&str) -> bool,
 ) {
+    if command_name_token(path) {
+        return;
+    }
     if !path.contains('/') && Path::new(path).extension().is_none() {
         errors.push(format!(
             "{file}:{line}: `{path}` is not a repo-root relative path"
@@ -603,16 +727,48 @@ fn check_agents(text: &str) -> Vec<String> {
     errors
 }
 
+/// Lines in a block that count toward the soft length limit.
+/// List items under `# Implementations` are omitted; a command registry may list many files.
+fn block_lines_for_length_warning(block: &Block) -> usize {
+    let mut in_implementations = false;
+    let mut skipping_impl_item = false;
+    let mut count = 0usize;
+    for line in &block.lines {
+        let t = line.trim();
+        if t.is_empty() {
+            skipping_impl_item = false;
+            count += 1;
+            continue;
+        }
+        if let Some(name) = t.strip_prefix("# ") {
+            in_implementations = name.trim().eq_ignore_ascii_case("Implementations");
+            skipping_impl_item = false;
+            count += 1;
+            continue;
+        }
+        if in_implementations && t.starts_with("- ") {
+            skipping_impl_item = true;
+            continue;
+        }
+        if in_implementations && skipping_impl_item && list_item_continuation(line) {
+            continue;
+        }
+        skipping_impl_item = false;
+        count += 1;
+    }
+    count
+}
+
 /// Warnings for doc blocks longer than the soft limit; these never fail the check.
 fn long_block_warnings(file: &str, blocks: &[Block]) -> Vec<String> {
     blocks
         .iter()
-        .filter(|b| b.lines.len() > LONG_BLOCK_LINES)
+        .filter(|b| block_lines_for_length_warning(b) > LONG_BLOCK_LINES)
         .map(|b| {
+            let n = block_lines_for_length_warning(b);
             format!(
                 "docs-check: warning: {file}:{} block has {} lines",
-                b.start,
-                b.lines.len()
+                b.start, n
             )
         })
         .collect()
@@ -894,6 +1050,90 @@ pub fn check_doc_standard_markdown(
     errors
 }
 
+/// The shot catalog file header must list `e2e_session.rs` when `app_for` calls `private_config`.
+fn check_shot_catalog_e2e_session_dependency(rel: &str, text: &str) -> Vec<String> {
+    if rel != SHOT_CATALOG_RS {
+        return Vec::new();
+    }
+    if !text.contains("crate::e2e_session::") {
+        return Vec::new();
+    }
+    let blocks = parse_blocks(text);
+    let deps_section = blocks.iter().find_map(|block| {
+        sections(block)
+            .into_iter()
+            .find(|s| s.name == "Dependencies")
+    });
+    let deps_text: String = deps_section
+        .as_ref()
+        .map(|s| {
+            s.items
+                .iter()
+                .map(|(_, t)| t.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let line_no = deps_section
+        .and_then(|s| s.items.first().map(|(n, _)| *n))
+        .unwrap_or(1);
+    if deps_text.contains(E2E_SESSION_RS) {
+        return Vec::new();
+    }
+    vec![format!(
+        "docs-check: {rel}:{line_no}: file header # Dependencies must list {E2E_SESSION_RS} (`private_config`)"
+    )]
+}
+
+/// The `submit_sheet_text` dependency note must name `graphic.add` and the one-point text rule.
+fn check_sheet_text_tool_submit_note(rel: &str, text: &str) -> Vec<String> {
+    if rel != SHEET_TEXT_TOOL_RS {
+        return Vec::new();
+    }
+    let source_lines: Vec<&str> = text.lines().collect();
+    for block in parse_blocks(text) {
+        let idx = block.after_line.saturating_sub(1);
+        let Some(line) = source_lines.get(idx) else {
+            continue;
+        };
+        if !line.contains("fn submit_sheet_text") {
+            continue;
+        }
+        let deps_section = sections(&block)
+            .into_iter()
+            .find(|s| s.name == "Dependencies");
+        let deps_text: String = deps_section
+            .as_ref()
+            .map(|s| {
+                s.items
+                    .iter()
+                    .map(|(_, t)| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let line_no = deps_section
+            .and_then(|s| s.items.first().map(|(n, _)| *n))
+            .unwrap_or(block.start);
+        let prefix = format!("docs-check: {rel}:{line_no}:");
+        let mut errors = Vec::new();
+        if !deps_text.contains("graphic.add") {
+            errors.push(format!(
+                "{prefix} submit_sheet_text dependency note must name `graphic.add`"
+            ));
+        }
+        if !deps_text.contains("one point") {
+            errors.push(format!(
+                "{prefix} submit_sheet_text dependency note must say a text graphic has one point"
+            ));
+        }
+        return errors;
+    }
+    vec![format!(
+        "docs-check: {rel}: submit_sheet_text doc block not found"
+    )]
+}
+
 /// Entry point: runs the six checks; `--static` skips (5), `--write-ratchet` rewrites the counts.
 pub fn run(args: &[String]) -> Result<(), String> {
     let root = crate::root()?;
@@ -924,6 +1164,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for (rel, text) in &files {
         let blocks = parse_blocks(text);
         errors.extend(check_paths(rel, &blocks, &exists));
+        errors.extend(check_shot_catalog_e2e_session_dependency(rel, text));
+        errors.extend(check_sheet_text_tool_submit_note(rel, text));
         for warning in long_block_warnings(rel, &blocks) {
             eprintln!("{warning}");
         }
@@ -935,6 +1177,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         errors.push(message);
     }
     if let Err(message) = crate::wcag_doc::check(&root) {
+        errors.push(message);
+    }
+    if let Err(message) = crate::doc_cosim_interface::check(&root) {
         errors.push(message);
     }
     if let Err(message) = crate::doc_cosim_protocol::check(&root) {
@@ -1014,6 +1259,71 @@ mod tests {
         move |p| known.contains(&p)
     }
 
+    #[test]
+    fn adjacent_inner_and_outer_doc_lines_are_two_blocks() {
+        let text = fx("|//! Module header.\n\
+             |//! # Dependencies\n\
+             |//! - crates/geom/src/view.rs\n\
+             |/// Transmission-line impedance models for printed traces.\n\
+             |pub mod impedance {}");
+        let blocks = parse_blocks(&text);
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].lines.iter().any(|l| l.contains("view.rs")));
+        assert!(
+            blocks[1]
+                .lines
+                .iter()
+                .any(|l| l.contains("Transmission-line"))
+        );
+    }
+
+    #[test]
+    fn last_dependency_item_excludes_following_outer_doc_text() -> Result<(), String> {
+        let text = fx("|//! # Dependencies\n\
+             |//! - crates/geom/src/view.rs\n\
+             |/// Transmission-line impedance models for printed traces.\n\
+             |pub mod impedance {}");
+        let inner = parse_blocks(&text)
+            .into_iter()
+            .find(|b| b.lines.iter().any(|l| l.starts_with("# Dependencies")))
+            .ok_or("expected inner dependency block")?;
+        let deps = sections(&inner);
+        let section = deps
+            .iter()
+            .find(|s| s.name == "Dependencies")
+            .ok_or("expected Dependencies section")?;
+        if section.items.len() != 1 {
+            return Err(format!(
+                "expected one dependency item, got {}",
+                section.items.len()
+            ));
+        }
+        let (_, item) = &section.items[0];
+        if !item.contains("view.rs") || item.contains("Transmission-line") {
+            return Err(format!(
+                "dependency item must not include outer doc text: {item:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn following_item_retains_its_own_doc_block() -> Result<(), String> {
+        let text = fx("|//! # Dependencies\n\
+             |//! - crates/geom/src/view.rs\n\
+             |/// Transmission-line impedance models for printed traces.\n\
+             |pub mod impedance {}");
+        let blocks = parse_blocks(&text);
+        let outer = blocks
+            .iter()
+            .find(|b| b.lines.iter().any(|l| l.contains("Transmission-line")))
+            .ok_or("expected outer doc block after dependency list")?;
+        if outer.lines.len() != 1 || outer.lines[0].contains("view.rs") {
+            return Err("outer block should only contain the mod doc line".into());
+        }
+        Ok(())
+    }
+
     fn traits_of(file: &str, text: &str) -> Vec<TraitDef> {
         find_traits(file, &fx(text))
     }
@@ -1072,6 +1382,113 @@ mod tests {
         );
         let text = fx("|//! # Dependencies\n|//! - Cargo.toml\n");
         assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&["Cargo.toml"])).is_empty());
+    }
+
+    #[test]
+    fn sections_joins_wrapped_list_item_lines() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs matches\n|//!   the board (`crates/a/src/two.rs`).\n",
+        );
+        let blocks = parse_blocks(&text);
+        assert_eq!(blocks.len(), 1);
+        let mut deps_items = Vec::new();
+        for section in sections(&blocks[0]) {
+            if section.name == "Dependencies" {
+                deps_items = section.items;
+                break;
+            }
+        }
+        assert_eq!(deps_items.len(), 1);
+        assert!(deps_items[0].1.contains("crates/a/src/two.rs"));
+    }
+
+    #[test]
+    fn unindented_paragraph_after_blank_stays_outside_list_item() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs\n|//!\n|//! See also crates/a/src/two.rs.\n",
+        );
+        let blocks = parse_blocks(&text);
+        let deps_items = sections(&blocks[0])
+            .into_iter()
+            .find(|s| s.name == "Dependencies")
+            .map(|s| s.items)
+            .unwrap_or_default();
+        assert_eq!(deps_items.len(), 1);
+        assert!(!deps_items[0].1.contains("crates/a/src/two.rs"));
+        assert_eq!(deps_items[0].1, "crates/a/src/one.rs");
+    }
+
+    #[test]
+    fn indented_second_paragraph_reports_missing_path() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs\n|//!\n|//!   also crates/a/src/gone.rs.\n",
+        );
+        let blocks = parse_blocks(&text);
+        let deps_items = sections(&blocks[0])
+            .into_iter()
+            .find(|s| s.name == "Dependencies")
+            .map(|s| s.items)
+            .unwrap_or_default();
+        assert_eq!(deps_items.len(), 1);
+        assert!(deps_items[0].1.contains("crates/a/src/gone.rs"));
+        let bad = check_paths("f.rs", &blocks, &exists_in(&["crates/a/src/one.rs"]));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line") || bad[0].contains("does not exist"));
+    }
+
+    #[test]
+    fn dependency_item_blank_line_then_paragraph_with_path_reports_no_error() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs\n|//!\n|//! See also crates/a/src/two.rs for wiring.\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs", "crates/a/src/two.rs"]),
+        );
+        assert!(
+            bad.is_empty(),
+            "paragraph after a blank line must not merge into the dependency item: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn wrapped_list_lines_without_blank_line_stay_joined_and_checked() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs matches\n|//!   crates/a/src/two.rs in prose.\n",
+        );
+        let blocks = parse_blocks(&text);
+        let deps_items = sections(&blocks[0])
+            .into_iter()
+            .find(|s| s.name == "Dependencies")
+            .map(|s| s.items)
+            .unwrap_or_default();
+        assert_eq!(deps_items.len(), 1);
+        assert!(deps_items[0].1.contains("crates/a/src/two.rs"));
+        let bad = check_paths("f.rs", &blocks, &exists_in(&["crates/a/src/one.rs"]));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn a_path_on_a_wrapped_dependency_line_is_checked() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/a/src/one.rs matches the board\n|//!   (`crates/a/src/gone.rs`, y up).\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line") || bad[0].contains("does not exist"));
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs", "crates/a/src/gone.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
     }
 
     #[test]
@@ -1134,6 +1551,94 @@ mod tests {
     }
 
     #[test]
+    fn command_names_in_a_parenthetical_are_not_reported_as_paths() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - crates/engine/src/lib.rs commands (`track.add`, `zone.place`, `graphic.add`)\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/engine/src/lib.rs"]),
+        );
+        assert!(
+            bad.is_empty(),
+            "engine command ids in parentheses must not count as extra paths: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn comma_separated_command_names_on_a_dependency_line_are_not_paths() {
+        let text = fx("|//!\n|//! # Dependencies\n|//! - `track.add`, `zone.place`\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+        assert!(
+            bad.is_empty(),
+            "command names must not be treated as file paths: {bad:?}"
+        );
+    }
+
+    #[test]
+    fn missing_build_sh_on_dependency_line_is_reported() {
+        let text = fx("|//! # Dependencies\n|//! - build.sh\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("build.sh") && m.contains("does not exist"))
+        );
+    }
+
+    #[test]
+    fn missing_gen_py_notes_txt_and_logo_png_on_dependency_lines_are_reported() {
+        for name in ["gen.py", "notes.txt", "logo.png"] {
+            let text = fx(&format!("|//! # Dependencies\n|//! - {name}\n"));
+            let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+            assert_eq!(bad.len(), 1, "{name}: {bad:?}");
+            assert!(
+                bad[0].contains(name) && bad[0].contains("does not exist"),
+                "{name}: {:?}",
+                bad[0]
+            );
+        }
+    }
+
+    #[test]
+    fn existing_build_sh_gen_py_notes_txt_logo_png_on_dependency_lines_pass() {
+        const CASES: &[(&str, &[&str])] = &[
+            ("build.sh", &["build.sh"]),
+            ("gen.py", &["gen.py"]),
+            ("notes.txt", &["notes.txt"]),
+            ("logo.png", &["logo.png"]),
+        ];
+        for (name, known) in CASES {
+            let text = fx(&format!("|//! # Dependencies\n|//! - {name}\n"));
+            let ok = check_paths("f.rs", &parse_blocks(&text), &exists_in(known));
+            assert!(ok.is_empty(), "{name}: {ok:?}");
+        }
+    }
+
+    #[test]
+    fn track_add_and_zone_place_are_not_reported_as_missing_paths() {
+        for name in ["track.add", "zone.place"] {
+            assert!(
+                command_name_token(name),
+                "{name} should stay classified as a command id"
+            );
+        }
+        let text = fx("|//! # Dependencies\n|//! - track.add\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+        assert!(
+            bad.is_empty(),
+            "bare command id on a dependency line must not be a missing path: {bad:?}"
+        );
+        let text = fx("|//! # Dependencies\n|//! - zone.place\n");
+        let bad = check_paths("f.rs", &parse_blocks(&text), &exists_in(&[]));
+        assert!(
+            bad.is_empty(),
+            "bare command id on a dependency line must not be a missing path: {bad:?}"
+        );
+    }
+
+    #[test]
     fn paths_inside_parentheses_on_a_dependency_line_are_reported() {
         let text = fx(
             "|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/ui_kit/section.rs (also form_row.rs, button.rs)\n",
@@ -1181,6 +1686,180 @@ mod tests {
         );
         assert_eq!(bad.len(), 1);
         assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn a_directory_and_file_joined_in_prose_on_a_dependency_line_are_reported() {
+        let text = fx("|//! # Dependencies\n|//! - crates/doc with crates/doc/model.rs\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/doc", "crates/doc/model.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:2") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn a_directory_inside_parentheses_on_a_dependency_line_is_reported() {
+        let text = fx("|//! # Dependencies\n|//! - crates/foo/src/main.rs (also crates/bar)\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/foo/src/main.rs", "crates/bar"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:2") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn prose_after_one_path_with_a_sentence_period_is_accepted() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/geom/src/lib.rs Point type for all position calculations.\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/geom/src/lib.rs"]),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn a_command_name_in_prose_after_one_path_is_accepted() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/ui-egui/src/layers_tree.rs uses net.rename in the panel.\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/ui-egui/src/layers_tree.rs"]),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn slashed_prose_such_as_i_o_after_one_path_is_accepted() {
+        let text =
+            fx("|//! # Dependencies\n|//! - crates/io/src/lib.rs buffers for I/O and streaming.\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/io/src/lib.rs"]),
+        );
+        assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn two_non_crates_paths_on_one_dependency_line_are_reported() {
+        let text = fx(
+            "|//!\n|//! # Dependencies\n|//! - .github/workflows/ci.yml, .github/workflows/nightly.yml\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&[".github/workflows/ci.yml", ".github/workflows/nightly.yml"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn two_changes_paths_on_one_dependency_line_are_reported() {
+        let text =
+            fx("|//!\n|//! # Dependencies\n|//! - .changes/README.md, .changes/TEMPLATE.md\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&[".changes/README.md", ".changes/TEMPLATE.md"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:3") && m.contains("one path per line"))
+        );
+    }
+
+    #[test]
+    fn two_ci_paths_on_one_dependency_line_are_reported() {
+        for item in [
+            "ci/coverage.json, ci/coverage-baseline.json",
+            "ci/coverage.json and ci/coverage-baseline.json",
+            "ci/coverage.json with ci/coverage-baseline.json",
+            "ci/coverage.json (also ci/coverage-baseline.json)",
+        ] {
+            let text = fx(&format!("|//! # Dependencies\n|//! - {item}\n"));
+            let bad = check_paths(
+                "f.rs",
+                &parse_blocks(&text),
+                &exists_in(&["ci/coverage.json"]),
+            );
+            assert_eq!(bad.len(), 1, "{item}");
+            assert!(bad[0].contains("one path per line"), "{item}");
+        }
+    }
+
+    #[test]
+    fn a_second_path_not_written_from_the_repo_root_is_reported() {
+        let text = fx(
+            "|//! # Dependencies\n|//! - crates/ui-egui/src/library.rs (also ui_kit/button.rs)\n",
+        );
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/ui-egui/src/library.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn two_directories_under_an_unlisted_folder_are_reported() {
+        let text = fx("|//! # Dependencies\n|//! - research/sources, research/notes\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["research/sources"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn a_crate_path_and_site_path_on_one_dependency_line_are_reported() {
+        let text =
+            fx("|//! # Dependencies\n|//! - crates/a/src/one.rs, site/src/data/features.yaml\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/one.rs", "site/src/data/features.yaml"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("one path per line"));
+    }
+
+    #[test]
+    fn a_site_directory_inside_parentheses_on_a_dependency_line_is_reported() {
+        let text = fx("|//! # Dependencies\n|//! - crates/foo/src/main.rs (also site/src/data)\n");
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/foo/src/main.rs", "site/src/data"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(
+            bad.iter()
+                .all(|m| m.contains("f.rs:2") && m.contains("one path per line"))
+        );
     }
 
     #[test]
@@ -1351,6 +2030,91 @@ mod tests {
         let short = fx("|/// line\n|pub fn f() {}");
         assert!(long_block_warnings("f.rs", &parse_blocks(&short)).is_empty());
         assert!(check_paths("f.rs", &parse_blocks(&text), &exists_in(&[])).is_empty());
+    }
+
+    #[test]
+    fn a_newcomer_with_a_long_implementations_list_gets_no_length_warning() {
+        let mut body = String::from("|/// Registry.\n|///\n|/// # Implementations\n");
+        for i in 0..30 {
+            body.push_str(&format!("|/// - crates/a/src/f{i}.rs\n"));
+        }
+        body.push_str("|pub fn commands() {}");
+        let text = fx(&body);
+        assert!(long_block_warnings("f.rs", &parse_blocks(&text)).is_empty());
+    }
+
+    #[test]
+    fn a_newcomer_with_long_prose_still_gets_the_warning() {
+        let long = format!(
+            "|/// Summary.\n{}\n|pub fn f() {{}}",
+            (0..16)
+                .map(|n| format!("|/// prose line {n}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let warnings = long_block_warnings("f.rs", &parse_blocks(&fx(&long)));
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("block has 17 lines"));
+    }
+
+    #[test]
+    fn a_newcomer_with_a_missing_path_in_that_list_still_fails_the_check() {
+        let body = "|/// Registry.\n|///\n|/// # Implementations\n\
+            |/// - crates/a/src/good.rs\n|/// - crates/a/src/missing.rs\n|pub fn commands() {}";
+        let text = fx(body);
+        assert!(long_block_warnings("f.rs", &parse_blocks(&text)).is_empty());
+        let bad = check_paths(
+            "f.rs",
+            &parse_blocks(&text),
+            &exists_in(&["crates/a/src/good.rs"]),
+        );
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains("crates/a/src/missing.rs"));
+    }
+
+    #[test]
+    fn a_newcomer_sees_e2e_session_in_the_shot_catalog_header() -> Result<(), String> {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(SHOT_CATALOG_RS))
+            .map_err(|e| format!("{SHOT_CATALOG_RS}: {e}"))?;
+        let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &text);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("\n"))
+        }
+    }
+
+    #[test]
+    fn a_newcomer_is_told_when_the_shot_catalog_header_omits_e2e_session() {
+        let body = "|//! Headless renders.\n|//!\n|//! # Dependencies\n|//! - crates/ui-egui/src/shots/mod.rs\n\
+            |fn app_for() { let _ = crate::e2e_session::private_config(\"x\"); }\n";
+        let bad = check_shot_catalog_e2e_session_dependency(SHOT_CATALOG_RS, &fx(body));
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].contains(E2E_SESSION_RS));
+    }
+
+    #[test]
+    fn a_newcomer_sees_graphic_add_and_one_point_in_the_sheet_text_tool_note() -> Result<(), String>
+    {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let text = std::fs::read_to_string(root.join(SHEET_TEXT_TOOL_RS))
+            .map_err(|e| format!("{SHEET_TEXT_TOOL_RS}: {e}"))?;
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &text);
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(bad.join("\n"))
+        }
+    }
+
+    #[test]
+    fn a_newcomer_is_told_when_the_sheet_text_dependency_note_is_incomplete() {
+        let body = "|/// Place the typed note at the stored spot.\n|///\n|/// # Dependencies\n\
+            |/// - crates/engine/src/lib.rs\n|pub(crate) fn submit_sheet_text() {}";
+        let bad = check_sheet_text_tool_submit_note(SHEET_TEXT_TOOL_RS, &fx(body));
+        assert_eq!(bad.len(), 2);
+        assert!(bad.iter().all(|m| m.contains("submit_sheet_text")));
     }
 
     #[test]

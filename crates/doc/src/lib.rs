@@ -618,6 +618,17 @@ impl Component {
             .field(BOM_EXCLUDE_FIELD)
             .is_some_and(|v| v.eq_ignore_ascii_case("yes"))
     }
+    /// True when a `DNP` or `exclude from bom` property marks the part left off assembly.
+    pub fn field_marks_left_off(&self) -> bool {
+        self.fields.iter().any(|f| {
+            let name = f.key.to_lowercase();
+            (name == "dnp" || name == "exclude from bom")
+                && matches!(
+                    f.value.trim().to_lowercase().as_str(),
+                    "yes" | "y" | "true" | "x" | "dnp" | "1"
+                )
+        })
+    }
     /// True when the part is included in placement exports (variants may still omit it).
     pub fn in_placement(&self) -> bool {
         self.include_in_placement && !self.is_bare_pad()
@@ -4395,7 +4406,9 @@ impl ObjectGroup {
 /// chosen set of components is marked do not populate.
 ///
 /// # Rules
-/// - `omitted_parts` keys must appear in `dnp` and pass `OmittedPartRecord::valid`.
+/// - Each `omitted_parts` record must pass `OmittedPartRecord::valid`.
+/// - Keys are checked against components when the project validates.
+/// - `Project::prune_variant_component_refs` drops stale or dangling entries.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Variant {
     /// Variant name, unique within the project.
@@ -4416,6 +4429,10 @@ pub struct Variant {
     pub footprints: Vec<FootprintOverride>,
 }
 impl Variant {
+    /// True when this build leaves the component unpopulated (variant list or part property).
+    pub fn leaves_component_off(&self, component: &Component) -> bool {
+        self.dnp.contains(&component.id) || component.field_marks_left_off()
+    }
     fn valid(&self) -> bool {
         !self.name.trim().is_empty()
             && self.name.len() <= 64
@@ -4425,7 +4442,7 @@ impl Variant {
             && self
                 .omitted_parts
                 .iter()
-                .all(|(id, rec)| self.dnp.contains(id) && rec.valid())
+                .all(|(id, rec)| *id != 0 && rec.valid())
             && self.footprints.len() <= 512
             && self.footprints.iter().all(|o| {
                 !o.footprint.trim().is_empty() && o.footprint.len() <= 128 && o.component != 0
@@ -5959,12 +5976,39 @@ impl Project {
                 .iter()
                 .any(|f| f.id == id && f.locked.unwrap_or(false))
     }
-    /// Drop group members and lock entries whose object was deleted, and
-    /// dissolve groups left with fewer than two members. Runs after every
-    /// engine command so deletes never leave dangling ids.
+    /// Drop variant DNP lists, omitted-part notes and footprint swaps that no
+    /// longer name a component, and notes on parts this build still populates.
+    pub fn prune_variant_component_refs(&mut self) {
+        let component_ids: BTreeSet<Id> = self.components.iter().map(|c| c.id).collect();
+        for variant in &mut self.variants {
+            variant.dnp.retain(|id| component_ids.contains(id));
+            variant
+                .footprints
+                .retain(|row| component_ids.contains(&row.component));
+            let drop_note: Vec<Id> = variant
+                .omitted_parts
+                .keys()
+                .filter(|id| {
+                    self.components
+                        .iter()
+                        .find(|c| c.id == **id)
+                        .is_none_or(|c| !variant.leaves_component_off(c))
+                })
+                .copied()
+                .collect();
+            for id in drop_note {
+                variant.omitted_parts.remove(&id);
+            }
+        }
+    }
+    /// Drop group members and lock entries whose object was deleted, dissolve
+    /// groups left with fewer than two members, and prune variant refs for
+    /// deleted components. Runs after every engine command so deletes never
+    /// leave dangling ids.
     pub fn prune_object_refs(&mut self) {
         self.prune_probes();
         self.prune_assumptions();
+        self.prune_variant_component_refs();
         if self.object_groups.is_empty()
             && self.locked_objects.is_empty()
             && self.constraints.is_empty()
@@ -7452,6 +7496,14 @@ impl Project {
                         .into(),
                 );
             }
+            for id in v.omitted_parts.keys() {
+                let Some(c) = self.components.iter().find(|c| c.id == *id) else {
+                    return Err("omitted part notes name an unknown component".into());
+                };
+                if !v.leaves_component_off(c) {
+                    return Err("omitted part notes belong on parts this build leaves off".into());
+                }
+            }
         }
         if self.pin_matrix.len() > 78 {
             return Err("pin matrix overrides cover at most 78 cells".into());
@@ -7567,15 +7619,6 @@ impl Project {
                     || !field_keys.insert(f.key.as_str())
                 {
                     return Err("invalid component field".into());
-                }
-                if f.key == EXPECTED_READING_FIELD
-                    && component_is_test_point(c)
-                    && parse_expected_reading_volts(&f.value).is_err()
-                {
-                    return Err(format!(
-                        "{} {} is not a voltage in volts",
-                        c.reference, EXPECTED_READING_FIELD
-                    ));
                 }
             }
             if let Some(part_id) = c.part

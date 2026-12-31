@@ -8,6 +8,8 @@
 //! Local rules: changes apply at once and are saved with the other preferences when the
 //! window saves its state. Done and Escape only close the dialog. Reset to defaults puts
 //! back the settings of the tab in view and never deletes a saved connection or its key.
+//! On Assistant it also keeps assistants the person disconnected and does not turn on
+//! availability to AI apps when that checkbox was off.
 //! Text comes from the catalog (`prefs.*` in `crates/text/strings/en.json`).
 //!
 //! # Dependencies
@@ -188,6 +190,7 @@ impl App {
     ///
     /// # Rules
     /// - Saved assistant connections and their keys are kept.
+    /// - On Assistant, `ai_apps_left_out` and `connect_ai_apps` stay as they were.
     ///
     /// # Do not
     /// - Touch a setting that is not on the tab in view.
@@ -243,15 +246,17 @@ impl App {
                 self.keymap_notice = t!("prefs.keys.reset_done");
             }
             TAB_ASSISTANT => {
+                let connect_ai_apps = p.connect_ai_apps;
+                let ai_apps_left_out = p.ai_apps_left_out.clone();
                 p.assistant_enabled = fresh.assistant_enabled;
                 p.assistant_mode = fresh.assistant_mode;
                 p.assistant_turn_limit = fresh.assistant_turn_limit;
                 p.assistant_always_allow.clear();
                 p.assistant_modes.clear();
                 p.let_agents_connect = fresh.let_agents_connect;
-                p.connect_ai_apps = fresh.connect_ai_apps;
-                p.ai_apps_left_out.clear();
                 p.ai_apps_announced.clear();
+                p.connect_ai_apps = connect_ai_apps;
+                p.ai_apps_left_out = ai_apps_left_out;
             }
             _ => {}
         }

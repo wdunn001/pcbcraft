@@ -793,6 +793,155 @@ mod tests {
         Some(&rest[..end])
     }
 
+    fn svg_line_attr<'a>(line: &'a str, name: &'a str) -> Option<&'a str> {
+        let needle = format!("{name}=\"");
+        let start = line.find(&needle)? + needle.len();
+        let rest = &line[start..];
+        let end = rest.find('"')?;
+        Some(&rest[..end])
+    }
+
+    fn parse_raster_path_d_rings(d: &str) -> Result<Vec<Vec<Point>>, String> {
+        let tokens: Vec<&str> = d.split_whitespace().collect();
+        let mut rings = Vec::new();
+        let mut ring = Vec::new();
+        let mut index = 0usize;
+        while index < tokens.len() {
+            match tokens[index] {
+                "M" => {
+                    if !ring.is_empty() {
+                        rings.push(std::mem::take(&mut ring));
+                    }
+                    index += 1;
+                    if index + 1 >= tokens.len() {
+                        return Err("path data ended after M".into());
+                    }
+                    let x: f64 = tokens[index]
+                        .parse()
+                        .map_err(|_| "path coordinate".to_string())?;
+                    index += 1;
+                    let y: f64 = tokens[index]
+                        .parse()
+                        .map_err(|_| "path coordinate".to_string())?;
+                    ring.push(Point::new(x, y));
+                    index += 1;
+                }
+                "L" => {
+                    index += 1;
+                    if index + 1 >= tokens.len() {
+                        return Err("path data ended after L".into());
+                    }
+                    let x: f64 = tokens[index]
+                        .parse()
+                        .map_err(|_| "path coordinate".to_string())?;
+                    index += 1;
+                    let y: f64 = tokens[index]
+                        .parse()
+                        .map_err(|_| "path coordinate".to_string())?;
+                    ring.push(Point::new(x, y));
+                    index += 1;
+                }
+                "Z" => {
+                    if !ring.is_empty() {
+                        rings.push(std::mem::take(&mut ring));
+                    }
+                    index += 1;
+                }
+                command => return Err(format!("unsupported path command {command}")),
+            }
+        }
+        if !ring.is_empty() {
+            rings.push(ring);
+        }
+        Ok(rings)
+    }
+
+    /// Copper at a board point after applying the exported SVG elements in document order.
+    fn svg_document_copper_at(
+        svg: &str,
+        p: &Project,
+        opts: &RasterOptions,
+        at: Point,
+    ) -> Result<bool, String> {
+        let pt = board_point_in_svg_mm(p, opts, at);
+        let mut copper = false;
+        for line in svg.lines() {
+            if line.starts_with("<path") {
+                let Some(d) = path_d_attribute(line) else {
+                    continue;
+                };
+                let fill = svg_line_attr(line, "fill").unwrap_or("black");
+                if fill == "none" {
+                    continue;
+                }
+                let rings = parse_raster_path_d_rings(d)?;
+                let even_odd = line.contains("fill-rule=\"evenodd\"");
+                let inside = if even_odd {
+                    point_in_even_odd(&rings, pt)
+                } else if let Some(ring) = rings.first() {
+                    point_in_polygon_ring(ring, pt)
+                } else {
+                    false
+                };
+                if inside {
+                    copper = fill == "black";
+                }
+            } else if line.starts_with("<circle") {
+                let fill = svg_line_attr(line, "fill").unwrap_or("black");
+                if fill == "none" {
+                    continue;
+                }
+                let cx: f64 = svg_line_attr(line, "cx")
+                    .ok_or_else(|| "circle without cx".to_string())?
+                    .parse()
+                    .map_err(|_| "circle cx".to_string())?;
+                let cy: f64 = svg_line_attr(line, "cy")
+                    .ok_or_else(|| "circle without cy".to_string())?
+                    .parse()
+                    .map_err(|_| "circle cy".to_string())?;
+                let r: f64 = svg_line_attr(line, "r")
+                    .ok_or_else(|| "circle without r".to_string())?
+                    .parse()
+                    .map_err(|_| "circle r".to_string())?;
+                if pt.distance(Point::new(cx, cy)) <= r {
+                    copper = fill == "black";
+                }
+            }
+        }
+        Ok(copper)
+    }
+
+    fn even_odd_host_painted_before_inner_pour(
+        svg: &str,
+        p: &Project,
+        opts: &RasterOptions,
+    ) -> bool {
+        let probe = board_point_in_svg_mm(p, opts, Point::new(20.0, 15.0));
+        let host = svg
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("fill-rule=\"evenodd\""));
+        let inner = svg.lines().enumerate().find(|(_, line)| {
+            if !(line.starts_with("<path") && line.contains("fill=\"black\"")) {
+                return false;
+            }
+            if line.contains("fill-rule=\"evenodd\"") {
+                return false;
+            }
+            let Some(d) = path_d_attribute(line) else {
+                return false;
+            };
+            parse_raster_path_d_rings(d)
+                .ok()
+                .and_then(|rings| rings.into_iter().next())
+                .is_some_and(|ring| point_in_polygon_ring(&ring, probe))
+        });
+        match (host, inner) {
+            (Some((host_index, _)), Some((inner_index, _))) => host_index < inner_index,
+            _ => false,
+        }
+    }
+
     /// True when a white filled path repeats a hole subpath already cut by even-odd fill.
     fn even_odd_svg_has_redundant_white_hole_paths(svg: &str) -> bool {
         let even_odd_paths: Vec<&str> = svg
@@ -1452,11 +1601,18 @@ mod tests {
             !even_odd_svg_has_redundant_white_hole_paths(&svg),
             "nested pours must not paint white paths over even-odd holes"
         );
-        let shapes = layer_shapes(&p, FabLayer::CopperTop)?.shapes;
+        assert!(
+            even_odd_host_painted_before_inner_pour(&svg, &p, &opts),
+            "the host pour must be painted before the inner zone in the SVG"
+        );
+        assert!(
+            svg_document_copper_at(&svg, &p, &opts, inside_cutout)?,
+            "the inner zone stays copper in the exported SVG paint order"
+        );
         assert_eq!(
             pixel_at_board(&img, &p, &opts, inside_cutout) < 128,
-            svg_export_copper_at(&shapes, &p, &opts, inside_cutout),
-            "the inner zone matches between PNG and SVG export"
+            svg_document_copper_at(&svg, &p, &opts, inside_cutout)?,
+            "the inner zone matches between PNG and the SVG file"
         );
         Ok(())
     }
