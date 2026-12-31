@@ -10827,29 +10827,7 @@ fn apply_component_updates(
             component.sourcing = next;
         }
         if let Some(field) = entry.field.clone() {
-            let existing = component.fields.iter().position(|f| f.key == field.key);
-            match (&field.value, existing) {
-                (Some(value), Some(index)) => {
-                    component.fields[index].value = value.clone();
-                }
-                (Some(value), None) => {
-                    if component.fields.len() >= 32 {
-                        return Err(Error::Invalid(
-                            "a component carries at most 32 fields".into(),
-                        ));
-                    }
-                    component.fields.push(ComponentField {
-                        key: field.key,
-                        value: value.clone(),
-                    });
-                }
-                (None, Some(index)) => {
-                    component.fields.remove(index);
-                }
-                (None, None) => {
-                    return Err(Error::Invalid("component has no such field".into()));
-                }
-            }
+            set_component_field(component, &field.key, field.value.as_deref())?;
         }
     }
     let mut refs = std::collections::BTreeSet::new();

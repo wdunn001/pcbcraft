@@ -5256,10 +5256,10 @@ pub fn bom_rows_grouped(
             entry.distributor_pns.insert(distributor_pn);
         }
         entry.references.push(c.reference.clone());
+        entry.component_ids.push(c.id);
     }
-    let lines = build_bom_lines(groups);
-    let mut dnp_lines = build_bom_lines(dnp_groups);
-    attach_omitted_part_fields(p, variant, &mut dnp_lines);
+    let lines = build_bom_lines(groups, variant, false);
+    let dnp_lines = build_bom_lines(dnp_groups, variant, true);
     let part_count = lines
         .iter()
         .fold(0usize, |acc, line| acc.saturating_add(line.quantity));
@@ -5274,18 +5274,26 @@ pub fn bom_rows_grouped(
 #[derive(Default)]
 struct BomGroup {
     references: Vec<String>,
+    component_ids: Vec<u64>,
     manufacturer: String,
     distributor_pns: BTreeSet<String>,
 }
 
 fn build_bom_lines(
     groups: BTreeMap<(String, String, String, Vec<String>, String), BomGroup>,
+    variant: Option<&Variant>,
+    attach_omit_fields: bool,
 ) -> Vec<BomLine> {
     let mut lines: Vec<BomLine> = Vec::new();
     for ((value, footprint, mpn, property_values, _), group) in groups {
         let mut references = group.references;
         references.sort_by(|a, b| natural_key(a, b));
         let quantity = references.len();
+        let (omit_reason, omit_first_value, omit_risk) = if attach_omit_fields {
+            omitted_part_strings(variant, &group.component_ids)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
         lines.push(BomLine {
             references,
             quantity,
@@ -5295,38 +5303,32 @@ fn build_bom_lines(
             mpn,
             distributor_pns: group.distributor_pns.into_iter().collect(),
             property_values,
-            omit_reason: String::new(),
-            omit_first_value: String::new(),
-            omit_risk: String::new(),
+            omit_reason,
+            omit_first_value,
+            omit_risk,
         });
     }
     lines
 }
 
-fn attach_omitted_part_fields(p: &Project, variant: Option<&Variant>, lines: &mut [BomLine]) {
+fn omitted_part_strings(
+    variant: Option<&Variant>,
+    component_ids: &[u64],
+) -> (String, String, String) {
     let Some(v) = variant else {
-        return;
+        return (String::new(), String::new(), String::new());
     };
-    for line in lines {
-        let Some(reference) = line.references.first() else {
-            continue;
-        };
-        let Some(c) = p.components.iter().find(|c| &c.reference == reference) else {
-            continue;
-        };
-        let Some(rec) = v.omitted_parts.get(&c.id) else {
-            continue;
-        };
-        if let Some(reason) = rec.reason.as_deref() {
-            line.omit_reason = reason.to_string();
-        }
-        if let Some(first) = rec.first_value.as_deref() {
-            line.omit_first_value = first.to_string();
-        }
-        if let Some(risk) = rec.risk.as_deref() {
-            line.omit_risk = risk.to_string();
-        }
-    }
+    let Some(id) = component_ids.first() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let Some(rec) = v.omitted_parts.get(id) else {
+        return (String::new(), String::new(), String::new());
+    };
+    (
+        rec.reason.clone().unwrap_or_default(),
+        rec.first_value.clone().unwrap_or_default(),
+        rec.risk.clone().unwrap_or_default(),
+    )
 }
 
 fn natural_key(a: &str, b: &str) -> std::cmp::Ordering {

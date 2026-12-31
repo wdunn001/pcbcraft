@@ -1933,6 +1933,23 @@ pub(crate) fn canvas_marks_of(app: &App, output: &egui::FullOutput, rgb: [u8; 3]
     out
 }
 
+/// Runs one engine command on the shared session without refreshing the app view.
+///
+/// Stories use this to mimic another client changing the design while the UI
+/// still holds an older revision.
+pub(crate) fn edit_session_without_refresh(
+    app: &App,
+    command: &str,
+    params: serde_json::Value,
+) -> Result<(), String> {
+    app.session
+        .lock()
+        .map_err(|_| "session is busy".to_owned())?
+        .execute(command, params, None)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Sorted entry names in the real settings folder when the environment names one.
 pub(crate) fn real_settings_names() -> Result<Option<Vec<String>>, String> {
     let folder = match pcbcraft_engine::user_config::UserConfig::from_environment().folder() {

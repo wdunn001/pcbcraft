@@ -490,6 +490,9 @@ impl Entry {
 /// (exact part number, package, name), a part held by two sources once.
 /// An empty query leaves the list as it is.
 ///
+/// # Rules
+/// - A part record of the project never hides the card of a shop or library with the same number.
+///
 /// # Dependencies
 /// - crates/ui-egui/src/library_rank.rs
 /// - crates/library/src/listing_search.rs
@@ -686,7 +689,6 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                 let part = parts.iter().find(|p| p.id == *id);
                 let source_ref = id.to_string();
                 let mpn = part.map(|p| p.mpn.as_str()).unwrap_or("");
-                let manufacturer = part.map(|p| p.manufacturer.as_str()).unwrap_or("");
                 let description = part.map(|p| p.category.as_str()).unwrap_or("");
                 let package = part.map(|p| p.footprint.as_str()).unwrap_or("");
                 found_for(
@@ -695,7 +697,9 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                         source_id: "part-record",
                         source_ref: &source_ref,
                         mpn,
-                        manufacturer,
+                        // A named maker would merge the shop's card into this one, and a
+                        // record's card cannot place the part. The rank never reads the maker.
+                        manufacturer: "",
                         description,
                         package,
                     },
@@ -1998,7 +2002,7 @@ impl App {
             icon,
             self.muted(),
         );
-        self.paint_card_text(
+        let _ = self.paint_card_text(
             ui,
             rect,
             thumb.right() + 12.0,
@@ -2007,6 +2011,7 @@ impl App {
             &source,
             false,
             false,
+            None,
             None,
             &meta,
             None,
@@ -2672,6 +2677,12 @@ impl App {
     /// a star and an Add to project button on hover.
     fn dock_card(&mut self, ui: &mut egui::Ui, card: &Card) {
         let facts = self.card_facts(ui, card);
+        let record_badge_tip = match card {
+            Card::Record(id) => self
+                .project_part_record(*id)
+                .map(Self::part_record_badge_tip),
+            _ => None,
+        };
         let update_badge = match card {
             Card::Project(d) if self.symbol_has_online_update(&d.name) => {
                 Some(t!("library.dock.online_update.badge"))
@@ -2879,7 +2890,7 @@ impl App {
             child.add(egui::Spinner::new().size(12.0).color(self.muted()));
         }
         let used = t!("library.dock.used", count = self.card_used_count(card));
-        self.paint_card_text(
+        let record_badge_pill = self.paint_card_text(
             ui,
             rect,
             thumb.right() + 12.0,
@@ -2889,6 +2900,7 @@ impl App {
             facts.outside,
             facts.imported,
             update_badge.as_deref().map(|text| (text, badge_ink)),
+            record_badge_tip.as_deref(),
             &facts.meta,
             Some(used.as_str()),
             facts.licence.clone().into_iter(),
@@ -2998,6 +3010,11 @@ impl App {
                     .on_hover_text(t!("library.dock.online_update.badge.tip")),
                 _ => row.on_hover_text(t!("library.dock.pick.tip")),
             };
+        }
+        if let (Some(pill), Some(tip)) = (record_badge_pill, record_badge_tip.as_ref()) {
+            let pill_response =
+                ui.interact(pill, id.with("record-verify-pill"), egui::Sense::hover());
+            pill_response.on_hover_text(tip);
         }
         if let Some(picked) = crate::ui_kit::menu::context(&response, "library-card", || {
             use crate::ui_kit::menu::{Item, Menu};
@@ -3217,10 +3234,11 @@ impl App {
         outside: bool,
         imported: bool,
         badge: Option<(&str, Color32)>,
+        badge_tip: Option<&str>,
         meta: &str,
         used_count: Option<&str>,
         extra_lines: impl Iterator<Item = String>,
-    ) {
+    ) -> Option<Rect> {
         let accent = self.accent();
         let painter = ui.painter_at(rect);
         let text_width = (rect.right() - 12.0 - text_left).max(40.0);
@@ -3274,6 +3292,7 @@ impl App {
         } else {
             badge.map(|(text, ink)| (text.to_owned(), ink, ink.gamma_multiply(0.8)))
         };
+        let mut record_badge_pill = None;
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
             let beside = text_left + source_width + 6.0;
@@ -3297,6 +3316,9 @@ impl App {
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
+                if badge_tip.is_some() && !imported && !outside {
+                    record_badge_pill = Some(pill);
+                }
             }
         }
         y += line_height + 1.0;
@@ -3348,6 +3370,7 @@ impl App {
                 y += h + 1.0;
             }
         }
+        record_badge_pill
     }
 
     /// Star or unstar one built-in generator or series row by its saved key.
@@ -4321,7 +4344,7 @@ mod online_card_key_tests {
 
 #[cfg(test)]
 mod ranked_record_tests {
-    use super::{Card, Entry, ranked};
+    use super::{Card, Entry, PartResult, ranked};
     use pcbcraft_library::{
         FootprintSource, MpnSource, PackageFamily, PackageKey, Part, Verification,
     };
@@ -4393,5 +4416,38 @@ mod ranked_record_tests {
         let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
         let ordered = ranked("microcontroller", cards, &parts);
         assert_eq!(record_id(&ordered[0]), Some(2));
+    }
+
+    #[test]
+    fn a_part_record_does_not_hide_the_distributor_card_of_the_same_part() {
+        let parts = vec![stub_part(1, "NE555", "Texas Instruments", "timer")];
+        let offer = PartResult {
+            source: "Shop".to_owned(),
+            mpn: "NE555".to_owned(),
+            manufacturer: "Texas Instruments".to_owned(),
+            description: String::new(),
+            kind: String::new(),
+            distributor: "Shop".to_owned(),
+            sku: "1-NE555".to_owned(),
+            stock: 10,
+            price_breaks: vec![],
+            lifecycle: String::new(),
+            datasheet_url: String::new(),
+            product_url: String::new(),
+            retrieved_at: 0,
+            package: String::new(),
+        };
+        let cards = vec![
+            Entry::Part(Card::Record(1)),
+            Entry::Part(Card::Online(Box::new(offer), String::new())),
+        ];
+        let ordered = ranked("ne555", cards, &parts);
+        assert_eq!(ordered.len(), 2, "both cards stay in the list");
+        assert!(
+            ordered
+                .iter()
+                .any(|e| matches!(e, Entry::Part(Card::Online(..)))),
+            "the distributor's card can still be picked to place the part again"
+        );
     }
 }

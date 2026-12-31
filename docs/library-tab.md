@@ -132,10 +132,11 @@ button, Add distributor key, which opens that page.
 
 With a key stored and its switch on, the part search in the dock also asks that distributor after you pause typing. Its cards are listed first
 and name it as their source, with the distributor's part number, stock and the first price break.
-Every part in an answer has its own card. A Digi-Key product sold under several part numbers, for
-example in different packaging, has one card for each, and the placed part keeps the number on the card
-you picked. A Digi-Key search lists at most 50 cards, and every product keeps one before further part
-numbers fill the rest.
+Every part in an answer has its own card, and keeps it after the part is placed, so the same card
+places it again. A Digi-Key product sold under several part numbers, for example in different
+packaging, has one card for each, and the placed part keeps the number on the card you picked. A
+Digi-Key search lists at most 50 cards, and every product keeps one before further part numbers fill
+the rest.
 
 - With no key stored the dock builds no distributor source and shows no error.
 - Answers are kept on disk in the app's own cache folder, each with the date it was taken, and the
