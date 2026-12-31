@@ -88,7 +88,7 @@ mod library_sources;
 mod library_workspace;
 mod machine_library;
 mod minimap;
-mod modifiers;
+pub(crate) mod modifiers;
 mod multi_pad;
 mod net_class_si;
 mod nets;

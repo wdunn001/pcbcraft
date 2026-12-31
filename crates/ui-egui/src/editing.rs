@@ -224,10 +224,7 @@ impl App {
             return Some(around(h.position, h.diameter / 2.0));
         }
         if let Some(t) = b.texts.iter().find(|t| t.id == id) {
-            let width = t.size * 0.6 * t.text.chars().count().max(1) as f64;
-            let corners = [(0.0, 0.0), (width, 0.0), (width, t.size), (0.0, t.size)]
-                .map(|(x, y)| t.position.offset(Point::new(x, y).rotate(t.rotation)));
-            return bounds_of_points(&corners);
+            return bounds_of_points(&self.text_box(t));
         }
         if let Some(f) = b.fiducials.iter().find(|f| f.id == id) {
             return Some(around(f.position, f.diameter / 2.0));

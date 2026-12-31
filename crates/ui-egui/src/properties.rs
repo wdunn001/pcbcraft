@@ -648,10 +648,20 @@ impl App {
     /// Any other selected object (track, via, zone, text, label): a GENERAL section with
     /// its detail rows, then the object's own controls drawn by the caller.
     pub(crate) fn object_general(&mut self, ui: &mut egui::Ui, id: Id) {
-        let rows = object_detail_rows(&self.project, id);
+        let label = self.project.board.texts.iter().any(|t| t.id == id);
+        // A board label has its own editors in place of the read-only rows.
+        let rows = if label {
+            Vec::new()
+        } else {
+            object_detail_rows(&self.project, id)
+        };
         let title = t!("board.inspector.selected_object");
         let caption = t!("board.inspector.stable_id_id", id = id);
         self.properties_header(ui, &title, &caption);
+        if label {
+            self.board_text_controls(ui, id);
+            return;
+        }
         section(
             ui,
             "general",

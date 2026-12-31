@@ -32,6 +32,7 @@ mod authoring;
 pub mod board3d;
 mod board_check;
 mod board_side;
+mod board_text_panel;
 mod board_visibility;
 mod bom_export;
 mod bottom_sheet;
@@ -1718,6 +1719,8 @@ pub struct App {
     drag_offset: Point,
     /// The last drag preview, by revision, dragged object and position.
     drag_cache: Option<(u64, Id, Point, Project)>,
+    /// Corners of each board label as last painted, from its anchor.
+    text_boxes: std::cell::RefCell<std::collections::BTreeMap<Id, [Point; 4]>>,
     cursor: Option<Point>,
     /// Grid-step pointer on the board tab when the person routes without a mouse.
     key_cursor: Option<Point>,
@@ -2713,6 +2716,7 @@ impl App {
             symbol_resize: None,
             drag_offset: Point::default(),
             drag_cache: None,
+            text_boxes: Default::default(),
             cursor: None,
             key_cursor: None,
             layout_board_key_id: None,
@@ -4099,6 +4103,11 @@ impl App {
                 self.run(
                     "footprint.rotate",
                     json!({"id":id,"degrees":f.rotation+90.0}),
+                );
+            } else if let Some(t) = self.project.board.texts.iter().find(|t| t.id == id) {
+                self.run(
+                    "text.rotate",
+                    json!({"id":id,"degrees":(t.rotation+90.0) % 360.0}),
                 );
             }
         }

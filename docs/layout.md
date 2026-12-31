@@ -151,6 +151,10 @@ Where items cover each other, click the same spot again to step to the next one 
 - Zone outlines stay put; poured copper is worked out from the current board when it is shown or checked, so it follows moved pads and tracks without moving the outline. Teardrops at a moved pad are removed.
 - When no path exists without crossing another net, the track stays where it was. The command result lists it in `unfollowed`, and the ratsnest and Findings show the open net.
 
+## Silkscreen labels
+
+Click anywhere on the words to pick a label, and drag to move it. Properties change its words, letter height, angle and whether it prints on the top or the bottom silkscreen. R turns it a quarter turn.
+
 ## Turning and flipping the view
 
 The view buttons turn the board a quarter turn at a time and show it from the top or the bottom. Everything on the board moves with it, including silkscreen labels, drawn words, package text and reference pictures. Text reads mirrored when you see its face from behind, as it would on the made board. Part references, values and pad numbers stay upright so they can always be read. Back silkscreen labels are written to Gerber files mirrored, so they read correctly from below.

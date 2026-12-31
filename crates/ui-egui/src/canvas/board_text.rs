@@ -44,6 +44,8 @@ pub(super) struct Placement {
 }
 
 /// Paint `text` lying on the board as `at` says, seen through `camera`.
+///
+/// Returns the screen corners of the painted box, in order round it.
 pub(super) fn paint(
     painter: &egui::Painter,
     rect: Rect,
@@ -52,7 +54,7 @@ pub(super) fn paint(
     text: &str,
     font: FontId,
     color: Color32,
-) {
+) -> [Pos2; 4] {
     let galley = painter.layout_no_wrap(text.to_owned(), font, color);
     let size = galley.size();
     let (sine, cosine) = at.angle.to_radians().sin_cos();
@@ -69,6 +71,13 @@ pub(super) fn paint(
         Hold::Center => (0.0, 0.0),
     };
     let center = camera.screen(at.anchor, rect) + along * (size.x * dx) + up * (size.y * dy);
+    let (half_wide, half_high) = (along * (size.x / 2.0), up * (size.y / 2.0));
+    let quad = [
+        center - half_wide - half_high,
+        center + half_wide - half_high,
+        center + half_wide + half_high,
+        center - half_wide + half_high,
+    ];
     let right = if at.back { -along } else { along };
     let down = -up;
     let corner = center - right * (size.x / 2.0) - down * (size.y / 2.0);
@@ -76,7 +85,7 @@ pub(super) fn paint(
         let mut shape = TextShape::new(corner, galley, color);
         shape.angle = right.y.atan2(right.x);
         painter.add(shape);
-        return;
+        return quad;
     }
     // Seen from behind. A text shape cannot mirror, so map its triangles.
     let ctx = painter.ctx();
@@ -95,6 +104,7 @@ pub(super) fn paint(
         vertex.pos = corner + right * vertex.pos.x + down * vertex.pos.y;
     }
     painter.add(Shape::mesh(mesh));
+    quad
 }
 
 impl App {
@@ -107,6 +117,7 @@ impl App {
         p: &Project,
     ) {
         use crate::layer_visibility::SubLayer;
+        let mut boxes = std::collections::BTreeMap::new();
         for t in p.board.texts.iter().filter(|t| {
             self.board_sub_effective_on_layer(t.layer, SubLayer::Text)
                 && self.board_sub_effective_on_layer(t.layer, SubLayer::Silk)
@@ -118,7 +129,7 @@ impl App {
                 self.ink()
             }
             .linear_multiply(self.silk_view_alpha(back));
-            paint(
+            let quad = paint(
                 painter,
                 rect,
                 camera,
@@ -132,7 +143,37 @@ impl App {
                 crate::fonts::scaled(false, (t.size as f32 * camera.zoom).max(1.0)),
                 color,
             );
+            if self.selection().contains(&t.id) {
+                painter.add(Shape::closed_line(
+                    quad.to_vec(),
+                    Stroke::new(1.5, self.accent()),
+                ));
+            }
+            // Kept from the anchor, so a moved label is found before the next paint.
+            boxes.insert(
+                t.id,
+                quad.map(|corner| {
+                    let at = camera.world(corner, rect);
+                    Point::new(at.x - t.position.x, at.y - t.position.y)
+                }),
+            );
         }
+        *self.text_boxes.borrow_mut() = boxes;
+    }
+
+    /// The board corners of a label: where it was last painted, so picking and the
+    /// selection box cover the words as the font set them.
+    ///
+    /// # Rules
+    /// - Before the first paint the box is the stroke font's, as the fabrication
+    ///   files draw the label.
+    pub(crate) fn text_box(&self, t: &pcbcraft_doc::BoardText) -> [Point; 4] {
+        if let Some(corners) = self.text_boxes.borrow().get(&t.id) {
+            return corners.map(|c| t.position.offset(c));
+        }
+        let width = t.size * 0.6 * t.text.chars().count().max(1) as f64;
+        [(0.0, 0.0), (width, 0.0), (width, t.size), (0.0, t.size)]
+            .map(|(x, y)| t.position.offset(Point::new(x, y).rotate(t.rotation)))
     }
 }
 

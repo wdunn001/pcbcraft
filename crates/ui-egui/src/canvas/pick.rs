@@ -35,10 +35,6 @@ impl App {
                 && local.y >= lo.y - margin
                 && local.y <= hi.y + margin
         };
-        let inside_box = |origin: Point, rotation: f64, points: &[Point]| {
-            let local = Point::new(pos.x - origin.x, pos.y - origin.y).rotate(rotation);
-            inside_local(local, points)
-        };
         let mut found: Vec<Id> = board
             .footprints
             .iter()
@@ -106,13 +102,13 @@ impl App {
                 .texts
                 .iter()
                 .filter(|t| {
-                    // The anchor is the lower left of the first letter.
-                    let width = t.size * 0.6 * t.text.chars().count().max(1) as f64;
-                    inside_box(
-                        t.position,
-                        t.rotation,
-                        &[Point::new(0.0, 0.0), Point::new(width, t.size)],
-                    )
+                    let corners = self.text_box(t);
+                    let mut ring = corners.to_vec();
+                    ring.push(corners[0]);
+                    polygon_contains(&corners, pos)
+                        || ring
+                            .windows(2)
+                            .any(|s| near(segment_distance(pos, s[0], s[1])))
                 })
                 .map(|t| t.id),
         );
