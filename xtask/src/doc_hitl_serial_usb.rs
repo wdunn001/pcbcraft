@@ -149,12 +149,12 @@ fn check_text(text: &str) -> Vec<String> {
     );
     need(
         &mut errors,
-        !text.contains("USB syscalls"),
+        !folded.contains("usb syscalls"),
         "must not claim native USB syscalls in version one",
     );
     need(
         &mut errors,
-        !text.contains("Chrome 63"),
+        !folded.contains("chrome 63"),
         "must not repeat the wrong Chrome 63 WebSerial version",
     );
     errors
@@ -200,13 +200,57 @@ mod tests {
     }
 
     #[test]
-    fn usb_syscalls_fail() -> Result<(), String> {
-        let sample = format!("{} USB syscalls", sample_adr_pins());
+    fn usb_syscalls_reports_phrase_in_any_letter_case() -> Result<(), String> {
+        let sample = format!("{} usb SYSCALLS", sample_adr_pins());
         let errs = check_text(&sample);
         if errs.iter().any(|e| e.contains("USB syscalls")) {
             Ok(())
         } else {
             Err(format!("expected USB syscalls error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn usb_syscalls_reports_phrase_wrapped_across_line_break() -> Result<(), String> {
+        let sample = format!("{} USB\nsyscalls", sample_adr_pins());
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("USB syscalls")) {
+            Ok(())
+        } else {
+            Err(format!("expected USB syscalls error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn chrome_63_reports_phrase_in_any_letter_case() -> Result<(), String> {
+        let sample = format!("{} chrome 63", sample_adr_pins());
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("Chrome 63")) {
+            Ok(())
+        } else {
+            Err(format!("expected Chrome 63 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn chrome_63_reports_phrase_wrapped_across_line_break() -> Result<(), String> {
+        let sample = format!("{} Chrome\n63", sample_adr_pins());
+        let errs = check_text(&sample);
+        if errs.iter().any(|e| e.contains("Chrome 63")) {
+            Ok(())
+        } else {
+            Err(format!("expected Chrome 63 error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn current_decision_record_still_passes_check() -> Result<(), String> {
+        let text = read(&crate::root()?, ADR)?;
+        let errs = check_text(&text);
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("\n"))
         }
     }
 

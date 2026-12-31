@@ -31,6 +31,8 @@ The app also adds the entry by itself each time it starts, to every assistant fo
 disconnected in that window. This gives an assistant the command only; window access stays off
 until it is turned on. Preferences, Assistant, **Make PCBCraft available to AI apps on this
 computer** turns this off and takes the entries out. A development build never does it.
+Resetting the Assistant tab in Preferences does not clear that disconnect list or turn this
+checkbox on when it was off.
 
 From a terminal:
 

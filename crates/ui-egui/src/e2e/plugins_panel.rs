@@ -267,3 +267,60 @@ fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     );
     Ok(())
 }
+
+fn multi_template_export_button_center(
+    ctx: &egui::Context,
+    app: &mut App,
+    label: &str,
+) -> Result<egui::Pos2, String> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == label
+            {
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) {
+                    return Ok(center);
+                }
+            }
+        }
+    }
+    Err(format!("the export button {label} is not visible"))
+}
+
+#[test]
+fn a_newcomer_reads_what_a_named_export_button_writes() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let (_registry_dir, registry) = isolated_registry_two_templates()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let at = multi_template_export_button_center(
+        &ctx,
+        &mut app,
+        "Export Comma-separated pin map for spreadsheets",
+    )?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, "pin-map.csv")?,
+        "hovering a multi-template export button must name the output file, not repeat the label"
+    );
+    Ok(())
+}

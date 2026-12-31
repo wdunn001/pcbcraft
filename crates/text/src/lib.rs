@@ -2692,6 +2692,24 @@ fn inspector(ui: &mut egui::Ui) {
     }
 
     #[test]
+    fn about_close_tip_french_uses_infinitive() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert_eq!(
+            french.get("about.close.tip"),
+            "Fermer la fenêtre À propos et revenir à la conception."
+        );
+    }
+
+    #[test]
+    fn rules_dialog_done_tip_french_uses_infinitive() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert_eq!(
+            french.get("rules.dialog.done.tip"),
+            "Fermer cette fenêtre de règles et revenir à la conception."
+        );
+    }
+
+    #[test]
     fn translated_close_tooltips_name_about_rules_window_and_design() -> Result<(), String> {
         struct LocaleCheck {
             tag: &'static str,

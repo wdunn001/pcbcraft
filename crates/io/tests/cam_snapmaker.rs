@@ -314,7 +314,20 @@ fn snapmaker_drill_on_a_board_with_no_holes_is_refused() -> Result<(), String> {
     let plain = drill_gcode(&p, &options, &mill_profile(&s))?;
     assert_eq!(plain.len(), 1);
     let err = snapmaker_files(plain, &s).err().ok_or("expected refusal")?;
-    assert!(err.contains("spindle"), "{err}");
+    assert!(err.contains("no holes to drill"), "{err}");
+    assert!(!err.contains("spindle"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn snapmaker_finalize_still_refuses_when_spindle_never_starts_for_other_input() -> Result<(), String>
+{
+    let s = settings(A350T)?;
+    let err = snapmaker_finalize("G0 X1 Y1\nM5\n", &s)
+        .err()
+        .ok_or("expected refusal")?;
+    assert!(err.contains("never starts the spindle"), "{err}");
+    assert!(!err.contains("no holes to drill"), "{err}");
     Ok(())
 }
 

@@ -320,15 +320,95 @@ fn size(value: &Value, sent: &[u32]) -> Option<Cited<Span>> {
     })
 }
 
+/// The last index of a `{`…`}` object that starts at `start`, or none when braces do not balance.
+fn balanced_object_end(reply: &str, start: usize) -> Option<usize> {
+    reply.as_bytes().get(start).filter(|b| **b == b'{')?;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    for (offset, ch) in reply[start..].char_indices() {
+        if in_string {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(start + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parse the first JSON object in `text`, trying each `{` that starts a balanced span.
+fn json_object_in(text: &str) -> Option<Value> {
+    let mut from = 0;
+    while let Some(rel) = text[from..].find('{') {
+        let start = from + rel;
+        let Some(end) = balanced_object_end(text, start) else {
+            from = start + 1;
+            continue;
+        };
+        let Some(body) = text.get(start..=end) else {
+            from = start + 1;
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<Value>(body)
+            && value.is_object()
+        {
+            return Some(value);
+        }
+        from = start + 1;
+    }
+    None
+}
+
+/// Bodies of markdown code fences in order, without the fence lines.
+fn fenced_code_bodies(reply: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = reply;
+    while let Some(open) = rest.find("```") {
+        let after_open = &rest[open + 3..];
+        let content = after_open
+            .split_once('\n')
+            .map(|(_, body)| body)
+            .unwrap_or(after_open);
+        if let Some(close) = content.find("```") {
+            let body = content[..close].trim();
+            if !body.is_empty() {
+                out.push(body);
+            }
+            rest = &content[close + 3..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// The JSON object inside an answer that may have words or a code fence around it.
 fn form(reply: &str) -> Result<Value, ReplyError> {
     if reply.len() > MAX_REPLY_BYTES {
         return Err(ReplyError::TooLong);
     }
-    let start = reply.find('{').ok_or(ReplyError::NotAForm)?;
-    let end = reply.rfind('}').ok_or(ReplyError::NotAForm)?;
-    let body = reply.get(start..=end).ok_or(ReplyError::NotAForm)?;
-    serde_json::from_str(body).map_err(|_| ReplyError::NotAForm)
+    for body in fenced_code_bodies(reply) {
+        if let Some(value) = json_object_in(body) {
+            return Ok(value);
+        }
+    }
+    json_object_in(reply).ok_or(ReplyError::NotAForm)
 }
 
 fn take_pins(form: &Value, sent: &[u32], draft: &mut PartDraft) -> Result<(), ReplyError> {

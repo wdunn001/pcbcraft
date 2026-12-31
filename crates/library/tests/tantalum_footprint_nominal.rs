@@ -5,6 +5,9 @@ use pcbcraft_library::{
     generate_footprint, generate_tantalum,
 };
 
+/// IPC-7351 fabrication text prefix for moulded polarised chip capacitors.
+const MOLDED_POLARISED_CAP_FAB_PREFIX: &str = "CAPMP";
+
 const TOL: f64 = 0.01;
 
 fn tantalum_params(body_l: f64, body_w: f64) -> LandPatternParams {
@@ -20,7 +23,7 @@ fn fab_ipc_name(def: &pcbcraft_library::FootprintDefinition) -> Option<&str> {
     def.graphics.iter().find_map(|g| {
         if let Graphic::Text { text, layer, .. } = g
             && layer == "F.Fab"
-            && text.starts_with("CAPC")
+            && text.starts_with(MOLDED_POLARISED_CAP_FAB_PREFIX)
         {
             Some(text.as_str())
         } else {
@@ -62,7 +65,7 @@ fn assert_pad_nominal(
 }
 
 #[test]
-fn every_tantalum_case_matches_ipc_nominal_pads_and_capc_text() -> Result<(), String> {
+fn every_tantalum_case_matches_ipc_nominal_pads_and_polarised_cap_fab_text() -> Result<(), String> {
     let refs: [(&str, f64, f64, f64, f64, f64); 4] = [
         ("A", 3.2, 1.6, 1.35, 1.4, 1.35),
         ("B", 3.5, 2.8, 1.5375, 1.325, 2.35),
@@ -76,13 +79,22 @@ fn every_tantalum_case_matches_ipc_nominal_pads_and_capc_text() -> Result<(), St
             &tantalum_params(body_l, body_w),
         )?;
         assert_pad_nominal(&def, cx, pl, pw)?;
-        let label =
-            fab_ipc_name(&def).ok_or_else(|| format!("case {case} missing CAPC fab text"))?;
+        let label = fab_ipc_name(&def).ok_or_else(|| {
+            format!("case {case} missing {MOLDED_POLARISED_CAP_FAB_PREFIX} fab text")
+        })?;
+        assert!(
+            label.starts_with(MOLDED_POLARISED_CAP_FAB_PREFIX),
+            "case {case} fab text should start with {MOLDED_POLARISED_CAP_FAB_PREFIX}"
+        );
         assert!(
             label.contains('X'),
-            "fab text should follow CAPC metric pattern"
+            "fab text should follow moulded polarised capacitor metric pattern"
         );
         assert!(!label.contains("RESC"), "fab text must not name a resistor");
+        assert!(
+            !label.starts_with("CAPC"),
+            "fab text must not use the unpolarised chip capacitor prefix"
+        );
     }
     Ok(())
 }
@@ -91,9 +103,10 @@ fn every_tantalum_case_matches_ipc_nominal_pads_and_capc_text() -> Result<(), St
 fn generated_tantalum_parts_use_molded_lands_not_resistor_chip() -> Result<(), String> {
     for case in TANTALUM_CASES {
         let part = generate_tantalum(2.2e-6, "10 V", case, POLAR_CAP_PINOUTS[0].id)?;
-        let label = fab_ipc_name(&part.footprint)
-            .ok_or_else(|| format!("case {case} missing CAPC fab text"))?;
-        assert!(label.starts_with("CAPC"));
+        let label = fab_ipc_name(&part.footprint).ok_or_else(|| {
+            format!("case {case} missing {MOLDED_POLARISED_CAP_FAB_PREFIX} fab text")
+        })?;
+        assert!(label.starts_with(MOLDED_POLARISED_CAP_FAB_PREFIX));
     }
     Ok(())
 }

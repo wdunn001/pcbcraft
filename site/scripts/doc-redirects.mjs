@@ -29,7 +29,7 @@ export const useDocRedirects = {
 /** Former reference pages that are no longer published on the site. */
 export const referenceDocRedirects = {
   'reference/overview/': 'reference/menus/',
-  'reference/passive-series/': 'reference/commands/',
+  'reference/passive-series/': 'howto/library/',
   'reference/architecture/': 'guide/getting-started/',
   'reference/platform-providers/': 'reference/settings/',
   'reference/validation/': 'reference/checks/',
