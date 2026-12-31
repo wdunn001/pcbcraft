@@ -334,13 +334,24 @@ lines. The tracker is `wdunn001/pcbcraft`.
 
 ## Seeing UI changes
 
-The nightly workflow captures the desktop UI; to do it locally:
+The nightly job runs `cargo xtask screenshots` under Xvfb and uploads the captures as the
+`screenshots` artifact. Locally, `cargo xtask screenshots --out target/screenshots` needs a
+display and captures every view in `VIEWS` in `xtask/src/lib.rs` (`--sheet PAGE` opens the
+schematic views at that page).
 
-`cargo xtask screenshots --out target/screenshots`
+Site product images use a different path. After `npm ci` in `site/`, run
+`site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
+headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
+output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` with
+`--site-only` to rebuild `site/src/assets/screens/` using the crops in
+`site/src/data/screens.json`. Pass `NAME,NAME` to render only those shots. Each shot uses a
+fresh settings folder and the default dark theme.
 
-The site images come from the same captures. Run `xvfb-run -a -s "-screen 0 1920x1240x24" cargo xtask screenshots --bin target/release/pcbcraft --out target/shots`, then `cd site && npm ci && node scripts/make-screens.mjs --captures ../target/shots`. The crops are listed in `site/src/data/screens.json` and `site/src/data/guide-shots.json`; each run starts the app with an empty settings folder so the dark default theme and the standard layout are used.
-
-Views are listed in `VIEWS` in xtask/src/main.rs.
+User guide images use the same captures and `site/src/data/guide-shots.json`; every
+`source` name there is listed in `site/shots.json`, so `reshoot.sh` output has them all.
+That script runs `make-screens.mjs` with `--site-only`, which skips `site/src/assets/guide/`.
+To refresh the guide crops too, run `node site/scripts/make-screens.mjs --captures DIR`
+without `--site-only` (for example `DIR=target/site-shots` after `reshoot.sh`).
 
 ## Nightly (`nightly.yml`)
 

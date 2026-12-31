@@ -582,9 +582,11 @@ pub struct FeatureEntry {
 }
 
 /// Parses the flat `features.yaml` layout: `- area: x` starts an entry, two-space
-/// `key: value` lines follow, lists are written `[a, b]`.
+/// `key: value` lines follow. Lists are inline `[a, b]` or a block after `key:` with
+/// indented `- item` lines.
 pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
     let mut out: Vec<FeatureEntry> = Vec::new();
+    let mut block_list: Option<&str> = None;
     let unquote = |v: &str| v.trim().trim_matches('"').trim_matches('\'').to_string();
     let list = |v: &str| -> Vec<String> {
         v.trim()
@@ -595,15 +597,72 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             .filter(|x| !x.is_empty())
             .collect()
     };
+    let push_block_item = |entry: &mut FeatureEntry, key: &str, item: &str| {
+        let item = unquote(item);
+        if item.is_empty() {
+            return;
+        }
+        match key {
+            "evidence" => entry.evidence.push(item),
+            "issues" => {
+                if let Ok(n) = item.trim_start_matches('#').parse::<u64>() {
+                    entry.issues.push(n);
+                }
+            }
+            "platforms" => {
+                if let Some((platform, tier)) = item.split_once(':') {
+                    entry
+                        .platforms
+                        .insert(platform.trim().to_string(), tier.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    };
+    let is_entry_field = |raw: &str| -> bool {
+        let Some(rest) = raw.strip_prefix("  ") else {
+            return false;
+        };
+        !rest.starts_with('-') && rest.contains(':')
+    };
     for raw in text.lines() {
         if raw.trim_start().starts_with('#') || raw.trim().is_empty() {
             continue;
+        }
+        if let Some(key) = block_list {
+            let trimmed = raw.trim_start();
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                if !raw.starts_with("- ") {
+                    if let Some(entry) = out.last_mut() {
+                        push_block_item(entry, key, item);
+                    }
+                    continue;
+                }
+            } else if raw.starts_with("    ") && !trimmed.starts_with('-') {
+                if let Some(entry) = out.last_mut() {
+                    match key {
+                        "evidence" => {
+                            if let Some(last) = entry.evidence.last_mut() {
+                                last.push(' ');
+                                last.push_str(trimmed);
+                            }
+                        }
+                        "issues" | "platforms" => {}
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if is_entry_field(raw) || raw.starts_with("- ") {
+                block_list = None;
+            }
         }
         let (starts, body) = match raw.strip_prefix("- ") {
             Some(b) => (true, b),
             None => (false, raw.trim_start()),
         };
         if starts {
+            block_list = None;
             out.push(FeatureEntry::default());
         }
         let Some((key, value)) = body.split_once(':') else {
@@ -623,19 +682,32 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             "status" => entry.status = unquote(value),
             "maturity" => entry.maturity = unquote(value),
             "claim" => entry.claim = unquote(value),
-            "evidence" => entry.evidence = list(value),
+            "evidence" => {
+                if value.trim().is_empty() {
+                    block_list = Some("evidence");
+                } else {
+                    block_list = None;
+                    entry.evidence = list(value);
+                }
+            }
             "issues" => {
-                entry.issues = list(value)
-                    .iter()
-                    .filter_map(|v| v.trim_start_matches('#').parse().ok())
-                    .collect()
+                if value.trim().is_empty() {
+                    block_list = Some("issues");
+                } else {
+                    block_list = None;
+                    entry.issues = list(value)
+                        .iter()
+                        .filter_map(|v| v.trim_start_matches('#').parse().ok())
+                        .collect();
+                }
             }
             "platforms" => {
-                for item in list(value) {
-                    if let Some((platform, tier)) = item.split_once(':') {
-                        entry
-                            .platforms
-                            .insert(platform.trim().to_string(), tier.trim().to_string());
+                if value.trim().is_empty() {
+                    block_list = Some("platforms");
+                } else {
+                    block_list = None;
+                    for item in list(value) {
+                        push_block_item(entry, "platforms", &item);
                     }
                 }
             }

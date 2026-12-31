@@ -8332,7 +8332,7 @@ struct VariantDnpParams {
 /// Parameters of `variant.set_omitted_part`: record or clear metadata for one DNP part.
 ///
 /// # Rules
-/// - The component must already be unpopulated on the variant.
+/// - The component must already be unpopulated on the variant, including via a DNP property.
 /// - Absent fields leave that slice unchanged; blank or null clears it.
 ///
 /// # Dependencies
@@ -24521,16 +24521,16 @@ fn run_command_part_20(
         "variant.set_omitted_part" => {
             let a: VariantOmittedPartParams = parse(params)?;
             let name = a.name.trim();
-            if !p.components.iter().any(|c| c.id == a.component) {
+            let Some(c) = p.components.iter().find(|c| c.id == a.component) else {
                 return Err(Error::Invalid(format!(
                     "no component has id {}",
                     a.component
                 )));
-            }
+            };
             let Some(v) = p.variants.iter_mut().find(|v| v.name == name) else {
                 return Err(Error::Invalid(format!("no variant named {name}")));
             };
-            if !v.dnp.contains(&a.component) {
+            if !v.leaves_component_off(c) {
                 return Err(Error::Invalid(
                     "the part must be left off this build before you record a reason".into(),
                 ));
@@ -35067,6 +35067,45 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn variant_omitted_part_notes_accept_a_dnp_property_without_variant_dnp() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"yes"}),
+            None,
+        )?;
+        s.execute("variant.create", json!({"name":"Bench"}), None)?;
+        assert!(
+            s.execute(
+                "variant.set_omitted_part",
+                json!({"name":"Bench","component":r1,"reason":"factory option"}),
+                None,
+            )
+            .is_ok(),
+            "a DNP property is enough to record a reason"
+        );
+        let csv = pcbcraft_io::bom_artifact_csv(
+            &s.project,
+            &[],
+            Some("Bench"),
+            pcbcraft_io::BomDnp::List,
+        )
+        .map_err(Error::Invalid)?;
+        assert!(
+            csv.contains("factory option"),
+            "the grouped bill prints the reason from the property-marked part"
+        );
+        Ok(())
+    }
+    #[test]
     fn deleting_a_component_clears_its_variant_dnp_and_omitted_part() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s
@@ -35100,6 +35139,39 @@ mod tests {
         assert!(
             s.project.variants[0].omitted_parts.is_empty(),
             "deleting the component clears its leave-off note"
+        );
+        Ok(())
+    }
+    #[test]
+    fn variant_omitted_part_note_is_dropped_when_dnp_property_is_cleared() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"yes"}),
+            None,
+        )?;
+        s.execute("variant.create", json!({"name":"Bench"}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"Bench","component":r1,"reason":"factory option"}),
+            None,
+        )?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"no"}),
+            None,
+        )?;
+        assert!(
+            s.project.variants[0].omitted_parts.is_empty(),
+            "clearing the DNP property drops its omitted-part note"
         );
         Ok(())
     }

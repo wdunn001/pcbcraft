@@ -4056,7 +4056,6 @@ name = "pcbcraft-io"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "gerber_parser",
  "gltf",
  "image",
  "ipc2581",
@@ -4081,6 +4080,20 @@ dependencies = [
  "truck-meshalgo",
  "truck-stepio",
  "ureq",
+]
+
+[[package]]
+name = "pcbcraft-io-gerber-checks"
+version = "0.1.0"
+dependencies = [
+ "gerber_parser",
+ "pcbcraft-doc",
+ "pcbcraft-engine",
+ "pcbcraft-geom",
+ "pcbcraft-io",
+ "pcbcraft-library",
+ "pcbcraft-testkit",
+ "serde_json",
 ]
 
 [[package]]

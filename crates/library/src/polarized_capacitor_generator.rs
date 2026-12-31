@@ -14,8 +14,9 @@
 //! # Do not
 //! - Guess voltage rating or pick a pinout when the caller did not name one.
 
-use crate::footprint_check::expand_courtyard_to_fit;
-use crate::footprint_generate::{LandPatternDensity, LandPatternParams, generate_footprint};
+use crate::footprint_generate::{
+    LandPatternDensity, LandPatternParams, expand_courtyard_to_fit, generate_footprint,
+};
 use crate::passive_series::{PassiveKind, value_code};
 use crate::pin_pad_map::{auto_fill, validate_pin_pad_map};
 use crate::{
@@ -31,8 +32,8 @@ const GENERIC_KEYWORD: &str = "generic generated";
 const PLUS_MARK_ARM_MM: f64 = 0.35;
 /// Silk stroke width for the plus mark.
 const PLUS_MARK_STROKE_MM: f64 = 0.2;
-/// Gap from the positive pad copper edge to the inner end of the horizontal stroke.
-const PLUS_MARK_PAD_CLEARANCE_MM: f64 = 0.21;
+/// Gap from the fabrication body edge to the inner end of the plus arms.
+const PLUS_MARK_BODY_CLEARANCE_MM: f64 = 0.21;
 
 /// Which polarized capacitor generator card is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,10 +228,17 @@ fn normalize_voltage_rating(text: &str) -> Result<String, String> {
 }
 
 fn voltage_slug(text: &str) -> Result<String, String> {
-    let slug: String = text
+    let mut slug: String = text
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
         .collect();
+    if slug
+        .chars()
+        .last()
+        .is_some_and(|c| c.eq_ignore_ascii_case(&'v'))
+    {
+        slug.pop();
+    }
     if slug.is_empty() {
         return Err("voltage rating must include a number".into());
     }
@@ -289,6 +297,25 @@ fn value_label_farads(value: f64) -> String {
     }
 }
 
+fn fab_bounds(footprint: &FootprintDefinition) -> Option<(f64, f64, f64, f64)> {
+    const FAB: &str = "F.Fab";
+    for graphic in &footprint.graphics {
+        if let Graphic::Rectangle {
+            start, end, layer, ..
+        } = graphic
+            && layer == FAB
+        {
+            return Some((
+                start.x.min(end.x),
+                start.y.min(end.y),
+                start.x.max(end.x),
+                start.y.max(end.y),
+            ));
+        }
+    }
+    None
+}
+
 fn apply_positive_mark(
     footprint: &mut FootprintDefinition,
     positive_pad: &str,
@@ -299,12 +326,19 @@ fn apply_positive_mark(
         .find(|p| p.number == positive_pad)
         .ok_or_else(|| "footprint is missing the positive pad".to_string())?;
     let (cx, cy) = (pad.position.x, pad.position.y);
+    let mark_offset = PLUS_MARK_BODY_CLEARANCE_MM + PLUS_MARK_ARM_MM;
     let half_w = pad.size.x / 2.0;
-    let mark_offset = PLUS_MARK_PAD_CLEARANCE_MM + PLUS_MARK_ARM_MM;
-    let mark_x = if cx >= 0.0 {
-        cx + half_w + mark_offset
+    let pad_outer_x = if cx >= 0.0 { cx + half_w } else { cx - half_w };
+    let mark_x = if let Some((min_x, _, max_x, _)) = fab_bounds(footprint) {
+        if cx >= 0.0 {
+            (max_x + mark_offset).max(pad_outer_x + mark_offset)
+        } else {
+            (min_x - mark_offset).min(pad_outer_x - mark_offset)
+        }
+    } else if cx >= 0.0 {
+        pad_outer_x + mark_offset
     } else {
-        cx - half_w - mark_offset
+        pad_outer_x - mark_offset
     };
     footprint.graphics.push(Graphic::Line {
         start: Point::new(mark_x, cy - PLUS_MARK_ARM_MM),
@@ -512,6 +546,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sixteen_volt_part_name_has_one_v_suffix() -> Result<(), String> {
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert!(part.generic_name.contains("16V"), "{}", part.generic_name);
+        assert!(!part.generic_name.contains("16VV"), "{}", part.generic_name);
+        let tant = generate_tantalum(2.2e-6, "16 V", "A", POLAR_CAP_PINOUTS[0].id)?;
+        assert!(tant.generic_name.contains("16V"), "{}", tant.generic_name);
+        assert!(!tant.generic_name.contains("16VV"), "{}", tant.generic_name);
+        Ok(())
+    }
+
+    #[test]
     fn the_part_name_includes_the_pinout_so_two_choices_stay_distinct() -> Result<(), String> {
         let a = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
         let b = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[1].id)?;
@@ -521,12 +566,111 @@ mod tests {
         Ok(())
     }
 
+    const BODY_INSET_MM: f64 = 0.05;
+
+    fn fab_inner(footprint: &FootprintDefinition) -> Option<(Point, Point)> {
+        const FAB: &str = "F.Fab";
+        for graphic in &footprint.graphics {
+            if let Graphic::Rectangle {
+                start, end, layer, ..
+            } = graphic
+                && layer == FAB
+            {
+                let min = Point::new(start.x.min(end.x), start.y.min(end.y));
+                let max = Point::new(start.x.max(end.x), start.y.max(end.y));
+                let inner_min = Point::new(min.x + BODY_INSET_MM, min.y + BODY_INSET_MM);
+                let inner_max = Point::new(max.x - BODY_INSET_MM, max.y - BODY_INSET_MM);
+                if inner_min.x < inner_max.x && inner_min.y < inner_max.y {
+                    return Some((inner_min, inner_max));
+                }
+            }
+        }
+        None
+    }
+
+    fn silk_plus_segments(footprint: &FootprintDefinition) -> Vec<(Point, Point)> {
+        const SILK: &str = "F.SilkS";
+        let mut lines = Vec::new();
+        for graphic in &footprint.graphics {
+            if let Graphic::Line {
+                start, end, layer, ..
+            } = graphic
+                && layer == SILK
+            {
+                lines.push((*start, *end));
+            }
+        }
+        for i in 0..lines.len() {
+            for j in (i + 1)..lines.len() {
+                if segments_form_plus_sign(lines[i], lines[j]) {
+                    return vec![lines[i], lines[j]];
+                }
+            }
+        }
+        vec![]
+    }
+
+    fn segments_form_plus_sign(a: (Point, Point), b: (Point, Point)) -> bool {
+        let (a0, a1) = a;
+        let (b0, b1) = b;
+        let dxa = a1.x - a0.x;
+        let dya = a1.y - a0.y;
+        let dxb = b1.x - b0.x;
+        let dyb = b1.y - b0.y;
+        let ax = dxa.abs();
+        let ay = dya.abs();
+        let bx = dxb.abs();
+        let by = dyb.abs();
+        if !((ax > ay && bx < by) || (ay > ax && by < bx)) {
+            return false;
+        }
+        let denom = dxa * dyb - dya * dxb;
+        if denom.abs() < 1e-9 {
+            return false;
+        }
+        let t = ((b0.x - a0.x) * dyb - (b0.y - a0.y) * dxb) / denom;
+        let u = ((b0.x - a0.x) * dya - (b0.y - a0.y) * dxa) / denom;
+        (0.12..=0.88).contains(&t) && (0.12..=0.88).contains(&u)
+    }
+
+    fn point_in_rect(p: Point, min: Point, max: Point) -> bool {
+        p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y
+    }
+
+    fn plus_mark_hidden_under_body(footprint: &FootprintDefinition) -> bool {
+        let Some((inner_min, inner_max)) = fab_inner(footprint) else {
+            return false;
+        };
+        let segments = silk_plus_segments(footprint);
+        if segments.len() != 2 {
+            return true;
+        }
+        segments.iter().any(|(a, b)| {
+            point_in_rect(*a, inner_min, inner_max) && point_in_rect(*b, inner_min, inner_max)
+        })
+    }
+
     fn footprint_errors(part: &GeneratedPolarCap) -> Vec<String> {
         check_footprint(&part.footprint)
             .into_iter()
             .filter(|f| f.severity == FindingSeverity::Error)
             .map(|f| f.code.clone())
             .collect()
+    }
+
+    #[test]
+    fn every_electrolytic_plus_mark_sits_outside_the_body() -> Result<(), String> {
+        for pitch in ELECTROLYTIC_PITCHES {
+            for pinout in offered_pinouts() {
+                let part = generate_electrolytic(10e-6, "16 V", pitch, pinout.id)?;
+                assert!(
+                    !plus_mark_hidden_under_body(&part.footprint),
+                    "{}",
+                    part.generic_name
+                );
+            }
+        }
+        Ok(())
     }
 
     #[test]

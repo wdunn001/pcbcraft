@@ -530,7 +530,17 @@ fn courtyard_rectangle(def: &FootprintDefinition) -> Option<(Point, Point)> {
     None
 }
 
-fn required_courtyard_bounds(def: &FootprintDefinition) -> (Point, Point) {
+/// Minimum axis-aligned bounds a courtyard must enclose, with `MIN_COURTYARD_EXCESS_MM` margin.
+///
+/// # Rules
+/// - Pads and non-courtyard graphics set the inner extent; empty pads yield inverted bounds.
+///
+/// # Dependencies
+/// - crates/library/src/footprint_pad_outline.rs `pad_outline_closed`
+///
+/// # Do not
+/// - Mutate the definition; generators resize courtyards in `footprint_generate/courtyard.rs`.
+pub(crate) fn required_courtyard_bounds(def: &FootprintDefinition) -> (Point, Point) {
     let mut min = Point::new(f64::MAX, f64::MAX);
     let mut max = Point::new(f64::MIN, f64::MIN);
     let mut grow_point = |at: Point| {
@@ -560,42 +570,6 @@ fn required_courtyard_bounds(def: &FootprintDefinition) -> (Point, Point) {
         Point::new(min.x - excess, min.y - excess),
         Point::new(max.x + excess, max.y + excess),
     )
-}
-
-/// Grows the courtyard rectangle so it encloses pads and other artwork with margin.
-///
-/// Contract: crates/library/src/polarized_capacitor_generator.rs (silk after courtyard sizing).
-pub(crate) fn expand_courtyard_to_fit(def: &mut FootprintDefinition) {
-    let (need_min, need_max) = required_courtyard_bounds(def);
-    if need_min.x > need_max.x {
-        return;
-    }
-    let snap_floor = |v: f64| (v / GRID_MM).floor() * GRID_MM;
-    let snap_ceil = |v: f64| (v / GRID_MM).ceil() * GRID_MM;
-    for graphic in &mut def.graphics {
-        let Graphic::Rectangle {
-            start, end, layer, ..
-        } = graphic
-        else {
-            continue;
-        };
-        if !is_courtyard_layer(layer) {
-            continue;
-        }
-        let cur_min = Point::new(start.x.min(end.x), start.y.min(end.y));
-        let cur_max = Point::new(start.x.max(end.x), start.y.max(end.y));
-        let new_min = Point::new(
-            snap_floor(cur_min.x.min(need_min.x)),
-            snap_floor(cur_min.y.min(need_min.y)),
-        );
-        let new_max = Point::new(
-            snap_ceil(cur_max.x.max(need_max.x)),
-            snap_ceil(cur_max.y.max(need_max.y)),
-        );
-        *start = new_min;
-        *end = new_max;
-        return;
-    }
 }
 
 fn check_silk_over_pad(def: &FootprintDefinition, findings: &mut Vec<FootprintFinding>) {

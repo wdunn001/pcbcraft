@@ -28,13 +28,22 @@ impl Fetcher for OnePart {
 
 /// The repository, holding the part under `number`, with its record changed by `edit`.
 fn repository(number: &str, edit: impl FnOnce(&mut Value)) -> Result<Box<OnePart>, String> {
+    repository_state(number, "generated", edit)
+}
+
+fn repository_state(
+    number: &str,
+    state: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Result<Box<OnePart>, String> {
     let mut record: Value = serde_json::from_str(RECORD).map_err(|e| e.to_string())?;
     record["part_number"] = number.into();
+    record["state"] = state.into();
     edit(&mut record);
     let folder = "parts/texas-instruments/one";
     let index = json!({"version": 1, "parts": [{
         "manufacturer": "Texas Instruments", "part_number": number,
-        "packages": ["SOT-23-5"], "state": "generated", "path": folder,
+        "packages": ["SOT-23-5"], "state": state, "path": folder,
         "symbol": "one.kicad_sym", "footprint": "one.kicad_mod", "sha256": "1",
     }]});
     Ok(Box::new(OnePart(BTreeMap::from([
@@ -57,8 +66,39 @@ fn asked(number: &str) -> Result<(egui::Context, App), String> {
 }
 
 fn asked_with(number: &str, edit: impl FnOnce(&mut Value)) -> Result<(egui::Context, App), String> {
+    asked_with_state(number, "generated", edit)
+}
+
+fn same_package_dialog(state: &str) -> Result<(egui::Context, App), String> {
+    let (ctx, mut app) = asked_with_state("SOMETHING-ELSE", state, |_| {})?;
+    let lookup = app.shared_ask(
+        &ctx,
+        "Texas Instruments",
+        "INA180A1IDBVR",
+        "SOT-23-5".into(),
+    );
+    app.distributor_place
+        .draft
+        .as_mut()
+        .ok_or("no dialog")?
+        .shared = lookup;
+    waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.is_some())
+    });
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+fn asked_with_state(
+    number: &str,
+    state: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Result<(egui::Context, App), String> {
     let (ctx, mut app) = found()?;
-    app.use_open_source(repository(number, edit)?, None);
+    app.use_open_source(repository_state(number, state, edit)?, None);
     pick(&ctx, &mut app)?;
     waits_until(&ctx, &mut app, |app| {
         app.distributor_place
@@ -164,31 +204,74 @@ fn a_newcomer_places_an_amplifier_with_a_shunt_sized_for_their_current() -> Resu
 
 #[test]
 fn a_part_in_the_same_package_only_offers_its_footprint() -> Result<(), String> {
-    let (ctx, mut app) = asked("SOMETHING-ELSE")?;
-    // The recorded row names no package, so the question is asked again with one.
-    let lookup = app.shared_ask(
-        &ctx,
-        "Texas Instruments",
-        "INA180A1IDBVR",
-        "SOT-23-5".into(),
-    );
-    app.distributor_place
-        .draft
-        .as_mut()
-        .ok_or("no dialog")?
-        .shared = lookup;
-    waits_until(&ctx, &mut app, |app| {
-        app.distributor_place
-            .draft
-            .as_ref()
-            .is_some_and(|d| d.shared.answer.is_some())
-    });
+    same_package_footprint_is_never_auto_picked()
+}
+
+#[test]
+fn same_package_footprint_is_never_auto_picked() -> Result<(), String> {
+    let (_, app) = same_package_dialog("generated")?;
     let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
     let answer = draft.shared.answer.as_ref().ok_or("no answer")?;
     assert!(answer.part.is_none());
     assert!(answer.same_package.is_some());
     assert_ne!(draft.footprint, FootPick::Shared, "it is never picked");
     assert!(draft.drafted.is_none());
+    Ok(())
+}
+
+#[test]
+fn library_without_part_offers_same_package_footprint_from_another_part() -> Result<(), String> {
+    let (ctx, mut app) = same_package_dialog("generated")?;
+    for text in [
+        "wdunn001/pcbcraft-parts does not have this part",
+        "SOMETHING-ELSE",
+    ] {
+        assert!(
+            waits_for_text(&ctx, &mut app, text)?,
+            "the dialog says {text}"
+        );
+    }
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    let answer = draft.shared.answer.as_ref().ok_or("no answer")?;
+    assert!(answer.same_package.is_some());
+    Ok(())
+}
+
+#[test]
+fn same_package_footprint_shows_generated_or_checked_label() -> Result<(), String> {
+    let (ctx, mut app) = same_package_dialog("checked")?;
+    assert!(
+        waits_for_text(
+            &ctx,
+            &mut app,
+            "A person has checked that footprint against the datasheet"
+        )?,
+        "the dialog names a checked footprint"
+    );
+    let (ctx, mut app) = same_package_dialog("generated")?;
+    assert!(
+        waits_for_text(
+            &ctx,
+            &mut app,
+            "That footprint was made by a tool from the datasheet"
+        )?,
+        "the dialog names a generated footprint"
+    );
+    Ok(())
+}
+
+#[test]
+fn generated_record_story_shows_expected_dialog_text() -> Result<(), String> {
+    let (ctx, mut app) = same_package_dialog("generated")?;
+    for text in [
+        "wdunn001/pcbcraft-parts does not have this part",
+        "That footprint was made by a tool from the datasheet and nobody has checked it yet",
+    ] {
+        assert!(
+            waits_for_text(&ctx, &mut app, text)?,
+            "the dialog says {text}"
+        );
+    }
     Ok(())
 }
 

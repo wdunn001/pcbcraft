@@ -2,8 +2,8 @@ use pcbcraft_library::listing::{
     ListingPackageKeyCompare, compare_listing_package_keys, package_key, package_key_for_footprint,
 };
 use pcbcraft_library::{
-    FootprintDefinition, LandPatternDensity, LandPatternParams, PackageKey, ParamBody,
-    generate_footprint,
+    FootprintDefinition, LandPatternDensity, LandPatternParams, PackageFamily, PackageKey,
+    ParamBody, generate_footprint,
 };
 
 fn generated_soic(
@@ -42,6 +42,39 @@ fn distributor_soic_listing(pins: u32, width: f64) -> String {
 }
 
 #[test]
+fn soic16_from_footprint_is_not_classified_as_bga() -> Result<(), String> {
+    let fp = generated_soic("SOIC16", 16, 7.5, 10.3)?;
+    let key = PackageKey::from_footprint(&fp)?;
+    assert_eq!(key.family, PackageFamily::GullWing);
+    Ok(())
+}
+
+#[test]
+fn full_bga_grid_from_footprint_is_classified_as_bga() -> Result<(), String> {
+    let p = LandPatternParams {
+        name: "BGA16".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pitch: 0.8,
+        pin_count: 16,
+        body_length: 4.0,
+        body_width: 4.0,
+        row_spacing: 0.0,
+        lead_width: 0.0,
+        pad_length: 0.0,
+        lead_diameter: 0.0,
+        grid_rows: 4,
+        grid_cols: 4,
+        thermal_size: 0.0,
+        pad_number: String::new(),
+    };
+    let fp = generate_footprint("bga", LandPatternDensity::Nominal, &p)?;
+    let key = PackageKey::from_footprint(&fp)?;
+    assert_eq!(key.family, PackageFamily::Bga);
+    Ok(())
+}
+
+#[test]
 fn soic8_package_key_from_generated_footprint() -> Result<(), String> {
     let p = LandPatternParams {
         name: "SOIC8".into(),
@@ -64,6 +97,43 @@ fn soic8_package_key_from_generated_footprint() -> Result<(), String> {
     let key = PackageKey::from_footprint(&fp)?;
     assert_eq!(key.pin_count, 8);
     assert!((key.pitch_mm - 1.27).abs() < 0.1);
+    assert!(
+        (key.body_width_mm - 3.81).abs() < 0.01,
+        "pad-measured body width changed: {}",
+        key.body_width_mm
+    );
+    Ok(())
+}
+
+/// Twenty pins is not a square count, so the width stays the smaller pad span
+/// that saved parts carry, not the 7.0 mm between the pad rows.
+#[test]
+fn ssop20_keeps_the_smaller_pad_span_as_its_width() -> Result<(), String> {
+    let p = LandPatternParams {
+        name: "SSOP20".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pitch: 0.65,
+        pin_count: 20,
+        body_length: 7.2,
+        body_width: 5.3,
+        row_spacing: 0.0,
+        lead_width: 0.0,
+        pad_length: 0.0,
+        lead_diameter: 0.0,
+        grid_rows: 0,
+        grid_cols: 0,
+        thermal_size: 0.0,
+        pad_number: String::new(),
+    };
+    let fp = generate_footprint("ssop", LandPatternDensity::Nominal, &p)?;
+    let key = PackageKey::from_footprint(&fp)?;
+    assert_eq!(key.family, PackageFamily::GullWing);
+    assert!(
+        (key.body_width_mm - 5.85).abs() < 0.01,
+        "pad-measured body width changed: {}",
+        key.body_width_mm
+    );
     Ok(())
 }
 
@@ -238,6 +308,45 @@ fn dip8_fixture_key() -> Result<(), String> {
     let fp = pcbcraft_library::read_footprint(text).map_err(|e| e.to_string())?;
     let key = PackageKey::from_footprint(&fp)?;
     assert_eq!(key.pin_count, 8);
+    Ok(())
+}
+
+#[test]
+fn soic_footprint_name_with_body_dimensions_reads_eight_pins() -> Result<(), String> {
+    let name = "SOIC-8_3.9x4.9mm_P1.27mm";
+    let key = PackageKey::from_footprint_name(name)?;
+    assert_eq!(key.pin_count, 8);
+    assert!((key.body_width_mm - 3.9).abs() < 0.01);
+    assert!((key.body_length_mm - 4.9).abs() < 0.01);
+    Ok(())
+}
+
+/// Out-of-range or glued pin tokens must not parse as a shorter wrong count or as headers.
+#[test]
+fn footprint_names_with_invalid_pin_tokens_are_not_misparsed() -> Result<(), String> {
+    for (name, wrong_pins) in [
+        ("DIP-48_W15.24mm", 4),
+        ("SOIC-64", 6),
+        ("QFN-128", 12),
+        ("SOP-4_4.4x2.6mm", 44),
+        ("DFN-6_1.6x1.3mm", 61),
+        ("QFN-8_3.0x3.0mm", 83),
+    ] {
+        match PackageKey::from_footprint_name(name) {
+            Ok(key) if key.pin_count == wrong_pins => {
+                return Err(format!(
+                    "{name} must not parse as {wrong_pins} pins (got {key:?})"
+                ));
+            }
+            Ok(_) | Err(_) => {}
+        }
+    }
+    match PackageKey::from_footprint_name("QFP-10_10x10mm") {
+        Ok(key) if key.family == PackageFamily::PinHeader && key.pin_count == 10 => {
+            return Err("QFP-10_10x10mm must not parse as a 10-pin header".into());
+        }
+        Ok(_) | Err(_) => {}
+    }
     Ok(())
 }
 

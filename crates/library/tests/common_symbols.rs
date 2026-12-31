@@ -1,4 +1,5 @@
 //! Oracle tests for the embedded common symbol pack under `library/common/`.
+use pcbcraft_library::cad::{CadKind, CadRef, CadSource};
 use pcbcraft_library::common::{
     COMMON_SYMBOL_SET, COMMON_SYMBOLS_COMMIT, COMMON_SYMBOLS_TAG, MAX_COMMON_DIRECTORY_BYTES,
     common_symbols_source, embedded_symbol_manifest_rows, parse_manifest,
@@ -38,6 +39,17 @@ fn assert_pin_oracle(
             "{library} {name} pin number and name pairs {:?}, expected {:?}",
             got, want
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fetched_symbol_carries_its_file_revision() -> Result<(), String> {
+    let source = common_symbols_source();
+    let cad_ref = CadRef::new(CadKind::Symbol, "Device", "R").map_err(|e| e.to_string())?;
+    let file = source.fetch(&cad_ref).map_err(|e| e.to_string())?;
+    if file.cad_ref.revision.is_empty() {
+        return Err("fetched common symbol has no revision".into());
     }
     Ok(())
 }

@@ -17,6 +17,7 @@
 | [releasing.md](releasing.md) | Tag, draft review, and publish |
 | [adr-0001-simulation.md](adr-0001-simulation.md) | Decision record (Proposed): how circuit simulation will work |
 | [adr-0002-transient-simulation.md](adr-0002-transient-simulation.md) | Decision record (Proposed): transient and AC simulation scope |
+| [adr-0003-cosim-interface.md](adr-0003-cosim-interface.md) | Decision record (Proposed): co-simulation interface between firmware model and analog solver |
 | [design-system.md](design-system.md) | UI design system: frame, tokens, components, menus, Layers tree, mockup issue table |
 | [page-layouts.md](page-layouts.md) | What each tab holds, region by region |
 | [accessibility.md](accessibility.md) | What the Accessibility check enforces and how to fix a failure |

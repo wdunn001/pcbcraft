@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::Path;
 
-const GOLDEN_DIR: &str = "tests/fixtures/fab_bundle";
+const GOLDEN_DIR: &str = "../io/tests/fixtures/fab_bundle";
 
 fn parse_with_gerber_parser(text: &str, name: &str) -> Result<(), String> {
     let reader = BufReader::new(text.as_bytes());

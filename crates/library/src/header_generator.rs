@@ -335,14 +335,13 @@ fn map_name_suffix(default: &PinPadMap, actual: &PinPadMap) -> Option<String> {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut hasher = DefaultHasher::new();
+    actual.rows.len().hash(&mut hasher);
     for row in &actual.rows {
         row.pin.hash(&mut hasher);
-        for pad in &row.pads {
-            pad.hash(&mut hasher);
-        }
+        row.pads.hash(&mut hasher);
     }
-    let tag = hasher.finish() & 0xffff;
-    Some(format!("-m{tag:04x}"))
+    let tag = hasher.finish();
+    Some(format!("-m{tag:016x}"))
 }
 
 fn part_name(
@@ -1034,6 +1033,160 @@ mod tests {
         assert!(
             custom.name.contains("-m"),
             "a custom map should add a distinct suffix"
+        );
+        Ok(())
+    }
+
+    fn pin_pad_map_for_permutation(
+        template: &PinPadMap,
+        physical: &[String],
+        perm: &[usize],
+    ) -> Result<PinPadMap, String> {
+        if perm.len() != physical.len() {
+            return Err("permutation length must match pad count".into());
+        }
+        let mut map = template.clone();
+        for row in &mut map.rows {
+            let pin_n: u32 = row
+                .pin
+                .parse()
+                .map_err(|_| format!("pin {} is not a number", row.pin))?;
+            let slot = pin_n
+                .checked_sub(1)
+                .and_then(|s| usize::try_from(s).ok())
+                .ok_or_else(|| format!("pin {pin_n} is out of range for this strip"))?;
+            let pad_idx = *perm
+                .get(slot)
+                .ok_or_else(|| format!("permutation missing slot {slot}"))?;
+            let label = physical
+                .get(pad_idx)
+                .ok_or_else(|| format!("permutation index {pad_idx} is out of range"))?
+                .clone();
+            row.pads = vec![label];
+        }
+        Ok(map)
+    }
+
+    fn next_permutation(perm: &mut [usize]) -> bool {
+        if perm.len() < 2 {
+            return false;
+        }
+        let Some(pivot) = (0..perm.len() - 1).rposition(|i| perm[i] < perm[i + 1]) else {
+            return false;
+        };
+        let Some(j) = (pivot + 1..perm.len())
+            .rev()
+            .find(|&j| perm[j] > perm[pivot])
+        else {
+            return false;
+        };
+        perm.swap(pivot, j);
+        perm[pivot + 1..].reverse();
+        true
+    }
+
+    fn legacy_truncated_map_tag(map: &PinPadMap) -> u16 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        for row in &map.rows {
+            row.pin.hash(&mut hasher);
+            for pad in &row.pads {
+                pad.hash(&mut hasher);
+            }
+        }
+        (hasher.finish() & 0xffff) as u16
+    }
+
+    #[test]
+    fn different_custom_pin_pad_maps_never_share_one_part_name() -> Result<(), String> {
+        let mut input = base_input(HeaderConnectorKind::PinHeader, 1, HeaderPinout::Linear);
+        input.positions_per_row = 7;
+        let base = generate_header(&input)?;
+        let physical =
+            header_physical_pad_labels(input.pinout, input.positions_per_row, input.rows);
+        let default_map = base.pin_pad_map.clone();
+        let n = physical.len();
+        let mut perm: Vec<usize> = (0..n).collect();
+        let mut by_legacy_tag: std::collections::BTreeMap<u16, Vec<PinPadMap>> =
+            std::collections::BTreeMap::new();
+        loop {
+            let map = pin_pad_map_for_permutation(&default_map, &physical, &perm)?;
+            if map != default_map {
+                by_legacy_tag
+                    .entry(legacy_truncated_map_tag(&map))
+                    .or_default()
+                    .push(map);
+            }
+            if !next_permutation(&mut perm) {
+                break;
+            }
+        }
+        let collision_pair = by_legacy_tag
+            .values()
+            .find(|maps| maps.len() >= 2)
+            .and_then(|maps| {
+                let first = maps.first()?;
+                let second = maps.get(1)?;
+                Some((first.clone(), second.clone()))
+            })
+            .ok_or(
+                "expected two different maps to share the old 16 bit tag within 7! permutations",
+            )?;
+        let (map_a, map_b) = collision_pair;
+        let mut gen_a = input.clone();
+        gen_a.pin_pad_map = Some(map_a);
+        let mut gen_b = input.clone();
+        gen_b.pin_pad_map = Some(map_b);
+        let part_a = generate_header(&gen_a)?;
+        let part_b = generate_header(&gen_b)?;
+        assert_ne!(
+            part_a.name, part_b.name,
+            "maps that only differed by the old 16 bit suffix must still get distinct names"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn different_multi_pad_row_maps_do_not_share_one_part_name() -> Result<(), String> {
+        use crate::pin_pad_map::PinPadRow;
+        let mut input = base_input(HeaderConnectorKind::PinHeader, 1, HeaderPinout::Linear);
+        input.positions_per_row = 3;
+        let map_a = PinPadMap {
+            rows: vec![
+                PinPadRow {
+                    pin: "1".into(),
+                    pads: vec!["1".into()],
+                },
+                PinPadRow {
+                    pin: "2".into(),
+                    pads: vec!["2".into(), "3".into()],
+                },
+            ],
+            ..Default::default()
+        };
+        let map_b = PinPadMap {
+            rows: vec![
+                PinPadRow {
+                    pin: "1".into(),
+                    pads: vec!["1".into(), "2".into()],
+                },
+                PinPadRow {
+                    pin: "2".into(),
+                    pads: vec!["3".into()],
+                },
+            ],
+            ..Default::default()
+        };
+        let mut gen_a = input.clone();
+        gen_a.pin_pad_map = Some(map_a);
+        let mut gen_b = input.clone();
+        gen_b.pin_pad_map = Some(map_b);
+        let part_a = generate_header(&gen_a)?;
+        let part_b = generate_header(&gen_b)?;
+        assert_ne!(
+            part_a.name, part_b.name,
+            "different row groupings must not collapse to the same map name suffix"
         );
         Ok(())
     }

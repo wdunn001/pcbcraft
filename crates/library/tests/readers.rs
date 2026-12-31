@@ -565,6 +565,25 @@ fn a_session_gives_its_wires_and_vias() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[test]
+fn a_session_polyline_path_wire_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let session = r#"(session
+        (routes
+            (resolution um 1000)
+            (network_out
+                (net GND
+                    (wire (polyline_path TOP 250000 1000000 2000000 5000000 4000000))
+                )
+            )
+        )
+    )"#;
+    assert!(
+        read_session_routes(session.as_bytes()).is_err(),
+        "polyline_path wires are not supported"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_broken_session_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         read_session_routes("(board X)".as_bytes()).is_err(),

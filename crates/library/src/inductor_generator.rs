@@ -150,6 +150,10 @@ fn normalize_current_rating(text: &str) -> Result<String, String> {
     Ok(t.to_owned())
 }
 
+/// Builds the current portion of a generic part number from rating text.
+///
+/// A leading `.` or `,` before digits is treated as an implicit leading zero for the slug only.
+/// The caller keeps the rating string exactly as entered.
 fn current_slug(text: &str) -> Result<String, String> {
     let normalized = text.trim().replace(['µ', 'μ'], "u");
     if normalized.is_empty() {
@@ -165,6 +169,9 @@ fn current_slug(text: &str) -> Result<String, String> {
             slug.push(c);
             chars.next();
         } else if (c == '.' || c == ',') && !saw_decimal {
+            if !saw_digit {
+                slug.push('0');
+            }
             saw_decimal = true;
             slug.push('D');
             chars.next();
@@ -352,6 +359,21 @@ mod tests {
     }
 
     #[test]
+    fn a_current_rating_with_only_a_decimal_separator_is_refused() {
+        for rating in [".", ",", ". A", ".A"] {
+            let err = generate_inductor(
+                ESeries::E12,
+                10e-6,
+                "0603",
+                10,
+                rating,
+                InductorPinout::Pin1AtPad1,
+            );
+            assert!(err.is_err(), "expected refusal for {rating:?}");
+        }
+    }
+
+    #[test]
     fn a_leading_decimal_current_rating_is_accepted() -> Result<(), String> {
         let part = generate_inductor(
             ESeries::E12,
@@ -362,7 +384,53 @@ mod tests {
             InductorPinout::Pin1AtPad1,
         )?;
         assert_eq!(part.current_rating, ".5 A");
-        assert_eq!(part.mpn, "IND-0603-10UH-D5A-10");
+        assert_eq!(part.mpn, "IND-0603-10UH-0D5A-10");
+        Ok(())
+    }
+
+    #[test]
+    fn leading_dot_and_zero_dot_current_ratings_share_part_number() -> Result<(), String> {
+        let from_dot = generate_inductor(
+            ESeries::E12,
+            10e-6,
+            "0603",
+            10,
+            ".5 A",
+            InductorPinout::Pin1AtPad1,
+        )?;
+        let from_zero = generate_inductor(
+            ESeries::E12,
+            10e-6,
+            "0603",
+            10,
+            "0.5 A",
+            InductorPinout::Pin1AtPad1,
+        )?;
+        assert_eq!(from_dot.mpn, from_zero.mpn);
+        assert!(from_dot.mpn.contains("0D5A"));
+        Ok(())
+    }
+
+    #[test]
+    fn comma_decimal_current_rating_matches_dot_form_part_number() -> Result<(), String> {
+        let comma = generate_inductor(
+            ESeries::E12,
+            10e-6,
+            "0603",
+            10,
+            ",5 A",
+            InductorPinout::Pin1AtPad1,
+        )?;
+        let dot = generate_inductor(
+            ESeries::E12,
+            10e-6,
+            "0603",
+            10,
+            "0.5 A",
+            InductorPinout::Pin1AtPad1,
+        )?;
+        assert_eq!(comma.mpn, dot.mpn);
+        assert_eq!(comma.current_rating, ",5 A");
         Ok(())
     }
 

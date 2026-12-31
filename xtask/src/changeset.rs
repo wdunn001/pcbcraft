@@ -921,6 +921,67 @@ mod tests {
     const MAIN_GUIDE_REFRESH_SUMMARY: &str = "Command and checks references cover interface rule profiles, assumptions, mounting hardware, layer connections, and fabrication limit parameters.";
 
     const PLUGIN_EXPORT_SLUG: &str = "cur-issue-1181";
+    const REDUCED_MOTION_TEST_SLUG: &str = "cur-issue-1295";
+
+    #[test]
+    fn cur_issue_1295_reduced_motion_changeset_is_test_only() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, REDUCED_MOTION_TEST_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(REDUCED_MOTION_TEST_SLUG, &text)
+            .map_err(|e| format!("parse reduced motion test changeset: {e}"))?;
+        if c.kind != "test" {
+            return Err(format!(
+                "reduced motion tour changeset must be type test, not {:?} (issue #1973)",
+                c.kind
+            ));
+        }
+        if c.user_visible {
+            return Err(
+                "reduced motion tour changeset must keep user_visible false (issue #1973)".into(),
+            );
+        }
+        if c.issues != [1295] {
+            return Err(format!(
+                "reduced motion changeset must stay on issue 1295, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
+
+    const PACKAGE_GERBER_DATE_SLUG: &str = "cur-issue-1968";
+    const PACKAGE_GERBER_DATE_SUMMARY: &str = "Fabrication package Gerber files use a fixed creation date; stencil paste Gerbers still carry the export time.";
+
+    #[test]
+    fn cur_issue_1968_changeset_states_package_gerbers_carry_a_fixed_date() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, PACKAGE_GERBER_DATE_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(PACKAGE_GERBER_DATE_SLUG, &text)
+            .map_err(|e| format!("parse package Gerber date changeset: {e}"))?;
+        if c.summary != PACKAGE_GERBER_DATE_SUMMARY {
+            return Err(format!(
+                "expected summary {PACKAGE_GERBER_DATE_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        let lower = c.summary.to_ascii_lowercase();
+        if !lower.contains("fixed") || !lower.contains("gerber") {
+            return Err(
+                "package Gerber date changeset summary must mention fixed Gerber date (issue #1968)".into(),
+            );
+        }
+        if c.issues != [1968] {
+            return Err(format!(
+                "package Gerber date changeset must list issue 1968, not {:?}",
+                c.issues
+            ));
+        }
+        Ok(())
+    }
 
     #[test]
     fn cur_issue_1181_plugin_export_changeset_is_feature() -> Result<(), String> {
@@ -1040,6 +1101,39 @@ mod tests {
         if c.summary.to_ascii_lowercase().contains("again") {
             return Err("main guide refresh summary must not say again (issue #1781)".into());
         }
+        Ok(())
+    }
+
+    const CUR_ISSUE_2024_SLUG: &str = "cur-issue-2024";
+    const CUR_ISSUE_2024_SUMMARY: &str = "After upgrade, part search reaches a distributor with a stored key even when the online switch was off before.";
+
+    #[test]
+    fn cur_issue_2024_changeset_notes_distributor_search_after_upgrade() -> Result<(), String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let path = find_changeset_file(&root, CUR_ISSUE_2024_SLUG)?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let c = parse(CUR_ISSUE_2024_SLUG, &text)
+            .map_err(|e| format!("parse issue 2024 changeset: {e}"))?;
+        if !c.user_visible {
+            return Err("issue 2024 changeset must be user_visible for release notes".into());
+        }
+        if c.issues != [2024] {
+            return Err(format!(
+                "issue 2024 changeset must list issue 2024, not {:?}",
+                c.issues
+            ));
+        }
+        if c.summary != CUR_ISSUE_2024_SUMMARY {
+            return Err(format!(
+                "expected summary {CUR_ISSUE_2024_SUMMARY:?}, got {:?}",
+                c.summary
+            ));
+        }
+        let pr = files(&[".changes/cur-issue-2024.md", "xtask/src/changeset.rs"]);
+        let read = |p: &str| (p == ".changes/cur-issue-2024.md").then(|| text.clone());
+        check(&pr, &[], &read)
+            .map_err(|e| format!("issue 2024 changeset should pass check: {e}"))?;
         Ok(())
     }
 }

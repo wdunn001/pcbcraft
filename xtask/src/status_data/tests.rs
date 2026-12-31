@@ -1204,6 +1204,34 @@ fn stable_needs_a_release() {
 }
 
 #[test]
+fn inline_evidence_issues_platforms_still_parse() {
+    let yaml = "\
+- area: test\n  id: inline-list\n  name: Inline\n  status: browser\n\
+  issues: [42, 99]\n  evidence: [command:layer.record, test:a_name]\n\
+  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let entry = parse_features(yaml)
+        .into_iter()
+        .find(|e| e.id == "inline-list")
+        .unwrap_or_default();
+    assert_eq!(entry.issues, vec![42, 99]);
+    assert_eq!(
+        entry.evidence,
+        vec![
+            "command:layer.record".to_string(),
+            "test:a_name".to_string()
+        ]
+    );
+    assert_eq!(
+        entry.platforms.get("desktop").map(String::as_str),
+        Some("tier-1")
+    );
+    assert_eq!(
+        entry.platforms.get("browser").map(String::as_str),
+        Some("tier-2")
+    );
+}
+
+#[test]
 fn available_claim_needs_built_or_released() {
     let doc = make(&snapshot());
     let yaml = "- area: access\n  id: access-planned-dialog\n  name: Planned dialog\n  summary: x\n  status: desktop\n  claim: available\n  issues: [607]\n  evidence: [test:a_newcomer_opens_the_planned_dialog]\n";
@@ -1244,6 +1272,67 @@ fn feature_state_skips_epic_issues_for_least_advanced() {
         "built",
         "a counted epic would pull state down to planned"
     );
+}
+
+#[test]
+fn block_evidence_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence: [command:layer.record, test:a_name]\n";
+    let block = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence:\n  - command:layer.record\n  - test:a_name\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_issues_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues: [642, 800]\n";
+    let block = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues:\n  - 642\n  - 800\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_platforms_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let block = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms:\n  - desktop: tier-1\n  - browser: tier-2\n";
+    let inline_entry = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    let block_entry = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    assert_eq!(block_entry.platforms, inline_entry.platforms);
 }
 
 #[test]
