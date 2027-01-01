@@ -143,6 +143,33 @@ fn asked_with_state(
     Ok((ctx, app))
 }
 
+/// Fill the undo stack so older steps drop on the next edit, as in a long session.
+fn fill_undo_history(app: &mut App, steps: usize) -> Result<(), String> {
+    let id = app
+        .project
+        .components
+        .first()
+        .map(|c| c.id)
+        .ok_or("the sample design should carry a part")?;
+    for n in 0..steps {
+        app.run(
+            "component.value",
+            json!({"id": id, "value": format!("warm-{n}")}),
+        );
+    }
+    let len = app
+        .session
+        .lock()
+        .map_err(|_| "session lock")?
+        .history_len();
+    if len != steps {
+        return Err(format!(
+            "expected {steps} undo steps after warming the history, got {len}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Result<(), String> {
     let (ctx, mut app) = asked("INA180A1IDBVR")?;
@@ -167,6 +194,8 @@ fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Resu
         &mut app,
         "checkbox:I compared the pins with the datasheet",
     )?;
+    let wires = app.project.drawn_wires.len();
+    let nets = app.project.nets.len();
     tap_id(&ctx, &mut app, "button:Place")?;
     // The part itself, and the one part its record says it needs.
     assert_eq!(app.project.components.len(), parts + 2, "{}", app.message);
@@ -174,6 +203,104 @@ fn a_newcomer_places_a_part_from_the_shared_library_after_comparing_it() -> Resu
     assert!(placed.library_footprint.is_some());
     let record = app.project.library.parts.last().ok_or("no part record")?;
     assert_eq!(record.requirements.len(), 2, "what it needs stays with it");
+    assert!(
+        app.project.drawn_wires.len() > wires || app.project.nets.len() > nets,
+        "support parts bring wires or nets"
+    );
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        parts,
+        "one undo removes the part and its support parts"
+    );
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires,
+        "one undo removes the wires too"
+    );
+    assert_eq!(
+        app.project.nets.len(),
+        nets,
+        "one undo removes the nets too"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_undoes_a_shared_library_place_after_a_long_edit_history() -> Result<(), String> {
+    let (ctx, mut app) = asked("INA180A1IDBVR")?;
+    fill_undo_history(&mut app, 32)?;
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Drafted);
+    assert_eq!(draft.footprint, FootPick::Drafted);
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    let parts = app.project.components.len();
+    let wires = app.project.drawn_wires.len();
+    let nets = app.project.nets.len();
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), parts + 2, "{}", app.message);
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        parts,
+        "one undo removes the part and its support parts after a full history"
+    );
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires,
+        "one undo removes the wires too after a full history"
+    );
+    assert_eq!(
+        app.project.nets.len(),
+        nets,
+        "one undo removes the nets too after a full history"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_undoes_a_shared_library_place_on_the_bottom_copper_layer() -> Result<(), String> {
+    let (ctx, mut app) = asked("INA180A1IDBVR")?;
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Drafted);
+    assert_eq!(draft.footprint, FootPick::Drafted);
+    app.change_tab(Tab::Pcb);
+    app.route_layer = app.project.bottom_layer();
+    assert!(
+        app.route_on_bottom(),
+        "the bottom copper layer should be active for routing"
+    );
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the pins with the datasheet",
+    )?;
+    let parts = app.project.components.len();
+    let wires = app.project.drawn_wires.len();
+    let nets = app.project.nets.len();
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), parts + 2, "{}", app.message);
+    app.tool_call("undo", json!({}));
+    assert_eq!(
+        app.project.components.len(),
+        parts,
+        "one undo removes the part and its support parts on the bottom layer"
+    );
+    assert_eq!(
+        app.project.drawn_wires.len(),
+        wires,
+        "one undo removes the wires too on the bottom layer"
+    );
+    assert_eq!(
+        app.project.nets.len(),
+        nets,
+        "one undo removes the nets too on the bottom layer"
+    );
     Ok(())
 }
 

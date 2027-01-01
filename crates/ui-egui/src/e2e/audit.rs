@@ -358,19 +358,25 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WalkShard {
     Tabs,
+    Pcb,
     Board,
+    Checks,
     AnalyzeScope,
     AnalyzeRest,
     Library,
+    Preferences,
 }
 
 impl WalkShard {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Tabs,
+        Self::Pcb,
         Self::Board,
+        Self::Checks,
         Self::AnalyzeScope,
         Self::AnalyzeRest,
         Self::Library,
+        Self::Preferences,
     ];
 
     /// Pages in this shard; the budget test uses the counts.
@@ -383,13 +389,13 @@ impl WalkShard {
             Self::Tabs => &[
                 ("files", None, Some(Tab::Files)),
                 ("schematic", None, Some(Tab::Schematic)),
-                ("pcb", None, Some(Tab::Pcb)),
             ],
+            Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
             Self::Board => &[
                 ("3d", None, Some(Tab::Board3d)),
-                ("checks", None, Some(Tab::Pcb)),
                 ("settings", None, Some(Tab::Settings)),
             ],
+            Self::Checks => &[("checks", None, Some(Tab::Pcb))],
             Self::AnalyzeScope => &[
                 ("analyze-scope", None, Some(Tab::Analyze)),
                 ("analyze-checks", None, Some(Tab::Analyze)),
@@ -410,6 +416,8 @@ impl WalkShard {
                 ("library-sources", Some("libraries"), None),
                 ("library-collections", Some("project-library"), None),
                 ("library-editor", Some("symbol-editor"), None),
+            ],
+            Self::Preferences => &[
                 ("preferences-appearance", None, Some(Tab::Pcb)),
                 ("preferences-language", None, Some(Tab::Pcb)),
                 ("preferences-libraries", None, Some(Tab::Pcb)),
@@ -1211,16 +1219,28 @@ fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     Ok(())
 }
 
-/// Part of `cargo xtask e2e`: Files, Schematic and Layout. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Files and Schematic. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_tabs() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Tabs)
 }
 
-/// Part of `cargo xtask e2e`: 3D, Findings and Settings. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_pcb() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Pcb)
+}
+
+/// Part of `cargo xtask e2e`: 3D and Settings. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_board() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Board)
+}
+
+/// Part of `cargo xtask e2e`: Manufacture findings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_checks() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Checks)
 }
 
 /// Part of `cargo xtask e2e`: first Analyze entry pages. Target under 90 s on hosted runners.
@@ -1235,10 +1255,16 @@ fn e2e_audit_walk_analyze_rest() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::AnalyzeRest)
 }
 
-/// Part of `cargo xtask e2e`: Library and Preferences. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Library dock pages. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_library() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Library)
+}
+
+/// Part of `cargo xtask e2e`: Preferences sheets. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_preferences() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Preferences)
 }
 
 fn expect_audit_library_page_load_failure(
