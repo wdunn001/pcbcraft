@@ -3,7 +3,8 @@
 //! # Rules
 //! - `schema` must be 1.
 //! - Datasheet `url` and `revision` are required.
-//! - A non-empty `[part].lifecycle` needs a non-empty `[part].lifecycle_source_url`.
+//! - A non-empty `[part].lifecycle` needs a `lifecycle_source_url` that is a web address
+//!   (`http://` or `https://`), not a placeholder such as `n/a`.
 //! - Each package must list every pin on that variant.
 //!
 //! # Dependencies
@@ -306,6 +307,13 @@ fn bad(message: impl Into<String>) -> String {
     message.into()
 }
 
+fn lifecycle_source_is_web_address(source: &str) -> bool {
+    if source.eq_ignore_ascii_case("n/a") {
+        return false;
+    }
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
 /// Parse TOML and run structural validation.
 pub fn parse_part_file(text: &str) -> Result<PartFile, String> {
     let file: PartFile = toml::from_str(text).map_err(|e| bad(format!("part file TOML: {e}")))?;
@@ -327,10 +335,18 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
     if file.part.id.is_empty() || file.part.mpn.is_empty() || file.part.manufacturer.is_empty() {
         return Err(bad("part needs id, manufacturer and mpn"));
     }
-    if !file.part.lifecycle.trim().is_empty() && file.part.lifecycle_source_url.trim().is_empty() {
-        return Err(bad(
-            "part needs a lifecycle source url when lifecycle is set",
-        ));
+    if !file.part.lifecycle.trim().is_empty() {
+        let source = file.part.lifecycle_source_url.trim();
+        if source.is_empty() {
+            return Err(bad(
+                "part needs a lifecycle source url when lifecycle is set",
+            ));
+        }
+        if !lifecycle_source_is_web_address(source) {
+            return Err(bad(
+                "lifecycle source must be a web address (http:// or https://)",
+            ));
+        }
     }
     if file.package.is_empty() {
         return Err(bad("part needs at least one package"));

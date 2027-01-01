@@ -5,17 +5,16 @@
 //!
 //! - `PCBCRAFT_E2E_TOUCH_LOG`: every `a_newcomer_*` story appends the id of
 //!   each control it presses or types into (see [`record_touches`]).
-//! - `PCBCRAFT_E2E_WALK_LOG`: [`e2e_audit_walk`] paints every page of the
-//!   app, lists each control it sees (`P` lines) and each enabled control that
-//!   shows no tooltip when hovered (`T` lines), and each control without a
-//!   usable name (`N` lines).
+//! - `PCBCRAFT_E2E_WALK_LOG`: the [`e2e_audit_walk_*`] tests paint each shard of
+//!   pages, list controls (`P` lines), missing tooltips (`T` lines) and unnamed
+//!   widgets (`N` lines). Each shard appends to the same log.
 //!
 //! `cargo xtask e2e` compares the two logs. A control id is the widget kind
 //! plus its label with digits folded to `#`, or `icon:<id>` for tool-strip
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame};
+use super::support::{TALL_SCREEN, frame, with_worker_answer_limit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -312,35 +311,78 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
     })
 }
 
-fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
-    vec![
-        ("files", None, Some(Tab::Files)),
-        ("schematic", None, Some(Tab::Schematic)),
-        ("pcb", None, Some(Tab::Pcb)),
-        ("3d", None, Some(Tab::Board3d)),
-        ("checks", None, Some(Tab::Pcb)),
-        ("settings", None, Some(Tab::Settings)),
-        ("analyze-scope", None, Some(Tab::Analyze)),
-        ("analyze-checks", None, Some(Tab::Analyze)),
-        ("analyze-net-classes", None, Some(Tab::Analyze)),
-        ("analyze-pdn", None, Some(Tab::Analyze)),
-        ("analyze-reflections", None, Some(Tab::Analyze)),
-        ("analyze-rf", None, Some(Tab::Analyze)),
-        ("analyze-antenna", None, Some(Tab::Analyze)),
-        ("analyze-firmware", None, Some(Tab::Analyze)),
-        ("analyze-hitl", None, Some(Tab::Analyze)),
-        ("analyze-ide-link", None, Some(Tab::Analyze)),
-        ("analyze-pending", None, Some(Tab::Analyze)),
-        ("analyze-rules", None, Some(Tab::Analyze)),
-        ("library-sources", Some("libraries"), None),
-        ("library-collections", Some("project-library"), None),
-        ("library-editor", Some("symbol-editor"), None),
-        ("preferences-appearance", None, Some(Tab::Pcb)),
-        ("preferences-language", None, Some(Tab::Pcb)),
-        ("preferences-libraries", None, Some(Tab::Pcb)),
-        ("preferences-keys", None, Some(Tab::Pcb)),
-        ("preferences-assistant", None, Some(Tab::Pcb)),
-    ]
+/// Which pages each walk shard paints on hosted runners. The Layout tab and the same tab
+/// with the Findings sheet open are in different shards, so neither hovers both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WalkShard {
+    Tabs,
+    Board,
+    AnalyzeScope,
+    AnalyzeRest,
+    Library,
+}
+
+impl WalkShard {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Tabs,
+        Self::Board,
+        Self::AnalyzeScope,
+        Self::AnalyzeRest,
+        Self::Library,
+    ];
+
+    /// Pages in this shard; the budget test uses the counts.
+    pub(crate) fn page_count(self) -> usize {
+        self.pages().len()
+    }
+
+    fn pages(self) -> &'static [(&'static str, Option<&'static str>, Option<Tab>)] {
+        match self {
+            Self::Tabs => &[
+                ("files", None, Some(Tab::Files)),
+                ("schematic", None, Some(Tab::Schematic)),
+                ("pcb", None, Some(Tab::Pcb)),
+            ],
+            Self::Board => &[
+                ("3d", None, Some(Tab::Board3d)),
+                ("checks", None, Some(Tab::Pcb)),
+                ("settings", None, Some(Tab::Settings)),
+            ],
+            Self::AnalyzeScope => &[
+                ("analyze-scope", None, Some(Tab::Analyze)),
+                ("analyze-checks", None, Some(Tab::Analyze)),
+                ("analyze-net-classes", None, Some(Tab::Analyze)),
+                ("analyze-pdn", None, Some(Tab::Analyze)),
+                ("analyze-reflections", None, Some(Tab::Analyze)),
+                ("analyze-rf", None, Some(Tab::Analyze)),
+            ],
+            Self::AnalyzeRest => &[
+                ("analyze-antenna", None, Some(Tab::Analyze)),
+                ("analyze-firmware", None, Some(Tab::Analyze)),
+                ("analyze-hitl", None, Some(Tab::Analyze)),
+                ("analyze-ide-link", None, Some(Tab::Analyze)),
+                ("analyze-pending", None, Some(Tab::Analyze)),
+                ("analyze-rules", None, Some(Tab::Analyze)),
+            ],
+            Self::Library => &[
+                ("library-sources", Some("libraries"), None),
+                ("library-collections", Some("project-library"), None),
+                ("library-editor", Some("symbol-editor"), None),
+                ("preferences-appearance", None, Some(Tab::Pcb)),
+                ("preferences-language", None, Some(Tab::Pcb)),
+                ("preferences-libraries", None, Some(Tab::Pcb)),
+                ("preferences-keys", None, Some(Tab::Pcb)),
+                ("preferences-assistant", None, Some(Tab::Pcb)),
+            ],
+        }
+    }
+}
+
+pub(crate) fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Option<Tab>)> {
+    WalkShard::ALL
+        .iter()
+        .flat_map(|shard| shard.pages().iter().copied())
+        .collect()
 }
 
 pub(crate) fn walk_ctx() -> egui::Context {
@@ -353,8 +395,37 @@ pub(crate) fn walk_ctx() -> egui::Context {
     ctx
 }
 
+/// Error text when a library audit page never finishes loading.
+pub(crate) fn audit_library_page_load_error(page: &str) -> String {
+    format!("library page `{page}`: the library read did not finish")
+}
+
+/// Stops the audit walk when library sources never become ready on a library page.
+pub(crate) fn audit_fail_if_library_sources_not_ready(
+    page: &str,
+    ready: bool,
+) -> Result<(), String> {
+    if ready {
+        Ok(())
+    } else {
+        Err(audit_library_page_load_error(page))
+    }
+}
+
+/// Stops the audit walk when the collection browser never finishes reading.
+pub(crate) fn audit_fail_if_library_read_not_ready(
+    page: &str,
+    read: Result<(), String>,
+) -> Result<(), String> {
+    read.map_err(|_| audit_library_page_load_error(page))
+}
+
 /// Lists the enabled interactive controls the audit walk paints on one page.
-pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+pub(crate) fn listed_walk_controls(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+) -> Result<Vec<Control>, String> {
     if name == "checks" {
         app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
     }
@@ -387,13 +458,19 @@ pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &st
     }
     if name == "library-sources" || name == "preferences-libraries" || name == "library-collections"
     {
-        let _ = super::support::waits_until(ctx, app, |app| {
-            app.library.sources.is_some() && app.library.pending.is_none()
-        });
+        audit_fail_if_library_sources_not_ready(
+            name,
+            super::support::waits_until(ctx, app, |app| {
+                app.library.sources.is_some() && app.library.pending.is_none()
+            }),
+        )?;
         settle(ctx, app);
     }
     if name == "library-collections" {
-        let _ = super::support::waits_for_library_read(ctx, app);
+        audit_fail_if_library_read_not_ready(
+            name,
+            super::support::waits_for_library_read(ctx, app),
+        )?;
         settle(ctx, app);
     }
     let mut listed = controls(ctx, app);
@@ -405,19 +482,19 @@ pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &st
             .map(|c| c.layer);
         listed.retain(|c| Some(c.layer) == layer);
     }
-    listed
+    Ok(listed)
 }
 
-/// Paint each page, record its controls and check each for a tooltip.
-fn walk(path: &Path) {
+/// Paint each page of `shard`, record its controls and check each for a tooltip.
+fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
     let ctx = walk_ctx();
-    let pages = walk_page_specs();
+    let pages = shard.pages();
     let mut painted: BTreeMap<String, &str> = BTreeMap::new();
     let mut no_tip: BTreeMap<String, String> = BTreeMap::new();
     let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
     for (name, arg, tab) in pages {
-        let mut app = sample_app(arg);
-        if let Some(tab) = tab {
+        let mut app = sample_app(*arg);
+        if let Some(tab) = *tab {
             app.tab = tab;
         }
         if let Some(entry) = analyze_entry(name) {
@@ -431,7 +508,7 @@ fn walk(path: &Path) {
                 app.message = t!("status.done.sample_design");
             }
         }
-        let listed = listed_walk_controls(&ctx, &mut app, name);
+        let listed = listed_walk_controls(&ctx, &mut app, name)?;
         let mut checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
@@ -445,12 +522,12 @@ fn walk(path: &Path) {
                 *unnamed.entry(key).or_default() += 1;
                 continue;
             };
-            painted.entry(id.clone()).or_insert(name);
+            painted.entry(id.clone()).or_insert(*name);
             if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
                 continue;
             }
             if !shows_tooltip(&ctx, &mut app, &control) {
-                no_tip.insert(id, name.to_owned());
+                no_tip.insert(id, (*name).to_owned());
             }
         }
     }
@@ -461,6 +538,7 @@ fn walk(path: &Path) {
     lines.extend(no_tip.iter().map(|(id, page)| format!("T\t{id}\t{page}")));
     lines.extend(unnamed.keys().map(|key| format!("N\t{key}")));
     append(path, &lines);
+    Ok(())
 }
 
 const BUTTON_LABEL_EXEMPTIONS: &str = include_str!("button-label-exemptions.txt");
@@ -538,7 +616,7 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
         if name.starts_with("preferences-") {
             let _ = app.capture_preferences(name);
         }
-        for control in listed_walk_controls(&ctx, &mut app, name) {
+        for control in listed_walk_controls(&ctx, &mut app, name)? {
             if control.kind != "button" {
                 continue;
             }
@@ -584,13 +662,97 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
     }
 }
 
-/// Part of `cargo xtask e2e`: does nothing unless the walk log is requested.
-#[test]
-fn e2e_audit_walk() -> Result<(), String> {
+fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
-        walk(Path::new(&path));
+        walk_shard(Path::new(&path), shard)?;
     }
     Ok(())
+}
+
+/// Part of `cargo xtask e2e`: Files, Schematic and Layout. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_tabs() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Tabs)
+}
+
+/// Part of `cargo xtask e2e`: 3D, Findings and Settings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_board() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Board)
+}
+
+/// Part of `cargo xtask e2e`: first Analyze entry pages. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_analyze_scope() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::AnalyzeScope)
+}
+
+/// Part of `cargo xtask e2e`: remaining Analyze entry pages. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_analyze_rest() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::AnalyzeRest)
+}
+
+/// Part of `cargo xtask e2e`: Library and Preferences. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_library() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Library)
+}
+
+fn expect_audit_library_page_load_failure(
+    page: &str,
+    result: Result<Vec<Control>, String>,
+) -> Result<(), String> {
+    match result {
+        Err(msg) => {
+            if !msg.contains(page) {
+                return Err(format!("failure should name the page `{page}`: {msg}"));
+            }
+            if !msg.contains("library read did not finish") {
+                return Err(format!(
+                    "failure should say the library read did not finish: {msg}"
+                ));
+            }
+            Ok(())
+        }
+        Ok(_) => Err(format!(
+            "listed_walk_controls should fail when library waits time out on {page}"
+        )),
+    }
+}
+
+#[test]
+fn audit_walk_stops_when_library_sources_wait_times_out_on_library_sources() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(Some("libraries"));
+    let (release_send, release_wait) = std::sync::mpsc::channel();
+    app.library.worker_send_hold = Some(release_wait);
+    let result = with_worker_answer_limit(std::time::Duration::ZERO, || {
+        expect_audit_library_page_load_failure(
+            "library-sources",
+            listed_walk_controls(&ctx, &mut app, "library-sources"),
+        )
+    });
+    drop(release_send);
+    result
+}
+
+#[test]
+fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() -> Result<(), String>
+{
+    let ctx = walk_ctx();
+    let mut app = sample_app(Some("project-library"));
+    app.library.sources = Some(json!({"sources": []}));
+    app.library.catalog = Some(json!({
+        "symbol_libraries": [],
+        "footprint_libraries": []
+    }));
+    with_worker_answer_limit(std::time::Duration::ZERO, || {
+        expect_audit_library_page_load_failure(
+            "library-collections",
+            listed_walk_controls(&ctx, &mut app, "library-collections"),
+        )
+    })
 }
 
 #[test]
@@ -631,7 +793,7 @@ fn footer_zoom_readout_has_a_stable_name_on_board_tabs() -> Result<(), String> {
     for (tab, page) in [(Tab::Pcb, "pcb"), (Tab::Schematic, "schematic")] {
         let mut app = sample_app(None);
         app.tab = tab;
-        let named = listed_walk_controls(&ctx, &mut app, page)
+        let named = listed_walk_controls(&ctx, &mut app, page)?
             .into_iter()
             .any(|c| c.enabled && c.id.as_deref() == Some(ZOOM_ID));
         assert!(

@@ -25,6 +25,22 @@ width = 0.2
 patterns = ["LAB_*"]
 "#;
 
+const TX_PAIR_PROFILE: &str = r#"
+schema = 1
+
+[profile]
+id = "lab-test-tx-pair"
+name = "Lab TX pair"
+category = "test"
+summary = "Differential pair with short leg names for prefix matching tests."
+
+[[pair]]
+name = "TX"
+net_p = "TXP"
+net_n = "TXN"
+gap = 0.2
+"#;
+
 fn missing() -> Error {
     Error::Invalid("missing field".into())
 }
@@ -419,6 +435,68 @@ fn profile_apply_limits_override_is_one_undo_step() -> Result<(), Error> {
             .all(|e| e.id != "usb2"),
         "undo drops the embedded profile copy"
     );
+    Ok(())
+}
+
+#[test]
+fn prefixed_nets_and_nets_override_show_pair_in_preview() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    let plan = s.profile_preview(&json!({
+        "id": "lab-test-tx-pair",
+        "nets_override": ["BUS_TXP", "BUS_TXN"],
+    }))?;
+    let pairs = plan["pairs"].as_array().ok_or_else(missing)?;
+    assert_eq!(
+        pairs.len(),
+        1,
+        "prefixed board nets still preview the TX differential pair"
+    );
+    assert!(
+        pairs[0]["missing"].as_array().is_some_and(|m| m.is_empty()),
+        "both prefixed legs resolve on the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn prefixed_nets_and_nets_override_create_pair_on_apply() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "lab-test-tx-pair",
+            "nets_override": ["BUS_TXP", "BUS_TXN"],
+        }),
+        None,
+    )?;
+    assert_eq!(
+        s.project.board.diff_pairs.len(),
+        1,
+        "apply must create the pair when legs match prefixed net names"
+    );
+    let txp = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXP")
+        .ok_or_else(missing)?
+        .id;
+    let txn = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXN")
+        .ok_or_else(missing)?
+        .id;
+    let pair = &s.project.board.diff_pairs[0];
+    assert_eq!(pair.net_p, txp);
+    assert_eq!(pair.net_n, txn);
     Ok(())
 }
 

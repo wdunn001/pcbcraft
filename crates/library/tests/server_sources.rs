@@ -138,20 +138,45 @@ fn inventree_search_reads_a_page_of_parts() -> Result<(), String> {
 }
 
 #[test]
+fn a_parts_database_is_not_contacted_until_the_person_searches() -> Result<(), String> {
+    let http = Arc::new(RecordedHttp::new(vec![
+        step(
+            "https://parts.example/v1/categories.json",
+            include_str!("fixtures/parts_library/categories.json"),
+        ),
+        step(
+            "https://parts.example/v1/parts/category/1.json",
+            include_str!("fixtures/parts_library/category_1.json"),
+        ),
+    ]));
+    let source = ServerSource::new(
+        ServerKind::PartsLibrary,
+        http.clone(),
+        keys(ServerKind::PartsLibrary, "https://parts.example/v1")?,
+    );
+    assert_eq!(http.calls_made(), 0, "building the source asks for nothing");
+    assert_eq!(source.search("esp32").map_err(|e| e.to_string())?.len(), 1);
+    assert!(
+        http.calls_made() >= 2,
+        "a search lists categories then parts"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_parts_library_lists_categories_once_and_names_symbol_and_footprint() -> Result<(), String> {
     let http = Arc::new(RecordedHttp::new(vec![
         step(
             "https://parts.example/v1/categories.json",
-            r#"[{"id":"1","name":"Modules"}]"#,
+            include_str!("fixtures/parts_library/categories.json"),
         ),
         step(
             "https://parts.example/v1/parts/category/1.json",
-            r#"[{"id":"9","name":"ESP32-C3-MINI-1","description":"module"},{"id":"10","name":"LED"}]"#,
+            include_str!("fixtures/parts_library/category_1.json"),
         ),
         step(
             "https://parts.example/v1/parts/9.json",
-            r#"{"id":"9","symbolIdStr":"RF:ESP32_C3",
-                "fields":{"footprint":{"value":"RF:ESP32_C3_MINI"}}}"#,
+            include_str!("fixtures/parts_library/part_9.json"),
         ),
     ]));
     let source = ServerSource::new(

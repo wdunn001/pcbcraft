@@ -4,10 +4,8 @@
 //! tests and in the browser build. Camera state lives here, never in the
 //! project document.
 //!
-//! Local rules: board coordinates run y down, like the 2D view, and z is up, so
-//! the world is mirrored once on the way in ([`flip`]); that makes the top view
-//! read the same as the Layout canvas. Picking and `fit` stay in board
-//! coordinates.
+//! Local rules: board coordinates run y up and z is up, right-handed. The 3D
+//! world uses them unchanged. Picking and `fit` stay in board coordinates.
 
 use super::*;
 use egui::{Pos2, Sense};
@@ -68,10 +66,6 @@ fn cross(a: V, b: V) -> V {
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
-}
-/// Board coordinates to the right-handed view world: y runs the other way.
-fn flip(p: V) -> V {
-    [p[0], -p[1], p[2]]
 }
 fn unit(a: V) -> V {
     let n = dot(a, a).sqrt();
@@ -335,7 +329,7 @@ impl View3d {
     fn basis(&self) -> Basis {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         let dir = [cp * self.yaw.cos(), cp * self.yaw.sin(), sp];
-        let at = flip(self.target);
+        let at = self.target;
         let eye = [
             at[0] + dir[0] * self.dist,
             at[1] + dir[1] * self.dist,
@@ -361,7 +355,7 @@ impl View3d {
     }
     #[cfg(test)]
     fn project_with(&self, b: &Basis, rect: Rect, p: V) -> Option<(Pos2, f64)> {
-        let rel = sub(flip(p), b.eye);
+        let rel = sub(p, b.eye);
         let z = dot(rel, b.fwd);
         if z <= NEAR {
             return None;
@@ -388,7 +382,7 @@ impl View3d {
             b.fwd[1] + b.right[1] * x + b.up[1] * y,
             b.fwd[2] + b.right[2] * x + b.up[2] * y,
         ];
-        (flip(b.eye), flip(unit(d)))
+        (b.eye, unit(d))
     }
     /// The nearest part with an owner under `pos`: its component and distance.
     pub(crate) fn pick(&self, rect: Rect, pos: Pos2) -> Option<(Id, f64)> {
@@ -764,7 +758,6 @@ impl View3d {
             (-b.right[1] * dx + b.up[1] * dy) * k,
             (-b.right[2] * dx + b.up[2] * dy) * k,
         ];
-        let moved = flip(moved);
         for (t, m) in self.target.iter_mut().zip(moved) {
             *t += m;
         }
@@ -1223,6 +1216,208 @@ pub(crate) fn viewport(view: &mut View3d, ui: &mut egui::Ui, env: &mut Env<'_>, 
     }
 }
 
+/// The board-space z of the outward top copper surface in a mesh.
+#[cfg(test)]
+pub(crate) fn copper_top_surface_z(mesh: &BoardMesh) -> Result<f64, String> {
+    mesh.parts
+        .iter()
+        .find(|p| p.kind == PartKind::CopperTop)
+        .and_then(|p| p.bounds())
+        .map(|(_, hi)| hi[2])
+        .ok_or_else(|| "top copper mesh missing".into())
+}
+
+#[cfg(test)]
+pub(crate) fn raster_probe_pixels(rect: Rect, max_side: usize) -> (usize, usize) {
+    let rw = rect.width().max(1.0);
+    let rh = rect.height().max(1.0);
+    let scale = max_side as f32 / rw.max(rh);
+    (
+        ((rw * scale).round() as usize).clamp(1, max_side),
+        ((rh * scale).round() as usize).clamp(1, max_side),
+    )
+}
+
+/// Map a screen position in the 3D pane to raster pixels from the same probe size.
+#[cfg(test)]
+fn screen_to_raster_pixel(rect: Rect, w: usize, h: usize, at: Pos2) -> (usize, usize) {
+    let rh = rect.height().max(1.0);
+    let c = rect.center();
+    let h_scale = h as f32 / rh;
+    let x0 = (w as f32 / 2.0 + (at.x - c.x) * h_scale)
+        .round()
+        .clamp(0.0, w as f32 - 1.0) as usize;
+    let y0 = (h as f32 / 2.0 + (at.y - c.y) * h_scale)
+        .round()
+        .clamp(0.0, h as f32 - 1.0) as usize;
+    (x0, y0)
+}
+
+#[cfg(test)]
+pub(crate) fn pad_halo_half_extents(
+    view: &View3d,
+    rect: Rect,
+    image_w: usize,
+    image_h: usize,
+    center: V,
+    pad_half_w: f64,
+    pad_half_h: f64,
+) -> Result<(usize, usize), String> {
+    let rh = rect.height().max(1.0);
+    let c = rect.center();
+    let h_scale = image_h as f64 / f64::from(rh);
+    let to_image = |p: Pos2| -> (f64, f64) {
+        (
+            image_w as f64 / 2.0 + f64::from(p.x - c.x) * h_scale,
+            image_h as f64 / 2.0 + f64::from(p.y - c.y) * h_scale,
+        )
+    };
+    let (center_screen, _) = view
+        .project_point(rect, center)
+        .ok_or("pad center should project")?;
+    let (icx, icy) = to_image(center_screen);
+    let [cx, cy, cz] = center;
+    let corners = [
+        [cx - pad_half_w, cy - pad_half_h, cz],
+        [cx + pad_half_w, cy - pad_half_h, cz],
+        [cx - pad_half_w, cy + pad_half_h, cz],
+        [cx + pad_half_w, cy + pad_half_h, cz],
+    ];
+    let mut max_dx = 0.0f64;
+    let mut max_dy = 0.0f64;
+    for corner in corners {
+        let (screen, _) = view
+            .project_point(rect, corner)
+            .ok_or("pad corner should project")?;
+        let (ix, iy) = to_image(screen);
+        max_dx = max_dx.max((ix - icx).abs());
+        max_dy = max_dy.max((iy - icy).abs());
+    }
+    Ok((
+        max_dx.ceil().max(1.0) as usize,
+        max_dy.ceil().max(1.0) as usize,
+    ))
+}
+
+/// How far one colour channel must move to count as a change between two probe pictures.
+#[cfg(test)]
+const COPPER_DIFF_CHANNEL_DELTA: u8 = 40;
+
+/// The board slab with or without its top copper: mask, ink and part bodies are left out so
+/// nothing covers a pad.
+#[cfg(test)]
+fn copper_probe_mesh(mesh: &BoardMesh, with_top_copper: bool) -> BoardMesh {
+    let mut filtered = mesh.clone();
+    filtered.parts.retain(|part| match part.kind {
+        PartKind::Board | PartKind::CopperBottom => true,
+        PartKind::CopperTop => with_top_copper,
+        _ => false,
+    });
+    filtered
+}
+
+/// Pixels in the window around a board point where top copper changes the software picture.
+#[cfg(test)]
+struct CopperProbe<'a> {
+    view: &'a View3d,
+    rect: Rect,
+    size: (usize, usize),
+    with_copper: egui::ColorImage,
+    without_copper: egui::ColorImage,
+}
+
+#[cfg(test)]
+impl<'a> CopperProbe<'a> {
+    fn new(view: &'a View3d, mesh: &BoardMesh, rect: Rect) -> Self {
+        let (w, h) = raster_probe_pixels(rect, 800);
+        let look = raster::Look {
+            gold: false,
+            edge: [180, 150, 90],
+            selected: None,
+            ss: 2,
+            mask: raster::MASK_SRGB,
+            silk: raster::SILK_SRGB,
+            show_mask: true,
+        };
+        let basis = view.basis();
+        // No outline band or ground shadow: only the copper may differ between the two.
+        let draw = |with_top_copper: bool| {
+            raster::render(
+                &copper_probe_mesh(mesh, with_top_copper),
+                &basis,
+                w,
+                h,
+                &look,
+                raster::ViewOutline::default(),
+            )
+        };
+        Self {
+            view,
+            rect,
+            size: (w, h),
+            with_copper: draw(true),
+            without_copper: draw(false),
+        }
+    }
+
+    /// Changed pixels within `half_mm` of `board`, measured along both board axes.
+    fn copper_pixels(&self, board: V, half_mm: f64) -> Result<usize, String> {
+        let (w, h) = self.size;
+        let (screen, _) = self
+            .view
+            .project_point(self.rect, board)
+            .ok_or("a board point should project in the top view")?;
+        let (half_dx, half_dy) =
+            pad_halo_half_extents(self.view, self.rect, w, h, board, half_mm, half_mm)?;
+        let (x0, y0) = screen_to_raster_pixel(self.rect, w, h, screen);
+        let columns = x0.saturating_sub(half_dx)..=(x0 + half_dx).min(w - 1);
+        let rows = y0.saturating_sub(half_dy)..=(y0 + half_dy).min(h - 1);
+        Ok(rows
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .filter(|&at| {
+                let lit = self.with_copper[at].to_array();
+                let bare = self.without_copper[at].to_array();
+                lit.iter()
+                    .zip(&bare)
+                    .any(|(l, b)| l.abs_diff(*b) > COPPER_DIFF_CHANNEL_DELTA)
+            })
+            .count())
+    }
+}
+
+/// Check in the software 3D top view that pad 1 (1 mm) and pad 2 (2 mm) paint copper where
+/// they sit, and that the two mirrored corners stay bare.
+#[cfg(test)]
+pub(crate) fn assert_skewed_pad_copper_halos_on_top_view(
+    view: &View3d,
+    mesh: &BoardMesh,
+    rect: Rect,
+    one: pcbcraft_geom::Point,
+    two: pcbcraft_geom::Point,
+    copper_z: f64,
+) -> Result<(), String> {
+    let probe = CopperProbe::new(view, mesh, rect);
+    let halo_one = probe.copper_pixels([one.x, one.y, copper_z], 1.0)?;
+    let halo_two = probe.copper_pixels([two.x, two.y, copper_z], 1.0)?;
+    assert!(
+        halo_one > 0 && halo_two > halo_one * 2,
+        "drawn copper at pad 2 should cover over twice the pixels of pad 1: {halo_one} vs {halo_two}"
+    );
+    let centre_one = probe.copper_pixels([one.x, one.y, copper_z], 0.2)?;
+    let centre_two = probe.copper_pixels([two.x, two.y, copper_z], 0.2)?;
+    assert!(
+        centre_one > 0 && centre_two > 0,
+        "each pad centre should show top copper: {centre_one} vs {centre_two}"
+    );
+    let empty_one = probe.copper_pixels([one.x, two.y, copper_z], 0.2)?;
+    let empty_two = probe.copper_pixels([two.x, one.y, copper_z], 0.2)?;
+    assert!(
+        empty_one == 0 && empty_two == 0,
+        "the mirrored corners should not show top copper: {empty_one} vs {empty_two}"
+    );
+    Ok(())
+}
+
 /// Paint a fitted still picture of the project into `rect`, for thumbnails.
 ///
 /// # Rules
@@ -1247,6 +1442,88 @@ pub(crate) fn still(view: &mut View3d, ui: &egui::Ui, env: &mut Env<'_>, rect: R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pcbcraft_geom::Point;
+    use pcbcraft_io::PartKind;
+
+    #[test]
+    fn top_view_keeps_pad_one_north_west_of_pad_two_on_screen() -> Result<(), String> {
+        use pcbcraft_doc::LibraryFootprint;
+        use pcbcraft_library::read_footprint;
+        use std::f64::consts::FRAC_PI_2;
+        const SKEWED: &str = "(footprint \"Skewed\" (layer \"F.Cu\") \
+            (pad \"1\" smd rect (at -2 -1) (size 1 1) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")) \
+            (pad \"2\" smd rect (at 2 1) (size 2 2) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))";
+        let mut session = pcbcraft_engine::Session::sample().map_err(|e| e.to_string())?;
+        let definition = read_footprint(SKEWED).map_err(|e| e.to_string())?;
+        let part = session
+            .project
+            .components
+            .iter_mut()
+            .find(|c| c.reference == "R1")
+            .ok_or("no R1")?;
+        part.library_footprint = Some(LibraryFootprint {
+            library: "project".into(),
+            definition,
+        });
+        session
+            .execute("board.sync", serde_json::json!({}), None)
+            .map_err(|e| e.to_string())?;
+        let project = session.project;
+        let fp = project.footprint(11).ok_or("no footprint")?;
+        let one = fp.pad_position("1").ok_or("no pad 1")?;
+        let two = fp.pad_position("2").ok_or("no pad 2")?;
+        let mesh = pcbcraft_io::board_mesh(&project, pcbcraft_io::MeshLayers::default())?;
+        let mut view = View3d {
+            mesh: Some((1, mesh)),
+            ..View3d::default()
+        };
+        view.fit();
+        view.yaw = -FRAC_PI_2;
+        view.pitch = 1.5;
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let mesh = view.mesh.as_ref().map(|(_, m)| m).ok_or("mesh missing")?;
+        let copper = mesh
+            .parts
+            .iter()
+            .find(|p| p.kind == PartKind::CopperTop)
+            .ok_or("no top copper mesh")?;
+        let copper_centroid = |target: Point| -> Result<Point, String> {
+            let mut sum = [0.0, 0.0];
+            let mut n = 0usize;
+            for pos in &copper.positions {
+                let dx = pos[0] - target.x;
+                let dy = pos[1] - target.y;
+                if dx * dx + dy * dy < 2.25 {
+                    sum[0] += pos[0];
+                    sum[1] += pos[1];
+                    n += 1;
+                }
+            }
+            if n < 8 {
+                return Err(format!("not enough copper vertices near {target:?}"));
+            }
+            Ok(Point::new(sum[0] / n as f64, sum[1] / n as f64))
+        };
+        let mesh_one = copper_centroid(one)?;
+        let mesh_two = copper_centroid(two)?;
+        assert!(
+            mesh_one.x < mesh_two.x && mesh_one.y > mesh_two.y,
+            "mesh copper should keep pad 1 north west of pad 2: {mesh_one:?} vs {mesh_two:?}"
+        );
+        let copper_z = copper_top_surface_z(mesh)?;
+        let (s1, _) = view
+            .project_point(rect, [one.x, one.y, copper_z])
+            .ok_or("pad 1 should project in the top view")?;
+        let (s2, _) = view
+            .project_point(rect, [two.x, two.y, copper_z])
+            .ok_or("pad 2 should project in the top view")?;
+        assert!(
+            s1.x < s2.x && s1.y < s2.y,
+            "pad 1 should be drawn north west of pad 2: {s1:?} vs {s2:?}"
+        );
+        assert_skewed_pad_copper_halos_on_top_view(&view, mesh, rect, one, two, copper_z)?;
+        Ok(())
+    }
 
     #[test]
     fn isometric_stays_highlighted_after_four_quarter_turns() {

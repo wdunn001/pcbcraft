@@ -8,17 +8,32 @@
 //! # Dependencies
 //! - crates/ui-egui/src/lib.rs (`App::show`)
 //! - crates/ui-egui/src/e2e_session.rs (`private_config`, `session_with`)
+//! - crates/ui-egui/src/shots/render_wait.rs (`harness_render`)
+//! - docs/shots/catalog.toml
 //!
 //! # Do not
 //! - Read the user's real settings folder or library paths; callers use `shot_app`.
 //! - Pull this module into default builds; gate it with the `shots` feature.
 
-#[cfg(test)]
+mod render_wait;
+
 mod catalog;
+mod gates;
+mod hashes;
+mod run;
+mod runner;
+
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod docs;
 #[cfg(test)]
+mod site_catalog;
+#[cfg(test)]
 mod swatch_page;
+
+pub use catalog::{Shot, parse_catalog};
+pub use run::run_cli;
 
 use super::App;
 use egui::Vec2;
@@ -74,17 +89,12 @@ pub fn shot_app() -> Result<(App, std::path::PathBuf), String> {
         App::create_with_recovery(shared, crate::Preferences::default(), None, None, None);
     app.recent_designs.clear();
     app.preferences.offer_tours = false;
-    // A first launch card would cover the canvas in every shot.
     app.tour.set_unprompted_offers(false);
     app.refresh();
     Ok((app, folder))
 }
 
 /// Render `app` at `size` in points and `pixels_per_point` until the frame is stable.
-///
-/// # Rules
-/// - Steps with a fixed dt of 1/60 s; fails after 120 frames without a matching pair.
-/// - Keeps texture deltas through the harness (unlike headless story `frame`).
 pub fn render_shot(app: &mut App, size: Vec2, pixels_per_point: f32) -> Result<RgbaImage, String> {
     let renderer = record_renderer_from_fresh_state()?;
     let mut harness = Harness::builder()
@@ -107,7 +117,7 @@ pub fn render_shot(app: &mut App, size: Vec2, pixels_per_point: f32) -> Result<R
     let mut previous: Option<RgbaImage> = None;
     for _ in 0..SETTLE_CAP {
         harness.step();
-        let image = harness.render()?;
+        let image = render_wait::harness_render(&mut harness)?;
         if previous
             .as_ref()
             .is_some_and(|prev| prev.as_raw() == image.as_raw())
@@ -195,5 +205,50 @@ mod tests {
             return Err("driver string is empty".into());
         }
         Ok(())
+    }
+
+    #[test]
+    fn render_wait_retries_after_poll_timeout() -> Result<(), String> {
+        let mut calls = 0usize;
+        let image = render_wait::render_with_gpu_wait_retry(
+            || {
+                calls += 1;
+                if calls == 1 {
+                    Err("PollError: The requested Wait timed out before the submission was completed.".into())
+                } else {
+                    Ok(RgbaImage::new(1, 1))
+                }
+            },
+            render_wait::GPU_WAIT_TIMEOUT_RETRIES,
+        )?;
+        if calls != 2 {
+            return Err(format!("expected 2 render calls, got {calls}"));
+        }
+        if image.dimensions() != (1, 1) {
+            return Err("expected the retried image".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn render_wait_fails_without_retry_on_render_error() -> Result<(), String> {
+        let mut calls = 0usize;
+        let err = render_wait::render_with_gpu_wait_retry(
+            || {
+                calls += 1;
+                Err("PollError: device lost".into())
+            },
+            render_wait::GPU_WAIT_TIMEOUT_RETRIES,
+        )
+        .err()
+        .ok_or("expected a render error")?;
+        if calls != 1 {
+            return Err(format!("expected 1 render call, got {calls}"));
+        }
+        if err.contains("device lost") {
+            Ok(())
+        } else {
+            Err(format!("unexpected error: {err}"))
+        }
     }
 }

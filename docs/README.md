@@ -9,6 +9,7 @@
 | [design/topological-routing.md](design/topological-routing.md) | Design (not built): topological routing as a second routing method, phases and acceptance |
 | [plugins.md](plugins.md) | Data-only plugin manifests, registry, and export templates |
 | [mcp.md](mcp.md) | MCP client config |
+| [assistant.md](assistant.md) | Model and coding-agent backends, attachments, and packaging |
 | [assistant-backends.md](assistant-backends.md) | Assistant wire formats checked against each API, with gaps |
 | [mcp-http.md](mcp-http.md) | Connect a client over HTTP |
 | [mcp-conformance.md](mcp-conformance.md) | MCP spec conformance table and test list |

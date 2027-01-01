@@ -15,6 +15,12 @@ test('every_feature_has_evidence', () => {
   assert.ok(parseFeatures(yaml, opts).length > 0);
 });
 
+test('every_feature_lists_issues', () => {
+  const list = parseFeatures(yaml, opts);
+  const bare = list.filter((e) => !Array.isArray(e.issues) || e.issues.length === 0).map((e) => e.name);
+  assert.deepEqual(bare, [], `features missing issues: ${bare.join(', ')}`);
+});
+
 test('a_feature_without_evidence_fails_the_build', () => {
   const bad = `- {area: schematic, name: X, summary: Y, status: browser, evidence: []}\n`;
   assert.throws(() => parseFeatures(bad, opts), /no evidence/);

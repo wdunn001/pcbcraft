@@ -347,8 +347,12 @@ fn rewrite_refs(body: &str, map: &BTreeMap<u32, u32>) -> String {
                 }
             }
         }
-        out.push(bytes[index] as char);
-        index += 1;
+        let Some(ch) = body[index..].chars().next() else {
+            index += 1;
+            continue;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
     }
     out
 }
@@ -1054,6 +1058,25 @@ mod tests {
         assert_eq!(
             product,
             "PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#2))"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compact_renumber_keeps_non_ascii_in_product_names() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#2));\n#2=APPLICATION_CONTEXT('core');",
+        ))?;
+        let compact = compact_renumber(exchange, 100);
+        let product = compact
+            .entities
+            .iter()
+            .find(|(_, body)| body.starts_with("PRODUCT("))
+            .map(|(_, body)| body.as_str())
+            .ok_or("product missing")?;
+        assert_eq!(
+            product,
+            "PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#101))"
         );
         Ok(())
     }

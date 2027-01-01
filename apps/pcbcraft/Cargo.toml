@@ -27,6 +27,9 @@ craft-cloud-client.workspace = true
 collabcraft-share.workspace = true
 sys-locale.workspace = true
 
+[features]
+shots = ["pcbcraft-ui-egui/shots"]
+
 [build-dependencies]
 embed-resource = "3.0.12"
 

@@ -34,7 +34,7 @@ pub struct Wanted {
 }
 
 /// One ranked name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ranked {
     /// Library the name is in.
     pub library: String,
@@ -45,7 +45,7 @@ pub struct Ranked {
 }
 
 /// The ranking, best first, and whether the first one may be preselected.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ranking {
     /// Best first, at most [`MAX_CANDIDATES`].
     pub candidates: Vec<Ranked>,
@@ -275,11 +275,14 @@ fn agrees(wanted: &Package, shape: Option<PartShape>, name: &str, got: &Package)
                 (Some((a, b)), Some((c, d))) if (a - c).abs() > 0.25 || (b - d).abs() > 0.25
             );
             let small = matches!(wanted.family, Family::Soic | Family::Ssop | Family::Tssop);
+            // Sixteen pins come in a narrow and a wide body, so a default width
+            // rules neither out. Every other count has one standard width.
+            let open_width = wanted.standard_body && wanted.pins == Some(16);
             !(matches!((wanted.pins, got.pins), (Some(a), Some(b)) if a != b)
                 || differs(wanted.pitch, got.pitch, 0.03)
                 || body
                 || matches!((wanted.rows, got.rows), (Some(a), Some(b)) if a != b)
-                || (small && differs(wanted.width, name_width(got), 0.25))
+                || (small && !open_width && differs(wanted.width, name_width(got), 0.25))
                 || wanted.exposed && !got.exposed)
         }
     }
@@ -567,6 +570,25 @@ pub fn found_in(
             .cloned()
             .collect(),
         footprints,
+    }
+}
+
+/// True when a footprint from [`Package::footprint`] may be preselected.
+pub fn generated_footprint_confident<'a>(
+    wanted: &Wanted,
+    names: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    let Some(package) = wanted.package.as_ref() else {
+        return false;
+    };
+    if package.footprint().is_none() {
+        return false;
+    }
+    let ranking = rank_footprints(wanted, names);
+    if ranking.candidates.is_empty() {
+        package.generated_confident()
+    } else {
+        ranking.confident
     }
 }
 

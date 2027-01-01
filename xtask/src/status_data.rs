@@ -763,10 +763,18 @@ fn merge_platforms(status: &str, overrides: &BTreeMap<String, String>) -> Value 
 
 /// True when an issue row carries `kind:epic`.
 fn is_epic_issue(issue: &Value) -> bool {
-    issue
+    let from_tags_array = issue
         .get("tags")
         .and_then(Value::as_array)
-        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("kind:epic")))
+        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("kind:epic")));
+    if from_tags_array {
+        return true;
+    }
+    issue
+        .get("tags_line")
+        .and_then(Value::as_str)
+        .and_then(parse_tags)
+        .is_some_and(|tags| tags.all.iter().any(|t| t == "kind:epic"))
 }
 
 /// Ranks delivery states for comparisons. Lower is less advanced.
@@ -1717,6 +1725,11 @@ fn snapshot_age_days(fetched_at: &str) -> Option<u64> {
     snapshot_age_days_at(fetched_at, epoch_secs("now")?)
 }
 
+/// True when status data is built from the recorded tracker fixture in tests or pull request CI.
+fn recorded_fixture_snapshot(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == "fixtures")
+}
+
 /// Returns the age of a snapshot in whole days at `now_secs`, or None if unparseable.
 ///
 /// # Rules
@@ -1781,7 +1794,9 @@ fn check_joins(root: &Path, doc: &Value) -> Result<(), String> {
 /// Build-time rules for the features list and the generated status document.
 ///
 /// # Rules
+/// - Every entry lists at least one issue number in `issues:`.
 /// - Issue references resolve like [`generate`], including old-tracker numbers from `migrated_from`.
+/// - A missing snapshot row is an error; the recorded fixture check warns instead (see `source.recorded_fixture`).
 /// - `claim: available` needs delivery state built or released.
 /// - `maturity: beta` needs at least one linked non-epic issue; each must be built or released with `owner_tested`.
 /// - `maturity: stable` needs feature state `released`.
@@ -1811,14 +1826,25 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
             .flatten()
             .find(|i| i["number"].as_u64() == Some(n))
     };
+    let recorded_fixture = doc
+        .pointer("/source/recorded_fixture")
+        .and_then(Value::as_bool)
+        == Some(true);
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     for entry in parse_features(features_yaml) {
         let id = feature_id(&entry);
+        if entry.issues.is_empty() {
+            errors.push(format!("feature `{id}` lists no issues"));
+        }
         for number in &entry.issues {
             if resolver.resolve(*number).is_none() {
-                errors.push(format!(
-                    "feature `{id}` lists issue #{number} missing from snapshot"
-                ));
+                let msg = format!("feature `{id}` lists issue #{number} missing from snapshot");
+                if recorded_fixture {
+                    warnings.push(msg);
+                } else {
+                    errors.push(msg);
+                }
             }
         }
         let state = by_id
@@ -1873,7 +1899,6 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let mut warnings = Vec::new();
     let mut listed_by_feature = BTreeSet::new();
     for feature in doc["features"].as_array().into_iter().flatten() {
         for n in feature["issues"].as_array().into_iter().flatten() {
@@ -2089,6 +2114,11 @@ fn run_with_client(args: &[String], root: &Path, client: &mut dyn ApiClient) -> 
         &scan_tests(root),
         stale,
     )?;
+    if recorded_fixture_snapshot(&snapshot_path)
+        && let Some(source) = doc.get_mut("source").and_then(Value::as_object_mut)
+    {
+        source.insert("recorded_fixture".into(), true.into());
+    }
     if let Some(warning) = refresh_warning
         && let Some(list) = doc["warnings"].as_array_mut()
     {

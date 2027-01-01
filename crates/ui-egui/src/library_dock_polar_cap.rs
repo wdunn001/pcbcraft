@@ -7,10 +7,12 @@
 //! # Rules
 //! - Ratings are only what the person enters; invalid input is refused in plain text.
 //! - Pinout names are fixed choices; the pin map shows pin to pad before Place.
+//! - Electrolytic cards show the land body size the generator will use before Place.
 //!
 //! # Dependencies
 //! - crates/library/src/polarized_capacitor_generator.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock_passive.rs (value chips and E series)
 //!
 //! # Do not
@@ -23,7 +25,7 @@ use pcbcraft_library::passive_series::{ESeries, PassiveKind};
 use pcbcraft_library::polarized_capacitor_generator::offered_pinouts;
 use pcbcraft_library::{
     ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
-    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+    TANTALUM_CASES, electrolytic_land_dims, generate_electrolytic, generate_tantalum,
 };
 use serde_json::json;
 
@@ -60,8 +62,52 @@ impl Default for PolarCapState {
     }
 }
 
-fn decades() -> std::ops::RangeInclusive<i32> {
-    -9..=-3
+/// Largest chip tantalum capacitance listed in the dock (cases A to D, typical catalog).
+const TANTALUM_DOCK_MAX_F: f64 = 470e-6;
+
+/// Capacitance decades offered on the value row for one polar capacitor kind.
+fn decades(kind: PolarCapKind) -> std::ops::RangeInclusive<i32> {
+    match kind {
+        PolarCapKind::Electrolytic => -9..=-3,
+        PolarCapKind::Tantalum => -9..=-4,
+    }
+}
+
+/// Whether a capacitance appears on the value row for one polar capacitor kind.
+fn value_row_offers(kind: PolarCapKind, value_f: f64) -> bool {
+    match kind {
+        PolarCapKind::Electrolytic => true,
+        PolarCapKind::Tantalum => value_f <= TANTALUM_DOCK_MAX_F,
+    }
+}
+
+/// Every selectable capacitance for a kind across series and decades.
+#[cfg(test)]
+fn offered_capacitances(kind: PolarCapKind) -> Vec<f64> {
+    let mut out = Vec::new();
+    for exp in decades(kind) {
+        for (series, _) in SERIES {
+            for v in decade_values(series, exp) {
+                if value_row_offers(kind, v) {
+                    out.push(v);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.total_cmp(b));
+    out.dedup_by(|a, b| (*a / *b - 1.0).abs() < 1e-9);
+    out
+}
+
+fn query_has_cap_word(q: &str) -> bool {
+    q == "cap" || q.split_whitespace().any(|token| token == "cap")
+}
+
+fn polar_cap_keyword_matches(q: &str, keyword: &str) -> bool {
+    if keyword == "cap" {
+        return query_has_cap_word(q);
+    }
+    keyword.contains(q) || q.contains(keyword)
 }
 
 pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
@@ -86,11 +132,7 @@ pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
         ),
     ];
     for (kind, words) in cards {
-        if q.is_empty()
-            || words
-                .iter()
-                .any(|w| w.contains(q.as_str()) || q.contains(w))
-        {
+        if q.is_empty() || words.iter().any(|w| polar_cap_keyword_matches(&q, w)) {
             out.push(kind);
         }
     }
@@ -102,6 +144,15 @@ fn pinout_label(pinout: &PolarCapPinout) -> String {
         t!("library.dock.polar_cap.pinout.positive_pad_1")
     } else {
         t!("library.dock.polar_cap.pinout.positive_pad_2")
+    }
+}
+
+fn format_electrolytic_body_mm(mm: f64) -> String {
+    let rounded = (mm * 10.0).round() / 10.0;
+    if (rounded.fract()).abs() < 1e-6 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
     }
 }
 
@@ -232,7 +283,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.range")).color(muted));
-                for exp in decades() {
+                for exp in decades(kind) {
                     let low = 10f64.powi(exp);
                     let text = value_text(PassiveKind::Capacitor, low);
                     let tip = t!(
@@ -248,6 +299,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.value_label")).color(muted));
                 for v in decade_values(state.series, state.exp) {
+                    if !value_row_offers(kind, v) {
+                        continue;
+                    }
                     let text = value_text(PassiveKind::Capacitor, v);
                     let tip = t!("library.dock.passive.value.tip", value = text);
                     let on = (state.value / v - 1.0).abs() < 1e-9;
@@ -321,6 +375,22 @@ impl App {
                     )
                     .truncate(),
                 );
+                if kind == PolarCapKind::Electrolytic
+                    && let Ok((_, body_l, body_w)) = electrolytic_land_dims(
+                        self.dock.polar_cap.value,
+                        self.dock.polar_cap.voltage,
+                        self.dock.polar_cap.pitch,
+                    )
+                {
+                    let length = format_electrolytic_body_mm(body_l);
+                    let width = format_electrolytic_body_mm(body_w);
+                    ui.label(fonts::caption(t!(
+                        "library.dock.polar_cap.body_size",
+                        length = length,
+                        width = width
+                    )))
+                    .on_hover_text(t!("library.dock.polar_cap.body_size.tip"));
+                }
             }
             Err(said) => {
                 ui.label(fonts::caption(said.clone()).color(crate::theme::tokens(ui.ctx()).red));
@@ -346,12 +416,12 @@ impl App {
         if button::primary_button(ui, None, &label, &tip, Size::Normal, ready).clicked()
             && let Ok(part) = made
         {
-            self.dock_polar_cap_place(kind, part, target);
+            self.dock_polar_cap_place(part, target);
         }
         ui.add_space(6.0);
     }
 
-    fn dock_polar_cap_place(&mut self, kind: PolarCapKind, part: GeneratedPolarCap, target: &str) {
+    fn dock_polar_cap_place(&mut self, part: GeneratedPolarCap, target: &str) {
         let at = crate::canvas::snap(if target == "board" {
             self.pcb.center
         } else {
@@ -376,7 +446,11 @@ impl App {
         );
         self.run("part.place", params);
         self.dock_after_place(target);
-        let _ = kind;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dock_polar_cap_place_for_test(&mut self, part: GeneratedPolarCap, target: &str) {
+        self.dock_polar_cap_place(part, target);
     }
 }
 
@@ -448,5 +522,119 @@ mod tests {
             assert!(found.contains(&PolarCapKind::Electrolytic), "query {query}");
             assert!(found.contains(&PolarCapKind::Tantalum), "query {query}");
         }
+    }
+
+    #[test]
+    fn escape_shows_neither_polar_cap_card() {
+        assert!(polar_cap_cards("escape").is_empty());
+    }
+
+    #[test]
+    fn capture_shows_neither_polar_cap_card() {
+        assert!(polar_cap_cards("capture").is_empty());
+    }
+
+    #[test]
+    fn ecap_shows_electrolytic_not_tantalum() {
+        let found = polar_cap_cards("ecap");
+        assert_eq!(
+            found,
+            vec![PolarCapKind::Electrolytic],
+            "ecap should match electrolytic only"
+        );
+    }
+
+    #[test]
+    fn ten_uf_cap_as_separate_word_shows_both_polar_cap_cards() {
+        let found = polar_cap_cards("10uF cap");
+        assert_eq!(found.len(), 2, "10uF cap");
+        assert!(found.contains(&PolarCapKind::Electrolytic));
+        assert!(found.contains(&PolarCapKind::Tantalum));
+    }
+
+    #[test]
+    fn each_capacitor_kind_has_its_own_value_range_in_the_dock() {
+        let electrolytic = decades(PolarCapKind::Electrolytic);
+        let tantalum = decades(PolarCapKind::Tantalum);
+        assert_ne!(*electrolytic.end(), *tantalum.end());
+        assert!(electrolytic.contains(&-3));
+        assert!(tantalum.contains(&-4));
+        assert!(!tantalum.contains(&-3));
+    }
+
+    #[test]
+    fn tantalum_card_does_not_offer_unrealistic_values_for_cases_a_to_d() {
+        let values = offered_capacitances(PolarCapKind::Tantalum);
+        let hundred_uf = 1e-4;
+        assert!(
+            values.iter().any(|v| (*v / hundred_uf - 1.0).abs() < 1e-9),
+            "tantalum should list 100 uF"
+        );
+        assert!(
+            values.iter().all(|v| *v <= TANTALUM_DOCK_MAX_F + 1e-12),
+            "tantalum must not list above the dock maximum"
+        );
+        assert!(
+            values.iter().all(|v| *v < 1e-3),
+            "tantalum must stay below 1000 uF"
+        );
+        let five_sixty_uf = 560e-6;
+        assert!(
+            !values
+                .iter()
+                .any(|v| (*v / five_sixty_uf - 1.0).abs() < 1e-9),
+            "tantalum must not list E12 values above the dock maximum"
+        );
+    }
+
+    #[test]
+    fn electrolytic_card_still_offers_1000_uf_and_up() {
+        let values = offered_capacitances(PolarCapKind::Electrolytic);
+        let thousand_uf = 1e-3;
+        assert!(
+            values.iter().any(|v| (*v / thousand_uf - 1.0).abs() < 1e-9),
+            "electrolytic should list 1000 uF"
+        );
+        assert!(
+            values.iter().any(|v| *v > thousand_uf),
+            "electrolytic should list values above 1000 uF"
+        );
+    }
+
+    #[test]
+    fn offered_capacitance_range_is_checked_for_each_kind() {
+        for kind in [PolarCapKind::Electrolytic, PolarCapKind::Tantalum] {
+            let list = offered_capacitances(kind);
+            assert!(!list.is_empty(), "{kind:?} should offer values");
+            for exp in decades(kind) {
+                let low = 10f64.powi(exp);
+                let high = low * 10.0;
+                assert!(
+                    list.iter().any(|v| *v >= low && *v < high),
+                    "{kind:?} should offer a value in decade 10^{exp}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn schematic_place_adds_one_component_for_a_generated_electrolytic() -> Result<(), String> {
+        use crate::Preferences;
+        use pcbcraft_engine::Session;
+        use pcbcraft_mcp::shared;
+
+        let shared = shared(Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        assert!(app.tool_call("sample_design", json!({})));
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", "positive_pad_1")?;
+        let before = app.project.components.len();
+        app.dock_polar_cap_place_for_test(part, "schematic");
+        assert_eq!(
+            app.project.components.len(),
+            before + 1,
+            "part.place should add one schematic component"
+        );
+        Ok(())
     }
 }

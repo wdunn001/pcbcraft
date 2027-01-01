@@ -39,6 +39,67 @@ fn lifecycle_without_source_url_is_refused() -> Result<(), String> {
     Ok(())
 }
 
+fn cp2102n_with_lifecycle_fields(extra_part_fields: &str) -> String {
+    let mut text = include_str!("../data/parts/cp2102n.toml").to_string();
+    text = text.replace(
+        "dock_category = \"ic_logic\"",
+        &format!("dock_category = \"ic_logic\"\n{extra_part_fields}"),
+    );
+    text
+}
+
+#[test]
+fn lifecycle_source_n_a_is_refused_when_lifecycle_present() -> Result<(), String> {
+    let text = cp2102n_with_lifecycle_fields(
+        "lifecycle = \"Not recommended for new designs\"\nlifecycle_source_url = \"n/a\"",
+    );
+    let err = parse_part_file(&text)
+        .err()
+        .ok_or("expected lifecycle source n/a to be refused")?;
+    assert!(err.contains("web address"), "unexpected error: {err}");
+    Ok(())
+}
+
+#[test]
+fn lifecycle_source_error_says_web_address() -> Result<(), String> {
+    let text =
+        cp2102n_with_lifecycle_fields("lifecycle = \"Obsolete\"\nlifecycle_source_url = \"n/a\"");
+    let err = parse_part_file(&text)
+        .err()
+        .ok_or("expected invalid lifecycle source to be refused")?;
+    assert!(
+        err.contains("lifecycle source must be a web address"),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn lifecycle_source_http_prefix_is_accepted() -> Result<(), String> {
+    let text = cp2102n_with_lifecycle_fields(
+        "lifecycle = \"Active\"\nlifecycle_source_url = \"http://example.com/lifecycle\"",
+    );
+    let file = parse_part_file(&text)?;
+    assert_eq!(
+        file.part.lifecycle_source_url,
+        "http://example.com/lifecycle"
+    );
+    Ok(())
+}
+
+#[test]
+fn lifecycle_source_https_prefix_is_accepted() -> Result<(), String> {
+    let text = cp2102n_with_lifecycle_fields(
+        "lifecycle = \"Active\"\nlifecycle_source_url = \"https://example.com/lifecycle\"",
+    );
+    let file = parse_part_file(&text)?;
+    assert_eq!(
+        file.part.lifecycle_source_url,
+        "https://example.com/lifecycle"
+    );
+    Ok(())
+}
+
 #[test]
 fn lifecycle_with_source_url_is_accepted() -> Result<(), String> {
     let mut text = include_str!("../data/parts/cp2102n.toml").to_string();

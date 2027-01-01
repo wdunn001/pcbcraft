@@ -355,10 +355,17 @@ impl App {
     /// # Rules
     /// - `known` is the footprint list before the command; only newer ids flip.
     /// - Does nothing unless the active routing layer is the bottom.
-    pub(crate) fn adopt_active_layer(&mut self, known: &std::collections::BTreeSet<Id>) {
+    /// - Each engine batch holds at most 128 flips; several batches squash to one undo step.
+    /// - A flip the engine refuses is skipped; the rest still run.
+    /// - Restores the selection after flips so a new component stays selected.
+    /// - Reloads the property fields after that restore so X/Y match the component.
+    ///
+    /// Returns how many undo steps the flips used (0 or 1).
+    pub(crate) fn adopt_active_layer(&mut self, known: &std::collections::BTreeSet<Id>) -> usize {
         if !self.route_on_bottom() {
-            return;
+            return 0;
         }
+        let keep = self.selected;
         let fresh: Vec<Id> = self
             .project
             .board
@@ -367,8 +374,84 @@ impl App {
             .filter(|f| !known.contains(&f.id) && f.board_side() == Layer::Front)
             .map(|f| f.id)
             .collect();
-        for id in fresh {
-            self.run("footprint.flip", json!({"id": id}));
+        if fresh.is_empty() {
+            return 0;
+        }
+        let mut flip_steps = 0;
+        for chunk in fresh.chunks(128) {
+            flip_steps += self.flip_fresh_footprints(chunk);
+        }
+        if flip_steps > 1
+            && let Ok(mut session) = self.session.lock()
+        {
+            session.squash_last_undo(flip_steps);
+        }
+        if let Some(id) = keep {
+            self.selected = Some(id);
+            self.load_properties();
+        }
+        usize::from(flip_steps > 0)
+    }
+
+    /// Flip new footprints in one batch, or one at a time when the batch is refused.
+    ///
+    /// Why: the engine rejects a flip that would change nothing on an all through-hole
+    /// footprint with centred pads; one refusal must not block the rest.
+    ///
+    /// # Rules
+    /// - Single flips merge into one undo step as they land. The engine keeps a short
+    ///   history, so merging only at the end would drop the step from before the add.
+    ///
+    /// Returns how many undo steps the flips used (0 or 1).
+    fn flip_fresh_footprints(&mut self, ids: &[Id]) -> usize {
+        if ids.is_empty() {
+            return 0;
+        }
+        let commands: Vec<pcbcraft_engine::Command> = ids
+            .iter()
+            .map(|id| pcbcraft_engine::Command {
+                command: "footprint.flip".into(),
+                params: json!({"id": id}),
+            })
+            .collect();
+        let batch_outcome = self
+            .session
+            .lock()
+            .map_err(|_| t!("dialogs.run.session_unavailable"))
+            .and_then(|mut s| {
+                s.batch(&commands, Some(self.revision))
+                    .map_err(|e| e.to_string())
+            });
+        match batch_outcome {
+            Ok(_) => {
+                self.canvas_refusal = None;
+                self.refresh();
+                1
+            }
+            Err(_) => {
+                let mut flipped = false;
+                if let Ok(mut session) = self.session.lock() {
+                    let mut expected = self.revision;
+                    for command in &commands {
+                        if session
+                            .batch(std::slice::from_ref(command), Some(expected))
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        expected = session.revision;
+                        if flipped {
+                            session.squash_last_undo(2);
+                        }
+                        flipped = true;
+                    }
+                }
+                if flipped {
+                    self.canvas_refusal = None;
+                    self.refresh();
+                }
+                usize::from(flipped)
+            }
         }
     }
 }

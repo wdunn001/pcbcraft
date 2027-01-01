@@ -22,7 +22,7 @@ use crate::{App, fonts, number_entry, theme};
 use pcbcraft_engine::Command;
 use pcbcraft_engine::profiles::BUILT_INS;
 use pcbcraft_io::interface_profile_from_toml;
-use pcbcraft_rules::{pair_leg_matches_net, profile_leg_matches_net};
+use pcbcraft_rules::profile_leg_matches_net;
 use pcbcraft_text::t;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -207,7 +207,7 @@ fn resolve_pair_leg_on_board(leg: &str, pool: &[&str]) -> Result<Option<String>,
     for name in pool {
         if *name == leg {
             exact = Some((*name).to_owned());
-        } else if pair_leg_matches_net(leg, name) {
+        } else if profile_leg_matches_net(leg, name) {
             aliases.push((*name).to_owned());
         }
     }
@@ -438,9 +438,9 @@ fn nets_with_pair_partners(
     let mut names: BTreeSet<String> = anchor.iter().cloned().collect();
     let pool: Vec<&str> = board_nets.iter().map(String::as_str).collect();
     for pair in &doc.pair {
-        let touches = anchor
-            .iter()
-            .any(|n| pair_leg_matches_net(&pair.net_p, n) || pair_leg_matches_net(&pair.net_n, n));
+        let touches = anchor.iter().any(|n| {
+            profile_leg_matches_net(&pair.net_p, n) || profile_leg_matches_net(&pair.net_n, n)
+        });
         if !touches {
             continue;
         }
@@ -1136,6 +1136,20 @@ mod tests {
             status_label(PartStatus::Missing).0,
             "rules.protocol.status.missing"
         );
+    }
+
+    #[test]
+    fn preview_apply_and_dialog_share_profile_leg_matching() -> Result<(), String> {
+        let pool = ["BUS_TXP", "BUS_TXN"];
+        let txp = resolve_pair_leg_on_board("TXP", &pool)?;
+        assert_eq!(txp.as_deref(), Some("BUS_TXP"));
+        let txn = resolve_pair_leg_on_board("TXN", &pool)?;
+        assert_eq!(txn.as_deref(), Some("BUS_TXN"));
+        assert!(
+            !profile_leg_matches_net("TXP", "PCIE_TX_DP"),
+            "unrelated DP suffix must not stand in for TXP"
+        );
+        Ok(())
     }
 
     #[test]

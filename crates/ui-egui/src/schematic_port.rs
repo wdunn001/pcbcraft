@@ -284,7 +284,8 @@ impl App {
     /// - The name is read-only; use the rename command for that.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `schematic.set_port_direction`
+    /// - crates/engine/src/lib.rs
+    /// - `schematic.set_port_direction`
     ///
     /// # Do not
     /// - Edit the name here.

@@ -16,6 +16,7 @@ mod provider;
 mod provider_backend;
 mod question;
 mod retrieval;
+mod rules_edit;
 mod script;
 mod steps;
 mod store;
@@ -43,15 +44,15 @@ pub use attach::{
 };
 pub use backend::{
     AuthKind, AuthMethod, ChatBackend, Event, HttpFn, HttpRequest, HttpResponse, HttpStreamPart,
-    ModelInfo, PermissionOption, PromptPart, SourceLink, StartContext, ToolStatus, base64,
-    content_blocks, deliver_streamed_body,
+    ModelInfo, PermissionOption, PromptPart, SourceLink, StartContext, ToolStatus, USER_CANCELLED,
+    base64, content_blocks, deliver_streamed_body,
 };
 pub use connections::{Connection, PRESETS, Preset, config_for, key_id, new_id, normalize_url};
 pub use context::{Context, MAX_NOTE, MAX_PICTURE_BYTES, Selection, Sent, note, picture};
 pub use describe::summary_text;
 pub use gate::{
-    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, Verdict, describe, edits_design,
-    engine_commands, request, tool_key,
+    AMBIGUOUS_KEYS, FILE_EXTENSIONS, FILE_KEYS, Mode, RULES_EDIT_REASON, Verdict, describe,
+    edits_design, engine_commands, request, tool_key,
 };
 pub use guard::{Blocked, can_send};
 pub use http::{MAX_BODY, plain_http, plain_request};
@@ -61,11 +62,12 @@ pub use provider::{
     ModelProvider, ProviderKind, ThreadTransport, Transport,
 };
 pub use provider_backend::ProviderBackend;
-pub use question::ask;
+pub use question::{Question, ask};
 pub use retrieval::{
     MODEL_TOOL_NAME, RETRIEVAL_KEY_ID, Retrieval, RetrievalConfig, SearchOutcome, activity_title,
     append_model_tool, pick_search_tool, register_tool_name, system_note_offered, test_retrieval,
 };
+pub use rules_edit::{tool_rules_edit_detail, tool_touches_rules_edit};
 pub use script::{CountingHttp, ScriptBackend};
 pub use steps::{
     Digest, MAX_SUGGESTIONS, StepKind, StepState, Suggestion, command_kind, commands_of, digest,

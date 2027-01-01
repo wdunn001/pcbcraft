@@ -210,6 +210,45 @@ fn a_newcomer_reads_why_plugin_export_is_disabled() -> Result<(), String> {
     Ok(())
 }
 
+/// Matches `description` in `crates/plugin/tests/fixtures/example-pin-map/plugin.toml`.
+const EXAMPLE_PIN_MAP_TEMPLATE_DESCRIPTION: &str = "Tab-separated pin map for tooling";
+
+#[test]
+fn a_newcomer_reads_the_enabled_single_template_export_tooltip() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared.clone(), Preferences::default(), None, None);
+    shared
+        .lock()
+        .map_err(|_| "the session is busy".to_string())?
+        .project = wired_project();
+    app.refresh();
+    let (_registry_dir, registry) = isolated_registry()?;
+    app.preferences.plugin_root = registry.to_string_lossy().into_owned();
+    app.change_tab(Tab::PlotFiles);
+    let ctx = egui::Context::default();
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Refresh list")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Approve plugin")?;
+    for _ in 0..4 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let at = export_template_button_center(&ctx, &mut app)?;
+    assert!(
+        paints_while_hovering(&ctx, &mut app, at, EXAMPLE_PIN_MAP_TEMPLATE_DESCRIPTION,)?,
+        "hovering the enabled export button shows the template description from the manifest"
+    );
+    assert!(
+        !paints_while_hovering(&ctx, &mut app, at, "export stays off")?,
+        "the enabled single template export button must not show the blocked export tooltip"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_newcomer_exports_the_second_template_of_a_plugin() -> Result<(), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());

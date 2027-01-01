@@ -1321,6 +1321,7 @@ impl App {
         ) && result.get("isError").and_then(Value::as_bool) != Some(true)
         {
             self.cloud_document_replaced();
+            crate::browser_recovery::clear_browser_recovery_banner_on_design_change(self);
         }
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.refresh();
@@ -1421,7 +1422,15 @@ impl App {
         let dry = session
             .dry_run(&commands, expected)
             .map_err(|e| e.to_string())?;
-        let line = pcbcraft_assistant::summary_text(&dry.summary, session.revision);
+        let mut line = pcbcraft_assistant::summary_text(&dry.summary, session.revision);
+        if let Some(rules) =
+            pcbcraft_assistant::tool_rules_edit_detail(&request.name, &request.args, &session)
+        {
+            if !line.is_empty() {
+                line.push('\n');
+            }
+            line.push_str(&rules);
+        }
         Ok((line, Some(dry.summary)))
     }
 
@@ -1580,6 +1589,9 @@ impl App {
     /// A design was opened or replaced: questions about the old one are declined. Opening a
     /// file brings back that design's saved conversation; a new or example design starts empty.
     pub(crate) fn assistant_design_opened(&mut self, name: &str) {
+        if matches!(name, "open" | "new_design" | "sample_design") {
+            crate::browser_recovery::clear_browser_recovery_banner_on_design_change(self);
+        }
         let waiting: Vec<u64> = self.assistant.waiting.iter().map(|w| w.id).collect();
         for id in waiting {
             self.assistant_answer(id, false, false);
@@ -1683,6 +1695,30 @@ impl App {
         self.assistant.app_exe = path;
         self.assistant.tried = false;
         self.assistant.backend = None;
+    }
+
+    /// Runs one assistant tool synchronously through the same path as the live gate.
+    #[cfg(test)]
+    pub(crate) fn assistant_tool_call_for_tests(
+        &mut self,
+        name: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        let (reply, answer) = channel();
+        self.assistant_receive(ToolRequest {
+            name: name.into(),
+            args,
+            reply,
+        });
+        answer.try_recv().map_err(|e| {
+            if e == std::sync::mpsc::TryRecvError::Empty {
+                format!(
+                    "assistant tool {name} is waiting for approval; set assistant_mode to All or approve the card"
+                )
+            } else {
+                format!("assistant tool {name} did not reply: {e}")
+            }
+        })
     }
 
     /// Undo the last message's changes with one `undo` (the Undo button of a finished message).

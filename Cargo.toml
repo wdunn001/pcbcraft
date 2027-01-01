@@ -92,6 +92,9 @@ incremental = false
 opt-level = 3
 [profile.dev.package.pcbcraft-rules]
 opt-level = 2
+# The checks ask the document for clearances, nets and pour inputs for every piece of copper.
+[profile.dev.package.pcbcraft-doc]
+opt-level = 2
 [profile.dev.package.i_overlay]
 opt-level = 3
 [profile.dev.package.i_float]

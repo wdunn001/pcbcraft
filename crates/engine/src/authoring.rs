@@ -39,6 +39,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_part","Copy a part's symbol and, when it has one, its footprint into the project library as one undoable step, keeping the licence notice; the symbol is linked to the footprint by name",schema(json!({"symbol":{"type":"object","description":"a symbol definition as library readers emit it"},"footprint":{"type":"object","description":"a footprint definition as library readers emit it"},"notice":{"type":"string","description":"licence or attribution line kept with the project library"}}),&["symbol"])),
         ("part.place","Import a part if it is not in the project library yet and place it as one undoable step. On the schematic the symbol goes at the position; on the board the footprint goes at the position and the part joins the schematic parked below the drawing, not yet wired",schema(json!({"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"name":{"type":"string","description":"a symbol already in the project library"},"kind":{"type":"string","description":"a built-in part kind such as resistor"},"symbol":{"type":"object"},"footprint":{"type":"object"},"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"parameters":{"type":"object","additionalProperties":{"type":"string","maxLength":256},"maxProperties":32,"description":"ratings and other closed fields kept in the library part record"},"sheet":id_schema()}),&["target","position"])),
+        ("library.builtin.place","Generate an embedded cited part and place it in one undoable step with its symbol and footprint",schema(json!({"part_id":{"type":"string","minLength":1,"maxLength":64,"description":"catalog id such as lm7805"},"package_id":{"type":"string","description":"package variant id or canonical package key; default is the first package"},"target":{"type":"string","enum":["schematic","board"]},"position":point_schema(),"notice":{"type":"string"},"reference":{"type":"string"},"value":{"type":"string"},"sheet":id_schema()}),&["part_id","target","position"])),
         ("component.place_custom","Place a symbol from the editable project library, optionally turned to a starting rotation",schema(json!({"name":{"type":"string"},"position":point_schema(),"reference":{"type":"string"},"value":{"type":"string"},"rotation":{"type":"number","description":"starting rotation in degrees"},"sheet":id_schema()}),&["name","position"])),
         ("footprint.assign_custom","Assign a project-library footprint whose pad numbers match the component pins",schema(json!({"id":id_schema(),"name":{"type":"string"}}),&["id","name"])),
         ("library.footprint.set_model","Attach or replace a 3D model reference on a project-library footprint: a file path with an optional offset, scale and rotation in millimetres and degrees; placed instances keep their embedded copy",schema(json!({"name":{"type":"string"},"path":{"type":"string","maxLength":1024},"offset":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"scale":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotate":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"cad_part":{"type":"string","maxLength":128},"body_id":{"type":"string","maxLength":128}}),&["name","path"])),
@@ -140,6 +141,21 @@ struct PlacePartParams {
     #[serde(default)]
     parameters: std::collections::BTreeMap<String, String>,
     /// The schematic page the part goes on; Main when absent.
+    sheet: Option<Id>,
+}
+
+/// Parameters of `library.builtin.place`: generate and place one embedded cited part.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlaceBuiltinParams {
+    part_id: String,
+    #[serde(default)]
+    package_id: Option<String>,
+    target: String,
+    position: Point,
+    notice: Option<String>,
+    reference: Option<String>,
+    value: Option<String>,
     sheet: Option<Id>,
 }
 
@@ -1311,6 +1327,127 @@ struct LibraryExportParams {
     path: String,
     names: Vec<String>,
 }
+
+/// Runs `part.place` with validated parameters.
+fn place_part(p: &mut Project, next: &mut Id, a: PlacePartParams) -> Result<Value, Error> {
+    if a.target != "schematic" && a.target != "board" {
+        return Err(Error::Invalid("target must be schematic or board".into()));
+    }
+    check_sheet(p, a.sheet)?;
+    let at = if a.target == "board" {
+        parked_position(p)
+    } else {
+        a.position
+    };
+    if !a.parameters.is_empty() {
+        validate_placed_part_parameters(&a.parameters)?;
+    }
+    let part_value_owned = a.value.clone();
+    let part_value = part_value_owned.as_deref();
+    let mut library_symbol_name: Option<String> = None;
+    let id = if let Some(kind) = a.kind.as_deref().filter(|_| a.symbol.is_none()) {
+        let template = TEMPLATES
+            .iter()
+            .find(|t| t.kind == kind)
+            .ok_or_else(|| Error::Invalid("unknown symbol kind".into()))?;
+        let reference = a.reference.clone().unwrap_or_else(|| {
+            let mut n = 1;
+            while p
+                .components
+                .iter()
+                .any(|c| c.reference == format!("{}{n}", template.prefix))
+            {
+                n += 1;
+            }
+            format!("{}{n}", template.prefix)
+        });
+        let id = allocate(next)?;
+        let mut c = component_template(kind, id, reference, at).ok_or_else(missing)?;
+        if let Some(value) = a.value.clone() {
+            c.value = value;
+        }
+        p.components.push(c);
+        put_on_sheet(&json!({"id": id}), p, a.sheet)?;
+        id
+    } else {
+        let name = match a.symbol {
+            Some(symbol) => import_part(p, symbol, a.footprint, a.notice)?.0,
+            None => a.name.ok_or_else(|| {
+                Error::Invalid(
+                    "give a symbol definition, a built-in kind, or the name of a symbol in the project library"
+                        .into(),
+                )
+            })?,
+        };
+        library_symbol_name = Some(name.clone());
+        let def = p
+            .library
+            .symbols
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+            .ok_or_else(missing)?;
+        let footprint = p
+            .library
+            .footprints
+            .iter()
+            .find(|f| f.name == def.footprint)
+            .cloned();
+        let placed = place_definition(p, next, "project".into(), def, at, a.reference, a.value)?;
+        let id = placed["id"].as_u64().ok_or_else(missing)?;
+        put_on_sheet(&placed, p, a.sheet)?;
+        if let Some(footprint) = footprint
+            && let Some(c) = p.components.iter_mut().find(|c| c.id == id)
+        {
+            // A part whose pins and pads disagree stays without a library footprint.
+            let _ = assign_to(c, "project".into(), &footprint);
+        }
+        id
+    };
+    if let Some(symbol_name) = library_symbol_name
+        && !a.parameters.is_empty()
+    {
+        let footprint_name = p
+            .library
+            .symbols
+            .iter()
+            .find(|s| s.name == symbol_name)
+            .map(|s| s.footprint.clone())
+            .unwrap_or_default();
+        store_placed_part_parameters(p, &symbol_name, &footprint_name, part_value, &a.parameters)?;
+        let component = p
+            .components
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(missing)?;
+        for (key, value) in &a.parameters {
+            set_component_field(component, key, Some(value))?;
+        }
+    }
+    let mut out = json!({"id":id});
+    if a.target == "board" {
+        let pads = p
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .map(component_pads)
+            .ok_or_else(missing)?;
+        let footprint_id = allocate(next)?;
+        p.board.footprints.push(Footprint {
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            id: footprint_id,
+            component: id,
+            position: a.position,
+            rotation: 0.0,
+            locked: None,
+            side: None,
+            pads,
+        });
+        out["footprint"] = json!(footprint_id);
+    }
+    Ok(out)
+}
+
 pub(super) fn run(
     p: &mut Project,
     next: &mut Id,
@@ -4385,129 +4522,35 @@ pub(super) fn run(
         }
         "part.place" => {
             let a: PlacePartParams = parse(params)?;
-            if a.target != "schematic" && a.target != "board" {
-                return Err(Error::Invalid("target must be schematic or board".into()));
-            }
-            check_sheet(p, a.sheet)?;
-            let at = if a.target == "board" {
-                parked_position(p)
-            } else {
-                a.position
-            };
-            if !a.parameters.is_empty() {
-                validate_placed_part_parameters(&a.parameters)?;
-            }
-            let part_value_owned = a.value.clone();
-            let part_value = part_value_owned.as_deref();
-            let mut library_symbol_name: Option<String> = None;
-            let id = if let Some(kind) = a.kind.as_deref().filter(|_| a.symbol.is_none()) {
-                let template = TEMPLATES
-                    .iter()
-                    .find(|t| t.kind == kind)
-                    .ok_or_else(|| Error::Invalid("unknown symbol kind".into()))?;
-                let reference = a.reference.clone().unwrap_or_else(|| {
-                    let mut n = 1;
-                    while p
-                        .components
-                        .iter()
-                        .any(|c| c.reference == format!("{}{n}", template.prefix))
-                    {
-                        n += 1;
-                    }
-                    format!("{}{n}", template.prefix)
-                });
-                let id = allocate(next)?;
-                let mut c = component_template(kind, id, reference, at).ok_or_else(missing)?;
-                if let Some(value) = a.value.clone() {
-                    c.value = value;
-                }
-                p.components.push(c);
-                put_on_sheet(&json!({"id": id}), p, a.sheet)?;
-                id
-            } else {
-                let name = match a.symbol {
-                    Some(symbol) => import_part(p, symbol, a.footprint, a.notice)?.0,
-                    None => a.name.ok_or_else(|| {
-                        Error::Invalid(
-                            "give a symbol definition, a built-in kind, or the name of a symbol in the project library"
-                                .into(),
-                        )
-                    })?,
-                };
-                library_symbol_name = Some(name.clone());
-                let def = p
-                    .library
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .cloned()
-                    .ok_or_else(missing)?;
-                let footprint = p
-                    .library
-                    .footprints
-                    .iter()
-                    .find(|f| f.name == def.footprint)
-                    .cloned();
-                let placed =
-                    place_definition(p, next, "project".into(), def, at, a.reference, a.value)?;
-                let id = placed["id"].as_u64().ok_or_else(missing)?;
-                put_on_sheet(&placed, p, a.sheet)?;
-                if let Some(footprint) = footprint
-                    && let Some(c) = p.components.iter_mut().find(|c| c.id == id)
-                {
-                    // A part whose pins and pads disagree stays without a library footprint.
-                    let _ = assign_to(c, "project".into(), &footprint);
-                }
-                id
-            };
-            if let Some(symbol_name) = library_symbol_name
-                && !a.parameters.is_empty()
-            {
-                let footprint_name = p
-                    .library
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == symbol_name)
-                    .map(|s| s.footprint.clone())
-                    .unwrap_or_default();
-                store_placed_part_parameters(
-                    p,
-                    &symbol_name,
-                    &footprint_name,
-                    part_value,
-                    &a.parameters,
-                )?;
-                let component = p
-                    .components
-                    .iter_mut()
-                    .find(|c| c.id == id)
-                    .ok_or_else(missing)?;
-                for (key, value) in &a.parameters {
-                    set_component_field(component, key, Some(value))?;
-                }
-            }
-            let mut out = json!({"id":id});
-            if a.target == "board" {
-                let pads = p
-                    .components
-                    .iter()
-                    .find(|c| c.id == id)
-                    .map(component_pads)
-                    .ok_or_else(missing)?;
-                let footprint_id = allocate(next)?;
-                p.board.footprints.push(Footprint {
-                    preserved: pcbcraft_doc::PreservedSource::default(),
-                    id: footprint_id,
-                    component: id,
+            place_part(p, next, a)
+        }
+        "library.builtin.place" => {
+            let a: PlaceBuiltinParams = parse(params)?;
+            let part = pcbcraft_library::generate_builtin_catalog_part(
+                &a.part_id,
+                a.package_id.as_deref(),
+            )
+            .map_err(Error::Invalid)?;
+            let notice = a
+                .notice
+                .or_else(|| Some(format!("embedded part {}", a.part_id)));
+            place_part(
+                p,
+                next,
+                PlacePartParams {
+                    target: a.target,
                     position: a.position,
-                    rotation: 0.0,
-                    locked: None,
-                    side: None,
-                    pads,
-                });
-                out["footprint"] = json!(footprint_id);
-            }
-            Ok(out)
+                    name: None,
+                    kind: None,
+                    symbol: Some(part.symbol),
+                    footprint: Some(part.footprint),
+                    notice,
+                    reference: a.reference,
+                    value: Some(a.value.unwrap_or(part.mpn)),
+                    parameters: std::collections::BTreeMap::new(),
+                    sheet: a.sheet,
+                },
+            )
         }
         "component.place_custom" => {
             let a: Place = parse(params)?;
@@ -4577,7 +4620,6 @@ fn validate_placed_part_parameters(
             "at most 32 parameters can come with a placed part".into(),
         ));
     }
-    let mut keys = std::collections::BTreeSet::new();
     for (key, value) in parameters {
         if key.is_empty() || key.len() > 64 {
             return Err(Error::Invalid(
@@ -4588,9 +4630,6 @@ fn validate_placed_part_parameters(
             return Err(Error::Invalid(
                 "each part parameter value must be at most 256 bytes".into(),
             ));
-        }
-        if !keys.insert(key.as_str()) {
-            return Err(Error::Invalid("part parameter keys must be unique".into()));
         }
     }
     Ok(())

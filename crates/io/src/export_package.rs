@@ -8,12 +8,14 @@
 //! - crates/doc/src/package_def.rs (`PackageDef`, `check_template`)
 //! - crates/io/src/package.rs (`package_zip`, `package_manifest`, `PackageEntry`)
 //! - crates/io/src/lib.rs (the writers)
-//! - crates/io/src/gerber_job.rs (`gerber_job_at`)
+//! - crates/io/src/gerber_job.rs (`gerber_job_at`, `with_fixed_clock`)
 //! - crates/io/data/packages.json (the bundled records)
 //! # Do not
 //! - Add a writer id without a row in [`CONTENT_FORMATS`] and a branch in `render_content`.
 //! - Read the wall clock or the file system while building.
-use crate::package::{PACKAGE_CREATION_DATE, PackageEntry, package_manifest, package_zip};
+use crate::package::{
+    PACKAGE_CREATION_DATE, PACKAGE_CREATION_SECONDS, PackageEntry, package_manifest, package_zip,
+};
 use pcbcraft_doc::{PackageContent, PackageDef, Project, check_template};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -679,13 +681,28 @@ pub fn build_package(
 /// - `previous` is the bytes of an earlier package ZIP; one the reader refuses fails the
 ///   build before anything is rendered.
 /// - Without `previous` the notes say that no previous export was supplied.
+/// - Every layer carries the fixed package date, also from writers that read the clock.
 ///
 /// # Dependencies
 /// - crates/io/src/package.rs (`previous_bom_from_package`, `package_revision_notes`)
+/// - crates/io/src/gerber_job.rs (`with_fixed_clock`)
 ///
 /// # Do not
 /// - Read a file here; the caller passes the bytes.
 pub fn build_package_with_previous(
+    p: &Project,
+    def: &PackageDef,
+    variant: Option<&str>,
+    previous: Option<&[u8]>,
+    finding_counts: Option<crate::package::ExportFindingCounts>,
+) -> Result<PackageOutput, String> {
+    crate::gerber_job::with_fixed_clock(PACKAGE_CREATION_SECONDS, || {
+        build_package_dated(p, def, variant, previous, finding_counts)
+    })
+}
+
+/// Builds the package; the caller holds the clock at the package date.
+fn build_package_dated(
     p: &Project,
     def: &PackageDef,
     variant: Option<&str>,
@@ -949,6 +966,32 @@ mod tests {
             bytes1.entries, bytes2.entries,
             "repeat export lists the same entries"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_exported_at_another_time_has_the_same_bytes() -> Result<(), String> {
+        assert_eq!(
+            crate::with_fixed_clock(PACKAGE_CREATION_SECONDS, crate::gerber_job::now_utc),
+            PACKAGE_CREATION_DATE,
+            "both forms of the package date name the same moment"
+        );
+        let p = Project {
+            name: "TestBoard".into(),
+            ..Project::default()
+        };
+        for id in ["fab_prototype", "stencil"] {
+            let def = bundled_packages()
+                .iter()
+                .find(|d| d.id == id)
+                .ok_or("missing")?;
+            let early = crate::with_fixed_clock(1_700_000_000, || build_package(&p, def, None))?;
+            let late = crate::with_fixed_clock(1_800_000_000, || build_package(&p, def, None))?;
+            assert!(
+                early.files == late.files,
+                "{id}: the time of the export must not reach the package"
+            );
+        }
         Ok(())
     }
 

@@ -51,6 +51,23 @@ pub(crate) fn use_recorded_library(app: &mut App, name: &str) -> Result<(), Stri
 /// gives up. A loaded runner can starve that thread for minutes, so the limit is three minutes.
 pub(crate) const WORKER_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
+fn worker_answer_limit() -> std::time::Duration {
+    WORKER_ANSWER_LIMIT_OVERRIDE.with(|o| o.get().unwrap_or(WORKER_ANSWER_LIMIT))
+}
+
+/// Runs `run` with a shorter library-worker wait so audit tests can time out without waiting minutes.
+pub(crate) fn with_worker_answer_limit<R>(
+    limit: std::time::Duration,
+    run: impl FnOnce() -> R,
+) -> R {
+    WORKER_ANSWER_LIMIT_OVERRIDE.with(|o| {
+        o.set(Some(limit));
+        let out = run();
+        o.set(None);
+        out
+    })
+}
+
 /// Draw frames until `done` holds or the answer limit passes. Returns whether
 /// `done` held.
 ///
@@ -80,7 +97,7 @@ pub(crate) fn waits_until(
         if done(app) {
             return true;
         }
-        if started.elapsed() > WORKER_ANSWER_LIMIT {
+        if started.elapsed() > worker_answer_limit() {
             return false;
         }
     }
@@ -123,6 +140,106 @@ pub(crate) fn waits_for_control(
 ///
 /// A card clips its own words to its row, so two texts with the same clip are on the same card
 /// and words on the card above or below never count.
+/// True when `needle` is painted and fully visible on the library card row that shows `card_label`.
+pub(crate) fn library_card_shows_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> bool {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                let badge = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) && shape.clip_rect.contains_rect(badge) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Top-left of `needle` on the library card row that also paints `card_label` exactly.
+/// Bounding box of the first text on `card_label`'s row whose galley starts with `prefix`.
+pub(crate) fn library_card_text_rect_starting_with(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    prefix: &str,
+) -> Option<egui::Rect> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && card_clips.contains(&shape.clip_rect)
+                && text.galley.text().starts_with(prefix)
+            {
+                return Some(egui::Rect::from_min_size(text.pos, text.galley.size()));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn painted_text_at_on_library_card(
+    ctx: &egui::Context,
+    app: &mut App,
+    card_label: &str,
+    needle: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    for _ in 0..3 {
+        let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+        let clips_for = |word: &str| -> Vec<Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == word => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .collect()
+        };
+        let card_clips = clips_for(card_label);
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == needle
+                && card_clips.contains(&shape.clip_rect)
+            {
+                return Ok(Some(text.pos));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn one_card_paints(
     ctx: &egui::Context,
     app: &mut App,
@@ -260,8 +377,10 @@ pub(crate) fn dialog_area_rect(ctx: &egui::Context, id: &str) -> Option<egui::Re
     ctx.memory(|m| m.area_rect(egui::Id::new(("pcbcraft-dialog", id))))
 }
 
-/// Center of the leftmost on-screen text shape whose label is exactly `word`
-/// and whose centre passes `keep`.
+/// Center of the painted letters of the leftmost on-screen text shape whose label is
+/// exactly `word` and whose centre passes `keep`. A link that follows other words in a
+/// wrapped row starts indented inside its own galley, so the galley's middle can lie on
+/// the link before it.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs
 pub(crate) fn leftmost_painted_text_center_filtered(
@@ -277,13 +396,14 @@ pub(crate) fn leftmost_painted_text_center_filtered(
             if let egui::Shape::Text(text) = &shape.shape
                 && text.galley.text() == word
             {
-                let center = text.pos + text.galley.size() / 2.0;
+                let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                let center = ink.center();
                 if !shape.clip_rect.contains(center) || !keep(center) {
                     continue;
                 }
                 match best {
-                    Some((x, _)) if text.pos.x >= x => {}
-                    _ => best = Some((text.pos.x, center)),
+                    Some((x, _)) if ink.left() >= x => {}
+                    _ => best = Some((ink.left(), center)),
                 }
             }
         }
@@ -497,6 +617,81 @@ fn scroll_left_dock_until_on_screen(
     Ok(control_center_in_library_dock(ctx, app, button_id).ok())
 }
 
+fn control_visible_in_properties(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    Ok(super::audit::controls(ctx, app)
+        .into_iter()
+        .filter(|c| {
+            c.enabled
+                && c.rect.height() >= 1.0
+                && c.rect.center().x >= PROPERTIES_LEFT
+                && c.id.as_deref() == Some(control_id)
+        })
+        .find(|c| {
+            let y = c.rect.center().y;
+            (40.0..920.0).contains(&y)
+        })
+        .map(|c| c.rect.center()))
+}
+
+fn scroll_properties_until_on_screen(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<Option<egui::Pos2>, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    let lanes = [(x, 500.0), (x, 300.0), (x, 700.0), (x, 880.0)];
+    for step in 0..300 {
+        if let Some(pos) = control_visible_in_properties(ctx, app, control_id)? {
+            return Ok(Some(pos));
+        }
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let direction = if step < 150 { -60.0 } else { 60.0 };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+    control_visible_in_properties(ctx, app, control_id)
+}
+
+/// Scroll the Properties column until `control_id` sits in the viewport.
+pub(crate) fn scroll_properties_until_control(
+    ctx: &egui::Context,
+    app: &mut App,
+    control_id: &str,
+) -> Result<(), String> {
+    if scroll_properties_until_on_screen(ctx, app, control_id)?.is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{control_id} never scrolled into view in Properties"
+        ))
+    }
+}
+
+/// Scroll the Properties column until `needle` appears in visible text.
+pub(crate) fn scroll_properties_until_text(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let x = 1440.0 - right_aside() / 2.0;
+    scrolled_to_at(ctx, app, needle, x)
+}
+
 /// Scroll one panel until `needle` matches a visible label exactly.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs
@@ -604,6 +799,9 @@ pub(crate) fn self_names(app: &App) -> Vec<String> {
         .collect()
 }
 thread_local! {
+    /// When set, [`waits_until`] and helpers that call it use this limit instead of [`WORKER_ANSWER_LIMIT`].
+    static WORKER_ANSWER_LIMIT_OVERRIDE: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
     /// When set, `frame` paints on a screen tall enough to show a whole page,
     /// so the tooltip walk can hover controls that sit below the usual fold.
     pub(crate) static TALL_SCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1030,6 +1228,125 @@ pub(crate) fn control_center_within(
         .ok_or_else(|| format!("{id} is not on screen, or is switched off"))
 }
 
+/// Find the button whose label reads exactly `label`, scrolling the page
+/// down and then up if needed, and click it like a person would.
+pub(crate) fn tap(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let lanes = [
+        egui::pos2(720.0, 750.0),
+        egui::pos2(720.0, 400.0),
+        egui::pos2(300.0, 500.0),
+        egui::pos2(150.0, 500.0),
+        egui::pos2(1180.0, 400.0),
+    ];
+    let find = |output: &egui::FullOutput| -> Option<egui::Pos2> {
+        let mut found = None;
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == label
+            {
+                let center = text.pos + text.galley.size() / 2.0;
+                if shape.clip_rect.contains(center) {
+                    found = Some(center);
+                }
+            }
+        }
+        found
+    };
+    let witness = |output: &egui::FullOutput| -> Vec<(i32, i32)> {
+        let mut marks: Vec<(i32, i32)> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.pos.x.round() as i32, text.pos.y.round() as i32))
+                }
+                _ => None,
+            })
+            .collect();
+        marks.sort_unstable();
+        marks.truncate(40);
+        marks
+    };
+    for lane in lanes {
+        for direction in [-60.0, 90.0] {
+            let mut stills = 0;
+            while stills < 2 {
+                let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+                if let Some(seen) = find(&output) {
+                    let pos = find(&frame(ctx, app, vec![], egui::Modifiers::NONE)).unwrap_or(seen);
+                    for pressed in [true, false] {
+                        frame(
+                            ctx,
+                            app,
+                            vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ],
+                            egui::Modifiers::NONE,
+                        );
+                    }
+                    return Ok(());
+                }
+                let before = witness(&output);
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, direction),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let after = frame(
+                    ctx,
+                    app,
+                    vec![egui::Event::PointerMoved(lane), wheel],
+                    egui::Modifiers::NONE,
+                );
+                if witness(&after) == before {
+                    stills += 1;
+                } else {
+                    stills = 0;
+                }
+                frame(ctx, app, vec![], egui::Modifiers::NONE);
+            }
+        }
+    }
+    Err(format!("{label} never appeared on screen"))
+}
+
+/// Click a tool-strip icon registered under `id` on the last painted frame.
+pub(crate) fn tap_icon(ctx: &egui::Context, app: &mut App, id: &str) -> Result<(), String> {
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let pos = app
+        .icon_rects()
+        .get(id)
+        .map(|rect| rect.center())
+        .ok_or_else(|| format!("icon {id} was not published"))?;
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(())
+}
+
 /// Screen row below which nothing belongs to the tool bar.
 pub(crate) const TOOL_BAR_BOTTOM: f32 = 120.0;
 
@@ -1094,7 +1411,7 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
         // The schematic keeps these under the Add menu, opened by its button.
         tap_strip(ctx, app, "icon:tool-add")?;
         frame(ctx, app, vec![], egui::Modifiers::NONE);
-        return authoring::tests::tap(ctx, app, &label);
+        return tap(ctx, app, &label);
     }
     let in_draw_menu = matches!(
         id,
@@ -1108,11 +1425,11 @@ pub(crate) fn tap_strip(ctx: &egui::Context, app: &mut App, id: &str) -> Result<
     if in_draw_menu && app.tab == Tab::Schematic {
         tap_strip(ctx, app, "icon:tool-draw")?;
         frame(ctx, app, vec![], egui::Modifiers::NONE);
-        return authoring::tests::tap(ctx, app, &label);
+        return tap(ctx, app, &label);
     }
-    authoring::tests::tap(ctx, app, "More")?;
+    tap(ctx, app, "More")?;
     frame(ctx, app, vec![], egui::Modifiers::NONE);
-    authoring::tests::tap(ctx, app, &label)
+    tap(ctx, app, &label)
 }
 
 /// Click a control in the Properties column on the right of the window,
@@ -1215,6 +1532,15 @@ pub(crate) fn tap_properties_segment(
     count: usize,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
+    // Lay the tall screen out first: the strip is measured from the last frame.
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
     tap_segment(ctx, app, group, PROPERTIES_LEFT, f32::INFINITY, slot, count)
 }
 
@@ -1755,6 +2081,7 @@ pub(crate) fn tap_left(ctx: &egui::Context, app: &mut App, label: &str) -> Resul
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) use crate::e2e_session::{private_config, session_with};
 
 /// Draw frames until the collection browser has finished reading its folders
@@ -1898,6 +2225,9 @@ pub(crate) fn board_line_segment_count(
 }
 
 /// Filled circles on the Manufacture plot canvas in one colour (RGB within three steps).
+///
+/// Stories only: the plot viewer records its canvas rectangle in test builds alone.
+#[cfg(test)]
 pub(crate) fn plot_canvas_filled_circles(
     ctx: &egui::Context,
     app: &mut App,

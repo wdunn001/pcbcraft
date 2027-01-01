@@ -119,15 +119,20 @@ shot layout-more
 key Escape
 rat 702 564
 key Escape
+click More
 click Cutout
 key Escape
+click More
 click Mounting hole
 key Escape
+click More
 click Keepout
 key Escape
 click Route
 key Escape
+click More
 click Via
+hover icon:tool-zone
 
 scene layers
 open sample

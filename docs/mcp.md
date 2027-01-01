@@ -18,7 +18,8 @@ The executable `pcbcraft-cli mcp` implements a stdio MCP server. It negotiates
 2025-11-25, 2025-06-18 or 2024-11-05 protocol versions, advertises tools, and returns
 tool failures as `isError` responses. Messages are capped at 1 MiB. Until a
 successful `initialize`, the stdio server answers every request except `initialize` and
-`ping` with error -32002; notifications get no reply.
+`ping` with error -32002; notifications get no reply. A call that gives the same
+`part.place` parameter key twice is a tool failure and places nothing.
 
 ### Set up the assistants on this computer
 
@@ -193,9 +194,11 @@ numeric filter. Results are grouped by source in each source's own order and are
 not ranked across sources. Optional `listings` carries already loaded
 distributor pages to filter with the same rules. It is read-only.
 Embedded cited parts (`source_id` `builtin-part`) include `symbol`, `footprint` and
-`package_key` for the default package. Call `library.builtin.generate` with that
-row (or with `part_id` and optional `package_id`), then `part.place` with the
-returned symbol and footprint objects.
+`package_key` for the default package. Call `library.builtin.place` with `part_id`,
+optional `package_id`, `target` and `position` to generate and place in one undo
+step. Or call `library.builtin.generate` with that row (or with `part_id` and
+optional `package_id`), then `part.place` with the returned symbol and footprint
+objects.
 
 `library.catalog` discovers host folders and returns `configurable_connectors` (the embedded Samtec series catalog; see docs/samtec-library.md). `library.search` accepts `path`, `kind`
 (`symbol` or `footprint`), optional `query`, and `limit` (1–100). A symbol path is

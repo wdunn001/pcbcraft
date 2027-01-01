@@ -37,13 +37,13 @@ Returns the placement rule that applies to a placed part (`decoupling`, `crystal
 
 `layout.place_suggest` takes `satellite` (component id to move), optional `anchor`, and optional `rule`. When `rule` is omitted, the rule is inferred from the part kind and its nets. It returns a sorted `candidates` table (`position`, `score`, `distance_mm`) and changes nothing. Scores prefer lower wirelength on the relevant net when that net has two or more pads.
 
-For decoupling, crystal and ESD parts `distance_mm` is measured from the anchor pad to the satellite pad on the same net, and candidates are tried at several distances up to the rule limit. With no anchor given, decoupling picks the first integrated circuit that has a power input pin on the capacitor's supply net; ground nets do not count. Crystal placement uses the first integrated circuit on a shared signal net. A connector goes to the nearest edge of the board outline with room for it, whatever the outline's shape. A candidate that would add a design rule error is left out, except that the edge rule allows copper on the board edge. When none is left the command says so and changes nothing.
+For decoupling, crystal and ESD parts `distance_mm` is measured from the anchor pad to the satellite pad on the same net, and candidates are tried at several distances up to the rule limit. With no anchor given, decoupling and crystal share one integrated-circuit rule: ic-like kinds or a reference starting with U, and never connector, connector_power, test points, diodes, or other non-integrated-circuit kinds. Decoupling picks the first such part that has a power input pin on the capacitor's supply net; ground nets do not count. Crystal picks the first such part on a shared non-ground net that is not a supply net; ground and supply nets do not count. A connector goes to the nearest edge of the board outline with room for it, whatever the outline's shape. A candidate that would add a design rule error is left out, except that the edge rule allows copper on the board edge. When none is left the command says so and changes nothing.
 
 `layout.place_apply` takes `component`, `position`, and optional `revision`. It moves the footprint centre in one undo step. It refuses locked footprints and a stale `revision` when the design changed after the suggestion.
 
 ## layout.place_polish (Arrange)
 
-Input (all optional): `{"scope": {...}, "seed": 0, "moves": 500}`. Without a scope it covers every copper layer, that is the whole board. This command changes the design, so it is one undo step. The Arrange button at the end of the Layout tool bar sends it.
+Input (all optional): `{"scope": {...}, "seed": 0, "moves": 500}`. Without a scope it covers every copper layer, that is the whole board. This command changes the design, so it is one undo step. The Arrange button on the Layout tool bar sends it; it shows while a part is picked and waits in More otherwise.
 
 It runs the bounded annealing polish over the unlocked parts. The polish tries small moves, quarter turns and swaps of same-sized parts, keeps the arrangement with the shortest wire, and never trades the hard rules for wire: a part never overlaps another part, enters a keepout or leaves the board edge margin (0.5 mm) because of it.
 
@@ -62,6 +62,12 @@ It runs the bounded annealing polish over the unlocked parts. The polish tries s
 - `decoupling_ground_via`: the capacitor's ground pad has no ground via or ground pour within 1 mm.
 
 The default limit is 2 mm. While it is left at the default, a 1 uF capacitor is allowed 5 mm and a bulk capacitor 20 mm. To loosen or tighten one net class, send `{"class": <net class id>, "max_distance_mm": 6.0}`; `null` removes the class limit. Severity follows `rules.severity` (default warning) and `rules.exclude` silences a finding for particular parts.
+
+## rules.decoupling_table
+
+`rules.decoupling_table {}` returns one row per bypass capacitor on each decoupled IC power pin: the part, pin, capacitor reference, copper distance, distance limit, ground return gap and loop length. Rows are sorted longest loop first. Loop length is the supply copper distance plus the ground return gap when both apply; missing ground return leaves loop length empty and sorts above rows with a known loop. A capacitor with no copper path to the pin is listed with no distance. The command changes nothing.
+
+The Findings sheet lists the same rows, and Open selects the capacitor on the board.
 
 ## rules.stitch_distance_mm and the return path check
 
@@ -104,7 +110,7 @@ A footprint may repeat a pad number: the ground pad of a radio module cut into n
 
 - They all take the net of that pin, and each keeps its own copper, mask and paste in the fabrication files.
 - Copper has to reach each one. A pad that no track, via or pour reaches shows as not connected.
-- A route starts and ends on the pad pointed at. In `track.route`, `near` picks the pad; without it the one nearest the other end is used.
+- A route starts and ends on the pad pointed at. In `track.route` and `track.route_pair`, `near` picks the pad; without it the one nearest the other end is used.
 - `pad.edit` and `pad.remove` act on every pad of the number. Moving one of them is done in the footprint.
 
 ## Keepouts that come with a footprint

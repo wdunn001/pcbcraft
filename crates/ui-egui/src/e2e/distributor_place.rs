@@ -575,3 +575,59 @@ fn a_newcomer_places_an_installed_part_with_the_mouse() -> Result<(), String> {
     assert!(dropped, "dragging the row places it: {}", app.message);
     Ok(())
 }
+
+#[test]
+fn a_newcomer_chooses_snapmagic_part_in_distributor_placing_dialog() -> Result<(), String> {
+    let (ctx, mut app) = parts_list()?;
+    search(&ctx, &mut app, "sample", "SAMPLE-LDO-33")?;
+    let card = row(&ctx, &mut app, "SAMPLE-LDO-33")?;
+    tap_at(&ctx, &mut app, card)?;
+    assert!(
+        leftmost_painted_text_center_in_dialog(&ctx, &mut app, "SnapMagic", "distributor-place")?
+            .is_some(),
+        "the placing dialog links to SnapMagic search"
+    );
+    let snapmagic =
+        leftmost_painted_text_center_in_dialog(&ctx, &mut app, "SnapMagic", "distributor-place")?
+            .ok_or("the SnapMagic link is in the placing dialog")?;
+    tap_at(&ctx, &mut app, snapmagic)?;
+    let zip = pcbcraft_io::zip_entries(&[
+        (
+            "ZIP_U.kicad_sym".into(),
+            b"(kicad_symbol_lib (version 20211014) (generator test)
+  (symbol \"ZIP_U\"
+    (symbol \"ZIP_U_1_1\"
+      (pin passive line (at 0 0 0) (length 2.54) (name \"A\") (number \"1\")))))"
+                .to_vec(),
+        ),
+        (
+            "ZIP_FP.kicad_mod".into(),
+            b"(footprint \"ZIP_FP\" (layer \"F.Cu\")
+  (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\")))"
+                .to_vec(),
+        ),
+    ])?;
+    assert!(
+        app.import_part_archive("snapmagic.zip", &zip, None),
+        "{}",
+        app.message
+    );
+    let draft = app
+        .distributor_place
+        .draft
+        .as_ref()
+        .ok_or("placing dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Project("ZIP_U".into()));
+    assert_eq!(draft.footprint, FootPick::Project("ZIP_FP".into()));
+    let notice = app
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or("import records a source notice")?;
+    assert!(
+        notice.contains("SnapMagic") && notice.contains("SAMPLE-LDO-33"),
+        "the notice names the service and part: {notice}"
+    );
+    Ok(())
+}

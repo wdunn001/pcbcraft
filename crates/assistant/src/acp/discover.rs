@@ -489,6 +489,7 @@ pub(super) fn ollama_tools(
             body,
             timeout_s: 5,
             stream_out: None,
+            cancel: None,
         })
         .ok()?;
         if !(200..300).contains(&response.status) || response.body.len() > 4 * 1024 * 1024 {

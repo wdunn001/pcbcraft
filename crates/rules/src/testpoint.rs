@@ -196,7 +196,7 @@ fn qualifying_sites(sites: &[ProbeSite], settings: ProbeSettings) -> Vec<ProbeSi
         .collect()
 }
 
-/// Which routed nets lack a probe site that meets the minimum pad and spacing.
+/// Which layout nets lack a probe site that meets the minimum pad and spacing.
 pub fn coverage_report(project: &Project) -> Result<CoverageReport, String> {
     let settings = probe_settings(project);
     let board_nets = collect_board_nets(project);
@@ -226,9 +226,10 @@ pub fn probe_check_requested(project: &Project) -> bool {
 }
 
 /// Design-rule findings for nets that cannot be probed at the recorded minimums.
-/// Empty when the `testpoint_coverage` code is switched off for the design.
+/// Empty when the design does not set probe minimum parameters, when
+/// `testpoint_coverage` is switched off for the design, or when a net is excluded.
 pub fn coverage_findings(project: &Project) -> Vec<Finding> {
-    if project.rule_disabled("testpoint_coverage") {
+    if !probe_check_requested(project) || project.rule_disabled("testpoint_coverage") {
         return vec![];
     }
     let Ok(report) = coverage_report(project) else {
@@ -239,6 +240,11 @@ pub fn coverage_findings(project: &Project) -> Vec<Finding> {
     report
         .uncovered
         .into_iter()
+        .filter(|net| {
+            let objects = [*net];
+            !project.rule_excluded("testpoint_coverage", &objects)
+                && !project.rule_region_excluded("testpoint_coverage", &objects)
+        })
         .map(|net| Finding {
             code: "testpoint_coverage",
             severity: project.rule_severity("testpoint_coverage", "warning"),
@@ -584,6 +590,7 @@ mod tests {
         if let Some(g) = p.board.footprints[0].pads[0].geometry.clone() {
             embed_footprint(&mut p, 11, 2, &g);
         }
+        ask_for_probe_check(&mut p);
         p.validate()?;
         let report = coverage_report(&p)?;
         assert_eq!(report.uncovered, vec![2]);
@@ -720,6 +727,16 @@ mod tests {
     }
 
     #[test]
+    fn coverage_findings_stay_empty_until_probe_minimums_are_set() -> Result<(), String> {
+        let p = uncovered_project()?;
+        assert!(
+            coverage_findings(&p).is_empty(),
+            "preview and DRC agree: no parameters, no findings"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_drc_list_names_an_uncovered_net_once_probing_is_asked_for() -> Result<(), String> {
         let mut p = uncovered_project()?;
         assert!(listed(&p).is_empty(), "no probe setting, no findings");
@@ -768,6 +785,22 @@ mod tests {
             .insert("testpoint_coverage".into(), "off".into());
         assert!(listed(&p).is_empty());
         assert!(coverage_findings(&p).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn excluded_uncovered_net_is_omitted_from_coverage_findings_and_drc() -> Result<(), String> {
+        let mut p = uncovered_project()?;
+        ask_for_probe_check(&mut p);
+        assert_eq!(coverage_findings(&p).len(), 1);
+        assert_eq!(listed(&p).len(), 1);
+        p.rule_exclusions
+            .insert("testpoint_coverage".into(), vec![2]);
+        assert!(
+            coverage_findings(&p).is_empty(),
+            "dialog and command use coverage_findings, which must match DRC exclusions"
+        );
+        assert!(listed(&p).is_empty());
         Ok(())
     }
 }

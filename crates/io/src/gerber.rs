@@ -9,10 +9,10 @@
 //! Writers use design coordinates as seen from the top of the board.
 //! X and y pass through unchanged. No side is mirrored.
 //! Package files and drill files share one coordinate system.
-use crate::board_mesh::{graphic_layer, map_ring, pad_sides, thin_polyline};
+use crate::board_mesh::{footprint_silk_polyline, graphic_layer, pad_sides};
 use crate::gerber_fidelity::{attach_gerber_md5_in_header, smd_aperture_function};
 use crate::silk_font;
-use pcbcraft_doc::fill::{PlatedConnectKind, pad_exports_on_layer, plated_item_connected_on_layer};
+use pcbcraft_doc::fill::{pad_exports_on_layer, plated_item_connected_on_layer};
 use pcbcraft_doc::{Footprint, Layer, Pad, Project};
 use pcbcraft_geom::Point;
 use pcbcraft_library::PadShape;
@@ -274,16 +274,12 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
         if !p.via_span_layers(v).contains(&layer) {
             continue;
         }
+        if !p.via_conducting_layers(v).contains(&layer) {
+            continue;
+        }
         if p.remove_unused_inner_pads_enabled()
             && !p.copper_layer_is_end(layer)
-            && !plated_item_connected_on_layer(
-                p,
-                v.net,
-                v.position,
-                v.diameter / 2.0,
-                layer,
-                PlatedConnectKind::Via,
-            )
+            && !plated_item_connected_on_layer(p, v.net, v.position, v.diameter / 2.0, layer)
         {
             continue;
         }
@@ -802,15 +798,16 @@ pub(crate) fn silk_strokes(p: &Project, layer: Layer) -> (Vec<Stroke>, usize) {
             continue;
         };
         for graphic in &library.definition.graphics {
-            let Some((name, width)) = graphic_layer(graphic) else {
+            let Some((_, width)) = graphic_layer(graphic) else {
                 dropped_text += 1;
                 continue;
             };
-            let on_top = name.starts_with('F');
-            if !name.contains("Silk") || on_top != (layer == Layer::Front) {
+            let Some(path) = footprint_silk_polyline(f, graphic, layer, 96) else {
+                continue;
+            };
+            if path.is_empty() {
                 continue;
             }
-            let path = thin_polyline(&map_ring(f, &graphic.path_points()), 96);
             for pair in path.windows(2) {
                 strokes.push(Stroke {
                     start: pair[0],
@@ -1250,6 +1247,7 @@ mod tests {
             points: vec![Point::new(5.0, 5.0), Point::new(6.0, 5.0)],
             width: 0.15,
             text: String::new(),
+            rotation: 0.0,
             sublayer: String::new(),
             color: String::new(),
         });
@@ -1405,6 +1403,37 @@ mod tests {
         assert!(
             back.flashes.is_empty(),
             "nothing surface mounted on the back"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bottom_footprint_silk_mirrors_onto_the_back_legend() -> Result<(), String> {
+        let mut project = fixture()?;
+        let footprint = project
+            .board
+            .footprints
+            .iter_mut()
+            .find(|f| f.id == 2)
+            .ok_or("front resistor missing")?;
+        footprint.side = Some(Layer::Back);
+        project.validate()?;
+        let front = gerber_parser(&gerber_silk(&project, Layer::Front)?)?;
+        let back = gerber_parser(&gerber_silk(&project, Layer::Back)?)?;
+        assert!(
+            !front.draws.contains(&Point::new(8.0, 9.0)),
+            "top legend drops flipped part silk: {:?}",
+            front.draws
+        );
+        assert!(
+            back.draws.contains(&Point::new(12.0, 9.0)),
+            "the mirrored back line starts here: {:?}",
+            back.draws
+        );
+        assert!(
+            !back.draws.contains(&Point::new(8.0, 11.0)),
+            "library back silk stays off the back legend when the part is flipped: {:?}",
+            back.draws
         );
         Ok(())
     }
