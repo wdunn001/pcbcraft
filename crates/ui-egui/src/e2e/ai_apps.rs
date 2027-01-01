@@ -157,6 +157,88 @@ fn a_newcomer_finds_the_entry_added_at_the_start_and_takes_it_out() -> Result<()
 }
 
 #[test]
+fn a_newcomer_disconnects_resets_assistant_prefs_and_stays_disconnected_at_next_start()
+-> Result<(), String> {
+    let mut desk = Desk::new("ai-disconnect-reset", false, ready())?;
+    let ctx = desk.ctx.clone();
+    authoring::tests::tap(&ctx, &mut desk.app, "Help")?;
+    authoring::tests::tap(&ctx, &mut desk.app, "Connect AI assistants…")?;
+    desk.tap("button:Connect OpenCode")?;
+    desk.tap("button:Disconnect OpenCode")?;
+    assert_eq!(desk.text()?, MINE);
+    assert!(
+        desk.app
+            .preferences
+            .ai_apps_left_out
+            .iter()
+            .any(|id| id == "opencode"),
+        "disconnect is remembered"
+    );
+
+    desk.app.open_preferences(crate::preferences::TAB_ASSISTANT);
+    desk.tap("checkbox:Make PCBCraft available to AI apps on this computer")?;
+    assert!(
+        !desk.app.preferences.connect_ai_apps,
+        "automatic setup is off"
+    );
+    desk.tap("checkbox:Show assistant")?;
+    desk.tap("button:Reset to defaults")?;
+    assert!(
+        desk.app.preferences.assistant_enabled,
+        "other assistant fields reset"
+    );
+    assert!(
+        !desk.app.preferences.connect_ai_apps,
+        "reset does not turn automatic setup on"
+    );
+    assert!(
+        desk.app
+            .preferences
+            .ai_apps_left_out
+            .iter()
+            .any(|id| id == "opencode"),
+        "reset keeps the disconnect list"
+    );
+    assert_eq!(
+        desk.text()?,
+        MINE,
+        "the settings file stays clean after reset"
+    );
+
+    let mut prefs = desk.app.preferences.clone();
+    prefs.connect_ai_apps = true;
+    let cli = desk.home.join("pcbcraft-cli");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let next = App::create(shared, prefs, None, None);
+    desk.app = next.with_ai_apps(homes(&desk.home), &cli, true);
+    desk.settle()?;
+    assert_eq!(
+        desk.text()?,
+        MINE,
+        "the next start with automatic setup on still skips this assistant"
+    );
+
+    desk.app.open_ai_apps();
+    desk.tap("button:Connect OpenCode")?;
+    let text = desk.text()?;
+    assert!(
+        text.contains("\"pcbcraft\"") && text.contains("// mine"),
+        "{text}"
+    );
+    assert!(
+        !desk
+            .app
+            .preferences
+            .ai_apps_left_out
+            .iter()
+            .any(|id| id == "opencode"),
+        "connect clears the disconnect list"
+    );
+    desk.done();
+    Ok(())
+}
+
+#[test]
 fn an_assistant_she_disconnected_stays_disconnected_at_the_next_start() -> Result<(), String> {
     let preferences = Preferences {
         ai_apps_left_out: vec!["opencode".into()],

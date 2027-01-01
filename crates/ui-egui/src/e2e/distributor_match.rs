@@ -166,6 +166,24 @@ fn a_newcomer_gets_an_esp32_module_from_the_open_library_and_places_it() -> Resu
 }
 
 #[test]
+fn a_newcomer_leaves_the_footprint_unpicked_for_ambiguous_sixteen_pin_soic() -> Result<(), String> {
+    let (ctx, mut app) = app_with(vec![]);
+    open_for(
+        &mut app,
+        &ctx,
+        part("SAMPLE-SHIFT", "IC SHIFT REGISTER 8BIT 16SOIC"),
+    );
+    assert!(waits_for_text(&ctx, &mut app, "Place SAMPLE-SHIFT")?);
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(
+        draft.footprint,
+        FootPick::Choose,
+        "sixteen pin small outline without a stated body width stays unpicked"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_gets_the_installed_footprint_for_the_stated_package() -> Result<(), String> {
     let folder = std::env::temp_dir().join(format!("pcbcraft-match-{}", std::process::id()));
     let library = folder.join("Package_SO.pretty");

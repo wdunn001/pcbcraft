@@ -9,13 +9,12 @@
 //!
 //! # Dependencies
 //! - crates/library/src/builtin_part/parse.rs
-//! - crates/library/src/footprint_check.rs
 //! - crates/library/src/footprint_generate.rs
 //! - crates/library/src/footprint_generate/leaded.rs
 use crate::builtin_part::parse::{CitedHole, CitedPad, LandStyle, PackageVariant};
-use crate::footprint_check::expand_courtyard_to_fit;
 use crate::footprint_generate::{
-    LandPatternDensity, base_footprint, bounds_from_pads, smd_roundrect, th_pad, th_pad_sized,
+    LandPatternDensity, base_footprint, bounds_from_pads, expand_courtyard_to_fit, smd_roundrect,
+    th_pad, th_pad_sized,
 };
 use crate::{FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
@@ -230,7 +229,13 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                 number += 1;
             }
             if thermal {
-                pads.push(smd(number, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
+                pads.push(smd(
+                    number,
+                    land.tab_x_mm,
+                    land.tab_y_mm,
+                    land.tab_width_mm,
+                    land.tab_length_mm,
+                ));
             }
         }
         LandStyle::Sot223 => {
@@ -406,7 +411,7 @@ fn mark_pin_one(footprint: &mut FootprintDefinition, style: LandStyle, body_l: f
             let size = first.size;
             Point::new(at.x - size.x / 2.0 - MARK_GAP, at.y)
         }
-        LandStyle::Dip | LandStyle::Dual | LandStyle::Cited => {
+        LandStyle::Dip | LandStyle::Dual | LandStyle::Cited | LandStyle::Single => {
             let top = (first.position.y - first.size.y / 2.0).min(-body_w / 2.0);
             Point::new(-(body_l / 2.0 + MARK_GAP), top - MARK_GAP)
         }

@@ -33,6 +33,7 @@ pub(super) fn commands() -> Vec<CommandSpec> {
         ("library.export","Write project-library symbols to one symbol library file or footprints to a folder or single footprint file on disk without changing the design",schema(json!({"kind":{"type":"string","enum":["symbol","footprint"]},"path":{"type":"string","minLength":1,"maxLength":1024},"names":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":128}}}),&["kind","path","names"])),
         ("library.import_footprint_file","Read the footprints from a footprint library file, given as a path on disk or as its contents, and add or replace them in the project library as one undoable transaction; .PcbLib files bring their 3D models along, and notes list anything left out",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"contents of a text library file, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"contents of a .SchLib or .PcbLib file as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
         ("library.import_symbol_file","Read the symbols from a symbol library file, given as a path on disk or as its contents, and add or replace them in the project library as one undoable transaction; .SchLib files are read too, and notes list anything left out",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"contents of a text library file, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"contents of a .SchLib or .PcbLib file as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
+        ("library.import_part_model","Read a JEDEC JEP30 PartModel file (XML), given as a path on disk or as its contents, and add the symbol of its pin table and the footprints of its recommended land patterns to the project library as one undoable transaction; unlike library geometry already there keeps its name and the import is stored under a new name, identical content changes nothing, and notes list what the file does not state or what was renamed",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024},"text":{"type":"string","minLength":1,"description":"file contents, at most 8 MiB; give one of path, text and data"},"data":{"type":"string","minLength":1,"description":"file contents as base64, at most 8 MiB"},"notice":{"type":"string","minLength":1,"maxLength":1024,"description":"licence or source note kept with the project library"}}),&[])),
         ("library.import_manufacturer_file","Import one symbol, footprint or STEP file the user downloaded from a manufacturer page into the project library with a not-redistributed notice; only Samtec is supported today and STEP files need the footprint name to attach the model path",schema(json!({"manufacturer":{"type":"string","enum":["samtec"]},"mpn":{"type":"string","minLength":1,"maxLength":64},"path":{"type":"string","minLength":1,"maxLength":1024},"footprint":{"type":"string","description":"project-library footprint name when path is a STEP file"}}),&["manufacturer","mpn","path"])),
         ("library.import_footprint_dir","Read every footprint library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
         ("library.import_symbol_dir","Read every symbol library text file in a library folder on disk and add or replace them in the project library as one undoable transaction, so a whole vendor symbol folder arrives in one step",schema(json!({"path":{"type":"string","minLength":1,"maxLength":1024}}),&["path"])),
@@ -515,20 +516,31 @@ struct GeometryParams {
     axis: Option<String>,
 }
 
-/// Parameters of `library.symbol.set_extends` and `library.symbol.clear_extends`.
+/// Parameters of `library.symbol.set_extends`.
 ///
 /// # Rules
-/// - Symbol `name` is 1 to 128 bytes.
-/// - `set_extends` needs parent `extends` 1 to 128 bytes that exists and differs from `name`; `clear_extends` omits it.
+/// - Symbol `name` and parent `extends` are each 1 to 128 bytes; `extends` must name another symbol, not `name`.
 ///
 /// # Dependencies
 /// - crates/library/src/lib.rs
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SymbolExtendsParams {
+struct SetSymbolExtendsParams {
     name: String,
-    #[serde(default)]
-    extends: Option<String>,
+    extends: String,
+}
+
+/// Parameters of `library.symbol.clear_extends`.
+///
+/// # Rules
+/// - Symbol `name` is 1 to 128 bytes; no other fields are accepted.
+///
+/// # Dependencies
+/// - crates/library/src/lib.rs
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearSymbolExtendsParams {
+    name: String,
 }
 
 /// Parameters of `library.symbol.rename` and `library.footprint.rename`.
@@ -2367,7 +2379,9 @@ pub(super) fn run(
             p.library = file.library;
             Ok(json!({"symbols":p.library.symbols.len(),"footprints":p.library.footprints.len()}))
         }
-        "library.import_footprint_file" | "library.import_symbol_file" => {
+        "library.import_footprint_file"
+        | "library.import_symbol_file"
+        | "library.import_part_model" => {
             let a: FileImportParams = parse(params)?;
             let notice = a.notice.map(|n| n.trim().to_string());
             if notice
@@ -2407,12 +2421,16 @@ pub(super) fn run(
             } else {
                 String::from_utf8(bytes.clone()).map_err(|e| Error::Invalid(e.to_string()))?
             };
-            if binary {
+            if binary && command != "library.import_part_model" {
                 let added = if command == "library.import_footprint_file" {
                     library_binary::add_footprints(p, &bytes)?
                 } else {
                     library_binary::add_symbols(p, &bytes)?
                 };
+                imported = added.names;
+                notes = added.notes;
+            } else if command == "library.import_part_model" {
+                let added = library_binary::add_part_model(p, &text)?;
                 imported = added.names;
                 notes = added.notes;
             } else if command == "library.import_footprint_file" {
@@ -4039,40 +4057,55 @@ pub(super) fn run(
             p.validate()?;
             Ok(json!({"name": a.new_name}))
         }
-        "library.symbol.set_extends" | "library.symbol.clear_extends" => {
-            let a: SymbolExtendsParams = parse(params)?;
+        "library.symbol.set_extends" => {
+            let a: SetSymbolExtendsParams = parse(params)?;
             if a.name.is_empty() || a.name.len() > 128 {
                 return Err(Error::Invalid("symbol names must be 1 to 128 bytes".into()));
             }
-            let parent = if command == "library.symbol.set_extends" {
-                let parent = a.extends.as_deref().unwrap_or_default();
-                if parent.is_empty() || parent.len() > 128 {
-                    return Err(Error::Invalid(
-                        "parent symbol name must be 1 to 128 bytes".into(),
-                    ));
-                }
-                Some(parent.to_owned())
-            } else {
-                None
-            };
-            let name = a.name.clone();
-            if let Some(parent) = &parent {
-                if *parent == name {
-                    return Err(Error::Invalid("a symbol cannot inherit from itself".into()));
-                }
-                if !p.library.symbols.iter().any(|s| s.name == *parent) {
-                    return Err(Error::Invalid(format!(
-                        "no symbol named {parent} to inherit from"
-                    )));
-                }
+            if a.extends.is_empty() || a.extends.len() > 128 {
+                return Err(Error::Invalid(
+                    "parent symbol name must be 1 to 128 bytes".into(),
+                ));
             }
+            if a.extends == a.name {
+                return Err(Error::Invalid("a symbol cannot inherit from itself".into()));
+            }
+            if !p.library.symbols.iter().any(|s| s.name == a.extends) {
+                return Err(Error::Invalid(format!(
+                    "no symbol named {} to inherit from",
+                    a.extends
+                )));
+            }
+            let name = a.name.clone();
+            let parent = a.extends;
             let symbol = p
                 .library
                 .symbols
                 .iter_mut()
                 .find(|s| s.name == name)
                 .ok_or_else(missing)?;
-            symbol.extends = parent;
+            symbol.extends = Some(parent);
+            let linked = symbol.extends.clone();
+            symbol
+                .validate()
+                .map_err(|e| Error::Invalid(e.to_string()))?;
+            p.library.validate()?;
+            p.validate()?;
+            Ok(json!({"name": name, "extends": linked}))
+        }
+        "library.symbol.clear_extends" => {
+            let a: ClearSymbolExtendsParams = parse(params)?;
+            if a.name.is_empty() || a.name.len() > 128 {
+                return Err(Error::Invalid("symbol names must be 1 to 128 bytes".into()));
+            }
+            let name = a.name.clone();
+            let symbol = p
+                .library
+                .symbols
+                .iter_mut()
+                .find(|s| s.name == name)
+                .ok_or_else(missing)?;
+            symbol.extends = None;
             let linked = symbol.extends.clone();
             symbol
                 .validate()
@@ -4544,7 +4577,6 @@ fn validate_placed_part_parameters(
             "at most 32 parameters can come with a placed part".into(),
         ));
     }
-    let mut keys = std::collections::BTreeSet::new();
     for (key, value) in parameters {
         if key.is_empty() || key.len() > 64 {
             return Err(Error::Invalid(
@@ -4555,9 +4587,6 @@ fn validate_placed_part_parameters(
             return Err(Error::Invalid(
                 "each part parameter value must be at most 256 bytes".into(),
             ));
-        }
-        if !keys.insert(key.as_str()) {
-            return Err(Error::Invalid("part parameter keys must be unique".into()));
         }
     }
     Ok(())
@@ -4995,7 +5024,7 @@ fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, 
 /// Mirror all pins and graphics of a symbol across the y axis.
 ///
 /// # Rules
-/// - Returns the pin and graphic counts; propagates `flip_angle` failures from pin and graphic turns.
+/// - Returns the pin and graphic counts; propagates `flip_angle` failures from pins and graphic text.
 ///
 /// # Dependencies
 /// - crates/geom/src/lib.rs
@@ -5003,7 +5032,7 @@ fn rotate_symbol(symbol: &mut SymbolDefinition, degrees: f64) -> Result<(usize, 
 fn mirror_symbol(symbol: &mut SymbolDefinition) -> Result<(usize, usize), Error> {
     for pin in symbol.pins.iter_mut() {
         pin.position = flip_x(pin.position);
-        pin.angle = -pin.angle;
+        pin.angle = flip_angle(pin.angle)?;
     }
     let mut count = 0;
     for art in symbol.graphics.iter_mut() {

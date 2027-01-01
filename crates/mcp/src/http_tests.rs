@@ -112,6 +112,14 @@ fn a_test_client_initializes_lists_tools_and_calls_inspect_design_over_http() ->
 }
 
 #[test]
+fn a_repeated_part_parameter_is_refused_over_http_under_its_own_id() -> Result<(), String> {
+    let auth = format!("Authorization: Bearer {TOKEN}\r\n");
+    let reply = post(start()?, &auth, crate::protocol_tests::REPEATED_CALL)?;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    crate::protocol_tests::check_refused(&json_of(&reply)?)
+}
+
+#[test]
 fn a_http_client_lists_tools_resources_and_prompts() -> Result<(), String> {
     let address = start()?;
     for (method, key) in [

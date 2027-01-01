@@ -554,7 +554,12 @@ fn a_newcomer_places_a_samtec_header_from_its_series_card() -> Result<(), String
         "two rows of five make the part number the series table gives"
     );
     let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    tap_id_in_left_dock(
+        &ctx,
+        &mut app,
+        "button:Place on schematic",
+        "Place on schematic",
+    )?;
     settle(&ctx, &mut app);
     assert_eq!(
         app.project.components.len(),
@@ -785,6 +790,36 @@ fn a_newcomer_places_a_fixed_regulator_from_the_builtin_catalog() -> Result<(), 
     );
     assert_eq!(
         footprints_named(&app, "LM7805"),
+        1,
+        "its footprint joined the project library"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_an_attiny25_from_the_builtin_catalog() -> Result<(), String> {
+    let (ctx, mut app) = builtin_part_open(
+        Tab::Library,
+        "ATtiny25",
+        "button:ATtiny#, Microchip Technology",
+    )?;
+    assert!(
+        paints_text(&ctx, &mut app, "ATtiny25 as PDIP-8")?,
+        "the card starts on the first package"
+    );
+    let before = app.project.components.len();
+    tap_builtin_place(&ctx, &mut app, "ATtiny25")?;
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "one part is placed: {}",
+        app.message
+    );
+    let placed = app.project.components.last().ok_or("a part was placed")?;
+    assert_eq!(placed.value, "ATtiny25", "the part carries the MPN");
+    assert_eq!(
+        footprints_named(&app, "ATtiny25_dip8"),
         1,
         "its footprint joined the project library"
     );
