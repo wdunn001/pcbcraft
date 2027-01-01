@@ -3,9 +3,10 @@ use super::super::*;
 use super::support::{
     frame, leftmost_painted_text_center_filtered, library_card_shows_text,
     library_card_text_rect_starting_with, painted_text_at_on_library_card, paints_text,
-    paints_while_hovering, scrolled_to, show_tooltips_immediately,
+    paints_while_hovering, scrolled_to, show_tooltips_immediately, tap_at,
 };
 use super::workbench::{centre_of, settled};
+use egui::Rect;
 use pcbcraft_library::{
     LandPatternDensity, LandPatternParams, Model3dRef, ParamBody, PinKind, PinSpec, Requirement,
     generate_footprint, part_from_library_bundle,
@@ -456,6 +457,147 @@ fn the_verification_pill_does_not_overlap_other_card_text_or_buttons_at_default_
     assert!(
         library_card_shows_text(&ctx, &mut app, CARD, "Used 0"),
         "the used count should be whole on the card, not cut off at its bottom edge"
+    );
+    Ok(())
+}
+
+/// Move the pointer onto a part record card so its hover actions paint.
+fn hover_part_record_card(ctx: &egui::Context, app: &mut App, mpn: &str) -> Result<(), String> {
+    let center = record_card_centre(ctx, app, mpn)?;
+    for _ in 0..6 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    Ok(())
+}
+
+fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Centre of the painted card title for a part record row.
+fn record_card_centre(ctx: &egui::Context, app: &mut App, mpn: &str) -> Result<egui::Pos2, String> {
+    let output = settled(ctx, app);
+    output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == mpn => Some(t.pos + t.galley.size() / 2.0),
+            _ => None,
+        })
+        .ok_or_else(|| format!("no part record card called {mpn:?} is on screen"))
+}
+
+fn library_card_place_icon(app: &App, part_id: Id) -> Result<Rect, String> {
+    let key = format!("part-record/{part_id}");
+    let id = format!("library-card-place-{key}");
+    app.icon_rects()
+        .get(&id)
+        .copied()
+        .ok_or_else(|| format!("{id} is not on screen"))
+}
+
+#[test]
+fn a_newcomer_clicks_place_on_a_part_record_library_card() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-PLACE-BTN", false, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    let before = app.project.components.len();
+    hover_part_record_card(&ctx, &mut app, "TEST-SOIC8-PLACE-BTN")?;
+    settled(&ctx, &mut app);
+    let place = library_card_place_icon(&app, part_id)?;
+    tap_at(&ctx, &mut app, place.center())?;
+    settled(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "the card Place button should add one component"
+    );
+    assert!(
+        app.project
+            .components
+            .iter()
+            .any(|c| c.part == Some(part_id)),
+        "the placed part should link to the library record"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_double_clicks_a_part_record_card_to_place_it() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-DBL", false, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    let before = app.project.components.len();
+    let card = record_card_centre(&ctx, &mut app, "TEST-SOIC8-DBL")?;
+    let none = egui::Modifiers::NONE;
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![pointer_button(card, true)], none);
+        frame(&ctx, &mut app, vec![pointer_button(card, false)], none);
+    }
+    frame(&ctx, &mut app, vec![], none);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "a double click on a part record card places one part: {}",
+        app.message
+    );
+    assert!(
+        app.project
+            .components
+            .iter()
+            .any(|c| c.part == Some(part_id)),
+        "the placed part should link to the library record"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_part_record_from_its_library_card() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let part_id = seed_soic8_part_record(&shared, "TEST-SOIC8-PLACE", false, "TestMfg")?;
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Schematic);
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    let before = app.project.components.len();
+    app.dock_place_card(&ctx, &library_dock::Card::Record(part_id));
+    settled(&ctx, &mut app);
+    assert_eq!(
+        app.project.components.len(),
+        before + 1,
+        "place on schematic should add one component"
+    );
+    let placed = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.part == Some(part_id))
+        .ok_or("the new part should link to the library record")?;
+    assert_eq!(
+        placed.value, "TEST-SOIC8-PLACE",
+        "the placed part carries the record MPN"
     );
     Ok(())
 }

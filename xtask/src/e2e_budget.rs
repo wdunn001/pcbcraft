@@ -19,10 +19,13 @@ const HOSTED_SLOW_PERIOD_SECS: u64 = 60;
 /// and matches it in `test(=...)` filters.
 const SLOW_WALK: &[&str] = &[
     "e2e::audit::e2e_audit_walk_tabs",
+    "e2e::audit::e2e_audit_walk_pcb",
     "e2e::audit::e2e_audit_walk_board",
+    "e2e::audit::e2e_audit_walk_checks",
     "e2e::audit::e2e_audit_walk_analyze_scope",
     "e2e::audit::e2e_audit_walk_analyze_rest",
     "e2e::audit::e2e_audit_walk_library",
+    "e2e::audit::e2e_audit_walk_preferences",
 ];
 
 /// The configuration folder proofs, by full test path.
@@ -208,12 +211,15 @@ mod tests {
     use super::*;
 
     /// Every slow test of a full run as nextest reports it, with a time inside its budget.
-    const WITHIN_BUDGET: [(&str, f64); 9] = [
+    const WITHIN_BUDGET: [(&str, f64); 12] = [
         ("e2e::audit::e2e_audit_walk_tabs", 85.0),
+        ("e2e::audit::e2e_audit_walk_pcb", 85.0),
         ("e2e::audit::e2e_audit_walk_board", 85.0),
+        ("e2e::audit::e2e_audit_walk_checks", 85.0),
         ("e2e::audit::e2e_audit_walk_analyze_scope", 85.0),
         ("e2e::audit::e2e_audit_walk_analyze_rest", 85.0),
         ("e2e::audit::e2e_audit_walk_library", 85.0),
+        ("e2e::audit::e2e_audit_walk_preferences", 85.0),
         (
             "e2e::config_proof::the_ui_suite_leaves_the_real_configuration_folder_untouched_board3d",
             115.0,
@@ -294,7 +300,7 @@ mod tests {
     #[test]
     fn reports_are_found_in_shard_folders_and_at_the_top() -> Result<(), String> {
         let plan = Plan::full("test");
-        let (first, second) = WITHIN_BUDGET.split_at(4);
+        let (first, second) = WITHIN_BUDGET.split_at(6);
         let shards = tempfile::tempdir().map_err(|e| e.to_string())?;
         write_report(&shards.path().join("e2e-shard-1"), first)?;
         write_report(&shards.path().join("e2e-shard-2"), second)?;

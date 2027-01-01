@@ -258,7 +258,47 @@ fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool 
     shown
 }
 
+/// Most controls answer when the pointer comes straight from the control before, which
+/// takes half the frames. Only one that does not answer is hovered again from a clean page,
+/// so a control is reported without a tooltip on the same evidence as ever.
 fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    shows_tooltip_straight_away(ctx, app, control)
+        || shows_tooltip_from_a_clean_page(ctx, app, control)
+}
+
+/// The control in the last frame with both the widget id and the name of `control`.
+/// Widget ids can shift while the pointer is on a canvas, so the id alone is not enough.
+fn same_control(ctx: &egui::Context, app: &App, control: &Control) -> Option<Control> {
+    controls(ctx, app)
+        .into_iter()
+        .find(|c| c.widget == control.widget && c.id == control.id)
+}
+
+/// Whether the last frame painted a tooltip that belongs to `widget`.
+fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
+    ctx.viewport(|v| v.this_pass.tooltips.widget_tooltips.contains_key(&widget))
+}
+
+/// Hover `control` without taking the pointer off the page first. `true` is proof of its
+/// tooltip; `false` only means the control must be hovered again from a clean page.
+fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    let Some(before) = same_control(ctx, app, control) else {
+        return false;
+    };
+    let pos = before.rect.center();
+    for _ in 0..2 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        );
+    }
+    tooltip_is_open(ctx, control.widget)
+        && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+}
+
+fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
         frame(
@@ -283,12 +323,7 @@ fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Co
             egui::Modifiers::NONE,
         );
     }
-    ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .contains_key(&control.widget)
-    })
+    tooltip_is_open(ctx, control.widget)
 }
 
 /// The Analyze entry a walk page name stands for, so each of the ten pages is listed.
@@ -316,19 +351,25 @@ pub(crate) fn analyze_entry(name: &str) -> Option<analyze::Entry> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum WalkShard {
     Tabs,
+    Pcb,
     Board,
+    Checks,
     AnalyzeScope,
     AnalyzeRest,
     Library,
+    Preferences,
 }
 
 impl WalkShard {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Tabs,
+        Self::Pcb,
         Self::Board,
+        Self::Checks,
         Self::AnalyzeScope,
         Self::AnalyzeRest,
         Self::Library,
+        Self::Preferences,
     ];
 
     /// Pages in this shard; the budget test uses the counts.
@@ -341,13 +382,13 @@ impl WalkShard {
             Self::Tabs => &[
                 ("files", None, Some(Tab::Files)),
                 ("schematic", None, Some(Tab::Schematic)),
-                ("pcb", None, Some(Tab::Pcb)),
             ],
+            Self::Pcb => &[("pcb", None, Some(Tab::Pcb))],
             Self::Board => &[
                 ("3d", None, Some(Tab::Board3d)),
-                ("checks", None, Some(Tab::Pcb)),
                 ("settings", None, Some(Tab::Settings)),
             ],
+            Self::Checks => &[("checks", None, Some(Tab::Pcb))],
             Self::AnalyzeScope => &[
                 ("analyze-scope", None, Some(Tab::Analyze)),
                 ("analyze-checks", None, Some(Tab::Analyze)),
@@ -368,6 +409,8 @@ impl WalkShard {
                 ("library-sources", Some("libraries"), None),
                 ("library-collections", Some("project-library"), None),
                 ("library-editor", Some("symbol-editor"), None),
+            ],
+            Self::Preferences => &[
                 ("preferences-appearance", None, Some(Tab::Pcb)),
                 ("preferences-language", None, Some(Tab::Pcb)),
                 ("preferences-libraries", None, Some(Tab::Pcb)),
@@ -669,16 +712,28 @@ fn e2e_audit_walk_shard(shard: WalkShard) -> Result<(), String> {
     Ok(())
 }
 
-/// Part of `cargo xtask e2e`: Files, Schematic and Layout. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Files and Schematic. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_tabs() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Tabs)
 }
 
-/// Part of `cargo xtask e2e`: 3D, Findings and Settings. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Layout canvas. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_pcb() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Pcb)
+}
+
+/// Part of `cargo xtask e2e`: 3D and Settings. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_board() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Board)
+}
+
+/// Part of `cargo xtask e2e`: Manufacture findings. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_checks() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Checks)
 }
 
 /// Part of `cargo xtask e2e`: first Analyze entry pages. Target under 90 s on hosted runners.
@@ -693,10 +748,16 @@ fn e2e_audit_walk_analyze_rest() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::AnalyzeRest)
 }
 
-/// Part of `cargo xtask e2e`: Library and Preferences. Target under 90 s on hosted runners.
+/// Part of `cargo xtask e2e`: Library dock pages. Target under 90 s on hosted runners.
 #[test]
 fn e2e_audit_walk_library() -> Result<(), String> {
     e2e_audit_walk_shard(WalkShard::Library)
+}
+
+/// Part of `cargo xtask e2e`: Preferences sheets. Target under 90 s on hosted runners.
+#[test]
+fn e2e_audit_walk_preferences() -> Result<(), String> {
+    e2e_audit_walk_shard(WalkShard::Preferences)
 }
 
 fn expect_audit_library_page_load_failure(
@@ -753,6 +814,51 @@ fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() ->
             listed_walk_controls(&ctx, &mut app, "library-collections"),
         )
     })
+}
+
+#[test]
+fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Files;
+    let listed = listed_walk_controls(&ctx, &mut app, "files")?;
+    TALL_SCREEN.with(|tall| tall.set(true));
+    let mut quick_hits = 0;
+    let mut problems = Vec::new();
+    for control in listed
+        .iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .take(8)
+    {
+        let quick = shows_tooltip_straight_away(&ctx, &mut app, control);
+        let full = shows_tooltip_from_a_clean_page(&ctx, &mut app, control);
+        if quick {
+            quick_hits += 1;
+            if !full {
+                problems.push(format!(
+                    "{:?} passed only the quick tooltip check",
+                    control.id
+                ));
+            }
+        }
+        let other = Control {
+            id: Some("button:Not on this page".to_owned()),
+            ..control.clone()
+        };
+        if shows_tooltip_straight_away(&ctx, &mut app, &other) {
+            problems.push(format!(
+                "the tooltip of {:?} was credited to a control with another name",
+                control.id
+            ));
+        }
+    }
+    TALL_SCREEN.with(|tall| tall.set(false));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        quick_hits > 0,
+        "the quick check should find at least one tooltip on the Files page"
+    );
+    Ok(())
 }
 
 #[test]

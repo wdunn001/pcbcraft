@@ -254,7 +254,7 @@ pub fn type_scale(ui: &mut egui::Ui, state: &GalleryState) {
     }
     ui.add_space(8.0);
     ui.label(fonts::section_caption("General").color(t.muted));
-    ui.label(fonts::caption("Section caption: 11, 600, uppercase").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.section_caption")).color(t.muted));
 }
 
 /// A fixed-size, vertically centred cell, so columns line up whatever is inside.
@@ -467,7 +467,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         t.theme
     )));
     ui.add_space(8.0);
-    ui.label(fonts::caption("Segmented control").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.segmented_control")).color(t.muted));
     ui.horizontal(|ui| {
         segmented::segmented(
             ui,
@@ -505,7 +505,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         ui.memory_mut(|m| m.request_focus(id));
     }
     ui.add_space(16.0);
-    ui.label(fonts::caption("Tab nav (40), aside tabs (40), sheet tabs (36)").color(t.muted));
+    ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.tab_nav_sizes")).color(t.muted));
     let nav = [
         TabItem::new("Files", "Project files"),
         TabItem::new("Schematic", "Draw the circuit"),
@@ -574,7 +574,10 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
     ui.add_space(16.0);
     ui.horizontal_top(|ui| {
         column(ui, 360.0, |ui| {
-            ui.label(fonts::caption("Panel header (36)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.panel_header_size"))
+                    .color(t.muted),
+            );
             panel_header::panel_header(ui, "Layers", |ui| {
                 button::icon_button(
                     ui,
@@ -586,7 +589,10 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
                 );
             });
             ui.add_space(24.0);
-            ui.label(fonts::caption("Status items (24)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.status_items_size"))
+                    .color(t.muted),
+            );
             ui.horizontal(|ui| {
                 status_item::status_item(
                     ui,
@@ -640,7 +646,7 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
                             .color(t.text),
                     );
                     ui.label(
-                        fonts::caption("Change the corner style in the Layout tool bar.")
+                        fonts::caption(pcbcraft_text::t!("ui_kit.gallery.corner_style_hint"))
                             .color(t.muted),
                     );
                 },
@@ -679,7 +685,8 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
     ui.horizontal_top(|ui| {
         column(ui, 340.0, |ui| {
             ui.label(
-                fonts::caption("Properties panel: form rows (aside, 104 label)").color(t.muted),
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.properties_form_rows"))
+                    .color(t.muted),
             );
             egui::Frame::new()
                 .fill(t.panel)
@@ -764,7 +771,7 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
                 });
             ui.add_space(16.0);
             ui.label(
-                fonts::caption("Page form row (200 label), with hint and error").color(t.muted),
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.page_form_row")).color(t.muted),
             );
             egui::Frame::new()
                 .fill(t.panel)
@@ -817,7 +824,9 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
         });
         ui.add_space(24.0);
         column(ui, 340.0, |ui| {
-            ui.label(fonts::caption("Layers tree rows (28)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.layers_tree_rows")).color(t.muted),
+            );
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 let c = CanvasColors::for_dark(t.is_dark());
                 let sample = [
@@ -887,7 +896,7 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
                 }
             });
             ui.add_space(16.0);
-            ui.label(fonts::caption("List rows (36)").color(t.muted));
+            ui.label(fonts::caption(pcbcraft_text::t!("ui_kit.gallery.list_rows")).color(t.muted));
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 for (i, (name, meta)) in [
                     ("J1", "5V input"),
@@ -909,7 +918,9 @@ pub fn rows_page(ui: &mut egui::Ui, state: &mut GalleryState) {
         });
         ui.add_space(24.0);
         column(ui, 560.0, |ui| {
-            ui.label(fonts::caption("Finding rows (48, selected, compact 36)").color(t.muted));
+            ui.label(
+                fonts::caption(pcbcraft_text::t!("ui_kit.gallery.finding_rows")).color(t.muted),
+            );
             egui::Frame::new().fill(t.panel).show(ui, |ui| {
                 let base = Finding {
                     severity: Severity::Warning,

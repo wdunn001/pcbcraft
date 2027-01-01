@@ -69,6 +69,48 @@ pub(crate) fn firmware_project() -> Project {
         name: "+5V".into(),
         ..Net::default()
     });
+    project.components.push(Component {
+        id: 2,
+        reference: "R1".into(),
+        value: "10k".into(),
+        kind: "resistor".into(),
+        position: Point { x: 80.0, y: 0.0 },
+        rotation: 0.0,
+        pins: vec![
+            Pin {
+                number: "1".into(),
+                name: "1".into(),
+                offset: Point { x: -4.0, y: 0.0 },
+                net: None,
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+            Pin {
+                number: "2".into(),
+                name: "2".into(),
+                offset: Point { x: 4.0, y: 0.0 },
+                net: None,
+                electrical_type: "passive".into(),
+                direction: None,
+                unit: 1,
+                appearances: Default::default(),
+            },
+        ],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+        instance: Default::default(),
+        part: None,
+        prototype: Default::default(),
+        sourcing: Default::default(),
+    });
     project
 }
 

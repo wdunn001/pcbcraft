@@ -2175,10 +2175,10 @@ impl App {
                         .show(ui, |ui| {
                             ui.label(crate::fonts::strong(what));
                             ui.label(
-                                crate::fonts::caption(format!(
-                                    "saved {} · revision {}",
-                                    Self::ago(entry.saved_at),
-                                    entry.revision
+                                crate::fonts::caption(t!(
+                                    "shell.recovery.saved_revision",
+                                    when = Self::ago(entry.saved_at),
+                                    revision = entry.revision
                                 ))
                                 .color(muted),
                             );

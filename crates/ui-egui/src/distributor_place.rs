@@ -8,7 +8,8 @@
 //! - Nothing is placed until Place is pressed.
 //! - A pin order has no default. A shape whose pins differ between makers
 //!   needs the person's tick before it is placed.
-//! - Placing runs `library.place_online` once, so one undo takes it back.
+//! - Placing runs `library.place_online`; ticked support parts use another command
+//!   merged into the same undo step on success.
 //! - Installed and open libraries are read on a worker.
 //! - A library definition is preselected only when the match is certain; a
 //!   choice the person made is never replaced by a later answer.
@@ -942,6 +943,7 @@ impl App {
         if !fields.is_empty() {
             params["fields"] = json!(fields);
         }
+        let revision_before = self.revision;
         let before = self.project.components.len();
         self.run("library.place_online", params);
         if self.project.components.len() == before {
@@ -958,10 +960,16 @@ impl App {
             let mut around = 0;
             let mut trouble = None;
             if let Some(params) = circuit {
-                let before = self.project.components.len();
+                let before_support = self.project.components.len();
                 self.run("library.add_circuit", params);
-                around = self.project.components.len().saturating_sub(before);
+                around = self.project.components.len().saturating_sub(before_support);
                 trouble = (around == 0).then(|| self.message.clone());
+                if around > 0
+                    && let Ok(mut session) = self.session.lock()
+                {
+                    let count = session.revision.saturating_sub(revision_before) as usize;
+                    session.squash_last_undo(count);
+                }
             }
             self.selected = Some(id);
             self.selected_unit = 1;
