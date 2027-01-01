@@ -9,7 +9,7 @@
 //! - crates/io/data/packages.json (bundled packages)
 //! - crates/io/src/export_package.rs (templates, writer table, builder)
 //! - crates/doc/src/package_def.rs (`PackageDef` records)
-//! - crates/engine/src/artifacts.rs for `command_is_read_only` lists `package.list`
+//! - crates/engine/src/artifacts.rs (`command_is_read_only` lists `package.list`)
 //! # Do not
 //! - Render files here; call `build_package`.
 use super::*;

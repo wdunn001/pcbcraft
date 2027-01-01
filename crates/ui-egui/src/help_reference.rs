@@ -6,8 +6,10 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/help_reference_calc.rs
-//! - crates/engine/src/lib.rs for `help.glossary`
-//! - crates/engine/src/lib.rs for `help.term`
+//! - crates/engine/src/lib.rs
+//! - `help.glossary`
+//! - crates/engine/src/lib.rs
+//! - `help.term`
 
 use crate::a11y::Named;
 use crate::help_reference_calc::{evaluate, seed_inputs};

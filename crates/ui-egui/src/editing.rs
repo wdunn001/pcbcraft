@@ -5,6 +5,7 @@
 
 use super::*;
 use egui::Pos2;
+use std::collections::BTreeSet;
 
 /// The most objects one selection may hold; matches the clipboard command.
 pub(super) const MAX_SELECTED: usize = 64;
@@ -97,12 +98,16 @@ fn reach_of(points: &[Point]) -> f64 {
         .fold(1.0_f64, f64::max)
 }
 
-/// The most of `set` that previews as one batch, and why the rest was left
-/// out. Members that can only move as a group stay together.
+/// The most of `set` that previews as one batch, any members that still do not
+/// fit but may preview after other moves, and why a member was left out.
 fn accepted_together(
     session: &pcbcraft_engine::Session,
     mut set: Vec<pcbcraft_engine::Command>,
-) -> (Vec<pcbcraft_engine::Command>, Option<String>) {
+) -> (
+    Vec<pcbcraft_engine::Command>,
+    Vec<pcbcraft_engine::Command>,
+    Option<String>,
+) {
     let mut dropped = Vec::new();
     let mut why = None;
     while let Err(err) = session.preview(&set) {
@@ -122,16 +127,52 @@ fn accepted_together(
         };
         dropped.push(set.remove(at));
     }
-    // A prefix may have ended on a member whose partner had not been added.
-    if dropped.len() > 1 {
-        for command in dropped {
-            set.push(command);
-            if session.preview(&set).is_err() {
-                set.pop();
-            }
+    let mut retry = Vec::new();
+    // A prefix may have ended on a member whose partner had not been added yet.
+    for command in dropped {
+        set.push(command.clone());
+        if session.preview(&set).is_err() {
+            set.pop();
+            retry.push(command);
         }
     }
-    (set, why)
+    (set, retry, why)
+}
+
+/// Commands from `pending` that preview on top of `base`, retried until a full
+/// pass adds nothing. Updates `refused` with the first rejection reason.
+fn append_previewed(
+    session: &pcbcraft_engine::Session,
+    mut commands: Vec<pcbcraft_engine::Command>,
+    pending: Vec<pcbcraft_engine::Command>,
+    refused: &mut Option<String>,
+) -> Vec<pcbcraft_engine::Command> {
+    let mut pending = pending;
+    loop {
+        let mut next = Vec::new();
+        let mut progressed = false;
+        for candidate in pending {
+            let mut trial = commands.clone();
+            trial.push(candidate.clone());
+            match session.preview(&trial) {
+                Ok(_) => {
+                    commands.push(candidate);
+                    progressed = true;
+                }
+                Err(err) => {
+                    if refused.is_none() {
+                        *refused = Some(err.to_string());
+                    }
+                    next.push(candidate);
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+        pending = next;
+    }
+    commands
 }
 
 impl App {
@@ -194,7 +235,14 @@ impl App {
                 .labels
                 .iter()
                 .find(|l| l.id == id)
-                .map(|l| around(l.position, 1.5))
+                .map(|l| {
+                    let spot = canvas::sheet::label_spot(p, l, self.schematic);
+                    let (a, b) = (around(spot.at, 1.5), around(spot.end, 1.5));
+                    (
+                        Point::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)),
+                        Point::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y)),
+                    )
+                })
                 .or_else(|| {
                     p.ports
                         .iter()
@@ -519,21 +567,15 @@ impl App {
             let (components, rest): (Vec<_>, Vec<_>) = candidates
                 .into_iter()
                 .partition(|c| c.command.as_str() == "component.move");
-            let (commands, err) = accepted_together(&session, components);
+            let (commands, dropped, err) = accepted_together(&session, components);
             refused = refused.or(err);
-            (commands, rest)
+            let mut tail = rest;
+            tail.extend(dropped);
+            (commands, tail)
         } else {
             (Vec::new(), candidates)
         };
-        for candidate in tail {
-            let mut trial = commands.clone();
-            trial.push(candidate.clone());
-            match session.preview(&trial) {
-                Ok(_) => commands.push(candidate),
-                Err(err) if refused.is_none() => refused = Some(err.to_string()),
-                Err(_) => {}
-            }
-        }
+        commands = append_previewed(&session, commands, tail, &mut refused);
         (commands, refused)
     }
 
@@ -644,10 +686,11 @@ impl App {
             })
             .count();
         let moved = nudged + following_moved;
+        let selected_wires: BTreeSet<Id> = wire_before.iter().map(|(id, _)| *id).collect();
         let expanded = self.with_group_members(self.selection());
         let non_wires = expanded
             .iter()
-            .filter(|id| !self.follows_selection(**id))
+            .filter(|id| !selected_wires.contains(id) && !self.follows_selection(**id))
             .count();
         // A selected wire that did not slide is not part of the move report.
         let asked = non_wires + following_moved;
@@ -1162,6 +1205,264 @@ impl App {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod selection_preview_tests {
+    use super::{App, Preferences, Tab, append_previewed};
+    use pcbcraft_doc::PinRef;
+    use pcbcraft_engine::{Command, Session};
+    use pcbcraft_geom::Point;
+    use serde_json::json;
+
+    fn run(
+        session: &mut Session,
+        id: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Ok(session
+            .execute(id, params, None)
+            .map_err(|e| e.to_string())?["result"]
+            .clone())
+    }
+
+    fn id_of(value: &serde_json::Value) -> Result<u64, String> {
+        value
+            .get("id")
+            .and_then(|id| id.as_u64())
+            .ok_or_else(|| "the command should return an id".into())
+    }
+
+    /// Junction placement before the wire that carries its net: the junction is retried once the wire is in the batch.
+    #[test]
+    fn a_move_that_needs_a_later_command_is_retried_after_the_first_pass() -> Result<(), String> {
+        let mut session = Session::default();
+        let part = id_of(&run(
+            &mut session,
+            "component.add",
+            json!({"kind":"resistor","position":{"x":0.0,"y":0.0}}),
+        )?)?;
+        let pin = session
+            .project
+            .pin_position(&PinRef {
+                component: part,
+                pin: "1".into(),
+                unit: None,
+            })
+            .ok_or("the resistor should expose pin 1")?;
+        let net = id_of(&run(&mut session, "net.create", json!({"name":"SIG"}))?)?;
+        let at = Point::new(25.0, pin.y);
+        let junction_cmd = Command {
+            command: "label.place".into(),
+            params: json!({"kind":"junction","net":net,"position":at}),
+        };
+        let wire_cmd = Command {
+            command: "wire.place".into(),
+            params: json!({"points":[pin, at],"pins":[{"component":part,"pin":"1"}],"net":net}),
+        };
+        assert!(
+            session
+                .preview(std::slice::from_ref(&junction_cmd))
+                .is_err(),
+            "a junction cannot preview before its wire exists"
+        );
+        assert!(
+            session.preview(std::slice::from_ref(&wire_cmd)).is_ok(),
+            "the wire should preview alone"
+        );
+        let mut refused = None;
+        let commands = append_previewed(
+            &session,
+            vec![],
+            vec![junction_cmd.clone(), wire_cmd.clone()],
+            &mut refused,
+        );
+        assert_eq!(
+            commands.len(),
+            2,
+            "the wire and junction should preview after retry, not {:?}",
+            refused
+        );
+        assert_eq!(commands[0].command, wire_cmd.command);
+        assert_eq!(commands[1].command, junction_cmd.command);
+        session.preview(&commands).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A dropped part joins the retry list, and staying refused there does not stop the junction behind it from being retried once its wire is in.
+    #[test]
+    fn a_dropped_part_does_not_stop_the_retry_of_other_commands() -> Result<(), String> {
+        let mut session = Session::default();
+        let a = id_of(&run(
+            &mut session,
+            "component.add",
+            json!({"kind":"resistor","position":{"x":0.0,"y":0.0}}),
+        )?)?;
+        let b = id_of(&run(
+            &mut session,
+            "component.add",
+            json!({"kind":"resistor","position":{"x":50.0,"y":18.0}}),
+        )?)?;
+        let stuck = id_of(&run(
+            &mut session,
+            "component.add",
+            json!({"kind":"resistor","position":{"x":0.0,"y":40.0}}),
+        )?)?;
+        run(
+            &mut session,
+            "component.move",
+            json!({"id":stuck,"position":{"x":99_999.0,"y":40.0}}),
+        )?;
+        let origin = |id: u64| {
+            session
+                .project
+                .component(id)
+                .ok_or("the part should exist")
+                .map(|c| c.position)
+        };
+        let dx = 10.0;
+        let moves: Vec<Command> = [a, b, stuck]
+            .into_iter()
+            .map(|id| {
+                let pos = origin(id)?;
+                Ok(Command {
+                    command: "component.move".into(),
+                    params: json!({"id":id,"position":Point::new(pos.x + dx, pos.y)}),
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        assert!(
+            session.preview(&moves).is_err(),
+            "the three moves should not preview in one batch"
+        );
+        let (base, mut tail, _) = super::accepted_together(&session, moves);
+        assert_eq!(base.len(), 2, "two parts should preview together");
+        assert_eq!(
+            tail.len(),
+            1,
+            "the out-of-range part should land in the tail"
+        );
+        let net = id_of(&run(&mut session, "net.create", json!({"name":"SIG"}))?)?;
+        // Clear of the parts: the base moves carry their pins away from any wire
+        // that is drawn to where the pins were.
+        let from = Point::new(25.0, 30.0);
+        let at = Point::new(35.0, 30.0);
+        let junction_cmd = Command {
+            command: "label.place".into(),
+            params: json!({"kind":"junction","net":net,"position":at}),
+        };
+        let wire_cmd = Command {
+            command: "wire.place".into(),
+            params: json!({"points":[from, at],"net":net}),
+        };
+        let refused_junction = session
+            .preview(std::slice::from_ref(&junction_cmd))
+            .is_err();
+        assert!(
+            refused_junction,
+            "the junction placement should be refused before the wire exists"
+        );
+        tail.extend([junction_cmd, wire_cmd]);
+        let mut refused = None;
+        let out = append_previewed(&session, base, tail, &mut refused);
+        assert_eq!(
+            out.len(),
+            4,
+            "the in-range moves, wire, and junction should preview after retry, not {:?}",
+            refused
+        );
+        session.preview(&out).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// The wiring settles only when a run of moves ends, and `power_port.move` ends it. So a junction on a part's pin has no wire vertex to land on until the power symbol's move is in the batch.
+    #[test]
+    fn a_junction_refused_before_the_power_symbol_moves_is_retried_through_selection_moves()
+    -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tab = Tab::Schematic;
+        app.run(
+            "component.add",
+            json!({"kind":"resistor","position":{"x":0.0,"y":0.0}}),
+        );
+        let part = app.project.components.last().ok_or("the part")?.id;
+        let pin = app
+            .project
+            .component(part)
+            .and_then(|c| c.pin_position("1"))
+            .ok_or("the resistor should expose pin 1")?;
+        app.run("net.create", json!({"name":"SIG"}));
+        let net = app.project.nets.last().ok_or("the net")?.id;
+        app.run(
+            "wire.place",
+            json!({"points":[pin, Point::new(pin.x, pin.y - 10.0)],
+                   "pins":[{"component":part,"pin":"1"}],"net":net}),
+        );
+        app.run(
+            "label.place",
+            json!({"kind":"power","name":"3V3","position":{"x":40.0,"y":30.0}}),
+        );
+        let power = app.project.labels.last().ok_or("the power symbol")?.id;
+        app.run(
+            "label.place",
+            json!({"kind":"junction","net":net,"position":pin}),
+        );
+        let junction = app.project.labels.last().ok_or("the junction")?.id;
+        assert_ne!(junction, power, "the junction should be placed on the pin");
+
+        app.set_selection(vec![junction, power, part]);
+        let dx = 5.0;
+        let (commands, _) = app.selection_moves(dx, 0.0);
+        let order: Vec<Option<u64>> = commands.iter().map(|c| c.params["id"].as_u64()).collect();
+        assert_eq!(
+            order,
+            [Some(part), Some(power), Some(junction)],
+            "the junction should be accepted on the second pass, after the power symbol"
+        );
+        let first_try = [commands[0].clone(), commands[2].clone()];
+        assert!(
+            app.session
+                .lock()
+                .map_err(|e| e.to_string())?
+                .preview(&first_try)
+                .is_err(),
+            "the junction should be refused while only the part has moved"
+        );
+
+        let revision = app.revision;
+        app.move_selection(dx, 0.0);
+        assert_eq!(
+            app.revision,
+            revision + 1,
+            "the move should commit: {}",
+            app.message
+        );
+        assert!(
+            app.message.contains("Moved 3 objects together"),
+            "nothing should be reported as left behind: {}",
+            app.message
+        );
+        let at = |id: u64| {
+            app.project
+                .labels
+                .iter()
+                .find(|l| l.id == id)
+                .map(|l| l.position)
+        };
+        let junction_at = at(junction).ok_or("the junction should remain")?;
+        let power_at = at(power).ok_or("the power symbol should remain")?;
+        assert!(
+            junction_at.distance(Point::new(pin.x + dx, pin.y)) < 1e-6,
+            "the junction should move with the pin: {junction_at:?}"
+        );
+        assert!(
+            power_at.distance(Point::new(40.0 + dx, 30.0)) < 1e-6,
+            "the power symbol should move too: {power_at:?}"
+        );
+        Ok(())
     }
 }
 

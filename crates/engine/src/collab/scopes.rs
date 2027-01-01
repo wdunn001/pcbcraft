@@ -71,6 +71,7 @@ pub(crate) fn reads_the_design(id: &str) -> bool {
             | "outline.read"
             | "selection.clipboard.read"
             | "session.info"
+            | "programming.detail"
     ) || id.starts_with("inspect.")
         || id.ends_with(".read")
         || id.ends_with(".list")
@@ -170,6 +171,14 @@ fn candidate_kinds(project: &Project, command: &str, params: &Value) -> Vec<Enco
     if command.starts_with("assumption.")
         && let Some(object) = params.get("object")
         && let Some(id) = object.get("component").and_then(Value::as_u64)
+    {
+        return vec![EncodedScope {
+            kind: ScopeKind::Component,
+            id,
+        }];
+    }
+    if command.starts_with("programming.")
+        && let Some(id) = params.get("component").and_then(Value::as_u64)
     {
         return vec![EncodedScope {
             kind: ScopeKind::Component,
@@ -287,6 +296,7 @@ fn always_board(command: &str) -> bool {
                 | "component.add"
                 | "component.place_library"
                 | "part.place"
+                | "library.builtin.place"
                 | "net.create"
                 | "netlist.import"
                 | "netlist.import_session"

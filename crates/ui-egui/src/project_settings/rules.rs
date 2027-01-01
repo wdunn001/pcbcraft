@@ -7,13 +7,19 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/fab.rs (`FabRules`, `fab_preset`, `fab_preset_list`)
-//! - crates/engine/src/lib.rs for `rules.preset_apply`
-//! - crates/engine/src/lib.rs for `board.rules.set`
-//! - crates/engine/src/lib.rs for `board.layer_connection.set`
+//! - crates/engine/src/lib.rs
+//! - `rules.preset_apply`
+//! - crates/engine/src/lib.rs
+//! - `board.rules.set`
+//! - crates/engine/src/lib.rs
+//! - `board.layer_connection.set`
 //! - crates/doc/src/layer_connection.rs
-//! - crates/engine/src/lib.rs for `rules.severity`
-//! - crates/engine/src/lib.rs for `checks.custom_add`
-//! - crates/engine/src/lib.rs for `checks.custom_remove`
+//! - crates/engine/src/lib.rs
+//! - `rules.severity`
+//! - crates/engine/src/lib.rs
+//! - `checks.custom_add`
+//! - crates/engine/src/lib.rs
+//! - `checks.custom_remove`
 //! - crates/ui-egui/src/lib.rs (`CUSTOM_MEASURES`, `custom_measure_line`, `human_code`)
 //!
 //! # Do not
@@ -358,12 +364,6 @@ impl App {
                 if at != before {
                     let mut next = conn.clone();
                     next.method = methods[at].clone();
-                    if next.method != LayerConnectionMethod::Rivet {
-                        next.rivet.clear();
-                        next.via_rivet = None;
-                        next.rivet_clearance_mm = None;
-                        next.rivet_flare_mm = None;
-                    }
                     self.push_layer_connection(next);
                     return;
                 }

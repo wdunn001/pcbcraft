@@ -8,7 +8,8 @@
 //!
 //! # Dependencies
 //! - crates/library/src/part_substitutes.rs (`PartSubstitutes`, `SecondSource`, `AlternatePart`)
-//! - crates/engine/src/authoring.rs for `library.part.set_substitute`
+//! - crates/engine/src/authoring.rs
+//! - `library.part.set_substitute`
 use super::*;
 use crate::targets::text_field;
 use crate::ui_kit::button::{Size, secondary_button};

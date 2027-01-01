@@ -117,6 +117,32 @@ fn signal_nets(p: &Project, a: &Component, b: &Component) -> Vec<Id> {
     nets
 }
 
+/// Whether the net carries supply, not including return paths.
+fn is_power_net(p: &Project, net: Id) -> bool {
+    if is_ground_name(p.net_name(net)) {
+        return false;
+    }
+    if Project::is_power_net_name(p.net_name(net)) {
+        return true;
+    }
+    if p.labels.iter().any(|l| l.net == net && l.kind == "power") {
+        return true;
+    }
+    p.components.iter().any(|c| {
+        c.pins.iter().any(|p| {
+            p.net == Some(net)
+                && (p.electrical_type == "power_out" || p.electrical_type == "power_in")
+        })
+    })
+}
+
+/// First shared non-ground net that is not a supply net, for crystal anchors.
+fn crystal_anchor_net(p: &Project, a: &Component, b: &Component) -> Option<Id> {
+    signal_nets(p, a, b)
+        .into_iter()
+        .find(|net| !is_power_net(p, *net))
+}
+
 fn anchor_pin_on_net(anchor: &Component, net: Id) -> Result<&pcbcraft_doc::Pin, Error> {
     anchor
         .pins
@@ -183,10 +209,31 @@ fn supply_pin<'a>(
         .find(|pin| pin.electrical_type == "power_in" && pin.net.is_some_and(|n| nets.contains(&n)))
 }
 
-/// Integrated circuit anchor for decoupling: same definition as missing-decoupling checks,
-/// without power connectors.
-fn is_decoupling_ic_anchor(c: &Component) -> bool {
+/// Kinds that are not integrated circuits for placement anchors.
+const PLACEMENT_NON_IC_KINDS: &[&str] = &[
+    "test_point",
+    "diode",
+    "tvs",
+    "inductor",
+    "common_mode_choke",
+    "fuse",
+    "transistor",
+    "mosfet",
+    "antenna",
+    "relay",
+    "crystal",
+];
+
+/// Integrated circuit anchor for decoupling and crystal placement: ic-like kind or `U`
+/// reference, never a connector, connector_power, or other non-integrated-circuit kind.
+fn is_placement_ic_anchor(c: &Component) -> bool {
     if kind_matches(&c.kind, "connector") || kind_matches(&c.kind, "connector_power") {
+        return false;
+    }
+    if PLACEMENT_NON_IC_KINDS
+        .iter()
+        .any(|excluded| kind_matches(&c.kind, excluded))
+    {
         return false;
     }
     is_ic_like_kind(&c.kind) || c.reference.starts_with('U')
@@ -204,7 +251,7 @@ fn decoupling_anchor(p: &Project, satellite: Id, anchor: Option<Id>) -> Result<A
             .components
             .iter()
             .find(|c| {
-                c.id != satellite && is_decoupling_ic_anchor(c) && supply_pin(p, sat, c).is_some()
+                c.id != satellite && is_placement_ic_anchor(c) && supply_pin(p, sat, c).is_some()
             })
             .ok_or_else(|| {
                 Error::Invalid(format!(
@@ -240,11 +287,10 @@ fn infer_ic_anchor(p: &Project, satellite: &Component) -> Result<AnchorPin, Erro
         if other.id == satellite.id {
             continue;
         }
-        let ic = matches!(other.kind.as_str(), "ic" | "mcu");
-        if !ic {
+        if !is_placement_ic_anchor(other) {
             continue;
         }
-        if let Some(net) = signal_nets(p, satellite, other).into_iter().next() {
+        if let Some(net) = crystal_anchor_net(p, satellite, other) {
             let fp = component_footprint(p, other.id)?;
             let pin = anchor_pin_on_net(other, net)?;
             let pt = fp.pad_position(&pin.number).ok_or_else(|| {

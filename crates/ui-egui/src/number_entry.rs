@@ -44,6 +44,36 @@ pub fn localized_active(drag: egui::DragValue<'_>, places: usize) -> egui::DragV
     localized(drag, &pcbcraft_text::active_number_tag(), places)
 }
 
+/// Draw a drag box for a length stored in millimetres, labelled in the project unit.
+///
+/// # Rules
+/// `project_unit` is `mm`, `mil` or `inch`. Only `value_mm` is stored; the box shows
+/// the converted number and the matching unit suffix.
+///
+/// # Dependencies
+/// - crates/text/src/lib.rs (`length_mm_to_project`, `length_project_to_mm`, `length_unit_suffix`)
+///
+/// # Do not
+/// Keep a separate display copy outside this call.
+pub fn length_mm_drag(
+    ui: &mut egui::Ui,
+    value_mm: &mut f64,
+    project_unit: &str,
+    places: usize,
+    configure: impl FnOnce(egui::DragValue<'_>) -> egui::DragValue<'_>,
+) -> egui::Response {
+    let suffix = pcbcraft_text::length_unit_suffix(project_unit);
+    let mut display = pcbcraft_text::length_mm_to_project(*value_mm, project_unit);
+    let response = ui.add(localized_active(
+        configure(egui::DragValue::new(&mut display).suffix(suffix)),
+        places,
+    ));
+    if response.changed() {
+        *value_mm = pcbcraft_text::length_project_to_mm(display, project_unit);
+    }
+    response
+}
+
 /// Whether Escape ended the edit of the field behind `response` this frame.
 ///
 /// Why: egui ends a drag and drops focus on Escape, so `drag_stopped` and `lost_focus`

@@ -83,8 +83,8 @@ impl Default for Form {
 
 impl App {
     pub(crate) fn reference_image_section(&mut self, ui: &mut egui::Ui) {
-        let mm = format!(" {}", t!("unit.mm"));
-        let mm_per_px = format!(" {}", t!("unit.mm_per_px"));
+        let unit = self.project.unit.clone();
+        let per_px = pcbcraft_text::length_per_px_suffix(&unit);
         let key = egui::Id::new("reference-image-form");
         let mut form: Form = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
         ui.label(
@@ -158,15 +158,20 @@ impl App {
                 commit |= resp.drag_stopped() || resp.lost_focus();
                 cancelled |= edit_cancelled(ui, &resp);
                 ui.label(t!("board.reference_panel.size"));
+                let mut scale_display = pcbcraft_text::length_mm_to_project(edit[1], &unit);
                 let resp = ui
-                    .add(
-                        egui::DragValue::new(&mut edit[1])
-                            .range(0.001..=100.0)
-                            .speed(0.005)
-                            .suffix(mm_per_px.clone()),
-                    )
+                    .add(crate::number_entry::localized_active(
+                        egui::DragValue::new(&mut scale_display)
+                            .range(pcbcraft_text::length_mm_range(0.001, 100.0, &unit))
+                            .speed(pcbcraft_text::length_mm_to_project(0.005, &unit))
+                            .suffix(per_px.clone()),
+                        3,
+                    ))
                     .named(&t!("a11y.picture_size"))
                     .on_hover_text(t!("board.reference_panel.size.tip"));
+                if resp.changed() {
+                    edit[1] = pcbcraft_text::length_project_to_mm(scale_display, &unit);
+                }
                 commit |= resp.drag_stopped() || resp.lost_focus();
                 cancelled |= edit_cancelled(ui, &resp);
             });
@@ -181,12 +186,10 @@ impl App {
                     } else {
                         "board.reference_panel.top_edge"
                     };
-                    let resp = ui
-                        .add(
-                            egui::DragValue::new(&mut edit[slot])
-                                .speed(0.1)
-                                .suffix(mm.clone()),
-                        )
+                    let resp =
+                        crate::number_entry::length_mm_drag(ui, &mut edit[slot], &unit, 3, |d| {
+                            d.speed(pcbcraft_text::length_mm_to_project(0.1, &unit))
+                        })
                         .named(&lookup(name_key, &[]))
                         .on_hover_text(lookup(tip_key, &[]));
                     commit |= resp.drag_stopped() || resp.lost_focus();
@@ -337,12 +340,10 @@ impl App {
                     .named(&t!("a11y.threshold"))
                     .on_hover_text(t!("board.reference_panel.threshold.tip"));
                 ui.label(t!("board.reference_panel.smoothing"));
-                ui.add(
-                    egui::DragValue::new(&mut form.smooth)
-                        .range(0.0..=10.0)
-                        .speed(0.01)
-                        .suffix(mm),
-                )
+                crate::number_entry::length_mm_drag(ui, &mut form.smooth, &unit, 3, |d| {
+                    d.range(pcbcraft_text::length_mm_range(0.0, 10.0, &unit))
+                        .speed(pcbcraft_text::length_mm_to_project(0.01, &unit))
+                })
                 .named(&t!("a11y.smoothing"))
                 .on_hover_text(t!("board.reference_panel.smoothing.tip"));
             });
