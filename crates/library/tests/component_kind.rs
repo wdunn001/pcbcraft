@@ -74,6 +74,7 @@ fn transistor_only_in_footprint_text_does_not_change_kind() {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],

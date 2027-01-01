@@ -678,6 +678,29 @@ fn carve(outline: &[Point], rings: Vec<(Vec<Point>, bool)>) -> Vec<Surface> {
     }
     surfaces
 }
+/// Split one copper pad or via ring for extrusion, cutting every drill that
+/// touches it, including overlapping drills on other pads or vias.
+fn copper_cut_surfaces(outer: &[Point], drill_rings: &[Vec<Point>]) -> Vec<Surface> {
+    let outer_bounds = ring_bounds(outer);
+    let touches: Vec<(Vec<Point>, bool)> = drill_rings
+        .iter()
+        .filter(|d| {
+            let db = ring_bounds(d);
+            bounds_overlap(&outer_bounds, &db) && rings_conflict(outer, d)
+        })
+        .cloned()
+        .map(|ring| {
+            let wholly_inside =
+                ring.iter().all(|p| point_in_polygon(outer, *p)) && !edges_conflict(outer, &ring);
+            (ring, !wholly_inside)
+        })
+        .collect();
+    if touches.is_empty() {
+        vec![(outer.to_vec(), vec![])]
+    } else {
+        carve(outer, touches)
+    }
+}
 
 /// Outline pieces and inner holes for the board STEP solid, after the same
 /// carve rules as the 3D slab.
@@ -1597,6 +1620,11 @@ pub fn board_mesh_with_dir(
         board_outer_ring(p).ok_or("board outline has no area, so there is nothing to build")?;
 
     let slab_holes = slab_carve_holes(p);
+    let drill_rings: Vec<Vec<Point>> = slab_holes
+        .iter()
+        .filter(|(_, cutout)| !cutout)
+        .map(|(ring, _)| ring.clone())
+        .collect();
 
     if layers.board {
         let (cap, wall) = board_part_materials(PartKind::Board, gold_finish);
@@ -1640,14 +1668,16 @@ pub fn board_mesh_with_dir(
                     let Some(ring) = clean_ring(&map_ring(fp, &pad.outline_points())) else {
                         continue;
                     };
-                    let hole = clean_ring(&map_ring(fp, &pad.drill_outline_points()));
-                    b.prism(&ring, hole.into_iter().collect(), z0, z1, &mut warnings)?;
+                    for (outer, holes) in copper_cut_surfaces(&ring, &drill_rings) {
+                        b.prism(&outer, holes, z0, z1, &mut warnings)?;
+                    }
                 }
             }
             for via in &p.board.vias {
                 let ring = circle_ring(via.position, via.diameter / 2.0);
-                let hole = (via.drill > 0.0).then(|| circle_ring(via.position, via.drill / 2.0));
-                b.prism(&ring, hole.into_iter().collect(), z0, z1, &mut warnings)?;
+                for (outer, holes) in copper_cut_surfaces(&ring, &drill_rings) {
+                    b.prism(&outer, holes, z0, z1, &mut warnings)?;
+                }
             }
             if top {
                 for tie in &p.board.netties {
@@ -2048,6 +2078,16 @@ mod tests {
             ..MeshLayers::default()
         }
     }
+    fn copper_only() -> MeshLayers {
+        MeshLayers {
+            board: false,
+            mask: false,
+            silk: false,
+            bodies: false,
+            marking: false,
+            ..MeshLayers::default()
+        }
+    }
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Point> {
         vec![
             Point::new(x0, y0),
@@ -2330,21 +2370,201 @@ mod tests {
         });
         let mesh = board_mesh(&p, slab_only())?;
         let slab = part(&mesh, PartKind::Board)?;
-        let open = Point::new(11.0, 10.0);
+        let open = Point::new(13.0, 10.0);
         assert!(!covered(slab, open), "the merged opening has no top cap");
         assert!(
             !covered(slab, Point::new(9.0, 10.0)),
             "the first drill is open"
         );
         assert!(
-            !covered(slab, Point::new(13.0, 10.0)),
-            "the second drill is open"
+            !covered(slab, Point::new(11.0, 10.0)),
+            "the overlap centre is open"
         );
         assert!(covered(slab, Point::new(25.0, 10.0)), "solid board remains");
         assert!(
             !ray_hits_slab(slab, open, 5.0),
             "a vertical ray through the opening hits no slab triangle"
         );
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn ray_check_samples_correct_point() -> Check {
+        let mut p = base();
+        p.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(10.0, 10.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(12.0, 10.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        let probe = Point::new(13.0, 10.0);
+        assert!(
+            !ray_hits_slab(slab, probe, 5.0),
+            "only the far side of the pair proves merge carved both drills"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn overlapping_drills_cut_each_other() -> Check {
+        let mut p = base();
+        for (id, x) in [(201, 10.0), (202, 10.6)] {
+            p.board.vias.push(Via {
+                id,
+                net: 1,
+                position: Point::new(x, 10.0),
+                diameter: 2.0,
+                drill: 0.8,
+                preserved: Default::default(),
+                from_layer: None,
+                to_layer: None,
+                covering: None,
+                covering_bottom: None,
+                backdrill: None,
+            });
+        }
+        let mesh = board_mesh(&p, copper_only())?;
+        let copper = part(&mesh, PartKind::CopperTop)?;
+        assert!(
+            !covered(copper, Point::new(10.7, 10.13)),
+            "copper must clear inside the neighbour's drill but outside the host via's drill"
+        );
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn slot_overlaps_hole() -> Check {
+        let mut p = base();
+        p.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(10.0, 10.0),
+            diameter: 2.0,
+            end: Some(Point::new(18.0, 10.0)),
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(14.0, 10.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(14.0, 10.0)));
+        assert!(!covered(slab, Point::new(11.0, 10.0)));
+        Ok(())
+    }
+
+    #[test]
+    fn chain_of_three_drills() -> Check {
+        let mut p = base();
+        for (id, x) in [(201, 10.0), (202, 12.0), (203, 14.0)] {
+            p.board.holes.push(Hole {
+                id,
+                position: Point::new(x, 10.0),
+                diameter: 4.0,
+                end: None,
+                screw_head_diameter: None,
+                washer_diameter: None,
+                standoff_diameter: None,
+            });
+        }
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(12.0, 10.0)));
+        assert!(!covered(slab, Point::new(10.5, 10.0)));
+        assert!(!covered(slab, Point::new(13.5, 10.0)));
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn overlapping_drills_cross_outline() -> Check {
+        let mut p = base();
+        p.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(1.0, 15.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(3.0, 15.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        let mesh = board_mesh(&p, slab_only())?;
+        let slab = part(&mesh, PartKind::Board)?;
+        assert!(!covered(slab, Point::new(0.5, 15.0)));
+        assert!(!covered(slab, Point::new(2.0, 15.0)));
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        Ok(())
+    }
+
+    #[test]
+    fn mask_sheets_with_overlapping_drills() -> Check {
+        let mut p = base();
+        p.board.holes.push(Hole {
+            id: 201,
+            position: Point::new(10.0, 10.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        p.board.holes.push(Hole {
+            id: 202,
+            position: Point::new(12.0, 10.0),
+            diameter: 4.0,
+            end: None,
+            screw_head_diameter: None,
+            washer_diameter: None,
+            standoff_diameter: None,
+        });
+        let mesh = board_mesh(
+            &p,
+            MeshLayers {
+                board: false,
+                copper: false,
+                silk: false,
+                bodies: false,
+                marking: false,
+                ..MeshLayers::default()
+            },
+        )?;
+        for kind in [PartKind::MaskTop, PartKind::MaskBottom] {
+            let mask = part(&mesh, kind)?;
+            assert!(!covered(mask, Point::new(11.0, 10.0)), "{kind:?}");
+            assert!(!covered(mask, Point::new(13.0, 10.0)), "{kind:?}");
+        }
         assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
         Ok(())
     }
@@ -2536,6 +2756,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         p.components.push(pcbcraft_doc::Component {

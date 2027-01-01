@@ -447,15 +447,15 @@ fn each_mask_variant_gets_its_file_function_and_outward_index() -> Result<(), St
             ..Default::default()
         },
         LayerRecord {
-            name: "F.Peel".into(),
-            kind: "peelable_mask".into(),
+            name: "F.Mask".into(),
+            kind: "soldermask".into(),
             thickness: 0.01,
             side: Some("top".into()),
             ..Default::default()
         },
         LayerRecord {
-            name: "F.Mask".into(),
-            kind: "soldermask".into(),
+            name: "F.Peel".into(),
+            kind: "peelable_mask".into(),
             thickness: 0.01,
             side: Some("top".into()),
             ..Default::default()
@@ -464,26 +464,100 @@ fn each_mask_variant_gets_its_file_function_and_outward_index() -> Result<(), St
             name: "B.Mask".into(),
             kind: "soldermask".into(),
             thickness: 0.01,
-            side: Some("bottom".into()),
             ..Default::default()
         },
     ];
     p.validate()?;
     let files = pcbcraft_io::gerber_files(&p)?;
-    let top_soldermask = files.get("pcb-F-Mask.gbr").ok_or("top soldermask row")?;
+    let top_soldermask = files.get("pcb-F.Mask.gbr").ok_or("top soldermask row")?;
     assert!(
-        top_soldermask.contains("%TF.FileFunction,Soldermask,Top,1*%"),
-        "first top mask from the board outward"
+        !files.contains_key("pcb-F-Mask.gbr"),
+        "one top soldermask file under the canonical F.Mask name"
+    );
+    assert!(
+        top_soldermask.contains("%TF.FileFunction,Soldermask,Top,2*%"),
+        "soldermask keeps canonical name when a nearer peelable mask has outward 1"
     );
     let peel = files.get("pcb-F-Peel.gbr").ok_or("peelable mask row")?;
     assert!(
-        peel.contains("%TF.FileFunction,Peelablemask,Top,2*%"),
-        "second top mask variant"
+        peel.contains("%TF.FileFunction,Peelablemask,Top,1*%"),
+        "peelable mask next to the board"
     );
-    let bot = files.get("pcb-B-Mask.gbr").ok_or("bottom mask row")?;
+    let bot = files.get("pcb-B.Mask.gbr").ok_or("bottom mask row")?;
+    assert!(
+        !files.contains_key("pcb-B-Mask.gbr"),
+        "one bottom soldermask file when B.Mask sits below copper without an explicit side"
+    );
     assert!(
         bot.contains("%TF.FileFunction,Soldermask,Bot,1*%"),
         "bottom soldermask index"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bottom_smd_pad_opens_the_stack_soldermask_on_a_four_layer_board() -> Result<(), String> {
+    let mut p = Project::default();
+    p.nets.push(Net {
+        id: 1,
+        name: "N1".into(),
+        ..Default::default()
+    });
+    p.board.layer_records = [
+        ("F.Mask", "soldermask", 0.01),
+        ("F.Cu", "copper", 0.035),
+        ("In1.Cu", "copper", 0.035),
+        ("In2.Cu", "copper", 0.035),
+        ("B.Cu", "copper", 0.035),
+        ("B.Mask", "soldermask", 0.01),
+    ]
+    .into_iter()
+    .map(|(name, kind, thickness)| LayerRecord {
+        name: name.into(),
+        kind: kind.into(),
+        thickness,
+        ..Default::default()
+    })
+    .collect();
+    let pad = FootprintPad {
+        layers: vec!["F.Cu".into(), "F.Mask".into(), "F.Paste".into()],
+        ..smdef_pad()
+    };
+    p.components.push(part_for(3, 1, &pad));
+    p.board.footprints.push(Footprint {
+        id: 2,
+        component: 3,
+        position: Point::new(12.0, 8.0),
+        rotation: 0.0,
+        locked: None,
+        side: Some(Layer::Back),
+        pads: vec![Pad {
+            number: "1".into(),
+            offset: Point::default(),
+            diameter: 0.6,
+            net: Some(1),
+            castellated: None,
+            geometry: Some(pad),
+        }],
+        preserved: Default::default(),
+    });
+    p.validate()?;
+    assert_eq!(p.copper_layer_count(), 4);
+    let files = pcbcraft_io::gerber_files(&p)?;
+    let flash = "X12000000Y8000000D03*";
+    let bottom = files.get("pcb-B.Mask.gbr").ok_or("bottom soldermask")?;
+    assert!(
+        bottom.contains("%TF.FileFunction,Soldermask,Bot,1*%"),
+        "the bottom mask comes from the stack row: {bottom}"
+    );
+    assert!(
+        bottom.contains("R,1.1X0.7*%") && bottom.contains(flash),
+        "the bottom pad has its opening, grown by the mask margin: {bottom}"
+    );
+    let top = files.get("pcb-F.Mask.gbr").ok_or("top soldermask")?;
+    assert!(
+        !top.contains(flash),
+        "a bottom pad opens nothing in the top mask: {top}"
     );
     Ok(())
 }

@@ -1,8 +1,11 @@
 //! The match table: distributor text for common parts against the names a
 //! public symbol and footprint collection holds. Rows say whether their text
 //! was seen on a distributor page or written for the table.
-use pcbcraft_library::distributor_place::suggest;
-use pcbcraft_library::part_match::{Ranking, Wanted, mpn_score, rank_footprints, rank_symbols};
+use pcbcraft_library::distributor_place::{PartShape, suggest};
+use pcbcraft_library::package_text::{Context, read_package, read_packages};
+use pcbcraft_library::part_match::{
+    Ranking, Wanted, generated_footprint_confident, mpn_score, rank_footprints, rank_symbols,
+};
 use pcbcraft_library::sources::PartResult;
 
 const TABLE: &str = include_str!("fixtures/match/parts.tsv");
@@ -167,4 +170,166 @@ fn a_module_never_takes_the_bare_chips_symbol() {
     );
     assert!(mpn_score("STM32F103C8Tx", "STM32F103C8T6") > 0);
     assert!(mpn_score("STM32F103C8Tx", "STM32F103CBT6") == 0);
+}
+
+fn ic_context() -> Context {
+    Context {
+        chip: false,
+        diode: false,
+        header: false,
+        crystal: false,
+    }
+}
+
+#[test]
+fn eight_pin_soic_without_stated_width_may_preselect_generated() -> Result<(), String> {
+    let package = read_package("8-SOIC", ic_context()).ok_or("8-SOIC package")?;
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn sixteen_pin_soic_without_stated_width_does_not_preselect_generated() -> Result<(), String> {
+    let package = read_package("16-SOIC", ic_context()).ok_or("16-SOIC package")?;
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn sixteen_pin_soic_with_stated_narrow_width_may_preselect_generated() -> Result<(), String> {
+    let package =
+        read_package("16-SOIC (3.90mm Width)", ic_context()).ok_or("16-SOIC narrow package")?;
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn merged_sixteen_pin_soic_with_no_stated_width_anywhere_is_not_confident() -> Result<(), String> {
+    let package = read_packages("16-SOIC", "IC SHIFT REGISTER 8BIT 16SOIC", ic_context())
+        .ok_or("merged 16-SOIC package")?;
+    assert!(package.standard_body, "neither text states a body width");
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn merged_soic_attribute_without_pins_and_sixteen_soic_description_is_not_confident()
+-> Result<(), String> {
+    let package = read_packages("SOIC", "IC SHIFT REGISTER 8BIT 16SOIC", ic_context())
+        .ok_or("merged SOIC and 16SOIC package")?;
+    assert!(package.standard_body, "neither text states a body width");
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn merged_eight_pin_sop_and_soic_text_does_not_preselect_generated() -> Result<(), String> {
+    let package =
+        read_packages("8-SOP", "8SOIC", ic_context()).ok_or("merged 8-SOP and 8SOIC package")?;
+    assert!(
+        package.width.is_none(),
+        "SOP keeps no borrowed standard width"
+    );
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn merged_sixteen_pin_soic_uses_width_stated_only_in_the_description() -> Result<(), String> {
+    let package = read_packages("16-SOIC", "16-SOIC (0.295\", 7.50mm Width)", ic_context())
+        .ok_or("merged wide 16-SOIC package")?;
+    assert!(
+        !package.standard_body,
+        "the description states the wide body"
+    );
+    assert_eq!(package.width, Some(7.5));
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn sop_without_stated_width_does_not_preselect_generated() -> Result<(), String> {
+    let package = read_package("SOP-8", ic_context()).ok_or("SOP-8 package")?;
+    assert!(package.width.is_none(), "SOP has no standard width");
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    assert!(!generated_footprint_confident(&wanted, []));
+    Ok(())
+}
+
+#[test]
+fn generated_soic_is_not_preselected_when_installed_patterns_disagree() -> Result<(), String> {
+    let package = read_package("16-SOIC", ic_context()).ok_or("16-SOIC package")?;
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    let names = [
+        ("local", "SOIC-16_3.9x9.9mm_P1.27mm"),
+        ("local", "SOIC-16W_7.5x10.3mm_P1.27mm"),
+    ];
+    assert_eq!(
+        rank_footprints(&wanted, names).candidates.len(),
+        2,
+        "both body widths are offered"
+    );
+    assert!(!generated_footprint_confident(&wanted, names));
+    Ok(())
+}
+
+#[test]
+fn eight_pin_soic_without_stated_width_takes_the_installed_narrow_pattern() -> Result<(), String> {
+    let package = read_package("8-SOIC", ic_context()).ok_or("8-SOIC package")?;
+    let wanted = Wanted {
+        mpn: "U".into(),
+        package: Some(package),
+        shape: Some(PartShape::Numbered),
+    };
+    let names = [
+        ("local", "SOIC-8_3.9x4.9mm_P1.27mm"),
+        ("local", "SOIC-8_5.3x5.3mm_P1.27mm"),
+    ];
+    let ranking = rank_footprints(&wanted, names);
+    assert_eq!(path(&ranking, 0), "local/SOIC-8_3.9x4.9mm_P1.27mm");
+    assert!(ranking.confident, "the wider body is not a rival");
+    Ok(())
 }

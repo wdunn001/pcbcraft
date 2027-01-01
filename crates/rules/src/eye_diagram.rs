@@ -15,6 +15,28 @@ pub use pcbcraft_calc::eye::{
 };
 use pcbcraft_calc::impedance::Rlgc;
 
+/// Default PRBS order on the eye panel.
+pub const EYE_PANEL_DEFAULT_PRBS_ORDER: u8 = 7;
+/// Default data rate on the eye panel, in hertz.
+pub const EYE_PANEL_DEFAULT_BIT_RATE_HZ: f64 = 480.0e6;
+/// Default channel length on the eye panel, in millimetres.
+pub const EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM: f64 = 80.0;
+/// Default trace width on the eye panel, in millimetres.
+pub const EYE_PANEL_DEFAULT_TRACE_WIDTH_MM: f64 = 0.2;
+/// Default dielectric height on the eye panel, in millimetres.
+pub const EYE_PANEL_DEFAULT_DIELECTRIC_MM: f64 = 1.6;
+
+/// Build estimate input from the eye panel defaults.
+pub fn eye_input_from_default_panel() -> EyeEstimateInput {
+    eye_input_from_controls(
+        EYE_PANEL_DEFAULT_PRBS_ORDER,
+        EYE_PANEL_DEFAULT_BIT_RATE_HZ,
+        EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+        EYE_PANEL_DEFAULT_TRACE_WIDTH_MM,
+        EYE_PANEL_DEFAULT_DIELECTRIC_MM,
+    )
+}
+
 /// Build a bounded estimate input from the eye panel fields.
 pub fn eye_input_from_controls(
     prbs_order: u8,
@@ -44,13 +66,12 @@ pub fn eye_input_from_controls(
 
 #[cfg(test)]
 mod tests {
-    use super::{eye_estimate, eye_input_from_controls};
+    use super::{eye_estimate, eye_input_from_controls, eye_input_from_default_panel};
 
     #[test]
     fn default_eye_panel_controls_are_not_always_pass_or_fail() -> Result<(), pcbcraft_calc::Error>
     {
-        let pass_input = eye_input_from_controls(7, 480.0e6, 80.0, 0.2, 1.6);
-        let pass = eye_estimate(&pass_input)?;
+        let pass = eye_estimate(&eye_input_from_default_panel())?;
         assert!(
             pass.passed,
             "default controls should pass: height {}",

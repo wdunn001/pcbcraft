@@ -80,6 +80,8 @@ case "$cmd" in
     app=$2
     cli=$3
     sign_path "$cli"
+    # Code nested in the bundle is signed before the bundle.
+    sign_path "$app/Contents/MacOS/pcbcraft-cli"
     sign_path "$app"
     ;;
   finish)

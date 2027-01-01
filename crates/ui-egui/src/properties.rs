@@ -24,7 +24,6 @@ use crate::fonts::{self, Role};
 use crate::theme;
 use crate::ui_kit::{
     button::{Size, ghost_button, secondary_button},
-    chip::chip,
     form_row::{FormWidth, form_row, toggle_row},
     number_field::{NumberSpec, number_field},
     section::section,
@@ -453,31 +452,7 @@ impl App {
             },
         );
         crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
-        section(ui, "pins", &t!("props.pins"), &t!("props.pins.tip"), |ui| {
-            for pin in &c.pins {
-                let net = pin.net.map(|n| self.project.net_name(n).to_owned());
-                let name = if pin.name.is_empty() {
-                    String::new()
-                } else {
-                    pin.name.clone()
-                };
-                form_row(ui, ROW, &pin.number, None, None, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        match &net {
-                            Some(net) => {
-                                chip(ui, net, &t!("props.pin_net.tip"));
-                            }
-                            None => {
-                                ui.label(fonts::caption(t!("props.pin_unassigned")).color(t.muted));
-                            }
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            value_text(ui, &name);
-                        });
-                    });
-                });
-            }
-        });
+        self.pin_table_section(ui, c);
         if on_board {
             self.pads_section(ui, id);
         }

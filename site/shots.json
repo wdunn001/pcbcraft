@@ -7,6 +7,7 @@
     {"name": "layout-sheet", "args": ["--sample", "--tab", "pcb", "--sheet"]},
     {"name": "layout-library", "args": ["--sample", "--tab", "pcb", "--left", "library"]},
     {"name": "layout-search", "args": ["--sample", "--tab", "pcb", "--left", "library", "--search", "resistor"]},
+    {"name": "layout-online", "args": ["--sample", "--tab", "pcb", "--left", "library", "--search", "LQFP-64"]},
     {"name": "layout-silk", "args": ["--sample", "--tab", "pcb", "--target", "silk"]},
     {"name": "layout-part-menu", "args": ["--sample", "--tab", "pcb", "--select", "R1", "--context-menu"]},
     {"name": "files", "args": ["--sample", "--tab", "files"]},

@@ -2,11 +2,16 @@
 //!
 //! # Rules
 //! - The header is `time (s)` then `name (unit)` per waveform; one row per sample.
+//! - A unit ` (` sequence is written as word-joiner plus `(`; names are not encoded.
 //! - All waveforms of a file share one time axis; a writer refuses a set that does not.
-//! - Numbers have 9 significant digits in exponent form (`1.00000000e-3`) with a dot.
+//! - Numbers have 10 significant digits in exponent form (`1.000000000e-3`) with a dot.
+//!   A write then read round trip keeps each sample within 1e-9 relative of the original.
 //! - A header cell with a comma, quote or line break is quoted as RFC 4180 states.
-//! - Lines end with LF. A reader makes listed waveforms and names a bad row by its
-//!   number, counting the header as row 1.
+//! - The writer ends each line with LF.
+//! - Outside quoted fields, the reader treats LF, CRLF and lone CR as a record end.
+//!   Line breaks inside a quoted cell stay part of that cell.
+//! - A reader makes listed waveforms and names a bad row by its number, counting
+//!   the header as row 1.
 //! - The golden file is crates/io/tests/fixtures/sim/two_waves.csv.
 //!
 //! # Dependencies
@@ -48,11 +53,11 @@ pub fn write_wave_csv(waves: &WaveSet) -> Result<String, String> {
 /// # Rules
 /// - Bounded by `MAX_SAMPLES` and `MAX_WAVES`; a ragged row or a bad number is refused.
 pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
-    let mut lines = text.lines();
-    let header_line = lines
-        .next()
+    let mut records = CsvRecordReader::new(text);
+    let header_line = records
+        .next_record()?
         .ok_or_else(|| "row 1: missing header".to_string())?;
-    let header = split_csv_line(header_line);
+    let header = split_csv_line(&header_line);
     if header.is_empty() || header[0] != "time (s)" {
         return Err("row 1: first column must be time (s)".to_string());
     }
@@ -66,12 +71,17 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
     let cols = header.len();
     let mut times: Vec<f64> = Vec::new();
     let mut columns: Vec<Vec<f64>> = vec![Vec::new(); names_units.len()];
-    for (offset, line) in lines.enumerate() {
-        let row = offset + 2;
-        if times.len() >= MAX_SAMPLES {
+    let mut data_rows = 0usize;
+    while records.has_more_records() {
+        let row = data_rows + 2;
+        if data_rows >= MAX_SAMPLES {
             return Err(format!("row {row}: at most {MAX_SAMPLES} samples"));
         }
-        let fields = split_csv_line(line);
+        let line = records
+            .next_record()?
+            .ok_or_else(|| format!("row {row}: missing data"))?;
+        data_rows += 1;
+        let fields = split_csv_line(&line);
         if fields.len() != cols {
             return Err(format!(
                 "row {row}: expected {cols} columns, got {}",
@@ -92,7 +102,10 @@ pub fn read_wave_csv(text: &str) -> Result<WaveSet, String> {
     Ok(set)
 }
 
+const UNIT_SPACE_OPEN: &str = "\u{2060}(";
+
 fn wave_header_label(name: &str, unit: &str) -> String {
+    let unit = unit.replace(" (", UNIT_SPACE_OPEN);
     format!("{name} ({unit})")
 }
 
@@ -112,8 +125,8 @@ fn parse_wave_header(cell: &str) -> Result<(String, String), String> {
         return Err(format!("column {cell} is not name (unit)"));
     }
     let name = cell[..open].to_string();
-    let unit = cell[open + 2..cell.len() - 1].to_string();
-    if name.is_empty() || unit.is_empty() {
+    let unit = cell[open + 2..cell.len() - 1].replace(UNIT_SPACE_OPEN, " (");
+    if name.is_empty() {
         return Err(format!("column {cell} is not name (unit)"));
     }
     Ok((name, unit))
@@ -151,14 +164,49 @@ fn format_sample(value: f64) -> Result<String, String> {
         return Err("a sample is not a finite number".to_string());
     }
     if value == 0.0 {
-        return Ok("0.00000000e0".to_string());
+        return Ok("0.000000000e0".to_string());
     }
-    let raw = format!("{value:.8e}");
+    let raw = format!("{value:.9e}");
     let Some((mantissa, exp)) = raw.split_once('e') else {
         return Err("could not format a sample".to_string());
     };
     let exp = exp.trim_start_matches('+');
-    Ok(format!("{mantissa}e{exp}"))
+    let mut text = format!("{mantissa}e{exp}");
+    if parse_sample(&text).is_err() {
+        let Some(adjusted) = nudge_mantissa_toward_zero(mantissa) else {
+            return Err("could not format a sample".to_string());
+        };
+        text = format!("{adjusted}e{exp}");
+        if parse_sample(&text).is_err() {
+            return Err("could not format a sample".to_string());
+        }
+    }
+    Ok(text)
+}
+
+/// Steps the significand one digit toward zero so text near `f64::MAX` stays finite when parsed.
+fn nudge_mantissa_toward_zero(mantissa: &str) -> Option<String> {
+    let negative = mantissa.starts_with('-');
+    let unsigned = mantissa.strip_prefix('-').unwrap_or(mantissa);
+    let mut digits: Vec<char> = unsigned.chars().collect();
+    for index in (0..digits.len()).rev() {
+        let ch = digits[index];
+        if ch == '.' || !ch.is_ascii_digit() {
+            continue;
+        }
+        let digit = ch as u8 - b'0';
+        if digit > 0 {
+            digits[index] = char::from(b'0' + digit - 1);
+            break;
+        }
+        digits[index] = '9';
+    }
+    let adjusted: String = digits.into_iter().collect();
+    Some(if negative {
+        format!("-{adjusted}")
+    } else {
+        adjusted
+    })
 }
 
 fn parse_sample(text: &str) -> Result<f64, String> {
@@ -166,6 +214,80 @@ fn parse_sample(text: &str) -> Result<f64, String> {
         .ok()
         .filter(|v| v.is_finite())
         .ok_or_else(|| format!("{text} is not a finite number"))
+}
+
+/// Walks RFC 4180-style records one at a time without collecting them all first.
+struct CsvRecordReader<'a> {
+    chars: std::iter::Peekable<std::str::Chars<'a>>,
+    in_quotes: bool,
+    current: String,
+    ended: bool,
+}
+
+impl<'a> CsvRecordReader<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            chars: text.chars().peekable(),
+            in_quotes: false,
+            current: String::new(),
+            ended: false,
+        }
+    }
+
+    fn has_more_records(&mut self) -> bool {
+        if self.ended {
+            return false;
+        }
+        !self.current.is_empty() || self.chars.peek().is_some()
+    }
+
+    fn next_record(&mut self) -> Result<Option<String>, String> {
+        if self.ended {
+            return Ok(None);
+        }
+        if self.current.is_empty() && self.chars.peek().is_none() {
+            self.ended = true;
+            return Ok(None);
+        }
+        loop {
+            let Some(ch) = self.chars.next() else {
+                if self.in_quotes {
+                    return Err("CSV text has an unclosed quote".to_string());
+                }
+                self.ended = true;
+                if self.current.is_empty() {
+                    return Ok(None);
+                }
+                return Ok(Some(std::mem::take(&mut self.current)));
+            };
+            if self.in_quotes {
+                if ch == '"' {
+                    if self.chars.peek() == Some(&'"') {
+                        self.chars.next();
+                        self.current.push('"');
+                        self.current.push('"');
+                    } else {
+                        self.in_quotes = false;
+                        self.current.push('"');
+                    }
+                } else {
+                    self.current.push(ch);
+                }
+            } else if ch == '"' {
+                self.in_quotes = true;
+                self.current.push(ch);
+            } else if ch == '\r' {
+                if self.chars.peek() == Some(&'\n') {
+                    self.chars.next();
+                }
+                return Ok(Some(std::mem::take(&mut self.current)));
+            } else if ch == '\n' {
+                return Ok(Some(std::mem::take(&mut self.current)));
+            } else {
+                self.current.push(ch);
+            }
+        }
+    }
 }
 
 fn split_csv_line(line: &str) -> Vec<String> {
@@ -195,4 +317,42 @@ fn split_csv_line(line: &str) -> Vec<String> {
     }
     fields.push(current);
     fields
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CsvRecordReader;
+
+    #[test]
+    fn csv_record_reader_quoted_field_with_line_break_is_one_record() -> Result<(), String> {
+        let text = "time (s),\"probe\nline (V)\"\n0.000000000e0,1.000000000e0\n";
+        let mut reader = CsvRecordReader::new(text);
+        let header = reader
+            .next_record()?
+            .ok_or_else(|| "missing header record".to_string())?;
+        if !header.contains("probe\nline (V)") {
+            return Err(format!("header was {header}"));
+        }
+        let row = reader
+            .next_record()?
+            .ok_or_else(|| "missing data record".to_string())?;
+        if row != "0.000000000e0,1.000000000e0" {
+            return Err(format!("data row was {row}"));
+        }
+        if reader.has_more_records() {
+            return Err("extra records after one data row".to_string());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn csv_record_reader_refuses_unclosed_quote() -> Result<(), String> {
+        let mut reader = CsvRecordReader::new("\"open");
+        match reader.next_record() {
+            Err(why) if why.contains("unclosed quote") => Ok(()),
+            Ok(Some(_)) => Err("unclosed quote produced a record".to_string()),
+            Ok(None) => Err("unclosed quote ended the file".to_string()),
+            Err(other) => Err(other),
+        }
+    }
 }

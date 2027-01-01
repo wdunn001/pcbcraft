@@ -19,7 +19,8 @@
         "main_sha": { "type": ["string", "null"] },
         "last_green_ci": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ci_run" }] },
         "latest_release": { "type": ["string", "null"] },
-        "api_requests": { "type": "integer", "minimum": 0 }
+        "api_requests": { "type": "integer", "minimum": 0 },
+        "recorded_fixture": { "type": "boolean" }
       }
     },
     "counts": {

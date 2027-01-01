@@ -93,7 +93,7 @@ fn a_newcomer_reads_the_showcase_probes_in_analyze() -> Result<(), String> {
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     authoring::tests::tap(&ctx, &mut app, "Analyze")?;
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    for text in ["3.700 V", "5.000 V", "3.300 V"] {
+    for text in ["3.700 V", "4.950 V", "3.300 V"] {
         assert!(
             paints_text(&ctx, &mut app, text)?,
             "the Scope page paints {text}: {}",

@@ -7,7 +7,7 @@
 #   browser behaviour not checked), desktop (needs files or sockets, desktop only).
 #   maturity: beta or stable, set only by the project owner; ties to status-data build checks.
 #   Leave it out otherwise: an entry without it shows no level badge.
-#   issues: [N, ...] links tracker issues for delivery state on the status page.
+#   issues: [N, ...] is required; it links tracker issues for delivery state on the status page.
 #   key: true puts the entry in the short list on the home page (at most 4 per area).
 # Do not: add an entry without proof, name another EDA tool, or claim more than the evidence shows.
 # #718 owns the wording and adds the rest; these entries are the seed.
@@ -18,76 +18,76 @@
   summary: Draw free-form wires with your own vertices, and multi-net buses named like DB*8.
   status: browser
   key: true
-  issues: []
+  issues: [291, 796, 1171]
   evidence: [command:wire.draw, command:wire.draw_bus]
 - area: schematic
   name: Pages and hierarchy ports
   summary: Add named schematic pages and hand a net from one page to another with a port.
   status: browser
   key: true
-  issues: []
+  issues: [1171, 1198]
   evidence: [command:schematic.new_sheet, command:schematic.place_port]
 - area: schematic
   name: Labels and no-connect flags
   summary: Name nets with labels and mark pins that are meant to stay unconnected.
   status: browser
   key: true
-  issues: []
+  issues: [1171, 1198, 1322]
   evidence: [command:label.place, command:pin.no_connect]
 - area: schematic
   name: Parts table on the sheet
   summary: Draw a table of every component and its properties as ordinary graphics.
   status: browser
   key: true
-  issues: []
+  issues: [45]
   evidence: [command:schematic.table]
 - area: schematic
   name: Net chain walk
   summary: Follow a net from a pin through two-pin parts in series and see where it ends.
   status: browser
-  issues: []
+  issues: [43]
   evidence: [command:net.chain]
 - area: schematic
   name: Code 39 barcodes
   summary: Draw a Code 39 barcode of up to 48 characters as bar graphics.
   status: browser
-  issues: []
+  issues: [87]
   evidence: [command:barcode.place]
 - area: schematic
   name: Power and ground ports that move with their net
   summary: Drag a power or ground port and the wires that touch it follow, in one undo step; drop one on a pin and it connects.
   status: available
-  issues: []
+  issues: [1754]
   evidence: [test:a_newcomer_moves_a_power_port_and_its_wire_follows, test:a_newcomer_drops_a_power_port_on_a_pin_and_it_connects]
 - area: schematic
   name: Move a wire end
   summary: Move one end of a wire to another pin or onto another wire, and the nets the move joins are merged.
   status: browser
-  issues: []
+  issues: [1322]
   evidence: [command:wire.reconnect_end]
 - area: schematic
   name: Page properties
   summary: Each page has a Properties section with its title block fields and a list of its power symbols, net labels and buses.
   status: available
-  issues: []
+  issues: [664]
   evidence: [file:crates/ui-egui/src/pages.rs]
 - area: schematic
   name: Shared supply pins on every unit
   summary: A part with several units can draw its supply pins on each one and still keep one net and one pad for each pin number.
   status: available
-  issues: []
+  issues: [17]
   evidence: [test:a_newcomer_places_a_quad_amp_with_shared_supply_pins]
 - area: schematic
   name: Preview before you place
   summary: Add tools show a translucent preview of the item under the pointer on the schematic and the layout.
   status: available
-  issues: []
+  issues: [180, 1294]
   evidence: [test:a_newcomer_sees_a_shape_tool_under_the_pointer, test:a_newcomer_sees_a_library_part_painted_like_the_library_preview]
 - area: schematic
   name: Drawing tools on the schematic
   summary: Open Draw on the Schematic tool strip for line, box, circle, arc and outline; Text stays on the strip, with a separate text size for notes.
   status: available
-  issues: []
+  issues: [45, 87]
   evidence: [test:a_newcomer_boxes_a_block_of_the_schematic_and_names_it, test:a_newcomer_adds_text_to_the_sheet]
 
 # ---------- Board layout and routing ----------
@@ -96,118 +96,118 @@
   summary: Connect two points on a copper layer around other copper, with an optional shove mode.
   status: browser
   key: true
-  issues: []
+  issues: [62]
   evidence: [command:track.route]
 - area: layout
   name: Differential pairs
   summary: Route both nets of a declared pair together with coupled geometry.
   status: browser
   key: true
-  issues: []
+  issues: [42]
   evidence: [command:track.route_pair, test:a_newcomer_routes_a_pair_in_one_drag]
 - area: layout
   name: Length tuning
   summary: Replace a straight track with a serpentine until the net reaches a target length.
   status: browser
   key: true
-  issues: []
+  issues: [42]
   evidence: [command:track.tune_length]
 - area: layout
   name: Copper zones
   summary: Pour zones with thermal spokes and read back the copper a zone really fills.
   status: browser
   key: true
-  issues: []
+  issues: [141, 644]
   evidence: [command:zone.pour, command:zone.fill]
 - area: layout
   name: Via stitching
   summary: Fill a rectangle with a grid of vias on an existing net.
   status: browser
-  issues: []
+  issues: [62]
   evidence: [command:via.stitch]
 - area: layout
   name: Teardrops
-  summary: Grow teardrop copper where tracks meet pads and vias.
+  summary: Grow teardrop copper where tracks meet pads and vias, or remove it again, under Analyze, Rule sets.
   status: browser
-  issues: []
-  evidence: [command:teardrop.add]
+  issues: [1089]
+  evidence: [command:teardrop.add, test:a_newcomer_hardens_the_junctions_for_the_etcher]
 - area: layout
   name: Step and repeat
   summary: Clone a placed footprint into a grid of numbered copies, undone in one step.
   status: browser
-  issues: []
+  issues: [43]
   evidence: [command:footprint.array]
 - area: layout
   name: Edge connectors and castellated pads
   summary: Dock a footprint flush against a board edge and flag castellated pads.
   status: browser
-  issues: []
+  issues: [437]
   evidence: [command:footprint.dock_edge, command:footprint.set_castellated]
 - area: layout
   name: Round cutouts
   summary: Add dimensioned circular cutouts to the board outline.
   status: browser
-  issues: []
+  issues: [1198]
   evidence: [command:board.cutout.add]
 - area: layout
   name: Assembly marks
   summary: Place bare copper fiducials that the pick and place camera uses to find the board.
   status: browser
-  issues: []
+  issues: [1198]
   evidence: [command:board.fiducial_place, test:a_newcomer_adds_assembly_marks_for_the_build_camera]
 - area: layout
   name: Pads from the canvases
   summary: Drop a copper pad on the board, add one to a placed part, or place a pad part in the schematic, with number, shape, size, drill and net.
   status: browser
-  issues: []
+  issues: [1198]
   evidence: [command:pad.add, test:a_newcomer_adds_a_pad_to_the_board]
 - area: layout
   name: Panel planning
   summary: Plan a panel of board copies with gaps and rails and read the finished size.
   status: browser
-  issues: []
+  issues: [39]
   evidence: [command:board.panel, test:a_newcomer_plans_a_panel_of_board_copies]
 - area: layout
   name: Assembly variants
   summary: Describe a build that leaves parts off or swaps a package, and export its bill of materials.
   status: browser
-  issues: []
+  issues: [35]
   evidence: [command:variant.create, test:a_newcomer_describes_a_build_that_leaves_a_part_off]
 - area: layout
   name: Free-form board shape
   summary: The board outline is a free-form shape you edit point by point, with a read-only extent and no width and height fields.
   status: browser
-  issues: []
+  issues: [761, 1173]
   evidence: [command:board.set_outline, command:board.set_rectangle, test:a_newcomer_makes_an_l_shaped_board]
 - area: layout
   name: Shape per copper layer
   summary: Give a copper layer a shape of its own, edit the shape of the active layer in Layout, or let it follow the board.
   status: browser
-  issues: []
+  issues: [1811]
   evidence: [command:board.layer_shape_set, test:a_newcomer_gives_the_top_layer_its_own_shape_and_edits_only_that]
 - area: layout
   name: Files page and shape card
   summary: The Files tab shows the project file tree and a Board shape card that draws the real outline and reads each layer shape.
   status: available
-  issues: []
+  issues: [1798]
   evidence: [test:a_newcomer_sees_the_l_shaped_outline_drawn_with_six_corners, test:a_newcomer_reads_the_design_and_the_project_library_in_the_aside_tree]
 - area: layout
   name: Auto-route
   summary: Route nets by net, layer or whole board with rip-up and retry, a seed for repeatable results and one undo for the run. It is a command with no panel yet.
   status: browser
-  issues: []
+  issues: [1116]
   evidence: [command:route.auto, command:route.improve, test:improvement_removes_the_detour_left_by_the_fixed_order, test:a_newcomer_shortens_selected_tracks]
 - area: layout
   name: Arrange unlocked parts
   summary: An Arrange button moves the unlocked parts into a better placement in one undo step, and locked parts stay put.
   status: available
-  issues: []
+  issues: [1120]
   evidence: [test:a_newcomer_lets_the_app_arrange_the_unlocked_parts]
 - area: layout
   name: Slots and notched pads
   summary: Cut a slot and read its width and length in the hole list, or draw a pad with a notch in one edge.
   status: available
-  issues: []
+  issues: [10]
   evidence: [test:a_newcomer_drills_a_slot_and_reads_how_long_it_is, test:a_newcomer_draws_a_notched_pad]
 
 # ---------- Libraries and part search ----------
@@ -216,130 +216,130 @@
   summary: Search installed symbol and footprint libraries and place a part that is ready to use.
   status: desktop
   key: true
-  issues: []
+  issues: [104]
   evidence: [mcp:library.search, test:a_newcomer_searches_for_a_part_and_it_is_ready_to_place]
 - area: libraries
   name: Footprint generator
   summary: Build a land pattern from a package family and its parameters.
   status: browser
   key: true
-  issues: []
+  issues: [168]
   evidence: [command:library.footprint.generate]
 - area: libraries
   name: Symbol and footprint editors
   summary: Edit pins, pads and drawing shapes in your project library.
   status: browser
   key: true
-  issues: []
+  issues: [16, 172]
   evidence: [command:library.symbol.upsert, command:library.footprint.pad_set]
 - area: libraries
   name: Part sources
   summary: Record manufacturer, part number, datasheet link and distributor order number on a part.
   status: browser
   key: true
-  issues: []
+  issues: [113]
   evidence: [command:part.attach_source]
 - area: libraries
   name: Part sourcing fields
   summary: Typed manufacturer, part number, description and supplier numbers on a part, edited in Properties and read by the bill of materials.
   status: browser
-  issues: []
+  issues: [785]
   evidence: [command:component.set_sourcing, command:component.set_supplier]
 - area: libraries
   name: Hidden symbol pins
   summary: Tick a box in the symbol editor to leave a pin off the schematic drawing.
   status: available
-  issues: []
+  issues: [18]
   evidence: [test:a_newcomer_hides_a_symbol_pin_from_the_schematic]
 - area: libraries
   name: Library tab
   summary: Read a part's details, cached prices, 3D model and sources in one tab with Sources, Parts and Machines pages, compare parts side by side and edit their symbols, footprints and model alignment; also import symbols and footprints from files on disk into the project library.
   status: available
-  issues: []
+  issues: [695, 699]
   evidence: [test:a_newcomer_opens_the_library_tab_and_reads_a_parts_details, test:a_newcomer_compares_two_parts_and_sees_their_differences, command:library.import_symbol_file, command:library.import_footprint_file]
 - area: libraries
   name: Import library files
   summary: Read symbols and footprints from files on disk into the project library.
   status: desktop
-  issues: []
+  issues: [97, 172]
   evidence: [command:library.import_symbol_file, command:library.import_footprint_file]
 - area: libraries
   name: Courtyards
   summary: Generate a courtyard around a footprint's pads and artwork with a margin.
   status: browser
-  issues: []
+  issues: [1885]
   evidence: [command:library.footprint.generate_courtyard]
 - area: libraries
   name: Bulk footprint assignment
   summary: Assign one footprint to every component whose reference matches a pattern.
   status: browser
-  issues: []
+  issues: [172]
   evidence: [command:footprint.assign_pattern]
 - area: libraries
   name: Compare two parts
   summary: Compare two symbols or two footprints and list the pin or pad differences.
   status: desktop
-  issues: []
+  issues: [710]
   evidence: [mcp:library.compare]
 - area: libraries
   name: Drop-in replacement check
   summary: Decide whether a candidate part may replace one on the board from footprint, pinout, ratings, lifecycle and height.
   status: desktop
-  issues: []
+  issues: [716]
   evidence: [mcp:library.drop_in_check]
 - area: libraries
   name: Library sources
   summary: Turn library sources on or off, add a folder and see its part counts on the Sources page of the Library tab.
   status: available
-  issues: []
+  issues: [1799]
   evidence: [test:a_newcomer_finds_the_sources_page_in_the_library_tab, test:a_newcomer_adds_a_folder_sees_its_counts_switches_it_and_removes_it]
 - area: libraries
   name: Publish and install libraries
   summary: MCP tools publish a library item into a registry folder with verified file hashes and install it from there. There is no panel for it yet.
   status: desktop
-  issues: []
+  issues: [987]
   evidence: [mcp:registry.publish, mcp:registry.install, test:a_newcomer_publishes_a_part_and_installs_it_from_a_registry_folder]
 - area: libraries
   name: Chip resistors and capacitors by value
   summary: Pick a series, size and value, and place the matching resistor or capacitor with its symbol and footprint.
   status: available
-  issues: []
+  issues: [757]
   evidence: [test:a_newcomer_makes_a_4k7_resistor_from_its_card_and_places_it_on_the_schematic, test:a_newcomer_places_a_100_nanofarad_capacitor_on_the_board_in_one_undo_step]
 - area: libraries
   name: Digi-Key search with your own key
   summary: Add your own Digi-Key key and see stock in part search, with dated saved answers when you are offline.
   status: available
-  issues: []
+  issues: [630, 631]
   evidence: [test:a_newcomer_follows_the_card_and_adds_a_digikey_key, test:a_newcomer_searches_a_part_number_and_sees_a_digikey_result, test:a_newcomer_searches_a_distributor_offline_and_sees_the_dated_answer]
 - area: libraries
   name: Datasheet reader
   summary: Read a part's datasheet, search and copy its text, and press a value read from it to see where it came from.
   status: available
-  issues: []
+  issues: [713]
   evidence: [test:a_newcomer_searches_a_datasheet_and_steps_through_the_results, test:a_newcomer_selects_datasheet_text_and_copies_it, test:a_newcomer_clicks_a_datasheet_value_and_sees_where_it_was_read]
 - area: libraries
   name: Parts grid
   summary: Sort, filter and edit every part in a table, with layout columns for side, rotation, lock and position.
   status: available
-  issues: []
+  issues: [169, 704]
   evidence: [test:a_newcomer_sorts_and_filters_the_parts_grid, test:a_newcomer_renames_a_value_in_the_grid_and_it_is_one_undo_step, test:a_newcomer_turns_on_layout_columns_in_the_parts_grid_and_finds_side_rotation_locked_x_and_y]
 - area: libraries
   name: Export library files
   summary: Write an edited symbol to a library file you choose.
   status: desktop
-  issues: []
+  issues: [97]
   evidence: [test:a_newcomer_exports_their_edited_part_to_a_file]
 - area: libraries
   name: Mouser search with your own key
   summary: Add your own Mouser key and see stock in part search, beside Digi-Key. Both also work in the browser build.
   status: browser
-  issues: []
+  issues: [894]
   evidence: [test:a_newcomer_adds_a_mouser_key_and_sees_stock, test:a_newcomer_on_the_web_searches_digikey_and_mouser_with_their_own_keys]
 - area: libraries
   name: Drop a downloaded library file
   summary: Drop a footprint file you downloaded on the Library tab and it joins the project library with a notice of where it came from.
   status: available
-  issues: []
+  issues: [325]
   evidence: [test:a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it]
 
 # ---------- Rules and checks ----------
@@ -348,88 +348,88 @@
   summary: Find shorts, clearance problems, unrouted nets and more, grouped by check.
   status: browser
   key: true
-  issues: []
+  issues: [110, 158]
   evidence: [mcp:checks, test:a_newcomer_sees_findings_as_rows_in_the_bottom_sheet]
 - area: rules
   name: Fabrication presets
   summary: Apply a named fabrication capability preset to the board rules in one undo step.
   status: browser
   key: true
-  issues: []
+  issues: [209]
   evidence: [command:rules.preset_apply]
 - area: rules
   name: Your own checks
   summary: Write a check from one measurement and one limit; it re-runs after every edit.
   status: browser
   key: true
-  issues: []
+  issues: [1672]
   evidence: [command:checks.custom_add, test:a_newcomer_writes_their_own_check]
 - area: rules
   name: Quiet a check
   summary: Set a check to error, warning or off, or silence it inside a rectangle.
   status: browser
   key: true
-  issues: []
+  issues: [1052]
   evidence: [command:rules.severity, command:rules.exclude_region, test:a_newcomer_silences_a_check_around_a_spot]
 - area: rules
   name: Rule sets
   summary: Add a named rule set, tune its numbers and put connections under it.
   status: browser
-  issues: []
+  issues: [1089]
   evidence: [test:a_newcomer_adds_a_rule_set_and_tunes_its_numbers]
 - area: rules
   name: Impedance calculator
   summary: Calculate microstrip, coupled and stripline impedance and solve a width for a target.
   status: browser
-  issues: []
+  issues: [647]
   evidence: [command:impedance.calc]
 - area: rules
   name: Crosstalk limits
   summary: Set the gap and length limits of the crosstalk checks for a project, by command or MCP. There is no panel for them yet.
   status: browser
-  issues: []
+  issues: [653]
   evidence: [command:rules.crosstalk_limits, test:a_newcomer_changes_the_crosstalk_limits]
 - area: rules
   name: Board statistics
   summary: Count footprints, routed copper length, vias, zones and drilled holes.
   status: browser
-  issues: []
+  issues: [194]
   evidence: [command:board.statistics]
 - area: rules
   name: Analyze tab
   summary: A tab between Layout and Manufacture. It re-runs the checks, edits rule sets, makes and removes net classes and shows probe voltages, and pages with no data yet say what is missing.
   status: available
-  issues: []
+  issues: [1421]
   evidence: [test:a_newcomer_runs_the_checks_again_from_analyze, test:a_newcomer_reads_the_net_classes_of_the_design, test:a_newcomer_adds_and_removes_a_net_class, test:a_newcomer_is_told_what_is_missing_on_the_pages_with_no_data_source, test:a_newcomer_probes_a_net_and_reads_its_voltage]
 - area: rules
   name: DC voltage probes
   summary: Put a probe on a schematic net or pin, or on a layout pad, track or via, and read its DC voltage.
   status: available
-  issues: []
+  issues: [540, 543]
   evidence: [test:a_newcomer_probes_a_net_and_reads_its_voltage, test:a_newcomer_probes_a_pad_and_a_track_on_the_layout]
 - area: rules
   name: Expected probe voltage
   summary: Give a probe a minimum and maximum voltage and see whether the simulated reading is in range.
   status: available
-  issues: []
+  issues: [540, 543]
   evidence: [test:a_newcomer_checks_a_probe_against_the_voltage_it_should_read]
 - area: rules
   name: Impedance targets on net classes
   summary: Give a net class a target impedance and an allowed error, and get a finding when a differential pair misses it.
   status: available
-  issues: []
+  issues: [841]
   evidence: [test:a_newcomer_gives_a_class_a_target_impedance_and_an_allowed_error, test:a_newcomer_sees_a_finding_when_the_usb_pair_impedance_misses_the_target]
 - area: rules
   name: Interface rule profiles
   summary: Preview a ready made interface profile, such as USB, under Analyze, Rule sets, and apply it in one step.
   status: available
-  issues: []
+  issues: [251]
   evidence: [test:a_newcomer_adds_the_usb_profile_and_sees_the_pair_rule]
 - area: rules
   name: Set the width for an impedance target
   summary: One command sets the track width that meets the impedance target of a net, with one undo. There is no button for it yet.
   status: browser
-  issues: []
+  issues: [648]
   evidence: [command:impedance.apply_width, test:a_newcomer_applies_the_suggested_width_to_fix_an_impedance_finding]
 
 # ---------- 3D view ----------
@@ -438,45 +438,45 @@
   summary: See the board as a 3D model, with each part drawn from its model file or from a generated body with metal pins.
   status: browser
   key: true
-  issues: []
+  issues: [357, 699]
   evidence: [test:a_newcomer_opens_the_3d_view_and_sees_the_parts, test:a_newcomer_sees_the_real_part_model_in_3d, test:a_newcomer_opens_the_3d_view_and_every_part_shows_a_model_or_a_generated_body_with_pins]
 - area: view3d
   name: Turn the board around
   summary: Orbit the board with the pointer to look at any side.
   status: browser
   key: true
-  issues: []
+  issues: [317]
   evidence: [test:a_newcomer_turns_the_board_around_in_3d]
 - area: view3d
   name: Pick a part in 3D
   summary: Click a part, or choose it from a list, and see its properties.
   status: browser
   key: true
-  issues: []
+  issues: [317]
   evidence: [test:a_newcomer_clicks_a_part_in_3d_and_sees_its_properties, test:a_newcomer_picks_a_part_from_the_layers_tree_in_3d]
 - area: view3d
   name: Board mesh and STEP file
   summary: Read the board as a triangle mesh, or write a STEP file of the outline and pads.
   status: desktop
-  issues: []
+  issues: [30]
   evidence: [mcp:board_mesh, mcp:step.write]
 - area: view3d
   name: Chip markings
   summary: Chip bodies carry their printed marking in 3D, and an option switches it off.
   status: available
-  issues: []
+  issues: [700]
   evidence: [test:a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off]
 - area: view3d
   name: Cutouts and holes through the 3D board
   summary: Cutouts, edge notches and slots are cut through the 3D board, and a line under the view says what could not be cut.
   status: available
-  issues: []
+  issues: [626]
   evidence: [test:a_newcomer_adds_a_cutout_and_sees_it_in_the_3d_view, test:a_newcomer_cuts_a_notch_at_the_board_edge_and_sees_it_in_3d, test:a_newcomer_adds_a_slot_and_sees_it_in_the_3d_view, test:a_newcomer_reads_under_the_3d_view_what_could_not_be_cut]
 - area: view3d
   name: Assembly marks in 3D
   summary: Assembly marks show in their own colour on the top and the bottom of the 3D board.
   status: available
-  issues: []
+  issues: [1198]
   evidence: [test:a_newcomer_adds_an_assembly_mark_and_sees_it_in_the_3d_view, test:a_newcomer_flips_the_board_and_finds_the_back_marks]
 
 # ---------- Outputs and fabrication ----------
@@ -485,58 +485,58 @@
   summary: Write RS-274X copper for every layer in the stack, outline layers and an Excellon drill file.
   status: available
   key: true
-  issues: []
+  issues: [225, 34]
   evidence: [mcp:gerber.export]
 - area: outputs
   name: Fabrication bundle
   summary: Package gerbers, drills, bill of materials and placement into one zip with a manifest.
   status: desktop
   key: true
-  issues: []
+  issues: [194]
   evidence: [command:output_job.package]
 - area: outputs
   name: Bill of materials
   summary: Group components by value and footprint, with or without an assembly variant.
   status: browser
   key: true
-  issues: []
+  issues: [447]
   evidence: [command:bom.export, test:a_newcomer_downloads_a_bill_of_materials_in_the_browser]
 - area: outputs
   name: Output jobs
   summary: Record a recipe of files and write all of them in one step.
   status: desktop
   key: true
-  issues: []
+  issues: [194]
   evidence: [command:output_job.run]
 - area: outputs
   name: Assembly and fabrication drawings
   summary: Write assembly drawings for the top and bottom and a fabrication drawing as PDF or SVG, from an output job or the Documentation package.
   status: available
-  issues: []
+  issues: [36]
   evidence: [command:output_job.package, test:a_newcomer_exports_the_documentation_package_with_assembly_drawings]
 - area: outputs
   name: Netlist
   summary: Export every net with its pins, and import a netlist table back in.
   status: desktop
-  issues: []
+  issues: [795]
   evidence: [command:netlist.export, command:netlist.import]
 - area: outputs
   name: PDF and DXF drawings
   summary: Write a one-page vector PDF or an ASCII DXF drawing of the board.
   status: desktop
-  issues: []
+  issues: [36]
   evidence: [mcp:pdf.write, mcp:dxf.export]
 - area: outputs
   name: Exchange files
   summary: Write IPC-2581 style XML, an ODB++ style package and an in-circuit test netlist.
   status: desktop
-  issues: []
+  issues: [36]
   evidence: [mcp:ipc2581.write, mcp:odb.write, mcp:ipc356.write]
 - area: outputs
   name: Drill chart and pad table
   summary: Report drilled holes grouped by size and every pad with its net and drill.
   status: browser
-  issues: []
+  issues: [34]
   evidence: [command:drill.chart, command:pad.table]
 
 # ---------- CAM and machines ----------
@@ -545,40 +545,40 @@
   summary: Profiles for CNC mills, a galvo laser, a UV printer, a pick and place machine and a reflow oven ship in the repository.
   status: desktop
   key: true
-  issues: []
+  issues: [1167]
   evidence: [command:machine.list, file:machine-profiles/SCHEMA.md]
 - area: machines
   name: Import and export a profile
   summary: Read a machine profile from a TOML file or write one out.
   status: desktop
   key: true
-  issues: []
+  issues: [1167]
   evidence: [command:machine.import, command:machine.export]
 - area: machines
   name: Fiber laser package
   summary: Write copper removal, drill, outline and stencil jobs for a galvo fiber laser.
   status: desktop
   key: true
-  issues: []
+  issues: [1167]
   evidence: [command:laser_job.package]
 - area: machines
   name: Pick and place file
   summary: Write a placement file and feeder sheet for a pick and place machine profile.
   status: desktop
   key: true
-  issues: []
+  issues: [1167]
   evidence: [command:placement_yy1.export]
 - area: machines
   name: Import drawings and images
   summary: Bring in DXF or SVG drawings as board graphics, or trace a PNG into outlines.
   status: desktop
-  issues: []
+  issues: [809]
   evidence: [command:dxf.import, command:svg.import, command:image.trace]
 - area: machines
   name: Reflow oven profiles
   summary: A reflow oven is a machine type you can add from the machine list, and its temperature profiles are added, listed and removed by command. There is no profile editing panel yet.
   status: desktop
-  issues: []
+  issues: [1167]
   evidence: [command:reflow.profile_add, command:reflow.profile_list, command:reflow.profile_remove, test:reflow_oven_profiles_can_be_added_listed_and_removed, test:a_newcomer_creates_a_blank_reflow_oven_and_sees_its_card]
 
 # ---------- Assistant and MCP ----------
@@ -587,40 +587,40 @@
   summary: Open the assistant, connect a model and chat.
   status: browser
   key: true
-  issues: []
+  issues: [2541, 191]
   evidence: [test:a_newcomer_opens_the_assistant_and_is_told_how_to_connect_a_model, test:a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser]
 - area: assistant
   name: You approve every change
   summary: Allow or refuse each change, and take back a group of changes with one undo.
   status: available
   key: true
-  issues: []
+  issues: [2542, 2540]
   evidence: [test:a_newcomer_denies_a_change_and_the_design_stays_as_it_was, test:a_newcomer_allows_two_changes_and_takes_them_back_with_one_undo]
 - area: assistant
   name: Local model servers
   summary: Add a model server running on your own machine and test the connection.
   status: desktop
   key: true
-  issues: []
+  issues: [2541, 2553]
   evidence: [test:a_newcomer_adds_a_local_model_server_and_tests_it]
 - area: assistant
   name: MCP server
   summary: Every engine command is also a tool for any MCP client, with its input schema.
   status: desktop
   key: true
-  issues: []
+  issues: [153]
   evidence: [mcp:list_commands]
 - area: assistant
   name: Batches, preview and undo
   summary: Run up to 128 commands as one step, preview them first, and undo the step.
   status: browser
-  issues: []
+  issues: [153]
   evidence: [mcp:batch, mcp:dry_run, mcp:undo]
 - area: assistant
   name: Command line
   summary: List and run the same engine commands from a terminal.
   status: desktop
-  issues: []
+  issues: [58]
   evidence: [file:apps/pcbcraft-cli]
 
 # ---------- Accessibility and languages ----------
@@ -629,58 +629,58 @@
   summary: Every interactive control has a name a screen reader can read.
   status: browser
   key: true
-  issues: []
+  issues: [393, 295]
   evidence: [test:every_interactive_control_has_an_accessible_name]
 - area: access
   name: Keyboard use
   summary: Switch views and open settings from the keyboard alone.
   status: browser
   key: true
-  issues: []
+  issues: [134, 40]
   evidence: [test:a_newcomer_switches_view_with_the_keyboard_only, test:a_newcomer_opens_settings_from_the_app_bar_with_the_keyboard_only]
 - area: access
   name: Screen reader announcements
   summary: The status after a command is announced, and not announced twice.
   status: browser
   key: true
-  issues: []
+  issues: [295, 216]
   evidence: [test:a_newcomer_with_a_screen_reader_hears_the_status_after_a_command, test:an_unchanged_message_is_not_announced_twice]
 - area: access
   name: Contrast and target size
   summary: Every theme is checked against WCAG contrast minimums, and no control is too small to hit.
   status: browser
   key: true
-  issues: []
+  issues: [192, 194]
   evidence: [test:every_theme_meets_contrast_minimums, test:a_newcomer_never_meets_a_control_too_small_to_hit]
 - area: access
   name: Reduced motion
   summary: A setting turns off motion you did not start, and it is remembered.
   status: browser
-  issues: []
+  issues: [194]
   evidence: [test:reduced_motion_survives_a_preferences_round_trip]
 - area: access
   name: Your language
   summary: Interface text comes from a catalog, and the app can switch to another language.
   status: browser
-  issues: []
+  issues: [665]
   evidence: [test:a_newcomer_switches_the_app_to_their_language, file:crates/text/strings/en.json]
 - area: access
   name: Your own tool keys
   summary: Change the key for each tool and what Shift, Ctrl and Alt do, and reset them to the defaults.
   status: available
-  issues: []
+  issues: [218]
   evidence: [test:a_newcomer_changes_a_tool_key_and_a_modifier]
 - area: access
   name: Guided tours
-  summary: Start a tour from the Help menu. A card can spotlight a step target, works from the keyboard and can be skipped and resumed.
+  summary: Start a tour from the Help menu. A card can highlight the control it describes, works from the keyboard and can be skipped and resumed.
   status: available
-  issues: []
+  issues: [769, 772]
   evidence: [test:a_newcomer_opens_help_tours_and_sees_every_tour_listed, test:a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip, test:a_newcomer_steps_through_a_tour_by_keyboard_only, test:a_newcomer_skips_a_tour_and_resumes_it_from_help]
 - area: access
   name: Turn off single letter shortcuts
   summary: A switch in Preferences turns off the one letter tool keys and keeps the Ctrl shortcuts.
   status: available
-  issues: []
+  issues: [218]
   evidence: [test:a_newcomer_turns_off_one_letter_shortcuts_and_w_no_longer_starts_wiring]
 
 # ---------- Browser build ----------
@@ -689,24 +689,24 @@
   summary: The shared interface compiles to WebAssembly. Open picks a file and Save downloads one; a few exports cannot be used in the browser yet.
   status: browser
   key: true
-  issues: []
+  issues: [267, 1543]
   evidence: [file:apps/pcbcraft-web]
 - area: browser
   name: Sample design
   summary: Load the LED indicator example and look around.
   status: browser
   key: true
-  issues: []
+  issues: [301]
   evidence: [mcp:sample_design]
 - area: browser
   name: Edits survive a reload
-  summary: The browser keeps a copy of the project as you work, opens it again after a reload and tells you that it did, including when recovery storage is off or an older copy may load.
+  summary: The browser keeps a copy of the project as you work and opens it again after a reload when recovery storage saved one, and tells you that it did. The app warns you when recovery storage is off or an older copy may load.
   status: browser
-  issues: []
-  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back]
+  issues: [380, 752, 1262, 86]
+  evidence: [test:a_newcomer_reloads_the_browser_page_and_finds_the_edit, test:a_newcomer_is_told_their_last_session_came_back, test:a_newcomer_is_told_when_the_browser_refuses_to_save_recovery_for_a_small_design, test:a_newcomer_is_told_when_recovery_is_off_because_the_design_is_too_large]
 - area: browser
   name: Project archive
   summary: Write the whole design with its attached files to one archive a colleague can open.
   status: desktop
-  issues: []
+  issues: [98]
   evidence: [command:project.export_archive]

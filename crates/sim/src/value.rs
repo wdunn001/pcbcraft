@@ -5,6 +5,7 @@
 //! - A bare `M` is refused because SPICE reads it as milli; the message asks for `meg` or `m`.
 //! - `R`, `k`, `m`, `u`, `n`, `p`, `G`, `T` between digits act as the decimal point (`4k7`, `1R0`).
 //! - A trailing unit (`F H V A Ω ohm`) is ignored; `F` is a farad, never a femtofarad.
+//! - [`parse_inductor_value`] refuses the same `R` shorthand and ohm suffix that resistors use.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md section 3
@@ -14,6 +15,58 @@
 
 /// Longest value text accepted, in bytes.
 const MAX_LEN: usize = 64;
+
+/// Reads an inductor value. Refuses text that uses resistance notation (`R` scale or ohm suffix).
+///
+/// Henries use the same scales and units as [`parse_value`], except `R` and ohms are not allowed.
+///
+/// # Do not
+/// - Do not use this for resistors; call [`parse_value`] instead.
+pub fn parse_inductor_value(input: &str) -> Result<f64, String> {
+    if value_looks_like_resistance(input) {
+        return Err(format!(
+            "cannot read the value \"{input}\": it looks like a resistance, not inductance"
+        ));
+    }
+    parse_value(input)
+}
+
+/// True when the text uses an `R` decimal shorthand or a trailing ohm unit.
+fn value_looks_like_resistance(input: &str) -> bool {
+    let text = input.trim().replace(['µ', 'μ'], "u");
+    if text.is_empty() {
+        return false;
+    }
+    let lead_len = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let lead = &text[..lead_len];
+    if !lead.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let mut rest = &text[lead_len..];
+    if let Some(after) = exponent_len(rest) {
+        rest = &rest[after..];
+    }
+    rest = rest.trim_start();
+    let Ok((_, used)) = scale_of(rest) else {
+        return false;
+    };
+    if used > 0 && matches!(rest.chars().next(), Some('r' | 'R')) {
+        return true;
+    }
+    rest = &rest[used..];
+    if used > 0 && !lead.contains('.') {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if digits > 0 {
+            rest = &rest[digits..];
+        }
+    }
+    let unit = rest.trim().to_lowercase();
+    matches!(unit.as_str(), "ω" | "ohm" | "ohms")
+}
 
 /// Reads a component value such as `4k7`, `100nF` or `330 Ω` into a plain number.
 ///
@@ -212,5 +265,43 @@ mod tests {
         } else {
             Err(format!("4k7 read as {ohms}"))
         }
+    }
+
+    #[test]
+    fn resistor_values_with_r_and_ohm_suffix_still_parse_as_before() -> Result<(), String> {
+        let table = [("600R", 600.0), ("2k2Ω", 2200.0), ("330 Ω", 330.0)];
+        for (text, want) in table {
+            let got = parse_value(text)?;
+            if !close(got, want) {
+                return Err(format!("{text} read as {got}, wanted {want}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inductor_parser_refuses_r_and_ohm_notation() -> Result<(), String> {
+        for text in ["600R", "600Ω", "1R0"] {
+            match parse_inductor_value(text) {
+                Ok(v) => return Err(format!("{text:?} should be refused, got {v}")),
+                Err(message) => {
+                    if !message.contains(&format!("\"{text}\"")) {
+                        return Err(format!("refusal for {text:?} does not echo it: {message}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn inductor_parser_accepts_microhenry_forms() -> Result<(), String> {
+        for (text, want) in [("10u", 10e-6), ("4.7uH", 4.7e-6)] {
+            let got = parse_inductor_value(text)?;
+            if !close(got, want) {
+                return Err(format!("{text} read as {got}, wanted {want}"));
+            }
+        }
+        Ok(())
     }
 }

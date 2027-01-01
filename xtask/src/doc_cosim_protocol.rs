@@ -13,6 +13,34 @@ use std::path::Path;
 
 const ADR: &str = "docs/adr-0002-co-simulation-protocol.md";
 
+/// Each pin is a transport or frame option line with its verdict, not a loose word elsewhere in the ADR.
+const OPTION_BULLETS: &[(&str, &str)] = &[
+    (
+        "**WebSocket to a local address.** Chosen.",
+        "expected transport WebSocket option marked Chosen",
+    ),
+    (
+        "**Named pipe (Unix domain socket / Windows named pipe).** Rejected.",
+        "expected transport named pipe option marked Rejected",
+    ),
+    (
+        "**Standard input/output stream.** Rejected.",
+        "expected transport stdio option marked Rejected",
+    ),
+    (
+        "**JSON text frames.** Chosen.",
+        "expected frame JSON text option marked Chosen",
+    ),
+    (
+        "**Binary frames (protobuf or flat buffers).** Rejected.",
+        "expected frame binary protobuf option marked Rejected",
+    ),
+    (
+        "**WebSocket data channels with structured messages.** Rejected.",
+        "expected frame WebSocket data channels option marked Rejected",
+    ),
+];
+
 /// Validates the co-simulation protocol ADR against the SIM-8-01 acceptance list.
 pub fn check(root: &Path) -> Result<(), String> {
     let text = read(root, ADR)?;
@@ -43,21 +71,9 @@ fn check_text(text: &str) -> Vec<String> {
             && text.contains("Depends on: #562"),
         "expected Accepted status tying SIM-8-01 to epic #470 and dependency #562",
     );
-    need(
-        &mut errors,
-        text.contains("WebSocket to a local address"),
-        "expected transport WebSocket to a local address",
-    );
-    need(
-        &mut errors,
-        text.contains("JSON text frames")
-            && text.contains("Chosen")
-            && text.contains("Binary frames")
-            && text.contains("Rejected")
-            && text.contains("data channels")
-            && text.contains("Rejected"),
-        "expected frame format options with chosen and rejected reasons",
-    );
+    for (pin, msg) in OPTION_BULLETS {
+        need(&mut errors, text.contains(pin), msg);
+    }
     need(
         &mut errors,
         (text.contains("type") || text.contains("`type`"))
@@ -104,8 +120,12 @@ mod tests {
 
     fn sample_adr_pins() -> &'static str {
         "Status: Accepted Part of #470 SIM-8-01 Depends on: #562\n\
-         WebSocket to a local address\n\
-         JSON text frames Chosen Binary frames Rejected data channels Rejected\n\
+         - **WebSocket to a local address.** Chosen.\n\
+         - **Named pipe (Unix domain socket / Windows named pipe).** Rejected.\n\
+         - **Standard input/output stream.** Rejected.\n\
+         - **JSON text frames.** Chosen.\n\
+         - **Binary frames (protobuf or flat buffers).** Rejected.\n\
+         - **WebSocket data channels with structured messages.** Rejected.\n\
          type version seq sequence\n\
          semantic versioning major version minor version\n\
          never ships or starts separate small program\n\
@@ -117,6 +137,55 @@ mod tests {
     #[test]
     fn docs_check_cosim_protocol_reads_adr_from_disk() -> Result<(), String> {
         check(&crate::root()?)
+    }
+
+    #[test]
+    fn each_missing_option_bullet_fails() -> Result<(), String> {
+        for (pin, msg) in OPTION_BULLETS {
+            let sample = sample_adr_pins().replace(pin, "");
+            let errs = check_text(&sample);
+            if errs.iter().any(|e| e.contains(msg)) {
+                continue;
+            }
+            return Err(format!(
+                "expected error containing {msg:?} after removing {pin:?}, got {errs:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn swapped_frame_json_verdict_fails() -> Result<(), String> {
+        let sample = sample_adr_pins().replace(
+            "**JSON text frames.** Chosen.",
+            "**JSON text frames.** Rejected.",
+        );
+        let errs = check_text(&sample);
+        if errs
+            .iter()
+            .any(|e| e.contains("frame JSON text option marked Chosen"))
+        {
+            Ok(())
+        } else {
+            Err(format!("expected JSON verdict error, got {errs:?}"))
+        }
+    }
+
+    #[test]
+    fn swapped_transport_websocket_verdict_fails() -> Result<(), String> {
+        let sample = sample_adr_pins().replace(
+            "**WebSocket to a local address.** Chosen.",
+            "**WebSocket to a local address.** Rejected.",
+        );
+        let errs = check_text(&sample);
+        if errs
+            .iter()
+            .any(|e| e.contains("transport WebSocket option marked Chosen"))
+        {
+            Ok(())
+        } else {
+            Err(format!("expected WebSocket verdict error, got {errs:?}"))
+        }
     }
 
     #[test]
@@ -138,17 +207,6 @@ mod tests {
             Ok(())
         } else {
             Err(format!("expected Accepted status error, got {errs:?}"))
-        }
-    }
-
-    #[test]
-    fn missing_websocket_transport_fails() -> Result<(), String> {
-        let sample = sample_adr_pins().replace("WebSocket to a local address", "");
-        let errs = check_text(&sample);
-        if errs.iter().any(|e| e.contains("WebSocket")) {
-            Ok(())
-        } else {
-            Err(format!("expected WebSocket error, got {errs:?}"))
         }
     }
 }

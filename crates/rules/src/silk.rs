@@ -363,10 +363,11 @@ mod tests {
                         paste_margin: None,
                         keepouts: Vec::new(),
                     }),
+                    box_body: Default::default(),
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: vec![],
-                    box_body: Default::default(),
                 },
             });
         }

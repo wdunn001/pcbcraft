@@ -97,6 +97,7 @@ fn host_file_command(id: &str) -> bool {
             | "artifact.export"
             | "library.import_footprint_file"
             | "library.import_symbol_file"
+            | "library.import_part_model"
             | "library.import_footprint_dir"
             | "library.import_symbol_dir"
             | "library.load"

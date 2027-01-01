@@ -50,6 +50,16 @@ fn a_symbol_with_no_parent_reads_as_one_file() -> Result<(), Boxed> {
 }
 
 #[test]
+fn a_recorded_r_small_file_with_one_symbol_still_reads() -> Result<(), Boxed> {
+    let r = CadRef::new(CadKind::Symbol, "Device", "R_Small")?;
+    let (def, files) = read_symbol_with_parents(&source()?, &r)?;
+    assert_eq!(def.name, "R");
+    assert_eq!(def.pins.len(), 2);
+    assert_eq!(files.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_missing_parent_is_an_error_not_a_pinless_part() -> Result<(), Boxed> {
     let r = CadRef::new(CadKind::Symbol, "MCU_ST_STM32F1", "STM32F103RBTx")?;
     assert!(read_symbol_with_parents(&source()?, &r).is_err());
