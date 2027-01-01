@@ -791,17 +791,30 @@ impl Catalog {
 
     /// A length in the project's unit. `value_mm` is millimetres; `unit` is
     /// the project setting `mm`, `mil` or `inch`. Anything else reads as mm.
+    ///
+    /// # Rules
+    /// Millimetres use three decimals with trailing zeros dropped. Mils keep
+    /// at least two decimals below ten and at least one above. Inches keep at
+    /// least five decimals below one hundredth and at least three above, so
+    /// narrow tracks do not all read as `0.005 in`. Minimum fraction digits
+    /// follow the value after rounding at the format precision, not before.
+    ///
+    /// # Dependencies
+    /// `trim_fraction_zeros` for the numeric body.
+    ///
+    /// # Do not
+    /// Round before converting units; the stored length is always millimetres.
     pub fn format_length(&self, value_mm: f64, unit: &str) -> String {
-        let (value, key, places) = match unit {
-            "mil" => (value_mm / 0.0254, "unit.mil", 1),
-            "inch" => (value_mm / 25.4, "unit.inch", 3),
-            _ => (value_mm, "unit.mm", 3),
+        let (value, key, kind) = match unit {
+            "mil" => (value_mm / 0.0254, "unit.mil", "mil"),
+            "inch" => (value_mm / 25.4, "unit.inch", "inch"),
+            "mm" => (value_mm, "unit.mm", "mm"),
+            _ => (value_mm, "unit.mm", "mm_unknown"),
         };
-        let body = if unit == "mm" {
-            trim_fraction_zeros(format!("{value:.3}"))
-        } else {
-            format!("{value:.places$}")
-        };
+        let max_places = length_max_fraction_digits(kind);
+        let rounded = round_length_for_display(value, max_places);
+        let min_fraction = length_min_fraction_digits(kind, rounded);
+        let body = trim_fraction_zeros(format!("{rounded:.max_places$}"), min_fraction);
         format!("{body} {}", self.get(key))
     }
 
@@ -820,13 +833,46 @@ impl Catalog {
     }
 }
 
-/// Drop trailing fractional zeros from a fixed three-decimal machine string.
-fn trim_fraction_zeros(mut text: String) -> String {
+/// Max fraction digits when formatting a length in `unit`.
+fn length_max_fraction_digits(unit: &str) -> usize {
+    match unit {
+        "mil" | "mm" | "mm_unknown" => 3,
+        "inch" => 6,
+        _ => 3,
+    }
+}
+
+/// Minimum fraction digits to keep after trimming, from the rounded display value.
+fn length_min_fraction_digits(unit: &str, rounded_in_unit: f64) -> usize {
+    match unit {
+        "mil" => usize::from(rounded_in_unit.abs() < 10.0) + 1,
+        "inch" => {
+            if rounded_in_unit.abs() < 0.01 {
+                5
+            } else {
+                3
+            }
+        }
+        "mm" => 0,
+        "mm_unknown" => 3,
+        _ => 0,
+    }
+}
+
+/// Round `value` to `places` fractional digits for length display.
+fn round_length_for_display(value: f64, places: usize) -> f64 {
+    let factor = 10_f64.powi(places as i32);
+    (value * factor).round() / factor
+}
+
+/// Drop trailing fractional zeros, but never below `min_fraction` digits.
+fn trim_fraction_zeros(mut text: String, min_fraction: usize) -> String {
     if let Some(dot) = text.find('.') {
-        while text.ends_with('0') && text.len() > dot + 1 {
+        let floor = dot + 1 + min_fraction;
+        while text.len() > floor && text.ends_with('0') {
             text.pop();
         }
-        if text.ends_with('.') {
+        if min_fraction == 0 && text.ends_with('.') {
             text.pop();
         }
     }
@@ -984,6 +1030,38 @@ mod tests {
                 value
             );
         }
+    }
+
+    #[test]
+    fn spanish_space_drag_label_says_to_hold_space_while_dragging() {
+        let value = Catalog::english()
+            .with_language("es", SPANISH_ES)
+            .get("shortcut.keys.space_drag");
+        assert!(
+            value.contains("manteniendo") && value.contains("Espacio"),
+            "the Spanish space-drag label should say Space is held, got {value:?}"
+        );
+    }
+
+    #[test]
+    fn shortcut_keys_space_drag_spanish_string_still_matches_catalog_or_golden() {
+        let from_file = parse(SPANISH_ES)
+            .0
+            .into_iter()
+            .find(|(key, _)| key == "shortcut.keys.space_drag")
+            .map(|(_, value)| value);
+        let from_catalog = Catalog::english()
+            .with_language("es", SPANISH_ES)
+            .get("shortcut.keys.space_drag");
+        assert_eq!(
+            from_catalog,
+            from_file.as_deref().unwrap_or_default(),
+            "loaded catalog and es.txt should agree on shortcut.keys.space_drag"
+        );
+        assert_eq!(
+            from_catalog, "Arrastre manteniendo Espacio",
+            "shortcut.keys.space_drag should keep the expected Spanish wording"
+        );
     }
 
     #[test]
@@ -1209,6 +1287,44 @@ mod tests {
             clear_tip_fr.contains("découplage"),
             "fr.txt decoupling_limit.clear.tip should use an accent: {clear_tip_fr}"
         );
+    }
+
+    #[test]
+    fn all_four_locale_files_define_decoupling_limit_range() {
+        const KEY: &str = "rules.fab.decoupling_limit.range";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let defined = parse(blob).0.iter().any(|(k, _)| k == KEY);
+            assert!(defined, "{name} should define {KEY}");
+        }
+    }
+
+    #[test]
+    fn each_translation_keeps_low_and_high_placeholders() {
+        const KEY: &str = "rules.fab.decoupling_limit.range";
+        for (name, blob) in [
+            ("de.txt", GERMAN_DE),
+            ("es.txt", SPANISH_ES),
+            ("fr.txt", FRENCH_FR),
+            ("pt-BR.txt", PORTUGUESE_PT_BR),
+        ] {
+            let value = parse(blob)
+                .0
+                .into_iter()
+                .find(|(k, _)| k == KEY)
+                .map(|(_, v)| v);
+            assert!(
+                value
+                    .as_ref()
+                    .is_some_and(|v| v.contains("{low}") && v.contains("{high}")),
+                "{name} should define {KEY} with {{low}} and {{high}}: {:?}",
+                value
+            );
+        }
     }
 
     #[test]
@@ -1559,6 +1675,66 @@ mod tests {
     }
 
     #[test]
+    fn a_small_width_keeps_enough_digits_in_inches() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(0.127, "inch"), "0.00500 in");
+        assert_eq!(c.format_length(0.127, "mil"), "5.00 mil");
+    }
+
+    #[test]
+    fn nine_point_nine_nine_nine_mil_displays_as_ten_point_zero_mil() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.9999 * 0.0254, "mil"), "10.0 mil");
+    }
+
+    #[test]
+    fn sub_threshold_mil_values_keep_two_decimals_after_rounding() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.994 * 0.0254, "mil"), "9.994 mil");
+        assert_eq!(c.format_length(9.999 * 0.0254, "mil"), "9.999 mil");
+    }
+
+    #[test]
+    fn inch_value_rounding_up_to_zero_point_zero_one_displays_as_zero_point_zero_one() {
+        let c = Catalog::english();
+        let mm = 0.00999995 * 25.4;
+        assert_eq!(c.format_length(mm, "inch"), "0.010 in");
+    }
+
+    #[test]
+    fn just_below_mil_and_inch_thresholds() {
+        let c = Catalog::english();
+        assert_eq!(c.format_length(9.999 * 0.0254, "mil"), "9.999 mil");
+        let mm = 0.009999 * 25.4;
+        assert_eq!(c.format_length(mm, "inch"), "0.009999 in");
+    }
+
+    #[test]
+    fn inch_and_mil_length_labels_round_trip_within_a_thousandth_of_a_mm() -> Result<(), String> {
+        let c = Catalog::english();
+        for mm in [0.127_f64, 0.128, 0.2, 2.54] {
+            for unit in ["mil", "inch"] {
+                let label = c.format_length(mm, unit);
+                let number = label
+                    .split_whitespace()
+                    .next()
+                    .ok_or_else(|| format!("no number in {label}"))?;
+                let value = numbers::parse_number(number)?;
+                let back_mm = match unit {
+                    "mil" => value * 0.0254,
+                    "inch" => value * 25.4,
+                    _ => value,
+                };
+                assert!(
+                    (back_mm - mm).abs() <= 0.001,
+                    "{label} should round-trip {mm} mm, got {back_mm}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_english_file_is_well_formed() {
         let (entries, errors) = parse_json(ENGLISH);
         assert!(errors.is_empty(), "{errors:?}");
@@ -1633,6 +1809,20 @@ mod tests {
             catalog.get("library.drop.unreadable"),
             "Could not read {file}: {why}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn layer_change_finding_has_a_catalog_title() -> Result<(), String> {
+        let key = "check.layer_change";
+        let catalog = Catalog::english();
+        assert!(
+            catalog.defines(key),
+            "the layer_change check needs a catalog title"
+        );
+        let title = lookup(key, &[]);
+        assert_ne!(title, key, "lookup must not return the raw catalog key");
+        assert_eq!(title, "Layer change");
         Ok(())
     }
 
@@ -1732,35 +1922,380 @@ pub mod scan {
         "ComboBox::from_label(",
     ];
 
+    enum OpenString {
+        Normal,
+        Raw { hashes: usize },
+    }
+
+    struct BracketNestScan {
+        in_block_comment: bool,
+        open_string: Option<OpenString>,
+    }
+
+    fn utf8_char_len(bytes: &[u8], at: usize) -> Option<usize> {
+        let tail = bytes.get(at..)?;
+        let text = std::str::from_utf8(tail).ok()?;
+        let ch = text.chars().next()?;
+        Some(ch.len_utf8())
+    }
+
+    fn skip_char_literal_escape(bytes: &[u8], i: &mut usize) {
+        *i += 1;
+        if *i >= bytes.len() {
+            return;
+        }
+        match bytes[*i] {
+            b'x' => {
+                *i += 1;
+                for _ in 0..2 {
+                    if *i < bytes.len() && bytes[*i].is_ascii_hexdigit() {
+                        *i += 1;
+                    }
+                }
+            }
+            b'u' => {
+                *i += 1;
+                if *i < bytes.len() && bytes[*i] == b'{' {
+                    *i += 1;
+                    while *i < bytes.len() && bytes[*i] != b'}' {
+                        if bytes[*i].is_ascii_hexdigit() || bytes[*i] == b'_' {
+                            *i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if *i < bytes.len() && bytes[*i] == b'}' {
+                        *i += 1;
+                    }
+                }
+            }
+            _ => {
+                *i += 1;
+            }
+        }
+    }
+
+    fn skip_char_literal_or_lifetime(bytes: &[u8], i: &mut usize) {
+        *i += 1;
+        if *i >= bytes.len() {
+            return;
+        }
+        if bytes[*i] == b'\\' {
+            skip_char_literal_escape(bytes, i);
+            if *i < bytes.len() && bytes[*i] == b'\'' {
+                *i += 1;
+            }
+            return;
+        }
+        let start = *i;
+        if let Some(len) = utf8_char_len(bytes, start) {
+            *i += len;
+            if *i < bytes.len() && bytes[*i] == b'\'' {
+                *i += 1;
+                return;
+            }
+        }
+        *i = start;
+        while *i < bytes.len() && (bytes[*i].is_ascii_alphanumeric() || bytes[*i] == b'_') {
+            *i += 1;
+        }
+    }
+
+    /// Advance inside a normal or byte string; return true when the closing
+    /// quote was consumed.
+    fn advance_normal_string(bytes: &[u8], i: &mut usize) -> bool {
+        while *i < bytes.len() {
+            if bytes[*i] == b'\\' {
+                if *i + 1 < bytes.len() && bytes[*i + 1] == b'\n' {
+                    *i += 2;
+                    continue;
+                }
+                if *i + 1 < bytes.len() {
+                    *i += 2;
+                    continue;
+                }
+                *i += 1;
+                continue;
+            }
+            if bytes[*i] == b'"' {
+                *i += 1;
+                return true;
+            }
+            *i += 1;
+        }
+        false
+    }
+
+    /// Advance inside a raw string body; return true when the closing `"#…`
+    /// delimiter was consumed.
+    fn advance_raw_string(bytes: &[u8], i: &mut usize, hashes: usize) -> bool {
+        while *i < bytes.len() {
+            if bytes[*i] == b'"' {
+                let mut j = *i + 1;
+                let mut seen = 0usize;
+                while j < bytes.len() && bytes[j] == b'#' && seen < hashes {
+                    seen += 1;
+                    j += 1;
+                }
+                if seen == hashes {
+                    *i = j;
+                    return true;
+                }
+            }
+            *i += 1;
+        }
+        false
+    }
+
+    fn raw_string_hashes_after_r(bytes: &[u8], i: &mut usize) -> Option<usize> {
+        let start = *i;
+        let mut hashes = 0usize;
+        while *i < bytes.len() && bytes[*i] == b'#' {
+            hashes += 1;
+            *i += 1;
+        }
+        if *i >= bytes.len() || bytes[*i] != b'"' {
+            *i = start;
+            return None;
+        }
+        *i += 1;
+        Some(hashes)
+    }
+
+    fn try_skip_literal(bytes: &[u8], i: &mut usize, scan: &mut BracketNestScan) -> bool {
+        let at = *i;
+        if bytes[at] == b'b' && at + 1 < bytes.len() {
+            let mut j = at + 1;
+            if bytes[j] == b'"' {
+                *i = j + 1;
+                if !advance_normal_string(bytes, i) {
+                    scan.open_string = Some(OpenString::Normal);
+                }
+                return true;
+            }
+            if bytes[j] == b'\'' {
+                *i = j;
+                skip_char_literal_or_lifetime(bytes, i);
+                return true;
+            }
+            if bytes[j] == b'r' {
+                j += 1;
+                let mut k = j;
+                if let Some(hashes) = raw_string_hashes_after_r(bytes, &mut k) {
+                    *i = k;
+                    if !advance_raw_string(bytes, i, hashes) {
+                        scan.open_string = Some(OpenString::Raw { hashes });
+                    }
+                    return true;
+                }
+            }
+        }
+        if bytes[at] == b'r' {
+            let mut j = at + 1;
+            if let Some(hashes) = raw_string_hashes_after_r(bytes, &mut j) {
+                *i = j;
+                if !advance_raw_string(bytes, i, hashes) {
+                    scan.open_string = Some(OpenString::Raw { hashes });
+                }
+                return true;
+            }
+        }
+        if bytes[at] == b'"' {
+            *i = at + 1;
+            if !advance_normal_string(bytes, i) {
+                scan.open_string = Some(OpenString::Normal);
+            }
+            return true;
+        }
+        if bytes[at] == b'\'' {
+            skip_char_literal_or_lifetime(bytes, i);
+            return true;
+        }
+        false
+    }
+
+    /// Update nesting counters on `line`, skipping literals and comments.
+    fn update_bracket_nesting(
+        line: &str,
+        scan: &mut BracketNestScan,
+        brace: &mut i32,
+        paren: &mut i32,
+        bracket: &mut i32,
+    ) {
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(ref mode) = scan.open_string {
+                let closed = match mode {
+                    OpenString::Normal => advance_normal_string(bytes, &mut i),
+                    OpenString::Raw { hashes } => advance_raw_string(bytes, &mut i, *hashes),
+                };
+                if closed {
+                    scan.open_string = None;
+                } else {
+                    break;
+                }
+                continue;
+            }
+            if scan.in_block_comment {
+                if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    scan.in_block_comment = false;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                break;
+            }
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                i += 2;
+                loop {
+                    if i >= bytes.len() {
+                        scan.in_block_comment = true;
+                        break;
+                    }
+                    if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            if try_skip_literal(bytes, &mut i, scan) {
+                continue;
+            }
+            match bytes[i] {
+                b'{' => *brace += 1,
+                b'}' => *brace -= 1,
+                b'(' => *paren += 1,
+                b')' => *paren -= 1,
+                b'[' => *bracket += 1,
+                b']' => *bracket -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    fn nesting_balanced(brace: i32, paren: i32, bracket: i32) -> bool {
+        brace <= 0 && paren <= 0 && bracket <= 0
+    }
+
+    /// True when a single-line `#[cfg(test)]` tail is a struct field or enum
+    /// variant that ends on this line, not a `fn` or `where` predicate.
+    fn cfg_test_item_may_end_on_comma(trimmed: &str) -> bool {
+        if trimmed.contains(" fn ")
+            || trimmed.starts_with("fn ")
+            || trimmed.starts_with("pub fn ")
+            || trimmed.starts_with("pub(crate) fn ")
+            || trimmed.starts_with("pub(super) fn ")
+            || trimmed.starts_with("mod ")
+            || trimmed.starts_with("pub mod ")
+            || trimmed.starts_with("impl ")
+            || trimmed.starts_with("struct ")
+            || trimmed.starts_with("enum ")
+            || trimmed == "where"
+            || trimmed.starts_with("where ")
+        {
+            return false;
+        }
+        if !trimmed.ends_with(',') {
+            return false;
+        }
+        if let Some((before_colon, _)) = trimmed.split_once(':') {
+            let name = before_colon.trim();
+            if name.len() == 1 && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                return false;
+            }
+            return true;
+        }
+        true
+    }
+
+    fn cfg_test_skip_may_end(
+        trimmed: &str,
+        brace: i32,
+        paren: i32,
+        bracket: i32,
+        comma_ok: bool,
+        nest_scan: &BracketNestScan,
+    ) -> bool {
+        if nest_scan.open_string.is_some() || nest_scan.in_block_comment {
+            return false;
+        }
+        if !nesting_balanced(brace, paren, bracket) {
+            return false;
+        }
+        if trimmed.ends_with(';') || trimmed.ends_with('}') {
+            return true;
+        }
+        comma_ok && trimmed.ends_with(',')
+    }
+
     /// Drop `#[cfg(test)]` items so scans still see production UI after an
     /// early test-only `mod` declaration.
     pub fn without_cfg_test_items(source: &str) -> String {
         let mut out = String::with_capacity(source.len());
         let mut skip = false;
-        let mut depth = 0i32;
+        let mut brace = 0i32;
+        let mut paren = 0i32;
+        let mut bracket = 0i32;
+        let mut comma_ok = false;
+        let mut awaiting_field_kind = false;
+        let mut nest_scan = BracketNestScan {
+            in_block_comment: false,
+            open_string: None,
+        };
         for line in source.lines() {
             let trimmed = line.trim();
             if trimmed == "#[cfg(test)]" {
                 skip = true;
-                depth = 0;
+                brace = 0;
+                paren = 0;
+                bracket = 0;
+                comma_ok = false;
+                awaiting_field_kind = true;
+                nest_scan = BracketNestScan {
+                    in_block_comment: false,
+                    open_string: None,
+                };
                 continue;
             }
             if trimmed.starts_with("#[cfg(test)] ") {
                 skip = true;
-                depth = 0;
+                brace = 0;
+                paren = 0;
+                bracket = 0;
+                nest_scan.in_block_comment = false;
+                nest_scan.open_string = None;
                 let rest = trimmed["#[cfg(test)]".len()..].trim_start();
-                depth += rest.chars().filter(|c| *c == '{').count() as i32;
-                depth -= rest.chars().filter(|c| *c == '}').count() as i32;
-                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                comma_ok = cfg_test_item_may_end_on_comma(rest);
+                awaiting_field_kind = false;
+                update_bracket_nesting(rest, &mut nest_scan, &mut brace, &mut paren, &mut bracket);
+                if cfg_test_skip_may_end(rest, brace, paren, bracket, comma_ok, &nest_scan) {
                     skip = false;
+                    comma_ok = false;
                 }
                 continue;
             }
             if skip {
-                depth += line.chars().filter(|c| *c == '{').count() as i32;
-                depth -= line.chars().filter(|c| *c == '}').count() as i32;
-                if depth <= 0 && (trimmed.ends_with(';') || trimmed.ends_with('}')) {
+                if awaiting_field_kind && !trimmed.is_empty() {
+                    comma_ok = cfg_test_item_may_end_on_comma(trimmed);
+                    awaiting_field_kind = false;
+                }
+                if trimmed == "where" || trimmed.starts_with("where ") {
+                    comma_ok = false;
+                }
+                update_bracket_nesting(line, &mut nest_scan, &mut brace, &mut paren, &mut bracket);
+                if cfg_test_skip_may_end(trimmed, brace, paren, bracket, comma_ok, &nest_scan) {
                     skip = false;
+                    comma_ok = false;
+                    awaiting_field_kind = false;
+                    nest_scan.in_block_comment = false;
+                    nest_scan.open_string = None;
                 }
                 continue;
             }
@@ -1770,7 +2305,17 @@ pub mod scan {
         out
     }
 
+    fn helper_call_name_starts_at(code: &str, name_start: usize) -> bool {
+        if name_start == 0 {
+            return true;
+        }
+        let prev = code.as_bytes()[name_start - 1];
+        !(prev.is_ascii_alphanumeric() || prev == b'_')
+    }
+
     /// Count `{name}(` in production `source`, not the helper's own `fn` line.
+    ///
+    /// Only whole names count: a longer identifier whose suffix equals `name` is ignored.
     pub fn plural_message_helper_calls(source: &str, name: &str) -> usize {
         let code = without_cfg_test_items(source);
         let needle = format!("{name}(");
@@ -1787,7 +2332,7 @@ pub mod scan {
             let rel = abs - line_start;
             let before_name = line[..rel].trim_end();
             let is_def = before_name.ends_with("fn") || before_name.ends_with("pub fn");
-            if !is_def {
+            if !is_def && helper_call_name_starts_at(&code, abs) {
                 count += 1;
             }
             from = abs + needle.len();
@@ -2250,6 +2795,29 @@ mod area_tests {
     }
 
     #[test]
+    fn impedance_and_reference_panels_take_units_and_status_from_the_catalog() -> Result<(), String>
+    {
+        let ui_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui-egui/src");
+        let imp = std::fs::read_to_string(ui_src.join("impedance_panel.rs"))
+            .map_err(|e| e.to_string())?;
+        for needle in [".suffix(\" ohm\")", "track.tune_length · committed"] {
+            if imp.contains(needle) {
+                return Err(format!("impedance_panel.rs still contains `{needle}`"));
+            }
+        }
+        let reference = std::fs::read_to_string(ui_src.join("reference_panel.rs"))
+            .map_err(|e| e.to_string())?;
+        if reference.contains(".suffix(\" mm/px\")") {
+            return Err("reference_panel.rs still contains `.suffix(\" mm/px\")`".into());
+        }
+        let english = Catalog::english();
+        for key in ["unit.ohm", "unit.mm_per_px"] {
+            assert!(english.defines(key), "en.json must define {key}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn the_guard_fails_on_a_string_that_builds_a_plural_with_an_inline_s() {
         let bad = r#"format!("{} item{}", n, if n == 1 { "" } else { "s" })"#;
         assert_eq!(scan::plural_s_violations(bad).len(), 1);
@@ -2366,6 +2934,44 @@ mod plural_tests {
     }
 
     #[test]
+    fn letter_digit_or_underscore_before_name_is_not_counted() {
+        let sample = r#"
+fn demo() {
+    let _ = xhelper(1);
+    let _ = _helper(2);
+    let _ = helper(3);
+}
+"#;
+        assert_eq!(scan::plural_message_helper_calls(sample, "helper"), 1);
+    }
+
+    #[test]
+    fn bare_path_and_method_helper_calls_still_counted() {
+        let sample = r#"
+fn demo() {
+    let _ = helper(1);
+    let _ = msg::helper(2);
+    let _ = ctx.helper(3);
+}
+"#;
+        assert_eq!(scan::plural_message_helper_calls(sample, "helper"), 3);
+    }
+
+    #[test]
+    fn longer_name_ending_in_helper_name_is_not_counted() {
+        let sample = r#"
+fn demo() {
+    let _ = not_loaded_layers_message(c);
+    let _ = loaded_layers_message(c, 1, "x");
+}
+"#;
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            1
+        );
+    }
+
+    #[test]
     fn without_cfg_test_items_keeps_ui_after_an_early_test_mod() {
         let sample = r#"
 #[cfg(test)]
@@ -2388,6 +2994,309 @@ ui.label("Save the board");
         let stripped = scan::without_cfg_test_items(sample);
         assert!(stripped.contains("Save the board"));
         assert!(!stripped.contains("In a test"));
+    }
+
+    #[test]
+    fn without_cfg_test_items_keeps_ui_after_a_test_only_struct_field() {
+        let sample = r#"
+struct Row {
+    #[cfg(test)]
+    fixture: u8,
+    title: &'static str,
+}
+fn demo(ui: &u8) {
+    ui.label("Still scanned");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("title"));
+        assert!(stripped.contains("Still scanned"));
+        assert!(!stripped.contains("fixture"));
+    }
+
+    #[test]
+    fn unmatched_open_paren_in_string_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    let _ = "still open (";
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("still open"));
+    }
+
+    #[test]
+    fn unmatched_open_bracket_in_string_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    let _ = "still open [";
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+    }
+
+    #[test]
+    fn unmatched_open_brace_in_string_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    let _ = "still open {";
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+    }
+
+    #[test]
+    fn unmatched_open_in_character_literal_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    let _ = '(';
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+    }
+
+    #[test]
+    fn unmatched_open_in_line_comment_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    // still open (
+    let _ = 1;
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+    }
+
+    #[test]
+    fn unmatched_open_in_block_comment_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    /* still open ( */
+    let _ = 1;
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+    }
+
+    #[test]
+    fn unmatched_closing_in_string_does_not_end_skip_early() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    let _ = "}";
+    ui.label("test only literal");
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("test only literal"));
+    }
+
+    #[test]
+    fn unmatched_closing_in_comment_does_not_end_skip_early() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    // fake }
+    ui.label("test only literal");
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("test only literal"));
+    }
+
+    #[test]
+    fn lifetime_is_not_treated_as_character_literal() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture<'a>(value: &'a str) {
+    ui.label("test only literal");
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("test only literal"));
+    }
+
+    #[test]
+    fn raw_string_brackets_do_not_change_nesting() {
+        let sample = r##"
+#[cfg(test)]
+fn fixture() {
+    let _ = r#"contains [ ( { not code"#;
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"##;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("contains"));
+    }
+
+    #[test]
+    fn backslash_continued_string_in_cfg_test_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    assert!(ok, "first part \
+        second part");
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("second part"));
+    }
+
+    #[test]
+    fn multiline_raw_string_in_cfg_test_keeps_following_production_line() {
+        let sample = r##"
+#[cfg(test)]
+fn fixture() {
+    let _ = r#"line one
+still open ("#;
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"##;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("still open"));
+    }
+
+    #[test]
+    fn cfg_test_const_with_multiline_raw_string_does_not_end_skip_on_string_line() {
+        let sample = r##"
+#[cfg(test)]
+const SAMPLE: &str = r#"fn demo(ui: &u8) {
+    ui.label("first");
+    ui.label("test only literal");
+}"#;
+fn prod() {}
+"##;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("fn prod"));
+        assert!(!stripped.contains("test only literal"));
+        assert!(!stripped.contains("first"));
+    }
+
+    #[test]
+    fn non_ascii_char_literal_in_cfg_test_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    assert_eq!(c, '→');
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("assert_eq"));
+    }
+
+    #[test]
+    fn unicode_escape_char_literal_in_cfg_test_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    f('\u{2014}');
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("\\u{2014}"));
+    }
+
+    #[test]
+    fn hex_escape_char_literal_in_cfg_test_keeps_following_production_line() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture() {
+    f('\x7f');
+}
+fn prod(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(stripped.contains("production literal"));
+        assert!(!stripped.contains("\\x7f"));
+    }
+
+    #[test]
+    fn without_cfg_test_items_strips_ui_inside_a_multiline_test_fn_signature() {
+        let sample = r#"
+#[cfg(test)]
+fn fixture(
+    first: u8,
+    second: u8,
+) {
+    ui.label("test only literal");
+}
+fn page(ui: &u8) {
+    ui.label("production literal");
+}
+"#;
+        let stripped = scan::without_cfg_test_items(sample);
+        assert!(!stripped.contains("test only literal"));
+        assert!(stripped.contains("production literal"));
+        let hits = scan::file_ui_literal_excerpts(sample);
+        assert!(
+            hits.iter().any(|h| h.contains("production literal")),
+            "expected production UI literal, got {hits:?}"
+        );
+        assert!(
+            !hits.iter().any(|h| h.contains("test only literal")),
+            "test-only UI literal must not be scanned: {hits:?}"
+        );
     }
 
     #[test]
@@ -2456,14 +3365,31 @@ fn inspector(ui: &mut egui::Ui) {
         ])
     }
 
+    fn contributing_build_report_template(text: &str) -> Result<&str, String> {
+        const OPEN: &str = "Do not repeat it in an issue comment. Format:\n\n```markdown\n";
+        let start = text
+            .find(OPEN)
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template opener".to_string())?
+            + OPEN.len();
+        let rest = &text[start..];
+        let end = rest
+            .find("\n```\n")
+            .ok_or_else(|| "CONTRIBUTING.md missing build report template closer".to_string())?;
+        Ok(&rest[..end])
+    }
+
     #[test]
     fn build_report_docs_name_en_json_not_en_txt() -> Result<(), String> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CONTRIBUTING.md");
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("read CONTRIBUTING.md: {e}"))?;
         if !text.contains("crates/text/strings/en.json") || !text.contains("not `en.txt`") {
+            return Err("CONTRIBUTING should name en.json and warn against en.txt".to_string());
+        }
+        let template = contributing_build_report_template(&text)?;
+        if template.contains("crates/text/strings/en.json") || template.contains("not `en.txt`") {
             return Err(
-                "CONTRIBUTING build report should name en.json and warn against en.txt".to_string(),
+                "en.json guidance must sit outside the build report template fence".to_string(),
             );
         }
         Ok(())
@@ -2484,6 +3410,29 @@ fn inspector(ui: &mut egui::Ui) {
             ));
         }
         Ok(())
+    }
+
+    #[test]
+    fn every_key_used_by_library_header_generator_exists() -> Result<(), String> {
+        keys_exist(&[("library_dock_header.rs", "dock_header_panel")])
+    }
+
+    #[test]
+    fn about_close_tip_french_uses_infinitive() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert_eq!(
+            french.get("about.close.tip"),
+            "Fermer la fenêtre À propos et revenir à la conception."
+        );
+    }
+
+    #[test]
+    fn rules_dialog_done_tip_french_uses_infinitive() {
+        let french = Catalog::english().with_language("fr", FRENCH_FR);
+        assert_eq!(
+            french.get("rules.dialog.done.tip"),
+            "Fermer cette fenêtre de règles et revenir à la conception."
+        );
     }
 
     #[test]
@@ -2530,6 +3479,165 @@ fn inspector(ui: &mut egui::Ui) {
                     locale.tag
                 ));
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn english_reset_tip_mentions_disconnected_assistants_stay_disconnected() -> Result<(), String>
+    {
+        let tip = lookup("prefs.reset.tip", &[]);
+        if !tip.to_ascii_lowercase().contains("disconnected") {
+            return Err(format!(
+                "prefs.reset.tip should say disconnected assistants stay disconnected: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn english_reset_tip_mentions_ai_apps_checkbox_keeps_value() -> Result<(), String> {
+        let tip = lookup("prefs.reset.tip", &[]);
+        let lower = tip.to_ascii_lowercase();
+        if !lower.contains("checkbox") || !lower.contains("ai apps") {
+            return Err(format!(
+                "prefs.reset.tip should name the AI apps connection checkbox: {tip}"
+            ));
+        }
+        if !lower.contains("keep") {
+            return Err(format!(
+                "prefs.reset.tip should say the AI apps checkbox keeps its value: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn english_reset_tip_still_mentions_tab_reset_and_kept_connections_and_keys()
+    -> Result<(), String> {
+        let tip = lookup("prefs.reset.tip", &[]);
+        let lower = tip.to_ascii_lowercase();
+        if !lower.contains("first starts") {
+            return Err(format!(
+                "prefs.reset.tip should describe resetting the tab to first start: {tip}"
+            ));
+        }
+        if !lower.contains("connections") || !lower.contains("keys") {
+            return Err(format!(
+                "prefs.reset.tip should say saved assistant connections and keys stay: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn german_reset_tip_matches_english_meaning() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("de", GERMAN_DE)
+            .get("prefs.reset.tip");
+        if !tip.contains("getrennt") {
+            return Err(format!(
+                "prefs.reset.tip in de should say disconnected assistants stay disconnected: {tip}"
+            ));
+        }
+        if !tip.contains("Kontrollkästchen") || !tip.contains("KI-Apps") {
+            return Err(format!(
+                "prefs.reset.tip in de should name the AI apps connection checkbox: {tip}"
+            ));
+        }
+        if !tip.contains("Ausgangszustand") {
+            return Err(format!(
+                "prefs.reset.tip in de should describe tab reset to first start: {tip}"
+            ));
+        }
+        if !tip.contains("Verbindungen") || !tip.contains("Schlüssel") {
+            return Err(format!(
+                "prefs.reset.tip in de should say saved connections and keys stay: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spanish_reset_tip_matches_english_meaning() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("es", SPANISH_ES)
+            .get("prefs.reset.tip");
+        if !tip.contains("desconectados") {
+            return Err(format!(
+                "prefs.reset.tip in es should say disconnected assistants stay disconnected: {tip}"
+            ));
+        }
+        if !tip.contains("casilla") || !tip.contains("IA") {
+            return Err(format!(
+                "prefs.reset.tip in es should name the AI apps connection checkbox: {tip}"
+            ));
+        }
+        if !tip.contains("arranca") {
+            return Err(format!(
+                "prefs.reset.tip in es should describe tab reset to first start: {tip}"
+            ));
+        }
+        if !tip.contains("conexiones") || !tip.contains("claves") {
+            return Err(format!(
+                "prefs.reset.tip in es should say saved connections and keys stay: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn french_reset_tip_matches_english_meaning() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("fr", FRENCH_FR)
+            .get("prefs.reset.tip");
+        if !tip.contains("déconnectés") {
+            return Err(format!(
+                "prefs.reset.tip in fr should say disconnected assistants stay disconnected: {tip}"
+            ));
+        }
+        if !tip.contains("case") || !tip.contains("IA") {
+            return Err(format!(
+                "prefs.reset.tip in fr should name the AI apps connection checkbox: {tip}"
+            ));
+        }
+        if !tip.contains("premier lancement") {
+            return Err(format!(
+                "prefs.reset.tip in fr should describe tab reset to first start: {tip}"
+            ));
+        }
+        if !tip.contains("connexions") || !tip.contains("clés") {
+            return Err(format!(
+                "prefs.reset.tip in fr should say saved connections and keys stay: {tip}"
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn brazilian_portuguese_reset_tip_matches_english_meaning() -> Result<(), String> {
+        let tip = Catalog::english()
+            .with_language("pt-BR", PORTUGUESE_PT_BR)
+            .get("prefs.reset.tip");
+        if !tip.contains("desconectados") {
+            return Err(format!(
+                "prefs.reset.tip in pt-BR should say disconnected assistants stay disconnected: {tip}"
+            ));
+        }
+        if !tip.contains("caixa") || !tip.contains("IA") {
+            return Err(format!(
+                "prefs.reset.tip in pt-BR should name the AI apps connection checkbox: {tip}"
+            ));
+        }
+        if !tip.contains("primeira execução") {
+            return Err(format!(
+                "prefs.reset.tip in pt-BR should describe tab reset to first start: {tip}"
+            ));
+        }
+        if !tip.contains("Conexões") || !tip.contains("chaves") {
+            return Err(format!(
+                "prefs.reset.tip in pt-BR should say saved connections and keys stay: {tip}"
+            ));
         }
         Ok(())
     }

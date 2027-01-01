@@ -1,5 +1,5 @@
 ---
-type: fix
+type: feature
 area: ui-egui
 issues: [1181]
 user_visible: true

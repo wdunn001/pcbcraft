@@ -87,6 +87,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | canvas-map | Canvas overlay | icon | map |
 | handle-move | Canvas selection | icon | move |
 | handle-rotate | Canvas selection | icon | rotate |
+| cutout-pointer | Canvas pointer badge (not a control) | decoration | scissors |
 
 ## Other groups (not on the shared set yet)
 

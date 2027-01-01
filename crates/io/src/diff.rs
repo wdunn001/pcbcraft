@@ -692,17 +692,26 @@ fn diff_board_scalar(changes: &mut Vec<DesignChange>, old: &Project, new: &Proje
             Some(format!("{:.6}", new.board.clearance)),
         );
     }
-    if f64_changed(old.board.width, new.board.width)
-        || f64_changed(old.board.height, new.board.height)
-    {
+    if f64_changed(old.board.width, new.board.width) {
         push_change(
             changes,
             "changed",
             0,
-            "board size".into(),
-            Some("outline"),
-            Some(format!("{:.6}x{:.6}", old.board.width, old.board.height)),
-            Some(format!("{:.6}x{:.6}", new.board.width, new.board.height)),
+            "board width".into(),
+            Some("width"),
+            Some(format!("{:.6}", old.board.width)),
+            Some(format!("{:.6}", new.board.width)),
+        );
+    }
+    if f64_changed(old.board.height, new.board.height) {
+        push_change(
+            changes,
+            "changed",
+            0,
+            "board height".into(),
+            Some("height"),
+            Some(format!("{:.6}", old.board.height)),
+            Some(format!("{:.6}", new.board.height)),
         );
     }
 }
@@ -1763,8 +1772,34 @@ mod tests {
         assert!(
             diff.changes
                 .iter()
-                .any(|c| c.field.as_deref() == Some("outline"))
+                .any(|c| c.field.as_deref() == Some("width"))
         );
+    }
+
+    #[test]
+    fn board_size_and_outline_polygon_use_distinct_field_names() {
+        let mut old = minimal_project();
+        let mut new = minimal_project();
+        new.board.width = old.board.width + 1.0;
+        let outline = vec![
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 0.0),
+            Point::new(50.0, 30.0),
+            Point::new(0.0, 30.0),
+        ];
+        old.board.outline = Some(outline.clone());
+        let mut moved = outline;
+        moved[2] = Point::new(55.0, 30.0);
+        new.board.outline = Some(moved);
+        let diff = project_diff(&old, &new);
+        let fields: BTreeSet<_> = diff
+            .changes
+            .iter()
+            .filter_map(|c| c.field.as_deref())
+            .collect();
+        assert!(fields.contains("width"));
+        assert!(fields.contains("outline"));
+        assert_eq!(fields.len(), 2);
     }
 
     #[test]

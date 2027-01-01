@@ -15,5 +15,11 @@ filter = "test(=tests::the_ui_suite_leaves_the_real_configuration_folder_untouch
 priority = 100
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# The routing benchmark prints its table; show it in the job log even when it passes.
+[[profile.ci.overrides]]
+filter = "binary(=routing_benchmarks)"
+success-output = "immediate"
+slow-timeout = { period = "60s", terminate-after = 15 }
+
 [profile.ci.junit]
 path = "junit.xml"

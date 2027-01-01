@@ -91,6 +91,7 @@ static ICONS: &[(&str, &[u8])] = &[
     icon!("power"),
     icon!("redo"),
     icon!("rotate"),
+    icon!("scissors"),
     icon!("rotate-ccw"),
     icon!("view-top"),
     icon!("view-bottom"),
@@ -186,6 +187,24 @@ pub(crate) fn icon_at(ui: &mut Ui, rect: egui::Rect, name: &str, color: Color32)
     at.ctx().accesskit_node_builder(response.id, |node| {
         node.set_hidden();
     });
+}
+
+/// An icon painted straight onto a canvas, where there is no layout to put it
+/// in: the badge beside a pointer. Draws nothing until the image has loaded.
+///
+/// # Rules
+/// - Decorative: the tool hint names what it stands for.
+pub(crate) fn paint_icon(painter: &egui::Painter, rect: egui::Rect, name: &str, color: Color32) {
+    let image = Image::new(set().source(name))
+        .fit_to_exact_size(rect.size())
+        .tint(color);
+    let Ok(egui::load::TexturePoll::Ready { texture }) =
+        image.load_for_size(painter.ctx(), rect.size())
+    else {
+        return;
+    };
+    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    painter.image(texture.id, rect, uv, color);
 }
 
 /// An icon-only button. `name` is the screen-reader label; `tip` is hover text.
@@ -540,7 +559,7 @@ mod tests {
                 {
                     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                     scan_call_needles(&text, &["icon_button(", "icon_button_sized("], &mut names);
-                    for needle in ["icons::icon_at(", "crate::icons::icon_at("] {
+                    for needle in ["icons::icon_at(", "icons::paint_icon("] {
                         let mut pos = 0;
                         while let Some(at) = text[pos..].find(needle) {
                             let open_paren = pos + at + needle.len() - 1;

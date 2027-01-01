@@ -10,6 +10,7 @@
 //! - crates/geom/src/lib.rs
 //! - crates/rules/src/lib.rs
 mod drag;
+pub(crate) mod method;
 mod shove;
 pub(crate) mod walk;
 
@@ -399,6 +400,11 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Octilinear => "octilinear",
         Mode::OctilinearShove => "octilinear_shove",
     }
+}
+
+/// Snake-case mode name for command schemas and results.
+pub(crate) fn command_mode_name(mode: Mode) -> &'static str {
+    mode_name(mode)
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@
     "assistant.md": "Describes assistant work that is still being designed.",
     "assistant-backends.md": "Wire format notes for assistant work that is still being designed.",
     "design/assistant-shared-core.md": "Where the shared assistant core should live: vendored PCBCraft crate, new craft-assistant in craft-libs, or craft-ai-core. Owner decision pending on #59.",
+    "design/topological-routing.md": "A design note for work that is not built. It is not published until the feature ships.",
     "design/plugin-system.md": "A design note for maintainers. The plugins page already covers what a user needs.",
     "mcp-conformance.md": "A test report for maintainers. The connection pages already cover what a user needs.",
     "part-search-index.md": "Describes the tag and vector data format, which a maintainer edits.",

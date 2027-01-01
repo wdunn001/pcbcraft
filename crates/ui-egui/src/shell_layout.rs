@@ -1,7 +1,8 @@
 //! Shell layout when the active language reads right to left.
 //!
-//! Context: dock sides, menu and tab order, and inspector rows mirror for RTL
-//! languages; the board and schematic canvases do not (issue #230).
+//! Context: dock sides, menu and tab order, inspector rows, and the Layout and
+//! Schematic tool strips mirror for RTL languages; the board and schematic
+//! canvases do not (issue #230).
 //!
 //! # Dependencies
 //! - crates/text/src/lib.rs (`Catalog::direction`, `activate`)
@@ -45,6 +46,18 @@ pub(crate) fn end_aligned_layout(rtl: bool) -> egui::Layout {
         egui::Layout::left_to_right(Align::Center)
     } else {
         egui::Layout::right_to_left(Align::Center)
+    }
+}
+
+/// Layout that pins a row to the window start in the current shell direction.
+///
+/// Why: the Layout and Schematic tool strips reverse their items under RTL and
+/// must grow from the start edge, not from the left as in LTR.
+pub(crate) fn start_aligned_layout(rtl: bool) -> egui::Layout {
+    if rtl {
+        egui::Layout::right_to_left(Align::Center)
+    } else {
+        egui::Layout::left_to_right(Align::Center)
     }
 }
 

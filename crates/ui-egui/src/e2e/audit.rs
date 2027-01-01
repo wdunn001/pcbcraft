@@ -15,7 +15,7 @@
 //! icons published through `App::record_icon`.
 
 use super::super::*;
-use super::support::{TALL_SCREEN, frame};
+use super::support::{TALL_SCREEN, frame, with_worker_answer_limit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
@@ -439,8 +439,34 @@ fn apply_minimap_walk_phase(app: &mut App, name: &str, phase: MinimapWalkPhase) 
     }
 }
 
+/// Error text when a library audit page never finishes loading.
+pub(crate) fn audit_library_page_load_error(page: &str) -> String {
+    format!("library page `{page}`: the library read did not finish")
+}
+
+/// Stops the audit walk when library sources never become ready on a library page.
+pub(crate) fn audit_fail_if_library_sources_not_ready(
+    page: &str,
+    ready: bool,
+) -> Result<(), String> {
+    if ready {
+        Ok(())
+    } else {
+        Err(audit_library_page_load_error(page))
+    }
+}
+
+/// Stops the audit walk when the collection browser never finishes reading.
+pub(crate) fn audit_fail_if_library_read_not_ready(
+    page: &str,
+    read: Result<(), String>,
+) -> Result<(), String> {
+    read.map_err(|_| audit_library_page_load_error(page))
+}
+
 /// Puts the page into the state the walk lists, without recording controls yet.
-fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
+/// Says whether the page is a dialog, or fails when a library page never loads.
+fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> Result<bool, String> {
     if name == "checks" {
         app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
     }
@@ -481,16 +507,22 @@ fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> bool {
     }
     if name == "library-sources" || name == "preferences-libraries" || name == "library-collections"
     {
-        let _ = super::support::waits_until(ctx, app, |app| {
-            app.library.sources.is_some() && app.library.pending.is_none()
-        });
+        audit_fail_if_library_sources_not_ready(
+            name,
+            super::support::waits_until(ctx, app, |app| {
+                app.library.sources.is_some() && app.library.pending.is_none()
+            }),
+        )?;
         settle(ctx, app);
     }
     if name == "library-collections" {
-        let _ = super::support::waits_for_library_read(ctx, app);
+        audit_fail_if_library_read_not_ready(
+            name,
+            super::support::waits_for_library_read(ctx, app),
+        )?;
         settle(ctx, app);
     }
-    dialog
+    Ok(dialog)
 }
 
 /// One paint pass on a walk page. Tooltip checks run while the matching phase is active.
@@ -507,8 +539,12 @@ fn dialog_layer_controls(listed: &mut Vec<Control>) {
     listed.retain(|c| Some(c.layer) == layer);
 }
 
-fn listed_walk_passes(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<WalkListPass> {
-    let dialog = prepare_walk_page(ctx, app, name);
+fn listed_walk_passes(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+) -> Result<Vec<WalkListPass>, String> {
+    let dialog = prepare_walk_page(ctx, app, name)?;
     // A dialog page lists only the dialog, so it has no map states to walk.
     let has_map = !dialog && crate::minimap::EJECTABLE && minimap_walk_tab_key(app).is_some();
     let mut passes = if has_map {
@@ -540,16 +576,20 @@ fn listed_walk_passes(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Wal
             dialog_layer_controls(&mut pass.controls);
         }
     }
-    passes
+    Ok(passes)
 }
 
 /// Lists the enabled interactive controls the audit walk paints on one page.
-pub(crate) fn listed_walk_controls(ctx: &egui::Context, app: &mut App, name: &str) -> Vec<Control> {
+pub(crate) fn listed_walk_controls(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+) -> Result<Vec<Control>, String> {
     let mut listed = Vec::new();
-    for pass in listed_walk_passes(ctx, app, name) {
+    for pass in listed_walk_passes(ctx, app, name)? {
         listed = merge_listed_controls(listed, pass.controls);
     }
-    listed
+    Ok(listed)
 }
 
 /// How many tests share the walk. One test for every page ran into the time
@@ -567,14 +607,18 @@ fn walk_part_pages(part: usize) -> Vec<(&'static str, Option<&'static str>, Opti
 }
 
 /// Walks one part of the pages when the walk log is requested.
-fn walk_part(part: usize) {
+fn walk_part(part: usize) -> Result<(), String> {
     if let Some(path) = std::env::var_os("PCBCRAFT_E2E_WALK_LOG") {
-        walk(Path::new(&path), walk_part_pages(part));
+        walk(Path::new(&path), walk_part_pages(part))?;
     }
+    Ok(())
 }
 
 /// Paint each page, record its controls and check each for a tooltip.
-fn walk(path: &Path, pages: Vec<(&'static str, Option<&'static str>, Option<Tab>)>) {
+fn walk(
+    path: &Path,
+    pages: Vec<(&'static str, Option<&'static str>, Option<Tab>)>,
+) -> Result<(), String> {
     let ctx = walk_ctx();
     let mut painted: BTreeMap<String, &str> = BTreeMap::new();
     let mut no_tip: BTreeMap<String, String> = BTreeMap::new();
@@ -595,7 +639,7 @@ fn walk(path: &Path, pages: Vec<(&'static str, Option<&'static str>, Option<Tab>
                 app.message = t!("status.done.sample_design");
             }
         }
-        let passes = listed_walk_passes(&ctx, &mut app, name);
+        let passes = listed_walk_passes(&ctx, &mut app, name)?;
         let mut listed = Vec::new();
         for pass in &passes {
             listed = merge_listed_controls(listed, pass.controls.clone());
@@ -643,6 +687,7 @@ fn walk(path: &Path, pages: Vec<(&'static str, Option<&'static str>, Option<Tab>
     lines.extend(no_tip.iter().map(|(id, page)| format!("T\t{id}\t{page}")));
     lines.extend(unnamed.keys().map(|key| format!("N\t{key}")));
     append(path, &lines);
+    Ok(())
 }
 
 const BUTTON_LABEL_EXEMPTIONS: &str = include_str!("button-label-exemptions.txt");
@@ -729,7 +774,7 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
         if name.starts_with("preferences-") {
             let _ = app.capture_preferences(name);
         }
-        for control in listed_walk_controls(&ctx, &mut app, name) {
+        for control in listed_walk_controls(&ctx, &mut app, name)? {
             if control.kind != "button" && control.kind != "icon" {
                 continue;
             }
@@ -798,33 +843,33 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
 /// This is the first of the [`WALK_PARTS`] parts. The E2E jobs select every
 /// test whose name contains `e2e_audit_walk`, so each part keeps that prefix.
 #[test]
-fn e2e_audit_walk() {
-    walk_part(0);
+fn e2e_audit_walk() -> Result<(), String> {
+    walk_part(0)
 }
 
 #[test]
-fn e2e_audit_walk_part_2() {
-    walk_part(1);
+fn e2e_audit_walk_part_2() -> Result<(), String> {
+    walk_part(1)
 }
 
 #[test]
-fn e2e_audit_walk_part_3() {
-    walk_part(2);
+fn e2e_audit_walk_part_3() -> Result<(), String> {
+    walk_part(2)
 }
 
 #[test]
-fn e2e_audit_walk_part_4() {
-    walk_part(3);
+fn e2e_audit_walk_part_4() -> Result<(), String> {
+    walk_part(3)
 }
 
 #[test]
-fn e2e_audit_walk_part_5() {
-    walk_part(4);
+fn e2e_audit_walk_part_5() -> Result<(), String> {
+    walk_part(4)
 }
 
 #[test]
-fn e2e_audit_walk_part_6() {
-    walk_part(5);
+fn e2e_audit_walk_part_6() -> Result<(), String> {
+    walk_part(5)
 }
 
 #[test]
@@ -849,7 +894,7 @@ fn the_quick_tooltip_look_agrees_with_the_longer_one() -> Result<(), String> {
     let ctx = walk_ctx();
     let mut app = sample_app(None);
     app.tab = Tab::Board3d;
-    let listed: Vec<Control> = listed_walk_controls(&ctx, &mut app, "3d")
+    let listed: Vec<Control> = listed_walk_controls(&ctx, &mut app, "3d")?
         .into_iter()
         .filter(|c| c.enabled && c.id.is_some())
         .collect();
@@ -1151,6 +1196,62 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
     }
 }
 
+fn expect_audit_library_page_load_failure(
+    page: &str,
+    result: Result<Vec<Control>, String>,
+) -> Result<(), String> {
+    match result {
+        Err(msg) => {
+            if !msg.contains(page) {
+                return Err(format!("failure should name the page `{page}`: {msg}"));
+            }
+            if !msg.contains("library read did not finish") {
+                return Err(format!(
+                    "failure should say the library read did not finish: {msg}"
+                ));
+            }
+            Ok(())
+        }
+        Ok(_) => Err(format!(
+            "listed_walk_controls should fail when library waits time out on {page}"
+        )),
+    }
+}
+
+#[test]
+fn audit_walk_stops_when_library_sources_wait_times_out_on_library_sources() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(Some("libraries"));
+    let (release_send, release_wait) = std::sync::mpsc::channel();
+    app.library.worker_send_hold = Some(release_wait);
+    let result = with_worker_answer_limit(std::time::Duration::ZERO, || {
+        expect_audit_library_page_load_failure(
+            "library-sources",
+            listed_walk_controls(&ctx, &mut app, "library-sources"),
+        )
+    });
+    drop(release_send);
+    result
+}
+
+#[test]
+fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() -> Result<(), String>
+{
+    let ctx = walk_ctx();
+    let mut app = sample_app(Some("project-library"));
+    app.library.sources = Some(json!({"sources": []}));
+    app.library.catalog = Some(json!({
+        "symbol_libraries": [],
+        "footprint_libraries": []
+    }));
+    with_worker_answer_limit(std::time::Duration::ZERO, || {
+        expect_audit_library_page_load_failure(
+            "library-collections",
+            listed_walk_controls(&ctx, &mut app, "library-collections"),
+        )
+    })
+}
+
 #[test]
 fn story_run_records_touched_ids() -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("pcbcraft-touch-{}", std::process::id()));
@@ -1189,7 +1290,7 @@ fn footer_zoom_readout_has_a_stable_name_on_board_tabs() -> Result<(), String> {
     for (tab, page) in [(Tab::Pcb, "pcb"), (Tab::Schematic, "schematic")] {
         let mut app = sample_app(None);
         app.tab = tab;
-        let named = listed_walk_controls(&ctx, &mut app, page)
+        let named = listed_walk_controls(&ctx, &mut app, page)?
             .into_iter()
             .any(|c| c.enabled && c.id.as_deref() == Some(ZOOM_ID));
         assert!(

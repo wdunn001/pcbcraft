@@ -19,6 +19,9 @@ Open the {{ui:menu.view.analyze}} tab. The list on the left holds checks and ana
 
 Without models, a probe shows no reading and the card says why. Name the ground net GND.
 
+DC simulation (`sim.dc` and the probe card) refuses an inductor with both pins on one net.
+It also refuses parallel inductors or ferrites modelled as `L` that form a loop.
+
 On the board, {{ui:analyze.tool.probe}} is under {{ui:toolbar.more}}.
 
 ![The probe card listing one probe with no reading, because no part has a model.](shot:probe-card)

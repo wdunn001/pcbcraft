@@ -26,7 +26,11 @@ use crate::ui_kit::{
     number_field::{self, NumberSpec},
     select::select,
 };
-use pcbcraft_rules::{EyeEstimateOutput, eye_estimate, eye_input_from_controls};
+use pcbcraft_rules::{
+    EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+    EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
+    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeEstimateOutput, eye_estimate, eye_input_from_controls,
+};
 
 /// PRBS orders offered in the pattern list.
 const PRBS_ORDERS: [u8; 4] = [7, 15, 23, 31];
@@ -53,11 +57,14 @@ pub(crate) struct EyeState {
 impl Default for EyeState {
     fn default() -> Self {
         Self {
-            prbs_index: 0,
-            bit_rate_mbps: 480.0,
-            channel_length_mm: 80.0,
-            trace_width_mm: 0.2,
-            dielectric_mm: 1.6,
+            prbs_index: PRBS_ORDERS
+                .iter()
+                .position(|&order| order == EYE_PANEL_DEFAULT_PRBS_ORDER)
+                .unwrap_or(0),
+            bit_rate_mbps: EYE_PANEL_DEFAULT_BIT_RATE_HZ / 1.0e6,
+            channel_length_mm: EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+            trace_width_mm: EYE_PANEL_DEFAULT_TRACE_WIDTH_MM,
+            dielectric_mm: EYE_PANEL_DEFAULT_DIELECTRIC_MM,
             last: None,
             error: None,
         }
@@ -365,7 +372,37 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::EyeState;
+    use super::{EyeState, PRBS_ORDERS};
+    use pcbcraft_rules::{
+        EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+        EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
+        EYE_PANEL_DEFAULT_TRACE_WIDTH_MM,
+    };
+
+    #[test]
+    fn default_eye_state_uses_rules_panel_defaults() -> Result<(), String> {
+        let state = EyeState::default();
+        let order = PRBS_ORDERS[state.prbs_index.min(PRBS_ORDERS.len() - 1)];
+        assert_eq!(order, EYE_PANEL_DEFAULT_PRBS_ORDER, "PRBS default");
+        assert_eq!(
+            state.bit_rate_mbps,
+            EYE_PANEL_DEFAULT_BIT_RATE_HZ / 1.0e6,
+            "bit rate default"
+        );
+        assert_eq!(
+            state.channel_length_mm, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
+            "channel length default"
+        );
+        assert_eq!(
+            state.trace_width_mm, EYE_PANEL_DEFAULT_TRACE_WIDTH_MM,
+            "trace width default"
+        );
+        assert_eq!(
+            state.dielectric_mm, EYE_PANEL_DEFAULT_DIELECTRIC_MM,
+            "dielectric default"
+        );
+        Ok(())
+    }
 
     #[test]
     fn default_controls_produce_an_estimate_and_a_mask() -> Result<(), String> {

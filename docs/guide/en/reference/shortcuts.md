@@ -96,3 +96,4 @@ kind: reference
 | Switch the route layer between front and back | `shortcut.switch_the_route_layer_between` |
 | Shift+arrows | `shortcut.keys.shift_arrows` |
 | Move the keyboard cursor ten grid steps | `shortcut.move_the_keyboard_cursor_ten` |
+| Turn the keyboard cursor on and off | `shortcut.turn_the_keyboard_cursor_on_and_off` |

@@ -33,6 +33,7 @@ The design checks, as the Checks tab names them.
 | Area a part must keep clear | `check.part_keepout` |
 | Keepout | `check.keepout` |
 | Length group skew | `check.length_group_skew` |
+| Layer change | `check.layer_change` |
 | Mask covers pad | `check.mask_covers_pad` |
 | Mask web between pads | `check.mask_web` |
 | Pad notch too fine | `check.notch_feature` |
