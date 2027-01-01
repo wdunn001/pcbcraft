@@ -322,39 +322,7 @@ fn size(value: &Value, sent: &[u32]) -> Option<Cited<Span>> {
     })
 }
 
-/// The last index of a `{`…`}` object that starts at `start`, or none when braces do not balance.
-fn balanced_object_end(reply: &str, start: usize) -> Option<usize> {
-    reply.as_bytes().get(start).filter(|b| **b == b'{')?;
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut escape = false;
-    for (offset, ch) in reply[start..].char_indices() {
-        if in_string {
-            if escape {
-                escape = false;
-            } else if ch == '\\' {
-                escape = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(start + offset);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Parse the first JSON object in `text`, trying each `{` that starts a balanced span.
+/// Parse the first JSON object in `text`, trying each `{` up to the attempt limit.
 fn json_object_in(text: &str) -> Option<Value> {
     let mut from = 0;
     let mut attempts = 0;
@@ -373,10 +341,16 @@ fn json_object_in(text: &str) -> Option<Value> {
     None
 }
 
+/// Parse the JSON object that starts at `start`, whatever text follows it.
+///
+/// # Rules
+/// - Reading stops at the first character that is not JSON, so a stray brace does not cost a
+///   scan of the whole reply.
 fn parse_object_at(text: &str, start: usize) -> Option<Value> {
-    let end = balanced_object_end(text, start)?;
-    let body = text.get(start..=end)?;
-    let value = serde_json::from_str::<Value>(body).ok()?;
+    let value = serde_json::Deserializer::from_str(text.get(start..)?)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
     value.is_object().then_some(value)
 }
 
