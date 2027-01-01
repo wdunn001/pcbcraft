@@ -25,6 +25,38 @@ pub(crate) struct State {
 struct PluginExportTemplate {
     id: String,
     description: String,
+    output_name: Option<String>,
+}
+
+/// Button label for one export template; `single_template` uses the generic export phrase.
+fn plugin_export_button_label(single_template: bool, template: &PluginExportTemplate) -> String {
+    if single_template {
+        return t!("plugins.panel.export");
+    }
+    let name = if template.description.is_empty() {
+        template.id.as_str()
+    } else {
+        template.description.as_str()
+    };
+    t!("plugins.panel.export_named", name = name)
+}
+
+/// Hover text for one export template; multi-template tips name the output file, not the label.
+fn plugin_export_button_tooltip(single_template: bool, template: &PluginExportTemplate) -> String {
+    if single_template {
+        if template.description.is_empty() {
+            return t!("plugins.panel.export.tip");
+        }
+        return template.description.clone();
+    }
+    if let Some(file) = template
+        .output_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
+        return t!("plugins.panel.export_named.tip", file = file);
+    }
+    t!("plugins.panel.export_named_no_output.tip")
 }
 
 struct PluginRow {
@@ -73,6 +105,12 @@ impl App {
                         templates
                             .iter()
                             .filter_map(|t| {
+                                let output_name = match t.get("output_name") {
+                                    Some(Value::String(name)) if !name.is_empty() => {
+                                        Some(name.clone())
+                                    }
+                                    _ => None,
+                                };
                                 Some(PluginExportTemplate {
                                     id: t.get("id")?.as_str()?.to_owned(),
                                     description: t
@@ -80,6 +118,7 @@ impl App {
                                         .and_then(Value::as_str)
                                         .unwrap_or("")
                                         .to_owned(),
+                                    output_name,
                                 })
                             })
                             .collect()
@@ -208,23 +247,13 @@ impl App {
                             let single_template = row.export_templates.len() == 1;
                             for template in &row.export_templates {
                                 let export_enabled = row.approved;
-                                let export_tip = if export_enabled {
-                                    if template.description.is_empty() {
-                                        t!("plugins.panel.export.tip")
-                                    } else {
-                                        template.description.clone()
-                                    }
-                                } else {
-                                    t!("plugins.panel.export_blocked.tip")
-                                };
-                                let label = if single_template {
-                                    t!("plugins.panel.export")
-                                } else {
-                                    template.id.clone()
-                                };
+                                let export_tip =
+                                    plugin_export_button_tooltip(single_template, template);
+                                let label = plugin_export_button_label(single_template, template);
                                 if ui
                                     .add_enabled(export_enabled, egui::Button::new(label))
                                     .on_hover_text(export_tip)
+                                    .on_disabled_hover_text(t!("plugins.panel.export_blocked.tip"))
                                     .clicked()
                                 {
                                     action = Some(PluginAction::Export {
@@ -239,5 +268,108 @@ impl App {
         if let Some(pending) = action {
             self.run_plugin_action(pending);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_template_export_label_names_the_template_in_english() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let label = plugin_export_button_label(false, &template);
+        assert_eq!(
+            label, "Export Comma-separated pin map for spreadsheets",
+            "the label must say export and use the template description"
+        );
+    }
+
+    #[test]
+    fn multi_template_export_label_falls_back_to_template_id() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: String::new(),
+            output_name: None,
+        };
+        let label = plugin_export_button_label(false, &template);
+        assert_eq!(
+            label, "Export pin-map-csv",
+            "an empty description must still name the template by id"
+        );
+    }
+
+    #[test]
+    fn multi_template_export_tooltip_differs_from_label() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let label = plugin_export_button_label(false, &template);
+        let tip = plugin_export_button_tooltip(false, &template);
+        assert_ne!(
+            tip, label,
+            "the tooltip must not repeat the button label for multi-template exports"
+        );
+        assert!(
+            tip.contains("pin-map.csv"),
+            "the tooltip must name the output file; got {tip}"
+        );
+    }
+
+    #[test]
+    fn export_tooltip_when_output_name_is_null() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: None,
+        };
+        let label = plugin_export_button_label(false, &template);
+        let tip = plugin_export_button_tooltip(false, &template);
+        assert_ne!(tip, label, "a missing output name must not copy the label");
+        assert_eq!(
+            tip,
+            t!("plugins.panel.export_named_no_output.tip"),
+            "a missing output name must use the catalog fallback tip"
+        );
+    }
+
+    #[test]
+    fn single_template_shows_description_not_only_generic_label() {
+        let template = PluginExportTemplate {
+            id: "pin-map-tsv".into(),
+            description: "Tab-separated pin map for tooling".into(),
+            output_name: Some("pin-map.tsv".into()),
+        };
+        let label = plugin_export_button_label(true, &template);
+        let tip = plugin_export_button_tooltip(true, &template);
+        assert_eq!(
+            label, "Export template",
+            "one template keeps the generic label"
+        );
+        assert_eq!(
+            tip, "Tab-separated pin map for tooling",
+            "one template puts the description in the tooltip"
+        );
+    }
+
+    #[test]
+    fn plugin_export_strings_come_from_catalog() {
+        let template = PluginExportTemplate {
+            id: "pin-map-csv".into(),
+            description: "Comma-separated pin map for spreadsheets".into(),
+            output_name: Some("pin-map.csv".into()),
+        };
+        let tip = plugin_export_button_tooltip(false, &template);
+        assert_eq!(
+            tip,
+            t!("plugins.panel.export_named.tip", file = "pin-map.csv"),
+            "multi-template tips must come from the string catalog"
+        );
     }
 }

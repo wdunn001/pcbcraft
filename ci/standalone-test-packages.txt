@@ -1,0 +1,3 @@
+# Crates with their own Cargo workspace under examples/. cargo-nextest only sees workspace members.
+# Local pre-push checks skip these; cargo xtask test runs them via datasheet_spike (issue #368).
+datasheet-spike

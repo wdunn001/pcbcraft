@@ -439,9 +439,23 @@ const IMPERIAL_CHIPS: [&str; 11] = [
 
 /// Families whose first number names the variant, not the pin count.
 const VARIANT_FAMILIES: [&str; 5] = ["sot", "to", "sod", "sc", "sma"];
-const PIN_FAMILIES: [&str; 14] = [
-    "soic", "tssop", "ssop", "msop", "qfn", "dfn", "qfp", "lqfp", "tqfp", "dip", "bga", "lga",
-    "wlcsp", "sop",
+const PIN_FAMILIES: [&str; 16] = [
+    "soic",
+    "tssop",
+    "ssop",
+    "msop",
+    "qfn",
+    "dfn",
+    "qfp",
+    "lqfp",
+    "tqfp",
+    "dip",
+    "bga",
+    "lga",
+    "wlcsp",
+    "sop",
+    "module",
+    "connector",
 ];
 /// Families that carry a body width suffix on the listing key.
 const WIDTH_FAMILIES: [&str; 3] = ["soic", "sop", "ssop"];
@@ -576,13 +590,32 @@ fn chip_key(tokens: &[&str]) -> Option<String> {
         .map(|t| format!("chip-{t}"))
 }
 
+/// DIP-family spellings that key as `dip-<pins>`.
+const DIP_FAMILY_ALIASES: [&str; 3] = ["pdip", "cdip", "spdip"];
+
+fn listing_pin_family(name: &str) -> Option<&'static str> {
+    if DIP_FAMILY_ALIASES.contains(&name) {
+        return Some("dip");
+    }
+    PIN_FAMILIES
+        .iter()
+        .copied()
+        .find(|family| *family == name)
+        .or_else(|| {
+            VARIANT_FAMILIES
+                .iter()
+                .copied()
+                .find(|family| *family == name)
+        })
+}
+
 fn family_key(tokens: &[&str]) -> Option<String> {
-    let (at, family) = tokens.iter().enumerate().find_map(|(i, t)| {
+    let (at, family, prefix) = tokens.iter().enumerate().find_map(|(i, t)| {
         let name = t.trim_end_matches(|c: char| c.is_ascii_digit());
-        let known = PIN_FAMILIES.contains(&name) || VARIANT_FAMILIES.contains(&name);
-        known.then_some((i, name))
+        let family = listing_pin_family(name)?;
+        Some((i, family, name))
     })?;
-    let glued = tokens[at].strip_prefix(family).unwrap_or("");
+    let glued = tokens[at].strip_prefix(prefix).unwrap_or("");
     let mut numbers: Vec<&str> = Vec::new();
     if !glued.is_empty() {
         numbers.push(glued);
@@ -596,7 +629,10 @@ fn family_key(tokens: &[&str]) -> Option<String> {
     let mut exposed = false;
     let mut pitch = None;
     for (i, t) in tokens.iter().enumerate().skip(at + 1) {
-        if t.bytes().all(|b| b.is_ascii_digit()) && numbers.len() < 2 {
+        let digit_run = t.bytes().all(|b| b.is_ascii_digit());
+        let continues_run =
+            i == at + 1 || (i > 0 && tokens[i - 1].bytes().all(|b| b.is_ascii_digit()));
+        if digit_run && numbers.len() < 2 && (numbers.is_empty() || continues_run) {
             numbers.push(t);
         } else if *t == "ep" || *t == "exposed" {
             exposed = true;
@@ -1545,10 +1581,16 @@ mod tests {
             ("QFN-32-EP", "qfn-32-ep"),
             ("TSSOP-16", "tssop-16"),
             ("SOT-23-5", "sot-23-5"),
+            ("SOT23-5", "sot-23-5"),
+            ("TO252-3", "to-252-3"),
             ("TO-220", "to-220"),
             ("8-SOIC (3.90mm Width)", "soic-8-w3.9"),
             ("16-SOIC (7.50mm Width)", "soic-16-w7.5"),
             ("SOIC-8-208mil", "soic-8-w5.3"),
+            ("PDIP-8", "dip-8"),
+            ("SPDIP-28", "dip-28"),
+            ("Module-41 (ESP32-S3-WROOM-1)", "module-41"),
+            ("Connector-16 (SMT top mount)", "connector-16"),
             ("Mystery", ""),
         ];
         for (text, key) in keys {

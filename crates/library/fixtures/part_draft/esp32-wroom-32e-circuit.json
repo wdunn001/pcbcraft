@@ -1,0 +1,20 @@
+{
+ "name": "Radio module with its supply and enable parts",
+ "inputs": [
+  {"id": "r_en", "label": "Enable pull-up", "unit": "ohm", "value": 10000.0}
+ ],
+ "parts": [
+  {"id": "bulk", "label": "Bulk capacitor", "kind": "capacitor", "from": "3V3", "to": "GND",
+   "value": "22e-6", "fit": "at_least", "required": true, "page": 39, "quote": "22uF"},
+  {"id": "bypass", "label": "Bypass capacitor", "kind": "capacitor", "from": "3V3", "to": "GND",
+   "value": "100e-9", "required": true, "page": 39, "quote": "0.1uF"},
+  {"id": "enable", "label": "Enable pull-up resistor", "kind": "resistor", "from": "EN", "to": "3V3",
+   "value": "r_en", "required": true, "page": 11, "quote": "Do not leave the pin floating"}
+ ],
+ "layout": [
+  {"rule": "keep_clear", "min": [-9.0, -12.75], "max": [9.0, -6.56], "page": 43}
+ ],
+ "notes": [
+  {"text": "IO12 must be low when the module is powered on.", "page": 39}
+ ]
+}

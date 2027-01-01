@@ -1,0 +1,61 @@
+{
+ "label": "SOIC-8",
+ "family": {
+  "value": "dual_lead",
+  "words": "SOIC",
+  "page": 3
+ },
+ "pin_count": {
+  "value": 8,
+  "page": 3
+ },
+ "package": {
+  "pitch": {
+   "nom": 1.27,
+   "page": 54
+  },
+  "body_x": {
+   "min": 3.81,
+   "max": 3.98,
+   "page": 54
+  },
+  "body_y": {
+   "min": 4.81,
+   "max": 5.0,
+   "page": 54
+  },
+  "height": {
+   "max": 1.75,
+   "page": 54
+  },
+  "lead_span_x": {
+   "min": 5.8,
+   "max": 6.19,
+   "page": 54
+  },
+  "lead_length": {
+   "min": 0.41,
+   "max": 1.27,
+   "page": 54
+  },
+  "lead_width": {
+   "min": 0.31,
+   "max": 0.51,
+   "page": 54
+  }
+ },
+ "land": {
+  "span_x": {
+   "nom": 5.4,
+   "page": 55
+  },
+  "pad_length": {
+   "nom": 1.55,
+   "page": 55
+  },
+  "pad_width": {
+   "nom": 0.6,
+   "page": 55
+  }
+ }
+}

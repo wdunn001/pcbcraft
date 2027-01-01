@@ -274,6 +274,14 @@ impl FootprintDefinition {
                 }
             }
         }
+        if let Some(source) = &self.source {
+            text(&source.document)?;
+            if let Some(page) = source.page
+                && !(1..=10_000).contains(&page)
+            {
+                return Err(bad("footprint source page must be from 1 to 10000"));
+            }
+        }
         if self.name.is_empty() || self.pads.len() > 20_000 || self.graphics.len() > 20_000 {
             return Err(bad("invalid footprint name or object count"));
         }

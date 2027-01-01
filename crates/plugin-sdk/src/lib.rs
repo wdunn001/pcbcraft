@@ -58,9 +58,9 @@ pub struct PluginImportKind {
     pub title: &'static str,
     /// One line shown beside the title.
     pub summary: &'static str,
-    /// Bytes too short to parse; used by import contract tests.
+    /// Bytes too short to parse; required by import contract tests.
     pub contract_truncated: &'static [u8],
-    /// Minimal valid bytes for repeatability tests; empty skips that check.
+    /// Minimal valid bytes for repeatability tests; required by import contract tests.
     pub contract_valid: &'static [u8],
 }
 

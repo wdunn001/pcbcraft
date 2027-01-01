@@ -26,8 +26,14 @@ The design checks, as the Checks tab names them.
 | Stub length | `check.stub_length` |
 | Peripheral conflict | `check.peripheral_instance_conflict` |
 | Companion parts present | `check.missing_companion` |
+| Companion part values | `check.companion_value` |
+| Companion parts close by | `check.companion_far` |
+| Sense tracks carry nothing else | `check.sense_shared` |
+| Sense tracks equally long | `check.sense_mismatch` |
+| Area a part must keep clear | `check.part_keepout` |
 | Keepout | `check.keepout` |
 | Length group skew | `check.length_group_skew` |
+| Layer change | `check.layer_change` |
 | Mask covers pad | `check.mask_covers_pad` |
 | Mask web between pads | `check.mask_web` |
 | Pad notch too fine | `check.notch_feature` |

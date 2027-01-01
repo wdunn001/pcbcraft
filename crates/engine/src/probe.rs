@@ -695,6 +695,42 @@ mod tests {
     }
 
     #[test]
+    fn reading_with_no_sim_model_parts_names_that_in_the_reason() -> Result<(), Error> {
+        let mut s = Session::default();
+        for name in ["GND", "VCC", "MID"] {
+            s.execute("net.create", json!({"name": name}), None)?;
+        }
+        for (reference, value, x) in [("V1", "", 0.0), ("R1", "1k", 5.0), ("R2", "1k", 10.0)] {
+            let mut params =
+                json!({"kind":"resistor","reference":reference,"position":{"x":x,"y":0.0}});
+            if !value.is_empty() {
+                params["value"] = json!(value);
+            }
+            s.execute("component.add", params, None)?;
+        }
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R2","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"R1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"R1","pin":"2"},{"reference":"R2","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        let mid = net(&s, "MID")?;
+        s.execute("probe.add", json!({"net": mid}), None)?;
+        let out = s.execute("probe.read", json!({}), None)?;
+        assert_eq!(out["result"]["solved"], false);
+        let reason = out["result"]["reason"].as_str().ok_or_else(missing)?;
+        assert_eq!(
+            reason,
+            "The DC solve could not run: no parts have sim.model set to R, L, V or I; mark the parts you want in the netlist first."
+        );
+        assert!(out["result"]["probes"][0]["volts"].is_null());
+        Ok(())
+    }
+
+    #[test]
     fn reading_without_a_ground_says_why_and_invents_no_number() -> Result<(), Error> {
         let mut s = resistors_without_ground()?;
         let a = net(&s, "A")?;

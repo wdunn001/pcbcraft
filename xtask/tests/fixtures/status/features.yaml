@@ -32,7 +32,7 @@
   summary: No issue and no test.
   status: available
   maturity: alpha
-  issues: []
+  issues: [638]
   evidence: [command:keymap.show]
 - area: access
   name: Planned dialog

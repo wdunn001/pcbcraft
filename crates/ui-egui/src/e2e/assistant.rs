@@ -1,7 +1,12 @@
 //! Stories for the Assistant pane, driven with a fake model (no network).
 use super::super::*;
 use super::support::*;
-use pcbcraft_assistant::{ChatBackend, Event, PromptPart, ToolRequest};
+use pcbcraft_assistant::{
+    ChatBackend, Event, HttpRequest, HttpResponse, PromptPart, RetrievalConfig, ToolRequest,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// A model that answers any message with one request to add a 10k resistor.
@@ -79,7 +84,7 @@ fn with_fake_model() -> App {
     with_calls(vec![add_part("R1", "10k", 20.0)])
 }
 
-fn with_calls(calls: Vec<(String, Value)>) -> App {
+pub(super) fn with_calls(calls: Vec<(String, Value)>) -> App {
     with_calls_in(calls, &pcbcraft_engine::user_config::UserConfig::detached())
 }
 
@@ -169,7 +174,7 @@ fn a_newcomer_denies_a_change_and_the_design_stays_as_it_was() -> Result<(), Str
     Ok(())
 }
 
-fn settle(ctx: &egui::Context, app: &mut App) {
+pub(super) fn settle(ctx: &egui::Context, app: &mut App) {
     for _ in 0..4 {
         frame(ctx, app, vec![], egui::Modifiers::NONE);
     }
@@ -273,6 +278,7 @@ fn settings_app(
         http: Some(fake_http(calls)),
         transport: None,
         keys: Some(keys),
+        clipboard: None,
     });
     app.refresh();
     app.open_preferences(crate::preferences::TAB_ASSISTANT);
@@ -287,16 +293,16 @@ fn a_newcomer_adds_a_local_model_server_and_tests_it() -> Result<(), String> {
     settle(&ctx, &mut app);
     authoring::tests::tap(&ctx, &mut app, "Add connection")?;
     settle(&ctx, &mut app);
-    authoring::tests::tap(&ctx, &mut app, "Test")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Test")?;
     for _ in 0..30 {
         settle(&ctx, &mut app);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(
-        paints_text(&ctx, &mut app, "2 models")?,
+        paints_text_tall(&ctx, &mut app, "2 models")?,
         "the test result is shown"
     );
-    authoring::tests::tap(&ctx, &mut app, "Add")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Add")?;
     settle(&ctx, &mut app);
     assert_eq!(app.preferences.assistant_connections.len(), 1);
     assert_eq!(
@@ -340,7 +346,7 @@ fn a_key_is_stored_in_the_keychain_and_never_in_the_preferences_file() -> Result
     if let Some(d) = app.assistant.dialog.as_mut() {
         d.set_key("sk-secret-123");
     }
-    authoring::tests::tap(&ctx, &mut app, "Add")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Add")?;
     settle(&ctx, &mut app);
     let text = serde_json::to_string(&app.preferences).map_err(|e| e.to_string())?;
     assert!(
@@ -518,6 +524,7 @@ fn app_with_http(http: &pcbcraft_assistant::CountingHttp, connected: bool) -> Ap
         http: Some(http.http()),
         transport: None,
         keys: None,
+        clipboard: None,
     });
     app.refresh();
     app.preferences.aside_lower_tab = 1;
@@ -648,11 +655,9 @@ fn a_newcomer_presses_stop_and_the_assistant_stops_within_a_frame() -> Result<()
         "the state word reads Stopped"
     );
     assert!(
-        app.assistant
-            .transcript
-            .items
-            .iter()
-            .any(|i| matches!(i, pcbcraft_assistant::Item::Queued { text } if text == "second")),
+        app.assistant.transcript.items.iter().any(
+            |i| matches!(i, pcbcraft_assistant::Item::Queued { text, .. } if text == "second")
+        ),
         "the queued message stays"
     );
     Ok(())
@@ -770,6 +775,32 @@ fn a_newcomer_watches_the_assistant_steps_and_expands_one() -> Result<(), String
     authoring::tests::tap(&ctx, &mut app, "Show commands")?;
     settle(&ctx, &mut app);
     assert!(paints_text(&ctx, &mut app, "component.add")?);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_reviews_a_command_the_agent_calls_by_its_own_name() -> Result<(), String> {
+    let part = add_command("R1", 20.0)["params"].clone();
+    let mut app = with_calls(vec![
+        ("component.find".into(), json!({"reference": "R*"})),
+        ("component.add".into(), part),
+    ]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    for row in ["Add resistor R1 (10k)", "Parts added", "Objects untouched"] {
+        assert!(paints_text(&ctx, &mut app, row)?, "the card shows {row}");
+    }
+    assert!(!has_r1(&app), "nothing is on the board before Apply");
+    authoring::tests::tap(&ctx, &mut app, "Apply")?;
+    settle(&ctx, &mut app);
+    assert!(has_r1(&app));
+    assert!(
+        paints_text(&ctx, &mut app, "1 change made")?,
+        "the lookup is not counted as a change"
+    );
     Ok(())
 }
 
@@ -901,5 +932,451 @@ fn a_newcomer_picks_a_next_step_card() -> Result<(), String> {
             _ => None,
         });
     assert_eq!(last_user.as_deref(), Some("Add a capacitor"));
+    Ok(())
+}
+
+/// The folder of the programs the story starts: the one xtask names (`build_story_programs`
+/// in xtask/src/lib.rs), or the build folder this test runs from.
+#[cfg(not(target_arch = "wasm32"))]
+fn story_program(file_name: &str) -> Result<std::path::PathBuf, String> {
+    let folder = match std::env::var_os("PCBCRAFT_STORY_PROGRAMS") {
+        Some(named) => std::path::PathBuf::from(named),
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .ancestors()
+            .nth(2)
+            .ok_or("the test program has no build folder")?
+            .to_path_buf(),
+    };
+    let program = folder.join(file_name);
+    if program.is_file() {
+        Ok(program)
+    } else {
+        Err(format!(
+            "{} was not built; cargo xtask e2e builds it before the stories",
+            program.display()
+        ))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn acp_bin_fixture(
+    story: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let agent_name = if cfg!(windows) {
+        "acp_test_agent.exe"
+    } else {
+        "acp_test_agent"
+    };
+    let cli_name = if cfg!(windows) {
+        "pcbcraft-cli.exe"
+    } else {
+        "pcbcraft-cli"
+    };
+    let agent = story_program(agent_name)?;
+    let cli = story_program(cli_name)?;
+    let dir = std::env::temp_dir().join(format!("pcbcraft-acp-e2e-{story}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let app_exe = dir.join(if cfg!(windows) {
+        "pcbcraft.exe"
+    } else {
+        "pcbcraft"
+    });
+    std::fs::write(&app_exe, []).map_err(|e| e.to_string())?;
+    std::fs::copy(&cli, dir.join(cli_name)).map_err(|e| e.to_string())?;
+    Ok((agent, app_exe))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_connects_her_own_coding_agent_and_asks_for_a_part() -> Result<(), String> {
+    let (agent, app_exe) = acp_bin_fixture("custom")?;
+    let fixture_dir = app_exe
+        .parent()
+        .ok_or("fixture folder missing")?
+        .to_path_buf();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.assistant_set_app_exe_for_tests(app_exe);
+    app.open_preferences(crate::preferences::TAB_ASSISTANT);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Add custom command")?;
+    settle(&ctx, &mut app);
+    let Some(dialog) = app.assistant.agent_dialog.as_mut() else {
+        return Err("the add-agent form did not open".into());
+    };
+    dialog.name = "Test agent".into();
+    dialog.command = agent.display().to_string();
+    settle(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Add agent")?;
+    settle(&ctx, &mut app);
+    assert!(
+        matches!(
+            app.assistant.agent_prefs.backend,
+            pcbcraft_assistant::AssistantBackend::Agent { .. }
+        ),
+        "the new agent should be saved as the backend"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Done")?;
+    app.preferences.aside_lower_tab = 1;
+    for _ in 0..400 {
+        settle(&ctx, &mut app);
+        if app.assistant.phase() == crate::assistant::Phase::Ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert_eq!(
+        app.assistant.phase(),
+        crate::assistant::Phase::Ready,
+        "the test agent should connect"
+    );
+    app.assistant.input = "add a 10k resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    for _ in 0..400 {
+        settle(&ctx, &mut app);
+        if app.assistant.waiting() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        app.assistant.waiting() > 0,
+        "the gate should ask before changing the design"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Apply")?;
+    for _ in 0..400 {
+        settle(&ctx, &mut app);
+        if app.project.components.iter().any(|c| c.reference == "R1") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        app.project.components.iter().any(|c| c.reference == "R1"),
+        "the resistor should be on the sheet"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Undo")?;
+    settle(&ctx, &mut app);
+    assert!(
+        !app.project.components.iter().any(|c| c.reference == "R1"),
+        "undo removes the part"
+    );
+    let _ = std::fs::remove_dir_all(&fixture_dir);
+    Ok(())
+}
+
+/// Press the control with this name and return what went to the clipboard.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn copied_by(
+    ctx: &egui::Context,
+    app: &mut App,
+    control: &str,
+) -> Result<Vec<String>, String> {
+    let pos = interactive_rects(ctx, app)
+        .into_iter()
+        .find(|(name, _)| name == control)
+        .map(|(_, rect)| rect.center())
+        .ok_or(format!("no {control} on screen"))?;
+    // The pointer rests on the button before it presses, as a hand does.
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+    let mut copied = Vec::new();
+    for pressed in [true, false] {
+        let output = frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            egui::Modifiers::NONE,
+        );
+        copied.extend(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                }),
+        );
+    }
+    Ok(copied)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_newcomer_copies_an_install_command_and_searches_for_agents_again() -> Result<(), String> {
+    const INSTALL: &str = "npm install -g example-agent";
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.open_preferences(crate::preferences::TAB_ASSISTANT);
+    let ctx = egui::Context::default();
+    let searched = |ctx: &egui::Context, app: &mut App| {
+        for _ in 0..2000 {
+            settle(ctx, app);
+            if app.assistant.agent_detection.is_some() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        Err("the search for agents did not finish".to_string())
+    };
+    searched(&ctx, &mut app)?;
+    // What this computer has installed differs, so the story starts from one missing agent.
+    app.assistant.agent_detection = Some(pcbcraft_assistant::AcpDetection {
+        missing: vec![pcbcraft_assistant::AcpMissing {
+            id: "example",
+            name: "Example agent",
+            install: INSTALL,
+        }],
+        ..Default::default()
+    });
+    settle(&ctx, &mut app);
+    let _tall = TallScope::enter();
+    let copied = copied_by(&ctx, &mut app, "Button Copy install")?.contains(&INSTALL.to_string());
+    assert!(copied, "Copy install puts the command on the clipboard");
+    tap_id(&ctx, &mut app, "button:Refresh")?;
+    for _ in 0..2000 {
+        settle(&ctx, &mut app);
+        let stale = app
+            .assistant
+            .agent_detection
+            .as_ref()
+            .is_some_and(|d| d.missing.iter().any(|m| m.id == "example"));
+        if !stale {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    Err("Refresh did not search this computer again".to_string())
+}
+
+const STORY_KB_URL: &str = "http://127.0.0.1:7654/mcp";
+
+fn kb_hit_body() -> String {
+    json!([{
+        "title": "IEC 60664 clearance",
+        "excerpt": "3.5 mm for mains overvoltage category II",
+        "source": "https://example.com/iec-60664",
+    }])
+    .to_string()
+}
+
+fn mcp_retrieval_reply(req: &HttpRequest) -> Result<HttpResponse, String> {
+    let body: Value =
+        serde_json::from_slice(req.body.as_deref().unwrap_or(b"{}")).unwrap_or(Value::Null);
+    let method = body.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "initialize" => {
+            let mut h = HttpResponse::ok(
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}})
+                    .to_string()
+                    .into_bytes(),
+            );
+            h.headers
+                .push(("mcp-session-id".to_string(), "kb-sess".into()));
+            Ok(h)
+        }
+        "notifications/initialized" => Ok(HttpResponse::ok(
+            json!({"jsonrpc":"2.0","result":{}})
+                .to_string()
+                .into_bytes(),
+        )),
+        "tools/list" => Ok(HttpResponse::ok(
+            json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search_knowledge"}]}})
+                .to_string()
+                .into_bytes(),
+        )),
+        "tools/call" => Ok(HttpResponse::ok(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "result": {
+                    "content": [{"type": "text", "text": kb_hit_body()}],
+                },
+            })
+            .to_string()
+            .into_bytes(),
+        )),
+        _ => Ok(HttpResponse::ok(b"{}".to_vec())),
+    }
+}
+
+fn standards_story_http() -> pcbcraft_assistant::HttpFn {
+    let chat_turn = Arc::new(AtomicUsize::new(0));
+    Arc::new(move |req: &HttpRequest| {
+        if req.url.starts_with(STORY_KB_URL) {
+            return mcp_retrieval_reply(req);
+        }
+        // The model list asked for on connecting is not a chat turn and must not use one up.
+        if req.method == "GET" {
+            return Ok(HttpResponse::ok(
+                br#"{"data":[{"id":"small-model"}]}"#.to_vec(),
+            ));
+        }
+        let n = chat_turn.fetch_add(1, Ordering::SeqCst);
+        if n == 0 {
+            return Ok(HttpResponse::ok(
+                json!({
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": null,
+                            "tool_calls": [{
+                                "id": "call_sk",
+                                "type": "function",
+                                "function": {
+                                    "name": "search_knowledge",
+                                    "arguments": "{\"query\":\"mains clearance\",\"limit\":5}"
+                                }
+                            }]
+                        },
+                        "finish_reason": "tool_calls"
+                    }]
+                })
+                .to_string()
+                .into_bytes(),
+            ));
+        }
+        Ok(HttpResponse::ok(
+            json!({
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": "Use about 3.5 mm clearance for mains on this board."
+                    },
+                    "finish_reason": "stop"
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+        ))
+    })
+}
+
+fn app_with_knowledge(http: pcbcraft_assistant::HttpFn) -> App {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None).with_host(Host {
+        http: Some(http),
+        transport: None,
+        keys: Some(std::sync::Arc::new(FakeKeychain::default())),
+        clipboard: None,
+    });
+    app.refresh();
+    app.preferences.aside_lower_tab = 1;
+    app.preferences
+        .assistant_connections
+        .push(local_connection());
+    app.preferences.assistant_default = "api-1".into();
+    app.preferences.assistant_retrieval = Some(RetrievalConfig {
+        base_url: STORY_KB_URL.into(),
+        has_key: false,
+        tool_name: "search_knowledge".into(),
+    });
+    app
+}
+
+#[test]
+fn a_newcomer_asks_a_standards_question_and_sees_where_the_answer_came_from() -> Result<(), String>
+{
+    let mut app = app_with_knowledge(standards_story_http());
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "What clearance for mains?".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    assert!(
+        wait_for(&ctx, &mut app, "3.5 mm clearance")?,
+        "the answer paints"
+    );
+    assert!(
+        paints_text(&ctx, &mut app, "IEC 60664 clearance")?,
+        "a source title paints"
+    );
+    Ok(())
+}
+
+fn retrieval_test_http() -> pcbcraft_assistant::HttpFn {
+    Arc::new(|req: &HttpRequest| {
+        if req.url.contains("7654") || req.url.contains("9001") {
+            return mcp_retrieval_reply(req);
+        }
+        Ok(HttpResponse::ok(
+            br#"{"data":[{"id":"small-model"},{"id":"big-model"}]}"#.to_vec(),
+        ))
+    })
+}
+
+#[test]
+fn a_newcomer_sets_up_knowledge_in_settings_and_plain_http_hides_the_key() -> Result<(), String> {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let inner = retrieval_test_http();
+    let counted = calls.clone();
+    let http: pcbcraft_assistant::HttpFn = Arc::new(move |req: &HttpRequest| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        inner(req)
+    });
+    let mut app = settings_app(calls.clone(), std::sync::Arc::new(FakeKeychain::default()));
+    app.assistant.host.http = Some(http);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "Knowledge")?,
+        "the Knowledge group is on screen"
+    );
+    tap_id(&ctx, &mut app, "textinput:Address")?;
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            egui::Event::PointerGone,
+            egui::Event::Text(STORY_KB_URL.into()),
+        ],
+        egui::Modifiers::NONE,
+    );
+    settle(&ctx, &mut app);
+    assert_eq!(
+        app.preferences
+            .assistant_retrieval
+            .as_ref()
+            .map(|c| c.base_url.as_str()),
+        Some(STORY_KB_URL),
+        "the typed knowledge address is kept"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Test")?;
+    for _ in 0..40 {
+        settle(&ctx, &mut app);
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "search_knowledge")?,
+        "the test result names the tool"
+    );
+    if let Some(cfg) = &app.preferences.assistant_retrieval {
+        assert_eq!(cfg.tool_name, "search_knowledge");
+    }
+    if let Some(d) = app.preferences.assistant_retrieval.as_mut() {
+        d.base_url = "http://10.0.0.5:9001/mcp".into();
+    }
+    settle(&ctx, &mut app);
+    assert!(
+        paints_text(&ctx, &mut app, "only sent over https")?,
+        "plain http to another computer hides the key field"
+    );
     Ok(())
 }
