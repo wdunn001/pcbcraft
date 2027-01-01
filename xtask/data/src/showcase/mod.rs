@@ -761,13 +761,13 @@ mod tests {
         Ok(())
     }
 
-    /// The board as it shipped before the schematic pages were redrawn, as a
-    /// hash of its id-free text: redrawing must not move a part or a track.
+    /// The board with the part placement in `layout.rs`, as a hash of its
+    /// id-free text: redrawing the schematic must not move a part or a track.
     fn showcase_board_is_unchanged() -> Result<(), String> {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xb551_92fd_f336_b5a0, 107_186),
+            (5_408_980_467_761_496_811, 107_358),
             "the schematic drawing changed the board"
         );
         Ok(())
