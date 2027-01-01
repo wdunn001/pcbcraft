@@ -1,6 +1,6 @@
 {
   "format": "pcbcraft",
-  "version": 3,
+  "version": 5,
   "layer_naming": "stackup",
   "name": "KiCad library RC filter",
   "unit": "mm",

@@ -902,6 +902,46 @@ fn a_newcomer_group_move_with_a_loose_wire_and_an_attached_wire_selected_togethe
 }
 
 #[test]
+fn a_newcomer_group_move_does_not_count_a_removed_wire_as_stayed() -> Result<(), String> {
+    let (mut app, _ctx) = sample(Tab::Schematic);
+    let (part, pin) = resistor(&mut app, 0.0, 0.0)?;
+    app.run("net.create", json!({"name": "SHORT"}));
+    let net = app
+        .project
+        .nets
+        .last()
+        .map(|n| n.id)
+        .ok_or("the net should be created")?;
+    let end = Point::new(pin.x + 5.0, pin.y);
+    app.run(
+        "wire.place",
+        json!({
+            "points": [pin, end],
+            "pins": [{"component": part, "pin": "1"}],
+            "net": net
+        }),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .last()
+        .ok_or("the wire should be placed")?
+        .id;
+    app.set_selection(vec![part, wire]);
+    app.move_selection(5.0, 0.0);
+    assert!(
+        !app.project.drawn_wires.iter().any(|w| w.id == wire),
+        "the follow pass should drop a wire that shrinks to nothing"
+    );
+    assert!(
+        app.message.contains("Moved 1 objects together") && !app.message.contains("stayed"),
+        "a removed wire should not be counted among objects that stayed: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_places_a_lit_net_label_on_main_while_parts_sit_on_another_page() -> Result<(), String>
 {
     let (mut app, ctx) = sample(Tab::Schematic);

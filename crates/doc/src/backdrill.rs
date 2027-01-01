@@ -18,7 +18,7 @@
 //! - Treat back-drilled layers as conducting; connectivity reads `Project::via_conducting_layers`.
 //! - Export via lands from the full span; fabrication copper reads `Project::via_conducting_layers`.
 
-use crate::{Layer, Project, Via};
+use crate::{Id, Layer, Point, Project, Via};
 use serde::{Deserialize, Serialize};
 
 /// Largest back-drill diameter or stub the model accepts, in millimetres.
@@ -136,6 +136,63 @@ impl Project {
                 BackDrillFrom::Bottom => l.index() > m,
             })
             .collect()
+    }
+
+    /// Radius of the back-drill hole on `layer` when that layer is drilled out.
+    pub fn via_backdrill_hole_radius_on_layer(&self, via: &Via, layer: Layer) -> Option<f64> {
+        let spec = self.effective_backdrill(via)?;
+        if !self.backdrilled_layers(via, &spec).contains(&layer) {
+            return None;
+        }
+        Some(spec.diameter / 2.0)
+    }
+
+    /// Clearance a zone pour must leave around a via's back-drill hole on a drilled layer.
+    ///
+    /// # Rules
+    /// - Pour on the via's own net uses the net class clearance when the net is classified.
+    /// - Other nets use the usual netless pairing, including rule areas at the hole.
+    pub fn backdrill_hole_pour_clearance(
+        &self,
+        zone_net: Id,
+        via: &Via,
+        at: Point,
+        layer: Layer,
+    ) -> f64 {
+        let board = self.board.clearance;
+        let to_netless_hole =
+            self.required_clearance_at(zone_net, 0, at, via.position, layer, layer);
+        if zone_net != via.net {
+            return to_netless_hole;
+        }
+        let class = self
+            .net_class(zone_net)
+            .map(|c| c.clearance)
+            .unwrap_or(board)
+            .max(board);
+        class
+            .max(to_netless_hole)
+            .max(self.required_clearance(zone_net, via.net))
+    }
+
+    /// Clearance copper rules require from routing copper to a via's back-drill hole.
+    ///
+    /// # Rules
+    /// - Tracks and pads on the via's own net use the board default only.
+    /// - Other nets use the usual netless pairing, including rule areas.
+    /// - Filled pours on the via net use `backdrill_hole_pour_clearance` in the
+    ///   rule pass so refill and check stay aligned; that path may be wider.
+    pub fn backdrill_hole_rule_clearance(
+        &self,
+        copper_net: Id,
+        via: &Via,
+        at_copper: Point,
+        layer: Layer,
+    ) -> f64 {
+        if copper_net == via.net {
+            return self.board.clearance;
+        }
+        self.required_clearance_at(copper_net, 0, at_copper, via.position, layer, layer)
     }
 
     /// Span layers a via conducts on once its back-drill is taken out.

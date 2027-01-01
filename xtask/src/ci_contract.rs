@@ -6,7 +6,7 @@
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
 //! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
-//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy`; comment lines do not count.
+//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy` in the `components` of its `toolchain` table; comment lines do not count.
 //! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //!
 //! # Dependencies
@@ -250,6 +250,20 @@ fn bracket_depth_delta(fragment: &str) -> i32 {
     depth
 }
 
+fn tom_table_name(active: &str) -> Option<&str> {
+    let s = active.trim();
+    if !s.starts_with('[') || !s.ends_with(']') {
+        return None;
+    }
+    let inner = s[1..s.len() - 1].trim();
+    let name = if inner.starts_with('[') && inner.ends_with(']') {
+        inner[1..inner.len() - 1].trim()
+    } else {
+        inner
+    };
+    Some(name)
+}
+
 fn line_assigns_components(active: &str) -> Option<&str> {
     let key = "components";
     let bytes = active.as_bytes();
@@ -268,13 +282,38 @@ fn line_assigns_components(active: &str) -> Option<&str> {
     None
 }
 
+/// True when a line above every table header assigns the toolchain table or its components.
+///
+/// Covers `toolchain = { components = [...] }` and `toolchain.components = [...]`.
+fn root_line_assigns_toolchain(active: &str) -> bool {
+    active
+        .split_once('=')
+        .is_some_and(|(key, _)| matches!(key.trim(), "toolchain" | "toolchain.components"))
+}
+
+/// The text of the `components` array that belongs to the `toolchain` table.
+///
+/// Arrays under any other table, header or inline, are skipped (issue 3083).
 fn toolchain_components_array_text(toolchain: &str) -> Option<String> {
+    let mut table: Option<&str> = None;
     let mut collecting = false;
     let mut depth = 0i32;
     let mut buf = String::new();
     for line in toolchain.lines() {
         let active = active_line(line).trim();
         if active.is_empty() {
+            continue;
+        }
+        if let Some(name) = tom_table_name(active) {
+            table = Some(name);
+            collecting = false;
+            continue;
+        }
+        let in_toolchain = match table {
+            Some(name) => name == "toolchain",
+            None => collecting || root_line_assigns_toolchain(active),
+        };
+        if !in_toolchain {
             continue;
         }
         if !collecting {
@@ -469,6 +508,31 @@ mod tests {
     }
 
     #[test]
+    fn refuses_clippy_only_in_components_under_another_table() {
+        let text = concat!(
+            "[package]\n",
+            "components = [\"clippy\"]\n",
+            "\n",
+            "[toolchain]\n",
+            "channel = \"1.99.1\"\n",
+        );
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_clippy_listed_under_toolchain_components() {
+        let text = concat!(
+            "[package]\n",
+            "components = [\"rustc\"]\n",
+            "\n",
+            "[toolchain]\n",
+            "channel = \"1.99.1\"\n",
+            "components = [\"clippy\"]\n",
+        );
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
     fn accepts_single_line_components_including_clippy() {
         let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
         assert!(toolchain_text_lists_clippy(text));
@@ -518,6 +582,21 @@ mod tests {
     fn inline_toolchain_without_clippy_in_components_is_refused() {
         let text = "toolchain = { components = [\"rustfmt\"] }\n";
         assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn refuses_clippy_only_in_an_inline_table_that_is_not_toolchain() {
+        let text = concat!(
+            "package = { components = [\"clippy\"] }\n",
+            "toolchain = { components = [\"rustfmt\"] }\n",
+        );
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_multiline_dotted_toolchain_components_including_clippy() {
+        let text = "toolchain.components = [\n  \"rustfmt\",\n  \"clippy\",\n]\n";
+        assert!(toolchain_text_lists_clippy(text));
     }
 
     #[test]

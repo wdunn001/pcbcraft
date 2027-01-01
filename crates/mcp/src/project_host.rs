@@ -4,6 +4,15 @@ use std::sync::MutexGuard;
 
 /// Browser, desktop or test provider for byte-oriented project I/O.
 ///
+/// Default `save_zip` delegates to `save_download` after zipping. Native builds
+/// use path dialogs instead of byte pickers (`takes_bytes` is false).
+///
+/// The UI asks the provider and never touches the file system itself. A provider
+/// that moves bytes (`takes_bytes` is true) picks files to open, downloads one
+/// file under a suggested name, or downloads several named files as one zip. The
+/// native provider moves no bytes: it answers false and the desktop keeps its
+/// path-based dialogs.
+///
 /// # Implementations
 /// - crates/mcp/src/project_host.rs
 /// - apps/pcbcraft-web/src/wasm_host.rs
@@ -11,12 +20,6 @@ use std::sync::MutexGuard;
 /// - crates/ui-egui/src/e2e/webfs.rs
 /// - crates/ui-egui/src/e2e/import_dialog.rs
 /// - crates/ui-egui/src/e2e/datasheet_browser.rs
-///
-/// The UI asks the provider and never touches the file system itself. A provider
-/// that moves bytes (`takes_bytes` is true) picks files to open, downloads one
-/// file under a suggested name, or downloads several named files as one zip. The
-/// native provider moves no bytes: it answers false and the desktop keeps its
-/// path-based dialogs.
 pub trait ProjectHost {
     /// True when this provider opens and saves through bytes (picker, download).
     fn takes_bytes(&self) -> bool {

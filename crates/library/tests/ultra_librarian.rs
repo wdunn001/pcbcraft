@@ -5,11 +5,23 @@ use std::path::PathBuf;
 
 const PART_SERVICES_HEADING: &str = "## Part services";
 const ULTRA_LIBRARIAN_ROW_PREFIX: &str = "| Ultra Librarian |";
+const MISSING_ROW_ERR: &str = "Ultra Librarian row missing from part services table";
+const EUA_ERR: &str =
+    "library-tab.md should mention the end user agreement in the Ultra Librarian row";
+const ACCOUNT_ERR: &str =
+    "library-tab.md should say downloads need an account in the Ultra Librarian row";
+const PUBLIC_INTERFACE_ERR: &str =
+    "library-tab.md should say Ultra Librarian has no public interface in the Ultra Librarian row";
 
 fn part_services_section(text: &str) -> Result<&str, String> {
-    text.split(PART_SERVICES_HEADING)
+    let after = text
+        .split(PART_SERVICES_HEADING)
         .nth(1)
-        .ok_or_else(|| "part services section missing from library-tab.md".to_string())
+        .ok_or_else(|| "part services section missing from library-tab.md".to_string())?;
+    match after.find("\n##") {
+        Some(pos) => Ok(after[..pos].trim_end()),
+        None => Ok(after.trim_end()),
+    }
 }
 
 fn ultra_librarian_row(text: &str) -> Result<&str, String> {
@@ -51,6 +63,35 @@ fn assert_ultra_librarian_terms_link_and_interface(row: &str) -> Result<(), Stri
 }
 
 #[test]
+fn part_services_section_stops_at_next_heading() -> Result<(), String> {
+    let text = "\
+## Part services
+| A | b |
+## Next
+| C | d |
+";
+    let section = part_services_section(text)?;
+    assert!(section.contains("| A | b |"));
+    assert!(!section.contains("## Next"));
+    assert!(!section.contains("| C | d |"));
+    Ok(())
+}
+
+#[test]
+fn ultra_librarian_row_in_later_section_does_not_satisfy_part_services_lookup() -> Result<(), String>
+{
+    let text = "\
+## Part services
+| Other | x | unrelated |
+
+## Later section
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. No public interface is documented. \
+";
+    assert!(ultra_librarian_row(text).is_err());
+    Ok(())
+}
+
+#[test]
 fn terms_and_interface_documented_before_implementation() -> Result<(), String> {
     let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/library-tab.md");
     let text = std::fs::read_to_string(&docs).map_err(|e| e.to_string())?;
@@ -76,7 +117,10 @@ fn terms_and_interface_documented_fails_when_ultra_librarian_row_is_missing() ->
 ## Part services
 | Other | x | No public interface is documented. app.ultralibrarian.com end user agreement Register |
 ";
-    assert!(ultra_librarian_row(text).is_err());
+    let err = ultra_librarian_row(text)
+        .err()
+        .ok_or("expected missing row error")?;
+    assert_eq!(err, MISSING_ROW_ERR);
     Ok(())
 }
 
@@ -89,7 +133,40 @@ fn terms_and_interface_documented_fails_when_no_public_interface_removed_from_ul
 | Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement; downloads need an account. \
 ";
     let row = ultra_librarian_row(text)?;
-    assert!(assert_ultra_librarian_terms_link_and_interface(row).is_err());
+    let err = assert_ultra_librarian_terms_link_and_interface(row)
+        .err()
+        .ok_or("expected public interface error")?;
+    assert_eq!(err, PUBLIC_INTERFACE_ERR);
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_end_user_agreement_removed_from_ultra_librarian_row()
+-> Result<(), String> {
+    let text = "\
+## Part services
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) downloads need an account. No public interface is documented. \
+";
+    let row = ultra_librarian_row(text)?;
+    let err = assert_ultra_librarian_terms_link_and_interface(row)
+        .err()
+        .ok_or("expected end user agreement error")?;
+    assert_eq!(err, EUA_ERR);
+    Ok(())
+}
+
+#[test]
+fn terms_and_interface_documented_fails_when_account_wording_removed_from_ultra_librarian_row()
+-> Result<(), String> {
+    let text = "\
+## Part services
+| Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) shows the end user agreement. No public interface is documented. \
+";
+    let row = ultra_librarian_row(text)?;
+    let err = assert_ultra_librarian_terms_link_and_interface(row)
+        .err()
+        .ok_or("expected account wording error")?;
+    assert_eq!(err, ACCOUNT_ERR);
     Ok(())
 }
 
@@ -101,7 +178,10 @@ fn terms_and_interface_documented_fails_when_account_or_terms_wording_removed_fr
 | Ultra Librarian | Search link | [Registration](https://app.ultralibrarian.com/Account/Register) only. No public interface is documented. \
 ";
     let row = ultra_librarian_row(text)?;
-    assert!(assert_ultra_librarian_terms_link_and_interface(row).is_err());
+    let err = assert_ultra_librarian_terms_link_and_interface(row)
+        .err()
+        .ok_or("expected end user agreement error when terms prose removed")?;
+    assert_eq!(err, EUA_ERR);
     Ok(())
 }
 

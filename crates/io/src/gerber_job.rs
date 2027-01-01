@@ -241,8 +241,8 @@ std::thread_local! {
 }
 
 /// Run `body` with `CreationDate` stamped from `seconds` (Unix time) instead
-/// of the real clock, on this thread only. Tests use it to make two exports
-/// byte-identical without touching process-wide state.
+/// of the real clock, on this thread only. Tests and the package builder use it
+/// to make two exports byte-identical without touching process-wide state.
 ///
 /// # Rules
 /// The override ends when `body` returns, even if it panics.
@@ -251,7 +251,8 @@ std::thread_local! {
 /// `now_utc` in this file reads it.
 ///
 /// # Do not
-/// Use it in application code; real exports must stamp the real time.
+/// Use it for loose files a user exports; those must stamp the real time. A
+/// package carries a fixed date by design, so its builder may use it.
 pub fn with_fixed_clock<R>(seconds: u64, body: impl FnOnce() -> R) -> R {
     struct Restore(Option<u64>);
     impl Drop for Restore {

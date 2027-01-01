@@ -129,16 +129,17 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
         .await
 }
 
-/// Wraps the app so selecting Japanese or Chinese fetches that language's
-/// font file over HTTP, exactly once, and installs it as a fallback. The
-/// font lives beside the site as `fonts/<file>` (brotli-compressed by the
-/// build), never inside the wasm. A failed fetch keeps the default fonts
-/// and says so in the status line.
+/// Wraps the app so selecting Japanese or Chinese, and every shipped
+/// language name in the picker, fetches the right font file over HTTP,
+/// exactly once per file, and installs it as a fallback. The font lives
+/// beside the site as `fonts/<file>` (brotli-compressed by the build),
+/// never inside the wasm. A failed fetch keeps the default fonts and says
+/// so in the status line.
 #[cfg(target_arch = "wasm32")]
 struct WithFonts {
     inner: pcbcraft_ui_egui::App,
-    /// File already fetched or being fetched, so one download per file.
-    fetching: Option<String>,
+    /// Font files whose fetch has already started.
+    started: std::collections::BTreeSet<String>,
     /// File whose fetch failed; the fetch task parks it here and the next
     /// frame turns it into a status-line sentence.
     failed: std::rc::Rc<std::cell::Cell<Option<String>>>,
@@ -149,36 +150,36 @@ impl WithFonts {
     fn new(inner: pcbcraft_ui_egui::App) -> Self {
         Self {
             inner,
-            fetching: None,
+            started: std::collections::BTreeSet::new(),
             failed: std::rc::Rc::new(std::cell::Cell::new(None)),
         }
     }
 
-    /// Start the fetch for the current language's font file, if any.
+    /// Start a fetch for each needed font file that is not already in flight.
     fn start_fetch(&mut self, ctx: &eframe::egui::Context) {
-        let tag = self.inner.language();
-        let Some(file) = pcbcraft_ui_egui::fonts::font_file_for(&tag) else {
-            return;
-        };
-        if self.fetching.as_deref() == Some(file) {
-            return;
-        }
-        self.fetching = Some(file.to_string());
-        let ctx = ctx.clone();
-        let failed = self.failed.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            match load_font_file(file).await {
-                Ok(bytes) => {
-                    pcbcraft_ui_egui::fonts::add_fallback(
-                        &ctx,
-                        pcbcraft_ui_egui::fonts::font_stem(file),
-                        bytes,
-                    );
-                    ctx.request_repaint();
-                }
-                Err(_) => failed.set(Some(file.to_string())),
+        let files =
+            pcbcraft_ui_egui::fonts::font_files_for_shipped_and_active(&self.inner.language());
+        for file in files {
+            if !self.started.insert(file.to_string()) {
+                continue;
             }
-        });
+            let ctx = ctx.clone();
+            let failed = self.failed.clone();
+            let file_owned = file.to_string();
+            wasm_bindgen_futures::spawn_local(async move {
+                match load_font_file(&file_owned).await {
+                    Ok(bytes) => {
+                        pcbcraft_ui_egui::fonts::add_fallback(
+                            &ctx,
+                            pcbcraft_ui_egui::fonts::font_stem(&file_owned),
+                            bytes,
+                        );
+                        ctx.request_repaint();
+                    }
+                    Err(_) => failed.set(Some(file_owned)),
+                }
+            });
+        }
     }
 
     /// Turn a parked fetch failure into the status-line sentence. The
@@ -406,6 +407,18 @@ mod tests {
         assert!(html.contains("data-start="));
         let start = include_str!("../pcbcraft-start.js");
         assert!(start.contains("web-loading"));
+    }
+
+    #[test]
+    fn the_bundle_ships_every_font_the_browser_can_fetch() {
+        let html = include_str!("../index.html");
+        for tag in ["ja", "zh"] {
+            let file = pcbcraft_ui_egui::fonts::font_file_for(tag);
+            assert!(
+                file.is_some_and(|file| html.contains(&format!("assets/fonts/{file}\""))),
+                "index.html does not copy the font for {tag}"
+            );
+        }
     }
 
     /// The trunk config gates the wasm on the page check and drops the preloads

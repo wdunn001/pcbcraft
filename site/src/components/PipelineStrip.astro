@@ -1,9 +1,9 @@
 ---
-// Five-step strip: a trace with a pad at each step, labelled in silkscreen type.
+// Six-step strip: a trace with a pad at each step, labelled in silkscreen type.
 // Rules: step names come from the copy file; the strip makes no claim beyond the order of work.
 import { home } from '../lib/copy';
 const steps = home.pipeline.steps;
-const tones = ['sch', 'pcb', 'pcb', 'lib', 'out'];
+const tones = ['sch', 'sch', 'pcb', 'pcb', 'out', 'lib'];
 ---
 
 <ol class="pipe">
@@ -21,7 +21,7 @@ const tones = ['sch', 'pcb', 'pcb', 'lib', 'out'];
 <style>
   .pipe {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     margin: 0;
     padding: 0;
     list-style: none;
