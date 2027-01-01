@@ -1520,7 +1520,7 @@ fn decal_rings(text: &str, cx: f64, cy: f64, span_w: f64, span_h: f64) -> Vec<Ve
             for col in 0..3 {
                 if bits & (1 << (2 - col)) != 0 {
                     let px = x0 + (col as f64 - 1.0) * char_w * 0.32;
-                    let py = cy + (1.0 - row as f64) * char_h * 0.32;
+                    let py = cy + (row as f64 - 1.0) * char_h * 0.32;
                     rings.push(rect_ring(px, py, dot, dot));
                 }
             }
@@ -3448,6 +3448,34 @@ mod tests {
                 covered(part(&without, PartKind::Board)?, at),
                 "without its hole the board is solid at {}",
                 hole.id
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn part_marking_letter_l_bar_sits_lowest_after_local_ring() -> Check {
+        let rings = decal_rings("L", 0.0, 0.0, 12.0, 6.0);
+        assert_eq!(
+            rings.len(),
+            5,
+            "L is two stem dots and three bar dots in footprint space"
+        );
+        let mut centroids: Vec<f64> = Vec::new();
+        let mut bar_centroids: Vec<f64> = Vec::new();
+        for (i, ring) in rings.iter().enumerate() {
+            let mapped = local_ring(ring, false);
+            let cy = mapped.iter().map(|p| p.y).sum::<f64>() / mapped.len() as f64;
+            centroids.push(cy);
+            if i >= rings.len() - 3 {
+                bar_centroids.push(cy);
+            }
+        }
+        let min_y = centroids.iter().copied().fold(f64::INFINITY, f64::min);
+        for y in bar_centroids {
+            assert!(
+                (y - min_y).abs() < 1e-6,
+                "the three dot bar should share the lowest y after local_ring: {y} vs {min_y}"
             );
         }
         Ok(())

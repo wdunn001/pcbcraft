@@ -12,6 +12,8 @@ const STACKED_CANVAS_MAX_HEIGHT: f32 = 280.0;
 /// Apertures should sit just below the canvas, not far down the scroll area.
 const APERTURES_BELOW_CANVAS_TOL: f32 = 48.0;
 const WIDE: egui::Vec2 = egui::Vec2::new(1280.0, 800.0);
+/// A full desktop monitor: the centre between the asides is wider than the readable text column.
+const LARGE: egui::Vec2 = egui::Vec2::new(1920.0, 1080.0);
 /// Tall enough that the headings of every column are on screen without scrolling.
 const MEDIUM: egui::Vec2 = egui::Vec2::new(680.0, 1200.0);
 const LOAD_ROW_Y_TOL: f32 = 5.0;
@@ -303,30 +305,109 @@ fn narrow_tall_window_places_apertures_heading_for_layout_test() -> Result<(), S
 /// A newcomer sees a larger plot canvas on a large window.
 #[test]
 fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
+    let wide = loaded_canvas_at(WIDE)?;
+    assert!(
+        wide.width() > REGRESSION_CANVAS_MAX,
+        "the plot canvas should use the width left after the layers column on a wide window: width {}",
+        wide.width()
+    );
+    assert!(
+        wide.height() > OLD_CANVAS_HEIGHT,
+        "the plot canvas should grow taller than the old fixed height on a wide window: height {}",
+        wide.height()
+    );
+    let large = loaded_canvas_at(LARGE)?;
+    assert!(
+        large.width() > OLD_CANVAS_MAX_WIDTH,
+        "the plot canvas should grow past the old width cap on a large window: width {}",
+        large.width()
+    );
+    assert!(
+        large.height() > wide.height(),
+        "the plot canvas should be taller on a large window than on a wide one: large {}, wide {}",
+        large.height(),
+        wide.height()
+    );
+    Ok(())
+}
+
+/// The plot canvas rect after a fresh app opens at `size` and loads a plot folder.
+fn loaded_canvas_at(size: egui::Vec2) -> Result<egui::Rect, String> {
     let (ctx, mut app) = fresh_plot_tab();
     let dir = hint_plot_tempdir()?;
     // Open at the size under test first: the asides remember the width of the window they first
-    // showed in, and loading runs in a wider window that would leave them too wide for this one.
-    // `replay_frame` keeps this size for the font pass too; `frame_at` runs that pass wider.
+    // showed in, and loading runs in a window of another size that would leave them wrong for
+    // this one. `replay_frame` keeps this size for the font pass too; `frame_at` does not.
+    replay_frame(&ctx, &mut app, size.x, size.y, |_| {});
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    settled_at(&ctx, &mut app, size);
+    widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas"))).ok_or_else(|| {
+        format!(
+            "a loaded plot viewer should register the plot canvas rect at {} by {} points",
+            size.x, size.y
+        )
+    })
+}
+
+fn scroll_manufacture_page(
+    ctx: &egui::Context,
+    app: &mut App,
+    size: egui::Vec2,
+    direction: f32,
+    steps: usize,
+) {
+    let x = size.x / 2.0;
+    let lanes = [(x, size.y * 0.35), (x, size.y * 0.5), (x, size.y * 0.65)];
+    for step in 0..steps {
+        let (lane_x, lane_y) = lanes[step % lanes.len()];
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, direction),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_at(
+            ctx,
+            app,
+            size,
+            vec![egui::Event::PointerMoved(egui::pos2(lane_x, lane_y)), wheel],
+            egui::Modifiers::NONE,
+        );
+    }
+}
+
+/// A newcomer scrolling the plot page sees a stable canvas height and a scroll end.
+#[test]
+fn a_newcomer_keeps_plot_canvas_height_stable_when_scrolling_the_page() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_hint_plot(dir.path())?;
     replay_frame(&ctx, &mut app, WIDE.x, WIDE.y, |_| {});
     load_plot_folder(&ctx, &mut app, dir.path())?;
     settled_at(&ctx, &mut app, WIDE);
-    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
-        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?;
+    let canvas_id = egui::Id::new(("manufacture", "plot-canvas"));
+    let height_at_start = widget_rect(&ctx, canvas_id)
+        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?
+        .height();
+    scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 280);
+    let height_after_scroll = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect while the page scrolls")?
+        .height();
+    scroll_manufacture_page(&ctx, &mut app, WIDE, -60.0, 80);
+    let height_at_end = widget_rect(&ctx, canvas_id)
+        .ok_or("the plot canvas should keep a layout rect after more scrolling")?
+        .height();
     assert!(
-        canvas.width() > REGRESSION_CANVAS_MAX,
-        "the plot canvas should use the width left after the layers column on a large window: width {}",
-        canvas.width()
+        (height_at_start - height_after_scroll).abs() < 0.5,
+        "page scroll should not change the plot canvas height: before {}, after {}",
+        height_at_start,
+        height_after_scroll
     );
     assert!(
-        canvas.width() <= OLD_CANVAS_MAX_WIDTH,
-        "the plot canvas should stay within the side-by-side width cap: width {}",
-        canvas.width()
-    );
-    assert!(
-        canvas.height() > OLD_CANVAS_HEIGHT,
-        "the plot canvas should grow taller than the old fixed height on a large window: height {}",
-        canvas.height()
+        (height_after_scroll - height_at_end).abs() < 0.5,
+        "extra page scroll at the end should not grow the plot canvas: mid {}, end {}",
+        height_after_scroll,
+        height_at_end
     );
     Ok(())
 }

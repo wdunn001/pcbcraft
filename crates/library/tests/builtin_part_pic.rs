@@ -1,4 +1,8 @@
 //! Pin tables and pad layouts of the built-in PIC parts, typed from the datasheets.
+#[path = "support/builtin_land_match.rs"]
+mod builtin_land_match;
+
+use builtin_land_match::assert_land_matches_drawing;
 use pcbcraft_library::listing::{Category, category_from};
 use pcbcraft_library::{
     FootprintPad, GeneratedBuiltinPart, Graphic, auto_fill, catalog_listings,
@@ -49,6 +53,22 @@ fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Resul
     Ok(())
 }
 
+fn assert_pad_size(
+    part: &GeneratedBuiltinPart,
+    number: &str,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    let got = pad(part, number)?.size;
+    assert_eq!(
+        (got.x, got.y),
+        (x, y),
+        "{} pad {number}",
+        part.footprint.name
+    );
+    Ok(())
+}
+
 // DS41190G, pin diagram, page 4.
 const PIC12F675: &str = "VDD GP5/T1CKI/OSC1/CLKIN GP4/AN3/T1G/OSC2/CLKOUT GP3/~MCLR/VPP \
     GP2/AN2/T0CKI/INT/COUT GP1/AN1/CIN-/VREF/ICSPCLK GP0/AN0/CIN+/ICSPDAT VSS";
@@ -64,6 +84,8 @@ const PIC18F2550: &str = "~MCLR/VPP/RE3 RA0/AN0 RA1/AN1 RA2/AN2/VREF-/CVREF RA3/
     RC1/T1OSI/CCP2/UOE RC2/CCP1 VUSB RC4/D-/VM RC5/D+/VP RC6/TX/CK RC7/RX/DT/SDO VSS VDD \
     RB0/AN12/INT0/FLT0/SDI/SDA RB1/AN10/INT1/SCK/SCL RB2/AN8/INT2/VMO RB3/AN9/CCP2/VPO \
     RB4/AN11/KBI0 RB5/KBI1/PGM RB6/KBI2/PGC RB7/KBI3/PGD";
+
+const PIC_PARTS: &[&str] = &["pic12f675", "pic16f628a", "pic18f2550"];
 
 #[test]
 fn the_catalog_lists_each_pic_family_in_dip_and_soic() -> Result<(), String> {
@@ -135,19 +157,83 @@ fn dip_pads_run_counterclockwise_on_the_narrow_row_spacing() -> Result<(), Strin
     assert_at(&part, "4", -3.81, 3.81)?;
     assert_at(&part, "5", 3.81, 3.81)?;
     assert_at(&part, "8", 3.81, -3.81)?;
+    assert_pad_size(&part, "1", 1.6, 1.6)?;
+    let pad_one = pad(&part, "1")?;
+    let drill = pad_one
+        .drill
+        .as_ref()
+        .ok_or("pic12f675 dip8 pad 1 needs a drill")?;
+    assert!((drill.size.x - 0.8).abs() < 0.001);
     let wide = make("pic18f2550", "dip28")?;
     assert_at(&wide, "1", -3.81, -16.51)?;
-    assert_at(&wide, "28", 3.81, -16.51)
+    assert_at(&wide, "28", 3.81, -16.51)?;
+    assert_pad_size(&wide, "1", 1.6, 1.6)?;
+    let wide_pad = pad(&wide, "1")?;
+    let wide_drill = wide_pad
+        .drill
+        .as_ref()
+        .ok_or("pic18f2550 dip28 pad 1 needs a drill")?;
+    assert!((wide_drill.size.x - 0.8).abs() < 0.001);
+    Ok(())
+}
+
+/// C04-007B PDIP-18: 7.62 mm row span and 2.54 mm pitch.
+#[test]
+fn pic16f628a_dip18_matches_the_c04_007b_land_pattern() -> Result<(), String> {
+    let part = make("pic16f628a", "dip18")?;
+    assert_at(&part, "1", -3.81, -10.16)?;
+    assert_at(&part, "9", -3.81, 10.16)?;
+    assert_at(&part, "10", 3.81, 10.16)?;
+    assert_at(&part, "18", 3.81, -10.16)?;
+    let size = pad(&part, "1")?.size;
+    assert_eq!((size.x, size.y), (1.6, 1.6));
+    let pad_one = pad(&part, "1")?;
+    let drill = pad_one
+        .drill
+        .as_ref()
+        .ok_or("pic16f628a dip18 pad 1 needs a drill")?;
+    assert!((drill.size.x - 0.8).abs() < 0.001);
+    Ok(())
+}
+
+/// C04-051B SOIC-18: 9.33 mm row span, 1.27 mm pitch, 1.67 by 0.60 mm pads.
+#[test]
+fn pic16f628a_soic18_matches_the_c04_051b_land_pattern() -> Result<(), String> {
+    let part = make("pic16f628a", "soic18")?;
+    assert_at(&part, "1", -4.665, -5.08)?;
+    assert_at(&part, "9", -4.665, 5.08)?;
+    assert_at(&part, "10", 4.665, 5.08)?;
+    assert_at(&part, "18", 4.665, -5.08)?;
+    let size = pad(&part, "1")?.size;
+    assert_eq!((size.x, size.y), (1.67, 0.6));
+    Ok(())
+}
+
+/// C04-052B SOIC-28: 9.33 mm row span, 1.27 mm pitch, 1.67 by 0.60 mm pads.
+#[test]
+fn pic18f2550_soic28_matches_the_c04_052b_land_pattern() -> Result<(), String> {
+    let part = make("pic18f2550", "soic28")?;
+    assert_at(&part, "1", -4.665, -8.255)?;
+    assert_at(&part, "14", -4.665, 8.255)?;
+    assert_at(&part, "15", 4.665, 8.255)?;
+    assert_at(&part, "28", 4.665, -8.255)?;
+    assert_pad_size(&part, "1", 1.67, 0.6)
 }
 
 #[test]
-fn soic_pads_follow_the_land_pattern() -> Result<(), String> {
-    // C04-2057A: rows 5.40 apart, pads 0.60 by 1.55.
-    let part = make("pic12f675", "soic8")?;
-    assert_at(&part, "1", -2.7, -1.905)?;
-    assert_at(&part, "8", 2.7, -1.905)?;
-    let size = pad(&part, "1")?.size;
-    assert_eq!((size.x, size.y), (1.55, 0.6));
+fn each_pic_land_matches_its_cited_drawing() -> Result<(), String> {
+    for id in PIC_PARTS {
+        let file = load_builtin(id)?;
+        for pkg in &file.package {
+            let part = make(id, &pkg.id)?;
+            assert_land_matches_drawing(id, pkg, &part).map_err(|e| {
+                format!(
+                    "{id} {} ({}, basis {:?}): {e}",
+                    pkg.id, pkg.drawing, pkg.land.basis
+                )
+            })?;
+        }
+    }
     Ok(())
 }
 

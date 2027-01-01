@@ -27,6 +27,43 @@ fn archive(model: &[u8]) -> Result<String, Error> {
 }
 
 #[test]
+fn snapmagic_import_shows_definition_source_and_licence_before_use() -> Result<(), Error> {
+    let zip = pcbcraft_io::zip_entries(&[
+        ("P/KiCad/ZIP_U.kicad_sym".into(), SYMBOL.as_bytes().to_vec()),
+        (
+            "P/KiCad/ZIP_FP.kicad_mod".into(),
+            FOOTPRINT.as_bytes().to_vec(),
+        ),
+    ])
+    .map_err(Error::Invalid)?;
+    let preview = pcbcraft_library::part_archive::read_part_archive(&zip)
+        .map_err(|e| Error::Invalid(format!("definitions must read before import: {e}")))?;
+    assert_eq!(preview.symbols[0].name, "ZIP_U");
+    let mut s = Session::default();
+    s.execute(
+        "library.import_part_archive",
+        json!({
+            "data": archive(STEP)?,
+            "service":"snapmagic",
+            "part_number":"ZIP-1",
+        }),
+        None,
+    )?;
+    let notice = s
+        .project
+        .library
+        .notices
+        .first()
+        .ok_or_else(|| Error::Invalid("notice missing".into()))?;
+    assert!(
+        notice.contains("ZIP-1") && notice.contains("SnapMagic"),
+        "{notice}"
+    );
+    assert!(notice.contains("terms"), "{notice}");
+    Ok(())
+}
+
+#[test]
 fn one_import_brings_symbol_footprint_and_model_and_one_undo_takes_them_back() -> Result<(), Error>
 {
     let mut s = Session::default();
@@ -63,6 +100,22 @@ fn one_import_brings_symbol_footprint_and_model_and_one_undo_takes_them_back() -
     );
     s.undo()?;
     assert_eq!(s.project.library, before);
+    Ok(())
+}
+
+#[test]
+fn lcsc_service_sets_the_hand_download_notice() -> Result<(), Error> {
+    let mut s = Session::default();
+    let _out = s.execute(
+        "library.import_part_archive",
+        json!({"data":archive(STEP)?,"service":"lcsc","part_number":"0402WGF5101TCE"}),
+        None,
+    )?;
+    assert!(
+        s.project.library.notices[0].starts_with("0402WGF5101TCE: downloaded by hand from LCSC."),
+        "{:?}",
+        s.project.library.notices
+    );
     Ok(())
 }
 

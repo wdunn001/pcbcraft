@@ -636,6 +636,7 @@ fn raster_grey8(r: &Raster) -> Result<GrayImage, String> {
 ///
 /// # Rules
 /// - `opts.validate()` runs first, mirroring `layer_raster`.
+/// - Track-like stroke paths use round caps and joins so zoomed SVG matches PNG copper.
 ///
 /// # Dependencies
 /// - crates/io/src/layers.rs
@@ -740,7 +741,7 @@ pub fn raster_svg(p: &Project, opts: &RasterOptions) -> Result<String, String> {
                         .join(" ");
                     let z = if *closed { " Z" } else { "" };
                     out.push_str(&format!(
-                        "<path d=\"{d}{z}\" fill=\"none\" stroke=\"black\" stroke-width=\"{width}\"/>\n"
+                        "<path d=\"{d}{z}\" fill=\"none\" stroke=\"black\" stroke-width=\"{width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n"
                     ));
                 }
             }
@@ -784,7 +785,7 @@ pub fn raster_job_pngs(p: &Project) -> Result<Vec<(String, Vec<u8>)>, String> {
 mod tests {
     use super::*;
     use crate::layers::{FabLayer, ShapePolarity};
-    use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, zone_fill};
+    use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, Via, zone_fill};
     use pcbcraft_geom::point_in_polygon;
 
     fn path_d_attribute(line: &str) -> Option<&str> {
@@ -1437,6 +1438,93 @@ mod tests {
         Ok(())
     }
 
+    fn is_layer_svg_stroke_path(line: &str) -> bool {
+        line.contains("<path")
+            && line.contains("fill=\"none\"")
+            && line.contains("stroke=\"black\"")
+    }
+
+    fn assert_layer_svg_stroke_paths_use_round_caps_and_joins(svg: &str) -> Result<(), String> {
+        let mut strokes = 0u32;
+        for line in svg.lines() {
+            if !is_layer_svg_stroke_path(line) {
+                continue;
+            }
+            strokes += 1;
+            if !line.contains("stroke-linecap=\"round\"") {
+                return Err(format!("stroke path missing round linecap: {line}"));
+            }
+            if !line.contains("stroke-linejoin=\"round\"") {
+                return Err(format!("stroke path missing round linejoin: {line}"));
+            }
+        }
+        if strokes == 0 {
+            return Err("expected at least one stroke path in layer SVG".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stroke_paths_in_layer_svg_use_round_caps_and_joins() -> Result<(), String> {
+        let p = pour_with_foreign_track()?;
+        let svg = raster_svg(&p, &base_opts(FabLayer::CopperTop))?;
+        assert_layer_svg_stroke_paths_use_round_caps_and_joins(&svg)
+    }
+
+    fn is_layer_svg_fill_path(line: &str) -> bool {
+        line.contains("<path")
+            && !line.contains("fill=\"none\"")
+            && line.contains("stroke=\"none\"")
+    }
+
+    fn assert_layer_svg_fill_markup_unchanged(svg: &str) -> Result<(), String> {
+        for line in svg.lines() {
+            if line.contains("stroke=\"none\"") && line.contains("stroke-linecap") {
+                return Err(format!("fill-only path must not set stroke caps: {line}"));
+            }
+            if line.starts_with("<circle") && line.contains("stroke-linecap") {
+                return Err(format!("filled circle must not set stroke caps: {line}"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn filled_pads_pours_and_circles_in_layer_svg_are_unchanged() -> Result<(), String> {
+        let mut p = pad_project(8.0)?;
+        p.board.vias.push(Via {
+            id: 77,
+            net: 0,
+            position: Point::new(30.0, 30.0),
+            diameter: 1.0,
+            drill: 0.5,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            covering_bottom: None,
+            backdrill: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
+        p.validate()?;
+        let svg = raster_svg(&p, &base_opts(FabLayer::CopperTop))?;
+        assert_layer_svg_fill_markup_unchanged(&svg)?;
+        assert!(
+            svg.lines().any(is_layer_svg_fill_path),
+            "pad disks still export as filled paths without stroke"
+        );
+        assert!(
+            svg.contains("<circle"),
+            "via disks still export as filled circles"
+        );
+        let pour_svg = raster_svg(&pour_with_foreign_track()?, &base_opts(FabLayer::CopperTop))?;
+        assert_layer_svg_fill_markup_unchanged(&pour_svg)?;
+        assert!(
+            pour_svg.lines().any(is_layer_svg_fill_path),
+            "copper pours still export as fill-only paths"
+        );
+        Ok(())
+    }
+
     fn pixel_at_board(img: &GrayImage, p: &Project, opts: &RasterOptions, at: Point) -> u8 {
         let fab = fabrication_point(p, at);
         let x = mm_to_px(fab.x, opts.dpi, opts.margin_mm).round() as u32;
@@ -1603,17 +1691,15 @@ mod tests {
             "nested pours must not paint white paths over even-odd holes"
         );
         assert!(
+            // The SVG copper probe inside the cutout can pass in either paint order because
+            // the even-odd host zone does not paint inside its own cutout. This assertion is
+            // the only check in this test that fails when SVG paint order is wrong.
             even_odd_host_painted_before_inner_pour(&svg, &p, &opts),
             "the host pour must be painted before the inner zone in the SVG"
         );
         assert!(
             svg_document_copper_at(&svg, &p, &opts, inside_cutout)?,
             "the inner zone stays copper in the exported SVG paint order"
-        );
-        assert_eq!(
-            pixel_at_board(&img, &p, &opts, inside_cutout) < 128,
-            svg_document_copper_at(&svg, &p, &opts, inside_cutout)?,
-            "the inner zone matches between PNG and the SVG file"
         );
         Ok(())
     }

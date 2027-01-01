@@ -6,7 +6,8 @@
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/ui_kit/number_field.rs (ns spec)
-//! - crates/engine/src/lib.rs for `netclass.rise_time`
+//! - crates/engine/src/lib.rs
+//! - `netclass.rise_time`
 //!
 //! # Do not
 //! - Write to the project directly; use `settings_run`.
@@ -72,7 +73,8 @@ impl App {
     /// - The engine command is `netclass.rise_time`.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `netclass.rise_time`
+    /// - crates/engine/src/lib.rs
+    /// - `netclass.rise_time`
     ///
     /// # Do not
     /// - Write to the project directly; use `settings_run`.

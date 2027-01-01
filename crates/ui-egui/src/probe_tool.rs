@@ -18,10 +18,14 @@
 //!   engine's `status` from `probe.read`; nothing is judged here.
 //!
 //! # Dependencies
-//! - crates/engine/src/probe.rs for `probe.add`
-//! - crates/engine/src/probe.rs for `probe.remove`
-//! - crates/engine/src/probe.rs for `probe.expect`
-//! - crates/engine/src/probe.rs for `probe.read`
+//! - crates/engine/src/probe.rs
+//! - `probe.add`
+//! - crates/engine/src/probe.rs
+//! - `probe.remove`
+//! - crates/engine/src/probe.rs
+//! - `probe.expect`
+//! - crates/engine/src/probe.rs
+//! - `probe.read`
 //! - crates/ui-egui/src/canvas.rs (`pick_pin`, `pick_pad`, `pick_via`, `pick_track`)
 //! - crates/ui-egui/src/wire_canvas.rs (`net_at_schematic_point`, `on_this_page_wires`)
 //!

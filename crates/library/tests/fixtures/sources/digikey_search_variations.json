@@ -1,0 +1,21 @@
+{
+  "ProductsCount": 1,
+  "Products": [
+    {
+      "ManufacturerProductNumber": "NE555P",
+      "Manufacturer": {"Name": "Texas Instruments"},
+      "Description": {"ProductDescription": "IC TIMER SINGLE 8-DIP"},
+      "QuantityAvailable": 12000,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/sample/ne555",
+      "DatasheetUrl": "https://example.invalid/datasheets/ne555.pdf",
+      "ProductStatus": {"Status": "Active"},
+      "StandardPricing": [
+        {"BreakQuantity": 1, "UnitPrice": 0.55, "Currency": "USD"}
+      ],
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "296-NE555P-ND"},
+        {"DigiKeyProductNumber": "296-NE555PE3-ND"}
+      ]
+    }
+  ]
+}

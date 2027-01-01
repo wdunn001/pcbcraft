@@ -10,7 +10,8 @@
 //!
 //! # Dependencies
 //! - crates/library/src/header_generator.rs (`generate_header`, `HeaderPinout`)
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock.rs (`kind_allows`, `dock_sheet`, `with_sheet`)
 //!
 //! # Do not

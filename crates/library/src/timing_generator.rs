@@ -1250,11 +1250,19 @@ mod tests {
                 "X2" => PLATE_X_MM,
                 other => return Err(format!("unexpected HC-49 symbol pin {other}")),
             };
-            assert!(
-                (pin.stem_end().x - plate_x).abs() < 1e-6,
-                "pin {} stem must end at the plate",
-                pin.name
-            );
+            let stem = pin.stem_end();
+            if (stem.x - plate_x).abs() >= 1e-6 {
+                return Err(format!(
+                    "pin {} stem end x {} must meet its plate at x {}",
+                    pin.name, stem.x, plate_x
+                ));
+            }
+            if stem.y < -CRYSTAL_PLATE_Y - 1e-6 || stem.y > CRYSTAL_PLATE_Y + 1e-6 {
+                return Err(format!(
+                    "pin {} stem end y {} must lie on the plate between y {} and y {}",
+                    pin.name, stem.y, -CRYSTAL_PLATE_Y, CRYSTAL_PLATE_Y
+                ));
+            }
         }
         Ok(())
     }

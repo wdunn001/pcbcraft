@@ -1,8 +1,13 @@
 //! Keeps the Status data section of `docs/ci.md` aligned with `fetch_snapshot`.
 //!
 //! # Rules
-//! - Every GitHub list path on a cold refresh must be named in `docs/ci.md`.
+//! - `check_all` requires prose phrases in the Status data section of `docs/ci.md`.
+//! - `fetch_snapshot_covers_documented_paths` requires each `REFRESH_PATH_NEEDLES` fragment inside `fetch_snapshot` in `xtask/src/status_data.rs`.
 //! - The doc must say issues and pulls are paged separately.
+//! - The Status data workflow bullet must say non-push deploy decisions query CI runs
+//!   outside `cargo xtask status-data --refresh`.
+//! - Every `repos/{repo}/` path template in `fetch_snapshot` must match a `REFRESH_PATH_NEEDLES` entry.
+//! - A path matches an entry only when it is equal or adds query parameters; a sub-path is a new request.
 //!
 //! # Dependencies
 //! - docs/ci.md
@@ -10,6 +15,7 @@
 //!
 //! # Do not
 //! - Count warm-cache `since=` requests as separate kinds; the doc covers them as issue pages.
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::coverage::block_end;
@@ -33,6 +39,7 @@ pub fn run(root: &Path) -> Result<(), String> {
     let status_data = read(root, STATUS_DATA_RS)?;
     let mut problems = check_all(&docs);
     problems.extend(fetch_snapshot_covers_documented_paths(&status_data));
+    problems.extend(fetch_snapshot_requests_are_documented(&status_data));
     if problems.is_empty() {
         println!("status refresh docs check passed");
         Ok(())
@@ -74,6 +81,31 @@ pub fn check_all(ci: &str) -> Vec<String> {
             ));
         }
     }
+    out.extend(check_deploy_decision_phrases(section));
+    out
+}
+
+/// Phrases that document the status workflow deploy step CI runs query (not `--refresh`).
+fn check_deploy_decision_phrases(section: &str) -> Vec<String> {
+    let phrases: [(&str, &str); 3] = [
+        ("non-push", "non-push events"),
+        (
+            "queries completed CI workflow runs",
+            "querying CI workflow runs for deploy",
+        ),
+        (
+            "outside `cargo xtask status-data --refresh`",
+            "that the deploy CI query is outside `--refresh`",
+        ),
+    ];
+    let mut out = Vec::new();
+    for (needle, label) in phrases {
+        if !section.contains(needle) {
+            out.push(format!(
+                "{CI_DOC} Status data section must mention {label} (`{needle}`)"
+            ));
+        }
+    }
     out
 }
 
@@ -100,6 +132,50 @@ pub fn fetch_snapshot_covers_documented_paths(status_data_rs: &str) -> Vec<Strin
         }
     }
     out
+}
+
+/// Fails when `fetch_snapshot` introduces a GitHub path with no `REFRESH_PATH_NEEDLES` entry.
+pub fn fetch_snapshot_requests_are_documented(status_data_rs: &str) -> Vec<String> {
+    let body = match fetch_snapshot_body_for_path_check(status_data_rs) {
+        Ok(b) => b,
+        Err(msg) => return vec![msg],
+    };
+    let kinds = request_kinds_in_fetch_snapshot(&body);
+    let mut out = Vec::new();
+    for kind in kinds {
+        if !REFRESH_PATH_NEEDLES
+            .iter()
+            .any(|needle| is_same_request(kind, needle))
+        {
+            out.push(format!(
+                "{STATUS_DATA_RS} `fetch_snapshot` uses `{kind}` with no entry in REFRESH_PATH_NEEDLES; update {CI_DOC} and this module"
+            ));
+        }
+    }
+    out
+}
+
+/// True when `path` is `needle` itself or `needle` with more query parameters.
+///
+/// A longer path such as `branches/main/protection` is another endpoint, so it does not match.
+fn is_same_request(path: &str, needle: &str) -> bool {
+    let separator = if needle.contains('?') { '&' } else { '?' };
+    path.strip_prefix(needle)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
+}
+
+/// Distinct path templates after `repos/{repo}/` inside `fetch_snapshot`, placeholders included.
+fn request_kinds_in_fetch_snapshot(body: &str) -> BTreeSet<&str> {
+    const PREFIX: &str = "repos/{repo}/";
+    let mut kinds = BTreeSet::new();
+    let mut search = body;
+    while let Some(idx) = search.find(PREFIX) {
+        let tail = &search[idx + PREFIX.len()..];
+        let end = tail.find('"').unwrap_or(tail.len());
+        kinds.insert(&tail[..end]);
+        search = &tail[end..];
+    }
+    kinds
 }
 
 const FETCH_SNAPSHOT_FN: &str = "fn fetch_snapshot";
@@ -228,11 +304,81 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    fn module_header_rules_text() -> String {
+        let src = include_str!("status_refresh_doc.rs");
+        let mut in_rules = false;
+        let mut lines = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            if t == "//! # Rules" {
+                in_rules = true;
+                continue;
+            }
+            if in_rules {
+                if t.starts_with("//! # ") {
+                    break;
+                }
+                if let Some(rest) = t.strip_prefix("//! ") {
+                    lines.push(rest.to_string());
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    #[test]
+    fn header_rules_say_doc_is_checked_for_phrases() {
+        let rules = module_header_rules_text();
+        assert!(
+            rules.contains("docs/ci.md") && rules.contains("prose phrases"),
+            "{rules}"
+        );
+        assert!(
+            rules.contains("check_all"),
+            "header must name the function that checks the doc: {rules}"
+        );
+    }
+
+    #[test]
+    fn header_rules_say_source_is_checked_for_path_fragments() {
+        let rules = module_header_rules_text();
+        assert!(
+            rules.contains("xtask/src/status_data.rs")
+                && rules.contains("path")
+                && rules.contains("REFRESH_PATH_NEEDLES"),
+            "{rules}"
+        );
+        assert!(
+            rules.contains("fetch_snapshot"),
+            "header must say fetch_snapshot holds the path fragments: {rules}"
+        );
+    }
+
+    #[test]
+    fn header_matches_what_run_enforces() {
+        let rules = module_header_rules_text();
+        assert!(
+            !rules.contains("Every GitHub list path"),
+            "header must not claim every API path is named in the doc: {rules}"
+        );
+        let src = include_str!("status_refresh_doc.rs");
+        assert!(
+            src.contains("check_all(&docs)")
+                && src.contains("fetch_snapshot_covers_documented_paths"),
+            "run must call both checks the header describes"
+        );
+        assert!(
+            rules.contains("fetch_snapshot_covers_documented_paths"),
+            "header must name the source path check: {rules}"
+        );
+    }
+
     const SAMPLE_SECTION: &str = r#"
 - Offline by default. `--refresh` rewrites the snapshot with one GitHub API request per 100
   issues and pulls on a cold cache (issues and pulls are paged separately, so each list
   needs at least one request), plus one request each for workflow runs, releases and the
   `main` branch.
+- On non-push events deploy queries completed CI workflow runs; that query is outside `cargo xtask status-data --refresh`.
 "#;
 
     #[test]
@@ -253,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn fetch_snapshot_still_uses_every_documented_path() -> Result<(), String> {
+    fn each_documented_fragment_still_matches_fetch_snapshot() -> Result<(), String> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let src = std::fs::read_to_string(root.join("src/status_data.rs"))
             .map_err(|e| format!("status_data.rs: {e}"))?;
@@ -263,6 +409,82 @@ mod tests {
         } else {
             Err(problems.join("\n"))
         }
+    }
+
+    #[test]
+    fn adding_a_fetch_snapshot_request_without_updating_the_check_fails() {
+        let snippet = r#"
+fn fetch_snapshot(
+    client: &mut dyn ApiClient,
+    repo: &str,
+    fetched_at: &str,
+    root: &Path,
+) -> Result<(Value, RequestStats), String> {
+    let _ = format!("repos/{repo}/issues?state=all");
+    let _ = format!("repos/{repo}/pulls?state=closed");
+    let _ = format!("repos/{repo}/milestones?per_page=30");
+    Ok((json!({}), RequestStats::default()))
+}
+"#;
+        let problems = fetch_snapshot_requests_are_documented(snippet);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("milestones") && p.contains(CI_DOC)),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn a_request_below_a_listed_path_fails() {
+        for path in [
+            "branches/main/protection",
+            "branches/main{suffix}",
+            "actions/workflows/ci.yml/runs/{id}/jobs",
+        ] {
+            let snippet =
+                format!("fn fetch_snapshot() {{ let _ = format!(\"repos/{{repo}}/{path}\"); }}");
+            let problems = fetch_snapshot_requests_are_documented(&snippet);
+            assert!(
+                problems.len() == 1 && problems.iter().all(|p| p.contains(path)),
+                "{path}: {problems:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn more_query_parameters_on_a_listed_path_pass() {
+        for path in [
+            "branches/main",
+            "issues?state=all&since={since_ts}",
+            "actions/workflows/ci.yml/runs?branch=main&per_page=100",
+        ] {
+            let snippet =
+                format!("fn fetch_snapshot() {{ let _ = format!(\"repos/{{repo}}/{path}\"); }}");
+            let problems = fetch_snapshot_requests_are_documented(&snippet);
+            assert!(problems.is_empty(), "{path}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn an_unlisted_path_only_in_a_comment_is_not_a_request() {
+        for comment in [
+            "// repos/{repo}/milestones",
+            "/* repos/{repo}/milestones */",
+        ] {
+            let src = minimal_fetch_snapshot_fixture(comment, "");
+            let problems = fetch_snapshot_requests_are_documented(&src);
+            assert!(problems.is_empty(), "{comment}: {problems:?}");
+        }
+    }
+
+    #[test]
+    fn current_status_data_and_ci_md_pass_the_refresh_doc_check() -> Result<(), String> {
+        let xtask = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let repo = xtask
+            .parent()
+            .ok_or_else(|| "xtask manifest has no parent".to_string())?;
+        run(repo)
     }
 
     fn minimal_fetch_snapshot_fixture(extra_inside: &str, extra_outside: &str) -> String {
@@ -352,5 +574,43 @@ fn other_helper() {{
             problems.iter().any(|p| p.contains("issues?state=all")),
             "{problems:?}"
         );
+    }
+
+    fn repo_ci_doc() -> Result<String, String> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        read(&root, CI_DOC)
+    }
+
+    fn repo_status_data_section() -> Result<String, String> {
+        let ci = repo_ci_doc()?;
+        status_data_section(&ci)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{CI_DOC} missing section `{STATUS_DATA_HEADING}`"))
+    }
+
+    #[test]
+    fn workflow_bullet_says_non_push_queries_ci_runs_for_deploy() -> Result<(), String> {
+        let section = repo_status_data_section()?;
+        assert!(
+            section.contains("non-push") && section.contains("queries completed CI workflow runs"),
+            "Status data section must describe the non-push CI runs query for deploy"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn text_says_ci_query_is_not_part_of_refresh() -> Result<(), String> {
+        let section = repo_status_data_section()?;
+        assert!(
+            section.contains("outside `cargo xtask status-data --refresh`"),
+            "Status data section must say the deploy CI query is outside --refresh"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn status_refresh_docs_check_still_passes() -> Result<(), String> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        run(&root)
     }
 }

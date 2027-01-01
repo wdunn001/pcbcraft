@@ -24,6 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Most XML nodes read from one file.
 const MAX_NODES: u32 = 2_000_000;
+/// Most open element tags nested at once in the raw XML text.
+const MAX_ELEMENT_DEPTH: usize = 64;
 /// Most packages, pins or pads taken from one file.
 const MAX_PACKAGES: usize = 32;
 const MAX_PINS: usize = 4096;
@@ -54,6 +56,121 @@ pub fn is_part_model(text: &str) -> bool {
 
 fn bad(text: impl Into<String>) -> Error {
     Error::Invalid(text.into())
+}
+
+/// Whether the tag that ends at `gt` closes itself with `/`.
+fn tag_is_self_closing(bytes: &[u8], gt: usize) -> bool {
+    let mut i = gt;
+    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    i > 0 && bytes[i - 1] == b'/'
+}
+
+/// Byte index past the `?>` that ends the processing instruction that starts at `<?`.
+fn pi_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 2;
+    while i + 1 < bytes.len() {
+        if bytes[i..].starts_with(b"?>") {
+            return i + 2;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// Byte index of the `>` that ends the tag that starts at `<`.
+fn tag_end_gt(bytes: &[u8], start: usize) -> usize {
+    let mut quote = None;
+    let mut i = start + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+                i += 1;
+            }
+            None if b == b'"' || b == b'\'' => {
+                quote = Some(b);
+                i += 1;
+            }
+            None if b == b'>' => return i,
+            None => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// Refuse XML whose element tags nest deeper than [`MAX_ELEMENT_DEPTH`].
+///
+/// # Rules
+/// - Scans the text without building a tree, so this check does not use the call stack.
+/// - Comments, CDATA, processing instructions and declarations do not change the depth.
+///
+/// # Dependencies
+/// - crates/library/src/sexpr.rs (`Error::Limit`)
+///
+/// # Do not
+/// - Treat this as full XML validation; the parser still runs afterward.
+fn refuse_excessive_element_depth(xml: &str) -> Result<(), Error> {
+    let bytes = xml.as_bytes();
+    let mut i = 0;
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            i += 4;
+            while i + 2 < bytes.len() {
+                if bytes[i..].starts_with(b"-->") {
+                    i += 3;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"<![CDATA[") {
+            i += 9;
+            while i + 2 < bytes.len() {
+                if bytes[i..].starts_with(b"]]>") {
+                    i += 3;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            i = tag_end_gt(bytes, i) + 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<?") {
+            i = pi_end(bytes, i);
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!") {
+            i = tag_end_gt(bytes, i) + 1;
+            continue;
+        }
+        depth += 1;
+        if depth > MAX_ELEMENT_DEPTH {
+            return Err(Error::Limit("element nesting depth"));
+        }
+        let gt = tag_end_gt(bytes, i);
+        if !tag_is_self_closing(bytes, gt) {
+            i = gt + 1;
+            continue;
+        }
+        depth -= 1;
+        i = gt + 1;
+    }
+    Ok(())
 }
 
 /// The first child element with this local name.
@@ -92,6 +209,7 @@ struct Terminal {
 /// Read a PartModel file.
 ///
 /// # Rules
+/// - Element nesting depth and node count are capped before parsing.
 /// - An unreadable file is an error; a readable one without pin or land data gives empty lists
 ///   and says why in `missing`.
 ///
@@ -101,6 +219,7 @@ struct Terminal {
 /// # Do not
 /// - Fetch the schema a file names; nothing here reads the network.
 pub fn read_part_model(xml: &str) -> Result<PartModel, Error> {
+    refuse_excessive_element_depth(xml)?;
     let options = ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_NODES,

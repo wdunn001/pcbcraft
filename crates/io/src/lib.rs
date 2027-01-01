@@ -2208,7 +2208,6 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 continue;
@@ -4712,7 +4711,6 @@ fn gerber_files_core(
                     v.position,
                     v.diameter / 2.0,
                     layer,
-                    pcbcraft_doc::fill::PlatedConnectKind::Via,
                 )
             {
                 continue;

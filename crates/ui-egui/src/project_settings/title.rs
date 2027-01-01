@@ -6,8 +6,10 @@
 //! - A field writes when the person leaves it with a changed value. An emptied field clears its key.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `project.set_meta`
-//! - crates/engine/src/lib.rs for `project.clear_meta`
+//! - crates/engine/src/lib.rs
+//! - `project.set_meta`
+//! - crates/engine/src/lib.rs
+//! - `project.clear_meta`
 //! - crates/ui-egui/src/canvas/sheet.rs (reader of the keys)
 //!
 //! # Do not

@@ -128,7 +128,7 @@ impl App {
 
     fn fetch_profile_list(&self) -> Value {
         #[cfg(test)]
-        PROFILE_LIST_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        profile_list_reads_record();
         self.session
             .lock()
             .map(|session| {
@@ -372,14 +372,49 @@ impl App {
 }
 
 #[cfg(test)]
-static PROFILE_LIST_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+std::thread_local! {
+    static PROFILE_LIST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn profile_list_reads_record() {
+    PROFILE_LIST_READS.with(|reads| reads.set(reads.get() + 1));
+}
 
 #[cfg(test)]
 pub(crate) fn reset_profile_list_reads_for_test() {
-    PROFILE_LIST_READS.store(0, std::sync::atomic::Ordering::SeqCst);
+    PROFILE_LIST_READS.with(|reads| reads.set(0));
 }
 
 #[cfg(test)]
 pub(crate) fn profile_list_reads_for_test() -> usize {
-    PROFILE_LIST_READS.load(std::sync::atomic::Ordering::SeqCst)
+    PROFILE_LIST_READS.with(|reads| reads.get())
+}
+
+#[cfg(test)]
+mod profile_list_read_counter {
+    use super::{
+        profile_list_reads_for_test, profile_list_reads_record, reset_profile_list_reads_for_test,
+    };
+
+    #[test]
+    fn reads_on_one_thread_do_not_change_another_threads_count() -> Result<(), String> {
+        reset_profile_list_reads_for_test();
+        profile_list_reads_record();
+        profile_list_reads_record();
+        let other = std::thread::spawn(|| {
+            reset_profile_list_reads_for_test();
+            profile_list_reads_record();
+            profile_list_reads_for_test()
+        })
+        .join()
+        .map_err(|_| "thread join failed".to_string())?;
+        assert_eq!(other, 1, "each test thread keeps its own read count");
+        assert_eq!(
+            profile_list_reads_for_test(),
+            2,
+            "parallel tests must not add to this thread's count"
+        );
+        Ok(())
+    }
 }
