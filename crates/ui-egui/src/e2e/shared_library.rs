@@ -4,7 +4,8 @@ use super::super::*;
 use super::part_draft::{found, ina180, pick};
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
-use pcbcraft_library::open_library::{FetchError, Fetcher};
+use pcbcraft_library::open_library::{FetchError, Fetcher, LISTING_TTL_SECS};
+use pcbcraft_library::shared_parts::{INDEX_FILE, Repository};
 use pcbcraft_mcp::MemHost;
 use std::collections::BTreeMap;
 
@@ -23,6 +24,16 @@ impl Fetcher for OnePart {
             Some(text) => Ok(text.clone().into_bytes()),
             None => Err(FetchError::NotFound),
         }
+    }
+}
+
+/// A host with no files, as when nothing can be reached.
+struct Gone;
+
+/// Contract: crates/library/src/open_library.rs
+impl Fetcher for Gone {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, FetchError> {
+        Err(FetchError::Offline("no connection".into()))
     }
 }
 
@@ -58,6 +69,28 @@ fn repository_state(
             FOOTPRINT.to_owned(),
         ),
     ]))))
+}
+
+/// Makes the saved shared index older than [`LISTING_TTL_SECS`] so a lookup asks the fetcher again.
+fn age_shared_index_listing(dir: &std::path::Path) -> Result<(), String> {
+    let repo = Repository::parse("https://github.com/wdunn001/pcbcraft-parts")
+        .ok_or("the default shared library address does not parse")?;
+    let cache_key = repo
+        .address()
+        .trim_start_matches("https://")
+        .replace('/', "-");
+    let mut path = dir.join("listings").join("shared-parts");
+    for piece in format!("{cache_key}/{INDEX_FILE}").split('/') {
+        path.push(piece);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("no cached index: {e}"))?;
+    let (_, body) = text
+        .split_once('\n')
+        .ok_or("the cached index has no timestamp line")?;
+    let old = pcbcraft_clock::unix_secs().saturating_sub(LISTING_TTL_SECS + 1);
+    std::fs::write(&path, format!("{old}\n{body}"))
+        .map_err(|e| format!("could not age the cached index: {e}"))?;
+    Ok(())
 }
 
 /// The place dialog for the INA180 with the shared library's answer in.
@@ -318,6 +351,48 @@ fn a_newcomer_keeps_an_imported_archive_when_a_shared_part_arrives_later() -> Re
 }
 
 #[test]
+fn a_newcomer_without_a_connection_still_finds_parts_read_before() -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("pcbcraft-shared-offline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (ctx, mut app) = found()?;
+    app.use_open_source(repository("INA180A1IDBVR", |_| {})?, Some(dir.clone()));
+    pick(&ctx, &mut app)?;
+    let warmed = waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.is_some())
+    });
+    assert!(warmed, "the shared library answers while online");
+    let part = app
+        .distributor_place
+        .draft
+        .as_ref()
+        .ok_or("no dialog")?
+        .part
+        .clone();
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    assert!(
+        app.distributor_place.draft.is_none(),
+        "the place dialog is closed before going offline"
+    );
+    age_shared_index_listing(&dir)?;
+    app.use_open_source(Box::new(Gone), Some(dir));
+    app.distributor_place_open(&ctx, part, "schematic", app.schematic.center, None);
+    let answered = waits_until(&ctx, &mut app, |app| {
+        app.distributor_place
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.shared.answer.as_ref().is_some_and(|a| a.part.is_some()))
+    });
+    assert!(
+        answered,
+        "offline, the last index and parts read before still answer"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_adds_and_removes_a_shared_library() -> Result<(), String> {
     let (ctx, mut app) = found()?;
     app.shared_library.window = true;
@@ -360,6 +435,8 @@ fn a_newcomer_writes_a_part_of_their_own_for_a_shared_library() -> Result<(), St
     .made;
     (made.symbol, made.footprint) = (symbol, footprint);
     made.part.manufacturer = draft.manufacturer.clone();
+    let symbol_file = format!("{}.kicad_sym", draft.mpn.to_ascii_lowercase());
+    let footprint_file = format!("{}.kicad_mod", made.footprint.name.to_ascii_lowercase());
     app.part_draft
         .keep(crate::part_draft::Saved { draft, made });
     pick(&ctx, &mut app)?;
@@ -374,8 +451,14 @@ fn a_newcomer_writes_a_part_of_their_own_for_a_shared_library() -> Result<(), St
     let part = folder.join("parts/texas-instruments/ina180a1idbvr");
     let files = std::fs::read_dir(&part).map_err(|e| e.to_string())?.count();
     let message = app.message.clone();
+    let record = std::fs::read_to_string(part.join("part.json")).map_err(|e| e.to_string())?;
+    let symbol = std::fs::read_to_string(part.join(symbol_file)).map_err(|e| e.to_string())?;
+    let footprint =
+        std::fs::read_to_string(part.join(footprint_file)).map_err(|e| e.to_string())?;
+    let read = pcbcraft_library::shared_parts::SharedPart::read(&record, &symbol, &footprint)?;
     std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
     assert_eq!(files, 3, "record, symbol and footprint");
+    assert_eq!(read.made.part.mpn, "INA180A1IDBVR");
     assert!(message.contains("Nothing was sent"), "{message}");
     Ok(())
 }

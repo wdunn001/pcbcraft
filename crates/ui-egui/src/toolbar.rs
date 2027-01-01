@@ -5,6 +5,8 @@
 //! fit the width move into a "More" menu, so the row never scrolls or cuts a label.
 //! Local rules: the items are data (`Item`), the same list feeds the row and the menu;
 //! every control has a tooltip from the catalog; the active tool wears the copper tint.
+//! On Layout, Select, Move and Measure keep their places and the tools after them
+//! follow the context; the rest wait in More under their group.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/theme.rs
@@ -12,6 +14,7 @@
 //! - crates/ui-egui/src/ui_kit/button.rs
 //! - crates/ui-egui/src/ui_kit/checkbox.rs
 //! - crates/ui-egui/src/icons.rs (tool icons)
+//! - crates/ui-egui/src/toolbar_context.rs (which Layout tools show)
 //!
 //! # Do not
 //! - Add a tool button anywhere else; add an `Item` here.
@@ -23,6 +26,7 @@ use crate::ui_kit::button::{self, Kind, Size};
 use crate::ui_kit::icons as kit_icons;
 use crate::ui_kit::segmented::{Segment, SegmentedStyle, segmented_styled};
 use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
+use toolbar_context::ToolContext;
 
 /// What clicking a tool bar item does.
 #[derive(Clone, Copy, PartialEq)]
@@ -43,6 +47,7 @@ enum Act {
     Keepout,
     Draw(DrawShape),
     DrawShape,
+    Zone,
     Cutout,
     Hole,
     Fiducial,
@@ -74,6 +79,9 @@ struct Item {
     divider: bool,
     /// Entries of the menu this item opens; empty for a plain tool.
     menu: Vec<Item>,
+    /// Layout contexts whose row holds the item; empty means every context.
+    /// The first names its group in More.
+    contexts: &'static [ToolContext],
 }
 
 const PAD: f32 = 10.0;
@@ -82,6 +90,43 @@ const GROUP_GAP: f32 = 8.0;
 
 /// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
 const TOOLBAR_HINT_MAX: f32 = 220.0;
+
+/// A one-press action on what is already there, not a tool that waits for clicks.
+fn is_action(act: Act) -> bool {
+    matches!(
+        act,
+        Act::Arrange
+            | Act::ShortenRoutes
+            | Act::CleanupTracks
+            | Act::OpenArray
+            | Act::RoundCorners
+            | Act::ClearLitNet
+            | Act::ClearAllWiring
+    )
+}
+
+/// The Layout contexts whose tool row holds the tool `id`.
+fn layout_contexts(id: &str) -> &'static [ToolContext] {
+    use ToolContext::{Board, Copper, Drawing, Placement};
+    match id {
+        "tool-route" => &[Copper, Placement],
+        "tool-via"
+        | "tool-zone"
+        | "tool-keepout"
+        | "tool-pad"
+        | "tool-shorten-routes"
+        | "tool-cleanup"
+        | "tool-round"
+        | "tool-clear-net"
+        | "tool-clear-all"
+        | "tool-probe" => &[Copper],
+        "tool-line" | "tool-words" | "tool-draw-shape" => &[Drawing],
+        "tool-box" | "tool-circle" | "tool-outline" => &[Drawing, Board],
+        "tool-cutout" | "tool-hole" => &[Board],
+        "tool-fiducial" | "tool-arrange" | "tool-array" => &[Placement],
+        _ => &[],
+    }
+}
 
 /// Width to reserve when another tool may not fit and the More control will appear.
 pub(crate) fn toolbar_more_reserve_width(ui: &egui::Ui) -> f32 {
@@ -230,6 +275,7 @@ impl App {
                 act,
                 divider,
                 menu: Vec::new(),
+                contexts: &[],
             });
         };
         let schematic = self.tab == Tab::Schematic;
@@ -309,6 +355,15 @@ impl App {
                 true,
             );
         }
+        push(
+            "tool-measure",
+            "measure",
+            t!("toolbar.measure"),
+            t!("toolbar.measure.tip"),
+            matches!(self.tool, Tool::Measure),
+            Act::Measure,
+            !pcb,
+        );
         if pcb {
             push(
                 "tool-route",
@@ -334,6 +389,17 @@ impl App {
                 ),
                 matches!(self.tool, Tool::Via),
                 Act::Via,
+                false,
+            );
+            push(
+                "tool-zone",
+                "board-outline",
+                t!("board.tool_strip.zone"),
+                t!("board.tool_strip.zone.tip"),
+                matches!(self.tool, Tool::DrawLayer)
+                    && matches!(self.current_target(), draw_target::Target::Copper(_))
+                    && self.draw_shape() == DrawShape::Poly,
+                Act::Zone,
                 false,
             );
             push(
@@ -383,7 +449,7 @@ impl App {
                 ),
             ];
             for (i, (shape, id, icon, label, tip)) in shapes.into_iter().enumerate() {
-                let armed = matches!(self.tool, Tool::DrawLayer) && self.art_shape == shape;
+                let armed = matches!(self.tool, Tool::DrawLayer) && self.draw_shape() == shape;
                 let hotkey = (shape == DrawShape::Words).then_some(Hotkey::Text);
                 push(
                     id,
@@ -449,15 +515,6 @@ impl App {
                 false,
             );
         }
-        push(
-            "tool-measure",
-            "measure",
-            t!("toolbar.measure"),
-            t!("toolbar.measure.tip"),
-            matches!(self.tool, Tool::Measure),
-            Act::Measure,
-            true,
-        );
         if pcb {
             push(
                 "tool-arrange",
@@ -539,6 +596,11 @@ impl App {
                 false,
             );
         }
+        if pcb {
+            for item in &mut out {
+                item.contexts = layout_contexts(item.id);
+            }
+        }
         if self.tab == Tab::Schematic {
             let draw_menu = self.draw_menu();
             if let Some(item) = out.iter_mut().find(|i| i.act == Act::SheetDraw) {
@@ -552,6 +614,79 @@ impl App {
             }
         }
         out
+    }
+
+    /// The bar split into what the row holds now and what waits in More.
+    ///
+    /// # Rules
+    /// - An armed tool is always on the row, after the context's own tools.
+    /// - Mask takes no words, so Text waits in More there.
+    fn toolbar_split(&self) -> (Vec<Item>, Vec<Item>) {
+        let context = self.tool_context();
+        let masked = matches!(self.context_target(), draw_target::Target::Mask(_));
+        let pouring = self.tool_context() == ToolContext::Copper
+            && matches!(self.tool, Tool::DrawLayer)
+            && self.draw_shape() == DrawShape::Poly;
+        let mut shown = Vec::new();
+        let mut hidden = Vec::new();
+        let mut armed = Vec::new();
+        // The actions work on picked things, so with nothing picked they wait in More.
+        let picked = self.subject != selection::Selection::Empty
+            && self.tool_context() != ToolContext::Drawing;
+        for item in self.toolbar_items() {
+            let fits = item.contexts.is_empty()
+                || (item.contexts.contains(&context)
+                    && !(masked && item.id == "tool-words")
+                    && (picked || self.tab != Tab::Pcb || !is_action(item.act)));
+            // "Draw shape" and the Zone pour stand for other shape buttons.
+            let stands_in = (item.id == "tool-draw-shape" && context == ToolContext::Copper)
+                || (item.id == "tool-outline" && pouring);
+            if fits {
+                shown.push(item);
+            } else if item.armed && !stands_in {
+                armed.push(item);
+            } else {
+                hidden.push(item);
+            }
+        }
+        // Before the context's actions, which fold into More first.
+        let at = shown
+            .iter()
+            .position(|i| is_action(i.act))
+            .unwrap_or(shown.len());
+        shown.splice(at..at, armed);
+        if self.tab == Tab::Pcb {
+            let mut first = true;
+            for item in &mut shown {
+                item.divider = !item.contexts.is_empty() && std::mem::take(&mut first);
+            }
+        }
+        (shown, hidden)
+    }
+
+    /// The Layout tool rows of the command search that match `query`; picking one
+    /// arms the tool as its button would.
+    pub(crate) fn tool_search_rows(&mut self, ui: &mut egui::Ui, query: &str) {
+        if query.is_empty() || self.tab != Tab::Pcb {
+            return;
+        }
+        let mut picked = None;
+        for item in self.toolbar_items() {
+            if !crate::fuzzy_match(query, &item.label) {
+                continue;
+            }
+            let row = t!("toolbar.command_row", label = item.label.clone());
+            if ui
+                .add(egui::Button::selectable(item.armed, row).wrap())
+                .on_hover_text(&item.tip)
+                .clicked()
+            {
+                picked = Some(item.act);
+            }
+        }
+        if let Some(act) = picked {
+            self.toolbar_apply(act);
+        }
     }
 
     /// The shape kinds the Draw menu offers on the schematic, in menu order.
@@ -575,6 +710,7 @@ impl App {
             act,
             divider: false,
             menu: Vec::new(),
+            contexts: &[],
         };
         let shapes = [
             (
@@ -654,6 +790,7 @@ impl App {
             act,
             divider: false,
             menu: Vec::new(),
+            contexts: &[],
         };
         vec![
             entry(
@@ -730,6 +867,9 @@ impl App {
     }
 
     fn toolbar_apply(&mut self, act: Act) {
+        if self.tab == Tab::Pcb {
+            self.aim_for(act);
+        }
         match act {
             Act::Select => self.tool = Tool::Select,
             Act::Move => self.tool = Tool::Move,
@@ -767,6 +907,12 @@ impl App {
             Act::Draw(shape) => {
                 self.tool = Tool::DrawLayer;
                 self.art_shape = shape;
+                self.art_start = None;
+                self.art_points.clear();
+            }
+            Act::Zone => {
+                self.tool = Tool::DrawLayer;
+                self.art_shape = DrawShape::Poly;
                 self.art_start = None;
                 self.art_points.clear();
             }
@@ -822,6 +968,31 @@ impl App {
         }
     }
 
+    /// Move the drawing layer to the one a picked tool draws on: the pour goes
+    /// on copper, and a shape goes on the layer its row is set up for, keeping
+    /// the current layer when picked from More.
+    fn aim_for(&mut self, act: Act) {
+        let shape = match act {
+            Act::Zone => {
+                self.aim_drawing(
+                    draw_target::Target::Copper(self.route_layer),
+                    DrawShape::Poly,
+                );
+                return;
+            }
+            Act::Draw(shape) => shape,
+            Act::DrawShape => DrawShape::Line,
+            _ => return,
+        };
+        let on_row = self.toolbar_split().0.iter().any(|item| item.act == act);
+        let wanted = if on_row {
+            self.context_target()
+        } else {
+            self.current_target()
+        };
+        self.aim_drawing(wanted, shape);
+    }
+
     /// Run the annealing polish over the unlocked parts and say what happened.
     ///
     /// # Rules
@@ -829,7 +1000,8 @@ impl App {
     ///   plain sentence and changes nothing.
     ///
     /// # Dependencies
-    /// - crates/engine/src/layout.rs for `layout.place_polish`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.place_polish`
     fn arrange_parts(&mut self) {
         let result = self.run_and_keep("layout.place_polish", json!({}));
         if let Some(text) = result.get("message").and_then(Value::as_str) {
@@ -845,7 +1017,8 @@ impl App {
     /// - One engine command, one undo step.
     ///
     /// # Dependencies
-    /// - crates/engine/src/route_auto.rs for `route.improve`
+    /// - crates/engine/src/route_auto.rs
+    /// - `route.improve`
     fn shorten_selected_routes(&mut self) {
         let tracks: Vec<Id> = self
             .selection()
@@ -884,7 +1057,8 @@ impl App {
             return;
         }
         let t = theme::tokens(ui.ctx());
-        let items = self.toolbar_items();
+        self.follow_armed_tool();
+        let (items, hidden) = self.toolbar_split();
         let pcb = self.tab == Tab::Pcb;
         // Width the right-hand options take; the tools get the rest.
         let keepout_on = pcb && matches!(self.tool, Tool::Keepout);
@@ -922,7 +1096,11 @@ impl App {
         let mut shown = items.len();
         for (i, item) in items.iter().enumerate() {
             used += item.width(ui) + 2.0;
-            let reserve = if i + 1 < items.len() { more_w } else { 0.0 };
+            let reserve = if i + 1 < items.len() || !hidden.is_empty() {
+                more_w
+            } else {
+                0.0
+            };
             if used + reserve > avail {
                 shown = i;
                 break;
@@ -969,9 +1147,11 @@ impl App {
                     });
                 }
             }
-            if shown < items.len() {
+            if shown < items.len() || !hidden.is_empty() {
                 let rest = &items[shown..];
                 toolbar_more_overflow(ui, &t, |ui| {
+                    let tallest = ui.ctx().content_rect().height() - 120.0;
+                    let mut groups: Vec<(Option<String>, Vec<&Item>)> = Vec::new();
                     let flat = rest.iter().flat_map(|i| {
                         if i.menu.is_empty() {
                             std::slice::from_ref(i).iter()
@@ -979,17 +1159,47 @@ impl App {
                             i.menu.iter()
                         }
                     });
-                    for item in flat {
-                        let label = item.label.clone();
-                        let row = ui
-                            .selectable_label(item.armed, fonts::text(Role::Body, label.clone()))
-                            .on_hover_text(&item.tip);
-                        if row.clicked() {
-                            action = Some(item.act);
-                            ui.close();
+                    groups.push((None, flat.collect()));
+                    for (context, name) in [
+                        (ToolContext::Copper, t!("toolbar.group.copper")),
+                        (ToolContext::Drawing, t!("toolbar.group.drawing")),
+                        (ToolContext::Board, t!("toolbar.group.board")),
+                        (ToolContext::Placement, t!("toolbar.group.placement")),
+                    ] {
+                        let tools: Vec<&Item> = hidden
+                            .iter()
+                            .filter(|i| i.contexts.first() == Some(&context))
+                            .collect();
+                        if !tools.is_empty() {
+                            groups.push((Some(name), tools));
                         }
-                        row.named(&label);
                     }
+                    egui::ScrollArea::vertical()
+                        .max_height(tallest)
+                        // A popup offers less room than the window has.
+                        .min_scrolled_height(tallest)
+                        .show(ui, |ui| {
+                            for (name, tools) in &groups {
+                                if let Some(name) = name {
+                                    ui.separator();
+                                    ui.label(fonts::caption(name).color(t.muted));
+                                }
+                                for item in tools {
+                                    let label = item.label.clone();
+                                    let row = ui
+                                        .selectable_label(
+                                            item.armed,
+                                            fonts::text(Role::Body, label.clone()),
+                                        )
+                                        .on_hover_text(&item.tip);
+                                    if row.clicked() {
+                                        action = Some(item.act);
+                                        ui.close();
+                                    }
+                                    row.named(&label);
+                                }
+                            }
+                        });
                 });
             }
             let options_w = right_w - hint_w;

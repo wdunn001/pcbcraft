@@ -45,10 +45,14 @@ pub(crate) struct NetJoinPrompt {
     pub name: String,
 }
 
-/// A read-only value in a form row: mono text, muted when empty.
+/// A read-only value in a form row: mono text, wrapped to the control column.
+///
+/// # Rules
+/// - A form row lays its control out on one line, where a plain label never wraps. A long
+///   value would then widen the aside and make the canvas beside it fit its view again.
 fn value_text(ui: &mut egui::Ui, text: &str) {
     let t = theme::tokens(ui.ctx());
-    ui.label(fonts::text(Role::Mono, text).color(t.text));
+    ui.add(egui::Label::new(fonts::text(Role::Mono, text).color(t.text)).wrap());
 }
 
 /// The readable, translated name of a part kind; an unlisted kind loses its underscores.
@@ -640,6 +644,8 @@ impl App {
         );
         self.label_controls(ui, id);
         self.port_controls(ui, id);
+        self.board_text_controls(ui, id);
+        self.graphic_controls(ui, id);
     }
 
     /// The board root: size, clearance and a stackup summary, then the stackup editor.
@@ -740,9 +746,12 @@ impl App {
     /// - Refusals from the engine are shown in the status line and change nothing.
     ///
     /// # Dependencies
-    /// - crates/engine/src/layout.rs for `layout.rules_for`
-    /// - crates/engine/src/layout.rs for `layout.place_suggest`
-    /// - crates/engine/src/layout.rs for `layout.place_apply`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.rules_for`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.place_suggest`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.place_apply`
     fn place_satellite_by_rule(&mut self, component: u64) {
         let revision = self.revision;
         let (rule, reference, position) = {

@@ -277,8 +277,10 @@ pub(crate) fn dialog_area_rect(ctx: &egui::Context, id: &str) -> Option<egui::Re
     ctx.memory(|m| m.area_rect(egui::Id::new(("pcbcraft-dialog", id))))
 }
 
-/// Center of the leftmost on-screen text shape whose label is exactly `word`
-/// and whose centre passes `keep`.
+/// Center of the painted letters of the leftmost on-screen text shape whose label is
+/// exactly `word` and whose centre passes `keep`. A link that follows other words in a
+/// wrapped row starts indented inside its own galley, so the galley's middle can lie on
+/// the link before it.
 ///
 /// Contract: crates/ui-egui/src/e2e/support.rs
 pub(crate) fn leftmost_painted_text_center_filtered(
@@ -294,13 +296,14 @@ pub(crate) fn leftmost_painted_text_center_filtered(
             if let egui::Shape::Text(text) = &shape.shape
                 && text.galley.text() == word
             {
-                let center = text.pos + text.galley.size() / 2.0;
+                let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                let center = ink.center();
                 if !shape.clip_rect.contains(center) || !keep(center) {
                     continue;
                 }
                 match best {
-                    Some((x, _)) if text.pos.x >= x => {}
-                    _ => best = Some((text.pos.x, center)),
+                    Some((x, _)) if ink.left() >= x => {}
+                    _ => best = Some((ink.left(), center)),
                 }
             }
         }
@@ -1354,6 +1357,15 @@ pub(crate) fn tap_properties_segment(
     count: usize,
 ) -> Result<(), String> {
     let _tall = TallScope::enter();
+    // Lay the tall screen out first: the strip is measured from the last frame.
+    for _ in 0..3 {
+        frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
     tap_segment(ctx, app, group, PROPERTIES_LEFT, f32::INFINITY, slot, count)
 }
 

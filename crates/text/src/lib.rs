@@ -13,7 +13,7 @@ pub mod pseudo;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The English base catalog, embedded so the desktop and browser builds both
 /// carry it.
@@ -26,6 +26,8 @@ const SPANISH_ES: &str = include_str!("../strings/es.txt");
 const GERMAN_DE: &str = include_str!("../strings/de.txt");
 /// The French catalog, shipped in every build.
 const FRENCH_FR: &str = include_str!("../strings/fr.txt");
+/// The Japanese catalog, shipped in every build.
+const JAPANESE_JA: &str = include_str!("../strings/ja.txt");
 /// The Brazilian Portuguese catalog, shipped in every build.
 const PORTUGUESE_PT_BR: &str = include_str!("../strings/pt-BR.txt");
 #[cfg(feature = "fixture")]
@@ -197,11 +199,24 @@ pub struct Language {
 /// - `crates/text/strings/es.txt`
 /// - `crates/text/strings/de.txt`
 /// - `crates/text/strings/fr.txt`
+/// - `crates/text/strings/ja.txt`
 /// - `crates/text/strings/pt-BR.txt`
 /// # Do not
 /// - Do not gate a real translation behind a feature; only the test
 ///   fixtures are optional.
 pub fn shipped_languages() -> Vec<Language> {
+    shipped().to_vec()
+}
+
+/// The list behind [`shipped_languages`], read from the embedded files once.
+/// The Language page and the browser build ask for it on every frame, and each
+/// file holds thousands of lines.
+fn shipped() -> &'static [Language] {
+    static SHIPPED: OnceLock<Vec<Language>> = OnceLock::new();
+    SHIPPED.get_or_init(read_shipped_languages)
+}
+
+fn read_shipped_languages() -> Vec<Language> {
     let mut list = vec![
         Language {
             tag: "en".into(),
@@ -218,6 +233,10 @@ pub fn shipped_languages() -> Vec<Language> {
         Language {
             tag: "fr".into(),
             name: language_name(FRENCH_FR),
+        },
+        Language {
+            tag: "ja".into(),
+            name: language_name(JAPANESE_JA),
         },
         Language {
             tag: "pt-BR".into(),
@@ -306,6 +325,7 @@ fn language_text(tag: &str) -> Option<&'static str> {
         "es" => Some(SPANISH_ES),
         "de" => Some(GERMAN_DE),
         "fr" => Some(FRENCH_FR),
+        "ja" => Some(JAPANESE_JA),
         "pt-BR" => Some(PORTUGUESE_PT_BR),
         #[cfg(feature = "fixture")]
         FIXTURE_FR_TAG => Some(FIXTURE_FR),
@@ -345,6 +365,11 @@ impl Category {
             Category::Many => "many",
             Category::Other => "other",
         }
+    }
+
+    /// True when `suffix` is a CLDR plural key segment (`one`, `other`, ...).
+    pub fn is_suffix(suffix: &str) -> bool {
+        Self::ALL.iter().any(|c| c.suffix() == suffix)
     }
 
     const ALL: [Category; 6] = [
@@ -467,30 +492,59 @@ pub fn plural_categories(tag: &str) -> Vec<Category> {
         .collect()
 }
 
+/// True when a locale file may leave out `key` because it is a CLDR plural
+/// suffix English defines as part of a `{base}.other` family and `tag` does
+/// not use that category. Keys such as `assistant.run.one` stay required
+/// when English has no `{base}.other` form.
+///
+/// # Dependencies
+/// - crates/text/src/lib.rs#plural_categories
+pub fn locale_may_omit_plural_key(tag: &str, key: &str, english: &[(String, String)]) -> bool {
+    let Some((base, suffix)) = key.rsplit_once('.') else {
+        return false;
+    };
+    if !Category::is_suffix(suffix) {
+        return false;
+    }
+    let other = format!("{base}.other");
+    if !english.iter().any(|(k, _)| k == &other) {
+        return false;
+    }
+    !plural_categories(tag).iter().any(|c| c.suffix() == suffix)
+}
+
 /// Problems with the plural keys of a language file, one line each: a base
 /// without `.other`, or a category the language does not use. Keys are the
-/// parsed `(key, value)` pairs.
+/// parsed `(key, value)` pairs. Only `{base}.other` families English defines
+/// are checked; dotted keys such as `assistant.run.one` are ignored.
 ///
 /// # Rules
 /// A translator adds exactly the categories the language needs.
 ///
 /// # Dependencies
-/// [`plural_categories`].
+/// - crates/text/src/lib.rs#plural_categories
+/// - crates/text/src/lib.rs#ENGLISH
+/// - crates/text/src/lib.rs#parse_json
 ///
 /// # Do not
 /// Demand `.few` from every language.
 pub fn plural_problems(tag: &str, entries: &[(String, String)]) -> Vec<String> {
+    let english = parse_json(ENGLISH).0;
     let used = plural_categories(tag);
     let mut bases: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (key, _) in entries {
         if let Some((base, suffix)) = key.rsplit_once('.')
-            && Category::ALL.iter().any(|c| c.suffix() == suffix)
+            && Category::is_suffix(suffix)
         {
             bases.entry(base).or_default().push(suffix);
         }
     }
     let mut out = Vec::new();
     for (base, suffixes) in bases {
+        let other_key = format!("{base}.other");
+        if !english.iter().any(|(k, _)| k == &other_key) {
+            continue;
+        }
         if !suffixes.contains(&"other") {
             out.push(format!("{base}: no `.other` form"));
         }
@@ -930,6 +984,66 @@ pub fn format_length_mm(value_mm: f64, unit: &str) -> String {
     })
 }
 
+/// Factor from millimetres to the project length unit for numeric fields.
+fn length_mm_to_unit_scale(unit: &str) -> f64 {
+    match unit {
+        "mil" => 1.0 / 0.0254,
+        "inch" => 1.0 / 25.4,
+        _ => 1.0,
+    }
+}
+
+/// Catalog key for the short label of a project length unit.
+fn length_unit_label_key(unit: &str) -> &'static str {
+    match unit {
+        "mil" => "unit.mil",
+        "inch" => "unit.inch",
+        _ => "unit.mm",
+    }
+}
+
+/// Convert a length stored in millimetres to the project unit for a drag box.
+///
+/// # Rules
+/// `unit` is the project setting `mm`, `mil` or `inch`. Anything else reads as mm.
+///
+/// # Dependencies
+/// [`length_mm_to_unit_scale`].
+///
+/// # Do not
+/// Round before converting; the stored value is always millimetres.
+pub fn length_mm_to_project(value_mm: f64, unit: &str) -> f64 {
+    value_mm * length_mm_to_unit_scale(unit)
+}
+
+/// Convert a length someone entered in the project unit back to millimetres.
+///
+/// # Rules
+/// Same units as [`length_mm_to_project`].
+pub fn length_project_to_mm(value: f64, unit: &str) -> f64 {
+    value / length_mm_to_unit_scale(unit)
+}
+
+/// Leading-space suffix (` mm`, ` mil`) for a drag box in the active catalog.
+pub fn length_unit_suffix(unit: &str) -> String {
+    format!(" {}", lookup(length_unit_label_key(unit), &[]))
+}
+
+/// Suffix for a length-per-pixel scale (` mm/px`, ` mil/px`).
+pub fn length_per_px_suffix(unit: &str) -> String {
+    if unit == "mm" {
+        format!(" {}", lookup("unit.mm_per_px", &[]))
+    } else {
+        format!(" {}/px", lookup(length_unit_label_key(unit), &[]))
+    }
+}
+
+/// Inclusive drag range in the project unit when limits are stored in millimetres.
+pub fn length_mm_range(min_mm: f64, max_mm: f64, unit: &str) -> std::ops::RangeInclusive<f64> {
+    let scale = length_mm_to_unit_scale(unit);
+    (min_mm * scale)..=(max_mm * scale)
+}
+
 /// Like [`lookup`], but `None` for a key English does not define, and
 /// without reporting it. For keys that are optional by design.
 pub fn lookup_known(key: &str) -> Option<String> {
@@ -1215,6 +1329,188 @@ mod tests {
     }
 
     #[test]
+    fn distributor_key_strings_use_informal_du() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        let steps = german.get("library.dock.source.steps");
+        assert!(
+            steps.contains("erhältst du"),
+            "de.txt library.dock.source.steps should use du: {steps}"
+        );
+        assert!(
+            !steps.contains("erhalten Sie"),
+            "de.txt library.dock.source.steps should not use Sie: {steps}"
+        );
+        let portal = german.get("library.dock.source.portal.tip");
+        assert!(
+            portal.contains("du deinen"),
+            "de.txt library.dock.source.portal.tip should use du/deinen: {portal}"
+        );
+        let need_all = german.get("library.dock.source.need_all");
+        assert!(
+            need_all.starts_with("Fülle"),
+            "de.txt library.dock.source.need_all should use informal Fülle: {need_all}"
+        );
+        let cors = german.get("library.dock.source.server_cors");
+        assert!(
+            cors.starts_with("Dein Server"),
+            "de.txt library.dock.source.server_cors should use Dein Server: {cors}"
+        );
+        assert!(
+            cors.contains("Verwende"),
+            "de.txt library.dock.source.server_cors should use Verwende: {cors}"
+        );
+    }
+
+    #[test]
+    fn de_txt_has_no_formal_reader_address() {
+        const BANNED: [&str; 50] = [
+            "Wählen Sie",
+            "Öffnen Sie",
+            "Geben Sie",
+            "Drücken Sie",
+            "Füllen Sie",
+            "Verwenden Sie",
+            "Speichern Sie",
+            "Klicken Sie",
+            "Legen Sie",
+            "Prüfen Sie",
+            "Beenden Sie",
+            "Benennen Sie",
+            "Entscheiden Sie",
+            "Gehen Sie",
+            "erhalten Sie",
+            "weisen Sie",
+            "laden Sie",
+            "finden Sie",
+            "können Sie",
+            "bis Sie ",
+            "wenn Sie ",
+            "damit Sie ",
+            "nachdem Sie ",
+            "dass Sie ",
+            "bevor Sie ",
+            "Sie aufgehört",
+            "kann Sie mit",
+            "Sie eine wählen",
+            "Sie behalten die Kontrolle",
+            "finden Sie immer",
+            "Sie bereit sind",
+            "Sie Ihren",
+            "Sie ihm in",
+            "Sie in die Platine",
+            "Sie den aus",
+            "Sie gerade erstellen",
+            "Sie können auch",
+            "Sie sehen sie",
+            "Ihre Position",
+            "Ihren Fortschritt",
+            "Ihre Messung",
+            "Ihr Kupfer",
+            "Ihr Server",
+            "Ihre Platine",
+            "Ihrem Profilordner",
+            "Ihrem Cloud-Konto",
+            "Ihren anderen Einstellungen",
+            "Ihre eigenen Einstellungen",
+            "Ihre letzte Sitzung",
+            "Ihrem Computer",
+        ];
+        for (key, value) in parse(GERMAN_DE).0 {
+            for token in BANNED {
+                assert!(
+                    !value.contains(token),
+                    "de.txt key {key} still uses formal reader address ({token})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn third_person_sie_and_ihr_still_correct() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        assert!(
+            german
+                .get("library.library_editor.delete_graphic.tip")
+                .contains("Sie ändert nur"),
+            "de.txt delete_graphic.tip should keep third-person Sie for the graphic"
+        );
+        assert!(
+            german
+                .get("schematic.pages.remove.tip")
+                .contains("Ihre Bauteile wandern"),
+            "de.txt schematic.pages.remove.tip should keep Ihre for the page parts"
+        );
+        assert!(
+            german
+                .get("settings.project.classes.remove.tip")
+                .contains("Ihre Netze folgen"),
+            "de.txt classes.remove.tip should keep Ihre for class nets"
+        );
+        assert!(
+            german
+                .get("layer.sub.help")
+                .contains("Ihr physikalischer Eintrag"),
+            "de.txt layer.sub.help should keep Ihr for the sub-layer entry"
+        );
+        assert!(
+            german
+                .get("analyze.entry.placement.tip")
+                .contains("Sie haben noch keine eigene Seite"),
+            "de.txt analyze.entry.placement.tip should keep Sie for placement checks"
+        );
+        assert!(
+            german
+                .get("assistant.undo.body")
+                .contains("Sie sind ein Rückgängig-Schritt"),
+            "de.txt assistant.undo.body should keep Sie for the assistant changes"
+        );
+        assert!(
+            german
+                .get("agents.access.allow.hint")
+                .contains("Sie bearbeiten den offenen Entwurf"),
+            "de.txt agents.access.allow.hint should keep Sie for the agents"
+        );
+    }
+
+    #[test]
+    fn verb_forms_match_informal_du() {
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        assert_eq!(
+            german.get("library.dock.source.steps"),
+            "So erhältst du einen Schlüssel"
+        );
+        assert_eq!(
+            german.get("library.dock.source.need_all"),
+            "Fülle zuerst alle Felder dieser Karte aus."
+        );
+        let portal = german.get("library.dock.source.portal.tip");
+        assert!(
+            portal.contains("erstellst"),
+            "portal.tip should use du verb erstellst: {portal}"
+        );
+    }
+
+    #[test]
+    fn placeholders_name_and_query_unchanged() {
+        let english = Catalog::english();
+        let german = Catalog::english().with_language("de", GERMAN_DE);
+        for key in [
+            "library.dock.source.nothing_stored",
+            "library.dock.source.steps",
+            "library.dock.source.portal.tip",
+            "library.dock.source.server_cors",
+        ] {
+            let base = english.get(key);
+            let translated = german.get(key);
+            assert_eq!(
+                placeholders(&base),
+                placeholders(&translated),
+                "de.txt keeps placeholders for {key}"
+            );
+        }
+    }
+
+    #[test]
     fn loading_german_swaps_menu_labels_and_keeps_placeholders() {
         let english = Catalog::english();
         let german = Catalog::english().with_language("de", GERMAN_DE);
@@ -1363,6 +1659,46 @@ mod tests {
     }
 
     #[test]
+    fn loading_japanese_swaps_menu_labels_and_keeps_placeholders() {
+        let english = Catalog::english();
+        let japanese = Catalog::english().with_language("ja", JAPANESE_JA);
+        assert_eq!(english.get("menu.file"), "File");
+        assert_ne!(japanese.get("menu.file"), english.get("menu.file"));
+        assert_eq!(japanese.get("language.name"), "日本語");
+        assert_eq!(match_locale("ja_JP.UTF-8"), "ja");
+        for (key, value) in parse(JAPANESE_JA).0 {
+            let base = english.get(&key);
+            assert_eq!(
+                placeholders(&base),
+                placeholders(&value),
+                "ja.txt keeps the placeholders of {key}"
+            );
+        }
+        assert_eq!(plural_category("ja", 1), Category::Other);
+        assert_eq!(japanese.plural("cmp.count", 1), "1 部品");
+        assert_eq!(japanese.plural("cmp.count", 7), "7 部品");
+    }
+
+    #[test]
+    fn dotted_suffix_keys_stay_required_without_an_english_other_form() {
+        let english = parse_json(ENGLISH).0;
+        assert!(!locale_may_omit_plural_key(
+            "ja",
+            "assistant.run.one",
+            &english
+        ));
+        assert!(locale_may_omit_plural_key("ja", "cmp.count.one", &english));
+    }
+
+    #[test]
+    fn japanese_plural_keys_use_only_other() {
+        let entries = parse(JAPANESE_JA).0;
+        assert!(plural_problems("ja", &entries).is_empty());
+        assert!(entries.iter().any(|(k, _)| k == "cmp.count.other"));
+        assert!(!entries.iter().any(|(k, _)| k == "cmp.count.one"));
+    }
+
+    #[test]
     fn loading_brazilian_portuguese_swaps_menu_labels_and_keeps_placeholders() {
         let english = Catalog::english();
         let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
@@ -1411,6 +1747,8 @@ mod tests {
             "almofadas",
             "buraco",
             "buracos",
+            "solucionador",
+            "solucionadores",
         ];
         for (key, value) in parse(PORTUGUESE_PT_BR).0 {
             // A letter pair after a hyphen is a Portuguese pronoun, as in `conectá-los`.
@@ -1421,6 +1759,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn unnatural_wording_and_bad_terms_are_fixed_in_pt_br_txt() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("mixed_line.net_sentence"),
+            "A rede {name} se conecta aqui"
+        );
+        let board = portuguese.get("empty.board");
+        assert!(
+            board.contains("peças na placa"),
+            "empty.board should describe parts on the board: {board}"
+        );
+        assert!(
+            !board.contains("encapsulamentos na placa"),
+            "empty.board should not say encapsulamentos on the board: {board}"
+        );
+        for key in ["analyze.pdn.curve.message", "analyze.pdn.step.message"] {
+            let value = portuguese.get(key);
+            assert!(
+                value.contains("solver"),
+                "pt-BR.txt key {key} should keep the solver loanword: {value}"
+            );
+        }
+        assert_eq!(
+            portuguese.get("settings.settings_tab.drill_map"),
+            "Mapa de furação"
+        );
+    }
+
+    #[test]
+    fn brazilian_portuguese_decoupling_limit_strings_use_domain_terms() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("rules.fab.decoupling_limit"),
+            "Limite de distância de desacoplamento"
+        );
+        let tip = portuguese.get("rules.fab.decoupling_limit.tip");
+        assert!(
+            tip.contains("alimentação") && tip.contains("capacitor"),
+            "pt-BR.txt decoupling_limit.tip should name power pin and capacitor: {tip}"
+        );
+        let clear_tip = portuguese.get("rules.fab.decoupling_limit.clear.tip");
+        assert!(
+            clear_tip.contains("desacoplamento"),
+            "pt-BR.txt decoupling_limit.clear.tip should name decoupling: {clear_tip}"
+        );
     }
 
     #[test]
@@ -1662,6 +2048,15 @@ mod tests {
         assert_eq!(de.plural("cmp.count", 1), "1 part");
         let ru = Catalog::english().with_language("ru", text);
         assert_eq!(ru.plural("cmp.count", 5), "5 Teile");
+    }
+
+    #[test]
+    fn length_fields_convert_between_mm_and_mils() {
+        let ten_mil = length_mm_to_project(0.254, "mil");
+        assert!((ten_mil - 10.0).abs() < 1e-9);
+        assert!((length_project_to_mm(ten_mil, "mil") - 0.254).abs() < 1e-9);
+        let suffix = length_unit_suffix("mil");
+        assert!(suffix.ends_with("mil"));
     }
 
     #[test]

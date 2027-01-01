@@ -6,8 +6,10 @@
 //! - Visibility and locks are view state in `Preferences::hidden_layers` and `TreeView::locked`, named by `layers_tree::page_row_name`.
 //!
 //! # Dependencies
-//! - crates/engine/src/lib.rs for `schematic.set_page_setting`
-//! - crates/engine/src/lib.rs for `label.place`
+//! - crates/engine/src/lib.rs
+//! - `schematic.set_page_setting`
+//! - crates/engine/src/lib.rs
+//! - `label.place`
 //! - crates/ui-egui/src/layers_tree.rs (`sheet_row_of`, `page_row_name`)
 //! - crates/ui-egui/src/ui_kit/form_row.rs
 //! - crates/ui-egui/src/ui_kit/section.rs

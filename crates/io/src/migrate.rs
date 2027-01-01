@@ -25,8 +25,10 @@ type Step = (u32, fn(Value) -> Result<Value, String>);
 /// project wrote. Version 2 makes the board outline always present: a board
 /// that was a plain width and height gets the rectangle outline of that size.
 /// Version 3 changes how footprints are placed; its geometry is rewritten by
-/// `orientation::upgrade` on the typed document.
-const STEPS: &[Step] = &[(1, rectangle_outline_step), (2, Ok)];
+/// `orientation::upgrade` on the typed document. Version 4 normalizes bottom-mount
+/// footprint artwork on load when the file was still at version 3
+/// (`Project::migrate_bottom_footprint_board_graphics` in `parse_project`).
+const STEPS: &[Step] = &[(1, rectangle_outline_step), (2, Ok), (3, Ok)];
 
 /// Version 1 to 2: a board with no outline gets a rectangle outline built from
 /// its width and height, so the shape is the definition of the board.
@@ -117,6 +119,9 @@ pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
         serde_json::from_value(migrate(value)?).map_err(|e| e.to_string())?;
     if written.is_some_and(|v| v < 3) {
         crate::orientation::upgrade(&mut project);
+    }
+    if written.is_some_and(|v| v < 4) {
+        project.migrate_bottom_footprint_board_graphics();
     }
     Ok(project)
 }

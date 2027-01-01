@@ -355,10 +355,13 @@ impl App {
     /// # Rules
     /// - `known` is the footprint list before the command; only newer ids flip.
     /// - Does nothing unless the active routing layer is the bottom.
+    /// - Restores the selection after flips so a new component stays selected.
+    /// - Reloads the property fields after that restore so X/Y match the component.
     pub(crate) fn adopt_active_layer(&mut self, known: &std::collections::BTreeSet<Id>) {
         if !self.route_on_bottom() {
             return;
         }
+        let keep = self.selected;
         let fresh: Vec<Id> = self
             .project
             .board
@@ -369,6 +372,10 @@ impl App {
             .collect();
         for id in fresh {
             self.run("footprint.flip", json!({"id": id}));
+        }
+        if let Some(id) = keep {
+            self.selected = Some(id);
+            self.load_properties();
         }
     }
 }

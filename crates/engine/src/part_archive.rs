@@ -83,14 +83,7 @@ fn bytes_of(a: &ArchiveParams) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn notice(a: &ArchiveParams, what: &str) -> Result<String, Error> {
-    if let Some(typed) = a.notice.as_deref().map(str::trim) {
-        return if typed.is_empty() || typed.len() > 1024 {
-            Err(invalid("notice must be 1 to 1024 bytes"))
-        } else {
-            Ok(typed.to_owned())
-        };
-    }
+fn default_notice(a: &ArchiveParams, what: &str) -> Result<String, Error> {
     let from = match &a.service {
         Some(id) => {
             part_service(id)
@@ -104,6 +97,27 @@ fn notice(a: &ArchiveParams, what: &str) -> Result<String, Error> {
     Ok(format!(
         "{part}: downloaded by hand from {from}. Check the service's terms before sharing its files."
     ))
+}
+
+fn notice(a: &ArchiveParams, what: &str) -> Result<String, Error> {
+    if let Some(raw) = a.notice.as_deref() {
+        let typed = raw.trim();
+        if typed.is_empty() || typed.len() > 1024 {
+            return Err(invalid("notice must be 1 to 1024 bytes"));
+        }
+        if a.service.is_some() {
+            let base = default_notice(a, what)?;
+            let combined = format!("{base} {typed}");
+            if combined.len() > 1024 {
+                return Err(invalid("notice must be 1 to 1024 bytes"));
+            }
+            Ok(combined)
+        } else {
+            Ok(typed.to_owned())
+        }
+    } else {
+        default_notice(a, what)
+    }
 }
 
 /// The STEP file as the compact model a footprint carries.

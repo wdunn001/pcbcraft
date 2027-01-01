@@ -43,7 +43,8 @@ use crate::{
 /// - `Files` keys are relative names; the map order is the hash order.
 ///
 /// # Dependencies
-/// - `crates/engine/src/artifacts.rs` encodes it for `artifact.generate`.
+/// - crates/engine/src/artifacts.rs
+/// - `artifact.generate`
 ///
 /// # Do not
 /// - Put absolute paths or `..` segments in `Files` keys.
@@ -1076,15 +1077,19 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         };
-        let out = generate(&project, &artifact)?;
+        // The mask, paste, silk and drill map files are stamped from the clock, so
+        // pin it: the two exports must not straddle a second. The pinned time is
+        // not the package date, so a job, copper or outline file stamped from the
+        // clock instead of the package date still fails here.
+        let (out, expected) = crate::with_fixed_clock(1_800_000_000, || {
+            let out = generate(&project, &artifact)?;
+            let expected = crate::gerber_files_at(&project, PACKAGE_CREATION_DATE)?;
+            Ok::<_, String>((out, expected))
+        })?;
         let GeneratedOutput::Files(map) = out else {
             return Err("expected a file map".into());
         };
-        // A package is dated with the fixed package date so its hash is stable.
-        assert_eq!(
-            map,
-            crate::gerber_files_at(&project, PACKAGE_CREATION_DATE)?
-        );
+        assert_eq!(map, expected);
         Ok(())
     }
 
@@ -1789,6 +1794,23 @@ mod generate_tests {
 
     const SNAPMAKER_A350T: &str = "snapmaker-2-a350t-200w-cnc";
 
+    /// Isolation `check_bounds` names a coordinate pair; finalize uses axis and line number instead.
+    const ISOLATION_OUTSIDE_WORK_AREA: &str = "is outside the machine work area";
+    /// Outline writer refuses before Snapmaker finalize runs on the text.
+    const OUTLINE_EXCEEDS_WORK_AREA: &str = "outline exceeds the machine work area";
+
+    fn snapmaker_isolation_work_area_refusal(err: &str) -> bool {
+        err.contains("coordinate") && err.contains(ISOLATION_OUTSIDE_WORK_AREA)
+    }
+
+    fn snapmaker_outline_work_area_refusal(err: &str) -> bool {
+        err.contains(OUTLINE_EXCEEDS_WORK_AREA)
+    }
+
+    fn snapmaker_drill_work_area_refusal(err: &str) -> bool {
+        err.contains("on line") && err.contains("work area of profile")
+    }
+
     fn outline_without_profile_artifact(settings: serde_json::Value) -> Artifact {
         Artifact {
             id: 1,
@@ -2227,8 +2249,7 @@ mod generate_tests {
         Ok(())
     }
 
-    #[test]
-    fn snapmaker_outline_artifact_refuses_board_larger_than_work_area() -> Result<(), String> {
+    fn snapmaker_outline_board_larger_than_work_area_err() -> Result<String, String> {
         let mut project = Project::default();
         project.board.width = 100.0;
         project.board.height = 340.0;
@@ -2248,13 +2269,15 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         };
-        let err = generate(&project, &artifact)
+        generate(&project, &artifact)
             .err()
-            .ok_or("expected refusal")?;
-        assert!(
-            err.contains("work area") || err.contains("outside"),
-            "{err}"
-        );
+            .ok_or("expected refusal".into())
+    }
+
+    #[test]
+    fn snapmaker_outline_artifact_refuses_board_larger_than_work_area() -> Result<(), String> {
+        let err = snapmaker_outline_board_larger_than_work_area_err()?;
+        assert!(snapmaker_outline_work_area_refusal(&err), "{err}");
         Ok(())
     }
 
@@ -2345,8 +2368,7 @@ mod generate_tests {
         Ok(())
     }
 
-    #[test]
-    fn snapmaker_isolation_artifact_refuses_path_outside_work_area() -> Result<(), String> {
+    fn snapmaker_isolation_path_outside_work_area_err() -> Result<String, String> {
         let mut project = track_project_for_isolation();
         project.board.width = 350.0;
         project.board.tracks[0].start = pcbcraft_geom::Point::new(300.0, 10.0);
@@ -2366,18 +2388,19 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         };
-        let err = generate(&project, &artifact)
+        generate(&project, &artifact)
             .err()
-            .ok_or("expected refusal")?;
-        assert!(
-            err.contains("work area") || err.contains("outside"),
-            "{err}"
-        );
-        Ok(())
+            .ok_or("expected refusal".into())
     }
 
     #[test]
-    fn snapmaker_drill_artifact_refuses_hole_outside_work_area() -> Result<(), String> {
+    fn snapmaker_isolation_artifact_refuses_path_outside_work_area() -> Result<(), String> {
+        let err = snapmaker_isolation_path_outside_work_area_err()?;
+        assert!(snapmaker_isolation_work_area_refusal(&err), "{err}");
+        Ok(())
+    }
+
+    fn snapmaker_drill_hole_outside_work_area_err() -> Result<String, String> {
         let mut project = snapmaker_drill_project()?;
         // Mounting holes need larger bits than the single tool in settings; only the via is past reach.
         project.board.holes.clear();
@@ -2396,13 +2419,79 @@ mod generate_tests {
             generated_hash: None,
             job: None,
         };
-        let err = generate(&project, &artifact)
+        generate(&project, &artifact)
             .err()
-            .ok_or("expected refusal")?;
-        assert!(
-            err.contains("work area") || err.contains("outside"),
-            "{err}"
+            .ok_or("expected refusal".into())
+    }
+
+    #[test]
+    fn snapmaker_drill_artifact_refuses_hole_outside_work_area() -> Result<(), String> {
+        let err = snapmaker_drill_hole_outside_work_area_err()?;
+        assert!(snapmaker_drill_work_area_refusal(&err), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn each_snapmaker_refusal_test_uses_unique_expected_wording() -> Result<(), String> {
+        let needles = [
+            ("isolation", ISOLATION_OUTSIDE_WORK_AREA),
+            ("outline", OUTLINE_EXCEEDS_WORK_AREA),
+            ("drill finalize", "work area of profile"),
+        ];
+        for (i, (name_a, needle_a)) in needles.iter().enumerate() {
+            for (name_b, needle_b) in needles.iter().skip(i + 1) {
+                if needle_a == needle_b {
+                    return Err(format!("{name_a} and {name_b} share the same needle"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn no_snapmaker_work_area_test_accepts_work_area_or_outside_alone() -> Result<(), String> {
+        let src = include_str!("generate.rs");
+        let loose = [r#"err.contains("work area")"#, r#"err.contains("outside")"#].join(" || ");
+        if src.contains(&loose) {
+            return Err("work area tests still use a loose OR assertion".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn isolation_refusal_test_fails_when_drill_or_finish_check_refused() -> Result<(), String> {
+        let drill_finalize = format!(
+            "X 350 mm on line 42 is outside the 0 to 320 mm work area of profile {SNAPMAKER_A350T}"
         );
+        if snapmaker_isolation_work_area_refusal(&drill_finalize) {
+            return Err("drill finalize text must not pass the isolation needle".into());
+        }
+        if snapmaker_isolation_work_area_refusal(OUTLINE_EXCEEDS_WORK_AREA) {
+            return Err("outline text must not pass the isolation needle".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn drill_refusal_test_fails_when_isolation_or_finish_check_refused() -> Result<(), String> {
+        let isolation = "coordinate (330.000, 10.000) is outside the machine work area";
+        if snapmaker_drill_work_area_refusal(isolation) {
+            return Err("isolation text must not pass the drill needle".into());
+        }
+        if snapmaker_drill_work_area_refusal(OUTLINE_EXCEEDS_WORK_AREA) {
+            return Err("outline text must not pass the drill needle".into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn snapmaker_work_area_refusal_tests_pass_in_generate_rs() -> Result<(), String> {
+        let iso = snapmaker_isolation_path_outside_work_area_err()?;
+        assert!(snapmaker_isolation_work_area_refusal(&iso), "{iso}");
+        let drill = snapmaker_drill_hole_outside_work_area_err()?;
+        assert!(snapmaker_drill_work_area_refusal(&drill), "{drill}");
+        let outline = snapmaker_outline_board_larger_than_work_area_err()?;
+        assert!(snapmaker_outline_work_area_refusal(&outline), "{outline}");
         Ok(())
     }
 

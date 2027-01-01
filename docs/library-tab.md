@@ -345,6 +345,8 @@ You download the archive there with your own account, then import the ZIP:
 drop it on the Library tab, or use File, Import.
 One import adds the symbol, the footprint and the 3D model, and one undo takes them back.
 The app keeps a note of the source with the project library.
+If you clicked a service's link before the import, the note names that service and the part number you searched for.
+The click counts for one import only; opening another project or closing the placing dialog also forgets it.
 
 | Service | What works | Why |
 | --- | --- | --- |

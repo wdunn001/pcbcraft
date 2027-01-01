@@ -713,10 +713,16 @@ fn a_newcomer_sets_up_a_four_layer_board_with_the_wizard() -> Result<(), String>
     type_into(&ctx, &mut app, "spinbutton:Height", "50")?;
     authoring::tests::tap(&ctx, &mut app, "Next")?;
     settled(&ctx, &mut app);
-    for _ in 0..2 {
-        authoring::tests::tap(&ctx, &mut app, "Next")?;
-        settled(&ctx, &mut app);
-    }
+    authoring::tests::tap(&ctx, &mut app, "Four layers")?;
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
+    super::support::tap_id(&ctx, &mut app, "combobox:Fabrication preset")?;
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "JLCPCB 1-2L")?;
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
     type_into(&ctx, &mut app, "spinbutton:Clearance", "0.33")?;
     type_into(&ctx, &mut app, "spinbutton:Track width", "0.42")?;
     for _ in 0..2 {
@@ -801,6 +807,52 @@ fn a_newcomer_skips_the_design_setup_wizard_without_changing_the_board() -> Resu
             && app.project.board.layer_records.len() == layers
             && app.project.net_classes.len() == classes,
         "skip leaves the design unchanged: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_opening_setup_wizard_on_two_layer_board() -> Result<(), String> {
+    let mut app = fresh();
+    app.home_open = true;
+    app.preferences.setup_wizard_seen = true;
+    assert_eq!(
+        app.project.copper_layer_count(),
+        2,
+        "a new design starts as a two layer board"
+    );
+    let layers_before = app.project.board.layer_records.clone();
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    authoring::tests::tap(&ctx, &mut app, "Design setup wizard")?;
+    settled(&ctx, &mut app);
+    assert!(
+        app.setup_wizard.open,
+        "the wizard should open on a two layer board: {}",
+        app.message
+    );
+    authoring::tests::tap(&ctx, &mut app, "Next")?;
+    settled(&ctx, &mut app);
+    assert!(
+        !app.setup_wizard.is_four_layer_draft(),
+        "the layers step should select two layers on a two layer board"
+    );
+    for _ in 0..4 {
+        authoring::tests::tap(&ctx, &mut app, "Next")?;
+        settled(&ctx, &mut app);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Finish")?;
+    settled(&ctx, &mut app);
+    assert_eq!(
+        app.project.board.layer_records, layers_before,
+        "finishing without layer edits should keep the stack: {}",
+        app.message
+    );
+    assert_eq!(
+        app.project.copper_layer_count(),
+        2,
+        "the board should stay two layers: {}",
         app.message
     );
     Ok(())

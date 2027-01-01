@@ -511,6 +511,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
         g.cmd("pins.set_all_no_connect", json!({"component": id}))?;
     }
     let made = schematic::draw(g, &sheet_ids)?;
+    schematic::drop_stale_pin_labels(g)?;
     schematic::check_pages(g, &sheet_ids, &made)?;
     let wiring = pcbcraft_doc::schematic_wiring_breaks(&g.s.project);
     if !wiring.is_empty() {
@@ -767,7 +768,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xb551_92fd_f336_b5a0, 107_186),
+            (0x869e_6aca_56c6_112b, 107_217),
             "the schematic drawing changed the board"
         );
         Ok(())

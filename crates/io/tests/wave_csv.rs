@@ -24,6 +24,40 @@ fn set(times: &[f64], volts: &[f64], amps: &[f64]) -> Result<WaveSet, String> {
     Ok(waves)
 }
 
+fn assert_waves_match(want: &WaveSet, got: &WaveSet) -> Result<(), String> {
+    if want.waves().len() != got.waves().len() {
+        return Err(format!(
+            "expected {} waveforms, got {}",
+            want.waves().len(),
+            got.waves().len()
+        ));
+    }
+    for (before, after) in want.waves().iter().zip(got.waves()) {
+        if before.name() != after.name() || before.unit() != after.unit() {
+            return Err(format!(
+                "{} ({}) came back as {} ({})",
+                before.name(),
+                before.unit(),
+                after.name(),
+                after.unit()
+            ));
+        }
+        if after.values().len() != before.values().len() {
+            return Err(format!("{} rows", after.values().len()));
+        }
+        for (k, (want_val, got_val)) in before.values().iter().zip(after.values()).enumerate() {
+            let time = after.time(k).unwrap_or(f64::NAN);
+            let want_time = before.time(k).unwrap_or(f64::NAN);
+            if (got_val - want_val).abs() > ROUNDTRIP_REL_EPS * want_val.abs()
+                || (time - want_time).abs() > ROUNDTRIP_REL_EPS * want_time.abs()
+            {
+                return Err(format!("row {k}: {time} {got_val}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn csv_golden_two_series() -> Result<(), String> {
     let waves = set(&[0.0, 1e-3], &[0.0, 5.0], &[0.0, -5e-3])?;
@@ -60,6 +94,40 @@ fn csv_roundtrip_1000_rows() -> Result<(), String> {
                 return Err(format!("row {k}: {time} {got}"));
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn crlf_line_endings_preserve_names_units_and_samples() -> Result<(), String> {
+    let waves = set(&[0.0, 1e-3], &[0.0, 5.0], &[0.0, -5e-3])?;
+    let lf = write_wave_csv(&waves)?;
+    let crlf = lf.replace('\n', "\r\n");
+    assert_waves_match(&waves, &read_wave_csv(&crlf)?)
+}
+
+#[test]
+fn lone_cr_line_endings_preserve_names_units_and_samples() -> Result<(), String> {
+    let waves = set(&[0.0, 1e-3], &[0.0, 5.0], &[0.0, -5e-3])?;
+    let lf = write_wave_csv(&waves)?;
+    let lone_cr = lf.replace('\n', "\r");
+    assert_waves_match(&waves, &read_wave_csv(&lone_cr)?)
+}
+
+#[test]
+fn round_trip_name_with_quote_and_line_break_is_unchanged() -> Result<(), String> {
+    let name = "ch\"annel\nrow";
+    let mut waves = WaveSet::default();
+    waves.push(Waveform::listed(
+        name,
+        "V",
+        vec![0.0, 1e-3],
+        vec![0.0, 2.5],
+    )?)?;
+    let read = read_wave_csv(&write_wave_csv(&waves)?)?;
+    let got = read.waves().first().ok_or("one waveform was written")?;
+    if got.name() != name {
+        return Err(format!("name came back as {}", got.name()));
     }
     Ok(())
 }

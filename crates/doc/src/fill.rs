@@ -844,20 +844,13 @@ fn pad_disc_overlaps_zone(at: Point, radius: f64, zone: &CopperZone) -> bool {
     !poly::intersect(std::slice::from_ref(&pad), &zone_piece).is_empty()
 }
 
-/// Whether a plated pad or via is tied to copper on `layer`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlatedConnectKind {
-    Pad,
-    Via,
-}
-
+/// Whether a plated via is tied to same-net copper on `layer`.
 pub fn plated_item_connected_on_layer(
     project: &Project,
     net: Id,
     at: Point,
     contact_radius: f64,
     layer: Layer,
-    kind: PlatedConnectKind,
 ) -> bool {
     let reach = contact_radius + LAYER_CONNECT_EPS;
     for track in project
@@ -881,12 +874,7 @@ pub fn plated_item_connected_on_layer(
         .iter()
         .filter(|z| z.layer == layer && z.net == net && z.filled)
     {
-        let settings = zone.pour_settings();
-        let connect = match kind {
-            PlatedConnectKind::Pad => settings.pad_connect,
-            PlatedConnectKind::Via => settings.via_connect,
-        };
-        if connect == ZoneConnect::None {
+        if zone.pour_settings().via_connect == ZoneConnect::None {
             continue;
         }
         if pad_disc_overlaps_zone(at, contact_radius, zone) {
@@ -898,7 +886,7 @@ pub fn plated_item_connected_on_layer(
             continue;
         }
         // A via is not tied to the layer by its own barrel.
-        if kind == PlatedConnectKind::Via && at.distance(via.position) < 1e-9 {
+        if at.distance(via.position) < 1e-9 {
             continue;
         }
         if at.distance(via.position) <= reach + via.diameter / 2.0 {
