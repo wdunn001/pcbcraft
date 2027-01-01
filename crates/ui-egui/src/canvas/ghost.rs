@@ -290,16 +290,36 @@ impl App {
                     stroke,
                 );
             }
-            GhostKind::Cutout => {
-                if pcbcraft_geom::positive(self.cutout_radius) {
-                    painter.circle_stroke(spot, self.cutout_radius as f32 * camera.zoom, stroke);
-                }
-            }
+            GhostKind::Cutout => self.paint_cutout_pointer(painter, spot, camera, stroke),
         }
     }
 }
 
 impl App {
+    /// The Cutout tool's pointer: a crosshair for the exact point, a mark on the
+    /// snapped spot and a scissors badge. A circle is the one shape one click
+    /// cuts, so only it is outlined here; the others preview from their first
+    /// click.
+    fn paint_cutout_pointer(
+        &self,
+        painter: &egui::Painter,
+        spot: egui::Pos2,
+        camera: Camera,
+        stroke: Stroke,
+    ) {
+        painter.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        for arm in [Vec2::new(4.0, 0.0), Vec2::new(0.0, 4.0)] {
+            painter.line_segment([spot - arm, spot + arm], stroke);
+        }
+        let badge = Rect::from_min_size(spot + Vec2::splat(9.0), Vec2::splat(16.0));
+        crate::icons::paint_icon(painter, badge, "scissors", self.accent());
+        if self.cutout_ui.kind == crate::cutout_edit::CutoutKind::Circle
+            && pcbcraft_geom::positive(self.cutout_radius)
+        {
+            painter.circle_stroke(spot, self.cutout_radius as f32 * camera.zoom, stroke);
+        }
+    }
+
     /// The translucent colour every ghost is painted in.
     pub(crate) fn ghost_tint(&self) -> Color32 {
         self.accent().gamma_multiply(0.6)

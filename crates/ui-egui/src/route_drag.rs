@@ -62,6 +62,18 @@ impl RouteEnd {
         }
     }
 
+    /// A pad reference for `track.route_pair`, with `near` when this end named it.
+    fn pad_ref(footprint: Id, pad: &str, pick: &RouteEnd) -> Value {
+        let mut value = json!({"footprint": footprint, "pad": pad});
+        if let RouteEnd::Pad(id, number, near) = pick
+            && id == &footprint
+            && number == pad
+        {
+            value["near"] = json!({"x": near.x, "y": near.y});
+        }
+        value
+    }
+
     /// The net this end sits on, for finding the pads worth landing on.
     ///
     /// A via carries its net. A pad has to be looked up, since the net lives on
@@ -205,9 +217,9 @@ impl App {
             self.run(
                 "track.route_pair",
                 json!({
-                    "from_p":{"footprint":from_id,"pad":from_pad},
+                    "from_p": RouteEnd::pad_ref(from_id, from_pad, from),
                     "from_n":{"footprint":from_id,"pad":mate_from},
-                    "to_p":{"footprint":to_id,"pad":to_pad},
+                    "to_p": RouteEnd::pad_ref(to_id, to_pad, to),
                     "to_n":{"footprint":to_id,"pad":mate_to},
                     "layer":self.route_layer_param(),
                     "mode":mode,

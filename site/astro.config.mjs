@@ -53,6 +53,7 @@ export default defineConfig({
         { label: 'How to', items: [{ autogenerate: { directory: 'docs/howto' } }] },
         { label: 'Reference', items: [{ autogenerate: { directory: 'docs/reference' } }] },
         { label: 'Connect and extend', items: [{ autogenerate: { directory: 'docs/connect' } }] },
+        { label: 'Contributing', items: [{ autogenerate: { directory: 'docs/contributing' } }] },
       ],
     }),
   ],

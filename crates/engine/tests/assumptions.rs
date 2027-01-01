@@ -1,7 +1,7 @@
 //! Assumption register commands (issue #1306).
 
 use pcbcraft_doc::{AssumptionAuthor, Project};
-use pcbcraft_engine::{Error, Session, SessionActor};
+use pcbcraft_engine::{Error, Session, SessionActor, commands};
 use pcbcraft_publication::{PrivacyOptions, scan_assumption_sources, strip_assumption_sources};
 use serde_json::json;
 
@@ -402,5 +402,30 @@ fn pin_map_verify_accepts_a_typical_map() -> Result<(), String> {
         .execute("assumption.list", json!({}), None)
         .map_err(|e| e.to_string())?;
     assert_eq!(list["result"]["records"][0]["state"], "verified");
+    Ok(())
+}
+
+#[test]
+fn verify_command_description_refuses_agent_and_accepts_other_callers() -> Result<(), String> {
+    let description = commands()
+        .into_iter()
+        .find(|spec| spec.id == "assumption.verify")
+        .ok_or("assumption.verify is not registered")?
+        .description;
+    if description.contains("verified by the app person") {
+        return Err(format!(
+            "description must not say only the app person can verify: {description}"
+        ));
+    }
+    if !description.contains("refused for the agent actor") {
+        return Err(format!(
+            "description must refuse the agent actor: {description}"
+        ));
+    }
+    if !description.contains("other callers accepted") {
+        return Err(format!(
+            "description must say other callers are accepted: {description}"
+        ));
+    }
     Ok(())
 }

@@ -1,3 +1,4 @@
+use pcbcraft_doc::MAX_EMBEDDED_TOML;
 use pcbcraft_engine::{Command, Error, Session, user_config::UserConfig};
 use pcbcraft_io::{interface_profile_from_toml, interface_profile_to_toml};
 use serde_json::{Value, json};
@@ -22,6 +23,22 @@ name = "Lab"
 clearance = 0.2
 width = 0.2
 patterns = ["LAB_*"]
+"#;
+
+const TX_PAIR_PROFILE: &str = r#"
+schema = 1
+
+[profile]
+id = "lab-test-tx-pair"
+name = "Lab TX pair"
+category = "test"
+summary = "Differential pair with short leg names for prefix matching tests."
+
+[[pair]]
+name = "TX"
+net_p = "TXP"
+net_n = "TXN"
+gap = 0.2
 "#;
 
 fn missing() -> Error {
@@ -422,6 +439,68 @@ fn profile_apply_limits_override_is_one_undo_step() -> Result<(), Error> {
 }
 
 #[test]
+fn prefixed_nets_and_nets_override_show_pair_in_preview() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    let plan = s.profile_preview(&json!({
+        "id": "lab-test-tx-pair",
+        "nets_override": ["BUS_TXP", "BUS_TXN"],
+    }))?;
+    let pairs = plan["pairs"].as_array().ok_or_else(missing)?;
+    assert_eq!(
+        pairs.len(),
+        1,
+        "prefixed board nets still preview the TX differential pair"
+    );
+    assert!(
+        pairs[0]["missing"].as_array().is_some_and(|m| m.is_empty()),
+        "both prefixed legs resolve on the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn prefixed_nets_and_nets_override_create_pair_on_apply() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "lab-test-tx-pair",
+            "nets_override": ["BUS_TXP", "BUS_TXN"],
+        }),
+        None,
+    )?;
+    assert_eq!(
+        s.project.board.diff_pairs.len(),
+        1,
+        "apply must create the pair when legs match prefixed net names"
+    );
+    let txp = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXP")
+        .ok_or_else(missing)?
+        .id;
+    let txn = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXN")
+        .ok_or_else(missing)?
+        .id;
+    let pair = &s.project.board.diff_pairs[0];
+    assert_eq!(pair.net_p, txp);
+    assert_eq!(pair.net_n, txn);
+    Ok(())
+}
+
+#[test]
 fn profile_preview_lists_usb_dp_pair_when_only_aliases_exist() -> Result<(), Error> {
     let mut s = Session::default();
     s.execute("net.create", json!({"name":"USB_DP"}), None)?;
@@ -745,6 +824,41 @@ fn adding_a_duplicate_collection_is_refused() -> Result<(), Error> {
 }
 
 #[test]
+fn profile_add_stated_limit_matches_library_validation() -> Result<(), Error> {
+    let spec = pcbcraft_engine::commands()
+        .into_iter()
+        .find(|c| c.id == "rules.profile_add")
+        .ok_or_else(|| Error::Invalid("rules.profile_add missing from catalog".into()))?;
+    let max = spec.input_schema["properties"]["toml"]["maxLength"]
+        .as_u64()
+        .ok_or_else(|| Error::Invalid("toml maxLength missing from schema".into()))?;
+    if max as usize != MAX_EMBEDDED_TOML {
+        return Err(Error::Invalid(format!(
+            "schema maxLength {max} does not match MAX_EMBEDDED_TOML {MAX_EMBEDDED_TOML}"
+        )));
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_profile_add_text_is_refused_before_parse() -> Result<(), Error> {
+    let mut s = Session::default();
+    let before = s.project.library.interface_profiles.len();
+    let huge = "x".repeat(MAX_EMBEDDED_TOML + 1);
+    let err = match s.execute("rules.profile_add", json!({"toml": huge}), None) {
+        Ok(_) => return Err(Error::Invalid("oversized profile should fail".into())),
+        Err(e) => e,
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&MAX_EMBEDDED_TOML.to_string()),
+        "unexpected error: {msg}"
+    );
+    assert_eq!(s.project.library.interface_profiles.len(), before);
+    Ok(())
+}
+
+#[test]
 fn a_bad_file_changes_nothing() -> Result<(), Error> {
     let mut s = Session::default();
     let before = s.project.library.interface_profiles.clone();
@@ -767,6 +881,68 @@ fn profile_record_fields_round_trip_through_toml() -> Result<(), Error> {
     let text = interface_profile_to_toml(&doc).map_err(Error::Invalid)?;
     let again = interface_profile_from_toml(&text).map_err(Error::Invalid)?;
     assert_eq!(again.record, doc.record);
+    Ok(())
+}
+
+#[test]
+fn every_listed_profile_resolves_by_its_id() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-list-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let usb2 = include_str!("../profiles/usb2.toml");
+    let text = LAB_TEST_PROFILE;
+    std::fs::write(profiles.join("dup-a.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("dup-b.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("i2c.toml"), "not valid toml [[[")
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let usb2_custom = usb2.replace("id = \"usb2\"", "id = \"usb2-custom\"");
+    std::fs::write(profiles.join("usb2.toml"), usb2_custom)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let out = session.execute("rules.profile_list", json!({}), None)?;
+    let omitted = out["result"]["duplicate_ids"]
+        .as_array()
+        .ok_or_else(missing)?;
+    assert!(
+        omitted.iter().any(|id| id == "lab-test-bus"),
+        "duplicate lab-test-bus should be reported: {omitted:?}"
+    );
+    assert!(
+        omitted.iter().any(|id| id == "i2c"),
+        "broken i2c.toml should be reported: {omitted:?}"
+    );
+    let listed = out["result"]["profiles"].as_array().ok_or_else(missing)?;
+    assert!(
+        !listed.iter().any(|row| row["id"] == "lab-test-bus"),
+        "duplicate user ids must not appear in the profile list"
+    );
+    assert!(
+        !listed.iter().any(|row| row["id"] == "i2c"),
+        "a broken i2c.toml must not leave a listed built-in i2c"
+    );
+    for row in listed {
+        let id = row["id"].as_str().ok_or_else(missing)?;
+        let read = session.execute("rules.profile_read", json!({"id": id}), None)?;
+        assert_eq!(
+            read["result"]["id"].as_str(),
+            Some(id),
+            "listed id {id} should read back"
+        );
+    }
+    let builtin_usb2 = session.execute("rules.profile_read", json!({"id": "usb2"}), None)?;
+    assert_eq!(
+        builtin_usb2["result"]["origin"].as_str(),
+        Some("builtin"),
+        "usb2.toml declaring another id must not shadow the built-in usb2 row"
+    );
+    let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }
 
@@ -804,6 +980,135 @@ fn profile_list_skips_an_oversized_user_file_with_a_message() -> Result<(), Erro
         .iter()
         .any(|row| row["id"].as_str() == Some("too-big"));
     assert!(!listed, "oversized profile must not be listed");
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
+fn profile_read_refuses_a_duplicated_user_profile_id() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-read-dup-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let text = LAB_TEST_PROFILE;
+    std::fs::write(profiles.join("a.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("b.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let err = match session.execute("rules.profile_read", json!({"id": "lab-test-bus"}), None) {
+        Ok(_) => {
+            return Err(Error::Invalid(
+                "duplicate id should fail profile_read".into(),
+            ));
+        }
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("duplicate user profile"),
+        "unexpected error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
+fn profile_read_refuses_a_user_file_named_by_id_when_it_does_not_parse() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-bad-stem-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("usb2.toml"), "not valid toml [[[")
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    match session.execute("rules.profile_read", json!({"id": "usb2"}), None) {
+        Ok(out) => {
+            let origin = out["result"]["origin"].as_str().ok_or_else(missing)?;
+            return Err(Error::Invalid(format!(
+                "bad user file should not fall back to builtin (origin {origin})"
+            )));
+        }
+        Err(e) => {
+            assert!(
+                e.to_string().contains("parse user profile"),
+                "unexpected error: {e}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
+fn profile_list_reports_duplicate_user_profile_ids() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-dup-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    let text = LAB_TEST_PROFILE;
+    std::fs::write(profiles.join("a.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("b.toml"), text).map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let out = session.execute("rules.profile_list", json!({}), None)?;
+    let dupes = out["result"]["duplicate_ids"]
+        .as_array()
+        .ok_or_else(missing)?;
+    assert!(
+        dupes.iter().any(|id| id == "lab-test-bus"),
+        "duplicate id should be reported: {dupes:?}"
+    );
+    let listed = out["result"]["profiles"].as_array().ok_or_else(missing)?;
+    assert!(
+        !listed
+            .iter()
+            .any(|row| row["id"] == "lab-test-bus" && row["origin"] == "user"),
+        "ambiguous user profiles should not be listed"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    Ok(())
+}
+
+#[test]
+fn profile_read_resolves_a_user_file_when_the_file_name_differs_from_its_id() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let base = std::env::temp_dir().join(format!(
+        "pcbcraft-profile-stem-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let profiles = base.join("pcbcraft").join("interface-profiles");
+    std::fs::create_dir_all(&profiles).map_err(|e| Error::Invalid(e.to_string()))?;
+    std::fs::write(profiles.join("custom-name.toml"), LAB_TEST_PROFILE)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let mut session = Session::default();
+    session.config = UserConfig::in_folder(base.join("pcbcraft"));
+    let list = session.execute("rules.profile_list", json!({}), None)?;
+    let row = list["result"]["profiles"]
+        .as_array()
+        .ok_or_else(missing)?
+        .iter()
+        .find(|p| p["id"] == "lab-test-bus")
+        .ok_or_else(missing)?;
+    assert_eq!(row["origin"].as_str(), Some("user"));
+    let read = session.execute("rules.profile_read", json!({"id": "lab-test-bus"}), None)?;
+    assert_eq!(read["result"]["origin"].as_str(), Some("user"));
     let _ = std::fs::remove_dir_all(&base);
     Ok(())
 }

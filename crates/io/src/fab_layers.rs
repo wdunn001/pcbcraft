@@ -115,20 +115,92 @@ pub fn odb_layer_suffix(p: &Project, layer: Layer) -> &'static str {
     }
 }
 
-/// Relative path under `features/` for one copper layer tree.
-pub fn odb_features_key(p: &Project, layer: Layer) -> String {
+/// ODB++ board outline and cutouts live under `features/misc`; copper trees must not.
+const ODB_RESERVED_FEATURES_KEY: &str = "misc";
+
+/// Normalised layer label before collision checks (two-layer boards use fixed names).
+fn odb_features_key_stem(p: &Project, layer: Layer) -> String {
     if p.copper_layer_count() <= 2 && layer.index() == 0 {
         "top".into()
     } else if p.copper_layer_count() <= 2 && layer.index() == 1 {
         "bottom".into()
     } else {
-        let normalized = p.layer_name(layer).replace('.', "_");
-        normalized
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join("_")
-            .to_ascii_lowercase()
+        odb_features_key_from_layer_name(&p.layer_name(layer))
     }
+}
+
+fn odb_features_key_from_layer_name(name: &str) -> String {
+    let normalized = name.replace(['.', '/', '\\'], "_");
+    normalized
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_lowercase()
+}
+
+/// Relative path under `features/` for one copper layer tree.
+///
+/// Keys are unique in stack order. A reserved `misc` stem or a duplicate normalised
+/// stem gets a `_lN` suffix first (`N` is the 1-based copper index). If that key is
+/// already taken, including by another layer whose name matches a generated suffix,
+/// `N` increments until the key is free.
+pub fn odb_features_key(p: &Project, layer: Layer) -> String {
+    let layers = p.copper_layers();
+    let target = layer.index();
+    let mut stems_seen = std::collections::HashSet::new();
+    let mut keys_seen = std::collections::HashSet::new();
+    for (i, &copper) in layers.iter().enumerate() {
+        let row = i + 1;
+        let stem = odb_features_key_stem(p, copper);
+        let stem_needs_suffix = stem == ODB_RESERVED_FEATURES_KEY || stems_seen.contains(&stem);
+        stems_seen.insert(stem.clone());
+        let mut key = if stem_needs_suffix {
+            format!("{stem}_l{row}")
+        } else {
+            stem.clone()
+        };
+        let mut suffix = row;
+        while key == ODB_RESERVED_FEATURES_KEY || keys_seen.contains(&key) {
+            key = format!("{stem}_l{suffix}");
+            suffix += 1;
+        }
+        keys_seen.insert(key.clone());
+        if copper.index() == target {
+            return key;
+        }
+    }
+    odb_features_key_stem(p, layer)
+}
+
+/// Refuses ODB export when two copper names rewrite to one features stem.
+///
+/// Case-only duplicates are left to [`odb_features_key`], which adds a `_lN` suffix.
+pub fn ensure_odb_features_stems_distinct(p: &Project) -> Result<(), String> {
+    let mut stem_to_names: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for layer in p.copper_layers() {
+        let name = p.layer_name(layer).to_string();
+        let stem = odb_features_key_stem(p, layer);
+        stem_to_names.entry(stem).or_default().push(name);
+    }
+    for (stem, names) in stem_to_names {
+        if names.len() < 2 {
+            continue;
+        }
+        let canonical = names[0].to_ascii_lowercase();
+        if names
+            .iter()
+            .all(|name| name.to_ascii_lowercase() == canonical)
+        {
+            continue;
+        }
+        let quoted: Vec<String> = names.iter().map(|name| format!("{name:?}")).collect();
+        return Err(format!(
+            "ODB export refuses copper layers {} that share features key {stem} after rewrite",
+            quoted.join(" and ")
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -222,6 +294,93 @@ mod tests {
         project.set_copper_layer_plane_role(inner, "ground")?;
         project.validate()?;
         assert_eq!(odb_layer_suffix(&project, inner), "GP");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_slash_becomes_single_path_segment() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "GND/PWR".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let key = odb_features_key(&project, Layer::from_index(1)?);
+        assert!(
+            !key.contains('/') && !key.contains('\\'),
+            "slash must not reach the features path: {key}"
+        );
+        assert_eq!(key, "gnd_pwr");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_backslash_becomes_single_path_segment() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: r"PWR\GND".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let key = odb_features_key(&project, Layer::from_index(1)?);
+        assert_eq!(key, "pwr_gnd");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_matrix_and_feature_file_use_same_key_after_rewrite() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "Sig/Pwr".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let layer = Layer::from_index(1)?;
+        let key = odb_features_key(&project, layer);
+        assert_eq!(key, "sig_pwr");
+        assert_eq!(
+            key,
+            odb_features_key_from_layer_name(&project.layer_name(layer))
+        );
         Ok(())
     }
 
@@ -337,6 +496,232 @@ mod tests {
             &bottom_footprint.pads[0],
             bottom
         ));
+        Ok(())
+    }
+
+    fn four_layer_test_stack() -> Vec<pcbcraft_doc::LayerRecord> {
+        vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                copper_role: Some("signal".into()),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "In1.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                copper_role: Some("plane".into()),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "In2.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                copper_role: None,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                copper_role: Some("signal".into()),
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn ensure_odb_features_stems_distinct_refuses_rewrite_collisions() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a/b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "a b".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let err = ensure_odb_features_stems_distinct(&project)
+            .err()
+            .ok_or("rewrite collision must be refused")?;
+        assert!(
+            err.contains("a b") || err.contains("a/b"),
+            "refusal must name the layer: {err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ensure_odb_features_stems_distinct_allows_case_only_collisions() -> Result<(), String> {
+        let mut project = Project::default();
+        let mut stack = four_layer_test_stack();
+        stack[1].name = "in1.cu".into();
+        stack[2].name = "In1.Cu".into();
+        project.board.layer_records = stack;
+        project.validate()?;
+        ensure_odb_features_stems_distinct(&project)?;
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_keys_are_unique_for_every_copper_layer() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = four_layer_test_stack();
+        project.validate()?;
+        let mut keys = std::collections::HashSet::new();
+        for layer in project.copper_layers() {
+            let key = odb_features_key(&project, layer);
+            if !keys.insert(key.clone()) {
+                return Err(format!("duplicate ODB features key {key}"));
+            }
+            if key == ODB_RESERVED_FEATURES_KEY {
+                return Err("copper features key must not be misc".into());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_keys_disambiguate_colliding_normalised_names() -> Result<(), String> {
+        let mut project = Project::default();
+        let mut stack = four_layer_test_stack();
+        stack[1].name = "in1.cu".into();
+        stack[2].name = "In1.Cu".into();
+        project.board.layer_records = stack;
+        project.validate()?;
+        let inner_first = odb_features_key(&project, Layer::from_index(1)?);
+        let inner_second = odb_features_key(&project, Layer::from_index(2)?);
+        if inner_first == inner_second {
+            return Err("colliding layer names must not share one features key".into());
+        }
+        assert_eq!(inner_first, "in1_cu");
+        assert_eq!(inner_second, "in1_cu_l3");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_key_avoids_the_reserved_misc_path() -> Result<(), String> {
+        let mut project = Project::default();
+        let mut stack = four_layer_test_stack();
+        stack[1].name = "misc".into();
+        project.board.layer_records = stack;
+        project.validate()?;
+        let key = odb_features_key(&project, Layer::from_index(1)?);
+        if key == ODB_RESERVED_FEATURES_KEY {
+            return Err("a copper layer named misc must not use the misc features path".into());
+        }
+        assert_eq!(key, "misc_l2");
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_keys_when_a_layer_name_matches_a_generated_suffix() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "F.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "in1.cu".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "In1.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "in1_cu_l3".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        let mut keys = std::collections::HashSet::new();
+        for layer in project.copper_layers() {
+            let key = odb_features_key(&project, layer);
+            if !keys.insert(key.clone()) {
+                return Err(format!("duplicate ODB features key {key}"));
+            }
+        }
+        assert_eq!(
+            odb_features_key(&project, Layer::from_index(2)?),
+            "in1_cu_l3"
+        );
+        assert_eq!(
+            odb_features_key(&project, Layer::from_index(3)?),
+            "in1_cu_l3_l4"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn odb_features_keys_when_misc_suffixed_name_collides_with_reserved_remap() -> Result<(), String>
+    {
+        let mut project = Project::default();
+        project.board.layer_records = vec![
+            pcbcraft_doc::LayerRecord {
+                name: "misc".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "misc_l1".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "In2.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.0175,
+                ..Default::default()
+            },
+            pcbcraft_doc::LayerRecord {
+                name: "B.Cu".into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..Default::default()
+            },
+        ];
+        project.validate()?;
+        assert_eq!(odb_features_key(&project, Layer::from_index(0)?), "misc_l1");
+        assert_eq!(
+            odb_features_key(&project, Layer::from_index(1)?),
+            "misc_l1_l2"
+        );
+        let mut keys = std::collections::HashSet::new();
+        for layer in project.copper_layers() {
+            keys.insert(odb_features_key(&project, layer));
+        }
+        if keys.len() != project.copper_layer_count() as usize {
+            return Err("every copper layer must have a distinct features key".into());
+        }
         Ok(())
     }
 }

@@ -94,7 +94,9 @@ async fn start() -> Result<(), wasm_bindgen::JsValue> {
             canvas,
             eframe::WebOptions::default(),
             Box::new(move |cc| {
-                let session = pcbcraft_mcp::shared(opening_session(cc.storage));
+                let session = pcbcraft_mcp::shared(
+                    pcbcraft_ui_egui::browser_recovery::opening_session(cc.storage),
+                );
                 let app = pcbcraft_ui_egui::App::new(cc, session, None, None, false)
                     .with_web_transport(transport, offline)
                     .with_distributors(
@@ -257,41 +259,6 @@ fn show_crash_notice() {
     hide_loading_view();
 }
 
-/// Session passed into the UI on first paint: recovery snapshot or the demo board.
-///
-/// The demo always starts from a sample board with parts. `App::new` only
-/// restores browser storage when the session is still empty, so recovery must
-/// happen here before the sample session is installed.
-///
-/// # Rules
-/// - Never panic; fall back to the sample board, then to an empty session.
-///
-/// # Dependencies
-/// - `crates/engine/src/lib.rs` (`Session::sample`)
-/// - `crates/ui-egui` autosave key `recovery` in `eframe::Storage`
-///
-/// # Do not
-/// - Read files from disk; the browser has none.
-#[cfg(any(target_arch = "wasm32", test))]
-fn opening_session(storage: Option<&dyn eframe::Storage>) -> pcbcraft_engine::Session {
-    if let Some(storage) = storage
-        && let Some(project) =
-            pcbcraft_ui_egui::browser_recovery::recovery_project_from_storage(storage)
-    {
-        let mut session = pcbcraft_engine::Session::default();
-        if session.replace(project).is_ok() {
-            return session;
-        }
-    }
-    demo_session()
-}
-
-/// The session the demo opens with when nothing is stored yet.
-#[cfg(any(target_arch = "wasm32", test))]
-fn demo_session() -> pcbcraft_engine::Session {
-    pcbcraft_engine::Session::sample().unwrap_or_default()
-}
-
 /// Largest recovery text read from browser storage, in bytes: 8 MiB.
 #[allow(dead_code)]
 fn pcbcraft_io_limit() -> usize {
@@ -300,10 +267,10 @@ fn pcbcraft_io_limit() -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use pcbcraft_engine::Session;
     use std::collections::BTreeMap;
 
+    #[derive(Default)]
     struct MapStorage(BTreeMap<String, String>);
 
     impl eframe::Storage for MapStorage {
@@ -319,10 +286,12 @@ mod tests {
         fn flush(&mut self) {}
     }
 
+    use pcbcraft_ui_egui::browser_recovery::{demo_session, opening_session};
+
     /// The demo opens on a board with parts and nets.
     #[test]
     fn the_demo_starts_with_a_sample() {
-        let session = super::demo_session();
+        let session = demo_session();
         assert!(!session.project.components.is_empty(), "no parts");
         assert!(!session.project.nets.is_empty(), "no nets");
     }
@@ -355,6 +324,49 @@ mod tests {
                 .iter()
                 .any(|c| (c.position.x - 99.0).abs() < 0.01),
             "recovery should replace the demo board"
+        );
+        Ok(())
+    }
+
+    /// After Discard clears storage, the same read at reload opens the demo board.
+    #[test]
+    fn after_discard_with_no_edit_opening_session_opens_the_demo_board() {
+        let storage = MapStorage::default();
+        let session = opening_session(Some(&storage));
+        assert!(
+            !session.project.components.is_empty(),
+            "the demo board has parts"
+        );
+        assert!(!session.project.nets.is_empty(), "the demo board has nets");
+    }
+
+    /// A recovery blob written after Discard reloads through `opening_session`.
+    #[test]
+    fn after_discard_opening_session_restores_the_post_discard_edit() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(Session::sample().unwrap_or_default());
+        let mut session = shared.lock().map_err(|_| "lock session".to_string())?;
+        assert!(
+            session
+                .execute(
+                    "component.add",
+                    serde_json::json!({"kind":"resistor","position":{"x":12,"y":34}}),
+                    None,
+                )
+                .is_ok(),
+            "add part"
+        );
+        let recovery = serde_json::to_string(&session.project)
+            .map_err(|e| format!("serialize recovery: {e}"))?;
+        drop(session);
+        let storage = MapStorage(BTreeMap::from([("recovery".into(), recovery)]));
+        let opened = opening_session(Some(&storage));
+        assert!(
+            opened
+                .project
+                .components
+                .iter()
+                .any(|c| (c.position.x - 12.0).abs() < 0.01 && (c.position.y - 34.0).abs() < 0.01),
+            "opening_session should read the stored edit"
         );
         Ok(())
     }

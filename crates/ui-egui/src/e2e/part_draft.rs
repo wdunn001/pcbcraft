@@ -139,6 +139,7 @@ pub(crate) fn found() -> Result<(egui::Context, App), String> {
 pub(crate) fn pick(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
     let label = format!("{MPN}, Mouser");
     let id = format!("button:{}", super::audit::fold_label(&label));
+    waits_for_control(ctx, app, &id)?;
     tap_id_in_left_dock(ctx, app, &id, &label)?;
     if app.distributor_place.draft.is_some() {
         Ok(())
@@ -411,6 +412,168 @@ fn a_newcomer_leaves_the_circuit_out() -> Result<(), String> {
     assert_eq!(circuit.map(|c| c.parts.len()), Some(1));
     tap_id(&ctx, &mut app, "button:Leave the circuit out")?;
     assert_eq!(window(&mut app)?.draft.circuit, None);
+    Ok(())
+}
+
+#[test]
+fn scripted_assistant_drafts_part_review_blocks_place_then_places_after_accept()
+-> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    let asked = model(&[
+        PINS_REPLY,
+        PACKAGE_REPLY,
+        CIRCUIT_REPLY,
+        PINS_REPLY,
+        PACKAGE_REPLY,
+        CIRCUIT_REPLY,
+    ]);
+    app.part_draft.test_model = Some(asked.clone());
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    for _ in 0..8 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text_tall(&ctx, &mut app, "IN+")?,
+        "the review table shows a pin name from the assistant"
+    );
+    let open = window(&mut app)?;
+    assert_eq!(open.draft.pins.len(), 5);
+    assert_eq!(open.draft.reader, "test model");
+    let parts_before = app.project.components.len();
+    assert!(
+        tap_id(&ctx, &mut app, "button:Place").is_err(),
+        "the place dialog is not on screen while the datasheet window is open"
+    );
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "save is refused before the person compares each page"
+    );
+    let before_review = app
+        .distributor_place
+        .draft
+        .as_ref()
+        .ok_or("the place dialog is open behind the datasheet window")?;
+    assert!(
+        before_review.drafted.is_none(),
+        "the place dialog has no reviewed part yet"
+    );
+    assert_ne!(
+        before_review.symbol,
+        SymbolPick::Drafted,
+        "the symbol pick is not the drafted part before review"
+    );
+    assert_ne!(
+        before_review.footprint,
+        FootPick::Drafted,
+        "the footprint pick is not the drafted part before review"
+    );
+    tap_id(&ctx, &mut app, "button:Cancel")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        app.part_draft.open.is_none(),
+        "closing the datasheet window returns to the place dialog"
+    );
+    let place_before_review = app
+        .distributor_place
+        .draft
+        .as_ref()
+        .ok_or("the place dialog is on screen again")?;
+    assert!(
+        place_before_review.drafted.is_none(),
+        "the place dialog still has no reviewed part before review"
+    );
+    assert_ne!(place_before_review.symbol, SymbolPick::Drafted);
+    assert_ne!(place_before_review.footprint, FootPick::Drafted);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.components.len(),
+        parts_before,
+        "placement is refused before review"
+    );
+    tap_id(&ctx, &mut app, "button:Make from datasheet")?;
+    let ready = waits_until(&ctx, &mut app, |app| {
+        app.part_draft.open.as_ref().is_some_and(|o| o.text_ready())
+    });
+    assert!(ready, "the datasheet window opens again for review");
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    for _ in 0..8 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    tap_id(&ctx, &mut app, "tab:Circuit")?;
+    tap_id(&ctx, &mut app, "button:Leave the circuit out")?;
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert_eq!(app.part_draft.saved.len(), 1, "{}", app.message);
+    assert!(
+        app.distributor_place
+            .draft
+            .as_ref()
+            .and_then(|d| d.drafted.as_ref())
+            .is_some(),
+        "the reviewed part is offered in the place dialog"
+    );
+    let place = app
+        .distributor_place
+        .draft
+        .as_ref()
+        .ok_or("no place dialog")?;
+    assert_eq!(place.symbol, SymbolPick::Drafted);
+    assert_eq!(place.footprint, FootPick::Drafted);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.components.len(),
+        parts_before + 1,
+        "placement works after review: {}",
+        app.message
+    );
+    let record = app
+        .project
+        .library
+        .parts
+        .iter()
+        .find(|p| p.mpn == MPN)
+        .ok_or("the accepted part is in the library")?;
+    assert!(record.datasheet.is_some(), "the source datasheet is kept");
+    assert!(
+        record
+            .attribution
+            .iter()
+            .any(|line| line.contains("reviewed by a person")),
+        "the part records that it was drafted and reviewed"
+    );
+    Ok(())
+}
+
+#[test]
+fn draft_pins_and_pads_disagree_refused_with_reason() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    fill(&mut app)?;
+    window(&mut app)?.draft.pins.pop();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "accept is refused when pins and package disagree"
+    );
+    tap_id(&ctx, &mut app, "tab:Pins")?;
+    assert!(
+        paints_text_tall(&ctx, &mut app, "The package has 5 leads")?,
+        "the refusal names the mismatch between pins and the package"
+    );
     Ok(())
 }
 

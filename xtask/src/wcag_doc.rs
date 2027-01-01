@@ -3,6 +3,7 @@
 //! # Rules
 //! - Parsing is pure over file text; `check` is the only place that reads the repo root.
 //! - The success-criteria slice stops at the next `##` heading, not at later sections such as dragging alternatives.
+//! - Only lines that start with `|` are parsed as table rows; prose in the slice is ignored.
 //! - The table has 55 rows: 31 Level A and 24 Level AA, each SC once.
 //! - Every row uses an allowed status word; Gap rows link an issue on the fork tracker.
 //! - SC 1.4.12 must be Accepted limitation; no other SC may use that status.
@@ -52,7 +53,7 @@ fn check_text(text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     let Some(table) = table_body(text) else {
         errors.push(format!(
-            "{WCAG_DOC}: missing table between {TABLE_START} and {TABLE_END}"
+            "{WCAG_DOC}: no success-criteria section: need a {TABLE_START} heading followed by a later ## heading"
         ));
         return errors;
     };
@@ -133,6 +134,10 @@ fn check_text(text: &str) -> Vec<String> {
     errors
 }
 
+/// Returns the markdown after `TABLE_START` until the next `##` heading or `TABLE_END`.
+///
+/// Any following `##` heading ends the slice, so sections such as dragging alternatives
+/// are not part of the table. Callers parse only lines that start with `|`.
 fn table_body(text: &str) -> Option<&str> {
     let start = text.find(TABLE_START)?;
     let after = &text[start + TABLE_START.len()..];
@@ -183,6 +188,29 @@ mod tests {
 
 ## Desktop equivalents
 "#;
+
+    #[test]
+    fn a_newcomer_reads_an_error_that_names_the_right_section() -> Result<(), String> {
+        let text = format!("{TABLE_START}\n\nSome prose but no following heading.\n");
+        let errs = check_text(&text);
+        let joined = errs.join("\n");
+        if !joined.contains(TABLE_START) {
+            return Err(format!(
+                "expected error to name {TABLE_START}, got {joined}"
+            ));
+        }
+        if joined.contains(TABLE_END) {
+            return Err(format!(
+                "error must not cite {TABLE_END} as an end marker, got {joined}"
+            ));
+        }
+        if !joined.contains("followed by a later ## heading") {
+            return Err(format!(
+                "expected error to name the closing heading requirement, got {joined}"
+            ));
+        }
+        Ok(())
+    }
 
     #[test]
     fn gap_without_issue_fails() -> Result<(), String> {

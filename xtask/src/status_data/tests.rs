@@ -4,6 +4,7 @@
 //! # Rules
 //! - The golden file is rewritten only with `STATUS_BLESS=1`; review the diff before committing it.
 use super::*;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
@@ -205,6 +206,23 @@ fn blocked_by_follows_the_depends_lines() {
 }
 
 #[test]
+fn named_platforms_override_defaults_only() -> Result<(), String> {
+    let snap = snapshot();
+    let tests = scan_tests(&dir().join("repo"));
+    let yaml = "- area: layout\n  name: Partial platforms\n  status: desktop\n  maturity: alpha\n  issues: []\n  evidence: []\n  platforms: [desktop:tier-2]\n";
+    let doc = generate(&snap, yaml, "", &tests, false)?;
+    let platforms = &feature(&doc, "Partial platforms")["platforms"];
+    assert_eq!(platforms["desktop"], "tier-2");
+    assert_eq!(platforms["browser"], "tier-3");
+    let yaml_browser = "- area: layout\n  name: Browser partial\n  status: browser\n  maturity: alpha\n  issues: []\n  evidence: []\n  platforms: [browser:tier-3]\n";
+    let doc2 = generate(&snap, yaml_browser, "", &tests, false)?;
+    let platforms2 = &feature(&doc2, "Browser partial")["platforms"];
+    assert_eq!(platforms2["desktop"], "tier-1");
+    assert_eq!(platforms2["browser"], "tier-3");
+    Ok(())
+}
+
+#[test]
 fn golden_for_the_recorded_snapshot() {
     let got = render(&make(&snapshot())).unwrap_or_default();
     let path = dir().join("golden.json");
@@ -216,6 +234,22 @@ fn golden_for_the_recorded_snapshot() {
         load("golden.json"),
         "rerun with STATUS_BLESS=1 and review the diff"
     );
+}
+
+#[test]
+fn available_status_defaults_differ_from_desktop_only() {
+    let doc = make(&snapshot());
+    for f in doc["features"].as_array().into_iter().flatten() {
+        let status = f["listed_status"].as_str().unwrap_or("");
+        let platforms = &f["platforms"];
+        if status == "available" {
+            assert_eq!(platforms["desktop"], "tier-1");
+            assert_eq!(platforms["browser"], "tier-2");
+        }
+        if status == "desktop" {
+            assert_eq!(platforms["browser"], "tier-3");
+        }
+    }
 }
 
 #[test]
@@ -279,6 +313,52 @@ fn issues_line_beats_subject_number() {
     let doc = make(&snap);
     assert_eq!(issue(&doc, 625)["merges"].as_array().map(Vec::len), Some(1));
     assert_eq!(issue(&doc, 624)["merges"], json!([]));
+}
+
+#[test]
+fn a_current_number_that_is_also_an_old_number_resolves_to_the_current_issue() {
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 782,
+            "title": "Overlap case: current fork number",
+            "url": "https://github.com/wdunn001/pcbcraft/issues/782",
+            "state": "open",
+            "tags_line": "**Tags:** `status:open` `ready`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+    if let Some(list) = snap["pulls"].as_array_mut() {
+        list.push(json!({
+            "number": 99,
+            "title": "Work for current #782",
+            "url": "https://github.com/wdunn001/pcbcraft/pull/99",
+            "merged_at": "2026-12-30T12:00:00Z",
+            "merge_sha": "189779d7fdc173d3f1a089b67af5537408f11fe8",
+            "issues_line": "Issues: #782"
+        }));
+    }
+    if let Some(runs) = snap["runs"].as_array_mut() {
+        runs.insert(
+            0,
+            json!({
+                "conclusion": "success",
+                "created_at": "2026-12-30T13:00:00Z",
+                "head_sha": "189779d7fdc173d3f1a089b67af5537408f11fe8",
+                "url": "https://github.com/wdunn001/pcbcraft/actions/runs/90000000001"
+            }),
+        );
+    }
+    let doc = make(&snap);
+    assert!(
+        issue(&doc, 625)["merges"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty()),
+        "pre-move pull 58 still credits fork #625"
+    );
+    assert_eq!(issue(&doc, 782)["merges"].as_array().map(Vec::len), Some(1));
+    assert_eq!(issue(&doc, 782)["state"], "built");
 }
 
 #[test]
@@ -1052,6 +1132,19 @@ fn missing_issue_fails_with_feature_id() {
 }
 
 #[test]
+fn features_list_their_issues() {
+    let doc = make(&snapshot());
+    let yaml = format!(
+        "{}\n- area: test\n  id: no-issues\n  name: No issues\n  summary: x\n  status: browser\n  issues: []\n  evidence: [command:layer.record]\n",
+        load("features.yaml")
+    );
+    assert!(
+        check_doc(&yaml, &doc)
+            .is_err_and(|err| { err.contains("feature `no-issues` lists no issues") })
+    );
+}
+
+#[test]
 fn beta_needs_owner_tested() {
     let doc = make(&snapshot());
     let yaml = "- area: test\n  id: beta-item\n  name: Beta item\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [642]\n  evidence: [command:layer.record]\n";
@@ -1061,17 +1154,33 @@ fn beta_needs_owner_tested() {
 }
 
 #[test]
+fn listed_issue_numbers_combines_explicit_issues_and_issue_evidence() {
+    let entry = FeatureEntry {
+        id: String::new(),
+        area: "test".into(),
+        name: "Demo".into(),
+        status: "browser".into(),
+        maturity: String::new(),
+        claim: String::new(),
+        evidence: vec!["command:layer.record".into(), "issue:#100".into()],
+        issues: vec![642],
+        platforms: BTreeMap::new(),
+    };
+    assert_eq!(listed_issue_numbers(&entry), vec![642, 100]);
+}
+
+#[test]
 fn beta_issue_evidence_must_resolve() {
     let doc = make(&snapshot());
-    let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#99999]\n";
+    let yaml = "- area: test\n  id: beta-evidence\n  name: Beta evidence\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [99999]\n  evidence: [command:layer.record]\n";
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
-        err.contains("feature `beta-evidence` lists 1 issues that match no issue")
+        err.contains("feature `beta-evidence` lists issue #99999 missing from snapshot")
     }));
 }
 
 #[test]
 fn beta_follows_an_old_number_to_the_issue_generate_links() {
-    let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: []\n  evidence: [issue:#798]\n";
+    let yaml = "- area: test\n  id: beta-old\n  name: Beta old\n  summary: x\n  status: browser\n  maturity: beta\n  issues: [798]\n  evidence: [command:layer.record]\n";
     let want = "feature `beta-old` is beta but issue #642 is not owner-tested";
     // 798 is only the old number of 642.
     let doc = make(&snapshot());
@@ -1088,14 +1197,11 @@ fn beta_follows_an_old_number_to_the_issue_generate_links() {
     }
     let doc = make(&snap);
     assert_eq!(issue(&doc, 798)["number"], 798);
-    let listed = yaml.replace("issues: []", "issues: [798]");
-    for yaml in [yaml, listed.as_str()] {
-        let found = check_doc(yaml, &doc);
-        assert!(
-            found.as_ref().is_err_and(|err| err == want),
-            "shared number: {found:?}"
-        );
-    }
+    let found = check_doc(yaml, &doc);
+    assert!(
+        found.as_ref().is_err_and(|err| err == want),
+        "shared number: {found:?}"
+    );
 }
 
 #[test]
@@ -1108,6 +1214,138 @@ fn stable_needs_a_release() {
 }
 
 #[test]
+fn inline_evidence_issues_platforms_still_parse() {
+    let yaml = "\
+- area: test\n  id: inline-list\n  name: Inline\n  status: browser\n\
+  issues: [42, 99]\n  evidence: [command:layer.record, test:a_name]\n\
+  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let entry = parse_features(yaml)
+        .into_iter()
+        .find(|e| e.id == "inline-list")
+        .unwrap_or_default();
+    assert_eq!(entry.issues, vec![42, 99]);
+    assert_eq!(
+        entry.evidence,
+        vec![
+            "command:layer.record".to_string(),
+            "test:a_name".to_string()
+        ]
+    );
+    assert_eq!(
+        entry.platforms.get("desktop").map(String::as_str),
+        Some("tier-1")
+    );
+    assert_eq!(
+        entry.platforms.get("browser").map(String::as_str),
+        Some("tier-2")
+    );
+}
+
+#[test]
+fn available_claim_needs_built_or_released() {
+    let doc = make(&snapshot());
+    let yaml = "- area: access\n  id: access-planned-dialog\n  name: Planned dialog\n  summary: x\n  status: desktop\n  claim: available\n  issues: [607]\n  evidence: [test:a_newcomer_opens_the_planned_dialog]\n";
+    assert!(check_doc(yaml, &doc).is_err_and(|err| {
+        err.contains("feature `access-planned-dialog` claims available but state is in-progress")
+    }));
+    let ok = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
+    assert!(check_doc(ok, &doc).is_ok());
+}
+
+#[test]
+fn feature_state_skips_epic_issues_for_least_advanced() {
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 9100,
+            "title": "Epic placeholder",
+            "url": "https://example.com/9100",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+    let yaml = "- area: test\n  id: epic-skip\n  name: Epic skip\n  summary: x\n  status: browser\n  issues: [9100, 642]\n  evidence: [command:layer.record]\n";
+    let doc = generate(
+        &snap,
+        yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(issue(&doc, 9100)["state"], "planned");
+    assert_eq!(issue(&doc, 642)["state"], "built");
+    assert_eq!(
+        feature(&doc, "Epic skip")["state"],
+        "built",
+        "a counted epic would pull state down to planned"
+    );
+}
+
+#[test]
+fn block_evidence_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence: [command:layer.record, test:a_name]\n";
+    let block = "\
+- area: test\n  id: block-evidence\n  name: Block evidence\n  status: browser\n\
+  evidence:\n  - command:layer.record\n  - test:a_name\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-evidence")
+        .unwrap_or_default()
+        .evidence;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_issues_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues: [642, 800]\n";
+    let block = "\
+- area: test\n  id: block-issues\n  name: Block issues\n  status: browser\n\
+  evidence: [command:layer.record]\n  issues:\n  - 642\n  - 800\n";
+    let want = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    let got = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-issues")
+        .unwrap_or_default()
+        .issues;
+    assert_eq!(got, want);
+}
+
+#[test]
+fn block_platforms_reads_like_inline() {
+    let inline = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms: [desktop: tier-1, browser: tier-2]\n";
+    let block = "\
+- area: test\n  id: block-platforms\n  name: Block platforms\n  status: browser\n\
+  evidence: [command:layer.record]\n  platforms:\n  - desktop: tier-1\n  - browser: tier-2\n";
+    let inline_entry = parse_features(inline)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    let block_entry = parse_features(block)
+        .into_iter()
+        .find(|e| e.id == "block-platforms")
+        .unwrap_or_default();
+    assert_eq!(block_entry.platforms, inline_entry.platforms);
+}
+
+#[test]
 fn unlisted_built_issue_warns() {
     let doc = json!({
         "issues": [
@@ -1115,7 +1353,7 @@ fn unlisted_built_issue_warns() {
         ],
         "features": [{"id": "demo", "issues": [], "state": "unlinked"}]
     });
-    let yaml = "- area: test\n  name: Demo\n  summary: x\n  status: browser\n  evidence: [command:layer.record]\n";
+    let yaml = "- area: test\n  name: Demo\n  summary: x\n  status: browser\n  issues: [42]\n  evidence: [command:layer.record]\n";
     let warnings = check_doc(yaml, &doc).unwrap_or_default();
     assert!(
         warnings

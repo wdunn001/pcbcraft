@@ -91,11 +91,27 @@ async fn fetch(request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         .try_into()
         .map_err(|_| HttpError::Failed("The wait limit is too large for this page.".into()))?;
     let on_abort = Closure::<dyn FnMut()>::new(move || controller.abort());
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-        on_abort.as_ref().unchecked_ref(),
-        abort_ms,
-    );
-    on_abort.forget();
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            on_abort.as_ref().unchecked_ref(),
+            abort_ms,
+        )
+        .map_err(failed)?;
+    struct AbortTimer {
+        window: web_sys::Window,
+        timer: i32,
+        _on_abort: Closure<dyn FnMut()>,
+    }
+    impl Drop for AbortTimer {
+        fn drop(&mut self) {
+            self.window.clear_timeout_with_handle(self.timer);
+        }
+    }
+    let _timer = AbortTimer {
+        window: window.clone(),
+        timer,
+        _on_abort: on_abort,
+    };
     let reply = JsFuture::from(window.fetch_with_str_and_init(&request.url, &init))
         .await
         .map_err(|_| {
@@ -112,8 +128,15 @@ async fn fetch(request: &HttpRequest) -> Result<HttpResponse, HttpError> {
     if let Ok(Some(wait)) = response.headers().get("retry-after") {
         headers.insert("Retry-After".to_owned(), wait);
     }
-    let buffer = response.array_buffer().map_err(failed)?;
-    let buffer = JsFuture::from(buffer).await.map_err(failed)?;
+    let body_err = |_: JsValue| {
+        if signal.aborted() {
+            HttpError::Failed(REQUEST_TIMEOUT_MSG.into())
+        } else {
+            HttpError::Failed("The request could not be sent from this page.".into())
+        }
+    };
+    let buffer = response.array_buffer().map_err(body_err)?;
+    let buffer = JsFuture::from(buffer).await.map_err(body_err)?;
     let body = js_sys::Uint8Array::new(&buffer).to_vec();
     if body.len() > MAX_REPLY {
         return Err(HttpError::Failed(

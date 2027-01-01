@@ -137,6 +137,100 @@ fn serve_lines(input: &[u8]) -> Result<(Vec<Value>, Result<(), String>), String>
     Ok((replies, outcome))
 }
 
+/// A call under id 5 that repeats a `part.place` parameter key, with `params` before `command`.
+pub(crate) const REPEATED_CALL: &str = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"execute","arguments":{"params":{"target":"schematic","position":{"x":10,"y":10},"kind":"resistor","parameters":{"dup":"1","dup":"2"}},"command":"part.place"}}}"#;
+
+/// Check that `reply` refuses [`REPEATED_CALL`] as a tool failure under its own id.
+pub(crate) fn check_refused(reply: &Value) -> Result<(), String> {
+    let text = reply["result"]["content"][0]["text"].as_str();
+    if reply["id"] == 5
+        && reply["result"]["isError"] == true
+        && text == Some("part parameter keys must be unique")
+    {
+        return Ok(());
+    }
+    Err(format!("the repeated key was not refused: {reply}"))
+}
+
+/// Send one `tools/call` with the raw text `params` under id 5 to an initialized stdio server.
+fn stdio_call(hub: &DocumentHub, tools: ToolSet, params: &str) -> Result<Value, String> {
+    let hello = initialize("2025-11-25");
+    let input = format!(
+        "{hello}\n{{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{params}}}\n"
+    );
+    let mut output = vec![];
+    serve_tools(&mut input.as_bytes(), &mut output, hub, None, None, tools)?;
+    let output = String::from_utf8(output).map_err(|e| e.to_string())?;
+    let reply = output.lines().nth(1).ok_or("the call got no reply")?;
+    serde_json::from_str(reply).map_err(|e| e.to_string())
+}
+
+fn part_count(hub: &DocumentHub) -> Result<usize, String> {
+    let session = hub.active_session()?;
+    let session = session.lock().map_err(|e| e.to_string())?;
+    Ok(session.project.components.len())
+}
+
+#[test]
+fn a_repeated_part_parameter_is_refused_however_the_call_is_written() -> Result<(), String> {
+    let place = r#"{"target":"schematic","position":{"x":10,"y":10},"kind":"resistor","parameters":{"dup":"1","dup":"2"}}"#;
+    let hub = hub()?;
+    for call in [
+        r#"{"name":"execute","arguments":{"command":"part.place","params":PLACE}}"#,
+        r#"{"name":"execute","arguments":{"params":PLACE,"command":"part.place"}}"#,
+        r#"{"arguments":{"command" : "part.place","params" : PLACE},"name":"execute"}"#,
+        "{\"name\":\"execute\",\"arguments\":{\"command\":\t\"part.place\",\"params\":PLACE}}",
+        r#"{"name":"execute","arguments":{"command":"part\u002eplace","params":PLACE}}"#,
+        r#"{"name":"part.place","arguments":PLACE}"#,
+        r#"{"name":"batch","arguments":{"commands":[{"command":"undo","params":{}},{"params":PLACE,"command":"part.place"}]}}"#,
+        r#"{"name":"dry_run","arguments":{"commands":[{"params":PLACE,"command":"part.place"}]}}"#,
+        r#"{"name":"call_command","arguments":{"name":"part.place","params":PLACE}}"#,
+    ] {
+        let reply = stdio_call(&hub, ToolSet::Core, &call.replace("PLACE", place))?;
+        check_refused(&reply).map_err(|e| format!("{call}: {e}"))?;
+    }
+    assert_eq!(part_count(&hub)?, 0, "no part was placed");
+    Ok(())
+}
+
+#[test]
+fn a_valid_batch_with_params_before_command_places_and_moves() -> Result<(), String> {
+    let sample = Session::sample().map_err(|e| e.to_string())?;
+    let moved = sample.project.components.first().ok_or("no part")?.id;
+    let hub = DocumentHub::new(sample, None)?;
+    let before = part_count(&hub)?;
+    // The same key in two different parts is not a repeat.
+    let place = r#"{"params":{"target":"schematic","position":{"x":10,"y":10},"kind":"resistor","parameters":{"Rating":"1 W"}},"command":"part.place"}"#;
+    let shift = format!(
+        r#"{{"params":{{"id":{moved},"position":{{"x":30,"y":20}}}},"command":"component.move"}}"#
+    );
+    let call =
+        format!(r#"{{"name":"batch","arguments":{{"commands":[{place},{shift},{place}]}}}}"#);
+    let reply = stdio_call(&hub, ToolSet::All, &call)?;
+    assert_eq!(reply["id"], 5, "{reply}");
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(part_count(&hub)?, before + 2);
+    Ok(())
+}
+
+#[test]
+fn other_faults_in_a_part_place_call_keep_their_usual_answer() -> Result<(), String> {
+    let hub = hub()?;
+    let call = r#"{"name":"execute","arguments":{"command":"part.place","params":{"target":"schematic","kind":"resistor"}}}"#;
+    let reply = stdio_call(&hub, ToolSet::All, call)?;
+    assert_eq!(reply["id"], 5, "{reply}");
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(reply.to_string().contains("position"), "{reply}");
+    let (replies, _) = serve_lines(REPEATED_CALL.as_bytes())?;
+    assert_eq!(replies[0]["id"], 5);
+    assert_eq!(replies[0]["error"]["code"], -32002, "not initialized yet");
+    let notification = REPEATED_CALL.replace(r#""id":5,"#, "");
+    let input = format!("{}\n{notification}\n", initialize("2025-11-25"));
+    let (replies, _) = serve_lines(input.as_bytes())?;
+    assert_eq!(replies.len(), 1, "a notification gets no reply");
+    Ok(())
+}
+
 #[test]
 fn a_json_array_request_is_rejected_because_batching_is_not_supported() -> Result<(), String> {
     let (replies, _) = serve_lines(b"[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]\n")?;

@@ -710,6 +710,14 @@ pub static FORMATS: &[FormatSpec] = &[
         &[],
     )),
     part(
+        "part_model",
+        "PartModel file (JEP30)",
+        "A part description from its maker. Adds the symbol and the footprints the file states.",
+        &["xml"],
+        "library.import_part_model",
+        &[],
+    ),
+    part(
         "machine",
         "Machine profile",
         "A shop machine's settings, added to the design.",

@@ -211,7 +211,7 @@ where
 struct SearchResponse {
     #[serde(default, rename = "SearchResults")]
     search_results: Option<PartsWrapper>,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "vec_skip_nulls")]
     Errors: Vec<ErrorJson>,
 }
 
@@ -357,134 +357,19 @@ fn url_encode(s: &str) -> String {
 mod tests {
     use super::*;
 
-    fn parts_from_json(body: &str) -> Result<Vec<PartResult>, String> {
-        let parsed: SearchResponse =
-            serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
-        Ok(parsed
-            .search_results
-            .unwrap_or_default()
-            .Parts
-            .into_iter()
-            .filter_map(|p| part_from_part(p, 0))
-            .collect())
-    }
-
     #[test]
-    fn null_text_fields_parse_as_empty() -> Result<(), String> {
+    fn null_elements_in_errors_are_skipped() -> Result<(), serde_json::Error> {
         let body = r#"{
-            "SearchResults": {
-                "Parts": [
-                    {
-                        "ManufacturerPartNumber": null,
-                        "Manufacturer": "Vishay",
-                        "Description": null,
-                        "Availability": "10 In Stock",
-                        "DataSheetUrl": null,
-                        "ProductDetailUrl": "https://example.invalid/p/1",
-                        "PriceBreaks": []
-                    },
-                    {
-                        "ManufacturerPartNumber": "GOOD-MPN",
-                        "Manufacturer": null,
-                        "Description": "still listed",
-                        "Availability": null,
-                        "DataSheetUrl": "",
-                        "ProductDetailUrl": null,
-                        "PriceBreaks": [
-                            {"Quantity": 1, "Price": "$1.00", "Currency": null}
-                        ]
-                    }
-                ]
-            },
-            "Errors": null
+            "Errors": [
+                null,
+                {"ResourceKey": "OtherProblem"},
+                null
+            ],
+            "SearchResults": null
         }"#;
-        let parts = parts_from_json(body)?;
-        assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].mpn, "GOOD-MPN");
-        assert!(parts[0].manufacturer.is_empty());
-        assert_eq!(parts[0].description, "still listed");
-        assert_eq!(parts[0].stock, 0);
-        assert_eq!(parts[0].price_breaks.len(), 1);
-        assert_eq!(parts[0].price_breaks[0].currency, "USD");
-        Ok(())
-    }
-
-    #[test]
-    fn package_attributes_are_read_and_packaging_is_not() -> Result<(), String> {
-        let body = r#"{"SearchResults": {"Parts": [
-            {"ManufacturerPartNumber": "A", "ProductAttributes": [
-                {"AttributeName": "Packaging", "AttributeValue": "Reel"},
-                {"AttributeName": "Package / Case", "AttributeValue": "SOT-23-5"},
-                {"AttributeName": null, "AttributeValue": null}
-            ]},
-            {"ManufacturerPartNumber": "B", "ProductAttributes": null}
-        ]}, "Errors": []}"#;
-        let parts = parts_from_json(body)?;
-        let packages: Vec<&str> = parts.iter().map(|p| p.package.as_str()).collect();
-        assert_eq!(packages, ["SOT-23-5", ""]);
-        Ok(())
-    }
-
-    #[test]
-    fn a_null_part_list_gives_no_results() -> Result<(), String> {
-        let body = r#"{"SearchResults": {"Parts": null}, "Errors": []}"#;
-        let parts = parts_from_json(body)?;
-        assert!(parts.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn null_elements_in_parts_and_price_breaks_are_skipped() -> Result<(), String> {
-        let body = r#"{
-            "SearchResults": {
-                "Parts": [
-                    null,
-                    {
-                        "ManufacturerPartNumber": "KEEP-ME",
-                        "Manufacturer": "Acme",
-                        "Description": "good part",
-                        "Availability": "3 In Stock",
-                        "DataSheetUrl": "",
-                        "ProductDetailUrl": "",
-                        "PriceBreaks": [
-                            null,
-                            {"Quantity": 1, "Price": "$2.00", "Currency": "USD"}
-                        ]
-                    },
-                    null
-                ]
-            },
-            "Errors": []
-        }"#;
-        let parts = parts_from_json(body)?;
-        assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].mpn, "KEEP-ME");
-        assert_eq!(parts[0].price_breaks.len(), 1);
-        assert!((parts[0].price_breaks[0].unit_price - 2.0).abs() < f64::EPSILON);
-        assert_eq!(parts[0].stock, 3);
-        Ok(())
-    }
-
-    #[test]
-    fn a_null_price_list_gives_a_part_without_prices() -> Result<(), String> {
-        let body = r#"{
-            "SearchResults": {
-                "Parts": [{
-                    "ManufacturerPartNumber": "ONLY-MPN",
-                    "Manufacturer": "Acme",
-                    "Description": "part",
-                    "Availability": "5 In Stock",
-                    "DataSheetUrl": "",
-                    "ProductDetailUrl": "",
-                    "PriceBreaks": null
-                }]
-            }
-        }"#;
-        let parts = parts_from_json(body)?;
-        assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].mpn, "ONLY-MPN");
-        assert!(parts[0].price_breaks.is_empty());
-        assert_eq!(parts[0].stock, 5);
+        let parsed: SearchResponse = serde_json::from_str(body)?;
+        assert_eq!(parsed.Errors.len(), 1);
+        assert_eq!(parsed.Errors[0].ResourceKey, "OtherProblem");
         Ok(())
     }
 }

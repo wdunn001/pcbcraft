@@ -87,6 +87,7 @@ const READS: &[&str] = &[
     "library.catalog",
     "library.starter_models.list",
     "library.connector.generate",
+    "library.builtin.generate",
     "library.search",
     "library.list",
     "parts.search",

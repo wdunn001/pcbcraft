@@ -583,5 +583,10 @@ fn verify_fetched_file(source: &dyn CadSource, entry: &CadRef) -> Result<(), Sou
             "fetched file provenance must carry a licence name".into(),
         ));
     }
+    if file.cad_ref.revision.is_empty() {
+        return Err(SourceError::Invalid(
+            "a fetched file must carry its upstream revision".into(),
+        ));
+    }
     Ok(())
 }

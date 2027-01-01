@@ -2,6 +2,7 @@
 use super::super::*;
 use super::support::*;
 use crate::library_dock_test_point::pin_map_line;
+use pcbcraft_doc::Component;
 use pcbcraft_library::{TestPointPinout, TestPointStyle, generate_test_point};
 
 fn dock() -> (egui::Context, App) {
@@ -20,6 +21,63 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     for _ in 0..6 {
         frame(ctx, app, vec![], egui::Modifiers::NONE);
     }
+}
+
+/// Pick a pinout chip, place the round test pad, and check kind, footprint and pin map.
+fn place_round_test_pad_with_pinout(
+    ctx: &egui::Context,
+    app: &mut App,
+    spoken: &str,
+    chip_label: &str,
+    pinout: TestPointPinout,
+) -> Result<Component, String> {
+    press_pin(ctx, app, spoken, chip_label)?;
+    let made = generate_test_point(TestPointStyle::RoundSmd, 1.0, pinout)?;
+    assert!(
+        paints_text_tall(
+            ctx,
+            app,
+            &format!("Makes {}. {}", made.id, pin_map_line(pinout))
+        )?,
+        "the form shows the generic id and pin map for {}",
+        pinout.label()
+    );
+    let before = app.project.components.len();
+    tap_id(ctx, app, "button:Place on schematic")?;
+    settle(ctx, app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    let placed = app
+        .project
+        .components
+        .last()
+        .ok_or("a part was placed")?
+        .clone();
+    assert_eq!(placed.kind, "test_point");
+    let linked = placed
+        .library_footprint
+        .as_ref()
+        .ok_or("the placed part keeps its library footprint")?;
+    assert_eq!(
+        linked.definition.name, made.footprint.name,
+        "placement must attach the generated footprint to the part"
+    );
+    let pad = linked
+        .definition
+        .pads
+        .first()
+        .ok_or("footprint needs one pad")?;
+    assert_eq!(
+        pad.number,
+        pinout.pad_number(),
+        "the pad number must match the pinout chosen in the card"
+    );
+    let pin = placed.pins.first().ok_or("the placed symbol has one pin")?;
+    assert_eq!(
+        pin.number,
+        pinout.pad_number(),
+        "the symbol pin number must match the pinout chosen in the card"
+    );
+    Ok(placed)
 }
 
 fn press_pin(
@@ -133,35 +191,13 @@ fn a_newcomer_picks_pin_a_for_a_round_test_pad_and_places_it_on_the_schematic() 
     let (ctx, mut app) = dock();
     tap_id(&ctx, &mut app, "button:Round test pad")?;
     settle(&ctx, &mut app);
-    press_pin(&ctx, &mut app, "Button Pin A", "Pin A")?;
-    let made = generate_test_point(TestPointStyle::RoundSmd, 1.0, TestPointPinout::PinA)?;
-    assert!(
-        paints_text_tall(
-            &ctx,
-            &mut app,
-            &format!("Makes {}. {}", made.id, pin_map_line(TestPointPinout::PinA))
-        )?,
-        "the form shows the generic id and pin map for Pin A"
-    );
-    let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
-    let placed = app.project.components.last().ok_or("a part was placed")?;
-    let linked = placed
-        .library_footprint
-        .as_ref()
-        .ok_or("the placed part keeps its library footprint")?;
-    let pad = linked
-        .definition
-        .pads
-        .first()
-        .ok_or("footprint needs one pad")?;
-    assert_eq!(
-        pad.number,
-        TestPointPinout::PinA.pad_number(),
-        "the pad number must match the Pin A pinout chosen in the card"
-    );
+    place_round_test_pad_with_pinout(
+        &ctx,
+        &mut app,
+        "Button Pin A",
+        "Pin A",
+        TestPointPinout::PinA,
+    )?;
     Ok(())
 }
 
@@ -171,38 +207,12 @@ fn a_newcomer_picks_pin_tp_for_a_round_test_pad_and_places_it_on_the_schematic()
     let (ctx, mut app) = dock();
     tap_id(&ctx, &mut app, "button:Round test pad")?;
     settle(&ctx, &mut app);
-    press_pin(&ctx, &mut app, "Button Pin TP", "Pin TP")?;
-    let made = generate_test_point(TestPointStyle::RoundSmd, 1.0, TestPointPinout::PinTp)?;
-    assert!(
-        paints_text_tall(
-            &ctx,
-            &mut app,
-            &format!(
-                "Makes {}. {}",
-                made.id,
-                pin_map_line(TestPointPinout::PinTp)
-            )
-        )?,
-        "the form shows the generic id and pin map for Pin TP"
-    );
-    let before = app.project.components.len();
-    tap_id(&ctx, &mut app, "button:Place on schematic")?;
-    settle(&ctx, &mut app);
-    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
-    let placed = app.project.components.last().ok_or("a part was placed")?;
-    let linked = placed
-        .library_footprint
-        .as_ref()
-        .ok_or("the placed part keeps its library footprint")?;
-    let pad = linked
-        .definition
-        .pads
-        .first()
-        .ok_or("footprint needs one pad")?;
-    assert_eq!(
-        pad.number,
-        TestPointPinout::PinTp.pad_number(),
-        "the pad number must match the Pin TP pinout chosen in the card"
-    );
+    place_round_test_pad_with_pinout(
+        &ctx,
+        &mut app,
+        "Button Pin TP",
+        "Pin TP",
+        TestPointPinout::PinTp,
+    )?;
     Ok(())
 }

@@ -11,7 +11,7 @@
 //! - apps/pcbcraft-web/src/main.rs
 //! - crates/ui-egui/src/browser_recovery.rs
 use super::super::browser_recovery::{
-    apply_browser_recovery_banner, recovery_project_from_storage,
+    apply_browser_recovery_banner, demo_session, opening_session, recovery_project_from_storage,
 };
 use super::super::*;
 use super::support::*;
@@ -374,15 +374,7 @@ fn a_newcomer_reloads_the_browser_page_and_finds_the_edit() -> Result<(), String
     eframe::App::save(&mut before, &mut storage);
     drop(before);
 
-    let text = storage
-        .get_string("recovery")
-        .ok_or("the first visit saved a copy of the project")?;
-    let project =
-        pcbcraft_io::read_project(&text).map_err(|e| format!("the saved copy reads back: {e}"))?;
-    let mut session = pcbcraft_engine::Session::default();
-    session
-        .replace(project)
-        .map_err(|e| format!("the saved copy opens: {e}"))?;
+    let session = opening_session(Some(&storage));
     let mut after = App::create(
         pcbcraft_mcp::shared(session),
         Preferences::default(),
@@ -390,6 +382,7 @@ fn a_newcomer_reloads_the_browser_page_and_finds_the_edit() -> Result<(), String
         None,
     );
     after.browser = true;
+    apply_browser_recovery_banner(&mut after, Some(&storage));
     after.refresh();
     assert!(
         after
@@ -403,12 +396,7 @@ fn a_newcomer_reloads_the_browser_page_and_finds_the_edit() -> Result<(), String
 }
 
 fn app_after_reload(storage: &MemoryStorage) -> Result<App, String> {
-    let project = recovery_project_from_storage(storage)
-        .ok_or("page storage should hold a readable recovery copy")?;
-    let mut session = pcbcraft_engine::Session::default();
-    session
-        .replace(project)
-        .map_err(|e| format!("the saved copy opens: {e}"))?;
+    let session = opening_session(Some(storage));
     let mut app = App::create(
         pcbcraft_mcp::shared(session),
         Preferences::default(),
@@ -539,6 +527,93 @@ fn a_newcomer_is_told_their_last_session_came_back() -> Result<(), String> {
             .iter()
             .any(|c| (c.position.x - 12.0).abs() < 0.01),
         "a reload after Discard should open the post-discard edit"
+    );
+    Ok(())
+}
+
+/// Discard clears storage; a reload must not show the recovery banner.
+#[test]
+fn a_newcomer_sees_no_recovery_banner_after_discard_and_reload() -> Result<(), String> {
+    let mut before = app_in(true);
+    before.tool_call("sample_design", json!({}));
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut before, &mut storage);
+    let mut app = app_after_reload(&storage)?;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Recovered your last session")?,
+        "the recovery banner should be on before Discard"
+    );
+    authoring::tests::tap(&ctx, &mut app, "Discard")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    eframe::App::save(&mut app, &mut storage);
+    assert!(
+        recovery_project_from_storage(&storage).is_none(),
+        "storage should be empty after Discard and save"
+    );
+    let mut after = app_after_reload(&storage)?;
+    assert!(
+        !after.browser_recovery_banner,
+        "a reload after Discard must not turn the banner on"
+    );
+    for _ in 0..3 {
+        frame(&ctx, &mut after, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        !paints_text(&ctx, &mut after, "Recovered your last session")?,
+        "the banner text must stay off after Discard and reload"
+    );
+    Ok(())
+}
+
+/// Discard with no further edits reloads to the demo board through `opening_session`.
+#[test]
+fn a_newcomer_gets_the_demo_board_after_discard_and_reload() -> Result<(), String> {
+    let mut before = app_in(true);
+    before.tool_call("sample_design", json!({}));
+    before.tool_call(
+        "component.add",
+        json!({"kind":"resistor","position":{"x":99,"y":88}}),
+    );
+    let mut storage = MemoryStorage::default();
+    eframe::App::save(&mut before, &mut storage);
+    let mut app = app_after_reload(&storage)?;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    authoring::tests::tap(&ctx, &mut app, "Discard")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    eframe::App::save(&mut app, &mut storage);
+    assert!(
+        recovery_project_from_storage(&storage).is_none(),
+        "Discard with no edit must not leave recovery in storage"
+    );
+    let session = opening_session(Some(&storage));
+    let demo = demo_session();
+    assert!(
+        !session.project.components.is_empty(),
+        "opening_session should open the demo board with parts"
+    );
+    assert!(
+        !session
+            .project
+            .components
+            .iter()
+            .any(|c| (c.position.x - 99.0).abs() < 0.01),
+        "the discarded design must not come back"
+    );
+    assert_eq!(
+        session.project.components.len(),
+        demo.project.components.len(),
+        "reload should match the demo board the web entry opens with"
     );
     Ok(())
 }
