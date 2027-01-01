@@ -4,7 +4,7 @@ use pcbcraft_library::{
     FootprintDefinition, FootprintDrawingSource, FootprintDrawingView, FootprintPad, Graphic,
     LandPatternDensity, LandPatternParams, Model3D, SymbolDefinition, SymbolPin, builtin_ids,
     check_footprint, check_footprint_drawing_view, check_symbol, generate_builtin_part,
-    generate_footprint, load_builtin,
+    generate_footprint, load_builtin, read_footprint,
 };
 
 fn smd_pad(number: &str, x: f64, y: f64) -> FootprintPad {
@@ -275,6 +275,8 @@ fn clockwise_soic_sot_and_qfp_warn_at_every_rotation() -> Result<(), String> {
     for (family, pitch, count, body, span) in [
         ("soic", 1.27, 8, (4.9, 3.9), 0.0),
         ("sot", 0.95, 3, (2.9, 1.3), 0.0),
+        ("sot", 0.95, 5, (2.9, 1.6), 0.0),
+        ("sot", 0.95, 6, (2.9, 1.6), 0.0),
         ("qfp", 0.5, 48, (7.0, 7.0), 9.0),
     ] {
         let mut mirrored = generated_package(family, pitch, count, body, span)?;
@@ -296,13 +298,19 @@ fn correct_packages_give_no_order_finding() -> Result<(), String> {
     for (family, pitch, count, body, span) in [
         ("soic", 1.27, 8, (4.9, 3.9), 0.0),
         ("sot", 0.95, 3, (2.9, 1.3), 0.0),
+        ("sot", 0.95, 5, (2.9, 1.6), 0.0),
+        ("sot", 0.95, 6, (2.9, 1.6), 0.0),
         ("qfp", 0.5, 48, (7.0, 7.0), 9.0),
     ] {
         let def = generated_package(family, pitch, count, body, span)?;
-        assert!(
-            !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
-            "{family} must not warn"
-        );
+        for degrees in [0.0, 90.0, 180.0, 270.0] {
+            let mut rotated = def.clone();
+            rotate_pads(&mut rotated, degrees);
+            assert!(
+                !has_code(&check_footprint(&rotated), "lib_pin_order_clockwise"),
+                "{family} at {degrees} degrees must not warn"
+            );
+        }
     }
     for id in builtin_ids() {
         let file = load_builtin(id).map_err(|e| format!("{id}: {e}"))?;
@@ -330,6 +338,18 @@ fn zigzag_and_single_row_give_no_order_finding() {
         &check_footprint(&single_row_header()),
         "lib_pin_order_clockwise"
     ));
+}
+
+#[test]
+fn to252_lead_row_and_tab_give_no_order_finding() -> Result<(), String> {
+    let def = read_footprint(include_str!("fixtures/TO-252-3_TabPin2.kicad_mod"))
+        .map_err(|e| e.to_string())?;
+    assert_eq!(def.pads.len(), 3);
+    assert!(
+        !has_code(&check_footprint(&def), "lib_pin_order_clockwise"),
+        "one lead column plus tab 2 must not warn"
+    );
+    Ok(())
 }
 
 #[test]

@@ -779,6 +779,32 @@ fn a_newcomer_watches_the_assistant_steps_and_expands_one() -> Result<(), String
 }
 
 #[test]
+fn a_newcomer_reviews_a_command_the_agent_calls_by_its_own_name() -> Result<(), String> {
+    let part = add_command("R1", 20.0)["params"].clone();
+    let mut app = with_calls(vec![
+        ("component.find".into(), json!({"reference": "R*"})),
+        ("component.add".into(), part),
+    ]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app);
+    app.assistant.input = "add a resistor".into();
+    authoring::tests::tap(&ctx, &mut app, "Send")?;
+    settle(&ctx, &mut app);
+    for row in ["Add resistor R1 (10k)", "Parts added", "Objects untouched"] {
+        assert!(paints_text(&ctx, &mut app, row)?, "the card shows {row}");
+    }
+    assert!(!has_r1(&app), "nothing is on the board before Apply");
+    authoring::tests::tap(&ctx, &mut app, "Apply")?;
+    settle(&ctx, &mut app);
+    assert!(has_r1(&app));
+    assert!(
+        paints_text(&ctx, &mut app, "1 change made")?,
+        "the lookup is not counted as a change"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_reviews_the_change_summary_and_applies_it() -> Result<(), String> {
     let mut app = with_calls(vec![batch_of(vec![
         add_command("R1", 20.0),

@@ -74,6 +74,21 @@ fn a_wrong_or_missing_token_is_refused_and_changes_nothing() -> Result<(), Strin
 }
 
 #[test]
+fn a_repeated_part_parameter_is_refused_and_changes_nothing() -> Result<(), String> {
+    let dir = folder()?;
+    let (server, session, _calls) = window(dir.path())?;
+    let address = server.address.to_string();
+    let line = crate::protocol_tests::REPEATED_CALL;
+    let reply = crate::bridge_tests::send_line(&address, line)?;
+    assert_eq!(reply["error"]["code"], UNAUTHORIZED, "{reply}");
+    let token = format!(r#"{{"token":"{}","#, server.token);
+    let reply = crate::bridge_tests::send_line(&address, &line.replacen('{', &token, 1))?;
+    crate::protocol_tests::check_refused(&reply)?;
+    assert_eq!(parts(&session)?, 1);
+    Ok(())
+}
+
+#[test]
 fn closing_the_channel_removes_the_file_and_refuses_agents() -> Result<(), String> {
     let dir = folder()?;
     let (server, session, _calls) = window(dir.path())?;
@@ -196,12 +211,10 @@ fn a_picture_of_the_window_needs_a_window() -> Result<(), String> {
 #[test]
 fn a_file_left_by_a_window_that_crashed_is_skipped_and_cleaned_up() -> Result<(), String> {
     let dir = folder()?;
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-        listener.local_addr().map_err(|e| e.to_string())?
-    };
+    // Port 1 is outside the range the system hands out. A port that was only just closed can be
+    // given to another program, or to the next window, and then the file is rightly kept.
     let dead = dir.path().join("dead.json");
-    let text = json!({"address": closed.to_string(), "token": "t".repeat(64)}).to_string();
+    let text = json!({"address": "127.0.0.1:1", "token": "t".repeat(64)}).to_string();
     std::fs::write(&dead, text).map_err(|e| e.to_string())?;
     assert!(find_window(dir.path()).is_none());
     let (server, _session, _calls) = window(dir.path())?;

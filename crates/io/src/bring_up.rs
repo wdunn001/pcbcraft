@@ -1,6 +1,6 @@
 //! Generated bring-up checklist: power rails, headers, continuity and gaps.
 //! Non-numeric rail expectations use prose in the what-to-check column, not a trailing V unit.
-use crate::schematic_sim::build_schematic_netlist;
+use crate::schematic_sim::build_schematic_netlist_for_dc;
 use pcbcraft_doc::{Component, Id, NetTie, Project};
 use pcbcraft_rules::testpoint::{self, CoverageReport, ProbeSettings};
 use pcbcraft_sim::solve_dc;
@@ -72,7 +72,7 @@ fn r3(v: f64) -> f64 {
 
 fn dc_volts_by_net(project: &Project) -> BTreeMap<Id, f64> {
     let mut dc_by_net = BTreeMap::new();
-    if let Ok(built) = build_schematic_netlist(project)
+    if let Ok(built) = build_schematic_netlist_for_dc(project)
         && let Ok(solution) = solve_dc(&built.net)
     {
         for (net_id, node) in &built.node_by_net {
@@ -578,6 +578,80 @@ mod tests {
             });
         }
         p
+    }
+
+    fn divider_with_600r_inductor_on_vin_to_mid() -> Project {
+        let mut p = divider_with_source();
+        p.components.retain(|c| c.reference != "R1");
+        p.components.push(Component {
+            id: 15,
+            reference: "L1".into(),
+            value: "600R".into(),
+            kind: "inductor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "L".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    #[test]
+    fn dc_readouts_still_solve_when_an_inductor_value_is_600r() -> Result<(), String> {
+        let p = divider_with_600r_inductor_on_vin_to_mid();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        assert!(
+            csv.contains("rail,VIN,10.000,dc solution,"),
+            "VIN keeps dc solution volts with a 600R inductor: {csv}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ferrite_without_readable_l_bring_up_matches_si_dc_volts() -> Result<(), String> {
+        let p = crate::schematic_sim::ferrite_divider_project();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        if !csv.contains("rail,VIN,10.000,dc solution,") {
+            return Err(format!("VIN should show 10 V from the dc solution: {csv}"));
+        }
+        Ok(())
     }
 
     #[test]

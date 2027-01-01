@@ -825,8 +825,10 @@ pub struct WireGaugeOut {
 /// - For a current, scan gauges 30 up to 10 and take the first whose
 ///   tabulated ampacity at the rating reaches it.
 /// # Dependencies
-/// - `crates/calc/src/lib.rs` for `crate::consts` (RHO_CU), `AMPACITY`, `crate::num`,
-///   `crate::int_num`.
+/// - `crates/calc/src/lib.rs` for `crate::consts` (RHO_CU)
+/// - `crates/calc/src/lib.rs` for `AMPACITY`
+/// - `crates/calc/src/lib.rs` for `crate::num`
+/// - `crates/calc/src/lib.rs` for `crate::int_num`
 /// # Do not
 /// - Treat the ampacity as a PCB trace limit; these are building-wire
 ///   figures and bundling or ambient changes them.
@@ -1128,8 +1130,11 @@ fn encode_resistor(value: f64) -> (String, String) {
 /// - Encode mode rounds to E24 and emits the 3-digit and EIA-96
 ///   markings.
 /// # Dependencies
-/// - `crates/calc/src/lib.rs` for `colour_digit`, `decode_smd`, `encode_resistor`,
-///   [`e_series_values`], `nearest_from`.
+/// - `crates/calc/src/lib.rs` for `colour_digit`
+/// - `crates/calc/src/lib.rs` for `decode_smd`
+/// - `crates/calc/src/lib.rs` for `encode_resistor`
+/// - `crates/calc/src/lib.rs` for `e_series_values`
+/// - `crates/calc/src/lib.rs` for `nearest_from`
 /// # Do not
 /// - Accept band counts other than 4, 5 or 6; 3-band parts are not a
 ///   standard code.

@@ -97,7 +97,7 @@ impl Purpose {
                 "json", "yaml", "yml", "toml", "xml", "svg", "log", "ini", "net", "cir", "sp",
                 "lib",
             ],
-            Self::LibraryPart => &["kicad_sym", "kicad_mod", "schlib", "pcblib"],
+            Self::LibraryPart => crate::library_drop::PART_EXTENSIONS,
             _ => &[LIBRARY_EXTENSION],
         }
     }

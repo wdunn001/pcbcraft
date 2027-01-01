@@ -1,6 +1,6 @@
 NEODEN,YY1,P&P FILE,,,,,,,,,,,
 ,,,,,,,,,,,,,
-PanelizedPCB,UnitLength,0,UnitWidth,0,Rows,1,Columns,1,
+PanelizedPCB,UnitLength,72.00,UnitWidth,60.00,Rows,2,Columns,2,
 ,,,,,,,,,,,,,
 Fiducial,1-X,2.60,1-Y,38.00,OverallOffsetX,0,OverallOffsetY,0,
 ,,,,,,,,,,,,,
