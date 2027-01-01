@@ -46,6 +46,11 @@ rayon.workspace = true
 [features]
 shots = ["dep:egui_kittest", "dep:egui-wgpu"]
 
+[[bin]]
+name = "acp_test_agent"
+test = true
+doc = false
+
 [dev-dependencies]
 pcbcraft-datasheet = { workspace = true, features = ["fixtures"] }
 pcbcraft-text = { workspace = true, features = ["fixture"] }

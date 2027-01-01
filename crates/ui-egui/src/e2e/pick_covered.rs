@@ -1,6 +1,6 @@
-//! A track hidden under a part is still selected: by clicking again, from the
-//! list of what is under the pointer, from the keyboard and from the Layers
-//! tree (#1197).
+//! A track hidden under a part, or a schematic wire under a symbol, is still
+//! selected: by clicking again, from the list of what is under the pointer,
+//! from the keyboard and from the Layers tree (#1197).
 
 use super::super::*;
 use super::board::right_click;
@@ -124,6 +124,49 @@ fn covered_by_pad(app: &mut App, ctx: &egui::Context) -> Result<(Point, Id, Id),
     Ok((at, part.id, track))
 }
 
+/// A wire through the body of R1 on the schematic so the symbol and the wire
+/// share the stack.
+fn schematic_covered(app: &mut App, ctx: &egui::Context) -> Result<(Point, Id, Id), String> {
+    let part = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.reference == "R1")
+        .ok_or("the sample has R1")?
+        .clone();
+    let (lo, hi) = app
+        .bounds_of(part.id)
+        .ok_or("R1 has a box on the schematic")?;
+    let at = Point::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+    app.run("net.create", json!({"name":"UNDER"}));
+    let net = app.project.nets.last().ok_or("a net")?.id;
+    app.run(
+        "wire.draw",
+        json!({"net":net,"points":[Point::new(at.x - 8.0, at.y), Point::new(at.x + 8.0, at.y)]}),
+    );
+    let wire = app
+        .project
+        .drawn_wires
+        .iter()
+        .find(|w| w.net == Some(net))
+        .ok_or_else(|| format!("a wire: {}", app.message))?
+        .id;
+    app.needs_fit = false;
+    app.schematic.center = at;
+    app.schematic.zoom *= 3.0;
+    for _ in 0..3 {
+        frame(ctx, app, vec![], Modifiers::NONE);
+    }
+    let zoom = app.schematic.zoom;
+    let here = app.items_under(at, zoom);
+    if !here.contains(&part.id) || !here.contains(&wire) {
+        return Err(format!(
+            "the stack at R1 should list the part and the wire, not {here:?}"
+        ));
+    }
+    Ok((at, part.id, wire))
+}
+
 /// Where on screen a world point lands, clamped inside the canvas.
 fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
     let rect = app.canvas_rect;
@@ -137,6 +180,26 @@ fn screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
     at.y = at.y.clamp(rect.min.y + 5.0, rect.max.y - 5.0);
     let back = app.pcb.world(at, rect);
     if back.distance(world) * f64::from(app.pcb.zoom) > 6.0 {
+        return Err(format!(
+            "the click should land on the stack, not {back:?} (wanted {world:?})"
+        ));
+    }
+    Ok(at)
+}
+
+/// Like [`screen_for_click`] on the schematic tab.
+fn schematic_screen_for_click(app: &App, world: Point) -> Result<egui::Pos2, String> {
+    let rect = app.canvas_rect;
+    if rect.width() < 40.0 || rect.height() < 40.0 {
+        return Err(format!(
+            "the canvas should have a size before a click: {rect:?}"
+        ));
+    }
+    let mut at = screen_of(app, world);
+    at.x = at.x.clamp(rect.min.x + 5.0, rect.max.x - 5.0);
+    at.y = at.y.clamp(rect.min.y + 5.0, rect.max.y - 5.0);
+    let back = app.schematic.world(at, rect);
+    if back.distance(world) * f64::from(app.schematic.zoom) > 6.0 {
         return Err(format!(
             "the click should land on the stack, not {back:?} (wanted {world:?})"
         ));
@@ -240,6 +303,31 @@ fn a_newcomer_picks_a_track_hidden_under_a_pad_from_the_list() -> Result<(), Str
     assert!(paints_text(&ctx, &mut app, "track on PADHIDE")?);
     authoring::tests::tap(&ctx, &mut app, "track on PADHIDE")?;
     assert_eq!(app.selected, Some(track), "{}", app.message);
+    assert!(
+        app.message.contains("Picked object 2 of 2"),
+        "the menu pick should name the stack place: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_the_covered_wire_from_the_right_click_list_on_the_schematic()
+-> Result<(), String> {
+    let (mut app, ctx) = sample(Tab::Schematic);
+    let (spot, part, wire) = schematic_covered(&mut app, &ctx)?;
+    let at = schematic_screen_for_click(&app, spot)?;
+    right_click(&ctx, &mut app, at);
+    assert_eq!(
+        app.selected,
+        Some(part),
+        "right-click keeps the part on top selected"
+    );
+    assert!(paints_text(&ctx, &mut app, "Select what is here")?);
+    open_list(&ctx, &mut app)?;
+    assert!(paints_text(&ctx, &mut app, "wire on UNDER")?);
+    authoring::tests::tap(&ctx, &mut app, "wire on UNDER")?;
+    assert_eq!(app.selected, Some(wire), "{}", app.message);
     assert!(
         app.message.contains("Picked object 2 of 2"),
         "the menu pick should name the stack place: {}",

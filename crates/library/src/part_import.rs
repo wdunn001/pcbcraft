@@ -75,6 +75,7 @@ pub fn part_from_library_bundle(
         limits: Default::default(),
         requirements: vec![],
         layout_notes: vec![],
+        circuit: None,
         verification: Default::default(),
         mpn_source: MpnSource::Library,
         attribution,

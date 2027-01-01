@@ -853,13 +853,27 @@ fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apar
         .undo()
         .map_err(|e| e.to_string())?;
     app.refresh();
+    let restored = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.id == sig_id)
+        .ok_or("the net still exists after undo")?;
     assert!(
-        !app.project
-            .nets
-            .iter()
-            .find(|n| n.id == sig_id)
-            .is_some_and(|n| n.private),
+        !restored.private,
         "one undo restores the public net after toggling Private"
+    );
+    let r1_pin = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.id == r1)
+        .and_then(|c| c.pins.iter().find(|p| p.number == "1"))
+        .ok_or("R1 pin 1 should exist")?;
+    assert_eq!(
+        r1_pin.net,
+        Some(sig_id),
+        "R1 pin 1 stays on the net after undo"
     );
     app.tool_call("net.set_private", json!({"id": sig_id, "private": true}));
     assert!(

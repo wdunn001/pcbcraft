@@ -197,11 +197,21 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// Reads a JSON array, or `null` as empty, and drops elements that are `null`.
+fn vec_skip_nulls<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let items: Option<Vec<Option<T>>> = Option::deserialize(deserializer)?;
+    Ok(items.unwrap_or_default().into_iter().flatten().collect())
+}
+
 #[derive(Deserialize)]
 struct SearchResponse {
     #[serde(default, rename = "SearchResults")]
     search_results: Option<PartsWrapper>,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "vec_skip_nulls")]
     Errors: Vec<ErrorJson>,
 }
 
@@ -213,7 +223,7 @@ struct ErrorJson {
 
 #[derive(Default, Deserialize)]
 struct PartsWrapper {
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "vec_skip_nulls")]
     Parts: Vec<PartJson>,
 }
 
@@ -235,7 +245,7 @@ struct PartJson {
     DataSheetUrl: String,
     #[serde(default, deserialize_with = "null_as_default")]
     ProductDetailUrl: String,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "vec_skip_nulls")]
     PriceBreaks: Vec<PriceJson>,
     #[serde(default, deserialize_with = "null_as_default")]
     ProductAttributes: Vec<AttributeJson>,
@@ -420,6 +430,109 @@ mod tests {
         let body = r#"{"SearchResults": {"Parts": null}, "Errors": []}"#;
         let parts = parts_from_json(body)?;
         assert!(parts.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn null_elements_in_parts_and_price_breaks_are_skipped() -> Result<(), String> {
+        let body = r#"{
+            "SearchResults": {
+                "Parts": [
+                    null,
+                    {
+                        "ManufacturerPartNumber": "KEEP-ME",
+                        "Manufacturer": "Acme",
+                        "Description": "good part",
+                        "Availability": "3 In Stock",
+                        "DataSheetUrl": "",
+                        "ProductDetailUrl": "",
+                        "PriceBreaks": [
+                            null,
+                            {"Quantity": 1, "Price": "$2.00", "Currency": "USD"}
+                        ]
+                    },
+                    null
+                ]
+            },
+            "Errors": []
+        }"#;
+        let parts = parts_from_json(body)?;
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mpn, "KEEP-ME");
+        assert_eq!(parts[0].price_breaks.len(), 1);
+        assert!((parts[0].price_breaks[0].unit_price - 2.0).abs() < f64::EPSILON);
+        assert_eq!(parts[0].stock, 3);
+        Ok(())
+    }
+
+    #[test]
+    fn null_elements_in_errors_are_skipped() -> Result<(), String> {
+        let body = r#"{
+            "Errors": [
+                null,
+                {"ResourceKey": "OtherProblem"},
+                null
+            ],
+            "SearchResults": null
+        }"#;
+        let parsed: SearchResponse =
+            serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+        assert_eq!(parsed.Errors.len(), 1);
+        assert_eq!(parsed.Errors[0].ResourceKey, "OtherProblem");
+        Ok(())
+    }
+
+    #[test]
+    fn errors_list_of_only_null_reads_as_no_errors() -> Result<(), String> {
+        let body = r#"{
+            "Errors": [null, null],
+            "SearchResults": {
+                "Parts": [{
+                    "ManufacturerPartNumber": "ONLY-MPN",
+                    "Manufacturer": "Acme",
+                    "Description": "part",
+                    "Availability": "5 In Stock",
+                    "DataSheetUrl": "",
+                    "ProductDetailUrl": "",
+                    "PriceBreaks": []
+                }]
+            }
+        }"#;
+        let parts = parts_from_json(body)?;
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].mpn, "ONLY-MPN");
+        Ok(())
+    }
+
+    #[test]
+    fn null_then_invalid_identifier_shows_unapproved_key_message() -> Result<(), String> {
+        use crate::credentials::{self, KeyStore, MemoryKeyStore};
+        use crate::http_client::{HttpRequest, HttpResponse, RecordedHttp};
+        use std::sync::Arc;
+
+        let store = Arc::new(MemoryKeyStore::default());
+        store
+            .set(credentials::keys::MOUSER_API_KEY, "wrong-key")
+            .map_err(|e| e.to_string())?;
+        let url = "https://api.mouser.com/api/v1/search/partnumber?apiKey=wrong-key";
+        let http = Arc::new(RecordedHttp::new(vec![(
+            HttpRequest {
+                method: "POST".into(),
+                url: url.into(),
+                headers: Default::default(),
+                body: Vec::new(),
+            },
+            HttpResponse {
+                status: 200,
+                headers: Default::default(),
+                body: br#"{"Errors":[null,{"Id":0,"Code":"Invalid","Message":"Invalid unique identifier.","ResourceKey":"InvalidIdentifier"}],"SearchResults":null}"#.to_vec(),
+            },
+        )]));
+        let refused = MouserSource::new(http, store).search("R1");
+        assert_eq!(
+            refused,
+            Err(SourceError::Unavailable(UNAPPROVED_KEY_MESSAGE.into()))
+        );
         Ok(())
     }
 

@@ -61,7 +61,7 @@ impl Default for PolarCapState {
 }
 
 fn decades() -> std::ops::RangeInclusive<i32> {
-    -9..=-4
+    -9..=-3
 }
 
 pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
@@ -70,9 +70,20 @@ pub(crate) fn polar_cap_cards(query: &str) -> Vec<PolarCapKind> {
     let cards: [(PolarCapKind, &[&str]); 2] = [
         (
             PolarCapKind::Electrolytic,
-            &["electrolytic", "radial", "ecap"],
+            &[
+                "electrolytic",
+                "radial",
+                "ecap",
+                "polarized",
+                "polarised",
+                "capacitor",
+                "cap",
+            ],
         ),
-        (PolarCapKind::Tantalum, &["tantalum", "polarized"]),
+        (
+            PolarCapKind::Tantalum,
+            &["tantalum", "polarized", "polarised", "capacitor", "cap"],
+        ),
     ];
     for (kind, words) in cards {
         if q.is_empty()
@@ -396,7 +407,46 @@ mod tests {
     #[test]
     fn polar_cap_search_finds_both_generators() {
         assert_eq!(polar_cap_cards("").len(), 2);
-        assert_eq!(polar_cap_cards("tantalum"), vec![PolarCapKind::Tantalum]);
         assert!(polar_cap_cards("electrolytic").contains(&PolarCapKind::Electrolytic));
+    }
+
+    fn polar_cap_both_kinds(query: &str) -> Vec<PolarCapKind> {
+        let found = polar_cap_cards(query);
+        assert_eq!(found.len(), 2, "query {query}");
+        assert!(found.contains(&PolarCapKind::Electrolytic), "query {query}");
+        assert!(found.contains(&PolarCapKind::Tantalum), "query {query}");
+        found
+    }
+
+    #[test]
+    fn searching_polarized_shows_electrolytic_and_tantalum_cards() {
+        polar_cap_both_kinds("polarized");
+    }
+
+    #[test]
+    fn searching_polarised_shows_electrolytic_and_tantalum_cards() {
+        polar_cap_both_kinds("polarised");
+    }
+
+    #[test]
+    fn searching_tantalum_shows_only_tantalum_card() {
+        assert_eq!(polar_cap_cards("tantalum"), vec![PolarCapKind::Tantalum]);
+    }
+
+    #[test]
+    fn both_polarized_spellings_are_covered_in_tests() {
+        for query in ["polarized", "polarised"] {
+            polar_cap_both_kinds(query);
+        }
+    }
+
+    #[test]
+    fn polar_cap_search_matches_capacitor_and_cap_queries() {
+        for query in ["capacitor", "cap"] {
+            let found = polar_cap_cards(query);
+            assert_eq!(found.len(), 2, "query {query}");
+            assert!(found.contains(&PolarCapKind::Electrolytic), "query {query}");
+            assert!(found.contains(&PolarCapKind::Tantalum), "query {query}");
+        }
     }
 }

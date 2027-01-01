@@ -16,6 +16,7 @@ mod authoring;
 mod backdrill;
 mod bus_entry;
 mod calc;
+mod circuit;
 pub mod collab;
 pub mod compliance_lists;
 mod cutout;
@@ -46,6 +47,7 @@ mod outline;
 mod packages;
 mod pads;
 mod part;
+mod part_archive;
 mod part_records;
 mod part_save;
 mod pin_map;
@@ -89,6 +91,7 @@ pub use collab::{
     apply_room_command, command_lock_scope, encode_peer_snapshot, replay_ops_after,
     resync_strategy, shareable_room_command, update_collab_seq_in_room,
 };
+pub use cutout::cutout_shape;
 pub use dry_run::{ChangeSummary, DryRun};
 pub use finding_set::FabricationFindingCounts;
 pub use legalize::{MAX_PASSES, Plan, plan_moves};
@@ -1478,13 +1481,13 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "board.hole_set_hardware",
-            "Record screw head, washer or standoff diameters on a mounting hole in millimetres",
+            "Record screw head, washer or standoff diameters on a mounting hole in millimetres; keys left out stay unchanged and null clears a diameter",
             schema(
                 json!({
                     "id": id_schema(),
-                    "screw_head_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
-                    "washer_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
-                    "standoff_diameter": {"type": "number", "exclusiveMinimum": 0, "maximum": 100}
+                    "screw_head_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+                    "washer_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100},
+                    "standoff_diameter": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100}
                 }),
                 &["id"],
             ),
@@ -2655,7 +2658,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "rules.profile_add",
             "Add one interface rule profile to the project library from TOML text",
             schema(
-                json!({"toml":{"type":"string","minLength":1,"maxLength":1048576}}),
+                json!({"toml":{"type":"string","minLength":1,"maxLength":262144}}),
                 &["toml"],
             ),
         ),
@@ -3094,7 +3097,7 @@ pub fn commands() -> Vec<CommandSpec> {
         ),
         (
             "variant.set_omitted_part",
-            "Record why a build leaves one unpopulated part off, the first value to try and any risk; clears the record when every field is blank",
+            "Record why a build leaves one unpopulated part off, the first value to try and any risk; omitted fields stay as they are; clears the record when every field is blank",
             schema(
                 json!({"name":{"type":"string","minLength":1,"maxLength":64},"component":id_schema(),"reason":{"type":["string","null"],"maxLength":256},"first_value":{"type":["string","null"],"maxLength":128},"risk":{"type":["string","null"],"maxLength":256}}),
                 &["name", "component"],
@@ -3282,6 +3285,8 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(snapmaker::commands())
         .chain(authoring::commands())
         .chain(online::commands())
+        .chain(circuit::commands())
+        .chain(part_archive::commands())
         .chain(images::commands())
         .chain(packages::commands())
         .chain(outline::commands())
@@ -4202,6 +4207,49 @@ fn machine_profile_from_json(v: &Value) -> Result<pcbcraft_doc::MachineProfile, 
     parse(v)
 }
 
+/// True when the payload tries to set or change rivet sizes on a laser profile.
+///
+/// Empty or absent rivet fields are ignored so callers can still clear legacy copies
+/// and the laser panel can resend an unchanged stored profile.
+fn laser_section_refuses_incoming_rivet_change(
+    incoming: &pcbcraft_doc::LaserSection,
+    stored: &pcbcraft_doc::LaserSection,
+) -> bool {
+    if !incoming.rivet.is_empty() && incoming.rivet != stored.rivet {
+        return true;
+    }
+    if incoming.via_rivet.is_some() && incoming.via_rivet != stored.via_rivet {
+        return true;
+    }
+    if incoming.rivet_clearance_mm.is_some()
+        && incoming.rivet_clearance_mm != stored.rivet_clearance_mm
+    {
+        return true;
+    }
+    incoming.rivet_flare_mm.is_some() && incoming.rivet_flare_mm != stored.rivet_flare_mm
+}
+
+/// Refuse new or changed rivet fields on `machine.set`.
+///
+/// # Rules
+/// - Rivet sizes and layer connection settings live on the board, not on a machine profile.
+/// - Callers use `board.layer_connection.set` to change them.
+/// - Omitted rivet fields still clear legacy copies on save, as on main.
+///
+/// # Dependencies
+/// - crates/doc/src/layer_connection.rs
+fn prepare_laser_rivet_fields_on_set(
+    profile: &pcbcraft_doc::MachineProfile,
+    stored: &pcbcraft_doc::MachineProfile,
+) -> Result<(), Error> {
+    if laser_section_refuses_incoming_rivet_change(&profile.laser, &stored.laser) {
+        return Err(Error::Invalid(
+            "rivet sizes belong on the board design rules; use board.layer_connection.set".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Insert or replace a profile by id inside the project copy a command works on.
 /// Returns true when an existing profile was replaced.
 ///
@@ -4259,21 +4307,62 @@ fn artifact_covers_job_kind(art: &pcbcraft_doc::Artifact, kind: &str) -> bool {
     })
 }
 
-/// True when a linked artifact record should block the direct render for a job
-/// kind, either because it stands in for that kind or because it targets the
-/// same default file path.
+/// True when a linked artifact record stands in for a job kind, so the run does
+/// not render that kind at all.
 fn linked_record_suppresses_job_kind_render(
     art: &pcbcraft_doc::Artifact,
     job_name: &str,
     kind: &str,
 ) -> bool {
+    art.job.as_deref() == Some(job_name) && artifact_covers_job_kind(art, kind)
+}
+
+/// True when a linked artifact record owns an output path, so a direct render
+/// must not write that file before the record exports.
+fn linked_record_blocks_direct_render_file(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+    file_name: &str,
+) -> bool {
     if art.job.as_deref() != Some(job_name) {
         return false;
     }
-    if artifact_covers_job_kind(art, kind) {
-        return true;
+    if linked_record_shares_gerber_folder_without_covering_gerbers(art, job_name)
+        && file_name.starts_with("gerber/")
+    {
+        return false;
     }
-    pcbcraft_doc::legacy_output_kind_to_artifact(kind).is_some_and(|(_, path)| art.path == path)
+    art.path == file_name
+}
+
+/// True when a linked record owns the default gerber folder path but not the
+/// gerbers kind, so layer files share that folder on a direct render.
+fn linked_record_shares_gerber_folder_without_covering_gerbers(
+    art: &pcbcraft_doc::Artifact,
+    job_name: &str,
+) -> bool {
+    let Some((_, default_path)) = pcbcraft_doc::legacy_output_kind_to_artifact("gerbers") else {
+        return false;
+    };
+    art.job.as_deref() == Some(job_name)
+        && art.path == default_path
+        && !artifact_covers_job_kind(art, "gerbers")
+}
+
+/// Disk-relative path for one direct-rendered file from an output job.
+fn direct_render_relative_name(p: &Project, job_name: &str, kind: &str, base_name: &str) -> String {
+    let Some((_, folder)) = pcbcraft_doc::legacy_output_kind_to_artifact("gerbers") else {
+        return base_name.to_string();
+    };
+    if kind == "gerbers"
+        && p.artifacts
+            .iter()
+            .any(|art| linked_record_shares_gerber_folder_without_covering_gerbers(art, job_name))
+    {
+        format!("{folder}{base_name}")
+    } else {
+        base_name.to_string()
+    }
 }
 
 /// Render one export kind in memory: every file it writes, under the name it
@@ -6925,10 +7014,11 @@ struct HoleSizeParams {
     id: Id,
     diameter: f64,
 }
-/// Parameters of `board.hole_set_hardware`: set mounting hardware diameters on one hole.
+/// Parameters of `board.hole_set_hardware`: set or clear mounting hardware diameters on one hole.
 ///
 /// # Rules
 /// - Hole must exist; each diameter is 0.001 to 100 mm when set; at least one field is sent.
+/// - Absent fields leave that diameter unchanged; null clears it.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -6936,12 +7026,12 @@ struct HoleSizeParams {
 #[serde(deny_unknown_fields)]
 struct HoleHardwareParams {
     id: Id,
-    #[serde(default)]
-    screw_head_diameter: Option<f64>,
-    #[serde(default)]
-    washer_diameter: Option<f64>,
-    #[serde(default)]
-    standoff_diameter: Option<f64>,
+    #[serde(default, deserialize_with = "present")]
+    screw_head_diameter: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "present")]
+    washer_diameter: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "present")]
+    standoff_diameter: Option<Option<f64>>,
 }
 /// Parameters of `hole.slot`: place a slotted unplated hole from two centres.
 ///
@@ -8287,8 +8377,8 @@ struct VariantDnpParams {
 /// Parameters of `variant.set_omitted_part`: record or clear metadata for one DNP part.
 ///
 /// # Rules
-/// - The component must already be unpopulated on the variant.
-/// - Blank or null fields clear that slice of the record.
+/// - The component must already be unpopulated on the variant, including via a DNP property.
+/// - Absent fields leave that slice unchanged; blank or null clears it.
 ///
 /// # Dependencies
 /// - crates/doc/src/lib.rs
@@ -8298,12 +8388,12 @@ struct VariantDnpParams {
 struct VariantOmittedPartParams {
     name: String,
     component: Id,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    first_value: Option<String>,
-    #[serde(default)]
-    risk: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    reason: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    first_value: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    risk: Option<Option<String>>,
 }
 /// Parameters of `variant.set_footprint` and `variant.clear_footprint`: swap or restore one component footprint on a variant.
 ///
@@ -10823,29 +10913,7 @@ fn apply_component_updates(
             component.sourcing = next;
         }
         if let Some(field) = entry.field.clone() {
-            let existing = component.fields.iter().position(|f| f.key == field.key);
-            match (&field.value, existing) {
-                (Some(value), Some(index)) => {
-                    component.fields[index].value = value.clone();
-                }
-                (Some(value), None) => {
-                    if component.fields.len() >= 32 {
-                        return Err(Error::Invalid(
-                            "a component carries at most 32 fields".into(),
-                        ));
-                    }
-                    component.fields.push(ComponentField {
-                        key: field.key,
-                        value: value.clone(),
-                    });
-                }
-                (None, Some(index)) => {
-                    component.fields.remove(index);
-                }
-                (None, None) => {
-                    return Err(Error::Invalid("component has no such field".into()));
-                }
-            }
+            set_component_field(component, &field.key, field.value.as_deref())?;
         }
     }
     let mut refs = std::collections::BTreeSet::new();
@@ -12714,6 +12782,12 @@ fn run_command(
         return result;
     }
     if let Some(result) = authoring::run(p, next, command, params) {
+        return result;
+    }
+    if let Some(result) = circuit::run(p, next, command, params) {
+        return result;
+    }
+    if let Some(result) = part_archive::run(p, command, params) {
         return result;
     }
     if let Some(result) = online::run(p, next, command, params) {
@@ -15233,9 +15307,7 @@ fn run_command_part_4(
             } else {
                 None
             };
-            if a.max_length.is_some() {
-                net.max_length = a.max_length;
-            }
+            net.max_length = a.max_length;
             Ok(json!({
                 "id":a.id,
                 "target":net.target_length,
@@ -20213,8 +20285,8 @@ fn run_command_part_12(
                 .iter_mut()
                 .find(|h| h.id == a.id)
                 .ok_or_else(missing)?;
-            let check = |v: Option<f64>, name: &str| -> Result<(), Error> {
-                if let Some(d) = v
+            let check = |v: Option<Option<f64>>, name: &str| -> Result<(), Error> {
+                if let Some(Some(d)) = v
                     && !(0.001..=100.0).contains(&d)
                 {
                     return Err(Error::Invalid(format!(
@@ -20226,14 +20298,14 @@ fn run_command_part_12(
             check(a.screw_head_diameter, "screw head diameter")?;
             check(a.washer_diameter, "washer diameter")?;
             check(a.standoff_diameter, "standoff diameter")?;
-            if let Some(d) = a.screw_head_diameter {
-                hole.screw_head_diameter = Some(d);
+            if let Some(v) = a.screw_head_diameter {
+                hole.screw_head_diameter = v;
             }
-            if let Some(d) = a.washer_diameter {
-                hole.washer_diameter = Some(d);
+            if let Some(v) = a.washer_diameter {
+                hole.washer_diameter = v;
             }
-            if let Some(d) = a.standoff_diameter {
-                hole.standoff_diameter = Some(d);
+            if let Some(v) = a.standoff_diameter {
+                hole.standoff_diameter = v;
             }
             Ok(json!({"id": a.id}))
         }
@@ -23770,16 +23842,17 @@ fn run_command_part_19(
         "machine.set" => {
             let a: MachineSetParams = parse(params)?;
             let profile = machine_profile_from_json(&a.profile)?;
-            if !p
+            let stored = p
                 .machine_profiles
                 .iter()
-                .any(|existing| existing.id == profile.id)
-            {
-                return Err(Error::Invalid(format!(
-                    "no machine profile named {} in the design",
-                    profile.id
-                )));
-            }
+                .find(|existing| existing.id == profile.id)
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "no machine profile named {} in the design",
+                        profile.id
+                    ))
+                })?;
+            prepare_laser_rivet_fields_on_set(&profile, stored)?;
             let replaced = upsert_machine_profile(&mut p.machine_profiles, profile)?;
             Ok(json!({"replaced": replaced}))
         }
@@ -23981,14 +24054,26 @@ fn run_command_part_19(
                 match render_kind(p, kind, None, None, &mut skipped, Some(directory)) {
                     Ok(rendered) => {
                         for (name, bytes) in rendered {
+                            let rel = direct_render_relative_name(p, &job_name, kind, &name);
+                            if p.artifacts.iter().any(|art| {
+                                linked_record_blocks_direct_render_file(art, &job_name, &rel)
+                            }) {
+                                continue;
+                            }
+                            let dest = directory.join(&rel);
+                            if let Some(parent) =
+                                dest.parent().filter(|p| !p.as_os_str().is_empty())
+                            {
+                                std::fs::create_dir_all(parent)
+                                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                            }
                             if let Err(error) =
-                                pcbcraft_io::atomic_write(&directory.join(&name), &bytes)
-                                    .map_err(Error::Invalid)
+                                pcbcraft_io::atomic_write(&dest, &bytes).map_err(Error::Invalid)
                             {
                                 failed.push(json!({"kind": kind, "reason": error.to_string()}));
                                 break;
                             }
-                            written.push(name);
+                            written.push(rel);
                         }
                     }
                     Err(error) => {
@@ -24480,37 +24565,35 @@ fn run_command_part_20(
         "variant.set_omitted_part" => {
             let a: VariantOmittedPartParams = parse(params)?;
             let name = a.name.trim();
-            if !p.components.iter().any(|c| c.id == a.component) {
+            let Some(c) = p.components.iter().find(|c| c.id == a.component) else {
                 return Err(Error::Invalid(format!(
                     "no component has id {}",
                     a.component
                 )));
-            }
+            };
             let Some(v) = p.variants.iter_mut().find(|v| v.name == name) else {
                 return Err(Error::Invalid(format!("no variant named {name}")));
             };
-            if !v.dnp.contains(&a.component) {
+            if !v.leaves_component_off(c) {
                 return Err(Error::Invalid(
                     "the part must be left off this build before you record a reason".into(),
                 ));
             }
-            let reason = a
-                .reason
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let first_value = a
-                .first_value
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let risk = a
-                .risk
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string());
-            let record = pcbcraft_library::OmittedPartRecord {
-                reason,
-                first_value,
-                risk,
+            let mut record = v
+                .omitted_parts
+                .get(&a.component)
+                .cloned()
+                .unwrap_or_default();
+            let merge_text = |slot: &mut Option<String>, patch: Option<Option<String>>| {
+                if let Some(v) = patch {
+                    *slot = v
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_string());
+                }
             };
+            merge_text(&mut record.reason, a.reason);
+            merge_text(&mut record.first_value, a.first_value);
+            merge_text(&mut record.risk, a.risk);
             if !record.valid() {
                 return Err(Error::Invalid(
                     "reason and risk hold at most 256 bytes; first value holds at most 128".into(),
@@ -33347,6 +33430,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -33535,6 +33619,7 @@ mod tests {
             raw_source: String::new(),
             unsupported: vec![],
             box_body: Default::default(),
+            source: None,
             retained: Default::default(),
         };
         s.execute(
@@ -34375,6 +34460,7 @@ mod tests {
             model: None,
             rules: None,
             box_body: None,
+            source: None,
             raw_source: String::new(),
             unsupported: vec![],
             retained: vec![],
@@ -34928,6 +35014,50 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn variant_set_omitted_part_keeps_other_fields_when_one_is_updated() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option","first_value":"DNP","risk":"wrong colour"}),
+            None,
+        )?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"cost-down build"}),
+            None,
+        )?;
+        let note = s.project.variants[0]
+            .omitted_parts
+            .get(&r1)
+            .ok_or_else(missing)?;
+        if note.reason.as_deref() != Some("cost-down build") {
+            return Err(Error::Invalid(
+                "reason should update without wiping the other fields".into(),
+            ));
+        }
+        if note.first_value.as_deref() != Some("DNP") {
+            return Err(Error::Invalid(
+                "first value should stay when only reason is sent".into(),
+            ));
+        }
+        if note.risk.as_deref() != Some("wrong colour") {
+            return Err(Error::Invalid(
+                "risk should stay when only reason is sent".into(),
+            ));
+        }
+        Ok(())
+    }
+    #[test]
     fn variant_omitted_part_notes_reach_the_grouped_bill() -> Result<(), Error> {
         let mut s = Session::default();
         let r1 = s
@@ -34977,6 +35107,115 @@ mod tests {
         assert!(
             s.project.variants[0].omitted_parts.is_empty(),
             "removing DNP clears the note"
+        );
+        Ok(())
+    }
+    #[test]
+    fn variant_omitted_part_notes_accept_a_dnp_property_without_variant_dnp() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"yes"}),
+            None,
+        )?;
+        s.execute("variant.create", json!({"name":"Bench"}), None)?;
+        assert!(
+            s.execute(
+                "variant.set_omitted_part",
+                json!({"name":"Bench","component":r1,"reason":"factory option"}),
+                None,
+            )
+            .is_ok(),
+            "a DNP property is enough to record a reason"
+        );
+        let csv = pcbcraft_io::bom_artifact_csv(
+            &s.project,
+            &[],
+            Some("Bench"),
+            pcbcraft_io::BomDnp::List,
+        )
+        .map_err(Error::Invalid)?;
+        assert!(
+            csv.contains("factory option"),
+            "the grouped bill prints the reason from the property-marked part"
+        );
+        Ok(())
+    }
+    #[test]
+    fn deleting_a_component_clears_its_variant_dnp_and_omitted_part() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute("variant.create", json!({"name":"NoLed"}), None)?;
+        s.execute("variant.set_dnp", json!({"name":"NoLed","ids":[r1]}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"NoLed","component":r1,"reason":"panel LED option"}),
+            None,
+        )?;
+        assert!(
+            s.project.variants[0].dnp.contains(&r1),
+            "the build leaves the part off before delete"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.contains_key(&r1),
+            "the build keeps the leave-off reason before delete"
+        );
+        s.execute("object.delete", json!({"id": r1}), None)?;
+        assert!(
+            s.project.variants[0].dnp.is_empty(),
+            "deleting the component clears its id from the leave-off list"
+        );
+        assert!(
+            s.project.variants[0].omitted_parts.is_empty(),
+            "deleting the component clears its leave-off note"
+        );
+        Ok(())
+    }
+    #[test]
+    fn variant_omitted_part_note_is_dropped_when_dnp_property_is_cleared() -> Result<(), Error> {
+        let mut s = Session::default();
+        let r1 = s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"R1","value":"10k","position":{"x":10.0,"y":10.0}}),
+                None,
+            )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"yes"}),
+            None,
+        )?;
+        s.execute("variant.create", json!({"name":"Bench"}), None)?;
+        s.execute(
+            "variant.set_omitted_part",
+            json!({"name":"Bench","component":r1,"reason":"factory option"}),
+            None,
+        )?;
+        s.execute(
+            "component.field",
+            json!({"id":r1,"key":"DNP","value":"no"}),
+            None,
+        )?;
+        assert!(
+            s.project.variants[0].omitted_parts.is_empty(),
+            "clearing the DNP property drops its omitted-part note"
         );
         Ok(())
     }
@@ -35904,6 +36143,63 @@ mod tests {
             "refusals leave the stored maximum alone"
         );
         assert!(s.project.validate().is_ok());
+        Ok(())
+    }
+    #[test]
+    fn net_max_length_ceiling_can_be_cleared() -> Result<(), Error> {
+        let mut s = Session::default();
+        let sig = s.execute("net.create", json!({"name":"SIG"}), None)?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "track.add",
+            json!({"net":sig,"start":{"x":10.0,"y":10.0},"end":{"x":25.0,"y":10.0},"width":0.3}),
+            None,
+        )?;
+        fn over_net_ceiling(s: &Session, net: u64) -> usize {
+            s.checks()["drc"].as_array().map_or(0, |a| {
+                a.iter()
+                    .filter(|f| f["code"] == "track_length" && f["objects"][0] == net)
+                    .count()
+            })
+        }
+        s.execute("net.set_length", json!({"id":sig,"max_length":12.0}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length == Some(12.0)),
+            "the ceiling is stored on the net"
+        );
+        assert_eq!(
+            over_net_ceiling(&s, sig),
+            1,
+            "15 mm routed length exceeds a 12 mm ceiling"
+        );
+        s.execute("net.set_length", json!({"id":sig}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length.is_none()),
+            "omitting max_length clears the ceiling"
+        );
+        assert_eq!(
+            over_net_ceiling(&s, sig),
+            0,
+            "no ceiling means no per-net length finding"
+        );
+        s.execute("net.set_length", json!({"id":sig,"max_length":10.0}), None)?;
+        assert_eq!(over_net_ceiling(&s, sig), 1);
+        s.execute("net.set_length", json!({"id":sig,"max_length":null}), None)?;
+        assert!(
+            s.project
+                .nets
+                .iter()
+                .any(|n| n.id == sig && n.max_length.is_none()),
+            "null max_length clears the ceiling"
+        );
+        assert_eq!(over_net_ceiling(&s, sig), 0);
         Ok(())
     }
     #[test]
@@ -42345,6 +42641,33 @@ mod tests {
     }
 
     #[test]
+    fn hole_set_hardware_null_clears_a_diameter_without_undo() -> Result<(), Error> {
+        let mut s = Session::default();
+        let id = s.execute(
+            "board.hole_place",
+            json!({"position":{"x":30.0,"y":20.0},"diameter":3.2}),
+            None,
+        )?["result"]["id"]
+            .as_u64()
+            .ok_or_else(missing)?;
+        s.execute(
+            "board.hole_set_hardware",
+            json!({"id": id, "screw_head_diameter": 8.0, "washer_diameter": 12.0}),
+            None,
+        )?;
+        assert_eq!(s.project.board.holes[0].screw_head_diameter, Some(8.0));
+        assert_eq!(s.project.board.holes[0].washer_diameter, Some(12.0));
+        s.execute(
+            "board.hole_set_hardware",
+            json!({"id": id, "screw_head_diameter": null}),
+            None,
+        )?;
+        assert!(s.project.board.holes[0].screw_head_diameter.is_none());
+        assert_eq!(s.project.board.holes[0].washer_diameter, Some(12.0));
+        Ok(())
+    }
+
+    #[test]
     fn unplated_holes_drill_move_resize_and_keep_copper_away() -> Result<(), Error> {
         let mut s = Session::default();
         let net = s.execute("net.create", json!({"name":"GND"}), None)?["result"]["id"]
@@ -44591,6 +44914,154 @@ mod tests {
         );
         assert_eq!(out["failed"][0]["artifact"], json!("bad placement"));
         assert_eq!(out["failed"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_gerbers_still_writes_gerbers_when_linked_assembly_drawing_is_at_gerber_slash()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"fab","kinds":["gerbers"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"assy at gerber dir",
+                "kind":"assembly_drawing",
+                "path":"gerber/",
+                "job":"fab",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("gerbers-with-assy-path")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"fab","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let gerber_dir = directory.join("gerber");
+        assert!(
+            gerber_dir.is_dir(),
+            "gerber output should still be written when a linked assembly record points at gerber/"
+        );
+        let has_layer = std::fs::read_dir(&gerber_dir)
+            .map_err(|e| Error::Invalid(e.to_string()))?
+            .filter_map(Result::ok)
+            .any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "gbr" || ext == "gbrjob")
+            });
+        assert!(
+            has_layer,
+            "the gerber folder should contain at least one layer file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_idf_still_writes_library_idf_when_linked_record_at_board_idf_is_another_kind()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"mech","kinds":["idf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"wrong path owner",
+                "kind":"bom",
+                "path":"board.idf",
+                "job":"mech",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("idf-partial-block")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"mech","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        assert!(
+            directory.join("library.idf").exists(),
+            "library.idf should still be written when another kind owns board.idf"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_ipc356_still_writes_testpoints_csv_when_linked_record_at_test_brd_is_another_kind()
+    -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"test","kinds":["ipc356"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"wrong path owner",
+                "kind":"bom",
+                "path":"test.brd",
+                "job":"test",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("ipc356-partial-block")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"test","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        assert!(
+            directory.join("testpoints.csv").exists(),
+            "testpoints.csv should still be written when another kind owns test.brd"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_listing_pdf_does_not_overwrite_linked_fab_drawing_at_board_pdf() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute(
+            "output_job.add",
+            json!({"name":"look","kinds":["pdf"]}),
+            None,
+        )?;
+        s.execute(
+            "artifact.add",
+            json!({
+                "name":"fab at board pdf",
+                "kind":"fab_drawing",
+                "path":"board.pdf",
+                "job":"look",
+            }),
+            None,
+        )?;
+        let tmp = output_job_temp("pdf-fab-linked")?;
+        let directory = tmp.path().to_path_buf();
+        s.execute(
+            "output_job.run",
+            json!({"name":"look","directory":directory.to_string_lossy()}),
+            None,
+        )?;
+        let pcb_board_pdf = pcbcraft_io::pdf_document(&s.project, "pcb").map_err(Error::Invalid)?;
+        let on_disk = std::fs::read(directory.join("board.pdf"))
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_ne!(
+            on_disk, pcb_board_pdf,
+            "the pdf kind must not overwrite a linked fab_drawing record at board.pdf"
+        );
         Ok(())
     }
 
@@ -48064,9 +48535,17 @@ mod tests {
                     && (now.position.y - was.position.y).abs() < 1e-9,
                 "mirroring flips across the vertical axis"
             );
+            let mut want_angle = 180.0 - was.angle;
+            while want_angle > 180.0 {
+                want_angle -= 360.0;
+            }
+            while want_angle <= -180.0 {
+                want_angle += 360.0;
+            }
             assert!(
-                (now.angle + was.angle).abs() < 1e-9,
-                "pins point the other way after a flip"
+                (now.angle - want_angle).abs() < 1e-9,
+                "pins face correctly after a flip: {} vs {want_angle}",
+                now.angle
             );
         }
         let turned_fp = s.execute(
@@ -48201,6 +48680,25 @@ mod tests {
                 None
             )
             .is_err()
+        );
+        assert_eq!(
+            symbol(&s, "LM358")?.extends.as_deref(),
+            Some("LM2904"),
+            "inheritance link is set before the refused clear"
+        );
+        assert!(
+            s.execute(
+                "library.symbol.clear_extends",
+                json!({"name": "LM358", "extends": "LM2904"}),
+                None
+            )
+            .is_err(),
+            "extends on clear_extends is refused"
+        );
+        assert_eq!(
+            symbol(&s, "LM358")?.extends.as_deref(),
+            Some("LM2904"),
+            "refused clear_extends leaves the inheritance link in place"
         );
         s.execute(
             "library.symbol.clear_extends",
@@ -49794,6 +50292,131 @@ mod tests {
         )?;
         let via = s.project.board.vias.last().ok_or_else(missing)?;
         assert_eq!((via.diameter, via.drill), (1.8, 0.95));
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_refuses_rivet_fields_on_a_laser_profile() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let before = s.project.machine_profiles.clone();
+        let mut profile = before
+            .iter()
+            .find(|p| p.id == "commarker-b6-mopa")
+            .cloned()
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        profile.laser.rivet.push(pcbcraft_doc::ViaRivet {
+            name: "M0.9x2.5".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm: None,
+            pad_mm: Some(1.8),
+        });
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        let err = s
+            .execute("machine.set", json!({"profile": value}), None)
+            .err()
+            .ok_or_else(|| Error::Invalid("machine.set should refuse laser rivet fields".into()))?;
+        match err {
+            Error::Invalid(m) => {
+                if !m.contains("board.layer_connection.set") {
+                    return Err(Error::Invalid(format!(
+                        "expected board.layer_connection.set in refusal, got: {m}"
+                    )));
+                }
+            }
+            other => {
+                return Err(Error::Invalid(format!(
+                    "expected Invalid error, got: {:?}",
+                    other
+                )));
+            }
+        }
+        assert_eq!(
+            s.project.machine_profiles, before,
+            "a refused set leaves machine_profiles unchanged"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_keeps_unchanged_laser_rivet_fields_when_editing_wattage() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let id = "commarker-b6-mopa";
+        let idx = s
+            .project
+            .machine_profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        s.project.machine_profiles[idx].laser.via_rivet = Some("M0.9x2.5".into());
+        let rivet = pcbcraft_doc::ViaRivet {
+            name: "M0.9x2.5".into(),
+            barrel_mm: 0.9,
+            length_mm: 2.5,
+            head_mm: None,
+            pad_mm: Some(1.8),
+        };
+        s.project.machine_profiles[idx]
+            .laser
+            .rivet
+            .push(rivet.clone());
+        let mut profile = s.project.machine_profiles[idx].clone();
+        profile.laser.source_watts = Some(33.0);
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute("machine.set", json!({"profile": value}), None)?;
+        let stored = s
+            .project
+            .machine_profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset missing after set".into()))?;
+        assert_eq!(stored.laser.source_watts, Some(33.0));
+        assert_eq!(stored.laser.via_rivet.as_deref(), Some("M0.9x2.5"));
+        assert_eq!(stored.laser.rivet, vec![rivet]);
+        Ok(())
+    }
+
+    #[test]
+    fn machine_set_without_rivet_fields_clears_legacy_laser_rivets() -> Result<(), Error> {
+        let mut s = Session::sample()?;
+        s.execute("machine.add", json!({"preset":"commarker-b6-mopa"}), None)?;
+        let id = "commarker-b6-mopa";
+        let idx = s
+            .project
+            .machine_profiles
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset was not added".into()))?;
+        s.project.machine_profiles[idx].laser.via_rivet = Some("M0.9x2.5".into());
+        s.project.machine_profiles[idx]
+            .laser
+            .rivet
+            .push(pcbcraft_doc::ViaRivet {
+                name: "M0.9x2.5".into(),
+                barrel_mm: 0.9,
+                length_mm: 2.5,
+                head_mm: None,
+                pad_mm: Some(1.8),
+            });
+        let mut profile = s.project.machine_profiles[idx].clone();
+        profile.laser.source_watts = Some(33.0);
+        profile.laser.via_rivet = None;
+        profile.laser.rivet.clear();
+        profile.laser.rivet_clearance_mm = None;
+        profile.laser.rivet_flare_mm = None;
+        let value = serde_json::to_value(&profile).map_err(|e| Error::Invalid(e.to_string()))?;
+        s.execute("machine.set", json!({"profile": value}), None)?;
+        let stored = s
+            .project
+            .machine_profiles
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| Error::Invalid("preset missing after set".into()))?;
+        assert_eq!(stored.laser.source_watts, Some(33.0));
+        assert!(stored.laser.via_rivet.is_none());
+        assert!(stored.laser.rivet.is_empty());
         Ok(())
     }
 

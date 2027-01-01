@@ -106,6 +106,16 @@ fn write_hint_plot(dir: &std::path::Path) -> Result<(), String> {
     std::fs::write(dir.join("layer.gbr"), GUESS_HINT_GERBER).map_err(|e| e.to_string())
 }
 
+/// A plot folder without layer metadata for stories that load from disk.
+///
+/// The returned guard owns the directory and deletes it on drop, including when
+/// a story returns an error or fails an assertion.
+fn hint_plot_tempdir() -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_hint_plot(dir.path())?;
+    Ok(dir)
+}
+
 fn load_plot_folder(
     ctx: &egui::Context,
     app: &mut App,
@@ -171,8 +181,7 @@ fn a_newcomer_fits_the_empty_plot_viewer_at_three_hundred_twenty_points() -> Res
 #[test]
 fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    write_hint_plot(dir.path())?;
+    let dir = hint_plot_tempdir()?;
     load_plot_folder(&ctx, &mut app, dir.path())?;
     assert!(
         paints_text(&ctx, &mut app, "Layers")?,
@@ -204,8 +213,7 @@ fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Resu
 #[test]
 fn a_newcomer_reads_the_apertures_beside_the_plot_at_a_medium_width() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    write_hint_plot(dir.path())?;
+    let dir = hint_plot_tempdir()?;
     load_plot_folder(&ctx, &mut app, dir.path())?;
     let out = settled_at(&ctx, &mut app, MEDIUM);
     let layers_y = text_top(&out, "Layers")
@@ -260,8 +268,7 @@ fn a_newcomer_reads_the_apertures_beside_the_plot_at_a_medium_width() -> Result<
 #[test]
 fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    write_hint_plot(dir.path())?;
+    let dir = hint_plot_tempdir()?;
     // Open at the size under test first: the asides remember the width of the window they first
     // showed in, and loading runs in a wider window that would leave them too wide for this one.
     // `replay_frame` keeps this size for the font pass too; `frame_at` runs that pass wider.
@@ -292,8 +299,7 @@ fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
 #[test]
 fn a_newcomer_sees_the_plot_load_hint_wrap_at_three_hundred_twenty_points() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    write_hint_plot(dir.path())?;
+    let dir = hint_plot_tempdir()?;
     load_plot_folder(&ctx, &mut app, dir.path())?;
     let hint = "This file set does not describe itself with layer metadata; names were guessed from filenames.";
     assert!(

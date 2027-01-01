@@ -116,6 +116,12 @@ pub enum OscillatorPinout {
     VddOnPin4,
 }
 
+/// Lowest accepted timing frequency in hertz.
+pub const TIMING_FREQUENCY_MIN_HZ: f64 = 32_000.0;
+
+/// Highest accepted timing frequency in hertz.
+pub const TIMING_FREQUENCY_MAX_HZ: f64 = 200_000_000.0;
+
 /// Every oscillator pinout the generator offers.
 pub const OSCILLATOR_PINOUTS: [OscillatorPinout; 2] =
     [OscillatorPinout::VddOnPin1, OscillatorPinout::VddOnPin4];
@@ -282,7 +288,7 @@ fn generate_hc49_crystal(frequency_hz: f64, load: &str) -> Result<GeneratedTimin
 }
 
 fn validate_frequency(hz: f64) -> Result<(), String> {
-    if !hz.is_finite() || !(32_000.0..=200_000_000.0).contains(&hz) {
+    if !hz.is_finite() || !(TIMING_FREQUENCY_MIN_HZ..=TIMING_FREQUENCY_MAX_HZ).contains(&hz) {
         return Err("frequency must be from 32 kHz to 200 MHz".into());
     }
     Ok(())
@@ -468,6 +474,7 @@ fn footprint_chip_four_pad(
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -494,6 +501,7 @@ fn footprint_hc49_can(name: &str) -> Result<FootprintDefinition, String> {
         model: None,
         rules: None,
         box_body: None,
+        source: None,
         raw_source: String::new(),
         unsupported: vec![],
         retained: vec![],
@@ -504,34 +512,41 @@ fn footprint_hc49_can(name: &str) -> Result<FootprintDefinition, String> {
 
 const GRID: f64 = 2.54;
 const HALF_WIDTH: f64 = 6.35;
+/// Top of the crystal plate lines in the four-pad symbol (millimetres, y-down).
+const CRYSTAL_PLATE_Y: f64 = 2.032;
+/// Case pin connection y on the four-pad crystal symbol (on the 2.54 mm grid).
+const CASE_PIN_Y: f64 = 2.0 * GRID;
+/// Case pin stem length from the connection point to the plate line.
+const CASE_PIN_STEM_LENGTH: f64 = CASE_PIN_Y - CRYSTAL_PLATE_Y;
 
 fn crystal_symbol_for(
     footprint: &FootprintDefinition,
     pinout: CrystalPinout,
 ) -> Result<SymbolDefinition, String> {
-    let pin = |logical: &str, x: f64, y: f64, angle: f64| -> Result<SymbolPin, String> {
-        let number = pinout
-            .pad_for_logical(logical)
-            .ok_or_else(|| format!("unknown logical pin {logical}"))?
-            .to_owned();
-        Ok(SymbolPin {
-            number,
-            name: logical.to_owned(),
-            position: Point::new(x, y),
-            angle,
-            length: GRID,
-            electrical_type: "passive".into(),
-            unit: 1,
-            body_style: 1,
-            graphical_style: "line".into(),
-            visible: true,
-        })
-    };
+    let pin =
+        |logical: &str, x: f64, y: f64, angle: f64, length: f64| -> Result<SymbolPin, String> {
+            let number = pinout
+                .pad_for_logical(logical)
+                .ok_or_else(|| format!("unknown logical pin {logical}"))?
+                .to_owned();
+            Ok(SymbolPin {
+                number,
+                name: logical.to_owned(),
+                position: Point::new(x, y),
+                angle,
+                length,
+                electrical_type: "passive".into(),
+                unit: 1,
+                body_style: 1,
+                graphical_style: "line".into(),
+                visible: true,
+            })
+        };
     let pins = vec![
-        pin("X1", -5.08, 0.0, 0.0)?,
-        pin("X2", 5.08, 0.0, 180.0)?,
-        pin("CASE1", -2.54, 5.08, 90.0)?,
-        pin("CASE2", 2.54, 5.08, 90.0)?,
+        pin("X1", -5.08, 0.0, 0.0, GRID)?,
+        pin("X2", 5.08, 0.0, 180.0, GRID)?,
+        pin("CASE1", -2.54, CASE_PIN_Y, 90.0, CASE_PIN_STEM_LENGTH)?,
+        pin("CASE2", 2.54, CASE_PIN_Y, 90.0, CASE_PIN_STEM_LENGTH)?,
     ];
     crystal_symbol_body(footprint, pins)
 }
@@ -586,8 +601,8 @@ fn crystal_symbol_body(
             unit: 1,
             body_style: 1,
             primitive: Graphic::Line {
-                start: Point::new(-2.54, -2.032),
-                end: Point::new(-2.54, 2.032),
+                start: Point::new(-2.54, -CRYSTAL_PLATE_Y),
+                end: Point::new(-2.54, CRYSTAL_PLATE_Y),
                 width: 0.254,
                 layer: String::new(),
             },
@@ -596,8 +611,8 @@ fn crystal_symbol_body(
             unit: 1,
             body_style: 1,
             primitive: Graphic::Line {
-                start: Point::new(2.54, -2.032),
-                end: Point::new(2.54, 2.032),
+                start: Point::new(2.54, -CRYSTAL_PLATE_Y),
+                end: Point::new(2.54, CRYSTAL_PLATE_Y),
                 width: 0.254,
                 layer: String::new(),
             },
@@ -633,13 +648,19 @@ fn oscillator_symbol_for(
             .pad_for_logical(logical)
             .ok_or_else(|| format!("unknown logical pin {logical}"))?
             .to_owned();
+        let electrical_type = match logical {
+            "VDD" | "GND" => "power_in",
+            "OUT" => "output",
+            "EN" => "input",
+            _ => return Err(format!("unknown logical pin {logical}")),
+        };
         Ok(SymbolPin {
             number,
             name: logical.to_owned(),
             position: Point::new(x, y),
             angle,
             length: GRID,
-            electrical_type: "input".into(),
+            electrical_type: electrical_type.into(),
             unit: 1,
             body_style: 1,
             graphical_style: "line".into(),
@@ -732,6 +753,7 @@ pub fn pad_role_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check_symbol;
 
     fn chip_four_pad_layout(package: TimingPackage) -> (f64, f64, f64, f64) {
         match package {
@@ -815,6 +837,42 @@ mod tests {
         )?;
         assert_eq!(can.footprint.pads.len(), 2);
         assert_pins_match_pads(&can, CrystalPinout::CaseOn13, OscillatorPinout::VddOnPin1)?;
+        Ok(())
+    }
+
+    fn oscillator_pin_electrical_type(name: &str) -> Result<&'static str, String> {
+        match name {
+            "VDD" | "GND" => Ok("power_in"),
+            "OUT" => Ok("output"),
+            "EN" => Ok("input"),
+            other => Err(format!("unexpected oscillator pin {other}")),
+        }
+    }
+
+    #[test]
+    fn oscillator_symbol_pins_use_matching_electrical_types() -> Result<(), String> {
+        for pinout in OSCILLATOR_PINOUTS {
+            let part = generate_timing_part(
+                TimingKind::Oscillator,
+                25e6,
+                TimingPackage::Chip3225,
+                "",
+                "3.3 V",
+                CrystalPinout::CaseOn13,
+                pinout,
+            )?;
+            for pin in &part.symbol.pins {
+                let expected = oscillator_pin_electrical_type(&pin.name)?;
+                assert_eq!(
+                    pin.electrical_type.as_str(),
+                    expected,
+                    "pin {} on {:?} should be {}",
+                    pin.name,
+                    pinout,
+                    expected
+                );
+            }
+        }
         Ok(())
     }
 
@@ -1185,13 +1243,61 @@ mod tests {
             CrystalPinout::CaseOn24,
             OscillatorPinout::VddOnPin4,
         )?;
+        const PLATE_X_MM: f64 = 2.54;
         for pin in &part.symbol.pins {
+            let plate_x = match pin.name.as_str() {
+                "X1" => -PLATE_X_MM,
+                "X2" => PLATE_X_MM,
+                other => return Err(format!("unexpected HC-49 symbol pin {other}")),
+            };
             assert!(
-                pin.stem_end().x.abs() - 2.54 < 1e-6,
+                (pin.stem_end().x - plate_x).abs() < 1e-6,
                 "pin {} stem must end at the plate",
                 pin.name
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn four_pad_crystal_case_pins_touch_the_plates() -> Result<(), String> {
+        let part = generate_timing_part(
+            TimingKind::Crystal,
+            16e6,
+            TimingPackage::Chip3225,
+            "20 pF",
+            "",
+            CrystalPinout::CaseOn24,
+            OscillatorPinout::VddOnPin4,
+        )?;
+        for pin in &part.symbol.pins {
+            if pin.name != "CASE1" && pin.name != "CASE2" {
+                continue;
+            }
+            assert!(
+                (pin.position.y - CASE_PIN_Y).abs() < 1e-6,
+                "case pin {} connection must stay on the schematic grid",
+                pin.name
+            );
+            let stem = pin.stem_end();
+            assert!(
+                (stem.x - pin.position.x).abs() < 1e-6,
+                "case pin {} stem must stay on the plate x",
+                pin.name
+            );
+            assert!(
+                (stem.y - CRYSTAL_PLATE_Y).abs() < 1e-6,
+                "case pin {} stem must touch the plate top",
+                pin.name
+            );
+        }
+        let off_grid = check_symbol(&part.symbol)
+            .iter()
+            .any(|f| f.code == "lib_pin_off_grid");
+        assert!(
+            !off_grid,
+            "four-pad crystal symbol must not report lib_pin_off_grid"
+        );
         Ok(())
     }
 

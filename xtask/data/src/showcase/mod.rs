@@ -665,7 +665,10 @@ mod tests {
             }
         }
         for def in &project.library.footprints {
-            for f in pcbcraft_library::check_footprint(def) {
+            for f in pcbcraft_library::check_footprint(def)
+                .into_iter()
+                .chain(pcbcraft_library::check_footprint_drawing_view(def))
+            {
                 count(match f.severity {
                     pcbcraft_library::FindingSeverity::Error => "error",
                     pcbcraft_library::FindingSeverity::Warning => "warning",
@@ -679,7 +682,10 @@ mod tests {
     fn library_findings(project: &Project) -> Vec<String> {
         let mut out = Vec::new();
         for def in &project.library.footprints {
-            for f in pcbcraft_library::check_footprint(def) {
+            for f in pcbcraft_library::check_footprint(def)
+                .into_iter()
+                .chain(pcbcraft_library::check_footprint_drawing_view(def))
+            {
                 out.push(format!("{} {}", def.name, f.code));
             }
         }
@@ -761,7 +767,7 @@ mod tests {
         let text = board_text(shared()?)?;
         assert_eq!(
             (fnv(&text), text.len()),
-            (0xd9b8_ac68_a2d5_556f, 108_993),
+            (0xb551_92fd_f336_b5a0, 107_186),
             "the schematic drawing changed the board"
         );
         Ok(())
@@ -876,7 +882,7 @@ mod tests {
         assert_eq!(
             read,
             vec![
-                ("USB supply", 5.0, "pass"),
+                ("USB supply", 4.95, "pass"),
                 ("Battery", 3.7, "pass"),
                 ("3V3 rail", 3.3, "pass"),
                 ("Sensor rail", 3.3, "pass"),
@@ -903,10 +909,30 @@ mod tests {
         assert_eq!(b.zones.len(), 5, "four pours and the sensor rail");
         assert_eq!(b.holes.len(), 4, "mounting holes");
         assert_eq!(b.tracks.len(), 231, "tracks");
-        assert_eq!(b.vias.len(), 174, "vias");
+        assert_eq!(b.vias.len(), 173, "vias");
         assert_eq!(shared()?.copper_layer_count(), 4, "four copper layers");
         assert_eq!(shared()?.variants.len(), 2, "two builds");
         assert_eq!(shared()?.output_jobs.len(), 3, "three output jobs");
+        Ok(())
+    }
+
+    /// A machine follows every cut-out and cut layer, so the sample holds none
+    /// that the board does not need.
+    fn showcase_has_no_cuts_inside_the_outline() -> Result<(), String> {
+        let b = &shared()?.board;
+        assert!(b.cutouts.is_empty(), "cut-outs: {:?}", b.cutouts);
+        let cut: Vec<&str> = b
+            .user_layers
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.kind,
+                    pcbcraft_doc::ArtKind::Cut | pcbcraft_doc::ArtKind::Perforation
+                )
+            })
+            .map(|l| l.name.as_str())
+            .collect();
+        assert!(cut.is_empty(), "cut layers: {cut:?}");
         Ok(())
     }
 
@@ -945,6 +971,7 @@ mod tests {
         showcase_board_counts_are_stable()?;
         showcase_copper_runs_at_multiples_of_45_degrees()?;
         showcase_labels_do_not_overlap()?;
+        showcase_has_no_cuts_inside_the_outline()?;
         Ok(())
     }
 }

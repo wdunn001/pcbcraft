@@ -349,3 +349,68 @@ fn a_newcomer_saves_a_block_and_inserts_it_on_another_design() -> Result<(), Str
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_in_the_browser_is_told_design_blocks_need_the_desktop() -> Result<(), String> {
+    let (ctx, mut app) = fresh()?;
+    app.browser = true;
+    channel_template(&mut app)?;
+    app.show_page(0);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let comps_before = app.project.components.len();
+    let instances_before = app.project.sheet_instances.len();
+    let export_path = "browser-block-export.block.zip";
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, &t!("menu.file.design_block_save"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    type_into(&ctx, &mut app, "textinput:File path", export_path)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, &t!("menu.file.design_block_save"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "cannot be used in the browser yet")?,
+        "save design block should refuse in the browser: {}",
+        app.message
+    );
+    assert!(
+        !paints_text(&ctx, &mut app, "desktop app")?,
+        "the refusal does not send people to the desktop app"
+    );
+    assert!(
+        !std::path::Path::new(export_path).exists(),
+        "save design block must not write a file in the browser"
+    );
+    assert_eq!(
+        app.project.components.len(),
+        comps_before,
+        "save design block must not change the design in the browser"
+    );
+    let import_path = "browser-block-import.block.zip";
+    authoring::tests::tap(&ctx, &mut app, "File")?;
+    authoring::tests::tap(&ctx, &mut app, &t!("menu.file.design_block_insert"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    type_into(&ctx, &mut app, "textinput:File path", import_path)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, &t!("menu.file.design_block_insert"))?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        paints_text(&ctx, &mut app, "cannot be used in the browser yet")?,
+        "insert design block should refuse in the browser: {}",
+        app.message
+    );
+    assert!(
+        !std::path::Path::new(import_path).exists(),
+        "insert design block must not read or write a file in the browser"
+    );
+    assert_eq!(
+        app.project.sheet_instances.len(),
+        instances_before,
+        "insert design block must not add copies in the browser"
+    );
+    assert_eq!(
+        app.project.components.len(),
+        comps_before,
+        "insert design block must not change parts in the browser"
+    );
+    Ok(())
+}

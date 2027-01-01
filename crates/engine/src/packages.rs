@@ -196,6 +196,7 @@ pub(super) fn run(
             let mut dup = source.clone();
             dup.id = a.new_id.clone();
             dup.name = a.name.unwrap_or_else(|| format!("{} copy", source.name));
+            availability(&dup).map_err(Error::Invalid)?;
             let mut list = p.packages.clone();
             list.push(dup);
             validate_packages(&list).map_err(Error::Invalid)?;

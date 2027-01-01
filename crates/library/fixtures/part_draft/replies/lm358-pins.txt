@@ -1,0 +1,17 @@
+Here is the filled-in form.
+
+```json
+{
+ "package": "SOIC-8",
+ "pins": [
+  {"number": "1", "name": "OUT1", "kind": "output", "unit": 1, "page": 3},
+  {"number": "2", "name": "IN1-", "kind": "input", "unit": 1, "page": 3},
+  {"number": "3", "name": "IN1+", "kind": "input", "unit": 1, "page": 3},
+  {"number": "4", "name": "V-", "kind": "power_in", "unit": 3, "page": 3},
+  {"number": "5", "name": "IN2+", "kind": "input", "unit": 2, "page": 3},
+  {"number": "6", "name": "IN2-", "kind": "input", "unit": 2, "page": 3},
+  {"number": "7", "name": "OUT2", "kind": "output", "unit": 2, "page": 3},
+  {"number": "8", "name": "V+", "kind": "power_in", "unit": 3, "page": 3}
+ ]
+}
+```

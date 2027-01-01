@@ -28,7 +28,7 @@
       "merges": [],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",
@@ -288,7 +288,7 @@
       ],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",
@@ -331,7 +331,7 @@
       ],
       "missing_tests": [],
       "platforms": {
-        "browser": "tier-3",
+        "browser": "tier-2",
         "desktop": "tier-1"
       },
       "proof": "no-test",

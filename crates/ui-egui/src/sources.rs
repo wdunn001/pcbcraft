@@ -482,6 +482,7 @@ impl App {
     }
     /// The Offline and Clear online cache items of the filter overflow menu.
     pub(super) fn online_menu(&mut self, ui: &mut egui::Ui) {
+        self.shared_menu(ui);
         if let Some(flag) = self.part_sources.offline.clone() {
             let off = flag.load(Ordering::SeqCst);
             if ui

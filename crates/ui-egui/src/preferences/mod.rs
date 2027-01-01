@@ -8,6 +8,8 @@
 //! Local rules: changes apply at once and are saved with the other preferences when the
 //! window saves its state. Done and Escape only close the dialog. Reset to defaults puts
 //! back the settings of the tab in view and never deletes a saved connection or its key.
+//! On Assistant it also keeps assistants the person disconnected and does not turn on
+//! availability to AI apps when that checkbox was off.
 //! Text comes from the catalog (`prefs.*` in `crates/text/strings/en.json`).
 //!
 //! # Dependencies
@@ -20,6 +22,7 @@
 //! - crates/ui-egui/src/ui_kit/table.rs
 //! - crates/ui-egui/src/lib.rs (`Preferences`, `App::set_language`)
 //! - crates/ui-egui/src/assistant/settings.rs (connection cards)
+//! - crates/ui-egui/src/agent_access.rs (the AI agents card)
 //! - crates/ui-egui/src/preferences/libraries_tab.rs (Libraries tab body)
 //!
 //! # Do not
@@ -156,11 +159,28 @@ impl App {
             TAB_ASSISTANT => {
                 assistant::settings::connections_card(self, ui);
                 ui.add_space(theme::SPACE[3]);
+                // The form opens right under the button that opened it.
                 assistant::settings::add_form(self, ui);
                 if self.assistant.dialog.is_some() {
                     ui.add_space(theme::SPACE[3]);
                 }
+                if !self.browser {
+                    self.agent_access_card(ui);
+                    ui.add_space(theme::SPACE[3]);
+                }
+                assistant::settings::knowledge_card(self, ui);
+                ui.add_space(theme::SPACE[3]);
                 assistant::settings::behaviour_card(self, ui);
+                // Below the cards that were here first, so they stay on screen.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ui.add_space(theme::SPACE[3]);
+                    assistant::agents_settings::agents_card(self, ui);
+                    if self.assistant.agent_dialog.is_some() {
+                        ui.add_space(theme::SPACE[3]);
+                        assistant::agents_settings::agent_add_form(self, ui);
+                    }
+                }
             }
             _ => {}
         }
@@ -170,6 +190,7 @@ impl App {
     ///
     /// # Rules
     /// - Saved assistant connections and their keys are kept.
+    /// - On Assistant, `ai_apps_left_out` and `connect_ai_apps` stay as they were.
     ///
     /// # Do not
     /// - Touch a setting that is not on the tab in view.
@@ -225,11 +246,17 @@ impl App {
                 self.keymap_notice = t!("prefs.keys.reset_done");
             }
             TAB_ASSISTANT => {
+                let connect_ai_apps = p.connect_ai_apps;
+                let ai_apps_left_out = p.ai_apps_left_out.clone();
                 p.assistant_enabled = fresh.assistant_enabled;
                 p.assistant_mode = fresh.assistant_mode;
                 p.assistant_turn_limit = fresh.assistant_turn_limit;
                 p.assistant_always_allow.clear();
                 p.assistant_modes.clear();
+                p.let_agents_connect = fresh.let_agents_connect;
+                p.ai_apps_announced.clear();
+                p.connect_ai_apps = connect_ai_apps;
+                p.ai_apps_left_out = ai_apps_left_out;
             }
             _ => {}
         }

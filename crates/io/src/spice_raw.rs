@@ -3,9 +3,10 @@
 //! # Rules
 //! - The header follows the published rawfile layout: `Plotname`, `Flags`, counts,
 //!   `Variables`, then `Values:` (ASCII) or `Binary:` (little endian `f64` payload).
-//! - One call reads the first plot only. Complex plots store `re,im` in ASCII and
-//!   pairs of doubles in binary.
+//! - One call reads the first plot only; further plots in the file are ignored.
+//!   Complex plots store `re,im` in ASCII and pairs of doubles in binary.
 //! - `MAX_RAW_BYTES`, `MAX_HEADER_LINES`, `MAX_VARIABLES` and `MAX_POINTS` bound input.
+//! - ASCII `Values:` columns reserve capacity only after the section has enough lines.
 //!
 //! # Dependencies
 //! - crates/sim/src/wave.rs (`MAX_SAMPLES`)
@@ -78,6 +79,7 @@ impl SpiceRawPlot {
 ///
 /// # Rules
 /// - Refuses empty input, non text headers, counts above limits, and short data.
+/// - Ignores bytes after the first plot when the file holds more than one plot.
 pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
     if bytes.is_empty() {
         return Err("the raw file is empty".to_string());
@@ -93,16 +95,18 @@ pub fn read_spice_raw(bytes: &[u8]) -> Result<SpiceRawPlot, String> {
 }
 
 fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
-    let needle = b"\nBinary:\n";
-    if let Some(at) = find_subslice(bytes, needle) {
-        let header = std::str::from_utf8(&bytes[..at])
-            .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
-            .to_string();
-        let start = at + needle.len();
-        if start > bytes.len() {
-            return Err("the raw file ends inside the Binary marker".to_string());
+    const BINARY_MARKERS: &[&[u8]] = &[b"\nBinary:\n", b"\r\nBinary:\r\n"];
+    for needle in BINARY_MARKERS {
+        if let Some(at) = find_subslice(bytes, needle) {
+            let header = std::str::from_utf8(&bytes[..at])
+                .map_err(|_| "the raw header before Binary is not valid UTF-8".to_string())?
+                .to_string();
+            let start = at + needle.len();
+            if start > bytes.len() {
+                return Err("the raw file ends inside the Binary marker".to_string());
+            }
+            return Ok((header, &bytes[start..]));
         }
-        return Ok((header, &bytes[start..]));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "the raw file is not valid UTF-8 text".to_string())?;
@@ -111,6 +115,11 @@ fn split_header(bytes: &[u8]) -> Result<(String, &[u8]), String> {
 
 fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn binary_tail_is_next_plot_header(tail: &[u8]) -> bool {
+    let tail = tail.trim_ascii_start();
+    tail.starts_with(b"Title:") || tail.starts_with(b"Plotname:") || tail.starts_with(b"Date:")
 }
 
 fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String> {
@@ -137,6 +146,9 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
         }
         if let Some(rest) = line.strip_prefix("Values:") {
+            if matches!(mode, HeaderMode::ValuesTail) {
+                break;
+            }
             let mut block = String::new();
             if !rest.is_empty() {
                 block.push_str(rest.trim_start());
@@ -163,11 +175,19 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
             }
             HeaderMode::Variables => {
                 if line.starts_with("Binary:") {
-                    return Err("Binary must start the payload section".to_string());
+                    return Err(format!("the variable line is not valid: {line}"));
                 }
-                variables.push(parse_variable_line(line)?);
+                let expected = u32::try_from(variables.len())
+                    .map_err(|_| "the raw file lists too many variables".to_string())?;
+                variables.push(parse_variable_line(line, expected)?);
             }
             HeaderMode::ValuesTail => {
+                if line.starts_with("Title:")
+                    || line.starts_with("Plotname:")
+                    || line.starts_with("Date:")
+                {
+                    break;
+                }
                 let block = values_block.get_or_insert_with(String::new);
                 if !block.is_empty() {
                     block.push('\n');
@@ -202,13 +222,19 @@ fn parse_plot(header_text: String, binary: &[u8]) -> Result<SpiceRawPlot, String
         }
         read_ascii_values(&text, n_vars, n_points, complex)?
     } else if !binary.is_empty() {
-        if binary.len() != need_bytes {
+        if binary.len() < need_bytes {
             return Err(format!(
                 "the raw binary payload is {} bytes but needs {need_bytes}",
                 binary.len()
             ));
         }
-        read_binary_columns(binary, n_vars, n_points, complex)?
+        if binary.len() > need_bytes && !binary_tail_is_next_plot_header(&binary[need_bytes..]) {
+            return Err(format!(
+                "the raw binary payload is {} bytes but needs {need_bytes}",
+                binary.len()
+            ));
+        }
+        read_binary_columns(&binary[..need_bytes], n_vars, n_points, complex)?
     } else {
         return Err("the raw file has no Values or Binary data".to_string());
     };
@@ -255,7 +281,7 @@ fn check_counts(n_vars: usize, n_points: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
+fn parse_variable_line(line: &str, expected_index: u32) -> Result<SpiceRawVariable, String> {
     let trimmed = line.trim();
     let mut parts = trimmed.split_whitespace();
     let index = parts
@@ -263,6 +289,11 @@ fn parse_variable_line(line: &str) -> Result<SpiceRawVariable, String> {
         .ok_or("a variable line is empty".to_string())?
         .parse::<u32>()
         .map_err(|_| "a variable index is not an integer".to_string())?;
+    if index != expected_index {
+        return Err(format!(
+            "variable index {expected_index} expected but read {index}"
+        ));
+    }
     let name = parts
         .next()
         .ok_or("a variable line has no name".to_string())?
@@ -277,6 +308,15 @@ fn read_ascii_values(
     n_points: usize,
     complex: bool,
 ) -> Result<Vec<Vec<SpiceRawSample>>, String> {
+    let need_lines = n_points
+        .checked_mul(n_vars)
+        .ok_or("the Values point and variable counts overflow".to_string())?;
+    let have_lines = text.lines().filter(|line| !line.trim().is_empty()).count();
+    if have_lines < need_lines {
+        return Err(format!(
+            "the Values section has {have_lines} lines but needs at least {need_lines} for {n_points} points and {n_vars} variables"
+        ));
+    }
     let mut columns = vec![Vec::with_capacity(n_points); n_vars];
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     for point in 0..n_points {
@@ -305,7 +345,13 @@ fn read_ascii_values(
             )?);
         }
     }
-    if lines.next().is_some() {
+    let rest = lines.collect::<Vec<_>>().join("\n");
+    let tail = rest.trim_start();
+    if !rest.is_empty()
+        && !tail.starts_with("Title:")
+        && !tail.starts_with("Plotname:")
+        && !tail.starts_with("Date:")
+    {
         return Err("the Values section has more points than the header names".to_string());
     }
     Ok(columns)

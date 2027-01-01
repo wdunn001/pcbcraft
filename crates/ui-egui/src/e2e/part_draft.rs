@@ -3,6 +3,7 @@
 use super::super::*;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
+use pcbcraft_assistant::{MemProvider, Protocol};
 use pcbcraft_library::credentials::{KeyStore, MemoryKeyStore, keys};
 use pcbcraft_library::http_client::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use pcbcraft_library::part_draft::{PackageField, PartDraft, Section, Span};
@@ -11,6 +12,14 @@ use std::sync::Arc;
 
 const MPN: &str = "INA180A1IDBVR";
 const INA180: &str = include_str!("../../../library/fixtures/part_draft/ina180a1.json");
+
+const PINS_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/replies/ina180a1-pins.txt");
+const PACKAGE_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/replies/ina180a1-package.txt");
+
+const CIRCUIT_REPLY: &str =
+    include_str!("../../../library/fixtures/part_draft/ina180a1-circuit.json");
 
 /// Answers the Mouser search with one part no library here has.
 struct Recorded;
@@ -66,6 +75,29 @@ pub(crate) fn sheet_for(draft: &PartDraft) -> Vec<u8> {
             put(fact.page, format!("{}: {size}", field.label()));
         }
     }
+    let circuit: Value = serde_json::from_str(CIRCUIT_REPLY).unwrap_or_default();
+    for row in circuit["parts"].as_array().into_iter().flatten() {
+        let page = row["page"].as_u64().and_then(|p| u32::try_from(p).ok());
+        put(page, row["quote"].as_str().unwrap_or_default().to_owned());
+    }
+    for (page, line) in [(4, "Gain 20 V/V"), (8, "Swing to the supply 0.03 V")] {
+        put(Some(page), line.to_owned());
+    }
+    // The headings a reader looks for, and what the package drawing repeats.
+    for (page, heading) in [
+        (4, "Pin Functions"),
+        (40, "PACKAGE OUTLINE SOT-23 5 leads"),
+        (41, "LAND PATTERN EXAMPLE"),
+        (8, "Electrical Characteristics"),
+        (21, "Typical Application"),
+        (22, "Detailed Design Procedure"),
+        (23, "Application Information"),
+        (27, "Layout Guidelines"),
+    ] {
+        if let Some(text) = pages.get_mut(page - 1) {
+            text.insert_str(0, &format!("{heading}\n"));
+        }
+    }
     pcbcraft_datasheet::fixtures::text_pages(&pages)
 }
 
@@ -100,22 +132,19 @@ pub(crate) fn found() -> Result<(egui::Context, App), String> {
     Ok((ctx, app))
 }
 
-/// Click the row, which opens the place dialog.
+/// Click the distributor's row, which opens the place dialog.
+///
+/// Once placed, the project's own symbol and part record have rows with the same part number,
+/// so the row is found by its part number and its source.
 pub(crate) fn pick(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    // Once placed, the project's own symbol has the same name in a row above this one.
-    let mut below = 0.0;
-    for _ in 0..3 {
-        let at =
-            leftmost_painted_text_center_filtered(ctx, app, MPN, |c| c.y > below && c.x < 400.0)?
-                .ok_or("the row is not painted")?;
-        tap_at(ctx, app, at)?;
-        if app.distributor_place.draft.is_some() {
-            return Ok(());
-        }
-        key(ctx, app, egui::Key::Escape);
-        below = at.y + 1.0;
+    let label = format!("{MPN}, Mouser");
+    let id = format!("button:{}", super::audit::fold_label(&label));
+    tap_id_in_left_dock(ctx, app, &id, &label)?;
+    if app.distributor_place.draft.is_some() {
+        Ok(())
+    } else {
+        Err(format!("the row opens no dialog: {}", app.message))
     }
-    Err(format!("no row opens the dialog: {}", app.message))
 }
 
 /// Click the row and open the datasheet window, with the page text read.
@@ -187,6 +216,13 @@ fn a_newcomer_makes_a_part_from_its_datasheet_and_finds_it_again() -> Result<(),
     let placed = app.project.components.last().ok_or("no part")?;
     assert_eq!(placed.pins.len(), 5);
     assert!(placed.library_footprint.is_some());
+    let body: Value =
+        serde_json::from_str(placed.field("body").ok_or("no body")?).map_err(|e| e.to_string())?;
+    assert_eq!(body["family"], "sot");
+    assert_eq!(
+        body["height_mm"], 1.45,
+        "the 3D body has the datasheet's height"
+    );
     let record = app
         .project
         .library
@@ -293,5 +329,108 @@ fn saved_parts_survive_a_restart_and_unknown_entries_are_kept() -> Result<(), St
     assert_eq!(kept, json!([{"from": "a newer version"}]));
     state.load("not json");
     assert_eq!(kept.to_string(), state.store());
+    Ok(())
+}
+
+/// A model that gives the written answers, oldest first.
+fn model(replies: &[&str]) -> Arc<MemProvider> {
+    let replies = replies
+        .iter()
+        .map(|r| Ok(MemProvider::text_reply(r)))
+        .collect();
+    Arc::new(MemProvider::new(Protocol::OpenAi, replies))
+}
+
+#[test]
+fn a_newcomer_has_a_model_fill_in_the_part_and_still_compares_it() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    let asked = model(&[PINS_REPLY, PACKAGE_REPLY, CIRCUIT_REPLY]);
+    app.part_draft.test_model = Some(asked.clone());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        tap_id(&ctx, &mut app, "button:Read with the assistant").is_err(),
+        "nothing is sent before the person agrees"
+    );
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert_eq!(asked.requests(), 3);
+    let open = window(&mut app)?;
+    assert_eq!(open.draft.pins.len(), 5, "{}", open.note);
+    assert_eq!(open.draft.reader, "test model");
+    assert_eq!(open.shown_page(), Some(4), "the pin table is on screen");
+    assert_eq!(
+        open.draft.package.pitch.value,
+        Some(Span::exact(0.95)),
+        "{}",
+        open.note
+    );
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "an answer is never saved without the person"
+    );
+    compare_all(&ctx, &mut app)?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    assert!(
+        app.part_draft.saved.is_empty(),
+        "the circuit is compared too"
+    );
+    tap_id(&ctx, &mut app, "tab:Circuit")?;
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:I compared the circuit with the datasheet",
+    )?;
+    tap_id(&ctx, &mut app, "button:Save part")?;
+    let open = app.part_draft.open.as_ref();
+    let issues = open.map(|o| o.issues()).unwrap_or_default();
+    assert_eq!(app.part_draft.saved.len(), 1, "{issues:?}");
+    // Placing it offers the shunt and the bypass capacitor, and not the suggested filter.
+    let parts = app.project.components.len();
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    let offer = draft.circuit.as_ref().ok_or("no circuit is offered")?;
+    assert_eq!(offer.picked.len(), 2);
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(app.project.components.len(), parts + 3, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_leaves_the_circuit_out() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    tap_id(&ctx, &mut app, "tab:Circuit")?;
+    tap_id(&ctx, &mut app, "button:Add support part")?;
+    let circuit = window(&mut app)?.draft.circuit.clone();
+    assert_eq!(circuit.map(|c| c.parts.len()), Some(1));
+    tap_id(&ctx, &mut app, "button:Leave the circuit out")?;
+    assert_eq!(window(&mut app)?.draft.circuit, None);
+    Ok(())
+}
+
+#[test]
+fn an_answer_that_cannot_be_used_leaves_the_values_alone() -> Result<(), String> {
+    let (ctx, mut app) = opened()?;
+    fill(&mut app)?;
+    let before = window(&mut app)?.draft.pins.clone();
+    app.part_draft.test_model = Some(model(&["I cannot help with that."]));
+    tap_id(
+        &ctx,
+        &mut app,
+        "checkbox:Send datasheet pages to test model",
+    )?;
+    tap_id(&ctx, &mut app, "button:Read with the assistant")?;
+    assert!(paints_text_tall(
+        &ctx,
+        &mut app,
+        "The model's answer was not used"
+    )?);
+    assert_eq!(window(&mut app)?.draft.pins, before);
     Ok(())
 }

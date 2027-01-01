@@ -3,8 +3,10 @@
 //! # Rules
 //! - Read-only: `sim.dc` never changes the project or revision.
 //! - Components need a `sim.model` field (`R`, `V`, `I`, `C`, `L`, `ignore`; `C` is open and `L` is a short at DC).
-//! - Values come from `sim.value` when set, otherwise from `value`.
+//! - Values come from `sim.value` when set, otherwise from `value`. Inductors without a
+//!   readable inductance still stamp for DC because they are shorts at DC.
 //! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
+//! - DC refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a loop.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md
@@ -14,14 +16,14 @@
 //! # Do not
 //! - Do not run an external program or touch the UI.
 use super::*;
-use pcbcraft_io::build_schematic_netlist;
+use pcbcraft_io::build_schematic_netlist_for_dc;
 use pcbcraft_sim::{Element, solve_dc};
 use std::collections::BTreeMap;
 
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "sim.dc",
-        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C is open and L is a short at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Returns node voltages by net name and current through each stamped element. Read only",
+        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C is open and L is a short at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as L as a DC loop. Returns node voltages by net name and current through each stamped element. Read only",
         input_schema: schema(json!({}), &[]),
     }]
 }
@@ -36,7 +38,7 @@ fn sim_dc(p: &Project, params: &Value) -> Result<Value, Error> {
             "sim.dc takes no parameters; set sim.model and sim.value on the parts instead".into(),
         ));
     }
-    let netlist = build_schematic_netlist(p).map_err(Error::Invalid)?;
+    let netlist = build_schematic_netlist_for_dc(p).map_err(Error::Invalid)?;
     let ground = netlist.ground;
     let solution = solve_dc(&netlist.net).map_err(Error::Invalid)?;
     let mut nets: Vec<Value> = vec![];
@@ -114,7 +116,7 @@ pub(super) struct DcVolts {
 
 /// Solve the design at DC and return each net's voltage, or the plain reason it cannot be solved.
 pub(super) fn solve_volts(p: &Project) -> Result<DcVolts, String> {
-    let netlist = build_schematic_netlist(p)?;
+    let netlist = build_schematic_netlist_for_dc(p)?;
     let solution = solve_dc(&netlist.net)?;
     let mut volts = BTreeMap::new();
     for (id, node) in &netlist.node_by_net {
@@ -543,6 +545,130 @@ mod tests {
             return Err(Error::Invalid(format!(
                 "wanted 10 V after the short inductor, got {}",
                 volts[0]
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sim_dc_solves_zero_inductor_as_short() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"0R","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"L1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"L1","pin":"2"},{"reference":"R1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "L1", "L", "")?;
+        stamp(&mut s, "R1", "R", "")?;
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let nets = out["result"]["nets"].as_array().ok_or_else(missing)?;
+        let vcc = nets
+            .iter()
+            .find(|n| n["name"] == "VCC")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        let mid = nets
+            .iter()
+            .find(|n| n["name"] == "MID")
+            .and_then(|n| n["volts"].as_f64())
+            .ok_or_else(missing)?;
+        if (vcc - mid).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "0 V across L1 wanted equal VCC and MID, got {vcc} and {mid}"
+            )));
+        }
+        if (mid - 10.0).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "wanted 10 V after the zero inductor short, got {mid} V on MID"
+            )));
+        }
+        let why = pcbcraft_io::spice_netlist(&s.project)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        if !why.contains("L1") {
+            return Err(Error::Invalid(format!(
+                "spice export should still refuse zero L1, got: {why}"
+            )));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sim_dc_solves_when_a_ferrite_has_no_readable_inductance() -> Result<(), Error> {
+        let mut s = Session::default();
+        s.execute("net.create", json!({"name":"GND"}), None)?;
+        s.execute("net.create", json!({"name":"VCC"}), None)?;
+        s.execute("net.create", json!({"name":"MID"}), None)?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"V1","position":{"x":0.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"inductor","reference":"L1","value":"120R@100MHz","position":{"x":5.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "component.add",
+            json!({"kind":"resistor","reference":"R1","value":"1k","position":{"x":10.0,"y":0.0}}),
+            None,
+        )?;
+        s.execute(
+            "netlist.import",
+            json!({"nets":[
+                {"name":"GND","pins":[{"reference":"V1","pin":"2"},{"reference":"R1","pin":"2"}]},
+                {"name":"VCC","pins":[{"reference":"V1","pin":"1"},{"reference":"L1","pin":"1"}]},
+                {"name":"MID","pins":[{"reference":"L1","pin":"2"},{"reference":"R1","pin":"1"}]},
+            ]}),
+            None,
+        )?;
+        stamp(&mut s, "V1", "V", "10")?;
+        stamp(&mut s, "L1", "L", "")?;
+        stamp(&mut s, "R1", "R", "")?;
+        let out = s.execute("sim.dc", json!({}), None)?;
+        let nets = out["result"]["nets"].as_array().ok_or_else(missing)?;
+        let mid = nets
+            .iter()
+            .find(|n| n["name"] == "MID")
+            .ok_or_else(missing)?;
+        let volts = mid["volts"].as_f64().ok_or_else(missing)?;
+        if (volts - 10.0).abs() > 1e-9 {
+            return Err(Error::Invalid(format!(
+                "wanted 10 V across the short ferrite, got {volts} V on MID"
+            )));
+        }
+        let why = pcbcraft_io::spice_netlist(&s.project)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        if !why.contains("L1") {
+            return Err(Error::Invalid(format!(
+                "spice export should still refuse L1, got: {why}"
             )));
         }
         Ok(())

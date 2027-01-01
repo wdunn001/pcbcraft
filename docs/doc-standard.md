@@ -26,6 +26,7 @@ A block uses only the sections it needs.
 - `# Implementations`: traits and the command registry only; every file that implements them.
 
 A trivial function is one line. A block is 5 to 12 lines. The checker warns above 15.
+List items under `# Implementations` do not count toward that limit; path checks still apply to every item.
 
 ## Paths
 

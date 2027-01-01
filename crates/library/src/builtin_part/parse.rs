@@ -3,6 +3,7 @@
 //! # Rules
 //! - `schema` must be 1.
 //! - Datasheet `url` and `revision` are required.
+//! - A non-empty `[part].lifecycle` needs a non-empty `[part].lifecycle_source_url`.
 //! - Each package must list every pin on that variant.
 //!
 //! # Dependencies
@@ -58,6 +59,12 @@ pub struct PartMeta {
     /// Library dock kind filter (`ic_mcu`, `ic_regulator`, and similar).
     #[serde(default = "default_dock_category")]
     pub dock_category: String,
+    /// Lifecycle phrase when cited from a distributor or maker page.
+    #[serde(default)]
+    pub lifecycle: String,
+    /// Public page URL where the lifecycle phrase was read.
+    #[serde(default)]
+    pub lifecycle_source_url: String,
 }
 
 fn default_dock_category() -> String {
@@ -208,6 +215,15 @@ pub struct LandPattern {
     /// Tab pad size away from the body, or the length of a centre exposed pad.
     #[serde(default)]
     pub tab_length_mm: f64,
+    /// Exposed-pad centre x on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_x_mm: f64,
+    /// Exposed-pad centre y on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_y_mm: f64,
+    /// Side of the square exposed pad numbered `EP` on `quad` packages; zero when none.
+    #[serde(default)]
+    pub thermal_size_mm: f64,
     /// Pads on the left side of a `module_u` land pattern.
     #[serde(default)]
     pub module_left: u32,
@@ -311,6 +327,11 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
     if file.part.id.is_empty() || file.part.mpn.is_empty() || file.part.manufacturer.is_empty() {
         return Err(bad("part needs id, manufacturer and mpn"));
     }
+    if !file.part.lifecycle.trim().is_empty() && file.part.lifecycle_source_url.trim().is_empty() {
+        return Err(bad(
+            "part needs a lifecycle source url when lifecycle is set",
+        ));
+    }
     if file.package.is_empty() {
         return Err(bad("part needs at least one package"));
     }
@@ -386,6 +407,54 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
 
 fn validate_land_pattern(pkg: &PackageVariant) -> Result<(), String> {
     let land = &pkg.land;
+    if land.style == LandStyle::Explicit {
+        if pkg.land_pad.is_empty() {
+            return Err(bad(format!(
+                "package {} explicit land pattern needs land_pad rows",
+                pkg.id
+            )));
+        }
+        let mut pad_numbers = std::collections::BTreeSet::new();
+        for lp in &pkg.land_pad {
+            if lp.number.trim().is_empty() {
+                return Err(bad(format!(
+                    "package {} has an explicit land pad with no number",
+                    pkg.id
+                )));
+            }
+            if !pad_numbers.insert(lp.number.clone()) {
+                return Err(bad(format!(
+                    "package {} repeats explicit land pad number {}",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.width_mm.is_finite()
+                || !lp.length_mm.is_finite()
+                || lp.width_mm <= 0.0
+                || lp.length_mm <= 0.0
+            {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs positive width and length",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.x_mm.is_finite() || !lp.y_mm.is_finite() {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs finite coordinates",
+                    pkg.id, lp.number
+                )));
+            }
+        }
+        for pin in &pkg.pin {
+            if !pad_numbers.contains(&pin.number) {
+                return Err(bad(format!(
+                    "package {} pin {} has no explicit land pad",
+                    pkg.id, pin.number
+                )));
+            }
+        }
+        return Ok(());
+    }
     if land.style == LandStyle::Cited {
         if land.pad.is_empty() {
             return Err(bad(format!(

@@ -52,7 +52,7 @@ Engine commands:
 - `plugins.export` renders a pin-map template from the open design once the
   plugin is approved; an optional `directory` writes the file without changing
   the project. On Manufacture, each approved plugin shows one export control per
-  template (template id as the label when there is more than one).
+  template (a translated export label that names the template when there is more than one).
 
 There is no network marketplace in schema 1. Discovery is a folder the user or
 operator approves. The approval digest covers the manifest plus every referenced
