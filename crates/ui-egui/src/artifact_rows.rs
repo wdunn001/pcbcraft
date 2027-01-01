@@ -570,7 +570,8 @@ impl App {
     /// - A record that is gone reads "no longer in the design".
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `artifact.export` makes the file and stamps it
+    /// - crates/engine/src/lib.rs
+    /// - `artifact.export` makes the file and stamps it
     ///
     /// # Do not
     /// - Edit the record here; creating and editing records is another change.

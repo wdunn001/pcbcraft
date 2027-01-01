@@ -71,6 +71,28 @@ fn graphic_vertex_rule_counts_vertices_per_shape() {
 }
 
 #[test]
+fn graphic_tree_label_names_shapes_in_plain_words() {
+    let line = Graphic {
+        id: 1,
+        layer: "board".into(),
+        shape: "line".into(),
+        points: vec![Point::new(10.0, 20.0), Point::new(30.0, 40.0)],
+        width: 0.15,
+        text: String::new(),
+        rotation: 0.0,
+        sublayer: "F.SilkS".into(),
+        color: String::new(),
+    };
+    assert_eq!(line.tree_label(), "Line 10, 20 to 30, 40");
+    let note = Graphic {
+        shape: "text".into(),
+        text: "REV A".into(),
+        ..line.clone()
+    };
+    assert_eq!(note.tree_label(), "Text “REV A”");
+}
+
+#[test]
 fn pad_outline_error_and_contact_radius_match_hand_formulas() {
     let pad = Pad {
         number: "1".into(),

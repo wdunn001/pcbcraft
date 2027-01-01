@@ -3956,6 +3956,7 @@ dependencies = [
  "pcbcraft-clock",
  "pcbcraft-engine",
  "pcbcraft-mcp",
+ "pcbcraft-rules",
  "serde",
  "serde_json",
 ]
@@ -4107,6 +4108,7 @@ dependencies = [
  "pcbcraft-clock",
  "pcbcraft-datasheet",
  "pcbcraft-geom",
+ "pcbcraft-io",
  "pcbcraft-platform",
  "roxmltree",
  "serde",

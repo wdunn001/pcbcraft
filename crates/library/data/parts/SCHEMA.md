@@ -38,4 +38,4 @@ Footprint pads come from `[package.land]`, numbered counterclockwise from pin 1 
 
 ## Tests
 
-Every pin name of every package is written out again in `crates/library/tests/builtin_part_*.rs`, typed from the datasheet.
+Every pin name of every package is written out again in `crates/library/tests/builtin_part_*.rs`, typed from the datasheet. Regulator and PIC land dimensions are checked against the package drawing named in each file in `builtin_part_regulator.rs` and `builtin_part_pic.rs`.

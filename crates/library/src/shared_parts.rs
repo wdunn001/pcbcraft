@@ -424,18 +424,20 @@ impl SharedPart {
             .into_iter()
             .filter(|f| SHOWN.contains(&f.code.as_str()))
             .map(|f| format!("{}.", f.message));
+        let mut made = DraftedPart {
+            symbol: symbol.clone(),
+            footprint,
+            part,
+            body: body_text(&record),
+        };
+        made.reconcile_record_height();
         Ok(Self {
             state,
             datasheet_url,
             positions,
             inside,
             notes: faults.chain(notes).filter(|n| !n.is_empty()).collect(),
-            made: DraftedPart {
-                symbol: symbol.clone(),
-                footprint,
-                part,
-                body: body_text(&record),
-            },
+            made,
         })
     }
 }

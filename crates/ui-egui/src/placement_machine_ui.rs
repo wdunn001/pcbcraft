@@ -419,8 +419,10 @@ impl App {
     /// - Write job file is enabled only when the machine's declared dialect has a writer.
     ///
     /// # Dependencies
-    /// - crates/engine/src/machines.rs for `machine.library_list`
-    /// - crates/engine/src/machines.rs for `machine.install`
+    /// - crates/engine/src/machines.rs
+    /// - `machine.library_list`
+    /// - crates/engine/src/machines.rs
+    /// - `machine.install`
     /// - crates/io/src/machine_library.rs (`has_placement_writer`)
     pub(crate) fn placement_outputs_ui(&mut self, ui: &mut egui::Ui) {
         self.machine_lib_refresh();

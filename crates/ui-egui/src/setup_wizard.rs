@@ -32,6 +32,9 @@ enum Step {
     Summary,
 }
 
+/// Sentinel `preset_index` when no fab preset is chosen yet.
+const NO_FAB_PRESET: usize = FAB_PRESET_NAMES.len();
+
 /// Draft values for the setup wizard; lives on the app shell, not in the design file.
 #[derive(Clone)]
 pub(super) struct State {
@@ -40,7 +43,11 @@ pub(super) struct State {
     width: f64,
     height: f64,
     four_layers: bool,
+    /// Layer count when the wizard opened; stack commands run only when this differs.
+    opened_four_layers: bool,
     preset_index: usize,
+    /// Set when the user picks a preset in the Fab preset step.
+    preset_user_set: bool,
     default_clearance: f64,
     default_width: f64,
     power_clearance: f64,
@@ -90,7 +97,9 @@ impl Default for State {
             width: 60.0,
             height: 40.0,
             four_layers: true,
+            opened_four_layers: true,
             preset_index: 0,
+            preset_user_set: false,
             default_clearance: 0.2,
             default_width: 0.25,
             power_clearance: 0.25,
@@ -102,16 +111,45 @@ impl Default for State {
 }
 
 impl State {
-    /// Opens the wizard with the board size and default copper rules from `project`.
+    /// Opens the wizard with board size, layer count, fab preset, clearance,
+    /// track width and Power or Signal class drafts copied from `project`.
     pub fn open_for_project(project: &Project) -> Self {
-        Self {
+        let four_layers = project.copper_layer_count() > 2;
+        let preset_index = project
+            .board
+            .rules
+            .as_ref()
+            .and_then(|rules| rules.preset.as_deref())
+            .and_then(|name| FAB_PRESET_NAMES.iter().position(|entry| *entry == name))
+            .unwrap_or(NO_FAB_PRESET);
+        let mut state = Self {
             width: project.board.width,
             height: project.board.height,
             default_clearance: project.board.clearance,
             default_width: project.board.track_width,
+            four_layers,
+            opened_four_layers: four_layers,
+            preset_index,
+            preset_user_set: false,
             open: true,
             ..Self::default()
+        };
+        if let Some(power) = project.net_classes.iter().find(|c| c.name == "Power") {
+            state.power_clearance = power.clearance;
+            state.power_width = power.width;
         }
+        if let Some(signal) = project.net_classes.iter().find(|c| c.name == "Signal") {
+            state.signal_clearance = signal.clearance;
+            state.signal_width = signal.width;
+        } else {
+            state.signal_width = project.board.track_width;
+        }
+        state
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_four_layer_draft(&self) -> bool {
+        self.four_layers
     }
 
     fn preset_name(&self) -> Option<&'static str> {
@@ -147,12 +185,7 @@ impl State {
         match self.step {
             Step::BoardSize => self.board_size_ok(),
             Step::Layers => Ok(()),
-            Step::FabPreset => {
-                if self.preset_name().is_none() {
-                    return Err(t!("setup.wizard.err.pick_preset"));
-                }
-                Ok(())
-            }
+            Step::FabPreset => Ok(()),
             Step::Defaults => {
                 Self::mm_default_ok(self.default_clearance, t!("setup.wizard.clearance"))?;
                 Self::mm_default_ok(self.default_width, t!("setup.wizard.track_width"))?;
@@ -173,9 +206,6 @@ impl State {
     /// updates; missing ones are created. Membership and other class fields are left alone.
     fn finish_commands(&self, project: &Project) -> Result<Vec<Command>, String> {
         self.board_size_ok()?;
-        let preset = self
-            .preset_name()
-            .ok_or_else(|| t!("setup.wizard.err.pick_preset"))?;
         Self::mm_default_ok(self.default_clearance, t!("setup.wizard.clearance"))?;
         Self::mm_default_ok(self.default_width, t!("setup.wizard.track_width"))?;
         Self::mm_default_ok(self.power_clearance, t!("setup.wizard.power_clearance"))?;
@@ -183,26 +213,31 @@ impl State {
         Self::mm_default_ok(self.signal_clearance, t!("setup.wizard.signal_clearance"))?;
         Self::mm_default_ok(self.signal_width, t!("setup.wizard.signal_width"))?;
 
-        let mut commands = vec![
-            Command {
-                command: "board.resize".into(),
-                params: json!({"width": self.width, "height": self.height}),
-            },
-            Command {
+        let mut commands = vec![Command {
+            command: "board.resize".into(),
+            params: json!({"width": self.width, "height": self.height}),
+        }];
+        if self.four_layers != self.opened_four_layers {
+            commands.push(Command {
                 command: "board.clear_layer_records".into(),
                 params: json!({}),
-            },
-        ];
-        for (name, kind, thickness) in self.stack_layers() {
+            });
+            for (name, kind, thickness) in self.stack_layers() {
+                commands.push(Command {
+                    command: "board.set_layer_record".into(),
+                    params: json!({"name": name, "kind": kind, "thickness": thickness}),
+                });
+            }
+        }
+        if self.preset_user_set {
+            let preset = self
+                .preset_name()
+                .ok_or_else(|| t!("setup.wizard.err.pick_preset"))?;
             commands.push(Command {
-                command: "board.set_layer_record".into(),
-                params: json!({"name": name, "kind": kind, "thickness": thickness}),
+                command: "rules.preset_apply".into(),
+                params: json!({"name": preset}),
             });
         }
-        commands.push(Command {
-            command: "rules.preset_apply".into(),
-            params: json!({"name": preset}),
-        });
         commands.push(Command {
             command: "board.rules.set".into(),
             params: json!({"clearance": self.default_clearance}),
@@ -253,29 +288,25 @@ impl State {
     }
 }
 
-fn size_field(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut f64) {
+fn size_field(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut f64, project_unit: &str) {
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.add(
-            egui::DragValue::new(value)
-                .speed(0.5)
-                .range(5.0..=1000.0)
-                .suffix(" mm"),
-        )
+        crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| {
+            d.speed(pcbcraft_text::length_mm_to_project(0.5, project_unit))
+                .range(pcbcraft_text::length_mm_range(5.0, 1000.0, project_unit))
+        })
         .named(label)
         .on_hover_text(tip);
     });
 }
 
-fn mm_field(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut f64) {
+fn mm_field(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut f64, project_unit: &str) {
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.add(
-            egui::DragValue::new(value)
-                .speed(0.01)
-                .range(0.01..=10.0)
-                .suffix(" mm"),
-        )
+        crate::number_entry::length_mm_drag(ui, value, project_unit, 3, |d| {
+            d.speed(pcbcraft_text::length_mm_to_project(0.01, project_unit))
+                .range(pcbcraft_text::length_mm_range(0.01, 10.0, project_unit))
+        })
         .named(label)
         .on_hover_text(tip);
     });
@@ -288,6 +319,7 @@ impl App {
         }
         let mut open = true;
         let mut w = self.setup_wizard.clone();
+        let unit = self.project.unit.clone();
         egui::Window::new(t!("setup.wizard.title"))
             .open(&mut open)
             .collapsible(false)
@@ -303,12 +335,14 @@ impl App {
                             &t!("setup.wizard.width"),
                             &t!("setup.wizard.width.tip"),
                             &mut w.width,
+                            &unit,
                         );
                         size_field(
                             ui,
                             &t!("setup.wizard.height"),
                             &t!("setup.wizard.height.tip"),
                             &mut w.height,
+                            &unit,
                         );
                     }
                     Step::Layers => {
@@ -350,6 +384,7 @@ impl App {
                                         .on_hover_text(t!("setup.wizard.preset.tip"))
                                         .clicked()
                                     {
+                                        w.preset_user_set = true;
                                         ui.close();
                                     }
                                 }
@@ -365,12 +400,14 @@ impl App {
                             &t!("setup.wizard.clearance"),
                             &t!("setup.wizard.clearance.tip"),
                             &mut w.default_clearance,
+                            &unit,
                         );
                         mm_field(
                             ui,
                             &t!("setup.wizard.track_width"),
                             &t!("setup.wizard.track_width.tip"),
                             &mut w.default_width,
+                            &unit,
                         );
                     }
                     Step::NetClasses => {
@@ -382,12 +419,14 @@ impl App {
                             &t!("setup.wizard.power_clearance"),
                             &t!("setup.wizard.power_clearance.tip"),
                             &mut w.power_clearance,
+                            &unit,
                         );
                         mm_field(
                             ui,
                             &t!("setup.wizard.power_width"),
                             &t!("setup.wizard.power_width.tip"),
                             &mut w.power_width,
+                            &unit,
                         );
                         ui.label(t!("setup.wizard.class_signal"));
                         mm_field(
@@ -395,12 +434,14 @@ impl App {
                             &t!("setup.wizard.signal_clearance"),
                             &t!("setup.wizard.signal_clearance.tip"),
                             &mut w.signal_clearance,
+                            &unit,
                         );
                         mm_field(
                             ui,
                             &t!("setup.wizard.signal_width"),
                             &t!("setup.wizard.signal_width.tip"),
                             &mut w.signal_width,
+                            &unit,
                         );
                     }
                     Step::Summary => {
@@ -550,6 +591,204 @@ mod tests {
         assert!(
             (state.default_width - 0.33).abs() < 1e-12,
             "the wizard should show the board track width"
+        );
+        assert!(
+            (state.signal_width - 0.33).abs() < 1e-12,
+            "signal width should match the board track width when no Signal class exists"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn new_board_signal_width_opens_at_default_track_width() -> Result<(), String> {
+        let project = Project::default();
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.signal_width - project.board.track_width).abs() < 1e-12,
+            "signal width should follow the board default track width"
+        );
+        assert!(
+            (state.signal_width - 0.35).abs() < 1e-12,
+            "a new board default track width is 0.35 mm"
+        );
+        Ok(())
+    }
+
+    fn layer_stack_commands(commands: &[Command]) -> bool {
+        commands
+            .iter()
+            .any(|c| c.command == "board.clear_layer_records")
+    }
+
+    #[test]
+    fn two_layer_board_layers_step_opens_with_two_layers_selected() -> Result<(), String> {
+        let project = Project::default();
+        assert_eq!(project.copper_layer_count(), 2, "a new board is two layers");
+        let state = State::open_for_project(&project);
+        assert!(
+            !state.is_four_layer_draft(),
+            "the layers step should open with two layers selected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn fab_preset_step_reflects_board_rules_without_user_change() -> Result<(), String> {
+        let mut project = Project::default();
+        project.board.rules = Some(pcbcraft_doc::FabRules {
+            preset: Some("OSH Park 2L".into()),
+            ..Default::default()
+        });
+        let state = State::open_for_project(&project);
+        assert_eq!(
+            state.preset_name(),
+            Some("OSH Park 2L"),
+            "the fab preset step should show the board preset"
+        );
+        let commands = state.finish_commands(&project)?;
+        assert!(
+            !commands.iter().any(|c| c.command == "rules.preset_apply"),
+            "finish without choosing a preset should leave fabrication rules alone"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn net_classes_step_shows_existing_power_and_signal_values() -> Result<(), String> {
+        use pcbcraft_doc::NetClass;
+        let mut project = Project::default();
+        for (name, clearance, width) in [("Power", 0.31, 0.55), ("Signal", 0.19, 0.21)] {
+            project.net_classes.push(NetClass {
+                id: project.net_classes.len() as u64 + 1,
+                name: name.into(),
+                clearance,
+                width,
+                min_width: None,
+                max_width: None,
+                target_length: None,
+                length_tolerance: None,
+                max_stub: None,
+                via_diameter: None,
+                via_drill: None,
+                pair_width: None,
+                pair_gap: None,
+                nets: vec![],
+                profile: None,
+                impedance_target: None,
+                impedance_tolerance_pct: None,
+                line_structure: None,
+                reference_layers: vec![],
+                current: None,
+                temperature_rise: None,
+                working_voltage: None,
+                insulation: None,
+                return_path_rule: None,
+                backdrill: Default::default(),
+                fast: Default::default(),
+                max_vias: Default::default(),
+                target_impedance: Default::default(),
+                corner_radius: Default::default(),
+                min_radius: Default::default(),
+                rise_time: Default::default(),
+                max_length: Default::default(),
+            });
+        }
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.power_clearance - 0.31).abs() < 1e-12
+                && (state.power_width - 0.55).abs() < 1e-12,
+            "Power class values should appear in the net classes step"
+        );
+        assert!(
+            (state.signal_clearance - 0.19).abs() < 1e-12
+                && (state.signal_width - 0.21).abs() < 1e-12,
+            "Signal class values should appear in the net classes step"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn finish_without_changes_keeps_existing_layer_stack() -> Result<(), String> {
+        let mut session = Session::default();
+        session
+            .execute(
+                "board.set_layer_record",
+                json!({"name":"Top copper","kind":"copper","thickness":0.035}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "board.set_layer_record",
+                json!({"name":"Core","kind":"core","thickness":1.53}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        session
+            .execute(
+                "board.set_layer_record",
+                json!({"name":"Bottom copper","kind":"copper","thickness":0.035}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let layers_before = session.project.board.layer_records.clone();
+        let state = State::open_for_project(&session.project);
+        assert!(
+            !layer_stack_commands(&state.finish_commands(&session.project)?),
+            "finish without a layer change should not replace the stack"
+        );
+        run_wizard_finish(&state, &mut session)?;
+        assert_eq!(
+            session.project.board.layer_records, layers_before,
+            "the recorded stack should match what was there before finish"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn existing_signal_class_values_seed_the_wizard_net_classes_step() -> Result<(), String> {
+        use pcbcraft_doc::NetClass;
+        let mut project = Project::default();
+        project.board.track_width = 0.5;
+        project.net_classes.push(NetClass {
+            id: 1,
+            name: "Signal".into(),
+            clearance: 0.2,
+            width: 0.18,
+            min_width: None,
+            max_width: None,
+            target_length: None,
+            length_tolerance: None,
+            max_stub: None,
+            via_diameter: None,
+            via_drill: None,
+            pair_width: None,
+            pair_gap: None,
+            nets: vec![],
+            profile: None,
+            impedance_target: None,
+            impedance_tolerance_pct: None,
+            line_structure: None,
+            reference_layers: vec![],
+            current: None,
+            temperature_rise: None,
+            working_voltage: None,
+            insulation: None,
+            return_path_rule: None,
+            backdrill: Default::default(),
+            fast: Default::default(),
+            max_vias: Default::default(),
+            target_impedance: Default::default(),
+            corner_radius: Default::default(),
+            min_radius: Default::default(),
+            rise_time: Default::default(),
+            max_length: Default::default(),
+        });
+        let state = State::open_for_project(&project);
+        assert!(
+            (state.signal_clearance - 0.2).abs() < 1e-12
+                && (state.signal_width - 0.18).abs() < 1e-12,
+            "an existing Signal class should seed the net classes step"
         );
         Ok(())
     }
