@@ -73,8 +73,8 @@
   },
   "excludedPatterns": {
     "adr-*.md": "Decision records for work that has not shipped. They are not published until the feature ships.",
-    "guide/en/*/*.md": "The user guide. sync-docs.mjs publishes it from its own index, not through this map.",
-    "guide/en/*.toml": "The order of the user guide pages. It is read by the publish step and is not a page.",
+    "guide/en/*/*.md": "Published by sync-docs.mjs from docs/guide/en/index.toml, not as mapped docs/ pages.",
+    "guide/en/*.toml": "Reading order for docs/guide/en/. sync-docs.mjs reads it; it is not a Starlight page.",
     "shots/*.toml": "Picture ids of the user guide, checked by guide-check. It is not a page."
   }
 }
