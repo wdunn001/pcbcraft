@@ -248,6 +248,31 @@ fn commit_field(
     None
 }
 
+/// Plain sentence when a decoupling limit is outside 0.1 to 50 mm.
+fn decoupling_limit_range_message(low: f64, high: f64) -> String {
+    t!(
+        "rules.fab.decoupling_limit.range",
+        low = format!("{low:.3}"),
+        high = format!("{high:.3}")
+    )
+}
+
+/// Decide whether a committed decoupling limit should be written.
+fn decoupling_limit_after_commit(v: f64, stored_mm: Option<f64>) -> Result<Option<f64>, String> {
+    let (low, high) = Kind::DecouplingDistance.range();
+    if v < low || v > high {
+        return Err(decoupling_limit_range_message(low, high));
+    }
+    if stored_mm.is_some_and(|c| (c - v).abs() <= 1e-9) {
+        return Ok(None);
+    }
+    Ok(Some(v))
+}
+
+fn decoupling_limit_error_slot(class_id: pcbcraft_doc::Id) -> egui::Id {
+    egui::Id::new(("decoupling-limit-error", class_id))
+}
+
 /// A millimetre field for the class decoupling limit. It always shows a
 /// number: the class limit when set, otherwise the project default.
 fn commit_decoupling_limit(
@@ -257,12 +282,12 @@ fn commit_decoupling_limit(
     tip: &str,
     shown_mm: f64,
     stored_mm: Option<f64>,
-) -> Option<f64> {
+) -> Option<Result<f64, String>> {
     let key = ui.id().with(salt);
     let draft: Option<f64> = ui.data(|d| d.get_temp(key));
     let mut v = draft.unwrap_or(shown_mm);
     let kind = Kind::DecouplingDistance;
-    let (low, high) = kind.range();
+    let (_, high) = kind.range();
     let unit = kind.unit();
     let field_w = ui.available_width().clamp(40.0, 160.0);
     let response = ui
@@ -287,9 +312,11 @@ fn commit_decoupling_limit(
         && ui.data(|d| d.get_temp::<f64>(key)).is_some()
     {
         ui.data_mut(|d| d.remove_temp::<f64>(key));
-        if v >= low && v <= high && stored_mm.is_none_or(|c| (c - v).abs() > 1e-9) {
-            return Some(v);
-        }
+        return match decoupling_limit_after_commit(v, stored_mm) {
+            Ok(Some(committed)) => Some(Ok(committed)),
+            Ok(None) => None,
+            Err(why) => Some(Err(why)),
+        };
     }
     None
 }
@@ -405,6 +432,7 @@ impl App {
     /// # Rules
     /// - Shows the project default when the class has no limit of its own.
     /// - Each edit runs `rules.decoupling_set` once, so one undo takes it back.
+    /// - A value outside 0.1 to 50 mm is refused; a plain sentence appears under the field.
     ///
     /// # Do not
     /// - Change `suggested_value` here; that stays a project-wide setting.
@@ -419,9 +447,11 @@ impl App {
         let label = pcbcraft_text::lookup("rules.fab.decoupling_limit", &[]);
         let tip = pcbcraft_text::lookup("rules.fab.decoupling_limit.tip", &[]);
         let muted = self.muted();
+        let error_slot = decoupling_limit_error_slot(class.id);
+        let mut refused = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(&label);
-            if let Some(v) = commit_decoupling_limit(
+            if let Some(outcome) = commit_decoupling_limit(
                 ui,
                 (class.id, "decoupling_limit"),
                 &label,
@@ -429,10 +459,16 @@ impl App {
                 shown_mm,
                 class_mm,
             ) {
-                self.run(
-                    "rules.decoupling_set",
-                    json!({"class": class.id, "max_distance_mm": v}),
-                );
+                match outcome {
+                    Ok(v) => {
+                        ui.ctx().data_mut(|d| d.remove_temp::<String>(error_slot));
+                        self.run(
+                            "rules.decoupling_set",
+                            json!({"class": class.id, "max_distance_mm": v}),
+                        );
+                    }
+                    Err(why) => refused = Some(why),
+                }
             }
             let origin = if class_mm.is_some() {
                 t!("rules.fab.origin.class")
@@ -455,6 +491,13 @@ impl App {
                 );
             }
         });
+        if let Some(why) = refused {
+            ui.ctx().data_mut(|d| d.insert_temp(error_slot, why));
+        }
+        if let Some(why) = ui.ctx().data(|d| d.get_temp::<String>(error_slot)) {
+            let red = crate::theme::tokens(ui.ctx()).red;
+            ui.label(crate::fonts::caption(why).color(red));
+        }
     }
 
     /// The class-to-class gap table with Add and Remove.
@@ -596,5 +639,36 @@ impl App {
             d.insert_temp(gap_id, gap);
         });
         ui.add_space(8.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values outside 0.1 to 50 mm are refused with a plain range sentence.
+    #[test]
+    fn a_decoupling_limit_outside_the_range_is_refused_with_a_plain_sentence() -> Result<(), String>
+    {
+        let english = std::sync::Arc::new(pcbcraft_text::Catalog::english());
+        pcbcraft_text::activate(&english);
+        assert!(
+            decoupling_limit_after_commit(0.05, None).is_err(),
+            "below 0.1 mm does not commit"
+        );
+        let why = decoupling_limit_after_commit(0.05, Some(3.0))
+            .err()
+            .ok_or("expected a refusal below 0.1 mm")?;
+        assert!(
+            why.contains("0.100") && why.contains("50.000"),
+            "the refusal names the allowed span: {why}"
+        );
+        let above = decoupling_limit_after_commit(60.0, None).err();
+        assert!(above.is_some(), "above 50 mm is refused");
+        let ok = decoupling_limit_after_commit(3.0, None)?;
+        assert_eq!(ok, Some(3.0));
+        let same = decoupling_limit_after_commit(3.0, Some(3.0))?;
+        assert!(same.is_none(), "retyping the same limit changes nothing");
+        Ok(())
     }
 }

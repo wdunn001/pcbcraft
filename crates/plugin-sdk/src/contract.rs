@@ -3,6 +3,7 @@
 //! # Rules
 //! - Checks use only in-memory inputs; no files or network.
 //! - Export checks need a project snapshot; import byte checks use each kind's fixtures.
+//! - Every import kind must set non-empty `contract_truncated` and `contract_valid` bytes.
 //!
 //! # Dependencies
 //! - crates/plugin-sdk/src/lib.rs
@@ -109,10 +110,15 @@ pub fn empty_truncated_and_oversized_bytes_are_errors(
         if plugin.import(kind.id, &[], project).is_ok() {
             return Err(format!("empty bytes should error for kind {}", kind.id));
         }
-        if !kind.contract_truncated.is_empty()
-            && plugin
-                .import(kind.id, kind.contract_truncated, project)
-                .is_ok()
+        if kind.contract_truncated.is_empty() {
+            return Err(format!(
+                "contract_truncated must not be empty for kind {}",
+                kind.id
+            ));
+        }
+        if plugin
+            .import(kind.id, kind.contract_truncated, project)
+            .is_ok()
         {
             return Err(format!("truncated bytes should error for kind {}", kind.id));
         }
@@ -124,18 +130,17 @@ pub fn empty_truncated_and_oversized_bytes_are_errors(
     Ok(())
 }
 
-/// The same bytes and kind yield the same outcome on repeated import when valid samples exist.
+/// The same bytes and kind yield the same outcome on repeated import.
 pub fn import_same_input_same_output(
     plugin: &dyn ImportPlugin,
     project: &Project,
     kind: &PluginImportKind,
     bytes: &[u8],
 ) -> Result<(), String> {
-    if bytes.is_empty() {
-        return Ok(());
-    }
     let left = plugin.import(kind.id, bytes, project)?;
+    left.check()?;
     let right = plugin.import(kind.id, bytes, project)?;
+    right.check()?;
     if left != right {
         return Err(format!(
             "import outcome changed for kind {} between two calls",
@@ -151,9 +156,13 @@ pub fn check_import_plugin(plugin: &dyn ImportPlugin, project: &Project) -> Resu
     unknown_import_kinds_are_refused(plugin, project)?;
     empty_truncated_and_oversized_bytes_are_errors(plugin, project)?;
     for kind in plugin.import_kinds() {
-        if !kind.contract_valid.is_empty() {
-            import_same_input_same_output(plugin, project, kind, kind.contract_valid)?;
+        if kind.contract_valid.is_empty() {
+            return Err(format!(
+                "contract_valid must not be empty for kind {}",
+                kind.id
+            ));
         }
+        import_same_input_same_output(plugin, project, kind, kind.contract_valid)?;
     }
     Ok(())
 }

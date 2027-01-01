@@ -63,8 +63,12 @@ impl RegionLayout {
 /// - `center` draws everything between the toolbar and the bottom sheet.
 ///
 /// # Implementations
-/// - `crates/ui-egui/src/workspace.rs` holds `FilesWorkspace`, `LibraryWorkspace`, `SchematicWorkspace`,
-///   `LayoutWorkspace`, `AnalyzeWorkspace` and `ManufactureWorkspace`.
+/// - `crates/ui-egui/src/workspace.rs` for `FilesWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `LibraryWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `SchematicWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `LayoutWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `AnalyzeWorkspace`
+/// - `crates/ui-egui/src/workspace.rs` for `ManufactureWorkspace`
 ///
 /// # Do not
 /// Put document logic here; call `App` methods.
@@ -175,6 +179,7 @@ const MANUFACTURE_TABS: [RegionTab; 2] = [
         icon: None,
     },
 ];
+const MANUFACTURE_BOTTOM_TABS: [RegionTab; 2] = [BOTTOM_TABS[0], BOTTOM_TABS[1]];
 
 /// Left bodies shared by the drawing workspaces.
 fn drawing_left(app: &mut App, tab: &str, ui: &mut egui::Ui) {
@@ -322,6 +327,9 @@ impl Workspace for ManufactureWorkspace {
     fn left_tabs(&self) -> &'static [RegionTab] {
         &MANUFACTURE_TABS
     }
+    fn bottom_tabs(&self) -> &'static [RegionTab] {
+        &MANUFACTURE_BOTTOM_TABS
+    }
     fn left_body(&self, app: &mut App, tab: &str, ui: &mut egui::Ui) {
         match tab {
             "outputs" => {
@@ -413,6 +421,13 @@ pub(crate) fn migrate_layouts(layouts: &mut std::collections::BTreeMap<String, R
         && !FILES_TABS.iter().any(|t| t.id == layout.left_tab)
     {
         layout.left_tab = FILES_TABS[0].id.to_owned();
+    }
+    if let Some(layout) = layouts.get_mut(MANUFACTURE.id())
+        && !MANUFACTURE_BOTTOM_TABS
+            .iter()
+            .any(|t| t.id == layout.bottom_tab)
+    {
+        layout.bottom_tab = MANUFACTURE.default_layout().bottom_tab;
     }
 }
 
@@ -1061,5 +1076,29 @@ impl App {
         if zoom_out {
             self.view3d.zoom(-120.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn manufacture_bottom_sheet_lists_findings_and_output_only() {
+        let tabs = Workspace::bottom_tabs(&MANUFACTURE);
+        let ids: Vec<_> = tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec!["findings", "output"]);
+    }
+
+    #[test]
+    fn manufacture_layout_migration_drops_other_bottom_tabs() {
+        let mut layouts = BTreeMap::new();
+        layouts.insert(
+            "manufacture".into(),
+            RegionLayout::new("outputs", "console"),
+        );
+        migrate_layouts(&mut layouts);
+        assert_eq!(layouts["manufacture"].bottom_tab, "output");
     }
 }

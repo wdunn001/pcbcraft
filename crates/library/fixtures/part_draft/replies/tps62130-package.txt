@@ -1,0 +1,79 @@
+```json
+{
+ "label": "VQFN-16",
+ "family": {
+  "value": "quad_flat",
+  "words": "VQFN",
+  "page": 3
+ },
+ "pin_count": {
+  "value": 16,
+  "page": 3
+ },
+ "package": {
+  "pitch": {
+   "nom": 0.5,
+   "page": 40
+  },
+  "body_x": {
+   "min": 2.9,
+   "max": 3.1,
+   "page": 40
+  },
+  "body_y": {
+   "min": 2.9,
+   "max": 3.1,
+   "page": 40
+  },
+  "height": {
+   "min": 0.8,
+   "max": 1.0,
+   "page": 40
+  },
+  "lead_length": {
+   "min": 0.3,
+   "max": 0.5,
+   "page": 40
+  },
+  "lead_width": {
+   "min": 0.18,
+   "max": 0.3,
+   "page": 40
+  },
+  "exposed_x": {
+   "nom": 1.68,
+   "page": 40
+  },
+  "exposed_y": {
+   "nom": 1.68,
+   "page": 40
+  }
+ },
+ "land": {
+  "span_x": {
+   "nom": 2.8,
+   "page": 41
+  },
+  "span_y": {
+   "nom": 2.8,
+   "page": 41
+  },
+  "pad_length": {
+   "nom": 0.6,
+   "page": 41
+  },
+  "pad_width": {
+   "nom": 0.24,
+   "page": 41
+  },
+  "exposed_x": {
+   "nom": 1.68,
+   "page": 41
+  },
+  "exposed_y": {
+   "nom": 1.68,
+   "page": 41
+  }
+ }
+}
+```

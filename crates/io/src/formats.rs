@@ -686,6 +686,14 @@ pub static FORMATS: &[FormatSpec] = &[
         &[],
     ),
     common(part(
+        "part_download",
+        "Part download (ZIP)",
+        "The archive a part service hands out: its symbol, footprint and 3D model in one step.",
+        &["zip"],
+        "library.import_part_archive",
+        &[],
+    )),
+    common(part(
         "symbols",
         "Symbol library file",
         "Symbols added to the project library.",
@@ -701,6 +709,14 @@ pub static FORMATS: &[FormatSpec] = &[
         "library.import_footprint_file",
         &[],
     )),
+    part(
+        "part_model",
+        "PartModel file (JEP30)",
+        "A part description from its maker. Adds the symbol and the footprints the file states.",
+        &["xml"],
+        "library.import_part_model",
+        &[],
+    ),
     part(
         "machine",
         "Machine profile",

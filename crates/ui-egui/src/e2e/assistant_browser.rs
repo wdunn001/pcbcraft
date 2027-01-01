@@ -50,6 +50,7 @@ fn browser_app(fetch: Arc<CannedFetch>, keys: Arc<PageKeys>) -> App {
         http: None,
         transport: Some(fetch),
         keys: Some(keys),
+        clipboard: None,
     });
     app.browser = true;
     app.refresh();
@@ -66,7 +67,7 @@ fn add_connection_with_key(ctx: &egui::Context, app: &mut App) -> Result<(), Str
         d.set_key("test-key");
     }
     settle(ctx, app);
-    authoring::tests::tap(ctx, app, "Add")?;
+    tap_id_below_toolbar(ctx, app, "button:Add")?;
     settle(ctx, app);
     Ok(())
 }
@@ -81,7 +82,7 @@ fn a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser() -> Result<()
     authoring::tests::tap(&ctx, &mut app, "Add connection")?;
     settle(&ctx, &mut app);
     assert!(
-        paints_text(&ctx, &mut app, "kept in this browser's storage")?,
+        paints_text_tall(&ctx, &mut app, "kept in this browser's storage")?,
         "the one line warning is shown next to the key field"
     );
     assert!(
@@ -91,7 +92,7 @@ fn a_newcomer_adds_a_key_and_the_assistant_answers_in_the_browser() -> Result<()
     if let Some(d) = app.assistant.dialog.as_mut() {
         d.set_key("test-key");
     }
-    authoring::tests::tap(&ctx, &mut app, "Add")?;
+    tap_id_below_toolbar(&ctx, &mut app, "button:Add")?;
     settle(&ctx, &mut app);
     assert_eq!(app.preferences.assistant_connections.len(), 1);
     assert!(app.preferences.assistant_connections[0].has_key);

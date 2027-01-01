@@ -17,6 +17,8 @@ use std::sync::mpsc::channel;
 
 /// A batch applied one command at a time, waiting for the user between commands.
 pub(super) struct Stepwise {
+    /// When the batch arrived: the steps share its time to answer.
+    since: pcbcraft_clock::Instant,
     /// The model's original call; its reply is sent once, when the last command ran or one stopped.
     pub(super) request: ToolRequest,
     pub(super) commands: Vec<pcbcraft_engine::Command>,
@@ -172,6 +174,7 @@ impl App {
         }
         self.step_set(id, StepState::Done, 0, text::apply_each());
         let stepwise = Stepwise {
+            since: held.since,
             request: held.request,
             commands,
             next: 0,
@@ -216,7 +219,7 @@ impl App {
         let title = format!(
             "{}: {}",
             text::step_n(st.next + 1, st.commands.len()),
-            pcbcraft_assistant::describe("execute", &args)
+            self.assistant_title("execute", &args)
         );
         self.assistant.transcript.push(Item::Approval {
             id,
@@ -230,6 +233,7 @@ impl App {
             id,
             key: pcbcraft_assistant::tool_key("execute", &args),
             request: one,
+            since: st.since,
             each: Some(st),
         });
     }
@@ -317,18 +321,10 @@ impl App {
 }
 
 /// The commands of an `execute` or `batch` call; `None` for any other tool.
-fn commands_for(request: &ToolRequest) -> Option<Vec<pcbcraft_engine::Command>> {
-    match request.name.as_str() {
-        "execute" => Some(vec![pcbcraft_engine::Command {
-            command: request
-                .args
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-            params: request.args.get("params").cloned().unwrap_or(Value::Null),
-        }]),
-        "batch" => serde_json::from_value(request.args.get("commands").cloned()?).ok(),
-        _ => None,
+pub(super) fn commands_for(request: &ToolRequest) -> Option<Vec<pcbcraft_engine::Command>> {
+    let list = pcbcraft_assistant::engine_commands(&request.name, &request.args);
+    if list.is_empty() {
+        return None;
     }
+    serde_json::from_value(Value::Array(list)).ok()
 }
