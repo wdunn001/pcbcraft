@@ -251,30 +251,63 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 /// still has an area to hover (#520).
 ///
 /// A frame of a whole page is slow and the walk hovers thousands of controls,
-/// so it first moves straight to the listed place. Only a control that shows
-/// no tooltip there gets the longer look, and only that look can say no.
+/// so a quick look comes first and only the longer look can say no.
 fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     TALL_SCREEN.with(|tall| tall.set(true));
-    let shown =
-        shows_tooltip_where_listed(ctx, app, control) || hovers_to_a_tooltip(ctx, app, control);
+    let shown = shows_tooltip_on_tall_screen(ctx, app, control);
     TALL_SCREEN.with(|tall| tall.set(false));
     shown
 }
 
-/// The quick look: at most two frames at the place the control was listed.
-/// The first frame can still belong to the tooltip of the control before.
-/// A yes is certain, because tooltips are looked up by widget. A no is not:
-/// the control may have moved or may be covered.
-fn shows_tooltip_where_listed(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+/// Most controls answer when the pointer comes straight from the control before, which
+/// takes half the frames. Only one that does not answer is hovered again from a clean page,
+/// so a control is reported without a tooltip on the same evidence as ever.
+fn shows_tooltip_on_tall_screen(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    shows_tooltip_straight_away(ctx, app, control)
+        || shows_tooltip_from_a_clean_page(ctx, app, control)
+}
+
+/// The control in the last frame with both the widget id and the name of `control`.
+/// Widget ids can shift while the pointer is on a canvas, so the id alone is not enough.
+fn same_control(ctx: &egui::Context, app: &App, control: &Control) -> Option<Control> {
+    controls(ctx, app)
+        .into_iter()
+        .find(|c| c.widget == control.widget && c.id == control.id)
+}
+
+/// Whether the last frame painted a tooltip that belongs to `widget`.
+fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
+    ctx.viewport(|v| v.this_pass.tooltips.widget_tooltips.contains_key(&widget))
+}
+
+/// Paint one frame with the pointer at `pos`.
+fn hover(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+}
+
+/// Hover `control` without taking the pointer off the page first. `true` is proof of its
+/// tooltip; `false` only means the control must be hovered again from a clean page.
+/// The first frame can still belong to the tooltip of the control before, so there are two.
+fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+    let Some(before) = same_control(ctx, app, control) else {
+        return false;
+    };
+    let pos = before.rect.center();
     (0..2).any(|_| {
-        hover(ctx, app, control.rect.center());
-        has_tooltip(ctx, control)
+        hover(ctx, app, pos);
+        tooltip_is_open(ctx, control.widget)
+            && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
     })
 }
 
-/// The longer look: the pointer leaves first, then the control is looked up
-/// again, because panels can still be moving when the page is first listed.
-fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
+/// Hover `control` after the pointer has left the page. The control is looked up again
+/// then, because panels can still be moving when the page is first listed.
+fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
         frame(
@@ -296,25 +329,7 @@ fn hovers_to_a_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) ->
     // is hovered in the second, so its hint needs a third.
     (0..3).any(|_| {
         hover(ctx, app, rect.center());
-        has_tooltip(ctx, control)
-    })
-}
-
-fn hover(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
-    frame(
-        ctx,
-        app,
-        vec![egui::Event::PointerMoved(pos)],
-        egui::Modifiers::NONE,
-    );
-}
-
-fn has_tooltip(ctx: &egui::Context, control: &Control) -> bool {
-    ctx.viewport(|v| {
-        v.this_pass
-            .tooltips
-            .widget_tooltips
-            .contains_key(&control.widget)
+        tooltip_is_open(ctx, control.widget)
     })
 }
 
@@ -888,11 +903,11 @@ fn the_quick_tooltip_look_agrees_with_the_longer_one() -> Result<(), String> {
     let mut quick = 0usize;
     let mut wrong = Vec::new();
     for control in &listed {
-        if !shows_tooltip_where_listed(&ctx, &mut app, control) {
+        if !shows_tooltip_straight_away(&ctx, &mut app, control) {
             continue;
         }
         quick += 1;
-        if !hovers_to_a_tooltip(&ctx, &mut app, control) {
+        if !shows_tooltip_from_a_clean_page(&ctx, &mut app, control) {
             wrong.push(control.id.clone());
         }
     }
@@ -1001,7 +1016,7 @@ fn icon_only_controls_with_tooltips(
         checked += 1;
         // Hover on the screen the control was found on. A button a card shows
         // only under the pointer would be somewhere else on the tall screen.
-        if !hovers_to_a_tooltip(ctx, app, &control) {
+        if !shows_tooltip_from_a_clean_page(ctx, app, &control) {
             missing.push(id);
         }
     }
@@ -1280,6 +1295,51 @@ fn audit_walk_stops_when_library_read_wait_times_out_on_library_collections() ->
             listed_walk_controls(&ctx, &mut app, "library-collections"),
         )
     })
+}
+
+#[test]
+fn the_quick_tooltip_check_never_passes_a_control_the_full_check_fails() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Files;
+    let listed = listed_walk_controls(&ctx, &mut app, "files")?;
+    TALL_SCREEN.with(|tall| tall.set(true));
+    let mut quick_hits = 0;
+    let mut problems = Vec::new();
+    for control in listed
+        .iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .take(8)
+    {
+        let quick = shows_tooltip_straight_away(&ctx, &mut app, control);
+        let full = shows_tooltip_from_a_clean_page(&ctx, &mut app, control);
+        if quick {
+            quick_hits += 1;
+            if !full {
+                problems.push(format!(
+                    "{:?} passed only the quick tooltip check",
+                    control.id
+                ));
+            }
+        }
+        let other = Control {
+            id: Some("button:Not on this page".to_owned()),
+            ..control.clone()
+        };
+        if shows_tooltip_straight_away(&ctx, &mut app, &other) {
+            problems.push(format!(
+                "the tooltip of {:?} was credited to a control with another name",
+                control.id
+            ));
+        }
+    }
+    TALL_SCREEN.with(|tall| tall.set(false));
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        quick_hits > 0,
+        "the quick check should find at least one tooltip on the Files page"
+    );
+    Ok(())
 }
 
 #[test]

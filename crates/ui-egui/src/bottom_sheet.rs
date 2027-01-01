@@ -995,6 +995,19 @@ fn console_lines(item: &pcbcraft_assistant::Item, detail: bool) -> Vec<String> {
     }
 }
 
+/// Runs a file-manager open command and reports whether the folder should count as opened.
+///
+/// On Windows the shell often exits with a failure code after the folder opens, so only
+/// a successful `spawn` counts. Other hosts wait for a clean process exit.
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_open_launch_succeeded(mut command: std::process::Command, windows: bool) -> bool {
+    if windows {
+        command.spawn().is_ok()
+    } else {
+        command.status().map(|s| s.success()).unwrap_or(false)
+    }
+}
+
 fn open_folder_in_file_manager(directory: &str) -> Result<(), String> {
     let path = std::path::Path::new(directory);
     if !path.is_dir() {
@@ -1006,31 +1019,73 @@ fn open_folder_in_file_manager(directory: &str) -> Result<(), String> {
         Err(t!("sheet.open_folder.browser"))
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
-    let ok = std::process::Command::new("xdg-open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
     #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
-    let ok = std::process::Command::new("open")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("open");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
+    #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+    let ok = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        folder_open_launch_succeeded(command, true)
+    };
     #[cfg(all(
         not(target_arch = "wasm32"),
-        not(target_os = "linux"),
-        not(target_os = "macos")
+        not(any(target_os = "linux", target_os = "macos", target_os = "windows"))
     ))]
-    let ok = std::process::Command::new("explorer")
-        .arg(path)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let ok = {
+        let mut command = std::process::Command::new("explorer");
+        command.arg(path);
+        folder_open_launch_succeeded(command, false)
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if ok {
         Ok(())
     } else {
         Err(t!("sheet.open_folder.unavailable"))
+    }
+}
+
+#[cfg(test)]
+mod open_folder_tests {
+    use super::folder_open_launch_succeeded;
+    use std::process::Command;
+
+    const MISSING_PROGRAM: &str = "pcbcraft-folder-open-missing-test-binary";
+
+    #[test]
+    fn a_missing_file_manager_binary_never_counts_as_opened() -> Result<(), String> {
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, true),
+            "Windows mode should report failure when the program does not exist"
+        );
+        let command = Command::new(MISSING_PROGRAM);
+        assert!(
+            !folder_open_launch_succeeded(command, false),
+            "Non-Windows mode should report failure when the program does not exist"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_mode_treats_a_launched_nonzero_exit_as_opened() -> Result<(), String> {
+        assert!(
+            folder_open_launch_succeeded(Command::new("false"), true),
+            "Windows mode should count a successful spawn as opened even when the child exits with an error"
+        );
+        assert!(
+            !folder_open_launch_succeeded(Command::new("false"), false),
+            "Non-Windows mode should require a clean exit from the file manager"
+        );
+        Ok(())
     }
 }
