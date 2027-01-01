@@ -22,6 +22,9 @@ pub const MAX_BREAKPOINTS: usize = 100_000;
 /// Longest source text [`SourceWave::parse`] reads, in bytes: 256 points of two numbers.
 const MAX_TEXT: usize = 16_384;
 
+/// Seconds used for a zero pulse rise or fall so evaluation matches explicit SPICE export.
+pub const PULSE_ZERO_EDGE_S: f64 = 1e-12;
+
 /// A trapezoidal pulse train between two levels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulse {
@@ -31,9 +34,9 @@ pub struct Pulse {
     pub v2: f64,
     /// Seconds before the first rising edge starts.
     pub delay: f64,
-    /// Seconds from `v1` to `v2`; zero jumps.
+    /// Seconds from `v1` to `v2`; zero uses [`PULSE_ZERO_EDGE_S`] in [`SourceWave::eval`].
     pub rise: f64,
-    /// Seconds from `v2` back to `v1`; zero jumps.
+    /// Seconds from `v2` back to `v1`; zero uses [`PULSE_ZERO_EDGE_S`] in [`SourceWave::eval`].
     pub fall: f64,
     /// Seconds held at `v2`.
     pub width: f64,
@@ -120,8 +123,8 @@ impl SourceWave {
     ///
     /// # Rules
     /// - `Pulse`: `v1` up to `delay`, then with `tau = t - delay` (modulo `period` when it is
-    ///   above zero) a linear ramp over `rise`, `v2` for `width`, a linear ramp over `fall`,
-    ///   then `v1`.
+    ///   above zero) a linear ramp over `rise` (or [`PULSE_ZERO_EDGE_S`] when `rise` is zero),
+    ///   `v2` for `width`, a linear ramp over `fall`, then `v1`.
     /// - `Sine` and `Pwl`: as their types state.
     pub fn eval(&self, t: f64) -> Result<f64, String> {
         match self {
@@ -139,23 +142,29 @@ impl SourceWave {
                 if t < p.delay {
                     return Ok(p.v1);
                 }
+                let rise = if p.rise == 0.0 {
+                    PULSE_ZERO_EDGE_S
+                } else {
+                    p.rise
+                };
+                let fall = if p.fall == 0.0 {
+                    PULSE_ZERO_EDGE_S
+                } else {
+                    p.fall
+                };
                 let mut tau = t - p.delay;
                 if p.period > 0.0 {
                     tau -= (tau / p.period).floor() * p.period;
                 }
                 let edge = |start: f64, span: f64, v_start: f64, v_end: f64| -> f64 {
-                    if span <= 0.0 {
-                        v_end
-                    } else {
-                        v_start + (v_end - v_start) * ((tau - start) / span)
-                    }
+                    v_start + (v_end - v_start) * ((tau - start) / span)
                 };
-                if tau < p.rise {
-                    Ok(edge(0.0, p.rise, p.v1, p.v2))
-                } else if tau < p.rise + p.width {
+                if tau < rise {
+                    Ok(edge(0.0, rise, p.v1, p.v2))
+                } else if tau < rise + p.width {
                     Ok(p.v2)
-                } else if tau < p.rise + p.width + p.fall {
-                    Ok(edge(p.rise + p.width, p.fall, p.v2, p.v1))
+                } else if tau < rise + p.width + fall {
+                    Ok(edge(rise + p.width, fall, p.v2, p.v1))
                 } else {
                     Ok(p.v1)
                 }

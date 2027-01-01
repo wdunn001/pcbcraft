@@ -151,6 +151,7 @@ impl ProviderBackend {
                 system: SYSTEM_NOTE.to_string(),
                 messages: self.history.clone(),
                 tools: self.tools.clone(),
+                cancel: None,
             },
             Box::new(move |r| {
                 if let Ok(mut g) = put.lock() {

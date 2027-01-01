@@ -170,8 +170,10 @@ impl Sourcing {
     /// - Moisture level is 1 to 6.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs for `component.set_sourcing`
-    /// - crates/engine/src/lib.rs for `component.set_supplier`
+    /// - crates/engine/src/lib.rs
+    /// - `component.set_sourcing`
+    /// - crates/engine/src/lib.rs
+    /// - `component.set_supplier`
     pub fn validate(&self) -> Result<(), String> {
         bounded("manufacturer", &self.manufacturer, MAX_SOURCING_TEXT)?;
         bounded("manufacturer part number", &self.mpn, MAX_SOURCING_TEXT)?;

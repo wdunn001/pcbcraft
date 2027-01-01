@@ -6,9 +6,12 @@
 //! - Every control has a tooltip. Nothing here paints a glyph from text.
 //!
 //! # Dependencies
-//! - crates/engine/src/pads.rs for `pad.add`
-//! - crates/engine/src/pads.rs for `pad.edit`
-//! - crates/engine/src/pads.rs for `pad.remove`
+//! - crates/engine/src/pads.rs
+//! - `pad.add`
+//! - crates/engine/src/pads.rs
+//! - `pad.edit`
+//! - crates/engine/src/pads.rs
+//! - `pad.remove`
 //! - crates/ui-egui/src/ui_kit/form_row.rs (also number_field, select, section)
 //!
 //! # Do not

@@ -73,6 +73,7 @@ Default keys: [docs/getting-started.md](docs/getting-started.md#keyboard).
 | [Roadmap](ROADMAP.md) | Open work by milestone |
 | [Architecture](docs/architecture.md) | Crate layers and MCP-first rules |
 | [MCP](docs/mcp.md) | Client config and request shape |
+| [Assistant](docs/assistant.md) | Model and coding-agent backends in the desktop app |
 | [CI](docs/ci.md) | CI jobs, the deploy and the nightly checks |
 | [CONTRIBUTING](CONTRIBUTING.md) | Issue tags through merge |
 | [Code documentation standard](docs/doc-standard.md) | Layered rustdoc blocks and what CI checks |

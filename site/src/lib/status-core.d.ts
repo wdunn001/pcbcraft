@@ -9,6 +9,9 @@ export function badgeLabelsForFeature(
   maturity: string | null;
   proof: string | null;
 };
+export function badgePillLabelsOrdered(
+  feature: { state?: string; maturity?: string; proof?: string } | undefined,
+): string[];
 export function featureForStatusBadge(
   data: StatusData,
   id: string,

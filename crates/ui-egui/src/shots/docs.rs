@@ -148,7 +148,7 @@ fn harness<'a>(app: App) -> Shot<'a> {
 }
 
 fn save_picture(h: &mut Shot<'_>, path: &Path) -> Result<(), String> {
-    let image = h.render()?;
+    let image = crate::shots::render_wait::harness_render(h)?;
     // The harness draws an 8 point margin around the window.
     let (w, h_px) = image.dimensions();
     image::imageops::crop_imm(&image, 8, 8, w - 16, h_px - 16)

@@ -45,10 +45,14 @@ pub(crate) struct NetJoinPrompt {
     pub name: String,
 }
 
-/// A read-only value in a form row: mono text, muted when empty.
+/// A read-only value in a form row: mono text, wrapped to the control column.
+///
+/// # Rules
+/// - A form row lays its control out on one line, where a plain label never wraps. A long
+///   value would then widen the aside and make the canvas beside it fit its view again.
 fn value_text(ui: &mut egui::Ui, text: &str) {
     let t = theme::tokens(ui.ctx());
-    ui.label(fonts::text(Role::Mono, text).color(t.text));
+    ui.add(egui::Label::new(fonts::text(Role::Mono, text).color(t.text)).wrap());
 }
 
 /// The readable, translated name of a part kind; an unlisted kind loses its underscores.
@@ -452,6 +456,7 @@ impl App {
             },
         );
         crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
+        crate::mcu_programming::mcu_programming_section(self, ui, c);
         self.pin_table_section(ui, c);
         if on_board {
             self.pads_section(ui, id);
@@ -555,7 +560,10 @@ impl App {
                 self.placement_machine_section(ui, c.id);
             }
             self.regulator_section(ui, c.id, c);
-            self.sourcing_section(ui, c);
+            let maker_mpn_in_record_aside = c
+                .part
+                .is_some_and(|id| self.project_part_record(id).is_some());
+            self.sourcing_section(ui, c, maker_mpn_in_record_aside);
         }
         egui::Frame::NONE
             .inner_margin(egui::Margin::ZERO)
@@ -640,6 +648,8 @@ impl App {
         );
         self.label_controls(ui, id);
         self.port_controls(ui, id);
+        self.board_text_controls(ui, id);
+        self.graphic_controls(ui, id);
     }
 
     /// The board root: size, clearance and a stackup summary, then the stackup editor.
@@ -740,9 +750,12 @@ impl App {
     /// - Refusals from the engine are shown in the status line and change nothing.
     ///
     /// # Dependencies
-    /// - crates/engine/src/layout.rs for `layout.rules_for`
-    /// - crates/engine/src/layout.rs for `layout.place_suggest`
-    /// - crates/engine/src/layout.rs for `layout.place_apply`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.rules_for`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.place_suggest`
+    /// - crates/engine/src/layout.rs
+    /// - `layout.place_apply`
     fn place_satellite_by_rule(&mut self, component: u64) {
         let revision = self.revision;
         let (rule, reference, position) = {

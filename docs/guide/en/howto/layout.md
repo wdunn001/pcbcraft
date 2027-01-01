@@ -53,6 +53,8 @@ Press ] or [ to change the copper layer. Press V, or click {{ui:board.tool_strip
 2. Under copper pour, set the rectangle and pick the net.
 3. Click {{ui:settings.settings_tab.pour_copper}}.
 
+To draw the area by hand, click {{ui:board.tool_strip.zone}} on the tool bar. {{ui:board.tool_strip.zone.tip}}
+
 ## Layers
 
 The {{ui:library.browser.tab_layers}} tree lists every layer. Use the eye to hide one and the lock to protect it.
@@ -61,7 +63,7 @@ Right-click a copper layer for {{ui:tree.menu.add_pair}} to make a board with mo
 
 ## More tools
 
-{{ui:toolbar.more}} on the tool bar holds the rest.
+The tool bar shows the tools for the layer or item you picked. {{ui:toolbar.more}} holds the rest.
 
 ![The More menu of the layout tool bar.](shot:layout-more)
 
@@ -69,7 +71,7 @@ Right-click a copper layer for {{ui:tree.menu.add_pair}} to make a board with mo
 - {{ui:menu.edit.cleanup}} removes loose track pieces and joins straight ones.
 - {{ui:menu.edit.clear_all}} removes all tracks and keeps the parts.
 - {{ui:toolbar.arrange}} moves unlocked parts to shorten the connections between them.
-- {{ui:toolbar.measure}} reads a distance.
+- {{ui:toolbar.measure}} is always on the tool bar and reads a distance.
 
 ## See it in 3D
 

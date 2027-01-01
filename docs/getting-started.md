@@ -54,8 +54,10 @@ cargo run -p pcbcraft-cli -- mcp --connect 127.0.0.1:7991
 ```
 
 `commands` prints the engine command list. Fork `main` exposes **306** engine
-commands and **359** MCP tools (session helpers plus every command). Counts are
-also in [architecture.md](architecture.md#limits).
+commands and **359** MCP tools (session helpers plus every command). A stdio
+`pcbcraft-cli mcp` session lists **15** tools by default; `find_commands` and
+`call_command` reach the rest, and `--all-tools` lists them all. Counts are also
+in [architecture.md](architecture.md#limits) and [mcp.md](mcp.md#the-tool-list).
 
 MCP is JSON-RPC over newline-delimited stdio; logs go to stderr. Client setup:
 [mcp.md](mcp.md).

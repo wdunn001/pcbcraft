@@ -368,13 +368,15 @@ impl App {
         let dragging = self.drag.is_some() || self.edit.press.is_some();
         let bindings = &self.preferences.modifiers;
         self.edit.live = tm::active(bindings, kind, held, Phase::Live);
-        if App::dock_part_dnd_active(ui.ctx()) {
+        let dock_dnd = App::dock_part_dnd_active(ui.ctx());
+        if dock_dnd {
             let draw = tm::active(bindings, ToolKind::DrawLayer, held, Phase::Live);
             if draw.contains(ModAction::ConstrainAngle) {
                 self.edit.live.insert(ModAction::ConstrainAngle);
             }
         }
-        tm::set_snap_suspended(tm::suspends_snap(bindings, kind, held, dragging));
+        let snap_kind = if dock_dnd { ToolKind::Select } else { kind };
+        tm::set_snap_suspended(tm::suspends_snap(bindings, snap_kind, held, dragging));
         self.edit.hover = None;
         self.edit.hint.clear();
         if !hovered || self.edit.press.is_some() {
@@ -1132,11 +1134,14 @@ impl App {
     /// Apply the live angle or axis constraint to a point, from the tool's anchor.
     ///
     /// # Rules
-    /// - Draw layer, Measure, Move and an active library card drag use their
-    ///   anchor; other tools return `pos` unchanged.
+    /// - An active library card drag uses its start point, not the canvas tool,
+    ///   and always uses angle constraint, never Move axis lock.
+    /// - Draw layer, Measure, Move and Wire use their anchor; other tools return
+    ///   `pos` unchanged.
     pub(crate) fn constrained(&self, pos: Point) -> Point {
         let live = self.edit.live;
-        let anchor = match self.tool {
+        let library_drag = self.dock.dragged_from().is_some();
+        let anchor = self.dock.dragged_from().or_else(|| match self.tool {
             Tool::DrawLayer => self.art_points.last().copied().or(self.art_start),
             Tool::Measure => match self.edit.measure {
                 Some((first, None)) => Some(first),
@@ -1150,12 +1155,11 @@ impl App {
                     .or_else(|| self.project.footprint(id).map(|f| f.position))
             }),
             _ => None,
-        };
-        let anchor = anchor.or(self.dock.dragged_from());
+        });
         let Some(a) = anchor else {
             return pos;
         };
-        let (x, y) = if matches!(self.tool, Tool::Move) {
+        let (x, y) = if !library_drag && matches!(self.tool, Tool::Move) {
             if live.contains(ModAction::ConstrainAxis) {
                 tm::constrain_axis((a.x, a.y), (pos.x, pos.y))
             } else {

@@ -17,6 +17,30 @@ fn pad_named<'a>(part: &'a GeneratedBuiltinPart, number: &str) -> Result<&'a Foo
         .ok_or_else(|| format!("pad {number} is missing"))
 }
 
+/// `names` lists pin 1 first. Use `_` inside a token for a space.
+fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
+    let part = make(id, package)?;
+    let got: Vec<String> = part
+        .symbol
+        .pins
+        .iter()
+        .map(|p| format!("{}={}", p.number, p.name))
+        .collect();
+    let want: Vec<String> = names
+        .split_whitespace()
+        .enumerate()
+        .map(|(i, name)| format!("{}={}", i + 1, name.replace('_', " ")))
+        .collect();
+    assert_eq!(got, want, "{id} {package}");
+    let map = auto_fill(&part.symbol, &part.footprint);
+    let findings = validate_pin_pad_map(&part.symbol, &part.footprint, &map);
+    assert!(
+        findings.is_empty(),
+        "{id} {package} pin pad map: {findings:?}"
+    );
+    Ok(())
+}
+
 fn assert_pin_pad_map(id: &str, package: &str) -> Result<(), String> {
     let part = make(id, package)?;
     let map = auto_fill(&part.symbol, &part.footprint);
@@ -101,6 +125,19 @@ fn usb_type_c_contacts_follow_the_maker_layout_from_a1_on_the_left() -> Result<(
             (front.y - at.y - 4.755).abs() < 0.001,
             "contact {number} ({name}) is not on the tail side of the front stakes"
         );
+        let pad = pad_named(&part, number)?;
+        let (want_w, want_h) = if number == "1" || number == "2" || number == "11" || number == "12"
+        {
+            (0.60, 1.15)
+        } else {
+            (0.30, 1.15)
+        };
+        if (pad.size.x - want_w).abs() > 0.001 || (pad.size.y - want_h).abs() > 0.001 {
+            return Err(format!(
+                "contact {number} copper size {:?}, drawing has {want_w} by {want_h}",
+                pad.size
+            ));
+        }
     }
     Ok(())
 }
@@ -191,9 +228,13 @@ fn usb_type_c_has_two_locating_holes_from_the_maker_drawing() -> Result<(), Stri
     Ok(())
 }
 
+// CP2102N Table 5.2, page 29.
+const CP2102N_GQFN24: &str = "RI/CLK GND D+ D- VIO VDD VREGIN VBUS ~RST NC GPIO.3/WAKEUP \
+    GPIO.2/RS485 GPIO.1/RXT GPIO.0/TXT SUSPENDb NC SUSPEND CTS RTS RXD TXD DSR DTR DCD GND";
+
 #[test]
-fn cp2102n_qfn24_pins_match_its_footprint_pads() -> Result<(), String> {
-    assert_pin_pad_map("cp2102n", "gqfn24")
+fn cp2102n_pins_match_table_5_2_on_page_29() -> Result<(), String> {
+    assert_pinout("cp2102n", "gqfn24", CP2102N_GQFN24)
 }
 
 #[test]
@@ -206,14 +247,89 @@ fn cp2102n_qfn24_land_pads_do_not_overlap() -> Result<(), String> {
     Ok(())
 }
 
+/// Figure 7.2 recommended PCB land pattern, page 39 (maker dimensions in the part file).
 #[test]
-fn ft232rl_ssop28_pins_match_its_footprint_pads() -> Result<(), String> {
-    assert_pin_pad_map("ft232rl", "ssop28")
+fn cp2102n_gqfn24_land_matches_figure_7_2_on_page_39() -> Result<(), String> {
+    let part = make("cp2102n", "gqfn24")?;
+    const TOL: f64 = 0.001;
+    let off = 3.90 / 2.0;
+    let along0 = slot(0, 6, 0.5);
+    let pad1 = pad_named(&part, "1")?;
+    if (pad1.position.x - (-off)).abs() > TOL || (pad1.position.y - along0).abs() > TOL {
+        return Err(format!(
+            "pad 1 at {:?}, expected ({}, {})",
+            pad1.position, -off, along0
+        ));
+    }
+    if (pad1.size.x - 0.85).abs() > TOL || (pad1.size.y - 0.30).abs() > TOL {
+        return Err(format!("pad 1 size {:?}, expected 0.85 by 0.30", pad1.size));
+    }
+    let tab = pad_named(&part, "25")?;
+    if (tab.size.x - 2.55).abs() > TOL || (tab.size.y - 2.55).abs() > TOL {
+        return Err(format!("exposed pad size {:?}", tab.size));
+    }
+    Ok(())
 }
 
+fn slot(i: usize, n: usize, pitch: f64) -> f64 {
+    (i as f64 - (n as f64 - 1.0) / 2.0) * pitch
+}
+
+// DS_FT232R Table 3.4, page 8.
+const FT232RL_SSOP28: &str = "TXD DTR# RTS# VCCIO RXD RI# GND NC DSR# DCD# CTS# CBUS4 CBUS2 \
+    CBUS3 USBDP USBDM 3V3OUT GND RESET# VCC GND CBUS1 CBUS0 NC AGND TEST OSCI OSCO";
+
 #[test]
-fn ch340g_sop16_pins_match_its_footprint_pads() -> Result<(), String> {
-    assert_pin_pad_map("ch340g", "sop16")
+fn ft232rl_pins_match_table_3_4_on_page_8() -> Result<(), String> {
+    assert_pinout("ft232rl", "ssop28", FT232RL_SSOP28)
+}
+
+/// Figure 9.1 SSOP-28 package outline drives the derived row span on page 31.
+#[test]
+fn ft232rl_ssop28_land_matches_the_derived_0_65_mm_pitch_pattern() -> Result<(), String> {
+    let part = make("ft232rl", "ssop28")?;
+    let off = 7.8 / 2.0;
+    let pin1_y = slot(0, 14, 0.65);
+    let at1 = pad_named(&part, "1")?.position;
+    assert!(
+        (at1.x - (-off)).abs() < 0.001 && (at1.y - pin1_y).abs() < 0.001,
+        "pad 1 at {:?}",
+        at1
+    );
+    let at28 = pad_named(&part, "28")?.position;
+    assert!(
+        (at28.x - off).abs() < 0.001 && (at28.y - pin1_y).abs() < 0.001,
+        "pad 28 at {:?}",
+        at28
+    );
+    let size = pad_named(&part, "1")?.size;
+    assert_eq!((size.x, size.y), (1.0, 0.38));
+    Ok(())
+}
+
+// CH340G SOP16 pin table, page 4.
+const CH340G_SOP16: &str = "GND TXD RXD V3 UD+ UD- XI XO CTS# DSR# RI# DCD# DTR# RTS# R232 VCC";
+
+#[test]
+fn ch340g_pins_match_the_sop16_table_on_page_4() -> Result<(), String> {
+    assert_pinout("ch340g", "sop16", CH340G_SOP16)
+}
+
+/// Package SOP-16 drawing on page 3 with derived 1.27 mm pitch lands.
+#[test]
+fn ch340g_sop16_land_matches_the_derived_soic_style_pattern() -> Result<(), String> {
+    let part = make("ch340g", "sop16")?;
+    let off = 5.4 / 2.0;
+    let pin1_y = slot(0, 8, 1.27);
+    let at1 = pad_named(&part, "1")?.position;
+    assert!(
+        (at1.x - (-off)).abs() < 0.001 && (at1.y - pin1_y).abs() < 0.001,
+        "pad 1 at {:?}",
+        at1
+    );
+    let size = pad_named(&part, "1")?.size;
+    assert_eq!((size.x, size.y), (1.5, 0.6));
+    Ok(())
 }
 
 #[test]

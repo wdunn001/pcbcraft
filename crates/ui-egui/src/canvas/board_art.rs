@@ -1,7 +1,7 @@
 //! Free board graphics (imported drawings and traced pictures) on the board
 //! canvas, coloured by the fabrication sublayer they belong to.
 use super::*;
-use egui::Color32;
+use egui::{Align2, Color32, epaint::TextShape};
 
 impl App {
     pub(super) fn paint_board_graphics(
@@ -38,14 +38,45 @@ impl App {
                     painter.add(egui::Shape::closed_line(points, stroke));
                 }
             } else if let Some(anchor) = g.points.first() {
-                painter.text(
+                // World +y points up here, so an anticlockwise world turn is a
+                // negative screen angle.
+                paint_turned_text(
+                    painter,
                     camera.screen(*anchor, rect),
                     Align2::LEFT_TOP,
                     &g.text,
                     text_style::font_mm(g.width as f32, camera.zoom, false),
                     color,
+                    -g.rotation,
                 );
             }
         }
     }
+}
+
+/// Paint `text` with its `align` corner at `at`, turned about that corner.
+///
+/// # Rules
+/// - `clockwise` is in degrees as seen on screen. The board view has world +y
+///   up, so it passes the negated rotation; the sheet has +y down and passes
+///   the rotation as it is. Both then turn the way `Point::rotate` turns shapes.
+pub(super) fn paint_turned_text(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    align: Align2,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    clockwise: f64,
+) {
+    if clockwise.abs() <= 1e-9 {
+        painter.text(at, align, text, font, color);
+        return;
+    }
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let top_left = align.anchor_size(at, galley.size()).min;
+    painter.add(
+        TextShape::new(top_left, galley, color)
+            .with_angle_and_anchor(clockwise.to_radians() as f32, align),
+    );
 }

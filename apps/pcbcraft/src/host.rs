@@ -3,18 +3,31 @@
 //! Context: `pcbcraft_ui_egui::Host` carries both into the window; the browser build passes
 //! neither. Nothing here runs until the user presses Test or sends a message.
 //! Rules: redirects are never followed (a redirect is an error, so a key cannot travel on);
-//! replies are read up to [`MAX_REPLY`] bytes; error text never includes request headers.
+//! replies are read up to [`MAX_REPLY`] bytes; error text never includes request headers;
+//! setting a request's cancel flag closes its connection, see [`Stoppable`].
 //! Do not: log a request, a header or a key.
 
-use pcbcraft_assistant::{HttpFn, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Pixels};
+use pcbcraft_assistant::{
+    HttpFn, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Pixels, USER_CANCELLED,
+};
 use pcbcraft_ui_egui::Copied;
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use ureq::http::{Method, Request};
+use ureq::unversioned::resolver::DefaultResolver;
+// Named apart from the assistant's own `Transport`, which is a different trait.
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout,
+    Transport as UreqTransport,
+};
 
 /// Most bytes of a reply read.
 const MAX_REPLY: u64 = 16 * 1024 * 1024;
+/// Longest wait for the server before looking at the stop flag again: short enough that Stop
+/// feels immediate, long enough to cost nothing.
+const STOP_POLL: Duration = Duration::from_millis(50);
 /// The keychain service name.
 const SERVICE: &str = "PCBCraft assistant";
 
@@ -48,13 +61,104 @@ fn copied() -> Copied {
     Copied { files, picture }
 }
 
-fn http() -> HttpFn {
-    let agent = ureq::Agent::config_builder()
+fn config() -> ureq::config::Config {
+    ureq::Agent::config_builder()
         .max_redirects(0)
         .http_status_as_error(false)
         .build()
-        .into();
-    Arc::new(move |request: &HttpRequest| send(&agent, request))
+}
+
+fn http() -> HttpFn {
+    let shared: ureq::Agent = config().into();
+    Arc::new(move |request: &HttpRequest| {
+        let Some(stop) = &request.cancel else {
+            return send(&shared, request);
+        };
+        // An agent of its own, so the stopped connection is never kept for another request.
+        let connector = DefaultConnector::default().chain(StopConnector(stop.clone()));
+        let agent = ureq::Agent::with_parts(config(), connector, DefaultResolver::default());
+        let result = send(&agent, request);
+        if request.user_cancelled() {
+            return Err(USER_CANCELLED.into());
+        }
+        result
+    })
+}
+
+/// Wraps each new connection in a [`Stoppable`] that watches this flag.
+#[derive(Debug)]
+struct StopConnector(Arc<AtomicBool>);
+
+impl<In: UreqTransport> Connector<In> for StopConnector {
+    type Out = Stoppable<In>;
+
+    fn connect(
+        &self,
+        _details: &ConnectionDetails,
+        chained: Option<In>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        Ok(chained.map(|inner| Stoppable {
+            inner,
+            stop: self.0.clone(),
+        }))
+    }
+}
+
+/// A connection that fails soon after its flag is set, even while the server is silent.
+///
+/// # Rules
+/// - The failure makes the HTTP client drop the connection, which closes the socket.
+/// - A wait is cut into turns of [`STOP_POLL`]; the caller's own time limit still holds.
+#[derive(Debug)]
+struct Stoppable<In> {
+    inner: In,
+    stop: Arc<AtomicBool>,
+}
+
+impl<In> Stoppable<In> {
+    fn check(&self) -> Result<(), ureq::Error> {
+        if self.stop.load(Ordering::Relaxed) {
+            // Not `Interrupted`: readers try again after that one.
+            let why = std::io::Error::new(std::io::ErrorKind::ConnectionAborted, USER_CANCELLED);
+            return Err(ureq::Error::Io(why));
+        }
+        Ok(())
+    }
+}
+
+impl<In: UreqTransport> UreqTransport for Stoppable<In> {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.inner.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.check()?;
+        self.inner.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        let mut left: Duration = *timeout.after;
+        loop {
+            self.check()?;
+            let turn = left.min(STOP_POLL);
+            let result = self.inner.await_input(NextTimeout {
+                after: turn.into(),
+                ..timeout
+            });
+            match result {
+                Err(ureq::Error::Timeout(_)) if left > turn => left -= turn,
+                other => return other,
+            }
+        }
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.inner.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        self.inner.is_tls()
+    }
 }
 
 fn send(agent: &ureq::Agent, request: &HttpRequest) -> Result<HttpResponse, String> {
@@ -164,5 +268,169 @@ impl ModelKeyStore for Keychain {
 
     fn kept_in(&self) -> KeptIn {
         KeptIn::SystemKeychain
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+    use std::thread;
+    use std::time::Duration;
+
+    /// A server that accepts one connection, reads the request, and sends nothing back.
+    fn silent_url() -> Result<(String, std::sync::mpsc::Receiver<TcpStream>), String> {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let url = format!(
+            "http://{}/",
+            listener.local_addr().map_err(|e| e.to_string())?
+        );
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                // Hand the stream to the test only after the client has sent its request,
+                // so Stop is not pressed before ureq is blocked waiting for a reply.
+                if stream.read(&mut buf).is_ok() {
+                    let _ = tx.send(stream);
+                }
+            }
+        });
+        Ok((url, rx))
+    }
+
+    /// A request the server has received and not answered.
+    struct Waiting {
+        server: TcpStream,
+        stop: Arc<AtomicBool>,
+        reply: std::sync::mpsc::Receiver<Result<HttpResponse, String>>,
+    }
+
+    fn waiting() -> Result<Waiting, String> {
+        let (url, server_conn) = silent_url()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let request = HttpRequest {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+            timeout_s: 120,
+            stream_out: None,
+            cancel: Some(stop.clone()),
+        };
+        let http = http();
+        let (tx, reply) = channel();
+        thread::spawn(move || {
+            let _ = tx.send(http(&request));
+        });
+        let server = server_conn
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the client never sent a request".to_string())?;
+        Ok(Waiting {
+            server,
+            stop,
+            reply,
+        })
+    }
+
+    /// Reads until the client closes the connection; an error when it stays open.
+    fn expect_closed(mut server: TcpStream) -> Result<(), String> {
+        use std::io::ErrorKind;
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 256];
+        loop {
+            match server.read(&mut buf) {
+                Ok(0) => return Ok(()),
+                // The rest of the request.
+                Ok(_) => {}
+                Err(e) => {
+                    return match e.kind() {
+                        ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof => Ok(()),
+                        ErrorKind::TimedOut | ErrorKind::WouldBlock => {
+                            Err("the connection stayed open after Stop".into())
+                        }
+                        _ => Err(e.to_string()),
+                    };
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancel_ends_a_request_whose_answer_is_half_sent() -> Result<(), String> {
+        let mut waiting = waiting()?;
+        waiting
+            .server
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf")
+            .map_err(|e| e.to_string())?;
+        waiting.stop.store(true, Ordering::Relaxed);
+        let got = waiting
+            .reply
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the host did not return".to_string())?;
+        assert_eq!(got, Err(USER_CANCELLED.to_string()));
+        expect_closed(waiting.server)
+    }
+
+    #[test]
+    fn an_answer_later_than_one_look_at_the_stop_flag_still_arrives() -> Result<(), String> {
+        let mut waiting = waiting()?;
+        // Nothing more comes from the client, so this read waits out several turns.
+        waiting
+            .server
+            .set_read_timeout(Some(STOP_POLL * 4))
+            .map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 256];
+        while waiting.server.read(&mut buf).is_ok_and(|n| n > 0) {}
+        waiting
+            .server
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate")
+            .map_err(|e| e.to_string())?;
+        let got = waiting
+            .reply
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the host did not return".to_string())??;
+        assert_eq!((got.status, got.body), (200, b"late".to_vec()));
+        Ok(())
+    }
+
+    #[test]
+    fn cancel_ends_a_silent_request_before_the_server_answers() -> Result<(), String> {
+        let Waiting {
+            server,
+            stop,
+            reply: rx,
+        } = waiting()?;
+        match rx.try_recv() {
+            Ok(early) => {
+                return Err(format!("the host returned before Stop: {early:?}"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Err("the host dropped the result channel".into());
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        let started = pcbcraft_clock::instant_now();
+        let got = rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the host did not return".to_string())?;
+        assert_eq!(
+            got.as_ref().err().map(|s| s.as_str()),
+            Some(USER_CANCELLED),
+            "got {got:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
+        );
+        expect_closed(server)
     }
 }

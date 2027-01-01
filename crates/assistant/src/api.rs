@@ -580,6 +580,7 @@ impl Worker {
             body: Some(body.to_string().into_bytes()),
             timeout_s: REQUEST_TIMEOUT_S,
             stream_out: Some(stream_tx),
+            cancel: None,
         };
         // The request runs on its own thread so Stop does not wait for the model.
         let (tx, rx) = channel();
@@ -1067,6 +1068,7 @@ fn get_json(
         body: None,
         timeout_s: 15,
         stream_out: None,
+        cancel: None,
     };
     let response = http(&req).map_err(|e| redact(&e, key))?;
     let v: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
@@ -1154,6 +1156,7 @@ pub fn test_anthropic_endpoint(
         body: Some(body.to_string().into_bytes()),
         timeout_s: TEST_TIMEOUT_S,
         stream_out: None,
+        cancel: None,
     };
     let response = http(&req).map_err(|e| redact(&e, key))?;
     let v: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
