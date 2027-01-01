@@ -96,8 +96,16 @@ pub(crate) struct SheetState {
     pub(crate) output_run: Option<OutputRun>,
     /// Console tab: show tool commands and other technical lines.
     pub(crate) console_detail: bool,
-    /// Plain lines from recent output runs, newest last.
-    pub(crate) output_lines: Vec<String>,
+    /// Recent fabrication runs on the Output tab, newest last.
+    pub(crate) output_lines: Vec<SheetOutputLine>,
+}
+
+/// One finished fabrication run shown on the Output tab.
+#[derive(Clone, Debug)]
+pub(crate) struct SheetOutputLine {
+    pub(crate) at_secs: u64,
+    pub(crate) status: crate::ui_kit::rows::OutputLineStatus,
+    pub(crate) text: String,
 }
 
 impl App {
@@ -139,6 +147,14 @@ impl App {
             cancelled: false,
         });
         self.open_sheet(SheetTab::Output);
+    }
+
+    /// Drops a batch export that was still writing when the open design changes.
+    ///
+    /// # Rules
+    /// - Called when the shell replaces the open design (close, open, or new).
+    pub(crate) fn drop_sheet_output_run(&mut self) {
+        self.sheet.output_run = None;
     }
 
     /// Writes the next artifact file or finishes the batch started by
@@ -195,8 +211,11 @@ impl App {
         }
         let directory = run.directory.clone();
         self.sheet.output_run = None;
-        let line = t!("sheet.output_finished", done = total, directory = directory);
-        self.sheet.output_lines.push(line);
+        self.sheet.output_lines.push(SheetOutputLine {
+            at_secs: crate::wall_clock::unix_secs_now(),
+            status: crate::ui_kit::rows::OutputLineStatus::Ok,
+            text: t!("sheet.output_finished", done = total, directory = directory),
+        });
         if self.sheet.output_lines.len() > 20 {
             let drop = self.sheet.output_lines.len() - 20;
             self.sheet.output_lines.drain(0..drop);
@@ -882,7 +901,14 @@ impl App {
             notes = counts.notes
         ));
         for line in &self.sheet.output_lines {
-            ui.label(egui::RichText::new(line).color(self.muted()));
+            crate::ui_kit::rows::output_log_row(
+                ui,
+                &crate::ui_kit::rows::OutputLogLine {
+                    at_secs: line.at_secs,
+                    status: line.status,
+                    text: &line.text,
+                },
+            );
         }
         if !self.message.is_empty() {
             ui.label(egui::RichText::new(&self.message).color(self.muted()));

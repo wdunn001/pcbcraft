@@ -17,6 +17,13 @@ project recovery, including on a normal close. The browser build shows a
 persistent warning when recovery storage is off for the open design, including
 when an older recovered copy may still load after a reload.
 
+## Automatic routing
+
+`route.auto` routes on one copper layer and places no vias. Its `method`
+parameter names the router; `walkaround` is the default and the only one built.
+It does not route on a board whose copper pour already covers the pads of other
+nets (#3442).
+
 ## Schematic
 
 Built-in two-pin symbols (resistor, capacitor, LED, connector). Project-library

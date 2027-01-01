@@ -31,6 +31,8 @@ pub const TREE_ROW_HEIGHT: f32 = 28.0;
 pub const FINDING_ROW_HEIGHT: f32 = 48.0;
 /// Height of a compact finding row.
 pub const FINDING_COMPACT_HEIGHT: f32 = 36.0;
+/// Height of an Output tab log line.
+pub const OUTPUT_LOG_ROW_HEIGHT: f32 = 36.0;
 /// Extra height when Show, Hide and Mute sit on their own line under the text.
 const FINDING_ACTIONS_BAND: f32 = 32.0;
 /// Indent per tree level.
@@ -420,6 +422,88 @@ pub enum Severity {
     Ok,
 }
 
+/// Status of one line on the Output tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputLineStatus {
+    /// Nothing wrong: green tick.
+    Ok,
+    /// A warning: gold triangle.
+    Warning,
+    /// An error: red circle.
+    Error,
+}
+
+/// One completed run line for [`output_log_row`].
+#[derive(Clone, Copy, Debug)]
+pub struct OutputLogLine<'a> {
+    /// Whole UTC seconds when the run finished.
+    pub at_secs: u64,
+    /// Row status icon and colour.
+    pub status: OutputLineStatus,
+    /// Run message shown after the time stamp.
+    pub text: &'a str,
+}
+
+/// Format whole UTC seconds as `HH:MM` for an Output log stamp.
+///
+/// Why: the sheet shows a short clock time without pulling in a calendar library.
+pub fn output_line_time_hhmm(secs: u64) -> String {
+    let in_day = secs % 86_400;
+    let hour = in_day / 3600;
+    let minute = (in_day % 3600) / 60;
+    format!("{hour:02}:{minute:02}")
+}
+
+/// An Output tab log line: status icon, `HH:MM` stamp and muted message.
+///
+/// Why: fabrication runs read like check rows, not plain labels.
+///
+/// # Rules
+/// - 36 high, 12 side padding, icon then Mono time then caption text.
+/// - Status is shown by icon shape, not colour alone.
+///
+/// # Do not
+/// - Omit the time or the icon; every line has both.
+pub fn output_log_row(ui: &mut Ui, line: &OutputLogLine<'_>) -> Response {
+    let t = theme::tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), OUTPUT_LOG_ROW_HEIGHT),
+        Sense::hover(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, line.text));
+    divider(ui, rect, &t);
+    let (icon, colour) = match line.status {
+        OutputLineStatus::Warning => (icons::WARNING, t.gold),
+        OutputLineStatus::Error => (icons::ERROR, t.red),
+        OutputLineStatus::Ok => (icons::OK, t.mask),
+    };
+    let icon_rect = Rect::from_min_size(
+        pos2(rect.min.x + 12.0, rect.center().y - ICON_SIZE / 2.0),
+        Vec2::splat(ICON_SIZE),
+    );
+    (icon.0)(ui.painter(), icon_rect, colour);
+    let time = output_line_time_hhmm(line.at_secs);
+    let time_galley = ui
+        .painter()
+        .layout_no_wrap(time, Role::Mono.font(), t.muted);
+    let time_x = icon_rect.max.x + 8.0;
+    ui.painter().galley(
+        pos2(time_x, rect.center().y - time_galley.size().y / 2.0),
+        time_galley,
+        t.muted,
+    );
+    let text_x = time_x + 44.0;
+    let text_galley =
+        ui.painter()
+            .layout_no_wrap(line.text.to_owned(), Role::Caption.font(), t.muted);
+    ui.painter().galley(
+        pos2(text_x, rect.center().y - text_galley.size().y / 2.0),
+        text_galley,
+        t.muted,
+    );
+    response.on_hover_text(line.text)
+}
+
 /// What a finding row shows.
 #[derive(Clone, Debug)]
 pub struct Finding<'a> {
@@ -693,6 +777,33 @@ mod tests {
             );
         });
         assert_eq!(got, vec![36.0, 28.0, 48.0, 36.0, 68.0]);
+    }
+
+    /// Output log stamps use whole UTC seconds modulo a day.
+    #[test]
+    fn output_line_time_formats_as_hhmm() {
+        assert_eq!(output_line_time_hhmm(0), "00:00");
+        assert_eq!(output_line_time_hhmm(36_600), "10:10");
+    }
+
+    /// An Output log line is 36 high.
+    #[test]
+    fn output_log_row_height() {
+        let ctx = context(true);
+        let mut height = 0.0;
+        frame(&ctx, vec![], |ui| {
+            height = output_log_row(
+                ui,
+                &OutputLogLine {
+                    at_secs: 0,
+                    status: OutputLineStatus::Ok,
+                    text: "Wrote 2 files to /tmp/out",
+                },
+            )
+            .rect
+            .height();
+        });
+        assert!((height - OUTPUT_LOG_ROW_HEIGHT).abs() <= 0.6);
     }
 
     /// Eye and lock cells are named for the row and reported when pressed.

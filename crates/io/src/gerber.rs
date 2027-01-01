@@ -274,6 +274,9 @@ pub fn gerber_copper(p: &Project, layer: Layer) -> Result<String, String> {
         if !p.via_span_layers(v).contains(&layer) {
             continue;
         }
+        if !p.via_conducting_layers(v).contains(&layer) {
+            continue;
+        }
         if p.remove_unused_inner_pads_enabled()
             && !p.copper_layer_is_end(layer)
             && !plated_item_connected_on_layer(
@@ -944,7 +947,9 @@ pub(crate) fn gerber_mask_for_stack_row_at(
     for f in &p.board.footprints {
         let margin = footprint_margin(p, f, true).unwrap_or(default_margin);
         for pad in &f.pads {
-            if !f.pad_on_copper(pad, layer) {
+            // `layer` is a stackup index, so a bottom part must be matched by
+            // the board's real bottom layer, not by `Layer::Back`.
+            if !p.pad_on_copper(f, pad, layer) {
                 continue;
             }
             let at = f.pad_world_position(pad);

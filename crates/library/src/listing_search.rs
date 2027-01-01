@@ -4,7 +4,8 @@
 //!
 //! # Rules
 //! - No network, keys or files here. Providers wrap `PartSource`, `OpenLibrarySource`, or parsed symbols.
-//! - Rank by exact MPN, package match, then name; ties favour nearer sources.
+//! - Rank by exact MPN, package, name prefix, name or description, then maker;
+//!   ties favour nearer sources.
 //! - A failed source never hides the others; the failure sits beside the hits.
 //! - Each listing keeps source, licence, fetch time and a stable id.
 //!
@@ -47,6 +48,8 @@ pub enum Rank {
     NamePrefix,
     /// The part number or description holds the query.
     NameContains,
+    /// Every query word is a prefix of a word in the maker name.
+    Maker,
     /// The source returned it for another reason.
     Other,
 }
@@ -162,6 +165,14 @@ fn mpn_key(listing: &PartListing) -> Option<String> {
     (!mpn.is_empty() && real).then(|| mpn.to_lowercase())
 }
 
+/// True when each whitespace-separated query word is a prefix of some maker word.
+/// Both strings are already lowercased.
+fn maker_words_match_query(query: &str, maker: &str) -> bool {
+    query
+        .split_whitespace()
+        .all(|word| maker.split_whitespace().any(|part| part.starts_with(word)))
+}
+
 fn rank_of(query: &str, listing: &PartListing) -> Rank {
     let q = query.trim().to_lowercase();
     let mpn = listing.mpn.trim().to_lowercase();
@@ -177,6 +188,10 @@ fn rank_of(query: &str, listing: &PartListing) -> Rank {
     }
     if !q.is_empty() && (mpn.contains(&q) || listing.description.to_lowercase().contains(&q)) {
         return Rank::NameContains;
+    }
+    let maker = listing.manufacturer.trim().to_lowercase();
+    if !q.is_empty() && !maker.is_empty() && maker_words_match_query(&q, &maker) {
+        return Rank::Maker;
     }
     Rank::Other
 }

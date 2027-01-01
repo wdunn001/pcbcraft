@@ -5,6 +5,9 @@
 //! - `ci.yml` ends with one aggregating job named `CI result`.
 //! - Tagged releases are created with `gh release create --draft`; nightly packages reuse `build-dist.yml`.
 //! - `ci/standalone-test-packages.txt` lists the same names as [`crate::ci_select::STANDALONE_TEST_PACKAGES`].
+//! - The Changes job enables Rust stages for [`crate::ci_select::GUIDE_TEST_PREFIXES`] the same way selection sets [`crate::ci_select::Plan::guide`].
+//! - When CI installs Clippy and `docs/ci.md` mentions it, `rust-toolchain.toml` must list `clippy`; comment lines do not count.
+//! - `docs/ci.md` must name `site/scripts/reshoot.sh` for the site screenshot flow.
 //!
 //! # Dependencies
 //! - ci/standalone-test-packages.txt
@@ -54,9 +57,11 @@ pub fn check(root: &Path) -> Result<(), String> {
     draft_tag_release(&release_yml)?;
     local_toolchain_lists_clippy(root)?;
     standalone_test_packages_file(root)?;
+    site_screenshot_doc(&ci_doc)?;
+    guide_test_paths_in_changes(&ci_yml)?;
 
     println!(
-        "ci-contract: gate, nightly packages, screenshots, draft release and local toolchain match docs"
+        "ci-contract: gate, nightly packages, screenshots, draft release, site reshoot doc and local toolchain match docs"
     );
     Ok(())
 }
@@ -87,6 +92,30 @@ fn standalone_test_packages_file(root: &Path) -> Result<(), String> {
             "{STANDALONE_PACKAGES_FILE} ({from_file:?}) must match ci_select::STANDALONE_TEST_PACKAGES ({from_rust:?})"
         ))
     }
+}
+
+/// The workflow must treat guide and shot paths like `Plan::guide`, not as documentation-only.
+fn guide_test_paths_in_changes(ci_yml: &str) -> Result<(), String> {
+    let needle = "^docs/(guide|shots)/";
+    if !ci_yml.contains(needle) {
+        let prefixes: Vec<&str> = crate::ci_select::GUIDE_TEST_PREFIXES.to_vec();
+        return Err(format!(
+            "{GATE_WORKFLOW} must enable Rust stages for paths under {}",
+            prefixes.join(" or ")
+        ));
+    }
+    for prefix in crate::ci_select::GUIDE_TEST_PREFIXES {
+        let segment = prefix
+            .strip_prefix("docs/")
+            .and_then(|rest| rest.strip_suffix('/'))
+            .ok_or_else(|| format!("unexpected guide prefix: {prefix}"))?;
+        if !ci_yml.contains(segment) {
+            return Err(format!(
+                "{GATE_WORKFLOW} must mention `{segment}` so {prefix} changes run the guide tests"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn gate_job(ci_yml: &str) -> Result<(), String> {
@@ -157,6 +186,18 @@ fn nightly_packages(nightly_yml: &str) -> Result<(), String> {
     }
 }
 
+/// The CI doc must describe the headless site reshoot script, not the old xvfb capture flow.
+fn site_screenshot_doc(ci_doc: &str) -> Result<(), String> {
+    const RESHOOT: &str = "site/scripts/reshoot.sh";
+    if ci_doc.contains(RESHOOT) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{CI_DOC} must document the site screenshot flow (`{RESHOOT}`)"
+        ))
+    }
+}
+
 fn nightly_screenshots(nightly_yml: &str) -> Result<(), String> {
     let captures = nightly_yml.contains("cargo xtask screenshots");
     let uploads =
@@ -170,11 +211,153 @@ fn nightly_screenshots(nightly_yml: &str) -> Result<(), String> {
     }
 }
 
+/// True when the toolchain `components` array lists the Clippy rustup component.
 fn toolchain_text_lists_clippy(toolchain: &str) -> bool {
-    toolchain.lines().any(|line| {
-        let compact: String = line.split_whitespace().collect();
-        compact.contains("clippy")
-    })
+    let Some(array_text) = toolchain_components_array_text(toolchain) else {
+        return false;
+    };
+    components_array_lists_clippy(&array_text)
+}
+
+fn active_line(line: &str) -> &str {
+    line.split('#').next().unwrap_or(line)
+}
+
+fn bracket_depth_delta(fragment: &str) -> i32 {
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    for ch in fragment.chars() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_string {
+            if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
+}
+
+fn line_assigns_components(active: &str) -> Option<&str> {
+    let key = "components";
+    let bytes = active.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = active[offset..].find(key) {
+        let at = offset + rel;
+        let before_ok = at == 0 || !bytes[at - 1].is_ascii_alphanumeric() && bytes[at - 1] != b'_';
+        if before_ok {
+            let rest = active[at + key.len()..].trim_start();
+            if let Some(after_eq) = rest.strip_prefix('=') {
+                return Some(after_eq.trim_start());
+            }
+        }
+        offset = at + 1;
+    }
+    None
+}
+
+fn toolchain_components_array_text(toolchain: &str) -> Option<String> {
+    let mut collecting = false;
+    let mut depth = 0i32;
+    let mut buf = String::new();
+    for line in toolchain.lines() {
+        let active = active_line(line).trim();
+        if active.is_empty() {
+            continue;
+        }
+        if !collecting {
+            let Some(after_eq) = line_assigns_components(active) else {
+                continue;
+            };
+            if !after_eq.contains('[') {
+                continue;
+            }
+            collecting = true;
+            buf = after_eq.to_owned();
+            depth = bracket_depth_delta(after_eq);
+            if depth == 0 {
+                return Some(buf);
+            }
+        } else {
+            buf.push('\n');
+            buf.push_str(active);
+            depth += bracket_depth_delta(active);
+            if depth == 0 {
+                return Some(buf);
+            }
+        }
+    }
+    None
+}
+
+/// The `[` … `]` slice of a components array, stopping at the matching `]`.
+///
+/// Trailing inline-table `}` after the array is ignored (issue 3082).
+fn balanced_components_array(text: &str) -> Option<&str> {
+    let start = text.find('[')?;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    for (offset, ch) in text[start..].char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        if in_string {
+            if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    let end = start + offset + ch.len_utf8();
+                    return Some(&text[start..end]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn components_array_lists_clippy(array_text: &str) -> bool {
+    let Some(literal) = balanced_components_array(array_text) else {
+        return false;
+    };
+    for line in literal.lines() {
+        let active = active_line(line);
+        for part in active.split(',') {
+            let token = part
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim()
+                .trim_matches(&['"', '\''][..]);
+            if token == "clippy" {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `rust-toolchain.toml` must list Clippy when CI installs it and docs say locals get the same lints.
@@ -222,6 +405,12 @@ mod tests {
     #[test]
     fn pipeline_contract_holds_on_this_repository() -> Result<(), String> {
         check(&fixture_root())
+    }
+
+    #[test]
+    fn changes_must_enable_rust_for_guide_test_paths() -> Result<(), String> {
+        let root = fixture_root();
+        guide_test_paths_in_changes(&read(&root, GATE_WORKFLOW)?)
     }
 
     #[test]
@@ -274,10 +463,113 @@ mod tests {
     }
 
     #[test]
-    fn toolchain_text_detects_clippy_component() {
-        let with = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+    fn refuses_clippy_only_outside_components() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\nprofile = \"clippy\"\n";
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_single_line_components_including_clippy() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn single_quoted_clippy_component_is_accepted() {
+        assert!(components_array_lists_clippy("['clippy']"));
+    }
+
+    #[test]
+    fn double_quoted_clippy_component_is_still_accepted() {
+        assert!(components_array_lists_clippy("[\"clippy\"]"));
+    }
+
+    #[test]
+    fn commented_out_clippy_component_is_still_refused() {
+        assert!(!components_array_lists_clippy(
+            "[\n  \"rustfmt\",\n  # \"clippy\",\n]"
+        ));
+    }
+
+    #[test]
+    fn accepts_single_quoted_components_including_clippy() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = ['clippy']\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn parses_clippy_when_inline_table_brace_follows_the_array() {
+        assert!(components_array_lists_clippy("[\"clippy\"] }"));
+    }
+
+    #[test]
+    fn inline_toolchain_with_only_clippy_is_accepted() {
+        let text = "toolchain = { components = [\"clippy\"] }\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn inline_toolchain_with_clippy_as_last_of_several_components_is_accepted() {
+        let text = "toolchain = { channel = \"1.99.1\", components = [\"rustfmt\", \"clippy\"] }\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn inline_toolchain_without_clippy_in_components_is_refused() {
+        let text = "toolchain = { components = [\"rustfmt\"] }\n";
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn accepts_multiline_components_including_clippy() {
+        let text =
+            "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\n  \"rustfmt\",\n  \"clippy\",\n]\n";
+        assert!(toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn refuses_commented_clippy_entry() {
         let without = "[toolchain]\nchannel = \"1.99.1\"\n";
-        assert!(toolchain_text_lists_clippy(with));
+        let commented = "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"clippy\"]\n";
         assert!(!toolchain_text_lists_clippy(without));
+        assert!(!toolchain_text_lists_clippy(commented));
+    }
+
+    #[test]
+    fn refuses_clippy_inside_comment_in_multiline_components_array() {
+        let text = "[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\n  \"rustfmt\",\n  # \"clippy\",\n]\n";
+        assert!(!toolchain_text_lists_clippy(text));
+    }
+
+    #[test]
+    fn site_screenshot_doc_requires_reshoot_script() {
+        assert!(site_screenshot_doc("Run site/scripts/reshoot.sh after npm ci.\n").is_ok());
+        assert!(site_screenshot_doc("xvfb-run cargo xtask screenshots\n").is_err());
+    }
+
+    #[test]
+    fn local_toolchain_without_clippy_is_refused_when_ci_and_docs_require_it() -> Result<(), String>
+    {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".github/workflows")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(root.join("docs")).map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join(".github/workflows/ci.yml"),
+            "steps:\n  - uses: rust\n    with:\n      components: clippy\n",
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::write(root.join("docs/ci.md"), "Locals run Clippy like CI.\n")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.99.1\"\n# components = [\"clippy\"]\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let Err(err) = local_toolchain_lists_clippy(root) else {
+            return Err("expected a refusal".into());
+        };
+        assert!(err.contains("clippy"), "{err}");
+        Ok(())
     }
 }
