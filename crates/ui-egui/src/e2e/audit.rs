@@ -1062,6 +1062,15 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
     let ctx = walk_ctx();
     ctx.enable_accesskit();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // The copper tools are on the row only while no part is picked.
+    app.select(None);
+    app.change_tab(Tab::Pcb);
+    settle(&ctx, &mut app);
+    let mut recorded = snapshot_recorded_icons(&app);
+    assert!(
+        recorded.contains("tool-zone"),
+        "with nothing picked the Layout tool bar shows the copper tools: {recorded:?}"
+    );
     app.select(Some(app.project.components[0].id));
     app.change_tab(Tab::Pcb);
     app.minimap.click_open = true;
@@ -1074,7 +1083,7 @@ fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(
     for _ in 0..3 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
-    let mut recorded = snapshot_recorded_icons(&app);
+    recorded.extend(snapshot_recorded_icons(&app));
     let mut layout = filter_icon_ids(&inventory, "canvas-");
     layout.extend(filter_icon_ids(&inventory, "handle-"));
     layout.extend(filter_icon_ids(&inventory, "layout-"));

@@ -41,6 +41,7 @@ One shared icon set lives in `assets/icons/ui/` and is drawn only through `crate
 | tool-port | Tool strip (Add menu) | both | port |
 | tool-route | Tool strip | both | route |
 | tool-via | Tool strip | both | via |
+| tool-zone | Tool strip | both | board-outline |
 | tool-keepout | Tool strip | both | keepout |
 | tool-draw-shape | Tool strip | both | shapes |
 | tool-cutout | Tool strip | both | cutout |
