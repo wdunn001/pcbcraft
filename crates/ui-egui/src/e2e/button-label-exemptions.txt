@@ -1,7 +1,7 @@
 # Reviewed button labels longer than three words on audit walk pages.
 # Format: control id | reason
 # Lines may only shrink: fix the label, then delete the line.
-# `no_button_label_is_longer_than_three_words` fails stale lines.
+# `no_button_label_is_longer_than_three_words` fails stale lines and exemptions whose spoken name is three words or fewer.
 button:# electrical · # board > | spoken status line; shorten in a later wording pass
 button:# unrouted, #.# mm | footer routing summary; shorten in a later wording pass
 button:#-pin connector, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
@@ -35,18 +35,7 @@ button:Protection diode, Built in · MIT OR Apache-#.# | library row; shorten in
 button:Push other tracks aside | routing setting; shorten in a later wording pass
 button:R#, # Ω top | layers tree row; shorten in a later wording pass
 button:Replace from SVG or DXF | files shape card; shorten in a later wording pass
-button:Reset view. Fit the board, turn it upright, look from the to | 2D board reset view; shorten in a later wording pass
 button:Resistor, Built in · MIT OR Apache-#.# | library row; shorten in a later wording pass
-button:Rotate left. Turn the view a quarter turn to the left. The b | board toolbar; shorten in a later wording pass
-button:Rotate right. Turn the view a quarter turn to the right. The | board toolbar; shorten in a later wording pass
-button:Show only connectors and headers. Click again to clear. | library filter; shorten in a later wording pass
-button:Show only integrated circuits and transistors. Click again t | library filter; shorten in a later wording pass
-button:Show only resistors, capacitors, inductors, diodes and simil | library filter; shorten in a later wording pass
-button:Show only the parts you starred. Click again to show every p | library filter; shorten in a later wording pass
-button:Show or hide parts from online part sources* | library source toggle; shorten in a later wording pass
-button:Show or hide parts from the libraries installed on this comp | library source toggle; shorten in a later wording pass
-button:Show or hide the common parts that ship with the app. | library source toggle; shorten in a later wording pass
-button:Show or hide the parts saved in this design's own library. | library source toggle; shorten in a later wording pass
 button:Solder mask, shown, unlocked | layers tree row; shorten in a later wording pass
 button:Start from a rectangle | files shape card; shorten in a later wording pass
 button:Turn on Open library | library sources card; shorten in a later wording pass

@@ -110,7 +110,7 @@ Rules: no other sizes. Do not use `RichText::small()` or `.heading()` ad hoc; us
 - Widths: left aside 320 (resizable 240 to 480), right aside 340 (resizable 280 to 480).
 - Radius: 4 for controls and chips, 6 for cards and floating canvas controls, 2 for segmented items. Nothing else. The brand chamfer is not copied into widgets.
 - Strokes: 1 px borders. Selection and focus 2 px. No shadows, no gradients, no glow (egui flat look).
-- Icons: 16 px, 1.4 px stroke, drawn from the project's own icon set (`crates/ui-egui/src/ui_kit/icons.rs`).
+- Icons: 16 px, 1.4 px stroke. Tool strips, library cards, canvas floats and the 3D toolbar draw from the shared SVG set in `crates/ui-egui/src/icons.rs`. Other chrome still uses kit-painted glyphs in `crates/ui-egui/src/ui_kit/icons.rs`.
 
 ## 5. Components
 

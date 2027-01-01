@@ -2737,6 +2737,92 @@ fn a_newcomer_clicks_an_online_card_three_times_quickly_and_gets_one_part() -> R
 }
 
 #[test]
+fn a_newcomer_hovers_an_online_card_and_imports_it_with_its_button() -> Result<(), String> {
+    let (_shared, mut app, ctx) = open_online_library("import-hover", false)?;
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.tooltip_grace_time = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    search_open_library(&ctx, &mut app, "R_Small")?;
+    assert!(
+        waits_for_text(&ctx, &mut app, "R_Small")?,
+        "the online list answers: {}",
+        app.message
+    );
+    let _tall = TallScope::enter();
+    // The search of the installed libraries starts a moment after the typing, and its line above
+    // the cards moves them. Point at a card only once the list stands still.
+    assert!(
+        waits_until(&ctx, &mut app, |app| app.dock_installed_settled()
+            && !app.dock_online_picture_busy()),
+        "the list should finish searching and loading its pictures"
+    );
+    let card = control_center(&ctx, &mut app, R_SMALL_CARD)?;
+    let rest_on = |app: &mut App, pos: egui::Pos2| {
+        frame(
+            &ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos)],
+            egui::Modifiers::NONE,
+        )
+    };
+    for _ in 0..2 {
+        rest_on(&mut app, card);
+    }
+    let import_button = |app: &App| {
+        super::audit::controls(&ctx, app)
+            .into_iter()
+            .find(|c| {
+                c.enabled
+                    && c.id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("icon:library-card-import-"))
+            })
+            .ok_or("a card under the pointer shows its Import button")
+    };
+    let import = import_button(&app)?.rect.center();
+    let hint_shown = (0..3).any(|_| {
+        rest_on(&mut app, import).shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text().starts_with("Copy this part's symbol"))
+        })
+    });
+    assert!(hint_shown, "resting on Import explains what it copies");
+    // A picture may arrive between press and release. The button must stay the same widget
+    // with and without the spinner, or that click is lost.
+    assert!(
+        waits_until(&ctx, &mut app, |app| !app.dock_online_picture_busy()),
+        "the pictures of the online cards should finish loading"
+    );
+    let with_picture = import_button(&app)?.widget;
+    app.dock_forget_online_pictures();
+    rest_on(&mut app, import);
+    let loading = import_button(&app)?;
+    assert_eq!(
+        loading.widget, with_picture,
+        "Import stays the same button while the card's picture loads"
+    );
+    let before = app.project.library.symbols.len();
+    tap_at(&ctx, &mut app, loading.rect.center())?;
+    wait_online_worker(&ctx, &mut app);
+    assert_eq!(
+        app.project.library.symbols.len(),
+        before + 1,
+        "Import adds the symbol to the project library: {}",
+        app.message
+    );
+    assert!(
+        app.project.components.is_empty(),
+        "Import places nothing on the drawing"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_imports_a_part_and_sees_where_its_licence_is_recorded() -> Result<(), String> {
     let (shared, mut app, ctx) = open_online_library("import-licence", false)?;
     search_open_library(&ctx, &mut app, "resistor")?;

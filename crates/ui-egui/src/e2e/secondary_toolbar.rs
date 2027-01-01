@@ -245,6 +245,18 @@ fn three_d_tab_shows_correct_tools() -> Result<(), String> {
             "{want} is on the 3D view, not on the tool bar: {on_bar:?}"
         );
     }
+    // Last, because looking for a control by id lays the page out on a taller screen.
+    for id in [
+        "icon:board3d-turn",
+        "icon:board3d-zoom-out",
+        "icon:board3d-zoom-in",
+        "icon:board3d-fit",
+    ] {
+        assert!(
+            on_screen(&ctx, &mut app, id),
+            "{id} sits in the corner of the 3D view"
+        );
+    }
     Ok(())
 }
 

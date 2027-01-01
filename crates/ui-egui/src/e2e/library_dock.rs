@@ -5,8 +5,7 @@ use super::audit;
 use super::support::*;
 use pcbcraft_library::passive_series::PassiveKind;
 
-const PASSIVE_CHIP_LABEL: &str =
-    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+const PASSIVE_CHIP: &str = "icon:library-chip-omega";
 const RESISTOR_GENERATOR_KEY: &str = "generator/resistor";
 
 fn library_tab_ctx() -> egui::Context {
@@ -370,14 +369,14 @@ fn a_newcomer_narrows_the_library_with_the_chips_and_clears_them() -> Result<(),
         &ctx,
         &mut app,
         &[
-            "button:Show or hide the common parts that ship with the app.",
-            "button:Show or hide the parts saved in this design's own library.",
-            "button:Show or hide parts from the libraries installed on this comp",
-            "button:Show or hide parts from online part sources. Results appear ",
-            "button:Show only resistors, capacitors, inductors, diodes and simil",
-            "button:Show only integrated circuits and transistors. Click again t",
-            "button:Show only connectors and headers. Click again to clear.",
-            "button:Show only the parts you starred. Click again to show every p",
+            "icon:library-chip-box",
+            "icon:library-chip-folder",
+            "icon:library-chip-library",
+            "icon:library-chip-globe",
+            "icon:library-chip-omega",
+            "icon:library-chip-cpu",
+            "icon:library-chip-plug",
+            "icon:library-chip-star",
         ],
     );
     assert!(missing.is_empty(), "chips not in the library: {missing:?}");
@@ -462,7 +461,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-const CONNECTOR_CHIP: &str = "button:Show only connectors and headers. Click again to clear.";
+const CONNECTOR_CHIP: &str = "icon:library-chip-plug";
 
 #[test]
 fn a_newcomer_sees_the_samtec_series_at_once_and_with_connectors_on() -> Result<(), String> {
@@ -511,11 +510,7 @@ fn a_newcomer_types_samtec_and_finds_the_series() -> Result<(), String> {
 fn a_newcomer_who_turns_on_resistors_sees_no_connector_series() -> Result<(), String> {
     let (ctx, mut app) = library_open();
     settle(&ctx, &mut app);
-    tap_id(
-        &ctx,
-        &mut app,
-        "button:Show only resistors, capacitors, inductors, diodes and simil",
-    )?;
+    tap_id(&ctx, &mut app, "icon:library-chip-omega")?;
     settle(&ctx, &mut app);
     assert!(
         !paints_text(&ctx, &mut app, "TSW series")?,
@@ -1061,16 +1056,8 @@ fn a_newcomer_still_finds_a_placed_chip_with_the_integrated_circuit_chip_on() ->
         tap_builtin_place(&ctx, &mut app, mpn)?;
         settle(&ctx, &mut app);
         // Hide the built in cards, so only the project's own copy can answer.
-        tap_id(
-            &ctx,
-            &mut app,
-            "button:Show or hide the common parts that ship with the app.",
-        )?;
-        tap_id(
-            &ctx,
-            &mut app,
-            "button:Show only integrated circuits and transistors. Click again t",
-        )?;
+        tap_id(&ctx, &mut app, "icon:library-chip-box")?;
+        tap_id(&ctx, &mut app, "icon:library-chip-cpu")?;
         settle(&ctx, &mut app);
         let shown = (0..10).any(|_| {
             controls_tall(&ctx, &mut app)
@@ -1368,8 +1355,7 @@ fn a_newcomer_opens_the_socket_strip_series_and_chooses_a_lead_code() -> Result<
 }
 
 fn show_passive_generators(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
-    let chip = format!("button:{}", audit::fold_label(PASSIVE_CHIP_LABEL));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, PASSIVE_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

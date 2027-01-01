@@ -567,11 +567,11 @@ impl App {
             t!("workspace.side_top.tip"),
             t!("workspace.side_bottom.tip"),
         );
-        let (rotate_left_tip, rotate_right_tip, reset_tip) = (
-            t!("view.rotate_left.tip"),
-            t!("view.rotate_right.tip"),
-            t!("view.reset.tip"),
-        );
+        let (rotate_left_name, rotate_left_tip) =
+            (t!("view.rotate_left"), t!("view.rotate_left.tip"));
+        let (rotate_right_name, rotate_right_tip) =
+            (t!("view.rotate_right"), t!("view.rotate_right.tip"));
+        let (reset_name, reset_tip) = (t!("view.reset"), t!("view.reset.tip"));
         let (mut turn, mut reset, mut unpin) = (0i8, false, false);
         let pinned_name = self.pinned_view.map(|target| {
             let saved = std::mem::replace(&mut self.target, target);
@@ -661,36 +661,51 @@ impl App {
                                 );
                             }
                             if view_idx == 0 {
-                                if crate::icons::icon_button(
+                                let ccw = crate::icons::icon_button(
                                     ui,
                                     "rotate-ccw",
+                                    &rotate_left_name,
                                     &rotate_left_tip,
                                     false,
-                                )
-                                .clicked()
-                                {
+                                );
+                                self.record_icon("layout-rotate-ccw", ccw.rect);
+                                if ccw.clicked() {
                                     turn = -1;
                                 }
-                                if crate::icons::icon_button(ui, "rotate", &rotate_right_tip, false)
-                                    .clicked()
-                                {
+                                let cw = crate::icons::icon_button(
+                                    ui,
+                                    "rotate",
+                                    &rotate_right_name,
+                                    &rotate_right_tip,
+                                    false,
+                                );
+                                self.record_icon("layout-rotate", cw.rect);
+                                if cw.clicked() {
                                     turn = 1;
                                 }
-                                if crate::icons::icon_button(ui, "fit", &reset_tip, false).clicked()
-                                {
+                                let fit = crate::icons::icon_button(
+                                    ui,
+                                    "fit",
+                                    &reset_name,
+                                    &reset_tip,
+                                    false,
+                                );
+                                self.record_icon("layout-fit", fit.rect);
+                                if fit.clicked() {
                                     reset = true;
                                 }
                                 if let Some(pinned) = pinned_name.as_deref() {
                                     let chip = t!("view.viewing", layer = pinned);
                                     ui.label(crate::fonts::caption(chip).color(tokens.muted));
-                                    if crate::icons::icon_button(
+                                    let close = crate::icons::icon_button(
                                         ui,
                                         "close",
                                         &t!("view.unpin"),
+                                        &t!("view.unpin.tip"),
                                         false,
-                                    )
-                                    .clicked()
-                                    {
+                                    );
+                                    self.record_icon("layout-unpin", close.rect);
+                                    if close.clicked() {
                                         unpin = true;
                                     }
                                 }
@@ -869,7 +884,7 @@ impl App {
     /// # Dependencies
     /// - crates/ui-egui/src/ui_kit/checkbox.rs
     /// - crates/ui-egui/src/ui_kit/button.rs
-    /// - crates/ui-egui/src/icons.rs (`icon_button_named`; icon `text` for part marking)
+    /// - crates/ui-egui/src/icons.rs (`icon_button`; icon `text` for part marking)
     fn view3d_controls(&mut self, ui: &mut egui::Ui) {
         use crate::ui_kit::button::{Size, secondary_button};
         const GAP: f32 = 12.0;
@@ -943,16 +958,16 @@ impl App {
             labeled_checkbox(ui, field, &label, &tip);
         }
         let marking_tip = t!("board.board3d.part_marking.tip");
-        if crate::icons::icon_button_named(
+        let marking = crate::icons::icon_button(
             ui,
             "text",
             &t!("board.board3d.part_marking"),
             &marking_tip,
-            v.show_marking,
-        )
-        .clicked()
-        {
-            v.show_marking = !v.show_marking;
+            self.view3d.show_marking,
+        );
+        self.record_icon("board3d-marking", marking.rect);
+        if marking.clicked() {
+            self.view3d.show_marking = !self.view3d.show_marking;
         }
     }
 
@@ -1004,7 +1019,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if {
-                                let r = crate::icons::icon_button_named(
+                                let r = crate::icons::icon_button(
                                     ui,
                                     "rotate",
                                     &t!("workspace.turn"),
@@ -1019,7 +1034,7 @@ impl App {
                                 turn = true;
                             }
                             if {
-                                let r = crate::icons::icon_button_named(
+                                let r = crate::icons::icon_button(
                                     ui,
                                     "zoom-out",
                                     &t!("board.canvas.zoom_out"),
@@ -1042,7 +1057,7 @@ impl App {
                                 .color(tokens.muted),
                             );
                             if {
-                                let r = crate::icons::icon_button_named(
+                                let r = crate::icons::icon_button(
                                     ui,
                                     "zoom-in",
                                     &t!("board.canvas.zoom_in"),
@@ -1057,7 +1072,7 @@ impl App {
                                 zoom_in = true;
                             }
                             if {
-                                let r = crate::icons::icon_button_named(
+                                let r = crate::icons::icon_button(
                                     ui,
                                     "fit",
                                     &t!("board.board3d.fit_view"),

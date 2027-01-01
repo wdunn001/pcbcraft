@@ -867,7 +867,7 @@ fn make_j1_a_marked_ic(app: &mut App, j1: Id) -> Result<(), String> {
     Ok(())
 }
 
-const PART_MARKING: &str = "button:Marking";
+const PART_MARKING: &str = "icon:board3d-marking";
 
 #[test]
 fn a_newcomer_sees_the_chip_marking_in_3d_and_switches_it_off() -> Result<(), String> {

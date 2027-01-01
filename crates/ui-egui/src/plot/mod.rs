@@ -7,6 +7,7 @@
 //! # Dependencies
 //! - crates/ui-egui/src/plot/axis.rs
 //! - crates/ui-egui/src/plot/legend.rs
+//! - crates/text/strings/en.json
 
 use egui::Ui;
 use pcbcraft_text::t;

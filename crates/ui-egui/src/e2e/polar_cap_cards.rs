@@ -4,8 +4,7 @@ use super::super::*;
 use super::support::*;
 use pcbcraft_library::{GeneratedPolarCap, PolarCapKind, generate_electrolytic, generate_tantalum};
 
-const PASSIVE_CHIP: &str =
-    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
+const PASSIVE_CHIP: &str = "icon:library-chip-omega";
 
 const POSITIVE_PAD_2_MAP: &str = "Pin - on pad 1, pin + on pad 2.";
 
@@ -28,8 +27,7 @@ fn settle(ctx: &egui::Context, app: &mut App) {
 }
 
 fn open_card(ctx: &egui::Context, app: &mut App, card: &str) -> Result<(), String> {
-    let chip = format!("button:{}", super::audit::fold_label(PASSIVE_CHIP));
-    tap_id(ctx, app, &chip)?;
+    tap_id(ctx, app, PASSIVE_CHIP)?;
     let steady = waits_until(ctx, app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

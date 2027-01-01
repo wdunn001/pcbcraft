@@ -2,7 +2,6 @@
 //! card's right-click menu. Each starts at the Library tab of the left aside.
 
 use super::super::*;
-use super::audit;
 use super::modifiers::screen_of;
 use super::support::*;
 
@@ -486,15 +485,12 @@ fn a_newcomer_does_not_see_a_library_ghost_after_a_drag_ends_off_the_schematic()
     Ok(())
 }
 
-const PASSIVE_KIND_TIP: &str =
-    "Show only resistors, capacitors, inductors, diodes and similar parts. Click again to clear.";
-
 #[test]
 fn a_newcomer_keeps_their_library_search_when_switching_tabs() -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
     type_in_library_search(&ctx, &mut app, "r")?;
-    let passive_chip = format!("button:{}", audit::fold_label(PASSIVE_KIND_TIP));
-    tap_id(&ctx, &mut app, &passive_chip)?;
+    let passive_chip = "icon:library-chip-omega";
+    tap_id(&ctx, &mut app, passive_chip)?;
     assert!(
         app.dock.kinds.contains("passive"),
         "the passive kind filter stays on"

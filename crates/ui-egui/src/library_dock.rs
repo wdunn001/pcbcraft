@@ -858,18 +858,22 @@ fn library_card_icon_id(kind: &str, card_key: &str) -> String {
 }
 
 /// The star in a row's corner.
-fn star_button(ui: &mut egui::Ui, rect: Rect, starred: bool) -> egui::Response {
+fn star_button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, starred: bool) -> egui::Response {
     let spot = Rect::from_min_size(
         egui::pos2(rect.right() - 12.0 - 26.0, rect.top() + 4.0),
         egui::Vec2::splat(26.0),
     );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-    let (icon, tip) = if starred {
-        ("star-filled", t!("library.dock.unstar.tip"))
+    let mut child = ui.new_child(egui::UiBuilder::new().id(id).max_rect(spot));
+    let (icon, name, tip) = if starred {
+        (
+            "star-filled",
+            t!("library.dock.unstar"),
+            t!("library.dock.unstar.tip"),
+        )
     } else {
-        ("star", t!("library.dock.star.tip"))
+        ("star", t!("library.dock.star"), t!("library.dock.star.tip"))
     };
-    icons::icon_button(&mut child, icon, &tip, starred)
+    icons::icon_button(&mut child, icon, &name, &tip, starred)
 }
 
 /// A test point generator row label, tooltip, description and picture.
@@ -1505,25 +1509,38 @@ impl App {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.spacing_mut().button_padding = egui::vec2(2.0, 2.0);
             let sources = [
-                ("box", self.dock.hide_built_in, "library.dock.built_in.tip"),
-                ("folder", self.dock.hide_project, "library.dock.project.tip"),
+                (
+                    "box",
+                    self.dock.hide_built_in,
+                    "library.dock.built_in",
+                    "library.dock.built_in.tip",
+                ),
+                (
+                    "folder",
+                    self.dock.hide_project,
+                    "library.dock.project",
+                    "library.dock.project.tip",
+                ),
                 (
                     "library",
                     self.dock.hide_installed,
+                    "library.dock.installed",
                     "library.dock.installed.tip",
                 ),
-                ("globe", self.dock.hide_online, "library.dock.online.tip"),
+                (
+                    "globe",
+                    self.dock.hide_online,
+                    "library.dock.online",
+                    "library.dock.online.tip",
+                ),
             ];
-            for (i, (icon, hidden, tip)) in sources.into_iter().enumerate() {
-                if icons::icon_button_sized(
-                    ui,
-                    icon,
-                    &pcbcraft_text::lookup(tip, &[]),
-                    !hidden,
-                    SIDE,
-                )
-                .clicked()
-                {
+            for (i, (icon, hidden, name_key, tip_key)) in sources.into_iter().enumerate() {
+                let id = format!("library-chip-{icon}");
+                let chip_name = pcbcraft_text::lookup(name_key, &[]);
+                let chip_tip = pcbcraft_text::lookup(tip_key, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_name, &chip_tip, !hidden, SIDE);
+                self.record_icon(&id, chip.rect);
+                if chip.clicked() {
                     match i {
                         0 => self.dock.hide_built_in = !hidden,
                         1 => self.dock.hide_project = !hidden,
@@ -1532,12 +1549,15 @@ impl App {
                     }
                 }
             }
-            let icon_names = ["omega", "cpu", "plug", "settings"];
-            for ((name, _, tip, _), icon) in KINDS.iter().zip(icon_names).take(3) {
+            let icon_names = ["omega", "cpu", "plug"];
+            for ((name, label_key, tip_key, _), icon) in KINDS.iter().zip(icon_names) {
                 let on = self.dock.kinds.contains(*name);
-                if icons::icon_button_sized(ui, icon, &pcbcraft_text::lookup(tip, &[]), on, SIDE)
-                    .clicked()
-                {
+                let id = format!("library-chip-{icon}");
+                let chip_name = pcbcraft_text::lookup(label_key, &[]);
+                let chip_tip = pcbcraft_text::lookup(tip_key, &[]);
+                let chip = icons::icon_button_sized(ui, icon, &chip_name, &chip_tip, on, SIDE);
+                self.record_icon(&id, chip.rect);
+                if chip.clicked() {
                     if on {
                         self.dock.kinds.remove(*name);
                     } else {
@@ -1545,15 +1565,18 @@ impl App {
                     }
                 }
             }
-            if icons::icon_button_sized(
+            let star_name = pcbcraft_text::lookup("library.dock.favourites", &[]);
+            let star_tip = pcbcraft_text::lookup("library.dock.favourites.tip", &[]);
+            let star = icons::icon_button_sized(
                 ui,
                 "star",
-                &pcbcraft_text::lookup("library.dock.favourites.tip", &[]),
+                &star_name,
+                &star_tip,
                 self.dock.favourites_only,
                 SIDE,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon("library-chip-star", star.rect);
+            if star.clicked() {
                 self.dock.favourites_only = !self.dock.favourites_only;
             }
             // A full 24 px target, like the icon buttons beside it.
@@ -2008,7 +2031,6 @@ impl App {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, open, label.clone())
         });
-        let response = response.on_hover_text(tip);
         let hovered = ui.rect_contains_pointer(rect);
         let thumb = self.paint_card_frame(ui, rect, open, hovered);
         icons::icon_at(
@@ -2044,13 +2066,19 @@ impl App {
         }
         let mut over_star = false;
         if hovered || starred {
-            let star = star_button(ui, rect, starred);
+            let star_id = response.id.with("library-card-star");
+            let star = star_button(ui, star_id, rect, starred);
             self.record_icon(&library_card_icon_id("star", &key), star.rect);
             over_star = ui.rect_contains_pointer(star.rect);
             if star.clicked() {
                 self.dock_toggle_favourite(key);
             }
         }
+        // The row's own hint would hide the hint of the star drawn on it.
+        if !over_star {
+            response.clone().on_hover_text(tip);
+        }
+        // Only a pointer click on the star is kept from the row; Enter and Space still toggle it.
         if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
@@ -2923,8 +2951,11 @@ impl App {
         );
         let mut action: Option<CardAction> = None;
         let mut over_button = false;
+        // Each button takes its id from the card. An automatic id counts the spinners and
+        // placeholder pictures drawn before it, so a picture that arrived between press and
+        // release would give the button a new id and lose the click.
         if hovered || starred {
-            let star = star_button(ui, rect, starred);
+            let star = star_button(ui, id.with("library-card-star"), rect, starred);
             self.record_icon(&library_card_icon_id("star", &key), star.rect);
             over_button |= ui.rect_contains_pointer(star.rect);
             if star.clicked() {
@@ -2936,13 +2967,14 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 26.0 - 28.0, rect.top() + 4.0),
                 egui::Vec2::splat(26.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            let open = icons::icon_button(
-                &mut child,
-                "open",
-                &t!("library.dock.open_in_library.tip"),
-                false,
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-open"))
+                    .max_rect(spot),
             );
+            let open_name = t!("library.dock.open_in_library");
+            let open_tip = t!("library.dock.open_in_library.tip");
+            let open = icons::icon_button(&mut child, "open", &open_name, &open_tip, false);
             self.record_icon(&library_card_icon_id("open", &key), open.rect);
             over_button |= ui.rect_contains_pointer(open.rect);
             if open.clicked() {
@@ -2954,7 +2986,11 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 132.0, rect.bottom() - 30.0),
                 egui::vec2(132.0, 24.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-add"))
+                    .max_rect(spot),
+            );
             let add = icons::icon_label_button(
                 &mut child,
                 "add",
@@ -2977,16 +3013,21 @@ impl App {
                 egui::pos2(rect.right() - 12.0 - 92.0, rect.bottom() - 30.0),
                 egui::vec2(92.0, 24.0),
             );
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
-            if icons::icon_label_button(
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-import"))
+                    .max_rect(spot),
+            );
+            let import = icons::icon_label_button(
                 &mut child,
                 "import",
                 &t!("library.dock.import_online"),
                 &t!("library.dock.import_online.tip"),
                 false,
-            )
-            .clicked()
-            {
+            );
+            self.record_icon(&library_card_icon_id("import", &key), import.rect);
+            over_button |= ui.rect_contains_pointer(import.rect);
+            if import.clicked() {
                 action = Some(CardAction::Import);
             }
         }
@@ -3001,7 +3042,11 @@ impl App {
             if hovered && facts.outside && online_importable {
                 spot = spot.translate(egui::vec2(-100.0, 0.0));
             }
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spot));
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id(id.with("library-card-place"))
+                    .max_rect(spot),
+            );
             let place = icons::icon_label_button(
                 &mut child,
                 "move",
@@ -3018,6 +3063,7 @@ impl App {
         if let Some(pill) = record_badge_pill {
             over_button |= ui.rect_contains_pointer(pill);
         }
+        // The card's own hint would hide the hint of a button or badge drawn on it.
         if !over_button {
             let row = response.clone();
             let _ = match card {
@@ -3578,6 +3624,25 @@ impl App {
     #[cfg(test)]
     pub(crate) fn dock_worker_busy(&self) -> bool {
         self.dock.pending.is_some()
+    }
+
+    /// True while an online card's picture is still being read.
+    #[cfg(test)]
+    pub(crate) fn dock_online_picture_busy(&self) -> bool {
+        self.dock.online_request.is_some()
+    }
+
+    /// True when the installed libraries have answered for the words in the search box. Until
+    /// then the line about that search comes and goes above the cards and moves them.
+    #[cfg(test)]
+    pub(crate) fn dock_installed_settled(&self) -> bool {
+        self.dock.sent == self.dock.wanted && self.dock.inflight.is_empty()
+    }
+
+    /// Forget every online card's picture, so the cards show their spinners and read again.
+    #[cfg(test)]
+    pub(crate) fn dock_forget_online_pictures(&mut self) {
+        self.dock.online.clear();
     }
 
     /// True while the import name clash window is waiting for a choice.

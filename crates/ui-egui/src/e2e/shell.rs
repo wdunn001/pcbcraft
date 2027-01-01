@@ -514,6 +514,19 @@ fn a_newcomer_reads_the_app_in_german() -> Result<(), String> {
         paints_text(&ctx, &mut app, "Hilfe")?,
         "the Help menu reads Hilfe"
     );
+    assert!(app.tool_call("sample_design", json!({})), "{}", app.message);
+    ctx.enable_accesskit();
+    app.change_tab(Tab::Pcb);
+    app.select(Some(app.project.components[0].id));
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let nodes = a11y::audit::interactive_nodes(&out);
+    assert!(
+        nodes.iter().any(|(role, label)| {
+            *role == egui::accesskit::Role::Button && label == "Einpassen"
+        }),
+        "the layout Fit button should read Einpassen in German, not English Fit: {nodes:?}"
+    );
     // Closing and reopening the app keeps the saved language.
     let saved = app.preferences.clone();
     let mut reopened = App::create(shared, saved, None, None);
@@ -2555,6 +2568,164 @@ fn preferences_ui_scale_clamps_and_persists() -> Result<(), String> {
         ctx.zoom_factor(),
         a11y::MAX_UI_SCALE,
         "absurd values are held in range"
+    );
+    Ok(())
+}
+
+/// Painted glyph edge inside a 28 point canvas control (`canvas.rs`).
+const CANVAS_GLYPH_PT: f32 = 16.0;
+
+struct PaintedIcon {
+    painted: egui::Rect,
+    texture: egui::TextureId,
+}
+
+fn canvas_glyphs_in_button(output: &egui::FullOutput, inner: Rect) -> Vec<PaintedIcon> {
+    let mut out = Vec::new();
+    for shape in &output.shapes {
+        let (rect, texture) = match &shape.shape {
+            egui::Shape::Rect(rect)
+                if !matches!(rect.fill_texture_id(), egui::TextureId::Managed(0)) =>
+            {
+                (rect.visual_bounding_rect(), rect.fill_texture_id())
+            }
+            egui::Shape::Mesh(mesh) if !matches!(mesh.texture_id, egui::TextureId::Managed(0)) => {
+                (mesh.calc_bounds(), mesh.texture_id)
+            }
+            _ => continue,
+        };
+        if inner.contains_rect(rect) && rect.width() >= 8.0 && rect.width() <= 20.0 {
+            out.push(PaintedIcon {
+                painted: rect,
+                texture,
+            });
+        }
+    }
+    out
+}
+
+fn canvas_glyph_matches_scale(
+    ctx: &egui::Context,
+    glyphs: &[PaintedIcon],
+    ppp: f32,
+    id: &str,
+) -> Result<(), String> {
+    let need_pt = CANVAS_GLYPH_PT;
+    let lo_pt = need_pt * 0.75;
+    let hi_pt = need_pt * 1.25;
+    let Some(glyph) = glyphs.iter().max_by(|a, b| {
+        match (a.painted.width() * a.painted.height())
+            .partial_cmp(&(b.painted.width() * b.painted.height()))
+        {
+            Some(order) => order,
+            None => std::cmp::Ordering::Equal,
+        }
+    }) else {
+        return Err(format!(
+            "{id} should show a textured glyph inside its button at {ppp} pixels per point"
+        ));
+    };
+    let painted = glyph.painted.width().max(glyph.painted.height());
+    if painted < lo_pt || painted > hi_pt {
+        return Err(format!(
+            "{id} painted glyph should be near {need_pt} points, not {painted:.1}"
+        ));
+    }
+    let need_px = painted * ppp;
+    let lo_px = need_px * 0.85;
+    let size = ctx
+        .tex_manager()
+        .read()
+        .meta(glyph.texture)
+        .map(|meta| meta.size)
+        .ok_or_else(|| format!("{id} glyph texture is missing from the atlas"))?;
+    let tex_px = size[0].max(size[1]) as f32;
+    if tex_px < lo_px {
+        return Err(format!(
+            "{id} texture is {tex_px:.0} px at {ppp} pixels per point; need at least {lo_px:.0} for a sharp {need_pt} point glyph"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_six_canvas_icon_buttons_render_crisp_at_125_and_200_percent() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    app.change_tab(Tab::Pcb);
+    app.select(Some(app.project.components[0].id));
+    for ppp in [1.25_f32, 2.0] {
+        ctx.set_pixels_per_point(ppp);
+        // The selection handles are a new area, and its first frame only sizes it.
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let out = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        for id in [
+            "canvas-fit",
+            "canvas-zoom-in",
+            "canvas-zoom-out",
+            "canvas-map",
+            "handle-move",
+            "handle-rotate",
+        ] {
+            let rect = app
+                .icon_rects
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("{id} was not published at {ppp} pixels per point"))?;
+            let inner = rect.shrink(4.0);
+            let glyphs = canvas_glyphs_in_button(&out, inner);
+            canvas_glyph_matches_scale(&ctx, &glyphs, ppp, id)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_hovers_the_fit_button_and_reads_what_it_does() -> Result<(), String> {
+    let (ctx, mut app) = practice_app();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.tooltip_grace_time = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    app.change_tab(Tab::Pcb);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let rect = app
+        .icon_rects
+        .get("canvas-fit")
+        .copied()
+        .ok_or("the Fit button sits on the board canvas")?;
+    let center = rect.center();
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerGone],
+            egui::Modifiers::NONE,
+        );
+    }
+    let mut tip = None;
+    for _ in 0..2 {
+        let out = frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+        tip = out.shapes.iter().find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape {
+                let painted = text.galley.text();
+                painted
+                    .contains("whole design fits")
+                    .then(|| painted.to_owned())
+            } else {
+                None
+            }
+        });
+    }
+    assert_eq!(
+        tip.as_deref(),
+        Some("Fit: zoom the view so the whole design fits."),
+        "hovering Fit should show the long tooltip that explains the view command"
     );
     Ok(())
 }

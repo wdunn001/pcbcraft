@@ -70,11 +70,7 @@ fn a_newcomer_types_a_samtec_part_number_and_sees_its_footprint() -> Result<(), 
 fn a_newcomer_picks_a_connector_series_sets_options_and_places_it_on_the_board()
 -> Result<(), String> {
     let (ctx, mut app) = dock();
-    tap_id(
-        &ctx,
-        &mut app,
-        "button:Show only connectors and headers. Click again to clear.",
-    )?;
+    tap_id(&ctx, &mut app, "icon:library-chip-plug")?;
     let steady = waits_until(&ctx, &mut app, |app| {
         app.dock.requests_sent > 0 && app.dock.applied == app.dock.requests_sent
     });

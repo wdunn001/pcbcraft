@@ -246,11 +246,12 @@ fn settle(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-/// Hover the control for two frames and say whether a tooltip appeared.
-/// The control is looked up again after the pointer leaves, because panels
-/// can still be moving when the page is first listed. The hover runs on a
+/// Hover the control and say whether a tooltip appeared. The hover runs on a
 /// screen tall enough for the whole page, so a control below the usual fold
 /// still has an area to hover (#520).
+///
+/// A frame of a whole page is slow and the walk hovers thousands of controls,
+/// so a quick look comes first and only the longer look can say no.
 fn shows_tooltip(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     TALL_SCREEN.with(|tall| tall.set(true));
     let shown = shows_tooltip_on_tall_screen(ctx, app, control);
@@ -279,25 +280,33 @@ fn tooltip_is_open(ctx: &egui::Context, widget: egui::Id) -> bool {
     ctx.viewport(|v| v.this_pass.tooltips.widget_tooltips.contains_key(&widget))
 }
 
+/// Paint one frame with the pointer at `pos`.
+fn hover(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) {
+    frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(pos)],
+        egui::Modifiers::NONE,
+    );
+}
+
 /// Hover `control` without taking the pointer off the page first. `true` is proof of its
 /// tooltip; `false` only means the control must be hovered again from a clean page.
+/// The first frame can still belong to the tooltip of the control before, so there are two.
 fn shows_tooltip_straight_away(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     let Some(before) = same_control(ctx, app, control) else {
         return false;
     };
     let pos = before.rect.center();
-    for _ in 0..2 {
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(pos)],
-            egui::Modifiers::NONE,
-        );
-    }
-    tooltip_is_open(ctx, control.widget)
-        && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+    (0..2).any(|_| {
+        hover(ctx, app, pos);
+        tooltip_is_open(ctx, control.widget)
+            && same_control(ctx, app, control).is_some_and(|after| after.rect.contains(pos))
+    })
 }
 
+/// Hover `control` after the pointer has left the page. The control is looked up again
+/// then, because panels can still be moving when the page is first listed.
 fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: &Control) -> bool {
     // Clear the previous control's tooltip first: it can sit over this control.
     for _ in 0..2 {
@@ -315,15 +324,13 @@ fn shows_tooltip_from_a_clean_page(ctx: &egui::Context, app: &mut App, control: 
     if rect.width() < 1.0 || rect.height() < 1.0 {
         return false;
     }
-    for _ in 0..2 {
-        frame(
-            ctx,
-            app,
-            vec![egui::Event::PointerMoved(rect.center())],
-            egui::Modifiers::NONE,
-        );
-    }
-    tooltip_is_open(ctx, control.widget)
+    // Every frame counts, as in the quick look. Most hints show in the first.
+    // A button drawn only under the pointer exists after the first frame and
+    // is hovered in the second, so its hint needs a third.
+    (0..3).any(|_| {
+        hover(ctx, app, rect.center());
+        tooltip_is_open(ctx, control.widget)
+    })
 }
 
 /// The Analyze entry a walk page name stands for, so each of the ten pages is listed.
@@ -428,6 +435,21 @@ pub(crate) fn walk_page_specs() -> Vec<(&'static str, Option<&'static str>, Opti
         .collect()
 }
 
+/// Keeps the first rectangle for each control id when combining two paint passes.
+fn merge_listed_controls(mut base: Vec<Control>, extra: Vec<Control>) -> Vec<Control> {
+    let mut seen: BTreeSet<String> = base.iter().filter_map(|c| c.id.clone()).collect();
+    for control in extra {
+        let Some(id) = control.id.as_ref() else {
+            base.push(control);
+            continue;
+        };
+        if seen.insert(id.clone()) {
+            base.push(control);
+        }
+    }
+    base
+}
+
 pub(crate) fn walk_ctx() -> egui::Context {
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| {
@@ -436,6 +458,50 @@ pub(crate) fn walk_ctx() -> egui::Context {
         style.interaction.show_tooltips_only_when_still = false;
     });
     ctx
+}
+
+/// Minimap preference states used on schematic and layout audit walk pages.
+#[derive(Clone, Copy)]
+enum MinimapWalkPhase {
+    Popover,
+    Pinned,
+}
+
+fn minimap_walk_tab_key(app: &App) -> Option<&'static str> {
+    match app.tab {
+        Tab::Pcb => Some("layout"),
+        Tab::Schematic => Some("schematic"),
+        _ => None,
+    }
+}
+
+fn apply_minimap_walk_phase(app: &mut App, name: &str, phase: MinimapWalkPhase) {
+    let Some(tab_key) = minimap_walk_tab_key(app) else {
+        return;
+    };
+    let mut prefs = app.map_prefs();
+    match phase {
+        MinimapWalkPhase::Popover => {
+            prefs.pinned = false;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = true;
+            app.minimap.hover_open = true;
+            app.minimap.ejected = false;
+        }
+        MinimapWalkPhase::Pinned => {
+            prefs.pinned = true;
+            app.preferences
+                .minimap
+                .insert(tab_key.to_owned(), prefs.clamped());
+            app.minimap.click_open = false;
+            app.minimap.hover_open = false;
+            if name == "schematic" {
+                app.minimap.ejected = true;
+            }
+        }
+    }
 }
 
 /// Error text when a library audit page never finishes loading.
@@ -463,12 +529,9 @@ pub(crate) fn audit_fail_if_library_read_not_ready(
     read.map_err(|_| audit_library_page_load_error(page))
 }
 
-/// Lists the enabled interactive controls the audit walk paints on one page.
-pub(crate) fn listed_walk_controls(
-    ctx: &egui::Context,
-    app: &mut App,
-    name: &str,
-) -> Result<Vec<Control>, String> {
+/// Puts the page into the state the walk lists, without recording controls yet.
+/// Says whether the page is a dialog, or fails when a library page never loads.
+fn prepare_walk_page(ctx: &egui::Context, app: &mut App, name: &str) -> Result<bool, String> {
     if name == "checks" {
         app.open_sheet(crate::bottom_sheet::SheetTab::Findings);
     }
@@ -489,6 +552,14 @@ pub(crate) fn listed_walk_controls(
     }
     TALL_SCREEN.with(|tall| tall.set(true));
     settle(ctx, app);
+    // A pinned layer view paints the unpin button. Set it directly: stepping
+    // with PageDown would change the status bar names the word limit reads.
+    if name == "pcb" {
+        app.pinned_view = Some(crate::draw_target::Target::Silk(
+            crate::draw_target::Side::Top,
+        ));
+        settle(ctx, app);
+    }
     if name == "library-collections" {
         app.open_library_browse();
         app.library.poll();
@@ -516,14 +587,72 @@ pub(crate) fn listed_walk_controls(
         )?;
         settle(ctx, app);
     }
-    let mut listed = controls(ctx, app);
+    Ok(dialog)
+}
+
+/// One paint pass on a walk page. Tooltip checks run while the matching phase is active.
+struct WalkListPass {
+    minimap: Option<MinimapWalkPhase>,
+    controls: Vec<Control>,
+}
+
+fn dialog_layer_controls(listed: &mut Vec<Control>) {
+    let layer = listed
+        .iter()
+        .find(|c| c.id.as_deref() == Some("tab:Appearance"))
+        .map(|c| c.layer);
+    listed.retain(|c| Some(c.layer) == layer);
+}
+
+fn listed_walk_passes(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+) -> Result<Vec<WalkListPass>, String> {
+    let dialog = prepare_walk_page(ctx, app, name)?;
+    // A dialog page lists only the dialog, so it has no map states to walk.
+    let has_map = !dialog && crate::minimap::EJECTABLE && minimap_walk_tab_key(app).is_some();
+    let mut passes = if has_map {
+        apply_minimap_walk_phase(app, name, MinimapWalkPhase::Popover);
+        settle(ctx, app);
+        let popover = controls(ctx, app);
+        apply_minimap_walk_phase(app, name, MinimapWalkPhase::Pinned);
+        settle(ctx, app);
+        let pinned = controls(ctx, app);
+        vec![
+            WalkListPass {
+                minimap: Some(MinimapWalkPhase::Popover),
+                controls: popover,
+            },
+            WalkListPass {
+                minimap: Some(MinimapWalkPhase::Pinned),
+                controls: pinned,
+            },
+        ]
+    } else {
+        vec![WalkListPass {
+            minimap: None,
+            controls: controls(ctx, app),
+        }]
+    };
     TALL_SCREEN.with(|tall| tall.set(false));
     if dialog {
-        let layer = listed
-            .iter()
-            .find(|c| c.id.as_deref() == Some("tab:Appearance"))
-            .map(|c| c.layer);
-        listed.retain(|c| Some(c.layer) == layer);
+        for pass in &mut passes {
+            dialog_layer_controls(&mut pass.controls);
+        }
+    }
+    Ok(passes)
+}
+
+/// Lists the enabled interactive controls the audit walk paints on one page.
+pub(crate) fn listed_walk_controls(
+    ctx: &egui::Context,
+    app: &mut App,
+    name: &str,
+) -> Result<Vec<Control>, String> {
+    let mut listed = Vec::new();
+    for pass in listed_walk_passes(ctx, app, name)? {
+        listed = merge_listed_controls(listed, pass.controls);
     }
     Ok(listed)
 }
@@ -551,8 +680,12 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
                 app.message = t!("status.done.sample_design");
             }
         }
-        let listed = listed_walk_controls(&ctx, &mut app, name)?;
-        let mut checked = BTreeSet::new();
+        let passes = listed_walk_passes(&ctx, &mut app, name)?;
+        let mut listed = Vec::new();
+        for pass in &passes {
+            listed = merge_listed_controls(listed, pass.controls.clone());
+        }
+        let mut tooltip_checked = BTreeSet::new();
         for control in listed {
             if !control.enabled {
                 continue;
@@ -565,12 +698,26 @@ fn walk_shard(path: &Path, shard: WalkShard) -> Result<(), String> {
                 *unnamed.entry(key).or_default() += 1;
                 continue;
             };
-            painted.entry(id.clone()).or_insert(*name);
-            if !checked.insert(id.clone()) || no_tip.contains_key(&id) {
-                continue;
+            painted.entry(id).or_insert(*name);
+        }
+        for pass in passes {
+            if let Some(phase) = pass.minimap {
+                apply_minimap_walk_phase(&mut app, name, phase);
+                settle(&ctx, &mut app);
             }
-            if !shows_tooltip(&ctx, &mut app, &control) {
-                no_tip.insert(id, (*name).to_owned());
+            for control in pass.controls {
+                if !control.enabled {
+                    continue;
+                }
+                let Some(id) = control.id.clone() else {
+                    continue;
+                };
+                if !tooltip_checked.insert(id.clone()) || no_tip.contains_key(&id) {
+                    continue;
+                }
+                if !shows_tooltip(&ctx, &mut app, &control) {
+                    no_tip.insert(id, (*name).to_owned());
+                }
             }
         }
     }
@@ -629,6 +776,15 @@ fn button_label_words(label: &str) -> usize {
     label.split_whitespace().filter(|w| !w.is_empty()).count()
 }
 
+fn control_spoken_label(control: &Control) -> Option<String> {
+    LABELS.with(|labels| {
+        labels
+            .borrow()
+            .get(&control.widget.value())
+            .and_then(|(_, label, _)| label.clone())
+    })
+}
+
 /// Every button on audit walk pages has at most three words in its accessible name.
 ///
 /// The walk lists controls as `button:` plus the name from `widget_info`, which can differ
@@ -660,25 +816,44 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
             let _ = app.capture_preferences(name);
         }
         for control in listed_walk_controls(&ctx, &mut app, name)? {
-            if control.kind != "button" {
+            if control.kind != "button" && control.kind != "icon" {
                 continue;
             }
             let Some(id) = control.id.as_ref() else {
-                continue;
-            };
-            let Some(label) = id.strip_prefix("button:") else {
                 continue;
             };
             if !seen.insert(id.clone()) {
                 continue;
             }
             button_ids.push(id.clone());
+            let words = if control.kind == "button" {
+                let Some(label) = id.strip_prefix("button:") else {
+                    continue;
+                };
+                Some(button_label_words(label))
+            } else {
+                control_spoken_label(&control).map(|spoken| button_label_words(&spoken))
+            };
+            let Some(words) = words else {
+                if control.kind == "icon" {
+                    problems.push(format!(
+                        "{id} on {name} has no spoken accessible name in the walk"
+                    ));
+                }
+                continue;
+            };
             if button_label_exempt(&exempt, id) {
+                if words <= 3 {
+                    problems.push(format!(
+                        "{id} is exempt in button-label-exemptions.txt but its spoken name has only {words} words; remove the line"
+                    ));
+                }
                 continue;
             }
-            let words = button_label_words(label);
             if words > 3 {
-                problems.push(format!("button:{label} on {name} has {words} words"));
+                problems.push(format!(
+                    "{id} on {name} has {words} words in its spoken name"
+                ));
             }
         }
     }
@@ -698,9 +873,341 @@ fn no_button_label_is_longer_than_three_words() -> Result<(), String> {
         problems.sort();
         problems.dedup();
         Err(format!(
-            "{} long button labels; shorten each or add `id | reason` to button-label-exemptions.txt:\n{}",
+            "{} button label problems; shorten each long name, remove stale exemptions, or add `id | reason` to button-label-exemptions.txt:\n{}",
             problems.len(),
             problems.join("\n")
+        ))
+    }
+}
+
+#[test]
+fn no_page_is_walked_by_two_shards() {
+    let mut seen = BTreeSet::new();
+    let twice: Vec<&str> = walk_page_specs()
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .filter(|name| !seen.insert(*name))
+        .collect();
+    assert!(
+        twice.is_empty(),
+        "each page belongs to exactly one shard, but these are listed again: {twice:?}"
+    );
+}
+
+/// The walk trusts a yes of the quick look, so the longer look must agree, and
+/// the quick look must answer for most controls or the walk runs out of time.
+#[test]
+fn the_quick_tooltip_look_agrees_with_the_longer_one() -> Result<(), String> {
+    let ctx = walk_ctx();
+    let mut app = sample_app(None);
+    app.tab = Tab::Board3d;
+    let listed: Vec<Control> = listed_walk_controls(&ctx, &mut app, "3d")?
+        .into_iter()
+        .filter(|c| c.enabled && c.id.is_some())
+        .collect();
+    let _tall = super::support::TallScope::enter();
+    // Both looks at one control run back to back: part models load on a worker
+    // thread, so the page can change between the first control and the last.
+    let mut quick = 0usize;
+    let mut wrong = Vec::new();
+    for control in &listed {
+        if !shows_tooltip_straight_away(&ctx, &mut app, control) {
+            continue;
+        }
+        quick += 1;
+        if !shows_tooltip_from_a_clean_page(&ctx, &mut app, control) {
+            wrong.push(control.id.clone());
+        }
+    }
+    if quick * 2 <= listed.len() {
+        return Err(format!(
+            "the quick look found a tooltip on only {quick} of the {} controls of the 3D page",
+            listed.len()
+        ));
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the quick look saw a tooltip the longer look does not see: {wrong:?}"
+        ))
+    }
+}
+
+fn control_ids_from_docs_inventory() -> Result<BTreeSet<String>, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut out = BTreeSet::new();
+    let mut in_table = false;
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            in_table = false;
+        }
+        if line.contains("| Control id |") {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix('|') else {
+            continue;
+        };
+        let cols: Vec<_> = rest.split('|').map(str::trim).collect();
+        if cols.len() < 4 || cols[0] == "Control id" || cols[0].starts_with("---") {
+            continue;
+        }
+        out.insert(cols[0].to_owned());
+    }
+    Ok(out)
+}
+
+/// Control ids marked `icon` in the shared-set table of `docs/icons.md`.
+fn icon_only_ids_from_docs() -> Result<BTreeSet<String>, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/icons.md");
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut out = BTreeSet::new();
+    let mut in_shared = false;
+    for line in text.lines() {
+        if line.starts_with("## Shared set controls") {
+            in_shared = true;
+            continue;
+        }
+        if in_shared && line.starts_with("## ") {
+            break;
+        }
+        let Some(rest) = line.strip_prefix('|') else {
+            continue;
+        };
+        let cols: Vec<_> = rest.split('|').map(str::trim).collect();
+        if cols.len() < 4 || cols[0] == "Control id" || cols[0].starts_with("---") {
+            continue;
+        }
+        if cols[2] == "icon" {
+            out.insert(cols[0].to_owned());
+        }
+    }
+    Ok(out)
+}
+
+fn icon_only_controls_with_tooltips(
+    ctx: &egui::Context,
+    app: &mut App,
+    want: BTreeSet<String>,
+    where_: &str,
+) -> Result<(), String> {
+    let missing_rects: Vec<String> = want
+        .iter()
+        .filter(|id| !app.icon_rects.contains_key(*id))
+        .cloned()
+        .collect();
+    if !missing_rects.is_empty() {
+        return Err(format!(
+            "icon-only controls {where_} were not published through record_icon: {missing_rects:?}"
+        ));
+    }
+    let on_screen: Vec<String> = want.into_iter().collect();
+    let n_on_screen = on_screen.len();
+    let mut checked = 0usize;
+    let mut missing = Vec::new();
+    for id in on_screen {
+        let key = format!("icon:{id}");
+        let listed = controls(ctx, app);
+        let Some(control) = listed
+            .into_iter()
+            .find(|c| c.id.as_deref() == Some(key.as_str()))
+        else {
+            return Err(format!(
+                "icon-only control {id} was painted {where_} but did not appear in the control list"
+            ));
+        };
+        checked += 1;
+        // Hover on the screen the control was found on. A button a card shows
+        // only under the pointer would be somewhere else on the tall screen.
+        if !shows_tooltip_from_a_clean_page(ctx, app, &control) {
+            missing.push(id);
+        }
+    }
+    assert_eq!(
+        checked, n_on_screen,
+        "every published icon-only control {where_} should be hover-checked"
+    );
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "icon-only controls {where_} without a hover tooltip: {missing:?}"
+        ))
+    }
+}
+
+fn filter_icon_ids(ids: &BTreeSet<String>, prefix: &str) -> BTreeSet<String> {
+    ids.iter()
+        .filter(|id| id.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+fn require_icon_inventory(ids: &BTreeSet<String>, what: &str) -> Result<(), String> {
+    if ids.is_empty() {
+        Err(format!(
+            "docs/icons.md lists no icon-only {what} controls in the shared-set table"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn snapshot_recorded_icons(app: &App) -> BTreeSet<String> {
+    app.icon_rects.keys().cloned().collect()
+}
+
+/// Card key of the built-in resistor, which ends the ids of the buttons on its card.
+const RESISTOR_KEY: &str = "built-in/resistor";
+
+/// True for a library card button whose row in `docs/icons.md` is its id without the card key.
+fn is_documented_card_control(catalog: &BTreeSet<String>, id: &str) -> bool {
+    catalog
+        .iter()
+        .filter(|row| row.starts_with("library-card-"))
+        .any(|row| {
+            id.strip_prefix(row.as_str())
+                .is_some_and(|key| key.starts_with('-'))
+        })
+}
+
+/// Documented layout, library, and 3D icon-only controls must show a hover tooltip
+/// when their ids are published during the same walk pages the audit uses.
+#[test]
+fn documented_icon_only_controls_on_audit_walk_pages_have_tooltips() -> Result<(), String> {
+    let inventory = icon_only_ids_from_docs()?;
+    let mut app = sample_app(None);
+    let ctx = walk_ctx();
+    ctx.enable_accesskit();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    // The copper tools are on the row only while no part is picked.
+    app.select(None);
+    app.change_tab(Tab::Pcb);
+    settle(&ctx, &mut app);
+    let mut recorded = snapshot_recorded_icons(&app);
+    assert!(
+        recorded.contains("tool-zone"),
+        "with nothing picked the Layout tool bar shows the copper tools: {recorded:?}"
+    );
+    app.select(Some(app.project.components[0].id));
+    app.change_tab(Tab::Pcb);
+    app.minimap.click_open = true;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.pinned_view = Some(crate::draw_target::Target::Silk(
+        crate::draw_target::Side::Top,
+    ));
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    recorded.extend(snapshot_recorded_icons(&app));
+    let mut layout = filter_icon_ids(&inventory, "canvas-");
+    layout.extend(filter_icon_ids(&inventory, "handle-"));
+    layout.extend(filter_icon_ids(&inventory, "layout-"));
+    require_icon_inventory(&layout, "layout canvas and overlay")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, layout, "on the layout tab")?;
+    recorded.extend(snapshot_recorded_icons(&app));
+
+    app.change_tab(Tab::Library);
+    app.region().left_tab = "library".to_owned();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let chips = filter_icon_ids(&inventory, "library-chip-");
+    require_icon_inventory(&chips, "library filter chip")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, chips, "in the library dock filters")?;
+    recorded.extend(snapshot_recorded_icons(&app));
+    let card = controls(&ctx, &app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.contains("Resistor, Built in"))
+        })
+        .ok_or("a built-in resistor card should be on the Library tab")?;
+    let center = card.rect.center();
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    let mut library_card = BTreeSet::new();
+    library_card.insert(format!("library-card-star-{RESISTOR_KEY}"));
+    icon_only_controls_with_tooltips(
+        &ctx,
+        &mut app,
+        library_card,
+        "on a hovered library card star button",
+    )?;
+    recorded.extend(snapshot_recorded_icons(&app));
+
+    app.change_tab(Tab::Schematic);
+    app.region().left_tab = "library".to_owned();
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let card = controls(&ctx, &app)
+        .into_iter()
+        .find(|c| {
+            c.id.as_deref()
+                .is_some_and(|id| id.contains("Resistor, Built in"))
+        })
+        .ok_or("a built-in resistor card should appear beside the schematic")?;
+    let center = card.rect.center();
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            egui::Modifiers::NONE,
+        );
+    }
+    let mut schematic_card = BTreeSet::new();
+    for kind in ["star", "open", "place"] {
+        schematic_card.insert(format!("library-card-{kind}-{RESISTOR_KEY}"));
+    }
+    icon_only_controls_with_tooltips(
+        &ctx,
+        &mut app,
+        schematic_card,
+        "on a hovered library card beside the schematic",
+    )?;
+    recorded.extend(snapshot_recorded_icons(&app));
+
+    app.change_tab(Tab::Board3d);
+    for _ in 0..5 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let board3d = filter_icon_ids(&inventory, "board3d-");
+    require_icon_inventory(&board3d, "3D view")?;
+    icon_only_controls_with_tooltips(&ctx, &mut app, board3d, "on the 3D view")?;
+    recorded.extend(snapshot_recorded_icons(&app));
+
+    let catalog = control_ids_from_docs_inventory()?;
+    let mut stray: Vec<String> = recorded
+        .iter()
+        .filter(|id| {
+            !catalog.contains(*id)
+                && !is_documented_card_control(&catalog, id)
+                && !id.starts_with("minimap-sheet-")
+                && !id.starts_with("minimap-chip-")
+        })
+        .cloned()
+        .collect();
+    stray.sort();
+    if stray.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "record_icon published ids that are missing from docs/icons.md: {stray:?}"
         ))
     }
 }
