@@ -1082,6 +1082,13 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
     push_object0_field(changes, "probes", "probes", &old.probes, &new.probes);
     push_object0_field(
         changes,
+        "programming_recovery",
+        "programming recovery",
+        &old.programming_recovery,
+        &new.programming_recovery,
+    );
+    push_object0_field(
+        changes,
         "pin_matrix",
         "pin matrix",
         &old.pin_matrix,

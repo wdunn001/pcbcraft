@@ -37,6 +37,8 @@ const LOADED_CANVAS_CHROME_ABOVE: f32 = 140.0;
 const CANVAS_STACK_MAX_HEIGHT: f32 = 280.0;
 /// Below this panel width the layer list, canvas and aperture list stack vertically.
 const LOADED_STACK_BELOW: f32 = 520.0;
+/// Smallest canvas width in the side-by-side layout; must not borrow from the aperture column reserve.
+const CANVAS_MIN_WIDTH: f32 = 80.0;
 
 /// Returns the stable egui id for the loaded-package area, as wide as the panel content.
 fn plot_panel_id() -> egui::Id {
@@ -72,7 +74,7 @@ fn path_field_desired_width(available: f32) -> f32 {
 
 /// Width for the plot canvas on a side-by-side row after reserving the aperture column.
 fn side_by_side_canvas_width(row_left: f32, aperture_reserve: f32) -> f32 {
-    (row_left - aperture_reserve).max(SIDE_LIST_MAX)
+    (row_left - aperture_reserve).max(CANVAS_MIN_WIDTH)
 }
 
 /// Height for the side-by-side plot canvas from the manufacture centre scroll viewport.
@@ -709,9 +711,31 @@ fn paint_canvas(
 #[cfg(test)]
 mod tests {
     use super::{
-        APERTURE_LIST_MIN, CANVAS_MIN_HEIGHT, CANVAS_STACK_MAX_HEIGHT, path_field_desired_width,
-        side_by_side_canvas_width, stacked_canvas_height,
+        APERTURE_LIST_MIN, CANVAS_MIN_HEIGHT, CANVAS_MIN_WIDTH, CANVAS_STACK_MAX_HEIGHT,
+        path_field_desired_width, side_by_side_canvas_width, stacked_canvas_height,
     };
+
+    #[test]
+    fn side_by_side_canvas_width_leaves_room_for_the_aperture_column_reserve() {
+        let cases = [
+            (318.0_f32, 152.0),
+            (334.0, APERTURE_LIST_MIN + 24.0),
+            (360.0, APERTURE_LIST_MIN + 24.0),
+            (480.0, APERTURE_LIST_MIN + 24.0),
+        ];
+        for (row_left, reserve) in cases {
+            let canvas = side_by_side_canvas_width(row_left, reserve);
+            assert!(
+                canvas + reserve <= row_left + 0.01,
+                "canvas {canvas} plus reserve {reserve} should fit in row_left {row_left}"
+            );
+        }
+    }
+
+    #[test]
+    fn side_by_side_canvas_width_never_drops_below_its_minimum() {
+        assert_eq!(side_by_side_canvas_width(150.0, 130.0), CANVAS_MIN_WIDTH);
+    }
 
     #[test]
     fn side_by_side_canvas_width_grows_past_the_old_five_hundred_sixty_cap() {

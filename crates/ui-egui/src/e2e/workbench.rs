@@ -413,7 +413,8 @@ fn a_newcomer_opens_a_part_and_reads_its_datasheet() -> Result<(), String> {
     app.refresh();
     app.tool_call("sample_design", json!({}));
     // Opening the practice design replaces the library, so the record goes in after it.
-    let part_id = super::part_record::seed_soic8_part_record(&shared, "TEST-SOIC8", false)?;
+    let part_id =
+        super::part_record::seed_soic8_part_record(&shared, "TEST-SOIC8", false, "TestMfg")?;
     app.refresh();
     let resistor = app
         .project

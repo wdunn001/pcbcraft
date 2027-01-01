@@ -2700,6 +2700,71 @@ pub mod scan {
         out
     }
 
+    /// Next index of `needle` in `code` that is not inside a comment or string.
+    fn find_needle_in_code(code: &str, needle: &str, from: usize) -> Option<usize> {
+        let needle_bytes = needle.as_bytes();
+        let bytes = code.as_bytes();
+        let mut i = from;
+        while i < bytes.len() {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                if i + 1 < bytes.len() {
+                    i += 2;
+                }
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i] == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\\') {
+                    i += 2;
+                    while i < bytes.len() && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                } else if bytes.get(i + 2) == Some(&b'\'') {
+                    i += 3;
+                } else {
+                    i += 1;
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if i + needle_bytes.len() <= bytes.len()
+                && &bytes[i..i + needle_bytes.len()] == needle_bytes
+            {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
     fn helper_call_name_starts_at(code: &str, name_start: usize) -> bool {
         if name_start == 0 {
             return true;
@@ -2711,13 +2776,13 @@ pub mod scan {
     /// Count `{name}(` in production `source`, not the helper's own `fn` line.
     ///
     /// Only whole names count: a longer identifier whose suffix equals `name` is ignored.
+    /// Matches inside comments and string literals are ignored.
     pub fn plural_message_helper_calls(source: &str, name: &str) -> usize {
         let code = without_cfg_test_items(source);
         let needle = format!("{name}(");
         let mut count = 0usize;
         let mut from = 0usize;
-        while let Some(at) = code[from..].find(&needle) {
-            let abs = from + at;
+        while let Some(abs) = find_needle_in_code(&code, &needle, from) {
             let line_start = code[..abs].rfind('\n').map(|i| i + 1).unwrap_or(0);
             let line_end = code[abs..]
                 .find('\n')
@@ -3325,6 +3390,43 @@ mod plural_tests {
         assert_eq!(
             scan::plural_message_helper_calls(only_def, "loaded_layers_message"),
             0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_line_comment_is_not_counted() {
+        let sample = "// loaded_layers_message(catalog)\nlet x = 0;\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_block_comment_is_not_counted() {
+        let sample = "/* loaded_layers_message(catalog) */\nlet x = 0;\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn helper_name_in_string_literal_is_not_counted() {
+        let sample = r#"let s = "loaded_layers_message(";"#;
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            0
+        );
+    }
+
+    #[test]
+    fn real_call_on_line_with_trailing_comment_is_still_counted() {
+        let sample =
+            "let _ = loaded_layers_message(catalog, 1, \"tmp\"); // loaded_layers_message(x)\n";
+        assert_eq!(
+            scan::plural_message_helper_calls(sample, "loaded_layers_message"),
+            1
         );
     }
 

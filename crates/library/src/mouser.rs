@@ -247,7 +247,7 @@ struct PartJson {
     ProductDetailUrl: String,
     #[serde(default, deserialize_with = "vec_skip_nulls")]
     PriceBreaks: Vec<PriceJson>,
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "vec_skip_nulls")]
     ProductAttributes: Vec<AttributeJson>,
 }
 

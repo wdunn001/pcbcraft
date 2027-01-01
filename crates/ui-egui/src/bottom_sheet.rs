@@ -19,6 +19,8 @@ use super::*;
 use pcbcraft_doc::Id;
 use pcbcraft_rules::is_signal_integrity;
 
+#[path = "decoupling_table.rs"]
+mod decoupling_table;
 #[path = "plot/mod.rs"]
 mod plot;
 #[path = "simulation_tab.rs"]
@@ -489,6 +491,7 @@ impl App {
     fn sheet_findings(&mut self, ui: &mut egui::Ui, findings: &FindingSet) {
         let filter = self.sheet.filter;
         self.checks_view(ui);
+        self.sheet_decoupling_table(ui);
         // In the body: the header row has no room for it on a narrow window.
         ui.horizontal_wrapped(|ui| self.sheet_group_select(ui, 140.0));
         self.si_group_kinds_line(ui);

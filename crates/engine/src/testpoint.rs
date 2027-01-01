@@ -2,7 +2,8 @@
 //!
 //! # Rules
 //! - A test point with `Expected reading` set raises `testpoint_reading` when the solved voltage
-//!   on its net differs by more than one percent from that value.
+//!   on its net is outside the same band as a probe target at that voltage with one percent
+//!   tolerance (including the absolute floor at 0 V).
 //! - When the pin has no net, or the net has no solved voltage, the same code says the reading
 //!   was not checked.
 //! - When the solve cannot run, the check stays quiet.
@@ -198,6 +199,41 @@ mod tests {
             None,
         )?;
         assert_eq!(reading_findings(&s).len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_zero_volt_expected_reading_uses_the_absolute_floor_on_a_live_net() -> Result<(), Error> {
+        let mut s = divider_with_test_point()?;
+        s.execute(
+            "net.connect",
+            json!({"net": net_id(&s, "MID")?, "pins":[{"component": component_id(&s, "TP1")?, "pin":"1"}]}),
+            None,
+        )?;
+        s.execute(
+            "component.field",
+            json!({"reference":"TP1","key": EXPECTED_READING_FIELD,"value":"0"}),
+            None,
+        )?;
+        s.execute(
+            "component.field",
+            json!({"reference":"V1","key":"sim.value","value":"0.08"}),
+            None,
+        )?;
+        assert!(
+            reading_findings(&s).is_empty(),
+            "0.04 V on MID should sit inside the absolute floor band around 0 V"
+        );
+        s.execute(
+            "component.field",
+            json!({"reference":"V1","key":"sim.value","value":"0.12"}),
+            None,
+        )?;
+        assert_eq!(
+            reading_findings(&s).len(),
+            1,
+            "0.06 V on MID should be outside the absolute floor band around 0 V"
+        );
         Ok(())
     }
 

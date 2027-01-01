@@ -456,6 +456,7 @@ impl App {
             },
         );
         crate::mcu_pin_table::mcu_pin_functions_section(self, ui, c);
+        crate::mcu_programming::mcu_programming_section(self, ui, c);
         self.pin_table_section(ui, c);
         if on_board {
             self.pads_section(ui, id);
@@ -559,7 +560,10 @@ impl App {
                 self.placement_machine_section(ui, c.id);
             }
             self.regulator_section(ui, c.id, c);
-            self.sourcing_section(ui, c);
+            let maker_mpn_in_record_aside = c
+                .part
+                .is_some_and(|id| self.project_part_record(id).is_some());
+            self.sourcing_section(ui, c, maker_mpn_in_record_aside);
         }
         egui::Frame::NONE
             .inner_margin(egui::Margin::ZERO)

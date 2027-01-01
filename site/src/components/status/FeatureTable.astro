@@ -1,5 +1,6 @@
 ---
 // Feature table from the snapshot. Scrolls inside its own box on a narrow screen.
+// Rules: row pills follow badgePillLabelsOrdered (state, maturity, proof).
 import StateBadge from './StateBadge.astro';
 import MaturityBadge from './MaturityBadge.astro';
 import { badgeLabelsForFeature, type StatusFeature } from '../../lib/status';
@@ -20,8 +21,8 @@ const showMaturity = features.some((feature) => badgeLabelsForFeature(feature).m
         <th scope="col">Feature</th>
         <th scope="col">Area</th>
         <th scope="col">State</th>
-        <th scope="col">Tests</th>
         {showMaturity && <th scope="col">Maturity</th>}
+        <th scope="col">Tests</th>
         <th scope="col">Issues</th>
       </tr>
     </thead>
@@ -31,10 +32,10 @@ const showMaturity = features.some((feature) => badgeLabelsForFeature(feature).m
           <th scope="row">{feature.title}</th>
           <td>{feature.area}</td>
           <td><StateBadge state={feature.state} /></td>
-          <td>{badgeLabelsForFeature(feature).proof && <MaturityBadge value={feature.proof} />}</td>
           {showMaturity && (
             <td>{badgeLabelsForFeature(feature).maturity && <MaturityBadge value={feature.maturity} />}</td>
           )}
+          <td>{badgeLabelsForFeature(feature).proof && <MaturityBadge value={feature.proof} />}</td>
           <td>{feature.issues.map((n) => `#${n}`).join(', ')}</td>
         </tr>
       ))}

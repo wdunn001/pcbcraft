@@ -109,13 +109,16 @@ fn imported_bottom_front_silk_is_stored_on_b_and_prints_on_top_legend() -> Resul
 
 #[test]
 fn format_four_reload_keeps_bottom_b_silk_graphics() -> Result<(), String> {
-    let project = read_board_interchange(BOTTOM_FRONT_SILK)?;
+    let mut project = read_board_interchange(BOTTOM_FRONT_SILK)?;
     project.validate()?;
     assert_eq!(project.version, pcbcraft_io::CURRENT_VERSION);
     let saved = silk_line_graphic(&project)?;
-    let text = serde_json::to_string(&project).map_err(|e| e.to_string())?;
-    let loaded = load_text_for_open(&text)?;
-    assert_eq!(silk_line_layer(&loaded)?, "B.SilkS");
-    assert_eq!(silk_line_graphic(&loaded)?, saved);
+    for version in [4, pcbcraft_io::CURRENT_VERSION] {
+        project.version = version;
+        let text = serde_json::to_string(&project).map_err(|e| e.to_string())?;
+        let loaded = load_text_for_open(&text)?;
+        assert_eq!(silk_line_layer(&loaded)?, "B.SilkS", "format {version}");
+        assert_eq!(silk_line_graphic(&loaded)?, saved, "format {version}");
+    }
     Ok(())
 }

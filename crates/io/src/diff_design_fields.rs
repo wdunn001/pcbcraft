@@ -81,6 +81,7 @@ design_diff_fields! {
         panel: compared,
         custom_checks: compared,
         assumptions: compared,
+        programming_recovery: compared,
         probes: compared,
         pin_matrix: compared,
         reroute_parts: compared,

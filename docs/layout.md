@@ -63,6 +63,12 @@ It runs the bounded annealing polish over the unlocked parts. The polish tries s
 
 The default limit is 2 mm. While it is left at the default, a 1 uF capacitor is allowed 5 mm and a bulk capacitor 20 mm. To loosen or tighten one net class, send `{"class": <net class id>, "max_distance_mm": 6.0}`; `null` removes the class limit. Severity follows `rules.severity` (default warning) and `rules.exclude` silences a finding for particular parts.
 
+## rules.decoupling_table
+
+`rules.decoupling_table {}` returns one row per bypass capacitor on each decoupled IC power pin: the part, pin, capacitor reference, copper distance, distance limit, ground return gap and loop length. Rows are sorted longest loop first. Loop length is the supply copper distance plus the ground return gap when both apply; missing ground return leaves loop length empty and sorts above rows with a known loop. A capacitor with no copper path to the pin is listed with no distance. The command changes nothing.
+
+The Findings sheet lists the same rows, and Open selects the capacitor on the board.
+
 ## rules.stitch_distance_mm and the return path check
 
 `rules.stitch_distance_mm {"distance_mm": 2.0}` sets how close a ground stitching via must sit to a layer change on a fast net, from 0.1 to 50 mm. The `return_path` check reports a layer change that has no ground via within that distance, and the finding names the distance in its message. A new design uses 2 mm, and that default is not written to the saved file, so a file saved before this setting existed loads with 2 mm. The change is one undo step. A value outside the range, or one that is not a number, is refused and the design stays as it was.

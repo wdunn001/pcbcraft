@@ -365,7 +365,7 @@ fn object_opens_like_json(text: &str, open_brace: usize) -> bool {
     matches!(rest.chars().find(|ch| !ch.is_whitespace()), Some('"'))
 }
 
-/// Parse the first JSON object in `text`, trying each `{` as its start up to the attempt limit.
+/// Parse the first JSON object in `text`, trying each `{` as its start, up to a bounded number.
 ///
 /// A balanced span that does not parse and opens like JSON is one broken form and is skipped whole.
 /// Otherwise only that `{` is skipped. An unclosed `{` that opens like JSON, or that starts the

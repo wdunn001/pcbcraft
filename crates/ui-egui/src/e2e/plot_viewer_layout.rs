@@ -1,4 +1,4 @@
-//! Plot viewer layout at reflow, medium and wide widths (issues #1363, #1545).
+//! Plot viewer layout at reflow, medium and wide widths (issues #1363, #1545, #2062).
 
 use super::super::*;
 use super::support::{frame, frame_at, paints_text, replay_frame, scrolled_to_at_size};
@@ -27,6 +27,18 @@ const OLD_CANVAS_MAX_WIDTH: f32 = 560.0;
 /// Side-by-side layout used a fixed canvas height before issue #1545.
 const OLD_CANVAS_HEIGHT: f32 = 180.0;
 const APERTURE_COLUMN_MIN: f32 = 120.0;
+/// Below this plot panel width the loaded viewer stacks vertically (`plot_viewer.rs`).
+const LOADED_STACK_BELOW: f32 = 520.0;
+/// Side-by-side layout stories target a plot panel only a few points wider than the stack breakpoint.
+const LOADED_STACK_UPPER: f32 = LOADED_STACK_BELOW + 10.0;
+/// Window size that keeps the plot panel between [`LOADED_STACK_BELOW`] and [`LOADED_STACK_UPPER`].
+/// The side docks are hidden at this width and the page margins take 28 points on each side.
+const JUST_ABOVE_STACK: egui::Vec2 = egui::Vec2::new(580.0, 1000.0);
+/// The canvas never went below this width before issue #2062, even when the apertures column
+/// needed the space.
+const OLD_CANVAS_FLOOR: f32 = 180.0;
+/// Minimum aperture column width in the side-by-side layout (`plot_viewer.rs`).
+const APERTURE_LIST_MIN: f32 = 130.0;
 /// Narrow reserved-column layout kept the canvas below this width at 1280 points (issue #1545).
 const REGRESSION_CANVAS_MAX: f32 = 320.0;
 /// Short enough that the Manufacture centre scrolls with a loaded plot package.
@@ -44,6 +56,10 @@ const CANVAS_REVEAL_MAX_STEPS: usize = 80;
 /// Gerber without layer metadata so the viewer shows the filename guess hint.
 const GUESS_HINT_GERBER: &str =
     "%FSLAX24Y24*%\n%MOMM*%\n%ADD10C,0.2*%\nG01*\nD10*\nX100000Y100000D03*\nM02*\n";
+/// Layer filename long enough to fill the layer list column up to its 180-point cap
+/// (`plot_viewer.rs`). It has no underscores or dashes, where the label would wrap early and leave
+/// the column narrower.
+const BREAKPOINT_LAYER_FILE: &str = "toplayerforthecontrollerboardrevisionthreeprototype.gbr";
 
 /// Two flashes far apart so fit zoom stays inside the wheel clamp (0.5-120).
 const WHEEL_SCROLL_GERBER: &str = concat!(
@@ -137,6 +153,11 @@ fn horizontal_centre_delta(output: &egui::FullOutput, needle: &str) -> Option<f3
 fn write_hint_plot(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("layer.gbr"), GUESS_HINT_GERBER).map_err(|e| e.to_string())
+}
+
+fn write_breakpoint_plot(dir: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(BREAKPOINT_LAYER_FILE), GUESS_HINT_GERBER).map_err(|e| e.to_string())
 }
 
 fn write_wheel_scroll_plot(dir: &std::path::Path) -> Result<(), String> {
@@ -419,6 +440,79 @@ fn a_newcomer_reads_the_apertures_beside_the_plot_at_a_medium_width() -> Result<
     assert!(
         column.width() >= APERTURE_COLUMN_MIN,
         "the apertures column should stay wide enough to read: width {}",
+        column.width()
+    );
+    Ok(())
+}
+
+/// A newcomer keeps a readable apertures column just above the stack breakpoint.
+#[test]
+fn a_newcomer_keeps_the_apertures_column_wide_just_above_the_stack_breakpoint() -> Result<(), String>
+{
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    replay_frame(
+        &ctx,
+        &mut app,
+        JUST_ABOVE_STACK.x,
+        JUST_ABOVE_STACK.y,
+        |_| {},
+    );
+    write_breakpoint_plot(dir.path())?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    let out = settled_at(&ctx, &mut app, JUST_ABOVE_STACK);
+    let layers_y = text_top(&out, "Layers")
+        .ok_or("the layer list heading should be visible just above the stack breakpoint")?;
+    let apertures_y = text_top(&out, "Apertures")
+        .ok_or("the apertures heading should be visible just above the stack breakpoint")?;
+    assert!(
+        (layers_y - apertures_y).abs() < COLUMN_HEADING_Y_TOL,
+        "Layers and Apertures should stay side by side just above the stack breakpoint: Layers at {layers_y}, Apertures at {apertures_y}"
+    );
+    let panel = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-panel"))).ok_or(
+        "the loaded plot panel should register a layout rect just above the stack breakpoint",
+    )?;
+    assert!(
+        panel.width() >= LOADED_STACK_BELOW,
+        "the plot panel should sit in side-by-side layout: width {}",
+        panel.width()
+    );
+    assert!(
+        panel.width() <= LOADED_STACK_UPPER,
+        "this story should stay within ten points above the stack breakpoint, not a medium window: width {}",
+        panel.width()
+    );
+    let clip = heading_clip(&out, "Apertures").ok_or(
+        "the apertures heading should sit inside the plot panel clip just above the stack breakpoint",
+    )?;
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a layout rect just above the stack breakpoint")?;
+    let column = widget_rect(
+        &ctx,
+        egui::Id::new(("manufacture", "plot-apertures-column")),
+    )
+    .ok_or("the apertures column should register a layout rect just above the stack breakpoint")?;
+    assert!(
+        canvas.width() < OLD_CANVAS_FLOOR,
+        "the canvas should give way to the apertures column beside a full layers column: canvas width {}",
+        canvas.width()
+    );
+    assert!(
+        column.min.x >= canvas.max.x - 1.0,
+        "the apertures column should stay beside the canvas: canvas right {}, column left {}",
+        canvas.max.x,
+        column.min.x
+    );
+    assert!(
+        column.max.x <= panel.max.x.min(clip.max.x) + 1.0,
+        "the apertures column should stay inside the plot panel: column right {}, panel content right {}, visible right {}",
+        column.max.x,
+        panel.max.x,
+        clip.max.x
+    );
+    assert!(
+        column.width() >= APERTURE_LIST_MIN,
+        "the apertures column should keep its reserved width: width {}",
         column.width()
     );
     Ok(())

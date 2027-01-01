@@ -58,6 +58,7 @@ mod plugins;
 mod power_port;
 mod probe;
 pub mod profiles;
+mod programming;
 pub mod publication;
 pub mod recents;
 pub mod recovery;
@@ -2464,6 +2465,11 @@ pub fn commands() -> Vec<CommandSpec> {
             ),
         ),
         (
+            "rules.decoupling_table",
+            "List every decoupling capacitor with its IC power pin, copper distance, limit and ground return gap, sorted longest loop first; loop length is supply distance plus ground return when both apply. Changes nothing",
+            schema(json!({}), &[]),
+        ),
+        (
             "rules.exclude",
             "Silence one check code for particular design objects; a finding drops when every object it names is excluded",
             schema(
@@ -3325,6 +3331,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(part_save::commands())
         .chain(publication::commands())
         .chain(assumption::commands())
+        .chain(programming::commands())
         .chain(teardrop::commands())
         .chain(legalize::commands())
         .chain(route_auto::commands())
@@ -10710,6 +10717,7 @@ fn command_never_edits(command: &str) -> bool {
             | "plugins.approve"
             | "pinmap.export"
             | "pinmap.check"
+            | "programming.detail"
             | "plugins.list"
             | "bom.export"
             | "gerber.files"
@@ -12519,6 +12527,15 @@ fn bring_up_preview(p: &Project) -> Result<Value, String> {
     Ok(json!({"findings": findings}))
 }
 
+fn decoupling_table_cmd(p: &Project) -> Result<Value, String> {
+    p.validate()?;
+    let rows = pcbcraft_rules::decoupling_table(p);
+    Ok(json!({
+        "rows": rows,
+        "loop_mm": "supply copper distance plus ground return gap when both are known"
+    }))
+}
+
 fn emc_risks_preview(p: &Project) -> Result<Value, String> {
     p.validate()?;
     let risks = pcbcraft_rules::emc_risks(p);
@@ -12528,6 +12545,7 @@ fn emc_risks_preview(p: &Project) -> Result<Value, String> {
 fn run_read_only(p: &Project, command: &str, params: &Value) -> Result<Value, Error> {
     match command {
         "bring_up.preview" => bring_up_preview(p).map_err(Error::Invalid),
+        "rules.decoupling_table" => decoupling_table_cmd(p).map_err(Error::Invalid),
         "emc.risks" => emc_risks_preview(p).map_err(Error::Invalid),
         "cam.isolation" => cam_isolation(p, params).map_err(Error::Invalid),
         "cam.isolation_paths" => cam_isolation_paths(p, params).map_err(Error::Invalid),
@@ -12543,6 +12561,7 @@ fn run_read_only(p: &Project, command: &str, params: &Value) -> Result<Value, Er
             firmware_plugin::run(p, c, params).map_err(Error::Invalid)
         }
         c if assumption::handles_read(c) => assumption::run_read(p, params),
+        c if programming::handles_read(c) => programming::run_read(p, params),
         _ => Err(Error::Invalid(format!(
             "unknown read-only command: {command}"
         ))),
@@ -12794,6 +12813,7 @@ fn run_command(
         || command == "sim.dc"
         || command == "sim.tran"
         || command == "bring_up.preview"
+        || command == "rules.decoupling_table"
         || command == "emc.risks"
         || probe::handles_read(command)
         || scope_cmd::handles_read(command)
@@ -12897,6 +12917,12 @@ fn run_command(
     }
     if assumption::handles(command) {
         return assumption::run_mutating(p, command, params, actor);
+    }
+    if programming::handles_read(command) {
+        return programming::run_read(p, params);
+    }
+    if programming::handles(command) {
+        return programming::run_mutating(p, command, params);
     }
     #[cfg(feature = "vendor-handoff")]
     if let Some(result) = vendor_handoff::run(p, command, params) {
@@ -44837,6 +44863,7 @@ mod tests {
         }];
         let tmp = output_job_temp("legacy-pdf-fab")?;
         let path = tmp.path().join("project.json");
+        project.version = 3;
         pcbcraft_io::save(&project, &path).map_err(Error::Invalid)?;
         let loaded = pcbcraft_io::load(&path).map_err(Error::Invalid)?;
         assert_eq!(
@@ -50734,7 +50761,7 @@ mod tests {
         let text = serde_json::to_string(&s.project).map_err(|e| Error::Invalid(e.to_string()))?;
         let mut back: pcbcraft_doc::Project =
             serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))?;
-        pcbcraft_io::migrate_loaded_project(&mut back).map_err(Error::Invalid)?;
+        pcbcraft_io::migrate_loaded_project(&mut back, None).map_err(Error::Invalid)?;
         assert_eq!(back.rivet_via_size(), Some((1.8, 0.95)));
         assert!(back.machine_profiles[0].laser.via_rivet.is_none());
         Ok(())
