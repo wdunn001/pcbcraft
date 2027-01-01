@@ -3,7 +3,6 @@
 
 mod common;
 use common::*;
-use pcbcraft_io::{PACKAGE_CREATION_DATE, gerber_files_at};
 
 #[test]
 fn a_backdrill_pass_gets_its_own_drill_file() -> T {
