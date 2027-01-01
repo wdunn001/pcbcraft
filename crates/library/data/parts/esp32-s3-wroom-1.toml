@@ -15,13 +15,13 @@ dock_category = "ic_mcu"
 
 [[package]]
 id = "module"
-label = "ESP32-S3-WROOM-1"
+label = "Module-41 (ESP32-S3-WROOM-1)"
 pin_count = 41
 body_length_mm = 25.5
 body_width_mm = 18.0
 body_offset_y_mm = -3.0
 pinout = "Table 3-1 Pin Definitions, page 11"
-drawing = "Figure 11-1 Recommended PCB Land Pattern, page 45"
+drawing = "Figure 11-1 ESP32-S3-WROOM-1 Recommended PCB Land Pattern, page 45"
 
 [package.land]
 style = "module_u"
@@ -31,6 +31,8 @@ pad_width_mm = 0.9
 pad_length_mm = 1.5
 tab_width_mm = 3.7
 tab_length_mm = 3.7
+tab_x_mm = -1.5
+tab_y_mm = -0.54
 module_left = 14
 module_bottom = 12
 module_right = 14

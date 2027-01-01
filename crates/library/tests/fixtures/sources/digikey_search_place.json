@@ -1,0 +1,63 @@
+{
+  "ProductsCount": 4,
+  "Products": [
+    {
+      "ManufacturerProductNumber": "SAMPLE-R10K",
+      "Manufacturer": {"Name": "Sample Maker"},
+      "Description": {"ProductDescription": "RES 10K OHM 1% 1/10W 0603"},
+      "Category": {"Name": "Thick Film Resistors - SMD"},
+      "QuantityAvailable": 45000,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/sample/r10k",
+      "DatasheetUrl": "https://example.invalid/datasheets/r10k.pdf",
+      "ProductStatus": {"Status": "Active"},
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "000-SAMPLE-R10K-ND"}
+      ],
+      "StandardPricing": [
+        {"BreakQuantity": 1, "UnitPrice": 0.12, "Currency": "USD"}
+      ]
+    },
+    {
+      "ManufacturerProductNumber": "SAMPLE-LDO-33",
+      "Manufacturer": {"Name": "Sample Maker"},
+      "Description": {"ProductDescription": "LDO Voltage Regulators 3.3V 500mA 8-SOIC"},
+      "Category": {"Name": "LDO Voltage Regulators"},
+      "QuantityAvailable": 1500,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/sample/ldo",
+      "DatasheetUrl": "https://example.invalid/datasheets/ldo.pdf",
+      "ProductStatus": {"Status": "Active"},
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "595-SAMPLE-LDO-ND"}
+      ],
+      "StandardPricing": [
+        {"BreakQuantity": 1, "UnitPrice": 0.45, "Currency": "USD"}
+      ]
+    },
+    {
+      "ManufacturerProductNumber": "SAMPLE-D40",
+      "Manufacturer": {"Name": "Sample Maker"},
+      "Description": {"ProductDescription": "SCHOTTKY DIODE 40V 1A SOD-123"},
+      "Category": {"Name": "Schottky Diodes & Rectifiers"},
+      "QuantityAvailable": 900,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/sample/diode",
+      "ProductStatus": {"Status": "Active"},
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "512-SAMPLE-DIODE-ND"}
+      ],
+      "StandardPricing": [
+        {"BreakQuantity": 1, "UnitPrice": 0.2, "Currency": "USD"}
+      ]
+    },
+    {
+      "ManufacturerProductNumber": "SAMPLE-WIDGET",
+      "Manufacturer": {"Name": "Sample Maker"},
+      "Description": {"ProductDescription": "Widget"},
+      "QuantityAvailable": 5,
+      "ProductStatus": {"Status": "Active"},
+      "ProductVariations": [
+        {"DigiKeyProductNumber": "000-SAMPLE-WIDGET-ND"}
+      ],
+      "StandardPricing": []
+    }
+  ]
+}

@@ -241,6 +241,15 @@ jobs:
           DIST: ${{ github.workspace }}/dist
           LINUX_TARGET: ${{ matrix.targets }}
         run: packaging/linux/package.sh --skip-build --formats tar
+      # After the last step that writes a package, so what is checked is what is uploaded.
+      - name: Check that each package has the CLI beside the app
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash .github/scripts/check-helpers.sh dist/*.tar.gz dist/*.dmg
+          else
+            bash .github/scripts/check-helpers.sh dist/*.tar.gz dist/*.deb dist/*.rpm dist/*.AppImage
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.platform }}
@@ -278,7 +287,7 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
-      - name: Build MSI, portable zip, and standalone exe
+      - name: Build MSI and portable zip
         shell: pwsh
         env:
           PCBCRAFT_DIST_TAG: ${{ inputs.version }}
@@ -299,8 +308,10 @@ jobs:
           Get-ChildItem dist | Format-Table Name, Length
           if (-not (Test-Path "dist/pcbcraft-$env:TAG-windows-x86_64.msi")) { throw 'missing MSI' }
           if (-not (Test-Path "dist/pcbcraft-$env:TAG-windows-x86_64-portable.zip")) { throw 'missing portable zip' }
-          if (-not (Test-Path "dist/PCBCraft-$env:TAG-windows-x86_64.exe")) { throw 'missing standalone exe' }
           if (-not (Test-Path "dist/pcbcraft-$env:TAG-windows-x86_64.zip")) { throw 'missing legacy zip' }
+      - name: Check that each package has the CLI beside the app
+        shell: bash
+        run: bash .github/scripts/check-helpers.sh dist/*.msi dist/*.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows-x86_64
@@ -400,6 +411,7 @@ jobs:
           PCBCRAFT_DIST_TAG: ${{ inputs.version }}
         run: |
           snap_file="dist/pcbcraft-$PCBCRAFT_DIST_TAG-linux-${{ matrix.arch }}.snap"
+          bash .github/scripts/check-helpers.sh "$snap_file"
           sudo snap install --dangerous "$snap_file"
           snap info --verbose "$snap_file" | sed -n "1,12p"
           pcbcraft.cli help >/dev/null

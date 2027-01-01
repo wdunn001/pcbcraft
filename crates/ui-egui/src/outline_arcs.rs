@@ -509,7 +509,7 @@ impl App {
                 }
                 if let Some(corner) = self.outline_ui.corner()
                     && ui
-                        .add_enabled(n > 3, egui::Button::new(t!("shape.corner.remove")))
+                        .button(t!("shape.corner.remove"))
                         .on_hover_text(t!("shape.corner.remove.tip"))
                         .clicked()
                     && self.shape_remove_corner(corner)

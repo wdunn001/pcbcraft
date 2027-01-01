@@ -1,14 +1,18 @@
 ---
-// Download: where to get PCBCraft. Links use releases/latest/download/ and names the release workflow attaches.
-// Rules: copy follows docs/ci.md; names come from site/src/lib/release-downloads.js; unsigned wording matches ci.md.
-// Do not: link tagged-only assets; the browser build is under demo/, not an Astro page.
+// Download: where to get PCBCraft. The files come from the release data read at build time.
+// Rules: a stable release gets releases/latest/download/ names; without one the newest nightly is
+// offered and labelled untested; no link is written for a file the release does not have.
+// Do not: hand-write asset links; the browser build is under demo/, not an Astro page.
+import { existsSync, readFileSync } from 'node:fs';
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { REPO_URL, url } from '../../lib/site';
-import {
-  CHECKSUMS_ASSET,
-  DOWNLOAD_GROUPS,
-  latestDownloadUrl,
-} from '../../lib/release-downloads.js';
+import { selectDownloads } from '../../lib/release-downloads.js';
+
+// npm runs the build from site/.
+const dataFile = 'src/data/releases.json';
+const data = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, 'utf8')) : { unavailable: true };
+const picked = selectDownloads(data, REPO_URL);
+const built = picked.publishedAt ? picked.publishedAt.slice(0, 10) : '';
 ---
 
 <MarketingLayout title="Download" description="Get PCBCraft from GitHub Releases, build it from source, or run it in the browser.">
@@ -16,36 +20,54 @@ import {
     <div class="wrap">
       <p class="eyebrow">Download</p>
       <h1>Get PCBCraft</h1>
-      <p class="lede">
-        Stable builds use permanent file names on the latest release. Nightly pre-releases use separate names and
-        never replace these links.
-      </p>
+      {picked.channel === 'stable' && (
+        <p class="lede">The latest stable release is <code>{picked.tag}</code>, published {built}.</p>
+      )}
+      {picked.channel === 'nightly' && (
+        <p class="lede">
+          There is no stable release yet. The files below are an untested nightly pre-release,
+          <code>{picked.tag}</code>, built {built}. Expect faults and keep copies of your work.
+        </p>
+      )}
+      {picked.channel === 'none' && (
+        <p class="lede">There is no stable release yet and no nightly build to offer. You can build from source.</p>
+      )}
+      {picked.channel === 'unknown' && (
+        <p class="lede">
+          The list of files could not be read when this page was built. See the
+          <a href={`${REPO_URL}/releases`} rel="noopener">releases on GitHub</a>.
+        </p>
+      )}
     </div>
   </section>
   <section class="wrap cols">
-    {DOWNLOAD_GROUPS.map((group) => (
+    {picked.groups.map((group) => (
       <div class="card">
         <h2>{group.title}</h2>
+        {picked.channel === 'nightly' && <p class="untested">Untested pre-release build.</p>}
+        <p class="check">{group.check}</p>
         <ul class="assets">
           {group.items.map((item) => (
             <li>
-              <a href={latestDownloadUrl(item.name, REPO_URL)} rel="noopener">{item.label}</a>
+              <a href={item.url} rel="noopener">{item.label}</a>
               <code>{item.name}</code>
             </li>
           ))}
         </ul>
       </div>
     ))}
-    <div class="card">
-      <h2>Checksums</h2>
-      <p>
-        Each release ships <code>{CHECKSUMS_ASSET}</code> beside the packages. Compare your download before you run it.
-      </p>
-      <p class="btns">
-        <a class="btn primary" href={latestDownloadUrl(CHECKSUMS_ASSET, REPO_URL)} rel="noopener">Download checksums</a>
-        <a class="btn ghost" href={`${REPO_URL}/releases/latest`} rel="noopener">Latest release page</a>
-      </p>
-    </div>
+    {picked.checksums && (
+      <div class="card">
+        <h2>Checksums</h2>
+        <p>
+          <code>{picked.checksums.name}</code> lists the checksum of every file. Compare your download before you run it.
+        </p>
+        <p class="btns">
+          <a class="btn primary" href={picked.checksums.url} rel="noopener">Download checksums</a>
+          <a class="btn ghost" href={`${REPO_URL}/releases`} rel="noopener">All releases</a>
+        </p>
+      </div>
+    )}
     <div class="card">
       <h2>Build from source</h2>
       <p>You need a Rust toolchain. The last command opens the sample board.</p>
@@ -62,9 +84,9 @@ cargo run -p pcbcraft -- --sample</code></pre>
   </section>
   <section class="wrap note">
     <p>
-      Release builds are unsigned until signing certificates are configured in CI, as
-      <a href={url('docs/contributing/ci/')}>documented for contributors</a>. Platforms may warn on first launch.
-      Verify downloads against <code>{CHECKSUMS_ASSET}</code>.
+      {picked.channel === 'stable' ? 'Release builds are' : 'These builds are'} unsigned until signing certificates are
+      configured in CI, as <a href={url('docs/contributing/ci/')}>documented for contributors</a>. Platforms may warn on
+      first launch.
     </p>
     <p>Code is MIT OR Apache-2.0. See the <a href={url('license/')}>license page</a> for the PCBCraft name and logo.</p>
   </section>
@@ -87,6 +109,15 @@ cargo run -p pcbcraft -- --sample</code></pre>
   }
   .card h2 {
     margin-top: 0;
+  }
+  .untested {
+    margin: 0 0 0.5rem;
+    font-weight: 600;
+  }
+  .check {
+    margin: 0 0 1rem;
+    color: var(--pc-muted);
+    font-size: 0.9rem;
   }
   .assets {
     list-style: none;

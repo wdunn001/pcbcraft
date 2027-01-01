@@ -47,7 +47,7 @@ impl App {
     /// - After the call the tool is Select and the draft is gone.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs
+    /// - crates/engine/src/lib.rs for `graphic.add`; a text graphic has one point
     pub(crate) fn submit_sheet_text(&mut self) {
         let Some(at) = self.sheet_text_position else {
             return;

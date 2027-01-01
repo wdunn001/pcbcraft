@@ -1,8 +1,9 @@
-// Release download file names for the /download page and the link gate.
-// Context: the release draft job copies tagged packages to version-less names so
-// `releases/latest/download/<name>` keeps working (see .github/workflows/release.yml).
-// Rules: every `name` here must match a file the draft job attaches; use `latestDownloadUrl` for hrefs.
-// Do not: list tagged-only names (source archives, standalone exe) or paths the workflow skips.
+// Download file names and release selection for the /download page and the link gate.
+// Context: a tagged release attaches version-less copies (see .github/workflows/release.yml);
+// a nightly pre-release attaches the same packages with the version in the name.
+// Rules: link only files present in the release data read at build time (scripts/fetch-releases.mjs).
+// Stable wins over nightly. Catalog names must match the files the release workflow attaches.
+// Do not: link a file from the catalog alone, or list tagged-only names (source archives).
 const REPO_URL = 'https://github.com/wdunn001/pcbcraft';
 
 const LINUX_ARCHES = ['x86_64', 'aarch64'];
@@ -86,6 +87,84 @@ export function downloadAssetNames() {
 /** GitHub URL for a permanent latest-release asset link. */
 export function latestDownloadUrl(name, repoUrl = REPO_URL) {
   return `${repoUrl}/releases/latest/download/${encodeURIComponent(name)}`;
+}
+
+/** GitHub URL for a file of one tagged release. */
+export function taggedDownloadUrl(tag, name, repoUrl = REPO_URL) {
+  return `${repoUrl}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+}
+
+/**
+ * What each automated check does with a package, by group title prefix.
+ * Keep in step with .github/workflows/build-dist.yml and packaging/windows/package.ps1.
+ */
+const PLATFORM_CHECKS = {
+  Linux: 'The automated build installs or unpacks the packages and asks the programs for their help text.',
+  Windows: 'The automated build runs the command line program only. It never starts the app or the installer.',
+  macOS: 'The automated build compiles and packages these files. It has never started them.',
+  Web: 'Automated checks load the browser build and wait for its first frame, not this zip itself.',
+};
+
+/** @typedef {{ tag_name: string, draft?: boolean, prerelease?: boolean, published_at?: string, assets?: { name: string, state?: string }[] }} Release */
+
+/**
+ * Picks what the download page offers. A published stable release wins; without one the newest
+ * nightly pre-release is used; without either nothing is linked.
+ * @param {{ latest?: Release | null, releases?: Release[], unavailable?: boolean }} data
+ */
+export function selectDownloads(data, repoUrl = REPO_URL) {
+  const stable = data.latest && !data.latest.draft && !data.latest.prerelease ? data.latest : null;
+  const nightly = (data.releases ?? [])
+    .filter((r) => !r.draft && r.prerelease && r.tag_name.includes('-nightly.'))
+    .sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)))[0];
+  const release = stable ?? nightly;
+  if (!release) {
+    return { channel: data.unavailable ? 'unknown' : 'none', tag: null, publishedAt: null, groups: [], checksums: null };
+  }
+  const present = new Set(
+    (release.assets ?? []).filter((a) => !a.state || a.state === 'uploaded').map((a) => a.name),
+  );
+  const version = release.tag_name.replace(/^v/, '');
+  const fileFor = (name) => (stable ? name : name.replace(/^pcbcraft-/, `pcbcraft-${version}-`));
+  const urlFor = (name) =>
+    stable ? latestDownloadUrl(name, repoUrl) : taggedDownloadUrl(release.tag_name, name, repoUrl);
+  const groups = DOWNLOAD_GROUPS.map((group) => ({
+    title: group.title,
+    check: PLATFORM_CHECKS[group.title.split(' ')[0]],
+    items: group.items
+      .map((item) => ({ label: item.label, name: fileFor(item.name) }))
+      .filter((item) => present.has(item.name))
+      .map((item) => ({ ...item, url: urlFor(item.name) })),
+  })).filter((group) => group.items.length > 0);
+  return {
+    channel: stable ? 'stable' : 'nightly',
+    tag: release.tag_name,
+    publishedAt: release.published_at ?? null,
+    groups,
+    checksums: present.has(CHECKSUMS_ASSET)
+      ? { name: CHECKSUMS_ASSET, url: urlFor(CHECKSUMS_ASSET) }
+      : null,
+  };
+}
+
+/**
+ * Release file links in built HTML that the release data does not hold. Empty means every link exists.
+ * @param {string} html
+ * @param {{ latest?: Release | null, releases?: Release[] }} data
+ */
+export function unlistedDownloads(html, data) {
+  const has = (release, name) =>
+    (release?.assets ?? []).some((a) => a.name === name && (!a.state || a.state === 'uploaded'));
+  const bad = [];
+  const re = /releases\/(?:latest\/download|download\/([^"'?#\s/]+))\/([^"'?#\s]+)/g;
+  for (const m of html.matchAll(re)) {
+    const name = decodeURIComponent(m[2]);
+    const release = m[1]
+      ? (data.releases ?? []).find((r) => !r.draft && r.tag_name === decodeURIComponent(m[1]))
+      : data.latest;
+    if (!has(release, name)) bad.push(m[0]);
+  }
+  return bad;
 }
 
 /**
@@ -174,19 +253,6 @@ export function assertDownloadCatalogMatchesReleaseWorkflow(releaseWorkflowYaml)
   if (extra.length) {
     throw new Error(`download catalog lists assets the release workflow does not attach: ${extra.join(', ')}`);
   }
-}
-
-/**
- * Parses `releases/latest/download/<name>` from page source or built HTML.
- * @param {string} text
- */
-export function parseLatestDownloadNames(text) {
-  const names = new Set();
-  const re = /releases\/latest\/download\/([^"'?#\s]+)/g;
-  for (const match of text.matchAll(re)) {
-    names.add(decodeURIComponent(match[1]));
-  }
-  return [...names];
 }
 
 function linuxLabel(suffix) {

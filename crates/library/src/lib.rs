@@ -12,6 +12,7 @@
 pub mod binary_library;
 pub mod cad;
 pub mod cad_cache;
+pub mod circuit;
 pub mod component_kind;
 pub mod compound;
 pub mod connector_config;
@@ -31,6 +32,7 @@ pub mod digikey;
 pub mod distributor_place;
 pub mod element14;
 mod footprint_check;
+mod footprint_drawing_source;
 mod footprint_generate;
 mod footprint_pad_outline;
 pub mod http_client;
@@ -51,11 +53,14 @@ pub mod package_key;
 pub mod package_text;
 mod pad_kind;
 pub mod param_body;
+pub mod part_archive;
 pub mod part_draft;
 pub mod part_import;
 pub mod part_match;
+pub mod part_model;
 mod part_record_validation;
 pub mod part_search;
+pub mod part_services;
 pub mod part_sidecar;
 pub mod part_types;
 pub mod part_validation;
@@ -67,7 +72,9 @@ pub mod pin_pad_map;
 pub mod rate_limit;
 mod reader;
 pub mod schlib;
+pub mod server_sources;
 mod sexpr;
+pub mod shared_parts;
 pub mod source_errors;
 pub mod source_hosts;
 pub mod source_log;
@@ -80,6 +87,7 @@ pub mod symbol_inherit;
 pub mod symbol_sourcing;
 mod validation;
 pub mod wall_clock;
+pub mod zip_read;
 pub use component_kind::infer_component_kind;
 pub use drop_in_check::{DropInFinding, DropInPart, DropInPin, DropInReport, drop_in_check};
 pub use omitted_part::OmittedPartRecord;
@@ -112,8 +120,10 @@ pub mod starter_models;
 pub mod vendor_fields;
 pub use builtin_part::{
     BuiltinPartListing, CitedHole, CitedPad, GeneratedBuiltinPart, LandBasis, LandPattern,
-    LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, catalog_listings,
+    LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, builtin_part_pin_pad_valid,
+    catalog_listings, generate_builtin_catalog_part, generate_builtin_from_listing,
     generate_builtin_part, library_listings, listing_for, load_builtin, parse_part_file,
+    validate_part_file,
 };
 pub use connector_parametric::{
     ConnectorParametricSpec, PARAMETRIC_MODEL_PATH, body_fits_courtyard, housing_length_mm,
@@ -131,6 +141,9 @@ pub use datasheet::{
 pub use footprint_check::{
     FindingSeverity, FootprintFinding, MIN_COURTYARD_EXCESS_MM, check_footprint,
     courtyard_half_extents, courtyard_layer_is_back, is_courtyard_layer,
+};
+pub use footprint_drawing_source::{
+    FootprintDrawingSource, FootprintDrawingView, check_footprint_drawing_view,
 };
 pub use footprint_generate::{LandPatternDensity, LandPatternParams, generate_footprint};
 pub use ipc7351::generate_footprint_from_key;
@@ -678,6 +691,9 @@ pub struct FootprintDefinition {
     /// width, depth and height instead of pad-derived defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub box_body: Option<FootprintBoxBody>,
+    /// Datasheet page and drawing view the pads were taken from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<FootprintDrawingSource>,
     /// Original interchange text kept for round-trip export.
     pub raw_source: String,
     /// Source constructs the reader recorded but does not model.
@@ -1084,7 +1100,7 @@ pub use led_tvs_generator::{
 pub use passive_generator::{GeneratedPassive, generate_passive};
 pub use polarized_capacitor_generator::{
     ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
-    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+    TANTALUM_CASES, electrolytic_land_dims, generate_electrolytic, generate_tantalum,
 };
 pub use resistor_network_generator::{
     GeneratedResistorNetwork, NetworkPinoutChoice, NetworkRatings, generate_bussed_network,
@@ -1100,5 +1116,6 @@ pub use test_point_generator::{
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

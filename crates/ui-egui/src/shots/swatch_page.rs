@@ -15,7 +15,11 @@ mod tests {
     use egui_kittest::Harness;
     use image::RgbaImage;
 
-    const SIZE: Vec2 = Vec2::new(920.0, 1400.0);
+    const PANEL_INNER_MARGIN: f32 = 24.0;
+    const SIZE: Vec2 = Vec2::new(
+        gallery::SWATCH_ROW_MIN_WIDTH + 2.0 * PANEL_INNER_MARGIN,
+        1400.0,
+    );
     const FONT_WARMUP_ID: &str = "swatch-shot-fonts-installed";
 
     fn render_swatch_page(dark: bool) -> Result<RgbaImage, String> {
@@ -45,7 +49,11 @@ mod tests {
                     return;
                 }
                 CentralPanel::default()
-                    .frame(Frame::new().fill(tokens.ground).inner_margin(24.0))
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.ground)
+                            .inner_margin(PANEL_INNER_MARGIN),
+                    )
                     .show(ui, |ui| gallery::show(ui, &mut state));
             });
         for _ in 0..12 {

@@ -1,7 +1,7 @@
 //! Pin tables and pad layouts of the built-in op amps and comparators, typed from the datasheets.
 use pcbcraft_library::{
-    GeneratedBuiltinPart, PinKind, auto_fill, builtin_ids, generate_builtin_part, load_builtin,
-    parse_part_file, validate_pin_pad_map,
+    FootprintPad, GeneratedBuiltinPart, LandPattern, LandStyle, PackageVariant, PinKind, auto_fill,
+    builtin_ids, generate_builtin_part, load_builtin, parse_part_file, validate_pin_pad_map,
 };
 
 fn make(id: &str, package: &str) -> Result<GeneratedBuiltinPart, String> {
@@ -28,6 +28,127 @@ fn assert_pinout(id: &str, package: &str, names: &str) -> Result<(), String> {
     assert!(findings.is_empty(), "{id} {package}: {findings:?}");
     Ok(())
 }
+
+fn pad(part: &GeneratedBuiltinPart, number: &str) -> Result<FootprintPad, String> {
+    part.footprint
+        .pads
+        .iter()
+        .find(|p| p.number == number)
+        .cloned()
+        .ok_or_else(|| format!("no pad {number}"))
+}
+
+fn assert_at(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
+    let got = pad(part, number)?.position;
+    assert!(
+        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
+        "{} pad {number} at {got:?}, wanted {x}, {y}",
+        part.footprint.name
+    );
+    Ok(())
+}
+
+fn assert_size(part: &GeneratedBuiltinPart, number: &str, x: f64, y: f64) -> Result<(), String> {
+    let got = pad(part, number)?.size;
+    assert!(
+        (got.x - x).abs() < 0.001 && (got.y - y).abs() < 0.001,
+        "{} pad {number} size {got:?}, wanted {x}, {y}",
+        part.footprint.name
+    );
+    Ok(())
+}
+
+const TOL: f64 = 0.001;
+
+/// Through-hole DIP row spacing from Microchip C04-018B, used on TI P package drawings.
+fn assert_dip_land_params(land: &LandPattern) -> Result<(), String> {
+    assert!((land.pitch_mm - 2.54).abs() < TOL, "DIP pitch");
+    assert!((land.span_mm - 7.62).abs() < TOL, "DIP row span");
+    assert!((land.pad_width_mm - 1.6).abs() < TOL, "DIP pad width");
+    assert!((land.drill_mm - 0.8).abs() < TOL, "DIP drill");
+    Ok(())
+}
+
+/// Gull-wing SOIC land from TI D0008A and D0014A at 1.27 mm pitch.
+fn assert_soic_land_params(land: &LandPattern) -> Result<(), String> {
+    assert!((land.pitch_mm - 1.27).abs() < TOL, "SOIC pitch");
+    assert!((land.span_mm - 5.4).abs() < TOL, "SOIC row span");
+    assert!((land.pad_width_mm - 0.6).abs() < TOL, "SOIC pad width");
+    assert!((land.pad_length_mm - 1.55).abs() < TOL, "SOIC pad length");
+    Ok(())
+}
+
+fn assert_dip8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
+    assert_at(part, "1", -3.81, -3.81)?;
+    assert_at(part, "4", -3.81, 3.81)?;
+    assert_at(part, "5", 3.81, 3.81)?;
+    assert_at(part, "8", 3.81, -3.81)?;
+    assert_size(part, "1", 1.6, 1.6)?;
+    let _ = drawing;
+    Ok(())
+}
+
+fn assert_soic8_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
+    assert_at(part, "1", -2.7, -1.905)?;
+    assert_at(part, "4", -2.7, 1.905)?;
+    assert_at(part, "5", 2.7, 1.905)?;
+    assert_at(part, "8", 2.7, -1.905)?;
+    assert_size(part, "1", 1.55, 0.6)?;
+    let _ = drawing;
+    Ok(())
+}
+
+fn assert_dip14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
+    assert_at(part, "1", -3.81, -7.62)?;
+    assert_at(part, "7", -3.81, 7.62)?;
+    assert_at(part, "8", 3.81, 7.62)?;
+    assert_at(part, "14", 3.81, -7.62)?;
+    assert_size(part, "1", 1.6, 1.6)?;
+    let _ = drawing;
+    Ok(())
+}
+
+fn assert_soic14_footprint(part: &GeneratedBuiltinPart, drawing: &str) -> Result<(), String> {
+    assert_at(part, "1", -2.7, -3.81)?;
+    assert_at(part, "7", -2.7, 3.81)?;
+    assert_at(part, "8", 2.7, 3.81)?;
+    assert_at(part, "14", 2.7, -3.81)?;
+    assert_size(part, "1", 1.55, 0.6)?;
+    let _ = drawing;
+    Ok(())
+}
+
+fn assert_land_matches_drawing(
+    part_id: &str,
+    pkg: &PackageVariant,
+    part: &GeneratedBuiltinPart,
+) -> Result<(), String> {
+    let drawing = pkg.drawing.trim();
+    if drawing.is_empty() {
+        return Err(format!("{part_id} {} must cite a package drawing", pkg.id));
+    }
+    match pkg.land.style {
+        LandStyle::Dip => assert_dip_land_params(&pkg.land)?,
+        LandStyle::Dual => assert_soic_land_params(&pkg.land)?,
+        other => {
+            return Err(format!(
+                "{part_id} {} uses unexpected land style {:?}",
+                pkg.id, other
+            ));
+        }
+    }
+    match pkg.id.as_str() {
+        "dip8" => assert_dip8_footprint(part, drawing),
+        "soic8" => assert_soic8_footprint(part, drawing),
+        "dip14" => assert_dip14_footprint(part, drawing),
+        "soic14" => assert_soic14_footprint(part, drawing),
+        id => Err(format!("{part_id} has unchecked package {id}")),
+    }
+}
+
+const OPAMP_AND_COMPARATOR_PARTS: &[&str] = &[
+    "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
+];
 
 // SNOSBJ1E, pin configuration, page 20.
 const LM311: &str = "GND IN+ IN- V- BALANCE BALANCE/STROBE OUTPUT V+";
@@ -115,16 +236,30 @@ fn an_opamp_part_file_without_a_datasheet_url_is_refused() -> Result<(), String>
 
 #[test]
 fn embedded_opamp_parts_use_the_analog_dock_category() -> Result<(), String> {
-    const OPAMP_PARTS: &[&str] = &[
-        "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
-    ];
     let ids: Vec<_> = builtin_ids().to_vec();
-    for part in OPAMP_PARTS {
+    for part in OPAMP_AND_COMPARATOR_PARTS {
         assert!(ids.contains(part), "catalog lists {part}");
     }
-    for id in OPAMP_PARTS {
+    for id in OPAMP_AND_COMPARATOR_PARTS {
         let file = load_builtin(id)?;
         assert_eq!(file.part.dock_category, "ic_analog", "{id} dock category");
+    }
+    Ok(())
+}
+
+#[test]
+fn each_op_amp_and_comparator_land_matches_its_cited_drawing() -> Result<(), String> {
+    for id in OPAMP_AND_COMPARATOR_PARTS {
+        let file = load_builtin(id)?;
+        for pkg in &file.package {
+            let part = make(id, &pkg.id)?;
+            assert_land_matches_drawing(id, pkg, &part).map_err(|e| {
+                format!(
+                    "{id} {} ({}, basis {:?}): {e}",
+                    pkg.id, pkg.drawing, pkg.land.basis
+                )
+            })?;
+        }
     }
     Ok(())
 }
@@ -132,9 +267,7 @@ fn embedded_opamp_parts_use_the_analog_dock_category() -> Result<(), String> {
 /// Supply pins take power, unused pins stay unconnected and outputs are not inputs.
 #[test]
 fn opamp_pin_kinds_follow_their_names() -> Result<(), String> {
-    for id in [
-        "lm741", "tl071", "lm358", "tl072", "lm324", "tl074", "lm393", "lm311",
-    ] {
+    for id in OPAMP_AND_COMPARATOR_PARTS {
         for package in &load_builtin(id)?.package {
             for pin in &package.pin {
                 let name = pin.name.as_str();

@@ -104,8 +104,7 @@ impl App {
     ///   and at least three vertices are known.
     ///
     /// # Dependencies
-    /// - crates/engine/src/lib.rs (`graphic.add`: line and rect take two points,
-    ///   circle takes one point plus width as the radius)
+    /// - `crates/engine/src/lib.rs` for `graphic.add`
     pub(crate) fn sheet_shape_click(&mut self, kind: SheetShapeKind, pos: Point) {
         let snapped = snap(pos);
         match kind {

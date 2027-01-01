@@ -6,16 +6,19 @@
 //! - Each diameter lives on `pcbcraft_doc::Hole`; the check runs only when at least one is set.
 //! - The circle is centred at the hole centre (the slot midpoint for a slot).
 //! - `FabRules::mounting_hardware_position_tolerance` grows the circle when set.
+//! - Only outer layers are scanned: inner copper is not exposed under hardware.
 //! - Copper closer than the circle radius to its edge counts as under the hardware.
 //! - A placed part counts when its courtyard meets the hardware circle.
 //! - The drill-shaped copper ring of the hole itself is skipped.
+//! - Copper on the same net and layer under one hardware circle shares one finding.
 //!
 //! Dependencies: `crates/rules/src/lib.rs` (`copper`, `point_to_copper`),
 //! `crates/rules/src/courtyard.rs` (`footprint_meets_hardware_circle`),
 //! `crates/doc/src/lib.rs`, `crates/geom/src/lib.rs`.
 use super::{Copper, Finding, FindingMarkers, copper, courtyard, point_to_copper};
-use pcbcraft_doc::{Hole, Id, Project};
+use pcbcraft_doc::{Hole, Id, Layer, Project};
 use pcbcraft_geom::point_segment;
+use std::collections::BTreeMap;
 
 const SLACK_MM: f64 = 1e-6;
 
@@ -83,7 +86,12 @@ pub fn mounting_hardware_findings(project: &Project) -> Vec<Finding> {
                 continue;
             }
             let radius = circle.diameter / 2.0 + tolerance;
+            type CopperKey = (u64, Layer);
+            let mut copper: BTreeMap<CopperKey, (String, String, Vec<Id>)> = BTreeMap::new();
             for item in &items {
+                if project.is_inner_copper_layer(item.layer) {
+                    continue;
+                }
                 if is_hole_drill_copper(hole, item) {
                     continue;
                 }
@@ -91,12 +99,22 @@ pub fn mounting_hardware_findings(project: &Project) -> Vec<Finding> {
                 if gap >= radius - SLACK_MM {
                     continue;
                 }
-                let net = if item.net == 0 {
+                let net_label = if item.net == 0 {
                     "no net".to_string()
                 } else {
                     project.net_name(item.net).to_string()
                 };
-                let layer = project.layer_name(item.layer);
+                let layer_name = project.layer_name(item.layer);
+                copper
+                    .entry((item.net, item.layer))
+                    .or_insert((net_label, layer_name, vec![]))
+                    .2
+                    .push(item.id);
+            }
+            for ((_, _), (net, layer, mut copper_ids)) in copper {
+                copper_ids.sort_unstable();
+                let mut objects = vec![hole.id];
+                objects.extend(copper_ids);
                 out.push(Finding {
                     code: circle.code,
                     severity: project.rule_severity(circle.code, "warning"),
@@ -104,15 +122,12 @@ pub fn mounting_hardware_findings(project: &Project) -> Vec<Finding> {
                         "Mounting hole {}: {net} on {layer} lies under the {} ({:.3} mm circle)",
                         hole.id, circle.label, circle.diameter
                     ),
-                    objects: vec![hole.id, item.id],
+                    objects,
                     hint: None,
                     markers: FindingMarkers::default(),
                 });
             }
             for fp in &project.board.footprints {
-                if fp.id == hole.id {
-                    continue;
-                }
                 if courtyard::footprint_meets_hardware_circle(project, fp, center, radius, SLACK_MM)
                 {
                     let reference = footprint_label(project, fp.id);
@@ -139,7 +154,7 @@ mod tests {
     use super::mounting_hardware_findings;
     use crate::drc;
     use pcbcraft_doc::{
-        FabRules, Footprint, Hole, Layer, LibraryFootprint, Net, Pad, Project, Track,
+        FabRules, Footprint, Hole, Layer, LayerRecord, LibraryFootprint, Net, Pad, Project, Track,
         component_template,
     };
     use pcbcraft_geom::Point;
@@ -154,6 +169,20 @@ mod tests {
             name: "gnd".into(),
             ..Default::default()
         });
+        p
+    }
+
+    fn four_layer_project() -> Project {
+        let mut p = bare_project();
+        p.board.layer_records = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+            .iter()
+            .map(|name| LayerRecord {
+                name: (*name).into(),
+                kind: "copper".into(),
+                thickness: 0.035,
+                ..LayerRecord::default()
+            })
+            .collect();
         p
     }
 
@@ -188,6 +217,47 @@ mod tests {
 
     // Screw head circle radius 5 mm at (20, 30). Track centre line at y = 35 is 5 mm away;
     // half-width 0.1 mm puts copper 4.9 mm out, inside the circle.
+    #[test]
+    fn mounting_hole_merges_copper_on_the_same_net_and_layer() {
+        let mut p = bare_project();
+        p.board.holes.push(hole_with((Some(10.0), None, None)));
+        p.board.tracks.push(track_at_y(35.0));
+        p.board.tracks.push(Track {
+            id: 61,
+            net: 1,
+            start: Point::new(10.0, 35.0),
+            end: Point::new(19.0, 35.0),
+            width: 0.2,
+            layer: Layer::Front,
+            arc: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
+        let findings: Vec<_> = drc(&p)
+            .into_iter()
+            .filter(|f| f.code == "mounting_hole_screw_head")
+            .collect();
+        assert_eq!(findings.len(), 1, "same net and layer: {findings:?}");
+        assert_eq!(findings[0].objects, vec![50, 60, 61]);
+    }
+
+    #[test]
+    fn mounting_hole_keeps_separate_findings_per_copper_layer() {
+        let mut p = bare_project();
+        p.board.holes.push(hole_with((Some(10.0), None, None)));
+        p.board.tracks.push(track_at_y(35.0));
+        p.board.tracks.push(Track {
+            id: 61,
+            net: 1,
+            start: Point::new(10.0, 35.0),
+            end: Point::new(30.0, 35.0),
+            width: 0.2,
+            layer: Layer::Back,
+            arc: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
+        assert_eq!(count_code(&p, "mounting_hole_screw_head"), 2);
+    }
+
     #[test]
     fn mounting_hole_warns_on_copper_under_screw() {
         let mut p = bare_project();
@@ -267,6 +337,7 @@ mod tests {
                     model: None,
                     rules: None,
                     box_body: None,
+                    source: None,
                     raw_source: String::new(),
                     unsupported: vec![],
                     retained: vec![],
@@ -310,6 +381,38 @@ mod tests {
             .find(|f| f.code == "mounting_hole_screw_head" && f.message.contains("R2"))
             .map(|f| f.message.clone());
         assert!(msg.is_some_and(|m| m.contains("sits under")));
+    }
+
+    // Hole and footprint ids share one number space; equality does not mean same object.
+    #[test]
+    fn mounting_hole_warns_when_footprint_id_equals_hole_id() {
+        let mut p = bare_project();
+        p.board.holes.push(hole_with((Some(10.0), None, None)));
+        part_with_courtyard(
+            &mut p,
+            40,
+            Point::new(25.0, 30.0),
+            (3.0, 2.0),
+            Point::new(6.0, 0.0),
+        );
+        assert_eq!(count_code(&p, "mounting_hole_screw_head"), 1);
+    }
+
+    #[test]
+    fn mounting_hole_ignores_inner_layer_copper_under_hardware() {
+        let mut p = four_layer_project();
+        let inner = p.copper_layers()[1];
+        let outer = p.copper_layers()[0];
+        p.board.holes.push(hole_with((Some(10.0), None, None)));
+        let mut inner_track = track_at_y(35.0);
+        inner_track.layer = inner;
+        p.board.tracks.push(inner_track);
+        assert_eq!(mounting_hardware_findings(&p).len(), 0);
+        let mut outer_track = track_at_y(35.0);
+        outer_track.id = 61;
+        outer_track.layer = outer;
+        p.board.tracks.push(outer_track);
+        assert_eq!(count_code(&p, "mounting_hole_screw_head"), 1);
     }
 
     #[test]

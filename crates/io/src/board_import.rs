@@ -2204,9 +2204,10 @@ fn pad_hole_fits(pad: &FootprintPad) -> bool {
         graphics: Vec::new(),
         model: None,
         rules: None,
+        box_body: Default::default(),
+        source: None,
         raw_source: String::new(),
         unsupported: Vec::new(),
-        box_body: Default::default(),
         retained: Default::default(),
     })
     .is_ok()

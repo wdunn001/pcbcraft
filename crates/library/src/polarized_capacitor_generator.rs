@@ -1,23 +1,23 @@
 //! Electrolytic and tantalum capacitor generators with polarity markings.
 //!
 //! # Rules
-//! - Electrolytic parts use radial two lead land patterns; tantalum uses chip two terminal.
+//! - Electrolytic parts use radial two lead land patterns; tantalum uses molded chip lands.
 //! - Pinouts are chosen by name; symbol pin numbers match the footprint pads you pick.
 //! - Voltage rating text is stored as entered; capacitance value is stored as farads internally.
+//! - Radial electrolytic body size follows value and voltage, then lead pitch; implausible mixes fail.
 //! - Parts use generic names and keywords, not manufacturer part numbers.
 //!
 //! # Dependencies
 //! - crates/library/src/footprint_generate.rs (`generate_footprint`)
-//! - crates/library/src/ipc7351.rs (`generate_footprint_from_key`)
 //! - crates/library/src/passive_series.rs (`value_code`)
 //! - crates/library/src/pin_pad_map.rs (`auto_fill`, `validate_pin_pad_map`)
 //!
 //! # Do not
 //! - Guess voltage rating or pick a pinout when the caller did not name one.
 
-use crate::footprint_check::expand_courtyard_to_fit;
-use crate::footprint_generate::{LandPatternDensity, LandPatternParams, generate_footprint};
-use crate::ipc7351::generate_footprint_from_key;
+use crate::footprint_generate::{
+    LandPatternDensity, LandPatternParams, expand_courtyard_to_fit, generate_footprint,
+};
 use crate::passive_series::{PassiveKind, value_code};
 use crate::pin_pad_map::{auto_fill, validate_pin_pad_map};
 use crate::{
@@ -33,8 +33,8 @@ const GENERIC_KEYWORD: &str = "generic generated";
 const PLUS_MARK_ARM_MM: f64 = 0.35;
 /// Silk stroke width for the plus mark.
 const PLUS_MARK_STROKE_MM: f64 = 0.2;
-/// Gap from the positive pad copper edge to the inner end of the horizontal stroke.
-const PLUS_MARK_PAD_CLEARANCE_MM: f64 = 0.21;
+/// Gap from the fabrication body edge to the inner end of the plus arms.
+const PLUS_MARK_BODY_CLEARANCE_MM: f64 = 0.21;
 
 /// Which polarized capacitor generator card is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,9 @@ pub const POLAR_CAP_PINOUTS: [PolarCapPinout; 2] = [
 
 /// Radial lead pitches for electrolytic capacitors, in millimetres.
 pub const ELECTROLYTIC_PITCHES: [&str; 4] = ["P2.0", "P2.5", "P3.5", "P5.0"];
+
+/// Largest radial can diameter allowed per millimetre of lead pitch (generic parts).
+const MAX_BODY_DIAMETER_PER_PITCH_MM: f64 = 4.0;
 
 /// Tantalum chip case codes offered in the form.
 pub const TANTALUM_CASES: [&str; 4] = ["A", "B", "C", "D"];
@@ -120,7 +123,7 @@ pub fn generate_electrolytic(
     let voltage = normalize_voltage_rating(voltage_rating)?;
     let pinout =
         pinout_by_id(pinout_id).ok_or_else(|| "choose a pinout from the list".to_string())?;
-    let (pitch, body_l, body_w) = electrolytic_dims(pitch_code)?;
+    let (pitch, body_l, body_w) = electrolytic_land_dims(value, &voltage, pitch_code)?;
     let code = value_code(value, PassiveKind::Capacitor)?;
     let volts = voltage_slug(&voltage)?;
     let pinout_slug = pinout.id;
@@ -147,6 +150,8 @@ pub fn generate_electrolytic(
     parameters.insert("value_f".into(), value.to_string());
     parameters.insert("voltage_rating".into(), voltage.clone());
     parameters.insert("package".into(), pitch_code.into());
+    parameters.insert("body_length_mm".into(), format_body_mm(body_l));
+    parameters.insert("body_width_mm".into(), format_body_mm(body_w));
     Ok(GeneratedPolarCap {
         generic_name,
         footprint,
@@ -174,8 +179,14 @@ pub fn generate_tantalum(
     let volts = voltage_slug(&voltage)?;
     let pinout_slug = pinout.id;
     let generic_name = format!("GEN-TANT-{case_code}-{code}-{volts}V-{pinout_slug}");
+    let params = LandPatternParams {
+        name: generic_name.clone(),
+        body_length: key.body_length_mm,
+        body_width: key.body_width_mm,
+        ..LandPatternParams::default()
+    };
     let mut footprint =
-        generate_footprint_from_key(&key, LandPatternDensity::Nominal, &generic_name)?;
+        generate_footprint("tantalum_molded", LandPatternDensity::Nominal, &params)?;
     footprint.name.clone_from(&generic_name);
     apply_positive_mark(&mut footprint, pinout.positive_pad)?;
     let value_label = value_label_farads(value);
@@ -223,10 +234,17 @@ fn normalize_voltage_rating(text: &str) -> Result<String, String> {
 }
 
 fn voltage_slug(text: &str) -> Result<String, String> {
-    let slug: String = text
+    let mut slug: String = text
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
         .collect();
+    if slug
+        .chars()
+        .last()
+        .is_some_and(|c| c.eq_ignore_ascii_case(&'v'))
+    {
+        slug.pop();
+    }
     if slug.is_empty() {
         return Err("voltage rating must include a number".into());
     }
@@ -236,13 +254,89 @@ fn voltage_slug(text: &str) -> Result<String, String> {
     Ok(slug)
 }
 
-fn electrolytic_dims(code: &str) -> Result<(f64, f64, f64), String> {
+/// Return lead pitch and body length and width in millimetres for a radial electrolytic.
+///
+/// # Rules
+/// - Body size is the larger of the pitch default can and the value and voltage estimate.
+/// - Returns an error when the value needs a can wider than this pitch supports.
+///
+/// # Dependencies
+/// - crates/library/src/polarized_capacitor_generator.rs (`electrolytic_pitch_floor`)
+pub fn electrolytic_land_dims(
+    value: f64,
+    voltage_rating: &str,
+    pitch_code: &str,
+) -> Result<(f64, f64, f64), String> {
+    validate_capacitance(value)?;
+    let voltage = normalize_voltage_rating(voltage_rating)?;
+    let volts = voltage_volts(&voltage)?;
+    let (pitch, pitch_l, pitch_w) = electrolytic_pitch_floor(pitch_code)?;
+    let from_value = electrolytic_value_body_diameter_mm(value, volts);
+    let max_diameter = pitch * MAX_BODY_DIAMETER_PER_PITCH_MM;
+    if from_value > max_diameter + 1e-6 {
+        return Err(format!(
+            "a {} mm body is too large for {pitch_code} lead pitch; choose a wider pitch or a smaller value",
+            format_body_mm(from_value),
+        ));
+    }
+    let diameter = from_value.max(pitch_l).max(pitch_w);
+    Ok((pitch, diameter, diameter))
+}
+
+fn electrolytic_pitch_floor(code: &str) -> Result<(f64, f64, f64), String> {
     match code {
         "P2.0" => Ok((2.0, 5.0, 5.0)),
         "P2.5" => Ok((2.5, 6.3, 6.3)),
         "P3.5" => Ok((3.5, 8.0, 8.0)),
         "P5.0" => Ok((5.0, 10.0, 10.0)),
         _ => Err(format!("unknown electrolytic pitch {code}")),
+    }
+}
+
+/// Typical radial can diameter at 16 V, scaled slightly for other voltage ratings.
+fn electrolytic_value_body_diameter_mm(capacitance_f: f64, voltage_v: f64) -> f64 {
+    // Microfarads from `capacitance_f / 1e-6` can sit slightly above a tier boundary (for example 1000 uF).
+    let uf = (capacitance_f / 1e-6 * 1_000.0).round() / 1_000.0;
+    let base = if uf < 4.7 {
+        4.0
+    } else if uf < 22.0 {
+        5.0
+    } else if uf < 100.0 {
+        6.3
+    } else if uf < 330.0 {
+        8.0
+    } else if uf <= 1_000.0 {
+        10.0
+    } else if uf < 2_200.0 {
+        12.5
+    } else {
+        16.0
+    };
+    let volts = voltage_v.clamp(4.0, 100.0);
+    let scale = (volts / 16.0).powf(0.25);
+    base * scale
+}
+
+fn voltage_volts(rating: &str) -> Result<f64, String> {
+    let slug = voltage_slug(rating)?;
+    let numeric: String = slug
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    if numeric.is_empty() {
+        return Err("voltage rating must include a number".into());
+    }
+    numeric
+        .parse::<f64>()
+        .map_err(|_| "voltage rating must include a number".into())
+}
+
+fn format_body_mm(mm: f64) -> String {
+    let rounded = (mm * 10.0).round() / 10.0;
+    if (rounded.fract()).abs() < 1e-6 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
     }
 }
 
@@ -268,20 +362,49 @@ fn tantalum_key(case: &str) -> Result<PackageKey, String> {
     })
 }
 
+/// Formats a capacitance in farads for symbol and name labels.
+/// After rounding in nanofarads, values at or above 1000 nF roll up to microfarads.
 fn value_label_farads(value: f64) -> String {
     if value >= 1e-6 {
-        let uf = value / 1e-6;
-        if (uf.fract()).abs() < 1e-6 {
-            format!("{uf:.0} uF")
-        } else {
-            format!("{uf:.2} uF")
-        }
+        format_microfarads_label(value / 1e-6)
     } else if value >= 1e-9 {
         let nf = value / 1e-9;
-        format!("{nf:.0} nF")
+        let number = (nf * 100.0).round() / 100.0;
+        if number >= 1000.0 {
+            format_microfarads_label(number / 1000.0)
+        } else {
+            format!("{number} nF")
+        }
     } else {
         format!("{:.0} pF", value / 1e-12)
     }
+}
+
+fn format_microfarads_label(uf: f64) -> String {
+    if (uf.fract()).abs() < 1e-6 {
+        format!("{uf:.0} uF")
+    } else {
+        format!("{uf:.2} uF")
+    }
+}
+
+fn fab_bounds(footprint: &FootprintDefinition) -> Option<(f64, f64, f64, f64)> {
+    const FAB: &str = "F.Fab";
+    for graphic in &footprint.graphics {
+        if let Graphic::Rectangle {
+            start, end, layer, ..
+        } = graphic
+            && layer == FAB
+        {
+            return Some((
+                start.x.min(end.x),
+                start.y.min(end.y),
+                start.x.max(end.x),
+                start.y.max(end.y),
+            ));
+        }
+    }
+    None
 }
 
 fn apply_positive_mark(
@@ -294,12 +417,19 @@ fn apply_positive_mark(
         .find(|p| p.number == positive_pad)
         .ok_or_else(|| "footprint is missing the positive pad".to_string())?;
     let (cx, cy) = (pad.position.x, pad.position.y);
+    let mark_offset = PLUS_MARK_BODY_CLEARANCE_MM + PLUS_MARK_ARM_MM;
     let half_w = pad.size.x / 2.0;
-    let mark_offset = PLUS_MARK_PAD_CLEARANCE_MM + PLUS_MARK_ARM_MM;
-    let mark_x = if cx >= 0.0 {
-        cx + half_w + mark_offset
+    let pad_outer_x = if cx >= 0.0 { cx + half_w } else { cx - half_w };
+    let mark_x = if let Some((min_x, _, max_x, _)) = fab_bounds(footprint) {
+        if cx >= 0.0 {
+            (max_x + mark_offset).max(pad_outer_x + mark_offset)
+        } else {
+            (min_x - mark_offset).min(pad_outer_x - mark_offset)
+        }
+    } else if cx >= 0.0 {
+        pad_outer_x + mark_offset
     } else {
-        cx - half_w - mark_offset
+        pad_outer_x - mark_offset
     };
     footprint.graphics.push(Graphic::Line {
         start: Point::new(mark_x, cy - PLUS_MARK_ARM_MM),
@@ -483,6 +613,29 @@ mod tests {
     }
 
     #[test]
+    fn a_fractional_nanofarad_value_shows_on_the_symbol_not_whole_nf() -> Result<(), String> {
+        let part = generate_tantalum(4.7e-9, "10 V", "A", POLAR_CAP_PINOUTS[0].id)?;
+        assert_eq!(part.symbol.value, "4.7 nF");
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_just_under_one_microfarad_reads_one_microfarad_not_one_thousand_nanofarads() {
+        assert_eq!(value_label_farads(999.999e-9), "1 uF");
+    }
+
+    #[test]
+    fn nine_hundred_ninety_nine_nanofarads_stay_in_nanofarads() {
+        assert_eq!(value_label_farads(999e-9), "999 nF");
+    }
+
+    #[test]
+    fn rounded_nanofarads_on_each_side_of_the_microfarad_threshold_use_the_expected_unit() {
+        assert_eq!(value_label_farads(999.99e-9), "999.99 nF");
+        assert_eq!(value_label_farads(999.995e-9), "1 uF");
+    }
+
+    #[test]
     fn a_bad_voltage_rating_is_refused() {
         assert!(generate_electrolytic(1e-6, "", "P2.5", POLAR_CAP_PINOUTS[0].id).is_err());
         assert!(generate_tantalum(1e-6, "   ", "A", POLAR_CAP_PINOUTS[0].id).is_err());
@@ -500,6 +653,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sixteen_volt_part_name_has_one_v_suffix() -> Result<(), String> {
+        let part = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        assert!(part.generic_name.contains("16V"), "{}", part.generic_name);
+        assert!(!part.generic_name.contains("16VV"), "{}", part.generic_name);
+        let tant = generate_tantalum(2.2e-6, "16 V", "A", POLAR_CAP_PINOUTS[0].id)?;
+        assert!(tant.generic_name.contains("16V"), "{}", tant.generic_name);
+        assert!(!tant.generic_name.contains("16VV"), "{}", tant.generic_name);
+        Ok(())
+    }
+
+    #[test]
     fn the_part_name_includes_the_pinout_so_two_choices_stay_distinct() -> Result<(), String> {
         let a = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
         let b = generate_electrolytic(10e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[1].id)?;
@@ -509,12 +673,142 @@ mod tests {
         Ok(())
     }
 
+    const BODY_INSET_MM: f64 = 0.05;
+
+    fn fab_inner(footprint: &FootprintDefinition) -> Option<(Point, Point)> {
+        const FAB: &str = "F.Fab";
+        for graphic in &footprint.graphics {
+            if let Graphic::Rectangle {
+                start, end, layer, ..
+            } = graphic
+                && layer == FAB
+            {
+                let min = Point::new(start.x.min(end.x), start.y.min(end.y));
+                let max = Point::new(start.x.max(end.x), start.y.max(end.y));
+                let inner_min = Point::new(min.x + BODY_INSET_MM, min.y + BODY_INSET_MM);
+                let inner_max = Point::new(max.x - BODY_INSET_MM, max.y - BODY_INSET_MM);
+                if inner_min.x < inner_max.x && inner_min.y < inner_max.y {
+                    return Some((inner_min, inner_max));
+                }
+            }
+        }
+        None
+    }
+
+    fn silk_plus_segments(footprint: &FootprintDefinition) -> Vec<(Point, Point)> {
+        const SILK: &str = "F.SilkS";
+        let mut lines = Vec::new();
+        for graphic in &footprint.graphics {
+            if let Graphic::Line {
+                start, end, layer, ..
+            } = graphic
+                && layer == SILK
+            {
+                lines.push((*start, *end));
+            }
+        }
+        for i in 0..lines.len() {
+            for j in (i + 1)..lines.len() {
+                if segments_form_plus_sign(lines[i], lines[j]) {
+                    return vec![lines[i], lines[j]];
+                }
+            }
+        }
+        vec![]
+    }
+
+    fn segments_form_plus_sign(a: (Point, Point), b: (Point, Point)) -> bool {
+        let (a0, a1) = a;
+        let (b0, b1) = b;
+        let dxa = a1.x - a0.x;
+        let dya = a1.y - a0.y;
+        let dxb = b1.x - b0.x;
+        let dyb = b1.y - b0.y;
+        let ax = dxa.abs();
+        let ay = dya.abs();
+        let bx = dxb.abs();
+        let by = dyb.abs();
+        if !((ax > ay && bx < by) || (ay > ax && by < bx)) {
+            return false;
+        }
+        let denom = dxa * dyb - dya * dxb;
+        if denom.abs() < 1e-9 {
+            return false;
+        }
+        let t = ((b0.x - a0.x) * dyb - (b0.y - a0.y) * dxb) / denom;
+        let u = ((b0.x - a0.x) * dya - (b0.y - a0.y) * dxa) / denom;
+        (0.12..=0.88).contains(&t) && (0.12..=0.88).contains(&u)
+    }
+
+    fn point_in_rect(p: Point, min: Point, max: Point) -> bool {
+        p.x >= min.x && p.x <= max.x && p.y >= min.y && p.y <= max.y
+    }
+
+    fn plus_mark_hidden_under_body(footprint: &FootprintDefinition) -> bool {
+        let Some((inner_min, inner_max)) = fab_inner(footprint) else {
+            return false;
+        };
+        let segments = silk_plus_segments(footprint);
+        if segments.len() != 2 {
+            return true;
+        }
+        segments.iter().any(|(a, b)| {
+            point_in_rect(*a, inner_min, inner_max) && point_in_rect(*b, inner_min, inner_max)
+        })
+    }
+
     fn footprint_errors(part: &GeneratedPolarCap) -> Vec<String> {
         check_footprint(&part.footprint)
             .into_iter()
             .filter(|f| f.severity == FindingSeverity::Error)
             .map(|f| f.code.clone())
             .collect()
+    }
+
+    #[test]
+    fn one_thousand_microfarad_on_default_pitch_generates() -> Result<(), String> {
+        let (_, body_l, body_w) = electrolytic_land_dims(1000e-6, "16 V", "P2.5")?;
+        assert!(body_l <= 10.0 + 1e-6, "body length was {body_l}");
+        assert_eq!(body_l, body_w);
+        generate_electrolytic(1000e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        Ok(())
+    }
+
+    #[test]
+    fn every_electrolytic_plus_mark_sits_outside_the_body() -> Result<(), String> {
+        for pitch in ELECTROLYTIC_PITCHES {
+            for pinout in offered_pinouts() {
+                let part = generate_electrolytic(10e-6, "16 V", pitch, pinout.id)?;
+                assert!(
+                    !plus_mark_hidden_under_body(&part.footprint),
+                    "{}",
+                    part.generic_name
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn multi_millifarad_on_p2_0_body_not_pitch_only_small() -> Result<(), String> {
+        let err = generate_electrolytic(2.2e-3, "16 V", "P2.0", POLAR_CAP_PINOUTS[0].id);
+        assert!(
+            err.is_err(),
+            "a multi-millifarad part on P2.0 should not get a pitch-only small body"
+        );
+        let part = generate_electrolytic(2.2e-3, "16 V", "P5.0", POLAR_CAP_PINOUTS[0].id)?;
+        let (_, body_l, _) = electrolytic_land_dims(2.2e-3, "16 V", "P5.0")?;
+        assert!(body_l > 10.0, "body length was {body_l}");
+        assert!(part.parameters.contains_key("body_length_mm"));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_value_pitch_voltage_combo_refused_or_warned() {
+        assert!(
+            generate_electrolytic(4.7e-3, "16 V", "P2.0", POLAR_CAP_PINOUTS[0].id).is_err(),
+            "4.7 mF on the narrowest pitch should be refused"
+        );
     }
 
     #[test]

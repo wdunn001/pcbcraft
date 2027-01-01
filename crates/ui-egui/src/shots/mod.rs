@@ -8,17 +8,29 @@
 //! # Dependencies
 //! - crates/ui-egui/src/lib.rs (`App::show`)
 //! - crates/ui-egui/src/e2e_session.rs (`private_config`, `session_with`)
+//! - docs/shots/catalog.toml
 //!
 //! # Do not
 //! - Read the user's real settings folder or library paths; callers use `shot_app`.
 //! - Pull this module into default builds; gate it with the `shots` feature.
 
-#[cfg(test)]
 mod catalog;
+mod gates;
+mod hashes;
+mod run;
+mod runner;
+
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod docs;
 #[cfg(test)]
+mod site_catalog;
+#[cfg(test)]
 mod swatch_page;
+
+pub use catalog::{Shot, parse_catalog};
+pub use run::run_cli;
 
 use super::App;
 use egui::Vec2;
@@ -74,17 +86,12 @@ pub fn shot_app() -> Result<(App, std::path::PathBuf), String> {
         App::create_with_recovery(shared, crate::Preferences::default(), None, None, None);
     app.recent_designs.clear();
     app.preferences.offer_tours = false;
-    // A first launch card would cover the canvas in every shot.
     app.tour.set_unprompted_offers(false);
     app.refresh();
     Ok((app, folder))
 }
 
 /// Render `app` at `size` in points and `pixels_per_point` until the frame is stable.
-///
-/// # Rules
-/// - Steps with a fixed dt of 1/60 s; fails after 120 frames without a matching pair.
-/// - Keeps texture deltas through the harness (unlike headless story `frame`).
 pub fn render_shot(app: &mut App, size: Vec2, pixels_per_point: f32) -> Result<RgbaImage, String> {
     let renderer = record_renderer_from_fresh_state()?;
     let mut harness = Harness::builder()

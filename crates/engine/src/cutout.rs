@@ -239,6 +239,20 @@ fn path(points: Vec<Point>, mut arcs: Vec<Option<Point>>) -> CutoutShape {
 }
 
 fn add(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Error> {
+    push(p, next, cutout_shape(params)?)
+}
+
+/// The cut-out `board.cutout.add` would make from `params`, without adding it
+/// or checking that it fits the board.
+///
+/// Why: a tool previews the same shape the command cuts.
+///
+/// # Rules
+/// - Pure: nothing is changed.
+///
+/// # Errors
+/// Refuses parameters that name no shape, or sizes the shape cannot take.
+pub fn cutout_shape(params: &Value) -> Result<CutoutShape, Error> {
     let a: Add = parse(params)?;
     let shape = match (&a.kind, a.points, a.center) {
         (None, None, Some(center)) => CutoutShape::Circle {
@@ -280,7 +294,7 @@ fn add(p: &mut Project, next: &mut Id, params: &Value) -> Result<Value, Error> {
             ));
         }
     };
-    push(p, next, shape)
+    Ok(shape)
 }
 
 /// One drawn segment: its ends and, for an arc, the point it passes through.

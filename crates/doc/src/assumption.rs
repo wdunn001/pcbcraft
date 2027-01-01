@@ -5,13 +5,14 @@
 //! - Verified state is computed: a record is verified only while the live field
 //!   value equals `verified_value`.
 //! - Stale records drop when their object id or library name is gone.
+//! - Engine verify and remove refuse the agent actor; other session actors are accepted.
 //!
 //! # Dependencies
 //! - crates/doc/src/lib.rs (`Project`, `Component`)
 //! - crates/library/src/pin_pad_map.rs (`PinPadMap`)
 //!
 //! # Do not
-//! - Store verification without an app-person verify command in the engine.
+//! - Let the agent actor verify or remove assumptions in the engine.
 
 use crate::{Component, Id, Project};
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,7 @@ pub enum AssumptionField {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AssumptionAuthor {
-    /// Recorded from the app person or default session actor.
+    /// Recorded when assumption.add runs under any session actor except the agent.
     Person,
     /// Recorded from the agent actor on add.
     Assistant,
@@ -109,7 +110,7 @@ pub struct AssumptionRecord {
     /// Optional document page in the source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
-    /// Note from the app person on verify, when set.
+    /// Optional note from a successful verify command, when set.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub verify_note: String,
     /// Field value snapshot from the last successful verify.
