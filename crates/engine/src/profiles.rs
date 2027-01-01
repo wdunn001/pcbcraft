@@ -7,6 +7,7 @@
 //! # Rules
 //! - `profile_apply` mutates the project unless `dry_run` is true; failures roll back.
 //! - Resolution order for an id is project library, user folder, then [`BUILT_INS`].
+//! - `rules.profile_add` TOML is at most [`MAX_EMBEDDED_TOML`] bytes, same as library validation.
 //!
 //! # Dependencies
 //! - crates/engine/profiles/
@@ -17,13 +18,13 @@
 use crate::user_config::UserConfig;
 use pcbcraft_doc::{DiffPair, Id, NetClass, NetPairRule, RuleArea, RuleForbid, RuleRegion};
 use pcbcraft_doc::{
-    INTERFACE_PROFILE_RECORD_KIND, InterfaceProfileDocument, InterfaceProfileEntry, NetClassSpec,
-    Project, collect_unsupported, companion_plan,
+    INTERFACE_PROFILE_RECORD_KIND, InterfaceProfileDocument, InterfaceProfileEntry,
+    MAX_EMBEDDED_TOML, NetClassSpec, Project, collect_unsupported, companion_plan,
 };
 use pcbcraft_io::{
     interface_profile_content_hash, interface_profile_from_toml, interface_profile_to_toml,
 };
-use pcbcraft_rules::{pair_leg_matches_net, profile_leg_matches_net};
+use pcbcraft_rules::profile_leg_matches_net;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +32,6 @@ use std::path::{Path, PathBuf};
 
 const MAX_PROFILE_ID: usize = 64;
 const MAX_PATH: usize = 4096;
-const MAX_PROFILE_ADD_TEXT: usize = 1024 * 1024;
 
 /// One compiled-in profile body and its stable id slug.
 pub struct BuiltInProfile {
@@ -138,12 +138,21 @@ fn resolve_profile_by_id(
     {
         return Ok((entry.toml.clone(), "project".into()));
     }
+    match user_profile_text(config, id) {
+        Ok(text) => return Ok((text, "user".into())),
+        Err(e) if e == format!("duplicate user profile {id}") => return Err(e),
+        Err(_) => {}
+    }
     if let Ok(dir) = user_profiles_dir(config) {
-        let path = dir.join(format!("{id}.toml"));
-        if path.is_file() {
+        let by_stem = dir.join(format!("{id}.toml"));
+        if by_stem.is_file() {
             let text =
-                read_profile_file(&path).map_err(|e| format!("read user profile {id}: {e}"))?;
-            return Ok((text, "user".into()));
+                read_profile_file(&by_stem).map_err(|e| format!("read user profile {id}: {e}"))?;
+            let doc = interface_profile_from_toml(&text)
+                .map_err(|e| format!("parse user profile {id}: {e}"))?;
+            if doc.profile.id == id {
+                return Ok((text, "user".into()));
+            }
         }
     }
     let builtin = BUILT_INS
@@ -221,10 +230,10 @@ enum PairOverrideApply {
 fn pair_override_apply(leg_a: &str, leg_b: &str, names: &[String]) -> PairOverrideApply {
     let touches_a = names
         .iter()
-        .any(|n| n == leg_a || pair_leg_matches_net(leg_a, n));
+        .any(|n| n == leg_a || profile_leg_matches_net(leg_a, n));
     let touches_b = names
         .iter()
-        .any(|n| n == leg_b || pair_leg_matches_net(leg_b, n));
+        .any(|n| n == leg_b || profile_leg_matches_net(leg_b, n));
     if !touches_a && !touches_b {
         return PairOverrideApply::Skip;
     }
@@ -311,10 +320,10 @@ fn pair_matches(
             if let Some(names) = nets_override
                 && !names
                     .iter()
-                    .any(|n| n == &pair.net_p || pair_leg_matches_net(&pair.net_p, n))
+                    .any(|n| n == &pair.net_p || profile_leg_matches_net(&pair.net_p, n))
                 && !names
                     .iter()
-                    .any(|n| n == &pair.net_n || pair_leg_matches_net(&pair.net_n, n))
+                    .any(|n| n == &pair.net_n || profile_leg_matches_net(&pair.net_n, n))
             {
                 return None;
             }
@@ -322,7 +331,7 @@ fn pair_matches(
                 .into_iter()
                 .filter(|name| {
                     if let Some(names) = nets_override {
-                        names.iter().any(|n| n == *name || pair_leg_matches_net(name, n))
+                        names.iter().any(|n| n == *name || profile_leg_matches_net(name, n))
                     } else {
                         true
                     }
@@ -490,7 +499,13 @@ fn profile_list_row(doc: &InterfaceProfileDocument, origin: &str) -> Value {
     row
 }
 
-fn user_profile_entries(config: &UserConfig) -> (Vec<(String, String)>, Vec<String>) {
+struct LoadedUserProfile {
+    id: String,
+    text: String,
+}
+
+/// Every valid TOML file in the user interface-profiles folder, keyed by id inside the file.
+fn load_user_profiles(config: &UserConfig) -> (Vec<LoadedUserProfile>, Vec<String>) {
     let mut out = Vec::new();
     let mut skipped = Vec::new();
     let Ok(dir) = user_profiles_dir(config) else {
@@ -507,25 +522,90 @@ fn user_profile_entries(config: &UserConfig) -> (Vec<(String, String)>, Vec<Stri
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        if validate_profile_id(stem).is_err() {
-            continue;
-        }
         match read_profile_file(&path) {
-            Ok(text) => out.push((stem.to_owned(), text)),
-            Err(message) => skipped.push(format!("{stem}: {message}")),
+            Ok(text) => {
+                let Ok(doc) = interface_profile_from_toml(&text) else {
+                    continue;
+                };
+                let id = doc.profile.id.clone();
+                if validate_profile_id(&id).is_err() {
+                    continue;
+                }
+                out.push(LoadedUserProfile { id, text });
+            }
+            Err(message) => {
+                if validate_profile_id(stem).is_ok() {
+                    skipped.push(format!("{stem}: {message}"));
+                }
+            }
         }
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by(|a, b| a.id.cmp(&b.id));
     skipped.sort();
     (out, skipped)
 }
 
+fn duplicate_user_profile_ids(profiles: &[LoadedUserProfile]) -> BTreeSet<String> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for profile in profiles {
+        *counts.entry(profile.id.clone()).or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn user_profile_text(config: &UserConfig, id: &str) -> Result<String, String> {
+    let (profiles, _) = load_user_profiles(config);
+    let loaded: Vec<&LoadedUserProfile> =
+        profiles.iter().filter(|profile| profile.id == id).collect();
+    match loaded.len() {
+        0 => Err(format!("no user profile {id}")),
+        1 => Ok(loaded[0].text.clone()),
+        _ => Err(format!("duplicate user profile {id}")),
+    }
+}
+
+/// True when `{id}.toml` exists in the user folder but cannot be read or parsed, so the
+/// built-in with the same id must not be listed or returned.
+fn user_stem_blocks_builtin(config: &UserConfig, id: &str) -> bool {
+    let Ok(dir) = user_profiles_dir(config) else {
+        return false;
+    };
+    let stem = dir.join(format!("{id}.toml"));
+    if !stem.is_file() {
+        return false;
+    }
+    match read_profile_file(&stem) {
+        Err(_) => true,
+        Ok(text) => interface_profile_from_toml(&text).is_err(),
+    }
+}
+
 /// Lists built-in, user folder and project library profiles with metadata and counts.
 ///
-/// User folder files over 8 MiB are left out of `profiles` and named in `skipped`.
+/// User folder files whose id appears more than once, and built-in ids shadowed by a
+/// broken `{id}.toml` in the user folder, are omitted from `profiles` and named in
+/// `duplicate_ids`. User folder files over 8 MiB are left out of `profiles` and named in
+/// `skipped`.
 pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
+    let (user_loaded, skipped) = load_user_profiles(config);
+    let duplicate_ids: BTreeSet<String> = duplicate_user_profile_ids(&user_loaded);
+    let mut omitted_ids: BTreeSet<String> = duplicate_ids.clone();
+    for builtin in BUILT_INS {
+        if user_stem_blocks_builtin(config, builtin.id) {
+            omitted_ids.insert(builtin.id.to_owned());
+        }
+    }
+    let mut duplicate_list: Vec<String> = omitted_ids.iter().cloned().collect();
+    duplicate_list.sort();
     let mut by_id: BTreeMap<String, (String, String)> = BTreeMap::new();
     for builtin in BUILT_INS {
+        if omitted_ids.contains(builtin.id) {
+            continue;
+        }
         if let Ok(doc) = interface_profile_from_toml(builtin.toml) {
             by_id.insert(
                 doc.profile.id.clone(),
@@ -533,9 +613,11 @@ pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
             );
         }
     }
-    let (user_entries, skipped) = user_profile_entries(config);
-    for (id, text) in user_entries {
-        by_id.insert(id, ("user".into(), text));
+    for profile in user_loaded {
+        if duplicate_ids.contains(&profile.id) {
+            continue;
+        }
+        by_id.insert(profile.id, ("user".into(), profile.text));
     }
     for entry in &p.library.interface_profiles {
         by_id.insert(entry.id.clone(), ("project".into(), entry.toml.clone()));
@@ -547,7 +629,11 @@ pub fn profile_list(p: &Project, config: &UserConfig) -> Value {
             Some(profile_list_row(&doc, &origin))
         })
         .collect();
-    json!({"profiles": profiles, "skipped": skipped})
+    json!({
+        "profiles": profiles,
+        "duplicate_ids": duplicate_list,
+        "skipped": skipped,
+    })
 }
 
 fn profile_is_builtin(id: &str) -> bool {
@@ -584,8 +670,10 @@ pub struct ProfileAddParams {
 pub fn profile_add(p: &mut Project, params: &Value) -> Result<Value, String> {
     let a: ProfileAddParams = serde_json::from_value(params.clone())
         .map_err(|e| format!("profile add parameters: {e}"))?;
-    if a.toml.is_empty() || a.toml.len() > MAX_PROFILE_ADD_TEXT {
-        return Err("profile text must be 1 to 1048576 bytes".into());
+    if a.toml.is_empty() || a.toml.len() > MAX_EMBEDDED_TOML {
+        return Err(format!(
+            "profile text must be 1 to {MAX_EMBEDDED_TOML} bytes"
+        ));
     }
     let doc = interface_profile_from_toml(&a.toml)?;
     let id = doc.profile.id.clone();
@@ -884,13 +972,24 @@ pub fn profile_apply(
     if a.dry_run {
         return Ok(json!({"dry_run": true, "plan": plan}));
     }
-    if override_slice.is_some() {
-        let matched: usize = doc
+    if let Some(names) = override_slice {
+        let class_matched = doc
             .net_class
             .iter()
-            .map(|class| resolve_nets_for_class(p, class, override_slice).0.len())
-            .sum();
-        if matched == 0 {
+            .any(|class| !resolve_nets_for_class(p, class, Some(names)).0.is_empty());
+        let pair_matched = doc.pair.iter().any(|pair| {
+            matches!(
+                pair_override_apply(&pair.net_p, &pair.net_n, names),
+                PairOverrideApply::Run
+            )
+        });
+        let pair_rule_matched = doc.pair_rule.iter().any(|rule| {
+            matches!(
+                pair_override_apply(&rule.net_a, &rule.net_b, names),
+                PairOverrideApply::Run
+            )
+        });
+        if !class_matched && !pair_matched && !pair_rule_matched {
             return Err("no selected nets match this profile".into());
         }
     }

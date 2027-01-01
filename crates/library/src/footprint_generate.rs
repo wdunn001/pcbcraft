@@ -5,6 +5,7 @@
 //! - Density follows IPC-7351B levels on [`LandPatternDensity`].
 //! - `generate_footprint` validates the result before returning.
 //! - Leaded and no lead packages are laid out in crates/library/src/footprint_generate/leaded.rs.
+//! - Courtyard growth for generators lives in crates/library/src/footprint_generate/courtyard.rs.
 //!
 //! # Dependencies
 //! - crates/library/src/lib.rs [`FootprintDefinition`], [`FootprintPad`], [`Graphic`]
@@ -13,7 +14,10 @@ use crate::{Drill, FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
 use serde::{Deserialize, Serialize};
 
+mod courtyard;
 mod leaded;
+
+pub(crate) use courtyard::expand_courtyard_to_fit;
 
 const COURTYARD_LAYER: &str = "pcbcraft.courtyard";
 const SILK_LAYER: &str = "F.SilkS";

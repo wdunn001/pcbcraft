@@ -308,12 +308,25 @@ pub fn resolve_mill_tool(
     })
 }
 
-/// Lists tool ids for a drill artifact: explicit `tool_ids` or every bit on the profile.
+/// Lists tool ids for a drill artifact: explicit `tool_ids` or drill and end mill tools on the profile.
+///
+/// # Rules
+/// Tool ids on the profile use a `drill-`, `mill-` or `end-` prefix for bits suited to drilling.
+/// Isolation V-bits use an `iso-` prefix and are left out of the default set.
+///
+/// # Do not
+/// Accept `tool_id`; drill jobs name `tool_ids` only.
 pub fn drill_tool_ids_from_settings(
     settings: &Value,
     profile: &MachineProfile,
 ) -> Result<Vec<String>, String> {
-    if let Some(arr) = settings.get("tool_ids").and_then(Value::as_array) {
+    if settings.get("tool_id").is_some() {
+        return Err("drill settings use tool_ids, not tool_id".into());
+    }
+    if let Some(v) = settings.get("tool_ids") {
+        let arr = v
+            .as_array()
+            .ok_or_else(|| "tool_ids must be an array".to_string())?;
         if arr.is_empty() || arr.len() > 16 {
             return Err("tool_ids must list 1 to 16 drill bits".into());
         }
@@ -327,13 +340,29 @@ pub fn drill_tool_ids_from_settings(
         }
         return Ok(out);
     }
-    if profile.mill.tool.is_empty() {
+    let ids: Vec<String> = profile
+        .mill
+        .tool
+        .iter()
+        .filter(|t| mill_tool_drill_or_end_mill(&t.id))
+        .map(|t| t.id.clone())
+        .collect();
+    if ids.is_empty() {
+        let reason = if profile.mill.tool.is_empty() {
+            "has no tools".to_string()
+        } else {
+            "has no drill or end mill tools".to_string()
+        };
         return Err(format!(
-            "profile {} has no tools; list tool_ids in artifact settings",
+            "profile {} {reason}; list tool_ids in artifact settings",
             profile.id
         ));
     }
-    Ok(profile.mill.tool.iter().map(|t| t.id.clone()).collect())
+    Ok(ids)
+}
+
+fn mill_tool_drill_or_end_mill(id: &str) -> bool {
+    id.starts_with("drill-") || id.starts_with("mill-") || id.starts_with("end-")
 }
 
 /// RPM for a drill or outline writer from a spindle percent and mill profile.
@@ -475,9 +504,9 @@ fn comment_marks_no_drill_holes(text: &str) -> bool {
 /// # Rules
 /// - Header is required. Header numbers come from the following body.
 /// - Drop preamble, `M2`, `M5`, `M400`. Add the profile lines.
-/// - Refuse `G2`, `G3`, `G91`, `M0`, `M6`, `M3` with no speed.
+/// - Refuse `G2`, `G3`, `G91`, `M0`, `M6`, `M3` or `M03` with no speed.
 /// - Refuse X or Y outside `[0, work]`. Refuse Z past work height.
-/// - Refuse spindle percent outside the profile. Refuse when no `M3` line appears.
+/// - Refuse spindle percent outside the profile. Refuse when no `M3` or `M03` line appears.
 /// - Empty drill from `cam_drill` refuses with `NO_DRILL_HOLES_MSG` instead of the spindle text.
 /// - Count every returned line.
 /// # Dependencies
@@ -542,7 +571,7 @@ pub fn snapmaker_finalize(input: &str, s: &SnapmakerSettings) -> Result<String, 
                     "tool change on line {line_no}: write one file per tool"
                 ));
             }
-            "M3" => {
+            "M3" | "M03" => {
                 spindle_started = true;
                 let spindle = if let Some(p) = word(line, 'P') {
                     Spindle::Percent(p.round().clamp(0.0, 255.0) as u8)
@@ -668,4 +697,42 @@ pub fn snapmaker_files(
         .into_iter()
         .map(|(name, text)| Ok((name, snapmaker_finalize(&text, s)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod drill_tool_ids_tests {
+    use super::*;
+    use crate::machine_profile::builtin_machine_profile;
+
+    const A350T: &str = "snapmaker-2-a350t-200w-cnc";
+
+    #[test]
+    fn default_tool_ids_keep_drill_bits_not_isolation_v_bits() -> Result<(), String> {
+        let profile = builtin_machine_profile(A350T)?;
+        let ids = drill_tool_ids_from_settings(&serde_json::json!({}), &profile)?;
+        assert_eq!(ids, vec!["drill-0.8".to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn drill_settings_refuse_tool_id_key() -> Result<(), String> {
+        let profile = builtin_machine_profile(A350T)?;
+        let err =
+            drill_tool_ids_from_settings(&serde_json::json!({"tool_id": "drill-0.8"}), &profile)
+                .err()
+                .ok_or("expected refusal")?;
+        assert!(err.contains("tool_ids"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn drill_settings_refuse_non_array_tool_ids() -> Result<(), String> {
+        let profile = builtin_machine_profile(A350T)?;
+        let err =
+            drill_tool_ids_from_settings(&serde_json::json!({"tool_ids": "drill-0.8"}), &profile)
+                .err()
+                .ok_or("expected refusal")?;
+        assert!(err.contains("array"), "{err}");
+        Ok(())
+    }
 }

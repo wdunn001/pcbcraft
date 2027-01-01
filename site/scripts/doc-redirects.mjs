@@ -57,13 +57,29 @@ export const allDocRedirects = {
   ...contributingDocRedirects,
 };
 
-/** Astro redirect keys and targets, with leading slashes and the docs prefix. */
+/**
+ * Astro redirect map. Source keys are under `/docs/` without `base`; Astro prefixes `base` when
+ * matching. Destinations are the final browser paths, so they include `base` when it is not `/`.
+ */
 export function astroDocRedirects(base = '/') {
   const prefix = base === '/' ? '' : base.replace(/\/$/, '');
   const out = {};
   for (const [from, to] of Object.entries(allDocRedirects)) {
     const dest = to === '' ? `${prefix}/docs/` : `${prefix}/docs/${to}`;
-    out[`${prefix}/docs/${from}`] = dest;
+    out[`/docs/${from}`] = dest;
   }
   return out;
+}
+
+/** Public URL path for a redirect source after Astro applies `base`. */
+export function astroDocRedirectPublicPath(base, sourceKey) {
+  if (base === '/') return sourceKey;
+  return `${base.replace(/\/$/, '')}${sourceKey}`;
+}
+
+/** Relative path under `dist/` for a built redirect source page (matches `check-links.mjs`). */
+export function astroDocRedirectDistRel(base, sourceKey) {
+  const from = astroDocRedirectPublicPath(base, sourceKey);
+  const rel = from.startsWith(base) ? from.slice(base.length) : from.replace(/^\//, '');
+  return rel.endsWith('.html') ? rel : `${rel}index.html`;
 }

@@ -14,15 +14,25 @@
 //!   `same_net_plane` also asks that the pour under all of a net's tracks, on every layer,
 //!   belongs to one ground net.
 //! - When a reference pour cannot be computed, the check refuses once with a plain message.
+//! - A stitching via suggestion stays inside the board, on ground pour when possible, and keeps
+//!   clearance to tracks, pads, vias and holes of other nets. Filled zone pours of other nets are
+//!   not obstacles; a refill would knock out clearance around the new via.
+//! - When no candidate clears, the stitch marker is omitted.
 //!
-//! Dependencies: `pcbcraft_doc::zone_fill`, `super::inside`, stackup rows on the board.
-use super::{Finding, FindingMarkers, inside};
+//! Dependencies: `pcbcraft_doc::zone_fill`, `super::inside`, `super::copper`, `super::point_to_copper`,
+//! stackup rows on the board.
+use super::{Finding, FindingMarkers, copper, inside, point_to_copper};
 use pcbcraft_doc::{Id, Layer, Project, Track};
 use pcbcraft_geom::Point;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Sample spacing along a track centreline, in millimetres.
 const SAMPLE_SPACING_MM: f64 = 0.25;
+
+/// Fallback stitch via diameter when the board names none yet, in millimetres.
+const DEFAULT_STITCH_VIA_DIAMETER_MM: f64 = 0.8;
+
+const STITCH_CLEARANCE_SLACK_MM: f64 = 1e-6;
 
 type Rings = (Vec<Point>, Vec<Vec<Point>>);
 
@@ -246,17 +256,15 @@ pub(crate) fn return_path_findings(project: &Project) -> Vec<Finding> {
                 ),
                 objects: vec![via.id],
                 hint: Some("Add a ground via beside the layer change, or keep the track over solid ground.".into()),
-                markers: {
-                    let p = stitch_suggestion(
+                markers: FindingMarkers {
+                    stitch_mm: stitch_suggestion(
                         project,
                         via.position,
                         &ground,
                         project.stitch_distance_mm,
-                    );
-                    FindingMarkers {
-                        stitch_mm: Some([p.x, p.y]),
-                        ..FindingMarkers::default()
-                    }
+                    )
+                    .map(|p| [p.x, p.y]),
+                    ..FindingMarkers::default()
                 },
             });
         }
@@ -421,13 +429,68 @@ fn gap_marker(at: Point) -> FindingMarkers {
 }
 
 /// A point on the board where a ground via would satisfy the stitching distance.
-fn stitch_suggestion(project: &Project, at: Point, ground: &BTreeSet<Id>, radius: f64) -> Point {
+fn stitch_suggestion(
+    project: &Project,
+    at: Point,
+    ground: &BTreeSet<Id>,
+    radius: f64,
+) -> Option<Point> {
+    let stitch_radius = stitch_via_radius(project, ground);
+    let ground_net = ground.iter().next().copied().unwrap_or(0);
+    let acceptable = |p: Point| {
+        project.board_contains(p)
+            && stitch_point_clear(project, p, ground_net, stitch_radius, ground)
+    };
     if let Some(p) = stitch_toward_nearest_ground_via(&project.board.vias, at, ground, radius)
-        && project.board_contains(p)
+        && acceptable(p)
     {
-        return p;
+        return Some(p);
     }
-    stitch_on_board_near_ground_pour(project, at, ground, radius)
+    stitch_on_board_near_ground_pour(project, at, ground, radius, acceptable)
+}
+
+fn stitch_via_radius(project: &Project, ground: &BTreeSet<Id>) -> f64 {
+    if let Some(via) = project.board.vias.iter().find(|v| ground.contains(&v.net)) {
+        return via.diameter / 2.0;
+    }
+    for net in ground {
+        if let Some(class) = project.net_class(*net)
+            && let Some(diameter) = class.via_diameter
+        {
+            return diameter / 2.0;
+        }
+    }
+    DEFAULT_STITCH_VIA_DIAMETER_MM / 2.0
+}
+
+/// True when a ground via centred here would keep required clearance to every other net.
+fn stitch_point_clear(
+    project: &Project,
+    point: Point,
+    ground_net: Id,
+    stitch_radius: f64,
+    ground: &BTreeSet<Id>,
+) -> bool {
+    for item in copper(project) {
+        if ground.contains(&item.net) {
+            continue;
+        }
+        if project
+            .board
+            .zones
+            .iter()
+            .any(|zone| zone.filled && zone.id == item.id)
+        {
+            continue;
+        }
+        let required = project
+            .required_clearance_at(ground_net, item.net, point, point, item.layer, item.layer)
+            .max(item.clearance.unwrap_or(0.0));
+        if point_to_copper(&item, point) - stitch_radius + STITCH_CLEARANCE_SLACK_MM < required {
+            return false;
+        }
+    }
+    true
 }
 
 /// Step from the layer change toward the nearest existing ground via, when one exists.
@@ -472,47 +535,31 @@ fn stitch_on_board_near_ground_pour(
     at: Point,
     ground: &BTreeSet<Id>,
     radius: f64,
-) -> Point {
+    acceptable: impl Fn(Point) -> bool,
+) -> Option<Point> {
     const STEPS: usize = 16;
     for i in 0..STEPS {
         let angle = i as f64 / STEPS as f64 * std::f64::consts::TAU;
         let p = Point::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
-        if project.board_contains(p) && ground_pour_covers(project, p, ground) {
-            return p;
+        if acceptable(p) && ground_pour_covers(project, p, ground) {
+            return Some(p);
         }
     }
     for i in 0..STEPS {
         let angle = i as f64 / STEPS as f64 * std::f64::consts::TAU;
         let p = Point::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
-        if project.board_contains(p) {
-            return p;
+        if acceptable(p) {
+            return Some(p);
         }
     }
-    clamp_into_board(project, at)
-}
-
-fn clamp_into_board(project: &Project, at: Point) -> Point {
-    if project.board_contains(at) {
-        return at;
-    }
-    match &project.board.outline {
-        Some(_) => {
-            let ring = project
-                .board
-                .edge_ring(pcbcraft_doc::VALIDATION_CHORD_ERROR);
-            let (sx, sy) = ring.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
-            let n = ring.len().max(1) as f64;
-            let centre = Point::new(sx / n, sy / n);
-            if project.board_contains(centre) {
-                return centre;
-            }
-            at
+    for i in 0..STEPS * 4 {
+        let angle = i as f64 / (STEPS * 4) as f64 * std::f64::consts::TAU;
+        let p = Point::new(at.x + radius * angle.cos(), at.y + radius * angle.sin());
+        if acceptable(p) {
+            return Some(p);
         }
-        None => Point::new(
-            at.x.clamp(0.0, project.board.width),
-            at.y.clamp(0.0, project.board.height),
-        ),
     }
+    None
 }
 
 #[cfg(test)]
@@ -1013,6 +1060,244 @@ mod tests {
         assert!(
             ground_pour_covers(&p, at, &BTreeSet::from([1])),
             "suggestion lands on ground pour copper"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stitch_suggestion_keeps_clearance_to_copper_of_other_nets() -> Result<(), String> {
+        use crate::{copper, point_to_copper};
+
+        let mut p = two_layer_board_with_ground_pour();
+        p.board.tracks.push(Track {
+            id: 21,
+            net: 2,
+            start: Point::new(10.0, 10.0),
+            end: Point::new(20.0, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 22,
+            net: 2,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(30.0, 10.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.vias.push(Via {
+            id: 30,
+            net: 2,
+            position: Point::new(20.0, 10.0),
+            diameter: 0.8,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 23,
+            net: 2,
+            start: Point::new(21.5, 10.0),
+            end: Point::new(23.5, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let stitch = return_path_findings(&p)
+            .into_iter()
+            .find(|f| f.message.contains("stitching via"))
+            .ok_or("missing stitch finding")?;
+        let [x, y] = stitch.markers.stitch_mm.ok_or("stitch_mm on the finding")?;
+        let at = Point::new(x, y);
+        let ground: BTreeSet<Id> = BTreeSet::from([1]);
+        let stitch_radius = stitch_via_radius(&p, &ground);
+        for item in copper(&p) {
+            if item.net == 2 {
+                let required = p
+                    .required_clearance_at(1, item.net, at, at, item.layer, item.layer)
+                    .max(item.clearance.unwrap_or(0.0));
+                let gap = point_to_copper(&item, at) - stitch_radius;
+                assert!(
+                    gap + STITCH_CLEARANCE_SLACK_MM >= required,
+                    "suggestion ({x:.2}, {y:.2}) is only {gap:.3} mm from net 2 copper, need {required:.3} mm"
+                );
+            }
+        }
+        assert!(
+            (x - 22.0).abs() > 0.4 || (y - 10.0).abs() > 0.4,
+            "should not sit on the blocked eastward point, got ({x:.2}, {y:.2})"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn stitch_suggestion_ignores_filled_pour_on_another_net() -> Result<(), String> {
+        use crate::{copper, point_to_copper};
+
+        let mut p = two_layer_board_with_ground_pour();
+        p.nets.push(Net {
+            id: 3,
+            name: "VCC".into(),
+            ..Default::default()
+        });
+        p.board.zones.push(CopperZone {
+            id: 11,
+            net: 3,
+            layer: Layer::Front,
+            outline: square(0.0, 0.0, 40.0, 40.0),
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            pour: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 21,
+            net: 2,
+            start: Point::new(10.0, 10.0),
+            end: Point::new(20.0, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 22,
+            net: 2,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(30.0, 10.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.vias.push(Via {
+            id: 30,
+            net: 2,
+            position: Point::new(20.0, 10.0),
+            diameter: 0.8,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        p.validate()?;
+        let stitch = return_path_findings(&p)
+            .into_iter()
+            .find(|f| f.message.contains("stitching via"))
+            .ok_or("missing stitch finding")?;
+        let [x, y] = stitch.markers.stitch_mm.ok_or("stitch_mm on the finding")?;
+        let dist = Point::new(x, y).distance(Point::new(20.0, 10.0));
+        assert!(
+            dist > 1.0,
+            "suggestion should sit away from the signal via, got ({x:.2}, {y:.2})"
+        );
+        let at = Point::new(x, y);
+        let ground: BTreeSet<Id> = BTreeSet::from([1]);
+        let stitch_radius = stitch_via_radius(&p, &ground);
+        for item in copper(&p) {
+            if item.net != 2 {
+                continue;
+            }
+            if p.board
+                .zones
+                .iter()
+                .any(|zone| zone.filled && zone.id == item.id)
+            {
+                continue;
+            }
+            let required = p
+                .required_clearance_at(1, item.net, at, at, item.layer, item.layer)
+                .max(item.clearance.unwrap_or(0.0));
+            let gap = point_to_copper(&item, at) - stitch_radius;
+            assert!(
+                gap + STITCH_CLEARANCE_SLACK_MM >= required,
+                "suggestion ({x:.2}, {y:.2}) is only {gap:.3} mm from net 2 copper, need {required:.3} mm"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stitch_finding_omits_marker_when_no_point_clears() -> Result<(), String> {
+        let mut p = two_layer_board_with_ground_pour();
+        p.board.tracks.push(Track {
+            id: 21,
+            net: 2,
+            start: Point::new(10.0, 10.0),
+            end: Point::new(20.0, 10.0),
+            width: 0.25,
+            layer: Layer::Front,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.tracks.push(Track {
+            id: 22,
+            net: 2,
+            start: Point::new(20.0, 10.0),
+            end: Point::new(30.0, 10.0),
+            width: 0.25,
+            layer: Layer::Back,
+            arc: None,
+            preserved: Default::default(),
+        });
+        p.board.vias.push(Via {
+            id: 30,
+            net: 2,
+            position: Point::new(20.0, 10.0),
+            diameter: 0.8,
+            drill: 0.4,
+            from_layer: None,
+            to_layer: None,
+            covering: None,
+            backdrill: Default::default(),
+            covering_bottom: Default::default(),
+            preserved: Default::default(),
+        });
+        // Block each stitch sample on the stitching circle without exceeding pour fill limits.
+        let at = Point::new(20.0, 10.0);
+        let radius = p.stitch_distance_mm;
+        const STEPS: usize = 16;
+        let mut track_id = 100;
+        for i in 0..STEPS * 4 {
+            let angle = i as f64 / (STEPS * 4) as f64 * std::f64::consts::TAU;
+            let cx = at.x + radius * angle.cos();
+            let cy = at.y + radius * angle.sin();
+            for layer in [Layer::Back, Layer::Front] {
+                p.board.tracks.push(Track {
+                    id: track_id,
+                    net: 2,
+                    start: Point::new(cx - 0.25, cy),
+                    end: Point::new(cx + 0.25, cy),
+                    width: 0.6,
+                    layer,
+                    arc: None,
+                    preserved: Default::default(),
+                });
+                track_id += 1;
+            }
+        }
+        p.validate()?;
+        let stitch = return_path_findings(&p)
+            .into_iter()
+            .find(|f| f.message.contains("stitching via"))
+            .ok_or("missing stitch finding")?;
+        assert!(
+            stitch.markers.stitch_mm.is_none(),
+            "no suggestion when every candidate violates clearance"
         );
         Ok(())
     }

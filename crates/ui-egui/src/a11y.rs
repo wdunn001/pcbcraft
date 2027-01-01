@@ -176,7 +176,7 @@ pub(crate) fn paint_focus_ring(ctx: &Context, color: Color32) {
         );
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "shots"))]
 pub(crate) mod audit {
     use super::*;
     use egui::accesskit::Role;

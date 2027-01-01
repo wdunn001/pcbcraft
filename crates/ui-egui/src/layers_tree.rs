@@ -335,7 +335,7 @@ impl TreeView {
     pub(crate) fn reveal_row(&mut self, key: &str) {
         self.scroll_to = Some(key.to_owned());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "shots"))]
     /// Put the keyboard cursor and focus on the row with this key, as if it
     /// had been reached with the arrow keys.
     pub(crate) fn focus_row(&mut self, key: &str) {
@@ -4096,6 +4096,25 @@ fn typeahead_in_progress(view: &TreeView, now: f64) -> bool {
     !view.typeahead.is_empty() && now - view.typeahead_at <= TYPEAHEAD_SECONDS
 }
 
+/// Add text from this frame to the type-ahead buffer.
+///
+/// A repeated single letter leaves the buffer at one character so the next
+/// match cycles through rows that share that prefix.
+fn push_typeahead(view: &mut TreeView, now: f64, typed: &str) {
+    if typed.is_empty() {
+        return;
+    }
+    if now - view.typeahead_at > TYPEAHEAD_SECONDS {
+        view.typeahead.clear();
+    }
+    if typed.chars().count() == 1 && view.typeahead == typed {
+        view.typeahead_at = now;
+        return;
+    }
+    view.typeahead.push_str(typed);
+    view.typeahead_at = now;
+}
+
 /// Drop text events that duplicate a shortcut key already handled this frame.
 fn drop_text_events(ui: &mut Ui, text: &str) {
     let want = text.to_lowercase();
@@ -4273,11 +4292,7 @@ fn keyboard(
     if typed.is_empty() {
         return;
     }
-    if now - view.typeahead_at > TYPEAHEAD_SECONDS {
-        view.typeahead.clear();
-    }
-    view.typeahead.push_str(&typed);
-    view.typeahead_at = now;
+    push_typeahead(view, now, &typed);
     if let Some(index) = typeahead_row(all, current, &view.typeahead) {
         go(view, index);
     }
@@ -5156,6 +5171,73 @@ mod tests {
         assert_eq!(typeahead_row(&rows, 0, "b"), Some(1));
         assert_eq!(typeahead_row(&rows, 1, "b"), Some(2));
         assert_eq!(typeahead_row(&rows, 2, "b"), Some(1));
+    }
+
+    #[test]
+    fn a_repeated_letter_cycles_without_lengthening_the_prefix() -> Result<(), String> {
+        let rows = vec![
+            Row {
+                key: "a".into(),
+                depth: 0,
+                level: 0,
+                kind: RowKind::Net,
+                label: "Node one".into(),
+                sub: String::new(),
+                count: String::new(),
+                mono: false,
+                dim: false,
+                expandable: false,
+                select: None,
+                marks: false,
+                controls: None,
+                swatch: None,
+                round: false,
+                swatch_cue: None,
+                target: None,
+                net: None,
+                page: None,
+                stack: None,
+                sheet_row: None,
+            },
+            Row {
+                key: "b".into(),
+                depth: 0,
+                level: 0,
+                kind: RowKind::Net,
+                label: "Node two".into(),
+                sub: String::new(),
+                count: String::new(),
+                mono: false,
+                dim: false,
+                expandable: false,
+                select: None,
+                marks: false,
+                controls: None,
+                swatch: None,
+                round: false,
+                swatch_cue: None,
+                target: None,
+                net: None,
+                page: None,
+                stack: None,
+                sheet_row: None,
+            },
+        ];
+        let mut view = TreeView::default();
+        let now = 1.0;
+        push_typeahead(&mut view, now, "n");
+        assert_eq!(view.typeahead, "n");
+        let first = typeahead_row(&rows, 0, &view.typeahead)
+            .ok_or("typeahead must match a row after the first n")?;
+        view.cursor = Some(rows[first].key.clone());
+        push_typeahead(&mut view, now + 0.1, "n");
+        assert_eq!(view.typeahead, "n", "typing n twice must not search for nn");
+        assert_eq!(
+            typeahead_row(&rows, first, &view.typeahead),
+            Some(0),
+            "the second n must wrap back to the first n row"
+        );
+        Ok(())
     }
 
     #[test]

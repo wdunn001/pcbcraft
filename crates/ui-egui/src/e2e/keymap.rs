@@ -76,6 +76,7 @@ fn a_newcomer_finds_the_l_key_and_shift_arrows_in_the_shortcuts() -> Result<(), 
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let rows = shortcut_rows_from_dialog(&ctx, &mut app)?;
     for (key, action) in [
+        ("K", "Turn the keyboard cursor on and off"),
         ("L", "Switch the route layer between front and back"),
         ("Shift+arrows", "Move the keyboard cursor ten grid steps"),
     ] {

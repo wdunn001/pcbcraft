@@ -90,13 +90,21 @@ Each finding names the rule. The check looks at the nets marked fast and the two
 
 The defaults are not written to the saved file, so older files load with them. The change is one undo step. A value outside the range is refused and the design stays as it was. These are rules of thumb and not a field solver.
 
+## Pad labels and pin information
+
+- A label is drawn inside its own pad, turned along the long side. It is left out when it would be unreadable or would cover another label. A drilled pad carries it over the hole.
+- With the pad label preference on Number, a pad with room adds the pin name and the net. Net shows the net alone.
+- Resting the pointer on a pad or a schematic pin shows the part, pin number, name and net.
+- A click on a pad or pin selects its part. Properties lists every pin with name, function and net; the function is the one chosen in the firmware design, or else the electrical type.
+- The picked pin is ringed on the board and on the schematic. Choosing a row in the list picks that pin.
+
 ## Pads that share a number
 
 A footprint may repeat a pad number: the ground pad of a radio module cut into nine pieces, or the shield pads of a connector. Those pads are one pin.
 
 - They all take the net of that pin, and each keeps its own copper, mask and paste in the fabrication files.
 - Copper has to reach each one. A pad that no track, via or pour reaches shows as not connected.
-- A route starts and ends on the pad pointed at. In `track.route`, `near` picks the pad; without it the one nearest the other end is used.
+- A route starts and ends on the pad pointed at. In `track.route` and `track.route_pair`, `near` picks the pad; without it the one nearest the other end is used.
 - `pad.edit` and `pad.remove` act on every pad of the number. Moving one of them is done in the footprint.
 
 ## Keepouts that come with a footprint
