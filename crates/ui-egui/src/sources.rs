@@ -114,6 +114,20 @@ fn short_size(bytes: u64) -> String {
     }
 }
 
+/// One plain line for a distributor search row: number, package when known, then stock and price.
+pub(super) fn distributor_row_line(part: &PartResult) -> String {
+    let mut bits = Vec::new();
+    if !part.sku.is_empty() {
+        bits.push(part.sku.as_str());
+    }
+    if !part.package.is_empty() {
+        bits.push(part.package.as_str());
+    }
+    let stock = stock_line(part);
+    bits.push(stock.as_str());
+    bits.join(" \u{b7} ")
+}
+
 /// One plain line about a result's stock, plus the first price break if any.
 pub(super) fn stock_line(part: &PartResult) -> String {
     let stock = if part.stock == 0 {
@@ -460,25 +474,29 @@ impl App {
         format!("search running: {running}, {answer}")
     }
     /// True when no online search is wanted or the one wanted has answered;
-    /// a `--capture` image waits for it.
+    /// a `--capture` image waits until enough cards have been read.
     pub(super) fn online_settled(&self) -> bool {
         if self.dock_capture_placing() && self.frames < 900 {
             return false;
         }
         let query = self.part_search.trim();
+        let capturing = self.dock.capture_place.is_some();
         self.part_sources.source.is_none()
             || query.chars().count() < 2
             || (self.part_sources.search.is_none()
                 && self.part_sources.answer_scope.is_some()
                 && self.part_sources.answer.as_ref().is_some_and(|(q, parts)| {
                     q == query
-                        && (parts.as_ref().is_ok_and(Vec::is_empty)
-                            || parts.is_err()
-                            || self.dock_online_read())
+                        && match parts {
+                            Err(_) => true,
+                            Ok(hits) if hits.is_empty() => true,
+                            Ok(_) => !capturing || self.dock_online_read(),
+                        }
                 }))
     }
     /// The Offline and Clear online cache items of the filter overflow menu.
     pub(super) fn online_menu(&mut self, ui: &mut egui::Ui) {
+        self.shared_menu(ui);
         if let Some(flag) = self.part_sources.offline.clone() {
             let off = flag.load(Ordering::SeqCst);
             if ui
@@ -512,6 +530,7 @@ impl App {
                 .changed()
             {
                 self.preferences.fetch_open_library_3d = on;
+                self.dock.online_import_params.clear();
                 ui.close();
             }
         }

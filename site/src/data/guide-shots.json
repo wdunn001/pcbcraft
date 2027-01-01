@@ -1,13 +1,4 @@
 {
-  "_note": "The social card for og:image and twitter:image, 1200 by 630, cut from a capture of `cargo xtask screenshots`. User guide pictures come from docs/shots/guide.scenes.",
-  "social": {
-    "source": "showcase-layout",
-    "crop": [
-      380,
-      255,
-      1200,
-      630
-    ]
-  },
+  "_note": "Extra crops that make-screens.mjs writes to src/assets/guide/: source is a name in site/shots.json, crop is [x, y, width, height]. None now: the user guide pictures are drawn from docs/shots/guide.scenes, which says how to update them.",
   "images": {}
 }

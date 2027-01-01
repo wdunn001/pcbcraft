@@ -86,6 +86,7 @@ pub fn bench_project_10k_pads() -> Project {
         raw_source: String::new(),
         unsupported: vec![],
         box_body: Default::default(),
+        source: None,
         retained: Default::default(),
     };
     for index in 0..PARTS {

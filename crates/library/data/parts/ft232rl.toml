@@ -1,0 +1,171 @@
+schema = 1
+
+[datasheet]
+url = "https://ftdichip.com/wp-content/uploads/2020/08/DS_FT232R.pdf"
+revision = "FT000053-2.16"
+retrieved = "2026-12-29"
+
+[part]
+id = "ft232rl"
+manufacturer = "FTDI"
+mpn = "FT232RL"
+description = "USB to UART bridge, SSOP-28"
+keywords = "FT232RL USB serial UART"
+dock_category = "ic_logic"
+
+[[package]]
+id = "ssop28"
+label = "SSOP-28"
+pin_count = 28
+body_length_mm = 10.2
+body_width_mm = 5.3
+pinout = "Table 3.4 UART Interface and CBUS Group, page 8"
+drawing = "Figure 9.1 SSOP-28 package, page 31"
+
+[package.land]
+style = "dual"
+pitch_mm = 0.65
+span_mm = 7.8
+pad_width_mm = 0.38
+pad_length_mm = 1.0
+basis = "derived"
+
+[[package.pin]]
+number = "1"
+name = "TXD"
+kind = "output"
+
+[[package.pin]]
+number = "2"
+name = "DTR#"
+kind = "output"
+
+[[package.pin]]
+number = "3"
+name = "RTS#"
+kind = "output"
+
+[[package.pin]]
+number = "4"
+name = "VCCIO"
+kind = "power_in"
+
+[[package.pin]]
+number = "5"
+name = "RXD"
+kind = "input"
+
+[[package.pin]]
+number = "6"
+name = "RI#"
+kind = "input"
+
+[[package.pin]]
+number = "7"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "8"
+name = "NC"
+kind = "no_connect"
+
+[[package.pin]]
+number = "9"
+name = "DSR#"
+kind = "input"
+
+[[package.pin]]
+number = "10"
+name = "DCD#"
+kind = "input"
+
+[[package.pin]]
+number = "11"
+name = "CTS#"
+kind = "input"
+
+[[package.pin]]
+number = "12"
+name = "CBUS4"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "13"
+name = "CBUS2"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "14"
+name = "CBUS3"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "15"
+name = "USBDP"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "16"
+name = "USBDM"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "17"
+name = "3V3OUT"
+kind = "power_out"
+
+[[package.pin]]
+number = "18"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "19"
+name = "RESET#"
+kind = "input"
+
+[[package.pin]]
+number = "20"
+name = "VCC"
+kind = "power_in"
+
+[[package.pin]]
+number = "21"
+name = "GND"
+kind = "power_in"
+
+[[package.pin]]
+number = "22"
+name = "CBUS1"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "23"
+name = "CBUS0"
+kind = "bidirectional"
+
+[[package.pin]]
+number = "24"
+name = "NC"
+kind = "no_connect"
+
+[[package.pin]]
+number = "25"
+name = "AGND"
+kind = "power_in"
+
+[[package.pin]]
+number = "26"
+name = "TEST"
+kind = "input"
+
+[[package.pin]]
+number = "27"
+name = "OSCI"
+kind = "input"
+
+[[package.pin]]
+number = "28"
+name = "OSCO"
+kind = "output"

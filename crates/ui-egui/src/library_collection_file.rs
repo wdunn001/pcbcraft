@@ -11,7 +11,8 @@
 //! # Dependencies
 //! - crates/ui-egui/src/path_chooser.rs (desktop choice)
 //! - crates/ui-egui/src/webfs.rs (browser picker and download through the project host)
-//! - crates/engine/src/authoring.rs for `library.load` takes a path or the file text
+//! - crates/engine/src/authoring.rs
+//! - `library.load` takes a path or the file text
 //!
 //! # Do not
 //! - Read or write a file here; the engine and the host do.
@@ -85,6 +86,15 @@ impl App {
             Purpose::PreviousPackage => {
                 self.edit.dialog.previous_package = pick.path;
             }
+            Purpose::PartSheet => match std::fs::read(&pick.path) {
+                Ok(bytes) => self.part_draft_take_file(&file_label(&pick.path), bytes),
+                Err(why) => self.message = why.to_string(),
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            Purpose::AssistantFile => self.assistant_attach_path(std::path::Path::new(&pick.path)),
+            #[cfg(target_arch = "wasm32")]
+            Purpose::AssistantFile => {}
+            Purpose::SharedPart => self.shared_write(&pick.path),
             Purpose::RuleProfile => self.preview_profile(json!({"path": pick.path})),
             Purpose::LibraryPart => self.import_library_path(&pick.path),
         }

@@ -626,19 +626,53 @@ fn settled_narrow(ctx: &egui::Context, app: &mut App) {
     }
 }
 
-fn paints_text_narrow(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<bool, String> {
-    for _ in 0..3 {
-        let output = frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
-        if output.shapes.iter().any(|shape| {
-            if let egui::Shape::Text(text) = &shape.shape {
-                return text.galley.text().contains(needle);
+/// True when `needle` is painted with its centre inside `area` at 320 points wide.
+fn paints_text_in_area_narrow(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+    area: egui::Rect,
+) -> Result<bool, String> {
+    let output = frame_at(ctx, app, NARROW_TOOLBAR, vec![], egui::Modifiers::NONE);
+    Ok(output.shapes.iter().any(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            if !text.galley.text().contains(needle) {
+                return false;
             }
+            let center = text.pos + text.galley.size() / 2.0;
+            shape.clip_rect.contains(center) && area.contains(center)
+        } else {
             false
-        }) {
-            return Ok(true);
         }
+    }))
+}
+
+/// Screen bounds of the menu the More button opened, as of the last frame.
+///
+/// Why: egui gives a popup no menu role in the accessibility tree, so the menu is found by the
+/// popup id egui derives from the More button. egui remembers the area of a closed popup, so
+/// the popup must also be open.
+fn analyze_more_menu_rect(ctx: &egui::Context, app: &App) -> Result<egui::Rect, String> {
+    let more = control_named(ctx, app, "More")?;
+    let response = ctx
+        .read_response(more.widget)
+        .ok_or_else(|| "the More button was not drawn in the last frame".to_string())?;
+    let popup = egui::Popup::default_response_id(&response);
+    if !egui::Popup::is_id_open(ctx, popup) {
+        return Err("the More menu is not open".to_string());
     }
-    Ok(false)
+    ctx.memory(|m| m.area_rect(popup))
+        .ok_or_else(|| "the open More menu has no area on screen".to_string())
+}
+
+/// True when `needle` is painted inside the open More menu at 320 points wide.
+fn paints_text_in_more_menu_narrow(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<bool, String> {
+    let menu = analyze_more_menu_rect(ctx, app)?;
+    paints_text_in_area_narrow(ctx, app, needle, menu)
 }
 
 fn tap_at_narrow(ctx: &egui::Context, app: &mut App, pos: egui::Pos2) -> Result<(), String> {
@@ -684,6 +718,25 @@ fn press_narrow(ctx: &egui::Context, app: &mut App, label: &str) -> Result<(), S
     tap_at_narrow(ctx, app, control.rect.center())
 }
 
+/// Close the Analyze tool bar More menu after a disabled overflow tool was found there.
+fn dismiss_narrow_more(ctx: &egui::Context, app: &mut App) -> Result<(), String> {
+    if control_named(ctx, app, "More").is_ok() {
+        press_narrow(ctx, app, "More")?;
+    } else {
+        for _ in 0..3 {
+            frame_at(
+                ctx,
+                app,
+                NARROW_TOOLBAR,
+                vec![egui::Event::PointerGone],
+                egui::Modifiers::NONE,
+            );
+        }
+    }
+    settled_narrow(ctx, app);
+    Ok(())
+}
+
 /// Label of the last tool on the page the entry opens.
 fn last_analyze_tool(entry: analyze::Entry) -> &'static str {
     if entry.page() == analyze::Page::Scope {
@@ -701,6 +754,8 @@ enum ToolbarTool {
 }
 
 /// Open the tool bar row or its More menu until `label` is on screen at 320 points wide.
+///
+/// Leaves More closed when the tool is disabled and only listed under overflow.
 fn reach_toolbar_button(
     ctx: &egui::Context,
     app: &mut App,
@@ -715,20 +770,55 @@ fn reach_toolbar_button(
     }
     // Disabled row tools paint but are omitted from the control list; when every tool fits
     // the row there is no More button.
-    if paints_text_narrow(ctx, app, label)? && control_named(ctx, app, "More").is_err() {
+    if control_named(ctx, app, "More").is_err() && paints_text_in_area_narrow(ctx, app, label, bar)?
+    {
         return Ok(ToolbarTool::InMoreDisabled);
     }
     press_narrow(ctx, app, "More")?;
     settled_narrow(ctx, app);
     if let Ok(control) = control_named(ctx, app, label) {
+        if !control.enabled {
+            dismiss_narrow_more(ctx, app)?;
+            return Ok(ToolbarTool::InMoreDisabled);
+        }
         return Ok(ToolbarTool::InMore(control));
     }
-    if paints_text_narrow(ctx, app, label)? {
+    if paints_text_in_more_menu_narrow(ctx, app, label)? {
+        dismiss_narrow_more(ctx, app)?;
         return Ok(ToolbarTool::InMoreDisabled);
     }
     Err(format!(
         "{label} is not on the toolbar row or in More at 320 points"
     ))
+}
+
+#[test]
+fn a_newcomer_finds_a_disabled_tool_inside_the_more_menu() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Analyze);
+    app.analyze.entry = analyze::Entry::Scope;
+    let ctx = egui::Context::default();
+    settled_narrow(&ctx, &mut app);
+    press_narrow(&ctx, &mut app, "More")?;
+    settled_narrow(&ctx, &mut app);
+    assert!(
+        paints_text_in_more_menu_narrow(&ctx, &mut app, "Export image")?,
+        "Export image is a disabled Scope tool that waits in More at 320 points"
+    );
+    let bar = analyze_tool_bar(&ctx)?;
+    assert!(
+        paints_text_in_area_narrow(&ctx, &mut app, "Run", bar)?,
+        "Run stays on the toolbar row while More is open at 320 points"
+    );
+    assert!(
+        !paints_text_in_more_menu_narrow(&ctx, &mut app, "Run")?,
+        "toolbar row labels must not count as inside the More menu"
+    );
+    Ok(())
 }
 
 #[test]
@@ -765,14 +855,21 @@ fn a_newcomer_reaches_the_last_analyze_toolbar_button_at_three_twenty_points() -
         );
         let last = last_analyze_tool(entry);
         let reach = reach_toolbar_button(&ctx, &mut app, last)?;
+        if entry == analyze::Entry::Scope {
+            assert!(
+                matches!(reach, ToolbarTool::InMoreDisabled),
+                "Export image on Scope at 320 points is disabled and listed under More"
+            );
+        }
         match reach {
             ToolbarTool::OnRow(control) | ToolbarTool::InMore(control) => {
                 tap_at_narrow(&ctx, &mut app, control.rect.center())?;
             }
             ToolbarTool::InMoreDisabled => {
                 assert!(
-                    paints_text_narrow(&ctx, &mut app, last)?,
-                    "the last tool on {aside} ({last}) is painted in More at 320 points"
+                    control_named(&ctx, &app, "More").is_err()
+                        || analyze_more_menu_rect(&ctx, &app).is_err(),
+                    "More is closed after the disabled last tool on {aside} ({last})"
                 );
             }
         }
@@ -828,6 +925,24 @@ fn a_newcomer_sees_the_usb_eye_against_its_mask() -> Result<(), String> {
     assert!(
         paints_text(&ctx, &mut app, "Status Pass:")?,
         "default channel controls should show a passing mask verdict, not only the tip text: {}",
+        painted(&ctx, &mut app)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_a_failing_eye_when_the_channel_is_too_lossy() -> Result<(), String> {
+    let _tall = TallScope::enter();
+    let (ctx, mut app) = analyze_open();
+    press(&ctx, &mut app, "Eye diagram")?;
+    type_into(&ctx, &mut app, "spinbutton:Bit rate", "10000")?;
+    type_into(&ctx, &mut app, "spinbutton:Channel length", "2000")?;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        paints_text(&ctx, &mut app, "Status Fail:")?,
+        "a long lossy channel should show a failing mask verdict, not only Pass: {}",
         painted(&ctx, &mut app)
     );
     Ok(())

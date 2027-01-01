@@ -688,8 +688,11 @@ jobs:
       - run: npm run test:changelog
       - run: npm run test:deploy
       - run: npm run test:docs-map
+      - run: npm run test:sync-docs
       - run: npm run check
       - run: npm run build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: npm run test:status
       - run: npm run test:links
       - run: npm run test:csp

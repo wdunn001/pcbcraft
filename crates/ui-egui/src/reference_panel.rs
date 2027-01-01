@@ -3,6 +3,7 @@
 //! The form values live in the egui context so the app struct stays small.
 use super::*;
 use crate::a11y::Named;
+use crate::number_entry::edit_cancelled;
 use pcbcraft_text::{lookup, plural_format};
 use std::collections::BTreeMap;
 
@@ -82,6 +83,8 @@ impl Default for Form {
 
 impl App {
     pub(crate) fn reference_image_section(&mut self, ui: &mut egui::Ui) {
+        let mm = format!(" {}", t!("unit.mm"));
+        let mm_per_px = format!(" {}", t!("unit.mm_per_px"));
         let key = egui::Id::new("reference-image-form");
         let mut form: Form = ui.data_mut(|d| d.get_temp(key)).unwrap_or_default();
         ui.label(
@@ -138,11 +141,10 @@ impl App {
                     t!("board.reference_panel.view_sheet")
                 }
             ));
-            let mut edit = *form
-                .edits
-                .entry(r.id)
-                .or_insert([r.opacity, r.scale, r.x, r.y]);
+            let saved = [r.opacity, r.scale, r.x, r.y];
+            let mut edit = form.edits.remove(&r.id).unwrap_or(saved);
             let mut commit = false;
+            let mut cancelled = false;
             ui.horizontal(|ui| {
                 ui.label(t!("board.reference_panel.opacity"));
                 let resp = ui
@@ -154,17 +156,19 @@ impl App {
                     .named(&t!("a11y.picture_opacity"))
                     .on_hover_text(t!("board.reference_panel.opacity.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
+                cancelled |= edit_cancelled(ui, &resp);
                 ui.label(t!("board.reference_panel.size"));
                 let resp = ui
                     .add(
                         egui::DragValue::new(&mut edit[1])
                             .range(0.001..=100.0)
                             .speed(0.005)
-                            .suffix(" mm/px"),
+                            .suffix(mm_per_px.clone()),
                     )
                     .named(&t!("a11y.picture_size"))
                     .on_hover_text(t!("board.reference_panel.size.tip"));
                 commit |= resp.drag_stopped() || resp.lost_focus();
+                cancelled |= edit_cancelled(ui, &resp);
             });
             ui.horizontal(|ui| {
                 ui.label(t!("board.reference_panel.top_left"));
@@ -181,20 +185,25 @@ impl App {
                         .add(
                             egui::DragValue::new(&mut edit[slot])
                                 .speed(0.1)
-                                .suffix(" mm"),
+                                .suffix(mm.clone()),
                         )
                         .named(&lookup(name_key, &[]))
                         .on_hover_text(lookup(tip_key, &[]));
                     commit |= resp.drag_stopped() || resp.lost_focus();
+                    cancelled |= edit_cancelled(ui, &resp);
                 }
             });
-            form.edits.insert(r.id, edit);
-            if commit {
-                form.edits.remove(&r.id);
-                self.run(
-                    "reference_image.set",
-                    json!({"id": r.id, "opacity": edit[0], "scale": edit[1], "x": edit[2], "y": edit[3]}),
-                );
+            // A cancelled edit keeps nothing: the next frame shows the saved numbers.
+            if !cancelled && edit != saved {
+                if commit {
+                    let [opacity, scale, x, y] = edit;
+                    self.run(
+                        "reference_image.set",
+                        json!({"id": r.id, "opacity": opacity, "scale": scale, "x": x, "y": y}),
+                    );
+                } else {
+                    form.edits.insert(r.id, edit);
+                }
             }
             ui.horizontal(|ui| {
                 let (show_label, show_tip) = if r.visible {
@@ -332,7 +341,7 @@ impl App {
                     egui::DragValue::new(&mut form.smooth)
                         .range(0.0..=10.0)
                         .speed(0.01)
-                        .suffix(" mm"),
+                        .suffix(mm),
                 )
                 .named(&t!("a11y.smoothing"))
                 .on_hover_text(t!("board.reference_panel.smoothing.tip"));

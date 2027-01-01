@@ -77,6 +77,8 @@ pub(crate) struct Press {
 #[derive(Clone, Debug)]
 pub(crate) struct Hover {
     pub hit: Hit,
+    /// Where the pointer is, to tell apart pads that share a number.
+    pub at: Point,
     pub action: ClickAction,
 }
 
@@ -366,13 +368,15 @@ impl App {
         let dragging = self.drag.is_some() || self.edit.press.is_some();
         let bindings = &self.preferences.modifiers;
         self.edit.live = tm::active(bindings, kind, held, Phase::Live);
-        if App::dock_part_dnd_active(ui.ctx()) {
+        let dock_dnd = App::dock_part_dnd_active(ui.ctx());
+        if dock_dnd {
             let draw = tm::active(bindings, ToolKind::DrawLayer, held, Phase::Live);
             if draw.contains(ModAction::ConstrainAngle) {
                 self.edit.live.insert(ModAction::ConstrainAngle);
             }
         }
-        tm::set_snap_suspended(tm::suspends_snap(bindings, kind, held, dragging));
+        let snap_kind = if dock_dnd { ToolKind::Select } else { kind };
+        tm::set_snap_suspended(tm::suspends_snap(bindings, snap_kind, held, dragging));
         self.edit.hover = None;
         self.edit.hint.clear();
         if !hovered || self.edit.press.is_some() {
@@ -408,7 +412,11 @@ impl App {
             bindings,
             tm::Platform::of(ui.ctx()),
         );
-        self.edit.hover = Some(Hover { hit, action });
+        self.edit.hover = Some(Hover {
+            hit,
+            at: pos,
+            action,
+        });
     }
 
     /// Draw the animated outline on the hovered object, if the tool can act on it.
@@ -424,7 +432,7 @@ impl App {
         else {
             return;
         };
-        let Some((shape, net)) = self.hit_outlines(&hover.hit, rect, camera) else {
+        let Some((shape, net)) = self.hit_outlines(&hover.hit, hover.at, rect, camera) else {
             return;
         };
         let key = {
@@ -452,6 +460,7 @@ impl App {
     fn hit_outlines(
         &self,
         hit: &Hit,
+        near: Point,
         rect: Rect,
         camera: Camera,
     ) -> Option<(Outline, Vec<Outline>)> {
@@ -477,12 +486,9 @@ impl App {
                 .map(|at| (dot(at, 6.0), vec![])),
             Hit::Pad(f, pad) => {
                 let footprint = self.project.footprint(*f)?;
-                let at = footprint.pad_position(pad)?;
-                let r = footprint
-                    .pads
-                    .iter()
-                    .find(|p| &p.number == pad)
-                    .map_or(0.5, |p| p.diameter / 2.0);
+                let under = footprint.pad_nearest(pad, near)?;
+                let at = footprint.pad_world_position(under);
+                let r = under.diameter / 2.0;
                 Some((dot(at, (r as f32 * camera.zoom).max(5.0)), vec![]))
             }
             Hit::Junction(id) => {
@@ -593,7 +599,9 @@ impl App {
                 self.tool = Tool::Wire(Some(pin.clone()));
             }
             (ClickAction::StartRoute, Hit::Pad(id, pad)) => {
-                self.tool = Tool::Route(Some(route_drag::RouteEnd::Pad(*id, pad.clone())));
+                if let Some(end) = self.pad_end(*id, pad, pos) {
+                    self.tool = Tool::Route(Some(end));
+                }
             }
             (ClickAction::StartRoute, Hit::TrackEnd(id, end)) => {
                 if let Some(t) = self.project.board.tracks.iter().find(|t| t.id == *id) {
@@ -861,6 +869,16 @@ impl App {
         }
     }
 
+    /// Escape during a canvas pointer drag: drop in-flight state without a command.
+    pub(crate) fn cancel_canvas_pointer_drag(&mut self) {
+        if self.edit.press.is_some() {
+            self.press_cancel();
+        } else if self.route_drag.active() {
+            self.cancel_keyboard_route();
+        }
+        self.symbol_resize = None;
+    }
+
     /// Move the preview of an in-flight segment or track-end drag onto a copy
     /// of the project so the canvas draws it where it will land.
     pub(crate) fn press_preview(&self, visible: &mut Project) {
@@ -1116,11 +1134,14 @@ impl App {
     /// Apply the live angle or axis constraint to a point, from the tool's anchor.
     ///
     /// # Rules
-    /// - Draw layer, Measure, Move and an active library card drag use their
-    ///   anchor; other tools return `pos` unchanged.
+    /// - An active library card drag uses its start point, not the canvas tool,
+    ///   and always uses angle constraint, never Move axis lock.
+    /// - Draw layer, Measure, Move and Wire use their anchor; other tools return
+    ///   `pos` unchanged.
     pub(crate) fn constrained(&self, pos: Point) -> Point {
         let live = self.edit.live;
-        let anchor = match self.tool {
+        let library_drag = self.dock.dragged_from().is_some();
+        let anchor = self.dock.dragged_from().or_else(|| match self.tool {
             Tool::DrawLayer => self.art_points.last().copied().or(self.art_start),
             Tool::Measure => match self.edit.measure {
                 Some((first, None)) => Some(first),
@@ -1134,12 +1155,11 @@ impl App {
                     .or_else(|| self.project.footprint(id).map(|f| f.position))
             }),
             _ => None,
-        };
-        let anchor = anchor.or(self.dock.dragged_from());
+        });
         let Some(a) = anchor else {
             return pos;
         };
-        let (x, y) = if matches!(self.tool, Tool::Move) {
+        let (x, y) = if !library_drag && matches!(self.tool, Tool::Move) {
             if live.contains(ModAction::ConstrainAxis) {
                 tm::constrain_axis((a.x, a.y), (pos.x, pos.y))
             } else {

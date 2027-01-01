@@ -7,7 +7,7 @@
 //! # Dependencies
 //! - crates/engine/src/lib.rs (`Session::batch`, `Command`)
 //! - crates/plugin-sdk/src/lib.rs (`ProposedChange`)
-use crate::{Command, Error, Session};
+use crate::{Command, Error, Session, command_params_from_json};
 use pcbcraft_plugin_sdk::{MAX_PROPOSED_CHANGES, ProposedChange};
 use serde_json::Value;
 
@@ -30,8 +30,7 @@ pub fn proposed_changes_to_commands(changes: &[ProposedChange]) -> Result<Vec<Co
                 change.command
             )));
         }
-        let params: Value = serde_json::from_str(&change.params_json)
-            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let params = command_params_from_json(&change.command, &change.params_json)?;
         if !params.is_object() {
             return Err(Error::Invalid(
                 "plugin import params must be a JSON object".into(),

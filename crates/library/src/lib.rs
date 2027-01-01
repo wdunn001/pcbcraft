@@ -9,9 +9,12 @@
 //! - crates/library/src/reader.rs
 //! - crates/library/src/sexpr.rs
 //! - crates/library/src/sources.rs
+pub mod binary_library;
 pub mod cad;
 pub mod cad_cache;
+pub mod circuit;
 pub mod component_kind;
+pub mod compound;
 pub mod connector_config;
 pub mod connector_partnumber;
 pub mod datasheet_extract;
@@ -29,12 +32,14 @@ pub mod digikey;
 pub mod distributor_place;
 pub mod element14;
 mod footprint_check;
+mod footprint_drawing_source;
 mod footprint_generate;
 mod footprint_pad_outline;
 pub mod http_client;
 pub mod ipc7351;
 pub mod jlcpcb;
 pub mod lcsc;
+pub mod lcsc_drawings;
 pub mod listing;
 pub mod listing_adapters;
 pub mod listing_compare;
@@ -49,20 +54,28 @@ pub mod package_key;
 pub mod package_text;
 mod pad_kind;
 pub mod param_body;
+pub mod part_archive;
+pub mod part_draft;
 pub mod part_import;
 pub mod part_match;
+pub mod part_model;
 mod part_record_validation;
 pub mod part_search;
+pub mod part_services;
 pub mod part_sidecar;
 pub mod part_types;
 pub mod part_validation;
 pub mod part_verify;
 mod paths;
+pub mod pcblib;
 pub mod pin_kind;
 pub mod pin_pad_map;
 pub mod rate_limit;
 mod reader;
+pub mod schlib;
+pub mod server_sources;
 mod sexpr;
+pub mod shared_parts;
 pub mod source_errors;
 pub mod source_hosts;
 pub mod source_log;
@@ -75,6 +88,7 @@ pub mod symbol_inherit;
 pub mod symbol_sourcing;
 mod validation;
 pub mod wall_clock;
+pub mod zip_read;
 pub use component_kind::infer_component_kind;
 pub use drop_in_check::{DropInFinding, DropInPart, DropInPin, DropInReport, drop_in_check};
 pub use omitted_part::OmittedPartRecord;
@@ -106,9 +120,11 @@ pub mod service_client;
 pub mod starter_models;
 pub mod vendor_fields;
 pub use builtin_part::{
-    BuiltinPartListing, GeneratedBuiltinPart, LandBasis, LandPattern, LandStyle, PackagePin,
-    PackageVariant, PartFile, builtin_ids, catalog_listings, generate_builtin_part,
-    library_listings, listing_for, load_builtin, parse_part_file,
+    BuiltinPartListing, CitedHole, CitedPad, GeneratedBuiltinPart, LandBasis, LandPattern,
+    LandStyle, PackagePin, PackageVariant, PartFile, builtin_ids, builtin_part_pin_pad_valid,
+    catalog_listings, generate_builtin_catalog_part, generate_builtin_from_listing,
+    generate_builtin_part, library_listings, listing_for, load_builtin, parse_part_file,
+    validate_part_file,
 };
 pub use connector_parametric::{
     ConnectorParametricSpec, PARAMETRIC_MODEL_PATH, body_fits_courtyard, housing_length_mm,
@@ -126,6 +142,9 @@ pub use datasheet::{
 pub use footprint_check::{
     FindingSeverity, FootprintFinding, MIN_COURTYARD_EXCESS_MM, check_footprint,
     courtyard_half_extents, courtyard_layer_is_back, is_courtyard_layer,
+};
+pub use footprint_drawing_source::{
+    FootprintDrawingSource, FootprintDrawingView, check_footprint_drawing_view,
 };
 pub use footprint_generate::{LandPatternDensity, LandPatternParams, generate_footprint};
 pub use ipc7351::generate_footprint_from_key;
@@ -176,7 +195,7 @@ use serde::{Deserialize, Serialize};
 pub use sexpr::{Error, Limits, Node, line_number_at_offset, parse, parse_limits};
 pub use sexpr::{parse as parse_sexpr, parse_limits as parse_sexpr_limits};
 pub use symbol_check::check_symbol;
-pub use validation::custom_polygon_error;
+pub use validation::{custom_polygon_error, keepout_outline_error};
 pub use wrl::{read_wrl_file, read_wrl_mesh};
 
 /// A schematic symbol definition parsed from the interchange format.
@@ -673,6 +692,9 @@ pub struct FootprintDefinition {
     /// width, depth and height instead of pad-derived defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub box_body: Option<FootprintBoxBody>,
+    /// Datasheet page and drawing view the pads were taken from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<FootprintDrawingSource>,
     /// Original interchange text kept for round-trip export.
     pub raw_source: String,
     /// Source constructs the reader recorded but does not model.
@@ -720,6 +742,7 @@ impl FootprintBoxBody {
 /// - `clearance` overrides the global copper clearance for this footprint.
 /// - `mask_margin` and `paste_margin` shift the solder mask and paste openings.
 /// - All values are optional; absent fields use the global defaults.
+/// - `keepouts` are the areas the footprint carries, such as under an antenna.
 ///
 /// # Dependencies
 /// - `crates/library/src/reader.rs` parses footprint rules.
@@ -727,7 +750,7 @@ impl FootprintBoxBody {
 ///
 /// # Do not
 /// - Use negative clearance values; that would invert the check.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FootprintRules {
     /// Local copper clearance override in millimetres when set.
@@ -739,6 +762,47 @@ pub struct FootprintRules {
     /// Solder paste opening margin in millimetres; negative shrinks the opening.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paste_margin: Option<f64>,
+    /// Areas that keep copper or parts out around the placed footprint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepouts: Vec<FootprintKeepout>,
+}
+/// Most keepout areas one footprint carries.
+pub const MAX_FOOTPRINT_KEEPOUTS: usize = 64;
+/// Most vertices of one keepout outline.
+pub const MAX_KEEPOUT_VERTICES: usize = 1024;
+/// An area a footprint keeps clear, such as the space around an antenna.
+///
+/// # Rules
+/// - `outline` is an open simple polygon in footprint-local, y-down millimetres.
+/// - `layers` are source layer names, `*.Cu` and `F&B.Cu` included, as authored on the top.
+/// - A true flag forbids that kind of object inside the outline.
+///
+/// # Dependencies
+/// - `crates/library/src/reader.rs` parses it.
+/// - `crates/doc/src/keepout.rs` places it on the board.
+///
+/// # Do not
+/// - Store board coordinates here; the area moves with its part.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FootprintKeepout {
+    /// Name from the source; empty when it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Layer names the area applies to.
+    pub layers: Vec<String>,
+    /// Corners of the area.
+    pub outline: Vec<Point>,
+    /// Tracks may not enter.
+    pub tracks: bool,
+    /// Vias may not enter.
+    pub vias: bool,
+    /// Pads of other parts may not enter.
+    pub pads: bool,
+    /// Poured copper may not enter.
+    pub copper_pour: bool,
+    /// Other parts may not enter. Recorded and exported.
+    pub footprints: bool,
 }
 /// A reference to a 3D model file attached to a footprint, with the
 /// placement transform from the source file's coordinate frame.
@@ -1037,7 +1101,7 @@ pub use led_tvs_generator::{
 pub use passive_generator::{GeneratedPassive, generate_passive};
 pub use polarized_capacitor_generator::{
     ELECTROLYTIC_PITCHES, GeneratedPolarCap, POLAR_CAP_PINOUTS, PolarCapKind, PolarCapPinout,
-    TANTALUM_CASES, generate_electrolytic, generate_tantalum,
+    TANTALUM_CASES, electrolytic_land_dims, generate_electrolytic, generate_tantalum,
 };
 pub use resistor_network_generator::{
     GeneratedResistorNetwork, NetworkPinoutChoice, NetworkRatings, generate_bussed_network,
@@ -1053,5 +1117,6 @@ pub use test_point_generator::{
 };
 pub use timing_generator::{
     CRYSTAL_PINOUTS, CrystalPinout, GeneratedTimingPart, OSCILLATOR_PINOUTS, OscillatorPinout,
-    TimingKind, TimingPackage, frequencies_for_decade, generate_timing_part, pad_role_lines,
+    TIMING_FREQUENCY_MAX_HZ, TIMING_FREQUENCY_MIN_HZ, TimingKind, TimingPackage,
+    frequencies_for_decade, generate_timing_part, pad_role_lines,
 };

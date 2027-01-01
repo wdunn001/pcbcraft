@@ -86,6 +86,18 @@ findings. Open it from the Start page (**Showcase board**). Regenerate it with
 `cargo xtask showcase`; `examples/showcase-with-findings.pcbcraft` is the same
 design with one error and two warnings, for reading the Findings sheet.
 
+The showcase board opens set up for the analyses and the factory:
+
+- Six voltage probes with expected ranges, and load currents for the DC solution.
+- A USB net class and differential pair with a 90 ohm target over the ground
+  plane, a gap between the power and USB classes, and one custom check.
+- Fabrication limits, and a stackup with the thickness and permittivity of each
+  dielectric.
+- Fabrication, assembly and document output jobs, and a 2 by 2 panel.
+
+No placement machine is saved in it, since the machine belongs to a shop. Part
+numbers are left empty in the parts list.
+
 ## What the checks cover
 
 Design checks run after every edit. Open the Findings sheet from View or the status counts to read what they found, grouped by check.
@@ -100,7 +112,7 @@ Limits: some findings can be false alarms. When fabrication limits are set on th
 
 ## Layout shapes and cut-outs
 
-A cut-out can be any closed shape: a circle, a preset shape, or straight and arced segments you give point by point. On the Layout tab, pick the Cutout tool, choose a shape and click on the board; a freehand shape closes on its first point or with Enter. Select a cut-out to drag its corners, bend its sides or set its size. A selected drawn shape has a Cut out this shape button. On the board outline, cut-outs and drawn polygons, square markers are corners and round markers bend a side. To bend a straight side, drag the circle slightly off the edge midline. Drag a side to move it or nudge the picked side with the arrow keys when the keyboard cursor is off; press K for a keyboard cursor on the Layout tab, then arrow keys move that cursor instead. Type a side offset in Properties for a picked side or its curve marker. Click a corner and press Delete, or right click it, to remove it. `board.cutout.add` makes one, `board.cutout.from_shape` turns drawn board shapes into one, and the other `board.cutout.*` commands move, resize and edit it.
+A cut-out can be any closed shape: a circle, a preset shape, or straight and arced segments you give point by point. On the Layout tab, pick the Cutout tool, choose a shape and click on the board; a freehand shape closes on its first point or with Enter. The pointer is a crosshair with scissors, and after the first click a preview shows the shape that will be cut; a circle shows its size before the click. Select a cut-out to drag its corners, bend its sides or set its size. A selected drawn shape has a Cut out this shape button. On the board outline, cut-outs and drawn polygons, square markers are corners and round markers bend a side. To bend a straight side, drag the circle slightly off the edge midline. Drag a side to move it or nudge the picked side with the arrow keys when the keyboard cursor is off; press K for a keyboard cursor on the Layout tab, then arrow keys move that cursor instead. Type a side offset in Properties for a picked side or its curve marker. Click a corner and press Delete, or right click it, to remove it. `board.cutout.add` makes one, `board.cutout.from_shape` turns drawn board shapes into one, and the other `board.cutout.*` commands move, resize and edit it.
 
 ## The 3D view
 

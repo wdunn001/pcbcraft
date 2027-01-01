@@ -12,10 +12,14 @@
 //!
 //! # Dependencies
 //! - crates/doc/src/layer_shape.rs (`Board::shape_of`, `LayerShape`)
-//! - crates/engine/src/layer_shape.rs for `board.layer_shape_set`
-//! - crates/engine/src/layer_shape.rs for `board.layer_shape_clear`
-//! - crates/engine/src/outline.rs for `board.outline_set_vertex`
-//! - crates/engine/src/outline.rs for `board.outline_set_arc`
+//! - crates/engine/src/layer_shape.rs
+//! - `board.layer_shape_set`
+//! - crates/engine/src/layer_shape.rs
+//! - `board.layer_shape_clear`
+//! - crates/engine/src/outline.rs
+//! - `board.outline_set_vertex`
+//! - crates/engine/src/outline.rs
+//! - `board.outline_set_arc`
 //! - crates/ui-egui/src/outline_arcs.rs (the handles and drags that call these)
 //!
 //! # Do not
@@ -195,7 +199,9 @@ impl App {
     /// Run one shape edit: a layer shape through the layer command, the board
     /// shape through `board.set_outline`.
     ///
-    /// Returns false when the engine refused the new shape.
+    /// Returns false when the engine refused the new shape, including a stale
+    /// revision after another client changed the session. The status line carries
+    /// the refusal reason.
     fn commit_shape(
         &mut self,
         own: Option<String>,
@@ -205,22 +211,20 @@ impl App {
         let mut arcs = arcs.to_vec();
         arcs.resize(points.len(), None);
         let list: Vec<Value> = points.iter().map(|p| point_json(*p)).collect();
-        let revision = self.revision;
-        match own {
-            Some(layer) => {
-                self.run(
-                    "board.layer_shape_set",
-                    json!({"layer": layer, "points": list, "arcs": arcs_json(&arcs)}),
-                );
-            }
-            None => {
-                self.run(
-                    "board.set_outline",
-                    json!({"points": list, "arcs": arcs_json(&arcs), "keep_position": true}),
-                );
-            }
-        }
-        self.revision != revision
+        let (command, params) = match own {
+            Some(layer) => (
+                "board.layer_shape_set",
+                json!({"layer": layer, "points": list, "arcs": arcs_json(&arcs)}),
+            ),
+            None => (
+                "board.set_outline",
+                json!({"points": list, "arcs": arcs_json(&arcs), "keep_position": true}),
+            ),
+        };
+        self.run_together(&[pcbcraft_engine::Command {
+            command: command.to_owned(),
+            params,
+        }])
     }
 
     /// Move side `side` of the shape being edited by `delta`, as one step.

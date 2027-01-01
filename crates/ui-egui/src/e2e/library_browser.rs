@@ -6,6 +6,9 @@ use super::audit;
 use super::modifiers::screen_of;
 use super::support::*;
 
+/// Position checks after a library drop via screen pixels and `f32` world math.
+const LIBRARY_DROP_POS_TOL_MM: f64 = 1e-3;
+
 /// A new app on the sample design with the Library tab showing.
 fn library_open() -> Result<(egui::Context, App), String> {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
@@ -297,7 +300,8 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
         .ok_or("the new part should be last")?;
     let at = canvas::snap(app.schematic.world(drop, app.canvas_rect));
     assert!(
-        (placed.position.x - at.x).abs() < 1e-6 && (placed.position.y - at.y).abs() < 1e-6,
+        (placed.position.x - at.x).abs() < LIBRARY_DROP_POS_TOL_MM
+            && (placed.position.y - at.y).abs() < LIBRARY_DROP_POS_TOL_MM,
         "the symbol lands where the pointer let go: {:?} vs {:?}",
         placed.position,
         at
@@ -321,6 +325,106 @@ fn a_newcomer_drags_a_part_from_the_library_onto_the_schematic() -> Result<(), S
 }
 
 #[test]
+fn a_newcomer_library_drag_lands_the_same_with_move_tool_active() -> Result<(), String> {
+    let drop = egui::pos2(650.0, 550.0);
+    let shift = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::NONE
+    };
+    let baseline = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, shift)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    let with_move = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let id = app
+            .project
+            .components
+            .first()
+            .ok_or("the sample design should have a part")?
+            .id;
+        let part_at = app
+            .project
+            .component(id)
+            .ok_or("the sample part should still exist")?
+            .position;
+        let screen = app.schematic.screen(part_at, app.canvas_rect);
+        tap_at(&ctx, &mut app, screen)?;
+        for _ in 0..2 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        tap_strip(&ctx, &mut app, "icon:tool-move")?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        assert!(
+            matches!(app.tool, Tool::Move),
+            "the move tool stays active while a library card is dragged"
+        );
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, shift)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    assert!(
+        (with_move.x - baseline.x).abs() < 1e-3 && (with_move.y - baseline.y).abs() < 1e-3,
+        "the active move tool must not move the drop point: {:?} vs {:?}",
+        with_move,
+        baseline
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_library_drag_grid_snap_ignores_move_alt() -> Result<(), String> {
+    let drop = egui::pos2(923.0, 483.0);
+    let baseline = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, egui::Modifiers::NONE)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    let with_move_alt = {
+        let (ctx, mut app) = library_open()?;
+        type_in_library_search(&ctx, &mut app, "resistor")?;
+        tap_strip(&ctx, &mut app, "icon:tool-move")?;
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        let alt = egui::Modifiers {
+            alt: true,
+            ..egui::Modifiers::NONE
+        };
+        let before = app.project.components.len();
+        drag_card_to(&ctx, &mut app, "Resistor", drop, alt)?;
+        app.project
+            .components
+            .get(before)
+            .ok_or("the drag should add one part")?
+            .position
+    };
+    assert!(
+        (with_move_alt.x - baseline.x).abs() < 1e-3 && (with_move_alt.y - baseline.y).abs() < 1e-3,
+        "alt with move armed must not turn off grid snap during a library drag: {:?} vs {:?}",
+        with_move_alt,
+        baseline
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Result<(), String> {
     let (ctx, mut app) = library_open()?;
     type_in_library_search(&ctx, &mut app, "resistor")?;
@@ -332,6 +436,14 @@ fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Re
     };
     let mid = drag_card_mid_output(&ctx, &mut app, "Resistor", drop, shift)?;
     let ghost_at = dock_drag_ghost_world(&app, &mid)?;
+    let plain_at = canvas::snap(app.schematic.world(drop, app.canvas_rect));
+    assert!(
+        (ghost_at.x - plain_at.x).abs() > LIBRARY_DROP_POS_TOL_MM
+            || (ghost_at.y - plain_at.y).abs() > LIBRARY_DROP_POS_TOL_MM,
+        "with Shift held the ghost should sit off the plain snap at the pointer: {:?} vs {:?}",
+        ghost_at,
+        plain_at
+    );
     let primary = egui::PointerButton::Primary;
     frame(
         &ctx,
@@ -349,8 +461,8 @@ fn a_newcomer_drops_a_library_part_where_the_shift_constrained_ghost_was() -> Re
         .get(before)
         .ok_or("the drag should add one part")?;
     assert!(
-        (placed.position.x - ghost_at.x).abs() < 1e-3
-            && (placed.position.y - ghost_at.y).abs() < 1e-3,
+        (placed.position.x - ghost_at.x).abs() < LIBRARY_DROP_POS_TOL_MM
+            && (placed.position.y - ghost_at.y).abs() < LIBRARY_DROP_POS_TOL_MM,
         "with Shift held the part lands where the ghost was painted: {:?} vs {:?}",
         placed.position,
         ghost_at

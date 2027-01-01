@@ -38,6 +38,7 @@ requires the feature of a server that offers tools. Functions are in
 | stdio framing (transports) | supported | `serve` and `read_message`: newline-delimited UTF-8, 1 MiB cap, only JSON on stdout | yes | |
 | Streamable HTTP (transports) | supported | `crates/mcp/src/http.rs`: one endpoint `/mcp`; POST with JSON replies or an SSE stream of progress, `MCP-Session-Id`, DELETE ends a session, GET 405; loopback bind unless `--allow-remote`, bearer token, Origin and Host checks | no | #641 |
 | loopback TCP bridge | not a spec transport | `start_bridge` and `forward` carry one request per connection to the desktop app; kept for `--connect` | n/a | |
+| open window channel | not a spec transport | `LiveServer` and `WindowLink` in `crates/mcp/src/live.rs`: loopback, one request per connection, a token per launch; used by `pcbcraft-cli mcp` with no flags | n/a | |
 | authorization | not needed | stdio takes no credentials; the HTTP transport uses a per-run bearer token; the OAuth flow is not implemented; a non-loopback bind needs the explicit `--allow-remote` flag and keeps the token | n/a | #641 |
 
 ## Gaps and issues

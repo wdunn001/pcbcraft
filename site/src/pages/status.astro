@@ -59,7 +59,7 @@ const unscoped = data.issues.filter((issue) => !issue.milestone);
     <div class="wrap">
       <h2>Legend</h2>
       <ul class="legend">
-        {Object.keys(STATE_LABELS).map((state) => (
+        {Object.keys(STATE_LABELS).filter((state) => state !== 'unlinked').map((state) => (
           <li><StateBadge state={state} /></li>
         ))}
       </ul>
@@ -99,7 +99,7 @@ const unscoped = data.issues.filter((issue) => !issue.milestone);
   <section class="section">
     <div class="wrap">
       <h2>Features</h2>
-      <p class="sub">Each row is one feature in this snapshot. Proof is tested or no test. Maturity levels are defined below and are not filled in until the data carries them.</p>
+      <p class="sub">Each row is one feature in this snapshot. A state shows where the feature has linked issues, and Tested shows where an automated test covers it.</p>
       <FeatureTable features={data.features} />
     </div>
   </section>

@@ -267,9 +267,11 @@ fn shape_of(words: &[&str], part: &PartResult) -> Option<PartShape> {
         Category::Inductor => Some(PartShape::Inductor),
         Category::Diode => Some(PartShape::Diode),
         Category::Led => Some(PartShape::Led),
-        Category::IcRegulator | Category::IcMcu | Category::IcLogic | Category::IcAnalog => {
-            Some(PartShape::Numbered)
-        }
+        Category::IcRegulator
+        | Category::IcMcu
+        | Category::IcLogic
+        | Category::IcAnalog
+        | Category::Module => Some(PartShape::Numbered),
         _ => None,
     }
 }

@@ -139,7 +139,7 @@ fn skip_reason_at_joint(p: &Project, corner: Point, net: Id, layer: Layer) -> Op
             if !on_layer {
                 continue;
             }
-            let anchor = f.pad_position(&pad.number).unwrap_or(pad.offset);
+            let anchor = f.pad_world_position(pad);
             if corner.distance(anchor) <= pad.bounding_radius() + 1e-6 {
                 return Some("a pad sits on this corner");
             }

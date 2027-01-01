@@ -1,8 +1,8 @@
 // Builds every real-screenshot image of the site from the full-window captures of the app.
 // Context: a capture is a full-window PNG of the app, one per shot in site/shots.json (the guide's
 // names are also what `cargo xtask screenshots --out DIR` writes). src/data/screens.json (product
-// images, src/assets/screens/) and src/data/guide-shots.json (social card crop) say which shot
-// and which crop each file comes from. User guide pictures come from docs/shots/guide.scenes.
+// images, src/assets/screens/) and src/data/guide-shots.json (user guide images,
+// src/assets/guide/) say which shot and which crop each file comes from.
 // Each product image becomes WebP and PNG, plus a -m pair when it has a mobile crop. The social
 // card is a crop scaled to 1200 by 630. Writes src/assets/screens/MANIFEST.md.
 // Run: site/scripts/reshoot.sh takes the captures and runs this; by hand it is

@@ -9,9 +9,12 @@
 //!
 //! # Dependencies
 //! - crates/io/src/fiber_laser.rs (`fiber_laser_package`)
-//! - crates/engine/src/lib.rs for `laser_job.package`
-//! - crates/engine/src/lib.rs for `machine.install`
-//! - crates/engine/src/lib.rs for `machine.set`
+//! - crates/engine/src/lib.rs
+//! - `laser_job.package`
+//! - crates/engine/src/lib.rs
+//! - `machine.install`
+//! - crates/engine/src/lib.rs
+//! - `machine.set`
 //!
 //! # Do not
 //! - Talk to a machine from here.
@@ -108,6 +111,9 @@ impl App {
                             .or_else(|| machines.iter().position(|m| m.2))
                             .unwrap_or(0);
                         let names: Vec<&str> = machines.iter().map(|m| m.1.as_str()).collect();
+                        // A box wider than the card would push the whole aside wider and take that
+                        // width from the page beside it.
+                        let width = ui.available_width().min(260.0);
                         select(
                             ui,
                             "laser-output-machine",
@@ -115,7 +121,7 @@ impl App {
                             &names,
                             &t!("laser.machine"),
                             &t!("laser.machine.tip"),
-                            260.0,
+                            width,
                         );
                         let Some((id, _, installed)) = machines.get(pick).cloned() else {
                             return;

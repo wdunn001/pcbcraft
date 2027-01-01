@@ -347,8 +347,16 @@ impl App {
     ///   draws nothing.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` commands (`track.add`, `zone.place`, `graphic.add`,
-    ///   `text.place` and `board.set_outline`).
+    /// - crates/engine/src/lib.rs
+    /// - `track.add`
+    /// - crates/engine/src/lib.rs
+    /// - `zone.place`
+    /// - crates/engine/src/lib.rs
+    /// - `graphic.add`
+    /// - crates/engine/src/lib.rs
+    /// - `text.place`
+    /// - crates/engine/src/lib.rs
+    /// - `board.set_outline`
     ///
     /// # Do not
     /// - Edit `self.project` here.

@@ -43,7 +43,7 @@ For decoupling, crystal and ESD parts `distance_mm` is measured from the anchor 
 
 ## layout.place_polish (Arrange)
 
-Input (all optional): `{"scope": {...}, "seed": 0, "moves": 500}`. Without a scope it covers every copper layer, that is the whole board. This command changes the design, so it is one undo step. The Arrange button at the end of the Layout tool bar sends it.
+Input (all optional): `{"scope": {...}, "seed": 0, "moves": 500}`. Without a scope it covers every copper layer, that is the whole board. This command changes the design, so it is one undo step. The Arrange button on the Layout tool bar sends it; it shows while a part is picked and waits in More otherwise.
 
 It runs the bounded annealing polish over the unlocked parts. The polish tries small moves, quarter turns and swaps of same-sized parts, keeps the arrangement with the shortest wire, and never trades the hard rules for wire: a part never overlaps another part, enters a keepout or leaves the board edge margin (0.5 mm) because of it.
 
@@ -89,6 +89,34 @@ Each finding names the rule. The check looks at the nets marked fast and the two
 - `edge_fraction`, 0.05 to 1, default one sixth: a side by side run is reported by `parallel_crosstalk`, and a routed net by `net_electrically_long`, when it is longer than this share of the rise-time edge length.
 
 The defaults are not written to the saved file, so older files load with them. The change is one undo step. A value outside the range is refused and the design stays as it was. These are rules of thumb and not a field solver.
+
+## Pad labels and pin information
+
+- A label is drawn inside its own pad, turned along the long side. It is left out when it would be unreadable or would cover another label. A drilled pad carries it over the hole.
+- With the pad label preference on Number, a pad with room adds the pin name and the net. Net shows the net alone.
+- Resting the pointer on a pad or a schematic pin shows the part, pin number, name and net.
+- A click on a pad or pin selects its part. Properties lists every pin with name, function and net; the function is the one chosen in the firmware design, or else the electrical type.
+- The picked pin is ringed on the board and on the schematic. Choosing a row in the list picks that pin.
+
+## Pads that share a number
+
+A footprint may repeat a pad number: the ground pad of a radio module cut into nine pieces, or the shield pads of a connector. Those pads are one pin.
+
+- They all take the net of that pin, and each keeps its own copper, mask and paste in the fabrication files.
+- Copper has to reach each one. A pad that no track, via or pour reaches shows as not connected.
+- A route starts and ends on the pad pointed at. In `track.route` and `track.route_pair`, `near` picks the pad; without it the one nearest the other end is used.
+- `pad.edit` and `pad.remove` act on every pad of the number. Moving one of them is done in the footprint.
+
+## Keepouts that come with a footprint
+
+A footprint may carry its own keepout area, such as the space around the antenna of a radio module. The area is placed with the part. It moves, turns and flips with it, and it goes when the part is removed. The board shows it as a dashed outline.
+
+- The design rules check reports a track, a via or a pad of another part inside it, under the `keepout` rule. The part's own pads may lie inside.
+- A pour is cut out of the area. A ground plane drawn across it is not a finding.
+- The autorouter export writes the area for the copper layers it covers. An area that only stops pours or pads is left out, because the file has no word for it.
+- The board file and the footprint file keep the area.
+- Not acted on yet: the rule that keeps other parts out is stored and exported, but only their pads are checked. Automatic routing and part placement in the program do not steer around the area, so run the check after them.
+- An area with curved sides, and copper drawn in a footprint as a zone, are still refused when the part is placed.
 
 ## pad.add, pad.edit and pad.remove
 

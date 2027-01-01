@@ -3,6 +3,8 @@
 //! # Rules
 //! - `schema` must be 1.
 //! - Datasheet `url` and `revision` are required.
+//! - A non-empty `[part].lifecycle` needs a `lifecycle_source_url` that is a web address
+//!   (`http://` or `https://`), not a placeholder such as `n/a`.
 //! - Each package must list every pin on that variant.
 //!
 //! # Dependencies
@@ -58,6 +60,12 @@ pub struct PartMeta {
     /// Library dock kind filter (`ic_mcu`, `ic_regulator`, and similar).
     #[serde(default = "default_dock_category")]
     pub dock_category: String,
+    /// Lifecycle phrase when cited from a distributor or maker page.
+    #[serde(default)]
+    pub lifecycle: String,
+    /// Public page URL where the lifecycle phrase was read.
+    #[serde(default)]
+    pub lifecycle_source_url: String,
 }
 
 fn default_dock_category() -> String {
@@ -165,8 +173,10 @@ pub enum LandStyle {
     Sot25,
     /// Module perimeter: left column, bottom row, right column, then optional thermal pad.
     ModuleU,
-    /// Pad centres copied from the maker land pattern figure.
+    /// Surface-mount pad centres copied from the maker land pattern figure.
     Explicit,
+    /// Pads of any kind, slot drills and locating holes copied from the maker drawing.
+    Cited,
 }
 
 /// Where the pad sizes come from.
@@ -186,11 +196,13 @@ pub struct LandPattern {
     /// Pad arrangement.
     pub style: LandStyle,
     /// Distance between neighbouring pads.
+    #[serde(default)]
     pub pitch_mm: f64,
     /// Centre to centre distance of opposite pad rows; zero for one row.
     #[serde(default)]
     pub span_mm: f64,
     /// Pad size along the pin row (the pad diameter for through-hole).
+    #[serde(default)]
     pub pad_width_mm: f64,
     /// Pad size away from the body; surface mount only.
     #[serde(default)]
@@ -198,12 +210,21 @@ pub struct LandPattern {
     /// Hole diameter for through-hole pads.
     #[serde(default)]
     pub drill_mm: f64,
-    /// Tab pad size along the row.
+    /// Tab pad size along the row, or the width of a centre exposed pad.
     #[serde(default)]
     pub tab_width_mm: f64,
-    /// Tab pad size away from the body.
+    /// Tab pad size away from the body, or the length of a centre exposed pad.
     #[serde(default)]
     pub tab_length_mm: f64,
+    /// Exposed-pad centre x on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_x_mm: f64,
+    /// Exposed-pad centre y on `module_u` parts when the drawing offset is not the pad origin.
+    #[serde(default)]
+    pub tab_y_mm: f64,
+    /// Side of the square exposed pad numbered `EP` on `quad` packages; zero when none.
+    #[serde(default)]
+    pub thermal_size_mm: f64,
     /// Pads on the left side of a `module_u` land pattern.
     #[serde(default)]
     pub module_left: u32,
@@ -218,6 +239,56 @@ pub struct LandPattern {
     pub module_bottom_row_y_mm: f64,
     /// Where the pad sizes come from.
     pub basis: LandBasis,
+    /// Maker land pattern pad list when `style` is `cited`.
+    #[serde(default)]
+    pub pad: Vec<CitedPad>,
+    /// Unnumbered mounting holes when `style` is `cited`.
+    #[serde(default)]
+    pub hole: Vec<CitedHole>,
+}
+
+/// A non-plated mounting hole on a cited land pattern, in footprint millimetres (y down).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CitedHole {
+    /// Hole centre x from the package origin.
+    pub x_mm: f64,
+    /// Hole centre y from the package origin.
+    pub y_mm: f64,
+    /// Round hole diameter.
+    pub drill_mm: f64,
+}
+
+/// One pad on a maker land pattern, in footprint millimetres (y down).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CitedPad {
+    /// Footprint pad number matching the symbol pin.
+    pub number: String,
+    /// `smd`, `tht` or `npth`.
+    pub pad_type: String,
+    /// `rect`, `oval` or `circle`.
+    #[serde(default = "default_rect_shape")]
+    pub shape: String,
+    /// Pad centre x from the package origin.
+    pub x_mm: f64,
+    /// Pad centre y from the package origin.
+    pub y_mm: f64,
+    /// Pad width or diameter.
+    pub width_mm: f64,
+    /// Pad height for rectangles; defaults to width for circles.
+    #[serde(default)]
+    pub height_mm: f64,
+    /// Drill diameter for plated through-hole pads.
+    #[serde(default)]
+    pub drill_mm: f64,
+    /// Slot length for oval drills; equals `drill_mm` when omitted.
+    #[serde(default)]
+    pub drill_height_mm: f64,
+}
+
+fn default_rect_shape() -> String {
+    "rect".into()
 }
 
 /// One pin on a package variant.
@@ -234,6 +305,13 @@ pub struct PackagePin {
 
 fn bad(message: impl Into<String>) -> String {
     message.into()
+}
+
+fn lifecycle_source_is_web_address(source: &str) -> bool {
+    if source.eq_ignore_ascii_case("n/a") {
+        return false;
+    }
+    source.starts_with("http://") || source.starts_with("https://")
 }
 
 /// Parse TOML and run structural validation.
@@ -256,6 +334,19 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
     }
     if file.part.id.is_empty() || file.part.mpn.is_empty() || file.part.manufacturer.is_empty() {
         return Err(bad("part needs id, manufacturer and mpn"));
+    }
+    if !file.part.lifecycle.trim().is_empty() {
+        let source = file.part.lifecycle_source_url.trim();
+        if source.is_empty() {
+            return Err(bad(
+                "part needs a lifecycle source url when lifecycle is set",
+            ));
+        }
+        if !lifecycle_source_is_web_address(source) {
+            return Err(bad(
+                "lifecycle source must be a web address (http:// or https://)",
+            ));
+        }
     }
     if file.package.is_empty() {
         return Err(bad("part needs at least one package"));
@@ -325,6 +416,144 @@ pub fn validate_part_file(file: &PartFile) -> Result<(), String> {
                 )));
             }
         }
+        validate_land_pattern(pkg)?;
+    }
+    Ok(())
+}
+
+fn validate_land_pattern(pkg: &PackageVariant) -> Result<(), String> {
+    let land = &pkg.land;
+    if land.style == LandStyle::Explicit {
+        if pkg.land_pad.is_empty() {
+            return Err(bad(format!(
+                "package {} explicit land pattern needs land_pad rows",
+                pkg.id
+            )));
+        }
+        let mut pad_numbers = std::collections::BTreeSet::new();
+        for lp in &pkg.land_pad {
+            if lp.number.trim().is_empty() {
+                return Err(bad(format!(
+                    "package {} has an explicit land pad with no number",
+                    pkg.id
+                )));
+            }
+            if !pad_numbers.insert(lp.number.clone()) {
+                return Err(bad(format!(
+                    "package {} repeats explicit land pad number {}",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.width_mm.is_finite()
+                || !lp.length_mm.is_finite()
+                || lp.width_mm <= 0.0
+                || lp.length_mm <= 0.0
+            {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs positive width and length",
+                    pkg.id, lp.number
+                )));
+            }
+            if !lp.x_mm.is_finite() || !lp.y_mm.is_finite() {
+                return Err(bad(format!(
+                    "package {} explicit pad {} needs finite coordinates",
+                    pkg.id, lp.number
+                )));
+            }
+        }
+        for pin in &pkg.pin {
+            if !pad_numbers.contains(&pin.number) {
+                return Err(bad(format!(
+                    "package {} pin {} has no explicit land pad",
+                    pkg.id, pin.number
+                )));
+            }
+        }
+        return Ok(());
+    }
+    if land.style == LandStyle::Cited {
+        if land.pad.is_empty() {
+            return Err(bad(format!(
+                "package {} cited land pattern needs pads",
+                pkg.id
+            )));
+        }
+        if land.pad.len() != pkg.pin.len() {
+            return Err(bad(format!(
+                "package {} cited pads count must match its pin list",
+                pkg.id
+            )));
+        }
+        let mut pad_numbers = std::collections::BTreeSet::new();
+        for cited in &land.pad {
+            if cited.number.trim().is_empty() {
+                return Err(bad(format!(
+                    "package {} has a cited pad with no number",
+                    pkg.id
+                )));
+            }
+            if !pad_numbers.insert(cited.number.clone()) {
+                return Err(bad(format!(
+                    "package {} repeats cited pad number {}",
+                    pkg.id, cited.number
+                )));
+            }
+            if !cited.width_mm.is_finite() || cited.width_mm <= 0.0 {
+                return Err(bad(format!(
+                    "package {} pad {} needs a positive width",
+                    pkg.id, cited.number
+                )));
+            }
+        }
+        for pin in &pkg.pin {
+            if !pad_numbers.contains(&pin.number) {
+                return Err(bad(format!(
+                    "package {} pin {} has no cited pad",
+                    pkg.id, pin.number
+                )));
+            }
+        }
+        for hole in &land.hole {
+            if !hole.drill_mm.is_finite() || hole.drill_mm <= 0.0 {
+                return Err(bad(format!(
+                    "package {} has a cited hole with no drill diameter",
+                    pkg.id
+                )));
+            }
+            if !hole.x_mm.is_finite() || !hole.y_mm.is_finite() {
+                return Err(bad(format!(
+                    "package {} has a cited hole with non-finite coordinates",
+                    pkg.id
+                )));
+            }
+        }
+        return Ok(());
+    }
+    let positive = |v: f64| v.is_finite() && v > 0.0;
+    let through = matches!(land.style, LandStyle::Dip | LandStyle::Single);
+    if !positive(land.pitch_mm) || !positive(land.pad_width_mm) {
+        return Err(bad(format!(
+            "package {} has an incomplete land pattern",
+            pkg.id
+        )));
+    }
+    if through && (!positive(land.drill_mm) || land.drill_mm >= land.pad_width_mm) {
+        return Err(bad(format!(
+            "package {} has an incomplete land pattern",
+            pkg.id
+        )));
+    }
+    if !through && !positive(land.pad_length_mm) {
+        return Err(bad(format!(
+            "package {} has an incomplete land pattern",
+            pkg.id
+        )));
+    }
+    if land.style != LandStyle::Single && !positive(land.span_mm) {
+        return Err(bad(format!(
+            "package {} has an incomplete land pattern",
+            pkg.id
+        )));
     }
     Ok(())
 }

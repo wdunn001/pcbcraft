@@ -17,19 +17,23 @@ const FOOTPRINT: &str = r#"(footprint "Drop_R" (layer "F.Cu")
 
 /// A file as the window system hands it over.
 #[derive(Debug)]
-struct Dropped(PathBuf, &'static str);
+struct Dropped(PathBuf, &'static [u8]);
 
 impl egui::DroppedFile for Dropped {
     fn path(&self) -> &Path {
         &self.0
     }
     fn bytes(&self) -> Result<Vec<u8>, String> {
-        Ok(self.1.as_bytes().to_vec())
+        Ok(self.1.to_vec())
     }
 }
 
 fn drop_file(ctx: &egui::Context, app: &mut App, name: &str, text: &'static str) {
-    let file: egui::DroppedFileHandle = Arc::new(Dropped(PathBuf::from(name), text));
+    drop_bytes(ctx, app, name, text.as_bytes());
+}
+
+fn drop_bytes(ctx: &egui::Context, app: &mut App, name: &str, bytes: &'static [u8]) {
+    let file: egui::DroppedFileHandle = Arc::new(Dropped(PathBuf::from(name), bytes));
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -127,6 +131,133 @@ fn a_newcomer_adds_a_downloaded_footprint_file_by_dropping_it() -> Result<(), St
         "{:?}",
         app.project.library.notices
     );
+    Ok(())
+}
+
+const BINARY_SYMBOLS: &[u8] =
+    include_bytes!("../../../library/tests/fixtures/binary_library/IC_16PIN.SchLib");
+const BINARY_FOOTPRINTS: &[u8] =
+    include_bytes!("../../../library/tests/fixtures/binary_library/PAD_HOLE_TYPES.PcbLib");
+
+#[test]
+fn a_newcomer_drops_binary_library_files_and_reads_what_was_left_out() -> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+
+    drop_bytes(&ctx, &mut app, "IC_16PIN.SCHLIB", BINARY_SYMBOLS);
+    let symbol = app
+        .project
+        .library
+        .symbols
+        .iter()
+        .find(|s| s.name == "IC_16PIN")
+        .ok_or_else(|| app.message.clone())?;
+    assert_eq!(symbol.pins.len(), 16);
+    assert!(
+        app.project
+            .library
+            .notices
+            .iter()
+            .any(|n| n.contains("Added by hand")),
+        "{:?}",
+        app.project.library.notices
+    );
+
+    drop_bytes(&ctx, &mut app, "holes.PcbLib", BINARY_FOOTPRINTS);
+    assert_eq!(app.project.library.footprints.len(), 1, "{}", app.message);
+    assert!(app.message.contains("square hole"), "{}", app.message);
+
+    // A file with the right ending and the wrong contents says so and changes nothing.
+    drop_bytes(&ctx, &mut app, "holes.SchLib", BINARY_FOOTPRINTS);
+    assert!(app.message.contains("Could not read"), "{}", app.message);
+    assert_eq!(app.project.library.symbols.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_binary_library_file_by_its_path() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("IC_16PIN.SchLib");
+    std::fs::write(&path, BINARY_SYMBOLS).map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    assert!(
+        app.import_binary_library_path(&path.to_string_lossy()),
+        "{}",
+        app.message
+    );
+    assert_eq!(app.project.library.symbols.len(), 1);
+    assert!(!app.import_binary_library_path("/nowhere/none.SchLib"));
+    assert!(app.message.contains("Could not read"), "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_drops_a_part_model_file_and_reads_what_it_lacks() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    const OLD: &str = include_str!("../../../library/tests/fixtures/part_model/first_edition.xml");
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.change_tab(Tab::Library);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    drop_file(&ctx, &mut app, "TEST100.xml", FULL);
+    assert_eq!(app.project.library.symbols.len(), 1, "{}", app.message);
+    assert_eq!(app.project.library.footprints.len(), 1);
+    drop_file(&ctx, &mut app, "OLD7.xml", OLD);
+    assert_eq!(app.project.library.symbols.len(), 2);
+    assert!(
+        app.message.contains("No footprint for package X2"),
+        "{}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_imports_a_part_model_file_with_the_button() -> Result<(), String> {
+    const FULL: &str = include_str!("../../../library/tests/fixtures/part_model/current.xml");
+    let folder = story_folder("import-part-model")?;
+    std::fs::write(folder.join("Maker.xml"), FULL).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Parts.SchLib"), BINARY_SYMBOLS).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join("Pads.PcbLib"), BINARY_FOOTPRINTS).map_err(|e| e.to_string())?;
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    let ctx = egui::Context::default();
+    app.change_tab(Tab::Library);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    tap_id(&ctx, &mut app, "button:Import symbol/footprint file")?;
+    tap_id(&ctx, &mut app, "button:Choose file")?;
+    chooser_goes_to(&ctx, &mut app, &folder)?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let names = on_screen_names(&ctx, &app);
+    for row in ["button:Parts.SchLib", "button:Pads.PcbLib"] {
+        assert!(
+            names.iter().any(|n| n == row),
+            "the chooser lists binary library files too, but {row} is missing: {names:?}"
+        );
+    }
+    tap_id(&ctx, &mut app, "button:Maker.xml")?;
+    tap_id(&ctx, &mut app, "button:Add this file")?;
+    assert_eq!(
+        app.project.library.symbols.len(),
+        1,
+        "the pin table arrives as a symbol: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("power pins"),
+        "the message says what the file leaves open: {}",
+        app.message
+    );
+    let _ = std::fs::remove_dir_all(&folder);
     Ok(())
 }
 

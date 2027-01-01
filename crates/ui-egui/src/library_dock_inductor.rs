@@ -13,7 +13,8 @@
 //! # Dependencies
 //! - crates/library/src/inductor_generator.rs
 //! - crates/library/src/passive_series.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock_passive.rs (`PACKAGES`, tolerance helpers)
 //!
 //! # Do not

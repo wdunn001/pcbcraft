@@ -9,12 +9,14 @@
 //!   read of the `recovery` entry at start, not merely because the key was non-empty.
 //! - Discard runs `new_design`, hides the banner, removes `recovery` on the next save, and
 //!   skips writing recovery again until the person edits.
+//! - Open, `new_design`, and `sample_design` hide the banner when they replace the design.
 //! - When recovery storage is off, a top warning stays until a save succeeds; the status line
 //!   speaks once per outcome kind.
 //!
 //! # Dependencies
 //! - crates/ui-egui/src/lib.rs (`App::save`)
-//! - apps/pcbcraft-web/src/main.rs (`opening_session`)
+//! - crates/engine/src/lib.rs (`Session::sample`)
+//! - apps/pcbcraft-web/src/main.rs (calls `opening_session` at start)
 //!
 //! # Do not
 //! - Reuse the desktop recovery window; that needs a folder on disk.
@@ -126,6 +128,37 @@ pub(crate) fn note_recovery_store_outcome(app: &mut App, outcome: RecoveryStoreO
     }
 }
 
+/// Session installed before the first frame: recovery snapshot or the demo board.
+///
+/// When Discard cleared storage and the person has not edited again, this returns the
+/// demo board with parts, not an empty session.
+///
+/// # Rules
+/// - Never panic; fall back to the sample board, then to an empty session.
+///
+/// # Dependencies
+/// - crates/ui-egui/src/browser_recovery.rs (`recovery_project_from_storage`)
+/// - crates/ui-egui/src/browser_recovery.rs (`demo_session`)
+///
+/// # Do not
+/// - Read files from disk; the browser has none.
+pub fn opening_session(storage: Option<&dyn eframe::Storage>) -> pcbcraft_engine::Session {
+    if let Some(storage) = storage
+        && let Some(project) = recovery_project_from_storage(storage)
+    {
+        let mut session = pcbcraft_engine::Session::default();
+        if session.replace(project).is_ok() {
+            return session;
+        }
+    }
+    demo_session()
+}
+
+/// The session the demo opens with when nothing is stored yet.
+pub fn demo_session() -> pcbcraft_engine::Session {
+    pcbcraft_engine::Session::sample().unwrap_or_default()
+}
+
 /// Read and validate the `recovery` blob when it is present and within the size limit.
 pub fn recovery_project_from_storage(
     storage: &dyn eframe::Storage,
@@ -151,6 +184,13 @@ pub(crate) fn browser_recovery_banner_at_start(
 pub(crate) fn apply_browser_recovery_banner(app: &mut App, storage: Option<&dyn eframe::Storage>) {
     if app.browser {
         app.browser_recovery_banner = browser_recovery_banner_at_start(storage, &app.project);
+    }
+}
+
+/// Hide the recovery banner after the person opens or starts a different design.
+pub(crate) fn clear_browser_recovery_banner_on_design_change(app: &mut App) {
+    if app.browser {
+        app.browser_recovery_banner = false;
     }
 }
 
@@ -232,6 +272,7 @@ impl App {
 mod tests {
     use super::*;
     use eframe::Storage as _;
+    use serde_json::Value;
     use std::collections::BTreeMap;
 
     #[derive(Default)]
@@ -302,12 +343,7 @@ mod tests {
     }
 
     fn browser_app_matching_recovery(storage: &MemoryStorage) -> Result<App, String> {
-        let project = recovery_project_from_storage(storage)
-            .ok_or("storage should hold a recovery copy to reopen")?;
-        let mut session = pcbcraft_engine::Session::default();
-        session
-            .replace(project)
-            .map_err(|e| format!("the recovery copy opens: {e}"))?;
+        let session = opening_session(Some(storage));
         let mut app = App::create(
             pcbcraft_mcp::shared(session),
             Preferences::default(),
@@ -332,6 +368,49 @@ mod tests {
         );
         eframe::App::save(&mut app, storage);
         browser_app_matching_recovery(storage)
+    }
+
+    #[test]
+    fn assistant_new_design_hides_the_recovery_banner() -> Result<(), String> {
+        let mut storage = MemoryStorage::default();
+        let mut app = sample_with_marker_in_storage(&mut storage)?;
+        assert!(
+            app.browser_recovery_banner,
+            "reload from recovery should turn the banner on"
+        );
+        app.preferences.assistant_mode = pcbcraft_assistant::Mode::All;
+        let result = app.assistant_tool_call_for_tests("new_design", json!({}))?;
+        if result.get("isError").and_then(Value::as_bool) == Some(true) {
+            return Err(format!(
+                "assistant new_design should succeed in a browser app: {result}"
+            ));
+        }
+        assert!(
+            !app.browser_recovery_banner,
+            "assistant new_design should hide the recovery banner"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn another_design_hides_the_recovery_banner() -> Result<(), String> {
+        let mut storage = MemoryStorage::default();
+        let mut app = sample_with_marker_in_storage(&mut storage)?;
+        assert!(
+            app.browser_recovery_banner,
+            "reload from recovery should turn the banner on"
+        );
+        app.tool_call("sample_design", json!({}));
+        assert!(
+            !app.browser_recovery_banner,
+            "starting another design should hide the banner"
+        );
+        app.tool_call("new_design", json!({}));
+        assert!(
+            !app.browser_recovery_banner,
+            "a blank design should keep the banner off"
+        );
+        Ok(())
     }
 
     #[test]
@@ -380,6 +459,13 @@ mod tests {
                 .iter()
                 .any(|c| (c.position.x - 40.0).abs() < 0.01),
             "recovery storage should not bring the discarded design back"
+        );
+        let opened = opening_session(Some(&storage));
+        assert!(
+            opened.project.components.iter().any(|c| {
+                (c.position.x - 12.0).abs() < 0.01 && (c.position.y - 34.0).abs() < 0.01
+            }),
+            "opening_session should install the post-discard edit like the web entry point"
         );
         Ok(())
     }
