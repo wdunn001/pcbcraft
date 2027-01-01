@@ -431,8 +431,7 @@ fn approval(
         ui.add_space(4.0);
         ui.add(egui::Label::new(fonts::title(text::review_title())).wrap());
         ui.add(egui::Label::new(fonts::strong(title)).wrap());
-        if summary.is_none() && !detail.is_empty() {
-            // A call with no dry run (not a batch) has only its description.
+        if !detail.is_empty() {
             ui.add(egui::Label::new(fonts::caption(detail).color(t.muted)).wrap());
         }
         if let Some(s) = summary {

@@ -50,7 +50,7 @@ fn triple_row(ui: &mut egui::Ui, label: &str, values: &mut [f64; 3], suffix: &st
             let r = ui.add(crate::number_entry::localized_active(
                 egui::DragValue::new(&mut values[i])
                     .speed(0.05)
-                    .suffix(format!(" {suffix}")),
+                    .suffix(suffix),
                 3,
             ));
             if r.changed() {
@@ -299,9 +299,21 @@ pub(super) fn footprint_model_transform_panel(
     let mut scale = model.scale;
     let mut rotate = model.rotate;
 
-    let offset_changed = triple_row(ui, &t!("library.model_transform.offset"), &mut offset, "mm");
+    let mm_suffix = format!(" {}", t!("unit.mm"));
+    let degree_suffix = format!(" {}", t!("unit.degree"));
+    let offset_changed = triple_row(
+        ui,
+        &t!("library.model_transform.offset"),
+        &mut offset,
+        &mm_suffix,
+    );
     let scale_changed = triple_row(ui, &t!("library.model_transform.scale"), &mut scale, "");
-    let rotate_changed = triple_row(ui, &t!("library.model_transform.rotate"), &mut rotate, "°");
+    let rotate_changed = triple_row(
+        ui,
+        &t!("library.model_transform.rotate"),
+        &mut rotate,
+        &degree_suffix,
+    );
 
     if offset_changed || scale_changed || rotate_changed {
         run_transform(

@@ -59,6 +59,7 @@ const PAGE_STACK_BELOW: f32 = 360.0;
 ///
 /// # Rules
 /// - The label is 13 `text`; the hint is Caption `muted`; the error is `red` with an icon.
+/// - In an aside a label longer than its column wraps, so the control keeps its place.
 /// - The returned value is whatever `control` returns.
 ///
 /// # Dependencies
@@ -99,7 +100,14 @@ pub fn form_row<R>(
                         ui.label(fonts::caption(hint).color(t.muted));
                     });
                 } else {
-                    ui.label(fonts::text(fonts::Role::Body, label).color(t.text));
+                    let text =
+                        egui::Label::new(fonts::text(fonts::Role::Body, label).color(t.text));
+                    // A label wider than its column would push the control, and with it the
+                    // whole aside, wider.
+                    ui.add(match width {
+                        FormWidth::Aside => text.wrap(),
+                        FormWidth::Page => text,
+                    });
                 }
             },
         );
@@ -301,6 +309,32 @@ mod tests {
             );
             assert!(y_span >= h && y_span < h + 4.0, "{width:?}: y {y_span}");
         }
+    }
+
+    /// A label too long for the aside's label column wraps and does not move the control.
+    #[test]
+    fn a_long_aside_label_leaves_the_control_in_its_column() {
+        let ctx = context(true);
+        let mut control_x = 0.0;
+        frame(&ctx, vec![], |ui| {
+            ui.set_width(280.0);
+            let top = ui.cursor().min;
+            form_row(
+                ui,
+                FormWidth::Aside,
+                "Quiescent current of the regulator (A)",
+                None,
+                None,
+                |ui| {
+                    control_x = ui.cursor().min.x - top.x;
+                    ui.label("v");
+                },
+            );
+        });
+        assert!(
+            (control_x - FormWidth::Aside.label_width()).abs() < 1.0,
+            "the control should start right after the label column, not at x {control_x}"
+        );
     }
 
     /// A page row stacks its label and control when the row is narrower than 360 points.

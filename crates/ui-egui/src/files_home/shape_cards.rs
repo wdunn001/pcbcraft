@@ -406,16 +406,39 @@ impl App {
     }
 
     /// The Shape of each layer row: one small drawing per copper layer.
+    ///
+    /// # Rules
+    /// - The caption sits beside the title when both fit, else it wraps above the drawings.
     pub(super) fn files_layer_shapes(&mut self, ui: &mut egui::Ui) {
         let tokens = theme::tokens(ui.ctx());
         let rows = self.layer_rows(ui);
         let view = shape_preview::view_of(&self.project.board);
+        let (title, caption) = (t!("files.layers.title"), t!("files.layers.caption"));
+        let text_width = |text: &str, role: fonts::Role| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), role.font(), tokens.muted)
+                .size()
+                .x
+        };
+        let header_width = text_width(&title, fonts::Role::Title)
+            + ui.spacing().item_spacing.x
+            + theme::SPACE[1]
+            + text_width(&caption, fonts::Role::Caption);
+        let header_room = ui.available_width() - 2.0 * (theme::BORDER + theme::SPACE[3]);
+        let beside = header_width <= header_room;
         card(
             ui,
-            &t!("files.layers.title"),
-            Some(&t!("files.layers.caption")),
+            &title,
+            beside.then_some(caption.as_str()),
             |_| {},
             |ui| {
+                if !beside {
+                    ui.add(
+                        egui::Label::new(fonts::caption(&caption).color(tokens.muted))
+                            .selectable(false)
+                            .wrap(),
+                    );
+                }
                 let fit = ((ui.available_width() / (LAYER_PICTURE.x + theme::SPACE[3])) as usize)
                     .clamp(1, rows.len().max(1));
                 let cell = ui.available_width() / fit as f32;

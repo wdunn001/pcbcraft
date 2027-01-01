@@ -290,6 +290,61 @@ fn a_newcomer_sees_output_progress_while_fabrication_files_are_written() -> Resu
 }
 
 #[test]
+fn a_newcomer_keeps_the_first_fabrication_run_when_they_start_again() -> Result<(), String> {
+    let (ctx, mut app) = pcb_app();
+    let (first_ids, dir) = sheet_output_run_fixtures(&mut app, "keep-first", 8)?;
+    app.begin_sheet_output_run(first_ids.clone(), dir.clone());
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let run = app
+        .sheet
+        .output_run
+        .as_ref()
+        .ok_or("the first run should be active")?;
+    assert_eq!(
+        run.total(),
+        9,
+        "the first batch counts every stale artifact"
+    );
+    assert_eq!(
+        run.done(),
+        1,
+        "one file should have been written on the first frame"
+    );
+    app.begin_sheet_output_run(vec![first_ids[0]], app.make_directory());
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    assert!(
+        frame_paints(&output, "still being written"),
+        "the Output tab names the first run after a refused second start"
+    );
+    let run = app
+        .sheet
+        .output_run
+        .as_ref()
+        .ok_or("the first run should still be active")?;
+    assert_eq!(
+        run.total(),
+        9,
+        "the second start must not replace the batch size"
+    );
+    assert_eq!(
+        run.done(),
+        2,
+        "the first run should keep writing after a refused second start"
+    );
+    assert_eq!(
+        run.ids(),
+        first_ids.as_slice(),
+        "the second start must not swap artifact ids"
+    );
+    assert_eq!(
+        run.directory(),
+        dir.as_str(),
+        "the second start must not change the folder"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_cancels_fabrication_output_from_the_sheet() -> Result<(), String> {
     let (ctx, mut app) = pcb_app();
     let (ids, dir) = sheet_output_run_fixtures(&mut app, "cancel", 11)?;

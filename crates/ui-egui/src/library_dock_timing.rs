@@ -11,7 +11,8 @@
 //!
 //! # Dependencies
 //! - crates/library/src/timing_generator.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock_passive.rs for `nearest`
 //!
 //! # Do not

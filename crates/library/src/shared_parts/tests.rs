@@ -157,6 +157,18 @@ fn what_must_be_added_is_kept_apart_from_what_is_inside() -> Outcome {
 }
 
 #[test]
+fn typical_record_height_becomes_body_max_when_a_shared_part_is_read() -> Outcome {
+    let mut record: Value = serde_json::from_str(RECORD).map_err(|e| e.to_string())?;
+    record["package"]["body"]["height"] = serde_json::json!(1.0);
+    record["model_3d"]["height"] = serde_json::json!(1.45);
+    let part = SharedPart::read(&record.to_string(), SYMBOL, FOOTPRINT)?;
+    assert_eq!(part.made.part.package_key.height_mm, 1.45);
+    let body: Value = serde_json::from_str(&part.made.body).map_err(|e| e.to_string())?;
+    assert_eq!(body["height_mm"], 1.45);
+    Ok(())
+}
+
+#[test]
 fn a_part_that_does_not_hold_together_is_refused() -> Outcome {
     let fewer = FOOTPRINT.replace("(pad \"5\"", "(pad \"4\"");
     assert!(SharedPart::read(RECORD, SYMBOL, &fewer).is_err());

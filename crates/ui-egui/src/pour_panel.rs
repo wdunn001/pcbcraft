@@ -116,7 +116,8 @@ pub(crate) struct PourState {
 /// - `name_of` turns the id of a starved footprint into words.
 ///
 /// # Dependencies
-/// - `crates/engine/src/lib.rs` for `zone.fill` result keys
+/// - crates/engine/src/lib.rs
+/// - `zone.fill` result keys
 ///
 /// # Do not
 /// - Read the project here; the function stays pure so tests can feed it.
@@ -207,8 +208,10 @@ impl App {
     ///   status line and leaves the zone unchanged.
     ///
     /// # Dependencies
-    /// - `crates/engine/src/lib.rs` for `zone.pour`
-    /// - `crates/engine/src/lib.rs` for `zone.fill`
+    /// - crates/engine/src/lib.rs
+    /// - `zone.pour`
+    /// - crates/engine/src/lib.rs
+    /// - `zone.fill`
     ///
     /// # Do not
     /// - Send a command per field: Apply is the single undo step.
@@ -376,7 +379,7 @@ impl App {
                         egui::DragValue::new(&mut draft.island_area)
                             .speed(0.5)
                             .range(0.0..=10000.0)
-                            .suffix(" mm\u{b2}".to_string()),
+                            .suffix(format!(" {}", t!("unit.mm_sq"))),
                     )
                     .on_hover_text(tip);
                 a11y::name_control(&response, &t!("board.inspector.pour_island_area"), None);

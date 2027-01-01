@@ -1,4 +1,4 @@
-//! Every built-in part, in every package, places on a schematic with accepted pin types.
+//! Embedded cited parts place through `library.builtin.place` and `part.place`.
 
 use pcbcraft_engine::Session;
 use pcbcraft_engine::library::read_tool;
@@ -8,6 +8,35 @@ use pcbcraft_library::{
     builtin_ids, generate_builtin_part, load_builtin, pin_electrical_type_for_kind,
 };
 use serde_json::json;
+
+#[test]
+fn library_builtin_place_puts_a_regulator_on_the_schematic() -> Result<(), String> {
+    let id = "lm7805";
+    let mpn = load_builtin(id)?.part.mpn;
+    let mut session = Session::default();
+    session
+        .execute(
+            "library.builtin.place",
+            json!({
+                "part_id": id,
+                "target": "schematic",
+                "position": {"x": 25.0, "y": 25.0},
+            }),
+            None,
+        )
+        .map_err(|e| format!("{id}: {e}"))?;
+    let placed = session
+        .project
+        .components
+        .iter()
+        .find(|c| c.value == mpn)
+        .ok_or_else(|| format!("{id}: the part is not on the schematic"))?;
+    assert!(
+        placed.library_footprint.is_some(),
+        "{id}: the placed part has no footprint"
+    );
+    Ok(())
+}
 
 #[test]
 fn every_built_in_part_places_in_every_package_with_its_pin_types() -> Result<(), String> {

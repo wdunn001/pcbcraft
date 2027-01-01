@@ -19,6 +19,7 @@ The tools on the tool strip.
 | {{ui:board.tool_strip.circle}} | Draw a circle on a user layer. |
 | {{ui:board.tool_strip.outline}} | Draw an outline on a user layer. |
 | {{ui:board.tool_strip.via}} | Via tool: click to drop a via that joins the copper layers. |
+| {{ui:board.tool_strip.zone}} | Pour copper: click the corners of the area, then press Enter. Pick its net in the Layers tree first. |
 | {{ui:board.tool_strip.keepout}} | Keepout tool: drag a rectangle where no copper may go. |
 | {{ui:board.tool_strip.text}} | Type a note onto the sheet. |
 | {{ui:board.tool_strip.draw_shape}} | Draw cut lines, perforations or printed marks on your own layer. |
