@@ -2051,7 +2051,7 @@ impl App {
                 self.dock_toggle_favourite(key);
             }
         }
-        if !over_star && response.clicked() {
+        if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
