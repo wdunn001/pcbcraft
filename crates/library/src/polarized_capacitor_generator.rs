@@ -4,6 +4,7 @@
 //! - Electrolytic parts use radial two lead land patterns; tantalum uses molded chip lands.
 //! - Pinouts are chosen by name; symbol pin numbers match the footprint pads you pick.
 //! - Voltage rating text is stored as entered; capacitance value is stored as farads internally.
+//! - Radial electrolytic body size follows value and voltage, then lead pitch; implausible mixes fail.
 //! - Parts use generic names and keywords, not manufacturer part numbers.
 //!
 //! # Dependencies
@@ -76,6 +77,9 @@ pub const POLAR_CAP_PINOUTS: [PolarCapPinout; 2] = [
 /// Radial lead pitches for electrolytic capacitors, in millimetres.
 pub const ELECTROLYTIC_PITCHES: [&str; 4] = ["P2.0", "P2.5", "P3.5", "P5.0"];
 
+/// Largest radial can diameter allowed per millimetre of lead pitch (generic parts).
+const MAX_BODY_DIAMETER_PER_PITCH_MM: f64 = 4.0;
+
 /// Tantalum chip case codes offered in the form.
 pub const TANTALUM_CASES: [&str; 4] = ["A", "B", "C", "D"];
 
@@ -119,7 +123,7 @@ pub fn generate_electrolytic(
     let voltage = normalize_voltage_rating(voltage_rating)?;
     let pinout =
         pinout_by_id(pinout_id).ok_or_else(|| "choose a pinout from the list".to_string())?;
-    let (pitch, body_l, body_w) = electrolytic_dims(pitch_code)?;
+    let (pitch, body_l, body_w) = electrolytic_land_dims(value, &voltage, pitch_code)?;
     let code = value_code(value, PassiveKind::Capacitor)?;
     let volts = voltage_slug(&voltage)?;
     let pinout_slug = pinout.id;
@@ -146,6 +150,8 @@ pub fn generate_electrolytic(
     parameters.insert("value_f".into(), value.to_string());
     parameters.insert("voltage_rating".into(), voltage.clone());
     parameters.insert("package".into(), pitch_code.into());
+    parameters.insert("body_length_mm".into(), format_body_mm(body_l));
+    parameters.insert("body_width_mm".into(), format_body_mm(body_w));
     Ok(GeneratedPolarCap {
         generic_name,
         footprint,
@@ -248,13 +254,89 @@ fn voltage_slug(text: &str) -> Result<String, String> {
     Ok(slug)
 }
 
-fn electrolytic_dims(code: &str) -> Result<(f64, f64, f64), String> {
+/// Return lead pitch and body length and width in millimetres for a radial electrolytic.
+///
+/// # Rules
+/// - Body size is the larger of the pitch default can and the value and voltage estimate.
+/// - Returns an error when the value needs a can wider than this pitch supports.
+///
+/// # Dependencies
+/// - crates/library/src/polarized_capacitor_generator.rs (`electrolytic_pitch_floor`)
+pub fn electrolytic_land_dims(
+    value: f64,
+    voltage_rating: &str,
+    pitch_code: &str,
+) -> Result<(f64, f64, f64), String> {
+    validate_capacitance(value)?;
+    let voltage = normalize_voltage_rating(voltage_rating)?;
+    let volts = voltage_volts(&voltage)?;
+    let (pitch, pitch_l, pitch_w) = electrolytic_pitch_floor(pitch_code)?;
+    let from_value = electrolytic_value_body_diameter_mm(value, volts);
+    let max_diameter = pitch * MAX_BODY_DIAMETER_PER_PITCH_MM;
+    if from_value > max_diameter + 1e-6 {
+        return Err(format!(
+            "a {} mm body is too large for {pitch_code} lead pitch; choose a wider pitch or a smaller value",
+            format_body_mm(from_value),
+        ));
+    }
+    let diameter = from_value.max(pitch_l).max(pitch_w);
+    Ok((pitch, diameter, diameter))
+}
+
+fn electrolytic_pitch_floor(code: &str) -> Result<(f64, f64, f64), String> {
     match code {
         "P2.0" => Ok((2.0, 5.0, 5.0)),
         "P2.5" => Ok((2.5, 6.3, 6.3)),
         "P3.5" => Ok((3.5, 8.0, 8.0)),
         "P5.0" => Ok((5.0, 10.0, 10.0)),
         _ => Err(format!("unknown electrolytic pitch {code}")),
+    }
+}
+
+/// Typical radial can diameter at 16 V, scaled slightly for other voltage ratings.
+fn electrolytic_value_body_diameter_mm(capacitance_f: f64, voltage_v: f64) -> f64 {
+    // Microfarads from `capacitance_f / 1e-6` can sit slightly above a tier boundary (for example 1000 uF).
+    let uf = (capacitance_f / 1e-6 * 1_000.0).round() / 1_000.0;
+    let base = if uf < 4.7 {
+        4.0
+    } else if uf < 22.0 {
+        5.0
+    } else if uf < 100.0 {
+        6.3
+    } else if uf < 330.0 {
+        8.0
+    } else if uf <= 1_000.0 {
+        10.0
+    } else if uf < 2_200.0 {
+        12.5
+    } else {
+        16.0
+    };
+    let volts = voltage_v.clamp(4.0, 100.0);
+    let scale = (volts / 16.0).powf(0.25);
+    base * scale
+}
+
+fn voltage_volts(rating: &str) -> Result<f64, String> {
+    let slug = voltage_slug(rating)?;
+    let numeric: String = slug
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    if numeric.is_empty() {
+        return Err("voltage rating must include a number".into());
+    }
+    numeric
+        .parse::<f64>()
+        .map_err(|_| "voltage rating must include a number".into())
+}
+
+fn format_body_mm(mm: f64) -> String {
+    let rounded = (mm * 10.0).round() / 10.0;
+    if (rounded.fract()).abs() < 1e-6 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
     }
 }
 
@@ -280,20 +362,29 @@ fn tantalum_key(case: &str) -> Result<PackageKey, String> {
     })
 }
 
+/// Formats a capacitance in farads for symbol and name labels.
+/// After rounding in nanofarads, values at or above 1000 nF roll up to microfarads.
 fn value_label_farads(value: f64) -> String {
     if value >= 1e-6 {
-        let uf = value / 1e-6;
-        if (uf.fract()).abs() < 1e-6 {
-            format!("{uf:.0} uF")
-        } else {
-            format!("{uf:.2} uF")
-        }
+        format_microfarads_label(value / 1e-6)
     } else if value >= 1e-9 {
         let nf = value / 1e-9;
         let number = (nf * 100.0).round() / 100.0;
-        format!("{number} nF")
+        if number >= 1000.0 {
+            format_microfarads_label(number / 1000.0)
+        } else {
+            format!("{number} nF")
+        }
     } else {
         format!("{:.0} pF", value / 1e-12)
+    }
+}
+
+fn format_microfarads_label(uf: f64) -> String {
+    if (uf.fract()).abs() < 1e-6 {
+        format!("{uf:.0} uF")
+    } else {
+        format!("{uf:.2} uF")
     }
 }
 
@@ -529,6 +620,22 @@ mod tests {
     }
 
     #[test]
+    fn a_value_just_under_one_microfarad_reads_one_microfarad_not_one_thousand_nanofarads() {
+        assert_eq!(value_label_farads(999.999e-9), "1 uF");
+    }
+
+    #[test]
+    fn nine_hundred_ninety_nine_nanofarads_stay_in_nanofarads() {
+        assert_eq!(value_label_farads(999e-9), "999 nF");
+    }
+
+    #[test]
+    fn rounded_nanofarads_on_each_side_of_the_microfarad_threshold_use_the_expected_unit() {
+        assert_eq!(value_label_farads(999.99e-9), "999.99 nF");
+        assert_eq!(value_label_farads(999.995e-9), "1 uF");
+    }
+
+    #[test]
     fn a_bad_voltage_rating_is_refused() {
         assert!(generate_electrolytic(1e-6, "", "P2.5", POLAR_CAP_PINOUTS[0].id).is_err());
         assert!(generate_tantalum(1e-6, "   ", "A", POLAR_CAP_PINOUTS[0].id).is_err());
@@ -659,6 +766,15 @@ mod tests {
     }
 
     #[test]
+    fn one_thousand_microfarad_on_default_pitch_generates() -> Result<(), String> {
+        let (_, body_l, body_w) = electrolytic_land_dims(1000e-6, "16 V", "P2.5")?;
+        assert!(body_l <= 10.0 + 1e-6, "body length was {body_l}");
+        assert_eq!(body_l, body_w);
+        generate_electrolytic(1000e-6, "16 V", "P2.5", POLAR_CAP_PINOUTS[0].id)?;
+        Ok(())
+    }
+
+    #[test]
     fn every_electrolytic_plus_mark_sits_outside_the_body() -> Result<(), String> {
         for pitch in ELECTROLYTIC_PITCHES {
             for pinout in offered_pinouts() {
@@ -671,6 +787,28 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn multi_millifarad_on_p2_0_body_not_pitch_only_small() -> Result<(), String> {
+        let err = generate_electrolytic(2.2e-3, "16 V", "P2.0", POLAR_CAP_PINOUTS[0].id);
+        assert!(
+            err.is_err(),
+            "a multi-millifarad part on P2.0 should not get a pitch-only small body"
+        );
+        let part = generate_electrolytic(2.2e-3, "16 V", "P5.0", POLAR_CAP_PINOUTS[0].id)?;
+        let (_, body_l, _) = electrolytic_land_dims(2.2e-3, "16 V", "P5.0")?;
+        assert!(body_l > 10.0, "body length was {body_l}");
+        assert!(part.parameters.contains_key("body_length_mm"));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_value_pitch_voltage_combo_refused_or_warned() {
+        assert!(
+            generate_electrolytic(4.7e-3, "16 V", "P2.0", POLAR_CAP_PINOUTS[0].id).is_err(),
+            "4.7 mF on the narrowest pitch should be refused"
+        );
     }
 
     #[test]

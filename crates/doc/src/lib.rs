@@ -5861,16 +5861,16 @@ impl Project {
         }
     }
     /// Height and relative permittivity of the dielectric next to a copper
-    /// row, for impedance estimates. Looks at the rows directly above and
-    /// below, takes the thinner one that carries a permittivity, and returns
-    /// `None` when neither does so callers fall back to `Board.er`.
+    /// row, for impedance estimates. Looks at the dielectric rows directly above
+    /// and below and takes the thinner one. A row with no permittivity of its
+    /// own uses `Board.er`. Returns `None` when neither row has a thickness.
     pub fn dielectric_beside(&self, copper_name: &str) -> Option<(f64, f64)> {
         let rows = &self.board.layer_records;
         let i = rows.iter().position(|r| r.name == copper_name)?;
         let neighbour = |j: Option<usize>| {
             let r = rows.get(j?)?;
             (r.is_dielectric() && r.thickness > 0.0).then_some(())?;
-            Some((r.thickness, r.dk()?))
+            Some((r.thickness, r.dk().unwrap_or(self.board.er)))
         };
         let above = neighbour(i.checked_sub(1));
         let below = neighbour(i.checked_add(1));

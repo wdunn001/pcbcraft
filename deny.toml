@@ -15,6 +15,9 @@ ignore = [
     # keyring still pulls zbus 4.x with no patched release; lockfile carries 5.19.2 elsewhere.
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    # zbus 4 via keyring has no patched release. The deadlock only affects D-Bus
+    # services and keyring is a client. zbus 5 is on a fixed version.
+    "RUSTSEC-2026-0752",
 ]
 
 [licenses]

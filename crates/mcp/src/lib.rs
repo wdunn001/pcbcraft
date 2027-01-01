@@ -1084,6 +1084,26 @@ fn validate_schema(value: &Value, schema: &Value, path: &str) -> Result<(), Stri
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
+/// The refusal of a `tools/call` whose text repeats a `part.place` parameter key, if it does.
+///
+/// # Rules
+/// - `message` is the text `request` was parsed from; the parsed value no longer shows a repeat.
+/// - The refusal is a tool failure under the request's own id, like every other bad argument.
+/// - A notification gets none. It runs nothing, so there is nothing to refuse.
+///
+/// # Dependencies
+/// - crates/engine/src/repeated_keys.rs (`check_call_keys`)
+///
+/// # Do not
+/// - Call it before the token and session checks of a transport.
+pub(crate) fn repeated_key_reply(message: &str, request: &Value) -> Option<Value> {
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let id = request.get("id")?;
+    let error = pcbcraft_engine::check_call_keys(message).err()?;
+    Some(json!({"jsonrpc":"2.0","id":id,"result":error_result(error.to_string())}))
+}
 /// Answers one JSON-RPC request. Returns `None` for a notification.
 ///
 /// # Rules
@@ -1285,6 +1305,8 @@ pub(crate) fn serve_with(
                     request
                         .get("id")
                         .map(|id| rpc_error(id.clone(), -32002, "initialize the MCP session first"))
+                } else if let Some(refused) = repeated_key_reply(&line, &request) {
+                    Some(refused)
                 } else {
                     let initialize = method == Some("initialize");
                     let response = answer(request);
@@ -1392,8 +1414,9 @@ pub fn start_bridge(hub: DocumentHub, address: &str) -> Result<(), String> {
                 if let Ok(reader) = stream.try_clone() {
                     let mut reader = BufReader::new(reader);
                     if let Ok(Some(line)) = read_message(&mut reader) {
-                        let response = match serde_json::from_str(&line) {
-                            Ok(request) => handle_rpc(&hub, request, None, None),
+                        let response = match serde_json::from_str::<Value>(&line) {
+                            Ok(request) => repeated_key_reply(&line, &request)
+                                .or_else(|| handle_rpc(&hub, request, None, None)),
                             Err(_) => Some(rpc_error(Value::Null, -32700, "parse error")),
                         };
                         if let Some(response) = response {
@@ -1482,6 +1505,42 @@ mod tests {
         if after != before {
             return Err("the refused snapshot changed the project".into());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn panel_export_write_tool_files_requires_a_directory_argument() -> Result<(), String> {
+        let session = shared(Session::sample().map_err(|e| e.to_string())?);
+        session
+            .lock()
+            .map_err(|e| e.to_string())?
+            .execute(
+                "panel.set",
+                json!({
+                    "enabled": true,
+                    "columns": 2,
+                    "rows": 2,
+                    "pitch_x": 2.0,
+                    "pitch_y": 2.0,
+                    "rail": 5.0,
+                    "tab_channel": 2.0,
+                    "separation": "tab"
+                }),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        let err = write_tool_files(&session, "panel.export", &json!({}))
+            .err()
+            .ok_or("missing directory should be rejected")?;
+        assert!(
+            err.contains("directory"),
+            "schema rejection should name the field: {err}"
+        );
+        let files = write_tool_files(&session, "panel.export", &json!({"directory": "."}))?;
+        assert!(
+            files.iter().any(|(name, _)| name == "panel-placement.txt"),
+            "panel export should include placement text"
+        );
         Ok(())
     }
 

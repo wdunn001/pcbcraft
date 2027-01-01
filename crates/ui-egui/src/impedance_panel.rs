@@ -47,6 +47,7 @@ impl App {
 
     pub(crate) fn impedance_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
         let unit = self.project.unit.clone();
+        let ohm = format!(" {}", t!("unit.ohm"));
         ui.add_space(12.0);
         ui.label(crate::fonts::section_caption(t!("board.impedance.section")).color(self.muted()));
         ui.add_space(4.0);
@@ -56,7 +57,7 @@ impl App {
                 egui::DragValue::new(&mut self.impedance_ui.target_ohm)
                     .range(1.0..=1000.0)
                     .speed(0.5)
-                    .suffix(" ohm"),
+                    .suffix(ohm.clone()),
                 2,
             ))
             .named(&t!("settings.project.classes.impedance_target"))
@@ -146,6 +147,7 @@ impl App {
 
     pub(crate) fn tune_section(&mut self, ui: &mut egui::Ui, track: Id, net: Id) {
         let unit = self.project.unit.clone();
+        let mm = format!(" {}", t!("unit.mm"));
         ui.add_space(12.0);
         ui.label(
             crate::fonts::section_caption(t!("board.impedance.tune_section")).color(self.muted()),
@@ -166,7 +168,7 @@ impl App {
                 egui::DragValue::new(&mut self.impedance_ui.tune_target)
                     .range(0.1..=10000.0)
                     .speed(0.1)
-                    .suffix(" mm"),
+                    .suffix(mm.clone()),
                 3,
             ))
             .named(&t!("a11y.tuning_target"))
@@ -178,7 +180,7 @@ impl App {
                 egui::DragValue::new(&mut self.impedance_ui.tune_tolerance)
                     .range(0.01..=10.0)
                     .speed(0.01)
-                    .suffix(" mm"),
+                    .suffix(mm),
                 3,
             ))
             .named(&t!("a11y.allowed_miss"))
@@ -230,7 +232,10 @@ impl App {
                             .unwrap_or_default(),
                         note: t!("board.impedance.via_barrels_note"),
                     });
-                    self.message = "track.tune_length · committed".into();
+                    self.message = t!(
+                        "dialogs.run.command_committed",
+                        command = "track.tune_length"
+                    );
                     if let Some(first) = r.get("ids").and_then(|i| i.get(0)).and_then(Value::as_u64)
                     {
                         self.selected = Some(first);

@@ -79,6 +79,7 @@ struct Item {
 const PAD: f32 = 10.0;
 const ICON_GAP: f32 = 6.0;
 const GROUP_GAP: f32 = 8.0;
+
 /// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
 const TOOLBAR_HINT_MAX: f32 = 220.0;
 
@@ -883,10 +884,7 @@ impl App {
             return;
         }
         let t = theme::tokens(ui.ctx());
-        let mut items = self.toolbar_items();
-        if self.shell_rtl {
-            items.reverse();
-        }
+        let items = self.toolbar_items();
         let pcb = self.tab == Tab::Pcb;
         // Width the right-hand options take; the tools get the rest.
         let keepout_on = pcb && matches!(self.tool, Tool::Keepout);
@@ -936,7 +934,8 @@ impl App {
             "schematic"
         };
         let mut action = None;
-        ui.horizontal_centered(|ui| {
+        let shell_rtl = self.shell_rtl;
+        let paint_row = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(Self::PAGE_GUTTER - 8.0);
             for (i, item) in items.iter().take(shown).enumerate() {
@@ -1002,22 +1001,35 @@ impl App {
             } else if main_open_on {
                 self.toolbar_main_open(ui, &t);
             }
-        });
+        };
+        if shell_rtl {
+            ui.with_layout(shell_layout::start_aligned_layout(true), paint_row);
+        } else {
+            ui.horizontal_centered(paint_row);
+        }
         if let Some(act) = action {
             self.toolbar_apply(act);
         }
     }
 
-    /// The contextual tool hint at the right of the strip before route options.
+    /// The contextual tool hint at the trailing edge of the strip before route options.
     ///
     /// # Rules
     /// - Truncates with an ellipsis past [`TOOLBAR_HINT_MAX`]; hover shows the full line.
     /// - Width is reserved in `toolbar_row` so tools still fit or fall into More.
-    fn toolbar_strip_hint(&self, ui: &mut egui::Ui, t: &Tokens, hint: &str, reserve_right: f32) {
+    /// - Under right to left, the hint sits on the left so it does not cover the tools.
+    fn toolbar_strip_hint(&self, ui: &mut egui::Ui, t: &Tokens, hint: &str, reserve_options: f32) {
         let bar = ui.max_rect();
-        let edge = bar.right() - Self::PAGE_GUTTER - reserve_right;
-        let width = TOOLBAR_HINT_MAX.min((edge - bar.left()).max(0.0));
-        let hint_rect = Rect::from_min_max(pos2(edge - width, bar.top()), pos2(edge, bar.bottom()));
+        let gutter = Self::PAGE_GUTTER;
+        let hint_rect = if self.shell_rtl {
+            let left = bar.left() + gutter + reserve_options;
+            let width = TOOLBAR_HINT_MAX.min((bar.right() - left).max(0.0));
+            Rect::from_min_max(pos2(left, bar.top()), pos2(left + width, bar.bottom()))
+        } else {
+            let right = bar.right() - gutter - reserve_options;
+            let width = TOOLBAR_HINT_MAX.min((right - bar.left()).max(0.0));
+            Rect::from_min_max(pos2(right - width, bar.top()), pos2(right, bar.bottom()))
+        };
         let mut hint_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(hint_rect)

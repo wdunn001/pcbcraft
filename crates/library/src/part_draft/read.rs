@@ -24,6 +24,8 @@ const MAX_PAGES: usize = 10;
 const MAX_REPLY_BYTES: usize = 256 * 1024;
 /// Longest text kept from one field of an answer.
 const MAX_FIELD_CHARS: usize = 120;
+/// Most `{` starts tried when hunting a JSON object in one reply.
+const MAX_JSON_OBJECT_ATTEMPTS: usize = 64;
 
 /// What one question is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,10 +357,15 @@ fn balanced_object_end(reply: &str, start: usize) -> Option<usize> {
 /// Parse the first JSON object in `text`, trying each `{` that starts a balanced span.
 fn json_object_in(text: &str) -> Option<Value> {
     let mut from = 0;
-    while let Some(rel) = text[from..].find('{') {
+    let mut attempts = 0;
+    while attempts < MAX_JSON_OBJECT_ATTEMPTS {
+        let Some(rel) = text[from..].find('{') else {
+            break;
+        };
         let start = from + rel;
+        attempts += 1;
         let Some(value) = parse_object_at(text, start) else {
-            from = start + 1;
+            from = start.saturating_add(1);
             continue;
         };
         return Some(value);
@@ -371,6 +378,31 @@ fn parse_object_at(text: &str, start: usize) -> Option<Value> {
     let body = text.get(start..=end)?;
     let value = serde_json::from_str::<Value>(body).ok()?;
     value.is_object().then_some(value)
+}
+
+fn circuit_object_matches(obj: &serde_json::Map<String, Value>) -> bool {
+    let Some(parts) = obj.get("parts").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    if !parts.is_empty() {
+        return true;
+    }
+    if obj
+        .get("notes")
+        .and_then(|v| v.as_array())
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return true;
+    }
+    obj.get("layout")
+        .and_then(|v| v.as_array())
+        .is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.get("rule")
+                    .and_then(|r| r.as_str())
+                    .is_some_and(|rule| rule == "keep_clear")
+            })
+        })
 }
 
 /// True when `value` looks like the form for `topic`, not `{}` or an unrelated snippet.
@@ -388,24 +420,26 @@ fn object_matches_topic(value: &Value, topic: Topic) -> bool {
             let package = obj.get("package").and_then(|v| v.as_object());
             land.is_some_and(|o| !o.is_empty()) || package.is_some_and(|o| !o.is_empty())
         }
-        Topic::Circuit => obj
-            .get("parts")
-            .and_then(|v| v.as_array())
-            .is_some_and(|rows| !rows.is_empty()),
+        Topic::Circuit => circuit_object_matches(obj),
     }
 }
 
 /// The first JSON object in `text` that matches `topic`, if any.
 fn json_object_matching_topic(text: &str, topic: Topic) -> Option<Value> {
     let mut from = 0;
-    while let Some(rel) = text[from..].find('{') {
+    let mut attempts = 0;
+    while attempts < MAX_JSON_OBJECT_ATTEMPTS {
+        let Some(rel) = text[from..].find('{') else {
+            break;
+        };
         let start = from + rel;
+        attempts += 1;
         if let Some(value) = parse_object_at(text, start)
             && object_matches_topic(&value, topic)
         {
             return Some(value);
         }
-        from = start + 1;
+        from = start.saturating_add(1);
     }
     None
 }
@@ -625,4 +659,67 @@ pub fn take_reply(
     }
     *draft = next;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Topic, take_reply};
+    use crate::circuit::LayoutRule;
+    use crate::part_draft::PartDraft;
+
+    type Outcome = Result<(), String>;
+
+    const INA180: &str = include_str!("../../fixtures/part_draft/ina180a1.json");
+
+    fn blank(draft: &PartDraft) -> PartDraft {
+        PartDraft {
+            manufacturer: draft.manufacturer.clone(),
+            mpn: draft.mpn.clone(),
+            sheet: draft.sheet.clone(),
+            ..PartDraft::default()
+        }
+    }
+
+    fn load() -> Result<PartDraft, String> {
+        serde_json::from_str(INA180).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn empty_braces_then_notes_only_circuit_is_accepted_and_notes_reach_draft() -> Outcome {
+        let mut draft = blank(&load()?);
+        let notes_only = r#"{"parts": [], "notes": [{"text": "Start with EN low.", "page": 39}]}"#;
+        let reply = format!("{{}}\n{notes_only}");
+        take_reply(Topic::Circuit, &reply, &[39], &mut draft).map_err(|e| e.to_string())?;
+        let circuit = draft
+            .circuit
+            .as_ref()
+            .ok_or("expected a circuit on the draft")?;
+        assert!(circuit.parts.is_empty());
+        assert_eq!(circuit.notes[0].text, "Start with EN low.");
+        Ok(())
+    }
+
+    #[test]
+    fn empty_braces_then_keep_clear_layout_only_circuit_is_accepted() -> Outcome {
+        let mut draft = blank(&load()?);
+        let layout_only = r#"{"parts": [], "layout": [{"rule": "keep_clear", "min": [-9.0, -12.0], "max": [9.0, -6.0], "page": 43}]}"#;
+        let reply = format!("{{}}\n{layout_only}");
+        take_reply(Topic::Circuit, &reply, &[43], &mut draft).map_err(|e| e.to_string())?;
+        let circuit = draft
+            .circuit
+            .as_ref()
+            .ok_or("expected a circuit on the draft")?;
+        assert!(circuit.parts.is_empty());
+        assert!(matches!(circuit.layout[0], LayoutRule::KeepClear { .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn only_empty_parts_array_is_accepted_and_leaves_no_circuit() -> Outcome {
+        let mut draft = blank(&load()?);
+        take_reply(Topic::Circuit, r#"{"parts": []}"#, &[21], &mut draft)
+            .map_err(|e| e.to_string())?;
+        assert!(draft.circuit.is_none());
+        Ok(())
+    }
 }

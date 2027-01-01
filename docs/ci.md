@@ -305,8 +305,11 @@ lines. The tracker is `wdunn001/pcbcraft`.
   runs `cargo xtask status-data --refresh` before the site build.
 - The Site job on a pull request runs `cargo xtask status-data --check` against a file
   built from the recorded fixture, so the pull request does not need the network.
-  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, missing
-  linked issues, maturity and `claim: available` rules, and warns on built issues no feature lists.
+  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, empty
+  issue lists, missing linked issues, maturity and `claim: available` rules, and warns on
+  built issues no feature lists. Output built from the recorded fixture sets
+  `source.recorded_fixture`, so a missing snapshot issue warns there and still errors on a
+  live refresh.
 - Each refresh writes a job summary: counted requests, `x-ratelimit-remaining`, warning
   count, and the stale flag.
 - Merge evidence comes from `git log --first-parent` of the checkout. Issue numbers
@@ -334,13 +337,27 @@ lines. The tracker is `wdunn001/pcbcraft`.
 
 ## Seeing UI changes
 
-The nightly workflow captures the desktop UI; to do it locally:
+The nightly job runs `cargo xtask screenshots` under Xvfb and uploads the captures as the
+`screenshots` artifact. Locally, `cargo xtask screenshots --out target/screenshots` builds the
+app with the `shots` feature and renders every entry of `docs/shots/catalog.toml` outside the
+`guide` group. It needs a Vulkan driver but no display. It writes the PNG files and
+`shots.json` to the output folder and updates `docs/shots/hashes.toml`. With `--window` it
+captures the three views in `WINDOW_SMOKE` in `xtask/src/lib.rs` from a real window, which
+needs a display (`--sheet PAGE` opens the schematic view at that page).
 
-`cargo xtask screenshots --out target/screenshots`
+Site product images use a different path. After `npm ci` in `site/`, run
+`site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
+headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
+output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` with
+`--site-only` to rebuild `site/src/assets/screens/` using the crops in
+`site/src/data/screens.json`. Pass `NAME,NAME` to render only those shots. Each shot uses a
+fresh settings folder and the default dark theme.
 
-The site images come from the same captures. Run `xvfb-run -a -s "-screen 0 1920x1240x24" cargo xtask screenshots --bin target/release/pcbcraft --out target/shots`, then `cd site && npm ci && node scripts/make-screens.mjs --captures ../target/shots`. The crops are listed in `site/src/data/screens.json` and `site/src/data/guide-shots.json`; each run starts the app with an empty settings folder so the dark default theme and the standard layout are used.
-
-Views are listed in `VIEWS` in xtask/src/main.rs.
+User guide images use the same captures and `site/src/data/guide-shots.json`; every
+`source` name there is listed in `site/shots.json`, so `reshoot.sh` output has them all.
+That script runs `make-screens.mjs` with `--site-only`, which skips `site/src/assets/guide/`.
+To refresh the guide crops too, run `node site/scripts/make-screens.mjs --captures DIR`
+without `--site-only` (for example `DIR=target/site-shots` after `reshoot.sh`).
 
 ## Nightly (`nightly.yml`)
 

@@ -1,7 +1,8 @@
 //! Waveform CSV, built in SIM-0-15.
 
 use pcbcraft_io::{read_wave_csv, write_wave_csv};
-use pcbcraft_sim::{WaveSet, Waveform};
+use pcbcraft_sim::{MAX_SAMPLES, WaveSet, Waveform};
+use std::fmt::Write;
 
 /// Matches the writer: ten significant digits bound round-trip error below this factor.
 const ROUNDTRIP_REL_EPS: f64 = 1e-9;
@@ -154,6 +155,54 @@ fn csv_roundtrip_name_with_line_break() -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn wave_csv_with_data_rows(rows: usize) -> Result<String, String> {
+    let mut text = String::from("time (s),a (V)\n");
+    text.reserve(rows.saturating_mul(34));
+    for i in 0..rows {
+        writeln!(&mut text, "{:.9e},1.000000000e0", (i as f64) * 1e-9)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(text)
+}
+
+#[test]
+fn more_than_max_samples_data_rows_is_refused_with_first_over_limit_row() -> Result<(), String> {
+    let mut text = wave_csv_with_data_rows(MAX_SAMPLES)?;
+    text.push('x');
+    let why = read_wave_csv(&text)
+        .err()
+        .ok_or("too many rows were accepted")?;
+    let want = format!("row {}: at most {MAX_SAMPLES} samples", MAX_SAMPLES + 2);
+    if why != want {
+        return Err(format!("got {why}, want {want}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn records_are_not_all_copied_before_sample_limit() -> Result<(), String> {
+    let mut text = wave_csv_with_data_rows(MAX_SAMPLES)?;
+    text.push_str("\"open");
+    const TAIL_LEN: usize = 4 * 1024 * 1024;
+    text.reserve(TAIL_LEN);
+    for _ in 0..TAIL_LEN {
+        text.push('y');
+    }
+    let why = read_wave_csv(&text)
+        .err()
+        .ok_or("expected a sample limit refusal")?;
+    let want = format!("row {}: at most {MAX_SAMPLES} samples", MAX_SAMPLES + 2);
+    if why != want {
+        return Err(format!("got {why}, want {want}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn quoted_header_names_with_line_breaks_read_correctly() -> Result<(), String> {
+    csv_roundtrip_name_with_line_break()
 }
 
 #[test]

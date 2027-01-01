@@ -396,6 +396,23 @@ pub(crate) fn answer_ui(
         line(ui, answer.trouble.clone());
     }
     let Some(part) = &answer.part else {
+        if let Some(other) = &answer.same_package {
+            line(
+                ui,
+                t!(
+                    "library.shared.no_exact_part",
+                    name = answer.library,
+                    other = other.made.part.mpn
+                ),
+            );
+            ui.add(
+                egui::Label::new(match other.state {
+                    ReviewState::Generated => t!("library.shared.same_package.generated"),
+                    ReviewState::Checked => t!("library.shared.same_package.checked"),
+                })
+                .wrap(),
+            );
+        }
         return;
     };
     ui.add(

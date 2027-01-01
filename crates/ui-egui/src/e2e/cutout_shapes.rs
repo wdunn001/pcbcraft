@@ -5,7 +5,7 @@ use super::super::*;
 use super::board::right_click;
 use super::modifiers::{click, drag, screen_of};
 use super::support::*;
-use crate::cutout_edit::CutoutHandle;
+use crate::cutout_edit::{CutoutHandle, part_at};
 use crate::outline_arcs::{OutlineHit, pick_at};
 use egui::Modifiers;
 use pcbcraft_geom::Point;
@@ -332,6 +332,46 @@ fn a_newcomer_moves_a_side_by_dragging_and_with_the_arrows() -> Result<(), Strin
 }
 
 #[test]
+fn a_newcomer_nudges_a_cutout_side_with_arrows_on_the_curve_marker() -> Result<(), String> {
+    let (ctx, mut app) = selected_box()?;
+    let side = 1;
+    let shape = app
+        .edited_shape()
+        .ok_or("the box cut-out should be selected")?;
+    let probe = world_beside_polygon_curve_marker(&shape.points, &shape.arcs, side)?;
+    assert_eq!(
+        part_at(&shape, probe, zoom(&app)),
+        Some(CutoutHandle::Curve(side)),
+        "the probe should sit on the curve marker, not the side stroke"
+    );
+    let at = screen_of(&app, probe);
+    click(&ctx, &mut app, at, Modifiers::NONE);
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    match app.picked_part() {
+        Some((_, CutoutHandle::Curve(i))) if i == side => {}
+        Some((_, other)) => {
+            return Err(format!(
+                "the curve marker should be picked for arrow nudge, not {other:?}: {}",
+                app.message
+            ));
+        }
+        None => {
+            return Err(format!(
+                "the curve marker should be picked before the arrows: {}",
+                app.message
+            ));
+        }
+    }
+    key(&ctx, &mut app, egui::Key::ArrowRight);
+    let (_, hi) = only_extent(&app)?;
+    assert!(
+        (hi.x - 30.5).abs() < 1e-6,
+        "one grid step on the right side: {hi:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_moves_a_side_with_the_typed_offset_in_properties() -> Result<(), String> {
     let (ctx, mut app) = selected_box()?;
     click_board(&ctx, &mut app, 30.0, 13.0);
@@ -527,6 +567,60 @@ fn a_newcomer_clears_the_board_corner_pick_after_accepted_removal() -> Result<()
 }
 
 #[test]
+fn a_newcomer_keeps_a_picked_board_corner_when_the_inspector_remove_is_refused()
+-> Result<(), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.run(
+        "board.set_outline",
+        json!({"points": [
+            {"x":0.0,"y":0.0},
+            {"x":60.0,"y":0.0},
+            {"x":0.0,"y":40.0}
+        ]}),
+    );
+    app.change_tab(Tab::Pcb);
+    app.tool = Tool::Select;
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    }
+    open_tree_row(&ctx, &mut app, "edge");
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert!(
+        app.try_pick_outline(Point::new(0.0, 0.0), 20.0),
+        "a board corner should be picked: {}",
+        app.message
+    );
+    let picked = app
+        .outline_ui
+        .corner()
+        .ok_or("the inspector needs a picked corner")?;
+    let before = app.project.board.outline.as_ref().map(Vec::len);
+    authoring::tests::tap(&ctx, &mut app, "Remove this corner")?;
+    frame(&ctx, &mut app, vec![], Modifiers::NONE);
+    assert_eq!(
+        app.project.board.outline.as_ref().map(Vec::len),
+        before,
+        "no corner was removed: {}",
+        app.message
+    );
+    assert!(
+        app.message.contains("3 corners"),
+        "the refusal is explained: {}",
+        app.message
+    );
+    assert_eq!(
+        app.outline_ui.corner(),
+        Some(picked),
+        "the pick stays on the corner: {}",
+        app.message
+    );
+    Ok(())
+}
+
+#[test]
 fn a_newcomer_keeps_a_picked_board_corner_when_delete_is_refused() -> Result<(), String> {
     let (ctx, mut app) = bare_board()?;
     app.tool = Tool::Select;
@@ -622,9 +716,12 @@ fn board_outline_hi_x(app: &App) -> f64 {
         .unwrap_or(board.width)
 }
 
-/// A world point beside the curve marker of side `side`, outside the shape.
-fn world_beside_curve_marker(app: &App, side: usize) -> Result<Point, String> {
-    let (points, arcs) = app.editing_shape();
+/// A world point beside the curve marker of side `side`, outside the polygon.
+fn world_beside_polygon_curve_marker(
+    points: &[Point],
+    arcs: &[Option<Point>],
+    side: usize,
+) -> Result<Point, String> {
     let n = points.len();
     if side >= n {
         return Err(format!("side {side} is outside the {}-side outline", n));
@@ -641,7 +738,7 @@ fn world_beside_curve_marker(app: &App, side: usize) -> Result<Point, String> {
     if len < 1e-9 {
         return Err("the side has no length".into());
     }
-    let outward = if pcbcraft_doc::outline_signed_area(&points) < 0.0 {
+    let outward = if pcbcraft_doc::outline_signed_area(points) < 0.0 {
         1.0
     } else {
         -1.0
@@ -649,6 +746,12 @@ fn world_beside_curve_marker(app: &App, side: usize) -> Result<Point, String> {
     let nx = outward * -dy / len;
     let ny = outward * dx / len;
     Ok(Point::new(mid.x + nx * 0.7, mid.y + ny * 0.7))
+}
+
+/// A world point beside the board outline curve marker of side `side`.
+fn world_beside_curve_marker(app: &App, side: usize) -> Result<Point, String> {
+    let (points, arcs) = app.editing_shape();
+    world_beside_polygon_curve_marker(&points, &arcs, side)
 }
 
 fn zoom(app: &App) -> f32 {

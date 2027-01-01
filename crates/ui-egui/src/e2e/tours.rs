@@ -457,6 +457,7 @@ fn a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip() -> 
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     app.change_tab(Tab::Schematic);
+    app.preferences.reduced_motion = true;
     app.tours = data::Doc {
         tour: vec![data::Tour {
             id: "overlay_probe".into(),
@@ -493,11 +494,49 @@ fn a_newcomer_follows_a_tour_card_with_a_spotlight_and_leaves_it_with_skip() -> 
         tour::state::MenuAction::Start,
     );
     let ctx = egui::Context::default();
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    let output = frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     assert!(paints_text(&ctx, &mut app, "New here?")?, "step one title");
     assert!(
         paints_text(&ctx, &mut app, "Step 1 of 3")?,
         "step one counter"
+    );
+    let target = "shell.tab.layout";
+    let anchor_rect = anchor::lookup(&ctx, target)
+        .ok_or_else(|| format!("expected anchor `{target}` on step one"))?;
+    let screen = ctx.content_rect();
+    let layout = tour::step_layout(screen, target, Some(anchor_rect), "bottom");
+    let hole = layout
+        .hole
+        .ok_or("step one should compute a spotlight hole")?;
+    assert!(
+        hole.contains(anchor_rect.center()),
+        "the cutout should cover the layout tab control"
+    );
+    let scrim = crate::theme::tokens(&ctx).scrim;
+    let accent = app.accent();
+    assert!(
+        output.shapes.iter().any(|s| {
+            let egui::Shape::Rect(r) = &s.shape else {
+                return false;
+            };
+            r.fill == scrim
+                && r.rect.width() > 1.0
+                && r.rect.height() > 1.0
+                && (r.rect.width() < screen.width() * 0.99
+                    || r.rect.height() < screen.height() * 0.99)
+        }),
+        "step one should paint dim strips around the cutout"
+    );
+    assert!(
+        output.shapes.iter().any(|s| {
+            let egui::Shape::Rect(r) = &s.shape else {
+                return false;
+            };
+            r.stroke.width >= 2.0
+                && r.stroke.color == accent
+                && hole.expand(6.0).contains_rect(r.rect)
+        }),
+        "step one should paint a ring around the spotlight hole"
     );
     authoring::tests::tap(&ctx, &mut app, "Next")?;
     assert!(paints_text(&ctx, &mut app, "Show me")?, "step two title");

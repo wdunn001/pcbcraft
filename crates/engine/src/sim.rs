@@ -6,6 +6,7 @@
 //! - Values come from `sim.value` when set, otherwise from `value`. Inductors without a
 //!   readable inductance still stamp for DC because they are shorts at DC.
 //! - A modelled part has pins 1 and 2, or names two of its pins in `sim.pins`.
+//! - DC refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as `L` as a loop.
 //!
 //! # Dependencies
 //! - docs/adr-0001-simulation.md
@@ -22,7 +23,7 @@ use std::collections::BTreeMap;
 pub(super) fn commands() -> Vec<CommandSpec> {
     vec![CommandSpec {
         id: "sim.dc",
-        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C is open and L is a short at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Returns node voltages by net name and current through each stamped element. Read only",
+        description: "Run a direct-current solve on the schematic using each part's sim.model field: R for resistors, V for voltage sources with pin 1 at the positive node and pin 2 at the negative node, I for current sources with pin 1 where current leaves and pin 2 where it enters; C is open and L is a short at DC; D and ignore are skipped. A part with more than two pins names the two it stands between in sim.pins, such as 5,2. Ground is the net named GND or 0, or the net named in sim.ground on any part. Refuses an inductor with both pins on one net, and parallel inductors or ferrites modelled as L as a DC loop. Returns node voltages by net name and current through each stamped element. Read only",
         input_schema: schema(json!({}), &[]),
     }]
 }

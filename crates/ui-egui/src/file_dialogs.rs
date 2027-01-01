@@ -1596,7 +1596,10 @@ fn detail(
         ui.add_space(8.0);
         gerber_preview(ui, d, f, project);
     }
-    if f.id == "bring_up" && d.mode == Mode::Export {
+    if f.id == "bring_up"
+        && d.mode == Mode::Export
+        && pcbcraft_rules::testpoint::probe_check_requested(project)
+    {
         ui.add_space(8.0);
         let findings = pcbcraft_rules::testpoint::coverage_findings(project);
         if findings.is_empty() {

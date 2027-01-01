@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -181,6 +181,39 @@ describe('default_values_get_no_badge_on_built_pages', () => {
       const texts = pillTexts(readBuilt(page));
       assert.ok(!texts.includes('Alpha'), `${page} draws an Alpha pill`);
       assert.ok(!texts.includes(STATE_LABELS.unlinked), `${page} draws an Unlinked pill`);
+    }
+  });
+});
+
+describe('unknown_badge_id_fails_the_build', () => {
+  it('exits non-zero when a page renders StatusBadge with an unlisted id', () => {
+    const probePage = join(siteRoot, 'src/pages/badge-probe.astro');
+    const outDir = join(siteRoot, 'dist-badge-probe');
+    writeFileSync(
+      probePage,
+      `---
+import StatusBadge from '../components/status/StatusBadge.astro';
+---
+<StatusBadge id="not-a-real-feature-id" />
+`,
+    );
+    rmSync(outDir, { recursive: true, force: true });
+    try {
+      assert.throws(
+        () =>
+          execFileSync('npx', ['astro', 'build', '--outDir', outDir], {
+            cwd: siteRoot,
+            stdio: 'pipe',
+          }),
+        (err: unknown) => {
+          const failure = err as Error & { stderr?: Buffer; stdout?: Buffer };
+          const out = `${failure.stderr ?? ''}${failure.stdout ?? ''}${failure.message}`;
+          return /unknown feature id/.test(out);
+        },
+      );
+    } finally {
+      rmSync(probePage, { force: true });
+      rmSync(outDir, { recursive: true, force: true });
     }
   });
 });

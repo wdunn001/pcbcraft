@@ -232,6 +232,20 @@ fn preset(kind: CutoutKind, sides: usize, from: Point, to: Point) -> Value {
     }
 }
 
+/// The closed outline a second click at `to` would cut, arcs flattened; empty
+/// while the two points make no shape.
+fn preview_ring(kind: CutoutKind, sides: usize, from: Point, to: Point) -> Vec<Point> {
+    let Ok(shape) = pcbcraft_engine::cutout_shape(&preset(kind, sides, from, to)) else {
+        return Vec::new();
+    };
+    let (points, arcs) = pcbcraft_doc::Cutout { id: 0, shape }.edges();
+    let mut ring = pcbcraft_doc::flatten_outline(&points, &arcs, 0.02);
+    if let Some(first) = ring.first().copied() {
+        ring.push(first);
+    }
+    ring
+}
+
 impl App {
     /// The one selected cut-out or drawn polygon, while it can be edited.
     pub(crate) fn edited_shape(&self) -> Option<EditedShape> {
@@ -423,9 +437,7 @@ impl App {
             return;
         }
         let delta = Point::new(step.0, step.1);
-        if let Some((shape, CutoutHandle::Side(i))) = self.picked_part() {
-            self.move_shape_side(&shape, i, delta);
-        } else if let Some((shape, CutoutHandle::Curve(i))) = self.picked_part() {
+        if let Some((shape, CutoutHandle::Side(i) | CutoutHandle::Curve(i))) = self.picked_part() {
             self.move_shape_side(&shape, i, delta);
         } else if let Some(i) = self.outline_ui.side_move_segment() {
             self.outline_move_side(i, delta);
@@ -493,21 +505,7 @@ impl App {
             let ui = &self.cutout_ui;
             let mut path = ui.points.clone();
             if let (Some(start), Some(end)) = (ui.start, cursor.map(snap)) {
-                if ui.kind == CutoutKind::Polygon {
-                    painter.circle_stroke(
-                        camera.screen(start, rect),
-                        start.distance(end) as f32 * camera.zoom,
-                        stroke,
-                    );
-                } else {
-                    path = vec![
-                        start,
-                        Point::new(end.x, start.y),
-                        end,
-                        Point::new(start.x, end.y),
-                        start,
-                    ];
-                }
+                path = preview_ring(ui.kind, ui.polygon_sides(), start, end);
             } else if !path.is_empty() {
                 path.extend(cursor.map(snap));
             }
@@ -1009,6 +1007,47 @@ mod tests {
     }
 
     #[test]
+    fn shape_keys_nudge_a_picked_curve_marker() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.change_tab(Tab::Pcb);
+        app.run(
+            "board.cutout.add",
+            json!({"kind":"rectangle","at":{"x":20.0,"y":16.0},"width":20.0,"height":12.0}),
+        );
+        let id = app.project.board.cutouts.first().ok_or("a cut-out")?.id;
+        app.tool = Tool::Select;
+        app.select(Some(id));
+        let shape = app.edited_shape().ok_or("the cut-out should be editable")?;
+        let side = 1;
+        assert_eq!(
+            part_at(&shape, Point::new(30.7, 16.0), 10.0),
+            Some(CutoutHandle::Curve(side)),
+            "the curve marker beside a straight side should be hittable"
+        );
+        app.cutout_ui.picked = Some((shape.id, CutoutHandle::Curve(side)));
+        let before = app
+            .project
+            .board
+            .cutouts
+            .first()
+            .ok_or("a cut-out")?
+            .clone();
+        let ctx = egui::Context::default();
+        press_arrow(&ctx, egui::Key::ArrowRight);
+        app.shape_keys(&ctx);
+        let after = app.project.board.cutouts.first().ok_or("a cut-out")?;
+        assert_ne!(
+            after.extent(),
+            before.extent(),
+            "arrow nudge should move the cut-out when a curve marker is picked: {}",
+            app.message
+        );
+        Ok(())
+    }
+
+    #[test]
     fn shape_keys_ignore_arrows_while_the_keyboard_cursor_is_on() -> Result<(), String> {
         let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
         let mut app = App::create(shared, Preferences::default(), None, None);
@@ -1039,5 +1078,23 @@ mod tests {
             app.message
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn the_preview_of_each_two_click_shape_is_the_shape_that_is_cut() {
+        let (from, to) = (Point::new(10.0, 10.0), Point::new(30.0, 22.0));
+        let corners = |kind| preview_ring(kind, 6, from, to).len();
+        assert_eq!(corners(CutoutKind::Rectangle), 5, "four corners, closed");
+        assert_eq!(corners(CutoutKind::Ell), 7, "an L has six corners");
+        assert_eq!(corners(CutoutKind::Chamfered), 9, "eight corners, closed");
+        assert_eq!(corners(CutoutKind::Polygon), 7, "six sides, closed");
+        assert!(corners(CutoutKind::Rounded) > 9, "the corners are round");
+        assert!(corners(CutoutKind::Ellipse) > 30, "an ellipse is round");
+        assert!(preview_ring(CutoutKind::Rectangle, 6, from, from).is_empty());
     }
 }

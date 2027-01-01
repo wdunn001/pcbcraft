@@ -1,5 +1,5 @@
 //! Loopback MCP bridge for the assistant gate: `tools/call` waits on the host.
-use crate::{read_message, rpc_error, tool_list};
+use crate::{read_message, repeated_key_reply, rpc_error, tool_list};
 use serde_json::{Value, json};
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -46,12 +46,21 @@ pub(crate) fn strip_token(mut request: Value) -> (Option<String>, Value) {
     (token, request)
 }
 
-fn handle_gated(request: Value, expected: &str, tx: &Sender<ToolRequest>) -> Option<Value> {
+/// Answer `request`, which was parsed from `line`, once its token is checked.
+fn handle_gated(
+    line: &str,
+    request: Value,
+    expected: &str,
+    tx: &Sender<ToolRequest>,
+) -> Option<Value> {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let (token, request) = strip_token(request);
     let authorized = token.is_some_and(|t| same_secret(&t, expected));
     if !authorized {
         return Some(rpc_error(id, UNAUTHORIZED, "unauthorized"));
+    }
+    if let Some(refused) = repeated_key_reply(line, &request) {
+        return Some(refused);
     }
     let method = request.get("method").and_then(Value::as_str);
     let id = request.get("id").cloned()?;
@@ -132,7 +141,7 @@ pub fn start_gated_bridge(tx: Sender<ToolRequest>, token: String) -> Result<Gate
                     let mut reader = BufReader::new(reader);
                     if let Ok(Some(line)) = read_message(&mut reader) {
                         let response = match serde_json::from_str::<Value>(&line) {
-                            Ok(request) => handle_gated(request, &expected, &tx),
+                            Ok(request) => handle_gated(&line, request, &expected, &tx),
                             Err(_) => Some(rpc_error(Value::Null, -32700, "parse error")),
                         };
                         if let Some(response) = response {
@@ -190,6 +199,21 @@ mod tests {
         let good = crate::forward(&address, &call, Some(token))
             .map_err(|e| format!("{}: {e:?}", "connect"))?;
         assert_eq!(good["result"]["content"][0]["text"], "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn a_repeated_part_parameter_is_refused_before_the_gate_sees_the_call() -> Result<(), String> {
+        let (tx, rx) = channel::<ToolRequest>();
+        let bridge = start_gated_bridge(tx, "t".into())?;
+        let address = format!("127.0.0.1:{}", bridge.port());
+        let line = crate::protocol_tests::REPEATED_CALL;
+        let reply = crate::bridge_tests::send_line(&address, line)?;
+        assert_eq!(reply["error"]["code"], UNAUTHORIZED, "{reply}");
+        let line = line.replacen('{', r#"{"token":"t","#, 1);
+        let reply = crate::bridge_tests::send_line(&address, &line)?;
+        crate::protocol_tests::check_refused(&reply)?;
+        assert!(rx.try_recv().is_err(), "the gate was not asked");
         Ok(())
     }
 

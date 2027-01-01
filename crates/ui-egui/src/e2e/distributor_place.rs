@@ -1,7 +1,6 @@
 //! Stories for placing parts with the mouse from the parts list, and for placing a
-//! distributor search result. Every distributor answer is a recording kept with the
-//! library crate's tests and the key is a fake one held in memory; no story reaches
-//! a host.
+//! distributor search result. Mouser and Digi-Key answers are recordings kept with the
+//! library crate's tests and keys are fake values held in memory; no story reaches a host.
 use super::super::*;
 use super::support::*;
 use crate::distributor_place::{FootPick, SymbolPick};
@@ -12,10 +11,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Answers the Mouser search with the recorded parts.
-struct Recorded;
+struct MouserRecorded;
 
 /// Contract: crates/platform/src/http.rs
-impl HttpClient for Recorded {
+impl HttpClient for MouserRecorded {
     fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
         if !request.url.starts_with("https://api.mouser.com/") {
             return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
@@ -31,16 +30,78 @@ impl HttpClient for Recorded {
     }
 }
 
+const FAKE_DIGIKEY_ID: &str = "fake-client-id-0001";
+const FAKE_DIGIKEY_SECRET: &str = "fake-client-secret-0001";
+
+/// Answers Digi-Key token and keyword search from the place-story recording.
+struct DigikeyRecorded;
+
+/// Contract: crates/platform/src/http.rs
+impl HttpClient for DigikeyRecorded {
+    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        let (status, body) = if request.url.ends_with("/oauth2/token") {
+            (
+                200,
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_token.json")
+                    .to_vec(),
+            )
+        } else if request.url.ends_with("/search/keyword") {
+            (
+                200,
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_search_place.json")
+                    .to_vec(),
+            )
+        } else {
+            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
+        };
+        Ok(HttpResponse {
+            status,
+            headers: BTreeMap::new(),
+            body,
+        })
+    }
+}
+
+fn app_with_distributors(
+    http: Arc<dyn HttpClient>,
+    store: Arc<MemoryKeyStore>,
+) -> Result<App, String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app =
+        App::create(shared, Preferences::default(), None, None).with_distributors(http, store);
+    app.refresh();
+    Ok(app)
+}
+
 /// The sample design with the parts list beside the Schematic.
 fn parts_list() -> Result<(egui::Context, App), String> {
     let store = Arc::new(MemoryKeyStore::default());
     store
         .set(keys::MOUSER_API_KEY, "fake-mouser-key")
         .map_err(|e| e.to_string())?;
-    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
-        .with_distributors(Arc::new(Recorded), store);
-    app.refresh();
+    let mut app = app_with_distributors(Arc::new(MouserRecorded), store)?;
+    app.tool_call("sample_design", json!({}));
+    app.dock.roots = Some(Vec::new());
+    app.region().left_tab = "library".to_owned();
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    app.change_tab(Tab::Schematic);
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
+/// The sample design with a Digi-Key key and no Mouser key.
+fn parts_list_digikey() -> Result<(egui::Context, App), String> {
+    let store = Arc::new(MemoryKeyStore::default());
+    store
+        .set(keys::DIGIKEY_CLIENT_ID, FAKE_DIGIKEY_ID)
+        .map_err(|e| e.to_string())?;
+    store
+        .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
+        .map_err(|e| e.to_string())?;
+    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store)?;
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
@@ -420,6 +481,35 @@ fn a_newcomer_places_a_distributor_resistor_on_the_board() -> Result<(), String>
     assert_eq!(
         part.sourcing.supplier_number("Mouser"),
         Some("000-SAMPLE-R10K")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_places_a_digikey_distributor_resistor_on_the_board() -> Result<(), String> {
+    let (ctx, mut app) = parts_list_digikey()?;
+    app.change_tab(Tab::Pcb);
+    app.region().left_tab = "library".to_owned();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
+    let before = app.project.board.footprints.len();
+    let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
+    tap_at(&ctx, &mut app, card)?;
+    let draft = app.distributor_place.draft.as_ref().ok_or("no dialog")?;
+    assert_eq!(draft.symbol, SymbolPick::Shape(PartShape::Resistor));
+    assert_eq!(draft.value, "10k");
+    tap_id(&ctx, &mut app, "button:Place")?;
+    assert_eq!(
+        app.project.board.footprints.len(),
+        before + 1,
+        "{}",
+        app.message
+    );
+    let part = app.project.components.last().ok_or("no part")?;
+    assert_eq!(part.value, "10k");
+    assert_eq!(
+        part.sourcing.supplier_number("Digi-Key"),
+        Some("000-SAMPLE-R10K-ND")
     );
     Ok(())
 }

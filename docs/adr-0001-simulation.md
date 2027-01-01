@@ -4,9 +4,9 @@ Status: Proposed. The owner confirms or changes it in the #95 register (old #352
 
 ## 1. Decision
 
-Superseded by section 10. The paragraphs below describe the pre-#1121 plan only.
+Superseded by section 10. The paragraph below describes the pre-#1121 plan only: the first passive DC solver. Transient and AC in the app are decided in section 10 (#1121).
 
-PCBCraft gets a native solver for passive circuits first. A SPICE netlist file is the escape hatch for anything the solver does not cover. The app writes that file and never runs another program. This keeps the Rust-only rule.
+PCBCraft gets a native solver for passive circuits first. A SPICE netlist file is the escape hatch for anything the solver does not cover. The app writes that file and never runs another program. This keeps the Rust-only rule for what we ship.
 
 ## 2. Method
 
@@ -45,7 +45,8 @@ The proof is a resistor divider: 10 V, 1k over 1k, middle node 5 V within 1e-9. 
 
 Superseded by section 10. Level 2 in choice 3 covers operating point, DC sweep, transient and AC in the app. The bullets below named work deferred before #1121 only.
 
-- Transient and AC (see section 10).
+- Transient. The original plan deferred this to a netlist hand-off until an in-app story existed. Section 10 adopts the vendored engine instead of a new in-house transient solver.
+- AC analysis. Same as transient: out of the passive-first milestone, in scope for Level 2 after #1121.
 - Nonlinear parts beyond diodes (section 5 and section 10).
 
 ## 8. Licence notes

@@ -189,23 +189,115 @@ fn partmodel_fixtures_are_hand_authored_or_licence_allowed_in_repo() {
     assert!(FIRST.contains("Written by hand"));
 }
 
+fn repeat_pin_note(missing: &[String]) -> Option<&str> {
+    missing
+        .iter()
+        .find(|m| m.contains("repeats pin number"))
+        .map(String::as_str)
+}
+
+fn minimal_pin_table(rows: &str) -> String {
+    format!(
+        r#"<PartModel>
+      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
+      <PackageTerminalMap>{rows}</PackageTerminalMap>
+    </PartModel>"#
+    )
+}
+
 #[test]
 fn repeated_pin_number_in_one_table_adds_note_naming_that_number() -> Result<(), Boxed> {
-    let xml = r#"<PartModel>
-      <OrderablePartNumber><PartNumber>T</PartNumber></OrderablePartNumber>
-      <PackageTerminalMap>
-        <TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
-        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
-      </PackageTerminalMap>
-    </PartModel>"#;
-    let part = read_part_model(xml)?;
-    assert!(
-        part.missing
-            .iter()
-            .any(|m| m.contains("repeats pin number") && m.contains('1')),
-        "{:?}",
-        part.missing
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
     );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains('1'));
+    assert!(note.contains("later uses of that number are ignored"));
+    assert!(!note.contains("row is dropped"));
+    Ok(())
+}
+
+#[test]
+fn repeat_pin_plural_note_ignores_numbers_not_rows() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>C</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>D</TerminalName><TerminalNumber>2</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("repeats pin numbers"));
+    assert!(note.contains("later uses of those numbers are ignored"));
+    assert!(!note.contains("row is dropped"));
+    Ok(())
+}
+
+#[test]
+fn later_row_with_other_numbers_still_keeps_that_row() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber><TerminalNumber>2</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("later uses of that number are ignored"));
+    assert!(!note.contains("row is dropped"));
+    let pin = |n: &str| {
+        part.symbols
+            .first()
+            .ok_or("no symbol")?
+            .pins
+            .iter()
+            .find(|p| p.number == n)
+            .ok_or("no pin")
+    };
+    assert_eq!(pin("2")?.name, "B");
+    Ok(())
+}
+
+#[test]
+fn later_row_with_only_the_repeated_number_adds_the_same_note() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>
+        <TerminalMap><TerminalName>B</TerminalName><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("later uses of that number are ignored"));
+    assert!(!note.contains("row is dropped"));
+    let pins: Vec<&str> = part
+        .symbols
+        .first()
+        .ok_or("no symbol")?
+        .pins
+        .iter()
+        .map(|p| p.number.as_str())
+        .collect();
+    assert_eq!(pins, ["1"]);
+    Ok(())
+}
+
+#[test]
+fn one_row_that_lists_the_same_pin_number_twice_adds_the_same_note() -> Result<(), Boxed> {
+    let xml = minimal_pin_table(
+        r#"<TerminalMap><TerminalName>A</TerminalName><TerminalNumber>1</TerminalNumber><TerminalNumber>1</TerminalNumber></TerminalMap>"#,
+    );
+    let part = read_part_model(&xml)?;
+    let note = repeat_pin_note(&part.missing).ok_or("no repeat pin note")?;
+    assert!(note.contains("later uses of that number are ignored"));
+    assert!(!note.contains("row is dropped"));
+    let pins: Vec<&str> = part
+        .symbols
+        .first()
+        .ok_or("no symbol")?
+        .pins
+        .iter()
+        .map(|p| p.number.as_str())
+        .collect();
+    assert_eq!(pins, ["1"]);
     Ok(())
 }
 
@@ -230,4 +322,59 @@ fn damaged_and_foreign_files_are_refused() {
     assert!(read_part_model("<PartModel/>").is_err());
     assert!(read_part_model("<!DOCTYPE a [<!ENTITY b \"c\">]><PartModel/>").is_err());
     assert!(!is_part_model("<svg/>"));
+}
+
+fn body_left_out_note(part: &pcbcraft_library::part_model::PartModel) -> Option<&str> {
+    part.missing
+        .iter()
+        .find(|n| n.contains("3D body was left out"))
+        .map(String::as_str)
+}
+
+#[test]
+fn footprint_without_body_has_package_note_missing_height() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen("<PartHeight><Maximum>1450</Maximum></PartHeight>", "", 1);
+    let part = read_part_model(&xml)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_none());
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("DR5"), "{note}");
+    assert!(note.contains("height is missing"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn footprint_without_body_note_turned_outline() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen("<Angle>0</Angle>", "<Angle>90</Angle>", 1);
+    let part = read_part_model(&xml)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_none());
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("DR5"), "{note}");
+    assert!(note.contains("outline is turned"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn footprint_without_body_note_off_centre_outline() -> Result<(), Boxed> {
+    let xml = CURRENT.replacen("<x>0</x><y>0</y>", "<x>100</x><y>0</y>", 1);
+    let part = read_part_model(&xml)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_none());
+    assert!(fp.unsupported.is_empty(), "{:?}", fp.unsupported);
+    let note = body_left_out_note(&part).ok_or("no body note")?;
+    assert!(note.contains("DR5"), "{note}");
+    assert!(note.contains("not centred on the origin"), "{note}");
+    Ok(())
+}
+
+#[test]
+fn footprint_with_body_adds_no_body_left_out_note() -> Result<(), Boxed> {
+    let part = read_part_model(CURRENT)?;
+    let fp = part.footprints.first().ok_or("no fp")?;
+    assert!(fp.box_body.is_some());
+    assert!(body_left_out_note(&part).is_none());
+    Ok(())
 }

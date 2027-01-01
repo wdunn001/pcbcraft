@@ -126,6 +126,23 @@ fn main() -> eframe::Result {
     // A word that follows a flag is that flag's value, never the file.
     // Walking the list in order is what tells the two apart.
     let project = |key: &str| option(key).or_else(|| first_bare_word(&args));
+    #[cfg(feature = "shots")]
+    if args.iter().any(|a| a == "--shot-run") {
+        let repo = match std::env::current_dir() {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("shot-run: {err}");
+                std::process::exit(1);
+            }
+        };
+        let out = option("--out").map(std::path::PathBuf::from);
+        let window = args.iter().any(|a| a == "--window");
+        if let Err(err) = pcbcraft_ui_egui::shots::run_cli(&repo, out, window) {
+            eprintln!("shot-run: {err}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "PCBCraft — one-window Rust EDA\n\n--sample | --project FILE\n--control 127.0.0.1:7991\n--size WxH\n--tab files|schematic|pcb|analyze|rules|settings|libraries|project-library|symbol-editor|footprint-editor|3d\n--light\n--capture /absolute/path.png\n--select REFERENCE\n--search WORDS\n--place-first-online\n--left library|layers\n--context-menu\n--show file-export|export-dialog|export-documentation-package|export-flavour|settings-board|settings-rules|settings-classes|settings-electrical|settings-machines|settings-title\n--menu tree-layer|tree-part|tree-net|library-card|finding|page-tab\n--sheet | --sheet PAGE\n--target silk|edge\n--add-tool part|label|power|port|noconnect|pad|via|hole\n--view3d top|front|side|bottom\n--assistant run|run-done|run-open|review|applied|next\n--presence-roster id:Name,id:Name"
