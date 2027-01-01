@@ -27,12 +27,20 @@ impl HttpClient for DigiKeyRecorded {
                     .to_vec(),
             )
         } else if request.url.contains("/search/keyword") {
-            let body: &[u8] = if request.body.windows(6).any(|w| w == b"NE555P") {
+            let asks_for = |words: &str| {
+                request
+                    .body
+                    .windows(words.len())
+                    .any(|w| w == words.as_bytes())
+            };
+            let body: &[u8] = if asks_for("NE555P") {
                 include_bytes!(
                     "../../../library/tests/fixtures/sources/digikey_search_variations.json"
                 )
-            } else {
+            } else if asks_for("RC0603FR-0710KL") {
                 include_bytes!("../../../library/tests/fixtures/sources/digikey_search.json")
+            } else {
+                include_bytes!("../../../library/tests/fixtures/sources/digikey_search_place.json")
             };
             (200, body.to_vec())
         } else {
@@ -65,35 +73,6 @@ impl HttpClient for MouserRecorded {
 
 const FAKE_DIGIKEY_ID: &str = "fake-client-id-0001";
 const FAKE_DIGIKEY_SECRET: &str = "fake-client-secret-0001";
-
-/// Answers Digi-Key token and keyword search from the place-story recording.
-struct DigikeyRecorded;
-
-/// Contract: crates/platform/src/http.rs
-impl HttpClient for DigikeyRecorded {
-    fn call(&self, request: &HttpRequest) -> Result<HttpResponse, HttpError> {
-        let (status, body) = if request.url.ends_with("/oauth2/token") {
-            (
-                200,
-                include_bytes!("../../../library/tests/fixtures/sources/digikey_token.json")
-                    .to_vec(),
-            )
-        } else if request.url.ends_with("/search/keyword") {
-            (
-                200,
-                include_bytes!("../../../library/tests/fixtures/sources/digikey_search_place.json")
-                    .to_vec(),
-            )
-        } else {
-            return Err(HttpError::Failed(format!("not recorded: {}", request.url)));
-        };
-        Ok(HttpResponse {
-            status,
-            headers: BTreeMap::new(),
-            body,
-        })
-    }
-}
 
 fn app_with_distributors(
     http: Arc<dyn HttpClient>,
@@ -134,32 +113,7 @@ fn parts_list_digikey() -> Result<(egui::Context, App), String> {
     store
         .set(keys::DIGIKEY_CLIENT_SECRET, FAKE_DIGIKEY_SECRET)
         .map_err(|e| e.to_string())?;
-    let mut app = app_with_distributors(Arc::new(DigikeyRecorded), store)?;
-    app.tool_call("sample_design", json!({}));
-    app.dock.roots = Some(Vec::new());
-    app.region().left_tab = "library".to_owned();
-    let ctx = egui::Context::default();
-    for _ in 0..3 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
-    app.change_tab(Tab::Schematic);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    Ok((ctx, app))
-}
-
-/// The sample design with Digi-Key credentials and a recorded search.
-fn parts_list_digikey() -> Result<(egui::Context, App), String> {
-    let store = Arc::new(MemoryKeyStore::default());
-    store
-        .set(keys::DIGIKEY_CLIENT_ID, "fake-digikey-id")
-        .map_err(|e| e.to_string())?;
-    store
-        .set(keys::DIGIKEY_CLIENT_SECRET, "fake-digikey-secret")
-        .map_err(|e| e.to_string())?;
-    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
-    let mut app = App::create(shared, Preferences::default(), None, None)
-        .with_distributors(Arc::new(DigiKeyRecorded), store);
-    app.refresh();
+    let mut app = app_with_distributors(Arc::new(DigiKeyRecorded), store)?;
     app.tool_call("sample_design", json!({}));
     app.dock.roots = Some(Vec::new());
     app.region().left_tab = "library".to_owned();
@@ -457,7 +411,7 @@ fn a_newcomer_places_a_distributor_part_at_the_view_center() -> Result<(), Strin
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     let before = app.project.components.len();
-    let center = app.schematic.center;
+    let center = at_view_center(&app);
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
     right_click(&ctx, &mut app, card);
     assert!(
@@ -508,13 +462,14 @@ fn a_newcomer_places_a_distributor_part_from_its_row_menu() -> Result<(), String
 }
 
 #[test]
-fn a_newcomer_double_clicks_a_distributor_row_to_place_it() -> Result<(), String> {
+fn a_newcomer_double_clicks_a_distributor_row_on_the_library_tab_to_place_it() -> Result<(), String>
+{
     let (ctx, mut app) = parts_list()?;
     search(&ctx, &mut app, "sample", "SAMPLE-R10K")?;
     app.change_tab(Tab::Library);
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     let before = app.project.components.len();
-    let center = app.schematic.center;
+    let center = at_view_center(&app);
     let card = row(&ctx, &mut app, "SAMPLE-R10K")?;
     let none = egui::Modifiers::NONE;
     frame(&ctx, &mut app, vec![egui::Event::PointerMoved(card)], none);
