@@ -1164,3 +1164,225 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod selection_move_tests {
+    use super::*;
+    use pcbcraft_geom::Point;
+
+    fn command_ids(commands: &[pcbcraft_engine::Command]) -> Vec<Id> {
+        commands
+            .iter()
+            .filter_map(|command| command.params.get("id").and_then(|value| value.as_u64()))
+            .collect()
+    }
+
+    fn place_resistor(app: &mut App, dx: f64, dy: f64) -> Result<(Id, Point), String> {
+        let center = app.schematic.center;
+        let params = app.on_current_page(
+            json!({"kind":"resistor","position":canvas::snap(Point::new(center.x + dx, center.y + dy))}),
+        );
+        app.run("component.add", params);
+        let part = app
+            .project
+            .components
+            .last()
+            .ok_or("the resistor should be placed")?;
+        let pin = part
+            .pin_position("1")
+            .ok_or("pin 1 should exist on the resistor")?;
+        Ok((part.id, pin))
+    }
+
+    /// When batch preflight refuses a schematic pick, `selection_moves` keeps
+    /// the wired parts that move together and drops the junction that lags.
+    #[test]
+    fn batch_preflight_refusal_falls_back_to_the_parts_that_move_together() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.tab = Tab::Schematic;
+        let (a, _) = place_resistor(&mut app, 0.0, 0.0)?;
+        let (b, to) = place_resistor(&mut app, 50.0, 18.0)?;
+        let from = app
+            .project
+            .component(a)
+            .and_then(|component| component.pin_position("2"))
+            .ok_or("pin 2 should exist on the first part")?;
+        app.run("net.create", json!({"name": "SIG"}));
+        let net = app
+            .project
+            .nets
+            .last()
+            .map(|net| net.id)
+            .ok_or("the net should be created")?;
+        let mid = Point::new((from.x + to.x) / 2.0, from.y);
+        let elbow = Point::new(mid.x, to.y);
+        app.run(
+            "wire.place",
+            json!({
+                "points": [from, mid, elbow, to],
+                "pins": [
+                    {"component": a, "pin": "2"},
+                    {"component": b, "pin": "1"}
+                ],
+                "net": net
+            }),
+        );
+        app.run(
+            "label.place",
+            json!({"kind": "junction", "net": net, "position": elbow}),
+        );
+        let junction = app
+            .project
+            .labels
+            .last()
+            .map(|label| label.id)
+            .ok_or("the junction should be placed")?;
+        let pos_a = app.project.component(a).ok_or("part a")?.position;
+        let pos_b = app.project.component(b).ok_or("part b")?.position;
+        let dx = to.x - elbow.x;
+        assert!(
+            dx > 1.0,
+            "the elbow should sit before the far pin so the move lands on that vertex"
+        );
+        app.set_selection(vec![a, b, junction]);
+        let session = app
+            .session
+            .lock()
+            .map_err(|_| "the engine session should be available")?;
+        let move_a = pcbcraft_engine::Command {
+            command: "component.move".into(),
+            params: json!({"id": a, "position": {"x": pos_a.x + dx, "y": pos_a.y}}),
+        };
+        let move_b = pcbcraft_engine::Command {
+            command: "component.move".into(),
+            params: json!({"id": b, "position": {"x": pos_b.x + dx, "y": pos_b.y}}),
+        };
+        let move_j = pcbcraft_engine::Command {
+            command: "label.move".into(),
+            params: json!({
+                "id": junction,
+                "position": {"x": elbow.x + dx, "y": elbow.y}
+            }),
+        };
+        assert!(
+            session
+                .peek("component.move", move_a.params.clone())
+                .is_ok()
+                && session
+                    .peek("component.move", move_b.params.clone())
+                    .is_ok()
+                && session.peek("label.move", move_j.params.clone()).is_ok(),
+            "each lone move should pass peek before the batch is tried"
+        );
+        assert!(
+            session
+                .preview(&[move_a.clone(), move_b.clone(), move_j.clone()])
+                .is_err(),
+            "the full batch should refuse once the parts slide and the junction target is stale"
+        );
+        assert!(
+            session.preview(&[move_a, move_b]).is_ok(),
+            "both parts should still preflight together"
+        );
+        drop(session);
+        let (commands, refused) = app.selection_moves(dx, 0.0);
+        assert_eq!(
+            command_ids(&commands),
+            vec![a, b],
+            "only the wired parts should be in the fallback commands"
+        );
+        assert!(
+            refused.is_some(),
+            "the junction refusal should surface as a reason"
+        );
+        let session = app
+            .session
+            .lock()
+            .map_err(|_| "the engine session should be available")?;
+        assert!(
+            session.preview(&commands).is_ok(),
+            "the fallback command list should preflight the same way a drag preview uses"
+        );
+        Ok(())
+    }
+
+    /// On the board, when batch preflight fails, each member is tried alone so
+    /// only the valid footprints are returned.
+    #[test]
+    fn layout_batch_preflight_refusal_moves_members_one_at_a_time() -> Result<(), String> {
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        app.tool_call("sample_design", json!({}));
+        app.change_tab(Tab::Pcb);
+        let free = app
+            .project
+            .board
+            .footprints
+            .first()
+            .map(|footprint| footprint.id)
+            .ok_or("the sample should include a footprint")?;
+        let stuck = app
+            .project
+            .board
+            .footprints
+            .get(1)
+            .map(|footprint| footprint.id)
+            .ok_or("the sample needs a second footprint")?;
+        let stuck_y = app
+            .project
+            .footprint(stuck)
+            .ok_or("the stuck footprint")?
+            .position
+            .y;
+        app.run(
+            "footprint.move",
+            json!({"id": stuck, "position": {"x": 99_999.0, "y": stuck_y}}),
+        );
+        app.set_selection(vec![free, stuck]);
+        let dx = 10.0;
+        let session = app
+            .session
+            .lock()
+            .map_err(|_| "the engine session should be available")?;
+        let free_at = app
+            .project
+            .footprint(free)
+            .ok_or("free footprint")?
+            .position;
+        let stuck_at = app
+            .project
+            .footprint(stuck)
+            .ok_or("stuck footprint")?
+            .position;
+        let move_free = pcbcraft_engine::Command {
+            command: "footprint.move".into(),
+            params: json!({"id": free, "position": {"x": free_at.x + dx, "y": free_at.y}}),
+        };
+        let move_stuck = pcbcraft_engine::Command {
+            command: "footprint.move".into(),
+            params: json!({"id": stuck, "position": {"x": stuck_at.x + dx, "y": stuck_at.y}}),
+        };
+        assert!(
+            session
+                .preview(&[move_free.clone(), move_stuck.clone()])
+                .is_err(),
+            "the batch should refuse when one footprint cannot nudge"
+        );
+        assert!(
+            session.preview(std::slice::from_ref(&move_free)).is_ok(),
+            "the valid footprint should still preflight alone"
+        );
+        drop(session);
+        let (commands, _) = app.selection_moves(dx, 0.0);
+        assert_eq!(
+            command_ids(&commands),
+            vec![free],
+            "the fallback should move only the footprint that preflights"
+        );
+        Ok(())
+    }
+}

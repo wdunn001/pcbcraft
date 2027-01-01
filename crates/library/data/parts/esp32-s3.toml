@@ -50,7 +50,7 @@ kind = "power_in"
 [[package.pin]]
 number = "4"
 name = "CHIP_PU"
-kind = "passive"
+kind = "input"
 
 [[package.pin]]
 number = "5"

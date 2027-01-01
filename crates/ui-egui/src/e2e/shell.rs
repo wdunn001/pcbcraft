@@ -300,6 +300,7 @@ fn library_strings_are_all_catalog_keys() -> Result<(), String> {
 fn rules_strings_are_all_catalog_keys() -> Result<(), String> {
     converted_fns_have_no_literals(&[
         ("analyze/rules.rs", "analyze_rule_sets_center"),
+        ("rule_profiles.rs", "profile_list_ui"),
         ("lib.rs", "param_help"),
         ("lib.rs", "field_help"),
     ])

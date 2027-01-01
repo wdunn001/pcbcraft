@@ -96,8 +96,22 @@ fn microstrip_impedance_uses_the_dielectric_row_under_the_layer() -> T {
 
 #[test]
 fn the_board_dk_is_the_fallback_when_no_row_carries_one() -> T {
-    let mut plain = routed()?;
-    let before = ohms(&mut plain)?;
+    // The same rows with the board's permittivity written on the dielectric.
+    let mut stated = routed()?;
+    rec(
+        &mut stated,
+        json!({"name":"F.Cu","kind":"copper","thickness":0.035}),
+    )?;
+    rec(
+        &mut stated,
+        json!({"name":"Prepreg","kind":"prepreg","thickness":0.1,"dk":4.4}),
+    )?;
+    rec(
+        &mut stated,
+        json!({"name":"B.Cu","kind":"copper","thickness":0.035}),
+    )?;
+    let expected = ohms(&mut stated)?;
+    let whole_board = ohms(&mut routed()?)?;
     let mut s = routed()?;
     rec(
         &mut s,
@@ -111,6 +125,8 @@ fn the_board_dk_is_the_fallback_when_no_row_carries_one() -> T {
         &mut s,
         json!({"name":"B.Cu","kind":"copper","thickness":0.035}),
     )?;
-    assert!((ohms(&mut s)? - before).abs() < 1e-9);
+    let read = ohms(&mut s)?;
+    assert!((read - expected).abs() < 1e-9, "{read} vs {expected}");
+    assert!(read < whole_board - 5.0, "the recorded thickness counts");
     Ok(())
 }

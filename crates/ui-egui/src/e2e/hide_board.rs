@@ -277,6 +277,16 @@ fn a_newcomer_cannot_click_or_hover_a_track_on_a_hidden_layer() -> Result<(), St
 #[test]
 fn a_newcomer_box_selects_no_hidden_part_hole_or_cutout() -> Result<(), String> {
     let (ctx, mut app) = sample()?;
+    // The sample holds no cut-out of its own, so the story cuts one.
+    assert!(
+        app.tool_call(
+            "board.cutout.add",
+            json!({"center": {"x": 42.0, "y": 2.7}, "radius": 1.5}),
+        ),
+        "a round cut-out is accepted: {}",
+        app.message
+    );
+    app.refresh();
     let hole = app.project.board.holes.first().ok_or("a hole")?;
     let (hole_id, c) = (hole.id, hole.position);
     let cutout = app.project.board.cutouts.first().ok_or("a cutout")?;

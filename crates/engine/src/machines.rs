@@ -117,6 +117,46 @@ fn save_user_machine(config: &UserConfig, machine: &MachineProfile) -> Result<()
     pcbcraft_io::atomic_write(&path, text.as_bytes()).map_err(Error::Invalid)
 }
 
+fn laser_stores_rivets(laser: &pcbcraft_doc::LaserSection) -> bool {
+    laser.via_rivet.is_some() || !laser.rivet.is_empty()
+}
+
+fn copy_laser_rivets(dst: &mut pcbcraft_doc::LaserSection, src: &pcbcraft_doc::LaserSection) {
+    dst.rivet = src.rivet.clone();
+    dst.via_rivet = src.via_rivet.clone();
+    dst.rivet_clearance_mm = src.rivet_clearance_mm;
+    dst.rivet_flare_mm = src.rivet_flare_mm;
+}
+
+fn user_machine_on_disk(config: &UserConfig, id: &str) -> Option<MachineProfile> {
+    let path = config.file(&format!("{FOLDER}/{id}.toml")).ok()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    pcbcraft_io::machine_profile_from_toml(&text).ok()
+}
+
+/// Build the profile written by `machine.library_save`, keeping rivet rows the folder already had.
+fn machine_for_library_save(
+    config: &UserConfig,
+    project: &Project,
+    copy: &MachineProfile,
+) -> MachineProfile {
+    let mut out = copy.clone();
+    if out.kind != "laser_galvo" || laser_stores_rivets(&out.laser) {
+        return out;
+    }
+    if let Some(existing) = user_machine_on_disk(config, &copy.id)
+        && laser_stores_rivets(&existing.laser)
+    {
+        copy_laser_rivets(&mut out.laser, &existing.laser);
+        return out;
+    }
+    project
+        .board
+        .layer_connection
+        .write_laser_section(&mut out.laser);
+    out
+}
+
 fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.to_lowercase().chars() {
@@ -197,6 +237,8 @@ pub(crate) fn run_add(config: &UserConfig, p: &mut Project, a: AddParams) -> Res
 /// # Rules
 /// - Exactly one of `preset`, `profile`, `kind` or `based_on` says where the machine comes from.
 /// - `preset` and `profile` keep their id; `based_on` and `kind` get a free id made from the name.
+/// - A laser added to the project moves rivets onto the board before they are cleared from the profile.
+/// - The person's folder is written before rivets are stripped so library files stay complete.
 /// - Returns the id and whether an existing project machine was replaced.
 ///
 /// # Dependencies
@@ -257,10 +299,11 @@ pub(crate) fn add(
     } else {
         return Err(Error::Invalid("machine.add needs a source".into()));
     };
-    if profile.kind == "laser_galvo" {
-        LayerConnection::strip_laser_section(&mut profile.laser);
+    if profile.kind == "laser_galvo" && a.add_to_project && p.board.layer_connection.is_empty() {
+        p.board
+            .layer_connection
+            .absorb_laser_section(&profile.laser);
     }
-    profile.origin = MachineOrigin::Project;
     profile.validate().map_err(Error::Invalid)?;
     let id = profile.id.clone();
     if a.add_to_project && p.machine_profiles.iter().any(|m| m.id == id) {
@@ -271,6 +314,10 @@ pub(crate) fn add(
     if a.keep_in_my_machines {
         save_user_machine(config, &profile)?;
     }
+    if profile.kind == "laser_galvo" && a.add_to_project {
+        LayerConnection::strip_laser_section(&mut profile.laser);
+    }
+    profile.origin = MachineOrigin::Project;
     let replaced = if a.add_to_project {
         upsert_machine_profile(&mut p.machine_profiles, profile)?
     } else {
@@ -556,7 +603,8 @@ pub(crate) fn run(
                         .into(),
                 ));
             }
-            save_user_machine(config, &copy)?;
+            let to_save = machine_for_library_save(config, p, &copy);
+            save_user_machine(config, &to_save)?;
             Ok(json!({"id": a.id}))
         }
         "machine.library_hide" => {

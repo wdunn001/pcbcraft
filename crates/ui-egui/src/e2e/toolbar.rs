@@ -129,6 +129,90 @@ fn a_newcomer_arms_the_power_port_tool_on_the_schematic() -> Result<(), String> 
     Ok(())
 }
 
+/// Centres of 1 px hairline dividers on the secondary tool bar.
+fn toolbar_hairline_centers(output: &egui::FullOutput) -> Vec<f32> {
+    let mut xs = Vec::new();
+    fn walk(shape: &egui::Shape, xs: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Rect(r) => {
+                let h = r.rect.height();
+                if r.rect.width() <= 1.5
+                    && (16.0..=24.0).contains(&h)
+                    && r.rect.center().y < super::support::TOOL_BAR_BOTTOM
+                {
+                    xs.push(r.rect.center().x);
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, xs)),
+            _ => {}
+        }
+    }
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut xs);
+    }
+    xs
+}
+
+fn divider_in_gap_between_icons(
+    ctx: &egui::Context,
+    app: &mut App,
+    left_id: &str,
+    right_id: &str,
+) -> Result<bool, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    let icons = app.icon_rects();
+    let left = icons
+        .get(left_id)
+        .ok_or_else(|| format!("missing icon rect for {left_id}"))?;
+    let right = icons
+        .get(right_id)
+        .ok_or_else(|| format!("missing icon rect for {right_id}"))?;
+    let (l, r) = if left.min.x <= right.min.x {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    Ok(toolbar_hairline_centers(&output)
+        .into_iter()
+        .any(|x| x > l.max.x && x < r.min.x))
+}
+
+#[test]
+fn schematic_tool_bar_dividers_separate_groups_in_rtl() -> Result<(), String> {
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.tool_call("sample_design", json!({}));
+    app.change_tab(Tab::Schematic);
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+
+    assert!(
+        divider_in_gap_between_icons(&ctx, &mut app, "tool-move", "tool-wire")?,
+        "in English a divider sits between Move and Wire"
+    );
+    assert!(
+        !divider_in_gap_between_icons(&ctx, &mut app, "tool-wire", "tool-noconnect")?,
+        "in English Wire and No connect share a group"
+    );
+
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    assert!(
+        divider_in_gap_between_icons(&ctx, &mut app, "tool-move", "tool-wire")?,
+        "in pseudo RTL a divider still sits between Move and Wire"
+    );
+    assert!(
+        !divider_in_gap_between_icons(&ctx, &mut app, "tool-wire", "tool-noconnect")?,
+        "in pseudo RTL Wire and No connect still share a group"
+    );
+    Ok(())
+}
+
 /// True when `needle` appears in painted text above [`super::support::TOOL_BAR_BOTTOM`].
 fn paints_text_on_the_tool_strip(
     ctx: &egui::Context,

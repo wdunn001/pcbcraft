@@ -114,6 +114,10 @@ export function parseFeatures(text, opts = {}) {
         );
       }
     }
+    const issues = Array.isArray(e?.issues) ? e.issues : [];
+    if (issues.length === 0) {
+      problems.push(`${where}: no issues listed`);
+    }
     if (!Array.isArray(e.evidence) || e.evidence.length === 0) {
       problems.push(`${where}: no evidence`);
       return;

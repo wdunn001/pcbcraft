@@ -8,7 +8,8 @@
 //! - Scores use `wirelength::hpwl` on the relevant net when it has two or more pads.
 //! - When no candidate passes, the command is refused with a plain reason.
 //! - Design rule acceptance compares error counts per check code, not the total.
-//! - At most `CHECKED_CANDIDATES` legal poses are returned after sorting by score.
+//! - At most `MAX_CANDIDATES` legal poses are returned after sorting by score and DRC.
+//! - The anchor grid is four radii times eight angles; DRC walks every pose in score order.
 //!
 //! # Dependencies
 //! - crates/engine/src/wirelength.rs
@@ -40,10 +41,6 @@ const ANGLES: [f64; 8] = [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0];
 /// Pad distances tried, as fractions of the rule limit: one ring at the limit
 /// alone misses every closer free spot.
 const RADII: [f64; 4] = [0.4, 0.6, 0.8, 1.0];
-
-/// Most candidates checked against the design rules and returned; each check
-/// reads the whole board.
-const CHECKED_CANDIDATES: usize = 8;
 
 /// Chord error used to turn an arced outline into edges, in millimetres.
 const OUTLINE_CHORD_ERROR_MM: f64 = 0.01;
@@ -428,6 +425,16 @@ fn candidates_around(
     anchor: &AnchorPin,
     max_dist: f64,
 ) -> Result<Vec<Value>, Error> {
+    candidates_around_with_cap(p, satellite, anchor, max_dist, MAX_CANDIDATES)
+}
+
+fn candidates_around_with_cap(
+    p: &Project,
+    satellite: Id,
+    anchor: &AnchorPin,
+    max_dist: f64,
+    max_returns: usize,
+) -> Result<Vec<Value>, Error> {
     let fp = component_footprint(p, satellite)?;
     let pad = fp
         .pads
@@ -477,7 +484,7 @@ fn candidates_around(
     let candidates: Vec<Value> = scored
         .into_iter()
         .filter(|(_, _, centre)| clear_at(p, satellite, *centre, &allowed, None))
-        .take(CHECKED_CANDIDATES.min(MAX_CANDIDATES))
+        .take(max_returns)
         .map(|(score, dist, centre)| {
             json!({
                 "position": {"x": centre.x, "y": centre.y},
@@ -576,6 +583,14 @@ fn edge_moves(p: &Project, fp: &Footprint) -> Vec<(f64, Point, &'static str)> {
 }
 
 fn edge_candidates(p: &Project, satellite: Id) -> Result<Vec<Value>, Error> {
+    edge_candidates_with_cap(p, satellite, MAX_CANDIDATES)
+}
+
+fn edge_candidates_with_cap(
+    p: &Project,
+    satellite: Id,
+    max_returns: usize,
+) -> Result<Vec<Value>, Error> {
     let sat = p
         .component(satellite)
         .ok_or_else(|| Error::Invalid(format!("no component with id {satellite}")))?;
@@ -606,7 +621,7 @@ fn edge_candidates(p: &Project, satellite: Id) -> Result<Vec<Value>, Error> {
             satellite_on_board_at(p, satellite, *centre)
                 && clear_at(p, satellite, *centre, &allowed, Some("board_edge"))
         })
-        .take(CHECKED_CANDIDATES.min(MAX_CANDIDATES))
+        .take(max_returns)
         .map(|(shift, centre, name)| {
             json!({
                 "position": {"x": centre.x, "y": centre.y},
@@ -794,5 +809,160 @@ pub(super) fn suggest(p: &Project, params: &Value) -> Result<Value, Error> {
                 "candidates": candidates,
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use serde_json::json;
+
+    const GRID_POSES: usize = ANGLES.len() * RADII.len();
+
+    fn id(v: &serde_json::Value) -> Result<u64, String> {
+        v["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| "no id".to_string())
+    }
+
+    /// U1 on VCC, C1 decoupling capacitor, J1 power connector; parts sit near the
+    /// board centre so multiple anchor radii stay on-board and clear courtyard DRC.
+    fn decoupling_fixture() -> Result<(Session, u64, u64), String> {
+        let mut s = Session::default();
+        s.project.auto_sync = false;
+        let u1 = id(&s
+            .execute(
+                "component.add",
+                json!({"kind":"resistor","reference":"U1","value":"MCU","position":{"x":10,"y":10}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?)?;
+        let c1 = id(&s
+            .execute(
+                "component.add",
+                json!({"kind":"capacitor","reference":"C1","value":"100n","position":{"x":20,"y":10}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?)?;
+        let j1 = id(&s
+            .execute(
+                "component.add",
+                json!({"kind":"connector","reference":"J1","value":"Power","position":{"x":30,"y":10}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?)?;
+        let vcc = id(&s
+            .execute("net.create", json!({"name":"VCC"}), None)
+            .map_err(|e| e.to_string())?)?;
+        let gnd = id(&s
+            .execute("net.create", json!({"name":"GND"}), None)
+            .map_err(|e| e.to_string())?)?;
+        for (net, a, ap, b, bp) in [
+            (vcc, u1, "1", c1, "1"),
+            (vcc, c1, "1", j1, "1"),
+            (gnd, c1, "2", j1, "2"),
+        ] {
+            s.execute(
+                "wire.connect",
+                json!({"net":net,"from":{"component":a,"pin":ap},"to":{"component":b,"pin":bp}}),
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        for c in &mut s.project.components {
+            if c.id == u1 {
+                c.kind = "mcu".into();
+                for p in &mut c.pins {
+                    if p.number == "1" {
+                        p.electrical_type = "power_in".into();
+                        p.name = "VDD".into();
+                    }
+                }
+            }
+        }
+        s.execute("board.sync", json!({}), None)
+            .map_err(|e| e.to_string())?;
+        s.execute(
+            "rules.decoupling_set",
+            json!({"max_distance_mm": 8.0}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let fp_u1 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == u1)
+            .ok_or("no u1 footprint")?
+            .id;
+        let fp_c1 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == c1)
+            .ok_or("no c1 footprint")?
+            .id;
+        s.execute(
+            "footprint.move",
+            json!({"id":fp_u1,"position":{"x":28.0,"y":20.0}}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        s.execute(
+            "footprint.move",
+            json!({"id":fp_c1,"position":{"x":40.0,"y":20.0}}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        let fp_j1 = s
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == j1)
+            .ok_or("no j1 footprint")?
+            .id;
+        s.execute(
+            "footprint.move",
+            json!({"id":fp_j1,"position":{"x":52.0,"y":34.0}}),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok((s, u1, c1))
+    }
+
+    fn best_score(candidates: &[Value]) -> Result<f64, String> {
+        candidates
+            .first()
+            .and_then(|c| c["score"].as_f64())
+            .ok_or_else(|| "no score".to_string())
+    }
+
+    /// On the decoupling fixture, capping returned poses at eight never beats the
+    /// best legal pose on the full anchor grid; a larger cap only lists more choices.
+    #[test]
+    fn a_larger_return_cap_does_not_lower_the_best_score_on_the_decoupling_fixture()
+    -> Result<(), String> {
+        let (s, u1, c1) = decoupling_fixture()?;
+        let anchor = decoupling_anchor(&s.project, c1, Some(u1)).map_err(|e| e.to_string())?;
+        let max_dist = s.project.decoupling.max_distance_mm;
+        let at_eight = candidates_around_with_cap(&s.project, c1, &anchor, max_dist, 8)
+            .map_err(|e| e.to_string())?;
+        let at_grid = candidates_around_with_cap(&s.project, c1, &anchor, max_dist, GRID_POSES)
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            best_score(&at_eight)?,
+            best_score(&at_grid)?,
+            "the eight pose cap hid a better legal pose"
+        );
+        assert!(
+            at_grid.len() > at_eight.len(),
+            "expected more than eight legal poses on the fixture, got {}",
+            at_grid.len()
+        );
+        Ok(())
     }
 }

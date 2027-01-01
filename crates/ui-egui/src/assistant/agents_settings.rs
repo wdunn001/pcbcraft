@@ -165,8 +165,7 @@ pub(crate) fn agents_card(app: &mut App, ui: &mut egui::Ui) {
                 app.assistant_connect_agent(id);
             }
             if let Some(id) = remove {
-                app.assistant.agent_prefs.custom.retain(|a| a.id != id);
-                app.assistant_save_agent_prefs();
+                app.assistant_remove_agent(&id);
             }
             if let Some(argv) = test_row {
                 let work = app.assistant_work_dir();

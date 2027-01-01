@@ -3,11 +3,12 @@
 //! # Rules
 //! - Records are hand-entered from public manufacturer pages; no vendor CAD files ship in the repo.
 //! - Listings represent a configurable series, not a fully built part number.
+//! - Listing lifecycle is Unknown unless the series row cites a lifecycle phrase.
 //!
 //! # Dependencies
 //! - crates/library/data/connectors/catalog.toml
 //! - crates/library/src/listing.rs
-use crate::listing::{Category, Lifecycle, ListingSource, PartListing};
+use crate::listing::{Category, Lifecycle, ListingSource, PartListing, lifecycle_from};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -23,6 +24,9 @@ pub struct ConnectorSeriesRecord {
     pub family: String,
     pub pitch_mm: f64,
     pub drawing_url: String,
+    /// Lifecycle phrase when cited from a distributor or manufacturer page.
+    #[serde(default)]
+    pub lifecycle: String,
 }
 
 /// Samtec connector catalog embedded in the library crate.
@@ -67,8 +71,17 @@ impl ConnectorCatalog {
     }
 }
 
+fn lifecycle_from_series(series: &ConnectorSeriesRecord) -> (Lifecycle, String) {
+    let raw = series.lifecycle.trim();
+    if raw.is_empty() {
+        return (Lifecycle::Unknown, String::new());
+    }
+    (lifecycle_from(raw), raw.to_string())
+}
+
 fn listing_for_series(catalog: &ConnectorCatalog, series: &ConnectorSeriesRecord) -> PartListing {
     let description = join_description(&series.description, &catalog.verify_note);
+    let (lifecycle, lifecycle_raw) = lifecycle_from_series(series);
     PartListing {
         source: ListingSource::Generated,
         source_id: catalog.source_id.clone(),
@@ -93,8 +106,8 @@ fn listing_for_series(catalog: &ConnectorCatalog, series: &ConnectorSeriesRecord
         min_order_qty: None,
         order_multiple: None,
         packaging: None,
-        lifecycle: Lifecycle::Active,
-        lifecycle_raw: String::new(),
+        lifecycle,
+        lifecycle_raw,
         rohs: None,
         reach: None,
         halogen_free: None,
@@ -157,6 +170,66 @@ mod tests {
             .filter(|listing| filter.matches(listing))
             .collect();
         assert_eq!(matched.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn connector_series_without_cited_lifecycle_lists_as_unknown() -> Result<(), String> {
+        let catalog = ConnectorCatalog::embedded()?;
+        let series = catalog
+            .series
+            .iter()
+            .find(|s| s.id == "tsw")
+            .ok_or_else(|| "embedded catalog should include tsw".to_string())?;
+        assert!(
+            series.lifecycle.is_empty(),
+            "embedded series rows omit lifecycle until cited"
+        );
+        let listing = listing_for_series(catalog, series);
+        assert_eq!(listing.lifecycle, Lifecycle::Unknown);
+        assert!(listing.lifecycle_raw.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn connector_series_lifecycle_follows_cited_catalog_data() {
+        let catalog = ConnectorCatalog {
+            manufacturer: "Example".into(),
+            source_id: "example-connectors".into(),
+            verify_note: String::new(),
+            permission_status: "not_requested".into(),
+            series: vec![ConnectorSeriesRecord {
+                id: "demo".into(),
+                prefix: "DEM".into(),
+                description: "demo series".into(),
+                family: "demo".into(),
+                pitch_mm: 2.54,
+                drawing_url: "https://example.test/drawing".into(),
+                lifecycle: "Not recommended for new designs".into(),
+            }],
+        };
+        let listing = listing_for_series(&catalog, &catalog.series[0]);
+        assert_eq!(listing.lifecycle, Lifecycle::Nrnd);
+        assert_eq!(listing.lifecycle_raw, "Not recommended for new designs");
+    }
+
+    #[test]
+    fn connector_listings_expose_lifecycle_in_test() -> Result<(), String> {
+        let listings = ConnectorCatalog::listings()?;
+        assert_eq!(listings.len(), 3);
+        for listing in &listings {
+            assert_eq!(
+                listing.lifecycle,
+                Lifecycle::Unknown,
+                "{} should not claim Active without a cited lifecycle",
+                listing.source_ref
+            );
+            assert!(
+                !matches!(listing.lifecycle, Lifecycle::Active),
+                "{} must not be forced to Active",
+                listing.source_ref
+            );
+        }
         Ok(())
     }
 
