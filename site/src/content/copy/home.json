@@ -144,13 +144,13 @@
     "cards": [
       {
         "title": "Guide",
-        "body": "Run PCBCraft and open the sample board.",
+        "body": "The browser version, the desktop builds and the start screen.",
         "path": "docs/guide/getting-started/"
       },
       {
         "title": "Reference",
         "body": "Commands, tools and file formats.",
-        "path": "docs/reference/overview/"
+        "path": "docs/reference/shortcuts/"
       },
       {
         "title": "Changelog",

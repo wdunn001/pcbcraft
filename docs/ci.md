@@ -356,11 +356,9 @@ output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures
 `site/src/data/screens.json`. Pass `NAME,NAME` to render only those shots. Each shot uses a
 fresh settings folder and the default dark theme.
 
-User guide images use the same captures and `site/src/data/guide-shots.json`; every
-`source` name there is listed in `site/shots.json`, so `reshoot.sh` output has them all.
-That script runs `make-screens.mjs` with `--site-only`, which skips `site/src/assets/guide/`.
-To refresh the guide crops too, run `node site/scripts/make-screens.mjs --captures DIR`
-without `--site-only` (for example `DIR=target/site-shots` after `reshoot.sh`).
+User guide pictures do not come from these captures. Each `shot` in `docs/shots/guide.scenes`
+writes one picture to `site/src/assets/guide/`; the header of that file has the command that
+updates them.
 
 ## Nightly (`nightly.yml`)
 

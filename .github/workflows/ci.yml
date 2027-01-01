@@ -689,6 +689,7 @@ jobs:
       - run: npm run test:deploy
       - run: npm run test:make-screens
       - run: npm run test:docs-map
+      - run: npm run test:sync-docs
       - run: npm run check
       - run: npm run build
         env:
