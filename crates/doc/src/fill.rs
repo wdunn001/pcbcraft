@@ -81,6 +81,23 @@ enum Kind {
     Hole,
 }
 
+impl Item {
+    /// Pour clearance when this item is a via back-drill hole, else none.
+    fn backdrill_pour_clearance(
+        &self,
+        project: &Project,
+        zone_net: Id,
+        layer: Layer,
+    ) -> Option<f64> {
+        if self.kind != Kind::Hole {
+            return None;
+        }
+        let via = project.board.vias.iter().find(|via| via.id == self.id)?;
+        project.via_backdrill_hole_radius_on_layer(via, layer)?;
+        Some(project.backdrill_hole_pour_clearance(zone_net, via, self.at, layer))
+    }
+}
+
 /// Poured copper for every zone on the board, in zone order.
 pub fn zone_fills(project: &Project) -> Result<Vec<ZoneFill>, String> {
     project
@@ -208,11 +225,14 @@ fn pour(
     // by the clearance the rules demand of it.
     let mut knockout: Vec<Piece> = Vec::new();
     for item in &items {
-        if item.net == zone.net && item.net != 0 {
+        if item.net == zone.net && item.net != 0 && item.kind != Kind::Hole {
             continue;
         }
-        let clearance =
-            project.required_clearance_at(zone.net, item.net, item.at, item.at, layer, layer);
+        let clearance = item
+            .backdrill_pour_clearance(project, zone.net, layer)
+            .unwrap_or_else(|| {
+                project.required_clearance_at(zone.net, item.net, item.at, item.at, layer, layer)
+            });
         let grown =
             poly::offset(std::slice::from_ref(&item.piece), clearance).ok_or_else(|| {
                 format!(
@@ -475,6 +495,7 @@ mod memo {
     ) -> Key {
         let mut print = Fingerprint::new();
         print.text(&serde_json::to_string(zone).unwrap_or_default());
+        print.text(&serde_json::to_string(&project.net_classes).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.rule_areas).unwrap_or_default());
         print.text(&serde_json::to_string(&keepout_shapes(project)).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.cutouts).unwrap_or_default());
@@ -492,9 +513,13 @@ mod memo {
                 .chain(zone.cutouts.iter().flatten().copied()),
         );
         for item in items {
-            let clearance = project.required_clearance_at(
-                zone.net, item.net, item.at, item.at, zone.layer, zone.layer,
-            );
+            let clearance = item
+                .backdrill_pour_clearance(project, zone.net, zone.layer)
+                .unwrap_or_else(|| {
+                    project.required_clearance_at(
+                        zone.net, item.net, item.at, item.at, zone.layer, zone.layer,
+                    )
+                });
             let reach = clearance.max(settings.relief_gap).max(0.0) + 1.0;
             let near = match (zone_box, corners(item.piece.iter().flatten().copied())) {
                 (Some((zlo, zhi)), Some((ilo, ihi))) => {
@@ -633,21 +658,37 @@ impl Keepout {
     }
 }
 
-/// Ids of the pads' footprints, vias, holes, tracks and zones the pour has to
-/// consider on one copper layer, in board order.
+/// Ids of the pads' footprints, vias, mechanical holes, tracks and zones that
+/// still carry copper on one layer, in board order.
 ///
 /// # Rules
-/// - Same list `zone_fill` and `keepout_hits` walk, so a test of this list is a
-///   test of both.
+/// - Matches the via and pad lands `zone_fill` uses for relief and same-net
+///   join; back-drill routing keep-outs stay out of this list.
+/// - `keepout_hits` walks `items` directly, including back-drill holes.
 ///
 /// # Dependencies
 /// - `crates/doc/src/fill.rs` (`items`) builds the list.
-/// - `crates/doc/src/lib.rs` (`Project::via_span_layers`) decides which vias reach the layer.
+/// - `crates/doc/src/backdrill.rs` (`Project::via_backdrill_hole_radius_on_layer`) sizes back-drill knock-outs.
+/// - `crates/doc/src/lib.rs` (`Project::via_conducting_layers`) decides which vias still conduct on the layer.
 ///
 /// # Do not
 /// - Use this to edit the board; it reports, it never changes the document.
 pub fn layer_obstacles(project: &Project, layer: Layer) -> Result<Vec<Id>, String> {
-    Ok(items(project, layer)?.iter().map(|item| item.id).collect())
+    Ok(items(project, layer)?
+        .iter()
+        .filter(|item| {
+            if item.kind != Kind::Hole {
+                return true;
+            }
+            let Some(via) = project.board.vias.iter().find(|via| via.id == item.id) else {
+                return true;
+            };
+            project
+                .via_backdrill_hole_radius_on_layer(via, layer)
+                .is_none()
+        })
+        .map(|item| item.id)
+        .collect())
 }
 
 /// Copper shapes on one layer, each with the net and rotation the pour needs.
@@ -681,6 +722,19 @@ fn items(project: &Project, layer: Layer) -> Result<Vec<Item>, String> {
         }
     }
     for via in &project.board.vias {
+        if let Some(radius) = project.via_backdrill_hole_radius_on_layer(via, layer) {
+            // The back-drill hole is a keep-out on this layer even when the
+            // via no longer conducts there.
+            items.push(Item {
+                id: via.id,
+                net: 0,
+                kind: Kind::Hole,
+                piece: poly::circle(via.position, radius),
+                at: via.position,
+                rotation: 0.0,
+            });
+            continue;
+        }
         // A via is copper only on the layers of its span: outside it, the
         // layer neither clears an antipad nor joins the via.
         if !project.via_conducting_layers(via).contains(&layer) {
@@ -844,20 +898,13 @@ fn pad_disc_overlaps_zone(at: Point, radius: f64, zone: &CopperZone) -> bool {
     !poly::intersect(std::slice::from_ref(&pad), &zone_piece).is_empty()
 }
 
-/// Whether a plated pad or via is tied to copper on `layer`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlatedConnectKind {
-    Pad,
-    Via,
-}
-
+/// Whether a plated via is tied to same-net copper on `layer`.
 pub fn plated_item_connected_on_layer(
     project: &Project,
     net: Id,
     at: Point,
     contact_radius: f64,
     layer: Layer,
-    kind: PlatedConnectKind,
 ) -> bool {
     let reach = contact_radius + LAYER_CONNECT_EPS;
     for track in project
@@ -881,12 +928,7 @@ pub fn plated_item_connected_on_layer(
         .iter()
         .filter(|z| z.layer == layer && z.net == net && z.filled)
     {
-        let settings = zone.pour_settings();
-        let connect = match kind {
-            PlatedConnectKind::Pad => settings.pad_connect,
-            PlatedConnectKind::Via => settings.via_connect,
-        };
-        if connect == ZoneConnect::None {
+        if zone.pour_settings().via_connect == ZoneConnect::None {
             continue;
         }
         if pad_disc_overlaps_zone(at, contact_radius, zone) {
@@ -898,7 +940,7 @@ pub fn plated_item_connected_on_layer(
             continue;
         }
         // A via is not tied to the layer by its own barrel.
-        if kind == PlatedConnectKind::Via && at.distance(via.position) < 1e-9 {
+        if at.distance(via.position) < 1e-9 {
             continue;
         }
         if at.distance(via.position) <= reach + via.diameter / 2.0 {

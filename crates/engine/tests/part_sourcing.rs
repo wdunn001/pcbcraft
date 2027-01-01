@@ -556,7 +556,7 @@ fn old_property_style_projects_load_into_typed_fields() -> Result<(), Error> {
         None,
     )?;
     assert!(sourcing_of(&s, id)?.is_empty());
-    pcbcraft_io::migrate_loaded_project(&mut s.project).map_err(Error::Invalid)?;
+    pcbcraft_io::migrate_loaded_project(&mut s.project, None).map_err(Error::Invalid)?;
     let sourcing = sourcing_of(&s, id)?;
     assert_eq!(sourcing.manufacturer, "Yageo");
     assert_eq!(sourcing.mpn, "RC0603");

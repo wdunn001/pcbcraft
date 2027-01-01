@@ -256,18 +256,51 @@ pub fn add_fallback(ctx: &egui::Context, name: &str, bytes: Vec<u8>) {
     });
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static TEST_FONTS_DIRS: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Prepends `dir` to the native font search list until this guard is dropped.
+///
+/// Why: unit tests run without a `fonts/` folder beside the test binary; stories that
+/// open the Language tab need the same files the repository ships under `assets/fonts/`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) struct TestFontsDirGuard;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Drop for TestFontsDirGuard {
+    fn drop(&mut self) {
+        TEST_FONTS_DIRS.with(|dirs| {
+            dirs.borrow_mut().pop();
+        });
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn push_test_fonts_dir(dir: std::path::PathBuf) -> TestFontsDirGuard {
+    TEST_FONTS_DIRS.with(|dirs| dirs.borrow_mut().push(dir));
+    TestFontsDirGuard
+}
+
 /// The folders holding font files, in search order: `fonts/` next to the
 /// running program (portable archives and app bundles), then the
 /// `../share/pcbcraft/fonts` folder system packages install to.
 #[cfg(not(target_arch = "wasm32"))]
 fn fonts_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(test)]
+    TEST_FONTS_DIRS.with(|extra| dirs.extend(extra.borrow().iter().cloned()));
     let Some(exe) = std::env::current_exe().ok() else {
-        return Vec::new();
+        return dirs;
     };
     let Some(dir) = exe.parent() else {
-        return Vec::new();
+        return dirs;
     };
-    vec![dir.join("fonts"), dir.join("../share/pcbcraft/fonts")]
+    dirs.push(dir.join("fonts"));
+    dirs.push(dir.join("../share/pcbcraft/fonts"));
+    dirs
 }
 
 /// Load the fallback font for language `tag` from the `fonts_dirs` search paths.
@@ -293,6 +326,38 @@ pub fn load_for_language(ctx: &egui::Context, tag: &str) -> Option<&'static str>
         }
     }
     Some(file)
+}
+
+/// Load every fallback font a shipped language name in the picker may need.
+/// A missing file is skipped: [`load_for_language`] reports it when that language is chosen.
+///
+/// # Dependencies
+/// - crates/text/src/lib.rs (`shipped_languages`)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_shipped_language_name_fonts(ctx: &egui::Context) {
+    for language in pcbcraft_text::shipped_languages() {
+        let _ = load_for_language(ctx, &language.tag);
+    }
+}
+
+/// Font files the browser should fetch so shipped language names and the
+/// active UI language can draw CJK glyphs.
+#[cfg(target_arch = "wasm32")]
+pub fn font_files_for_shipped_and_active(active_tag: &str) -> Vec<&'static str> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for tag in std::iter::once(active_tag).chain(
+        pcbcraft_text::shipped_languages()
+            .iter()
+            .map(|language| language.tag.as_str()),
+    ) {
+        if let Some(file) = font_file_for(tag)
+            && seen.insert(file)
+        {
+            out.push(file);
+        }
+    }
+    out
 }
 
 /// Register the fonts on a context. Call once at start-up.
@@ -662,6 +727,34 @@ mod tests {
     fn settle(ctx: &egui::Context) {
         let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {});
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn every_character_in_the_japanese_catalog_has_a_glyph_in_the_jp_font() {
+        const JA: &str = include_str!("../../text/strings/ja.txt");
+        let bytes = jp_font_bytes();
+        assert!(
+            !bytes.is_empty(),
+            "{JP_FONT} must exist with its license file beside it"
+        );
+        let parsed = skrifa::FontRef::new(&bytes);
+        assert!(
+            parsed.is_ok(),
+            "the font file did not parse: {:?}",
+            parsed.as_ref().err()
+        );
+        if let Ok(font) = &parsed {
+            use skrifa::MetadataProvider;
+            let cmap = font.charmap();
+            for (_, value) in pcbcraft_text::parse(JA).0 {
+                for ch in value.chars().filter(|c| !c.is_control()) {
+                    assert!(
+                        cmap.map(ch as u32).is_some(),
+                        "NotoSansJP-Regular.otf has no glyph for {ch}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

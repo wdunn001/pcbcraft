@@ -459,17 +459,40 @@ fn nets_stay_routed(p: &Project, nets: &BTreeSet<Id>, allowed: &BTreeMap<Id, usi
         .all(|(net, open)| *open <= allowed.get(net).copied().unwrap_or(0))
 }
 
+/// Open airwires on nets the pass does not touch, recorded before improvement starts.
+fn foreign_open_baseline(p: &Project, routed_nets: &BTreeSet<Id>) -> BTreeMap<Id, usize> {
+    let mut foreign = BTreeSet::new();
+    for w in airwires(p) {
+        if !routed_nets.contains(&w.net) {
+            foreign.insert(w.net);
+        }
+    }
+    open_counts(p, &foreign)
+}
+
 /// True when nets outside the pass still match their pre-improve connectivity.
 fn foreign_copper_intact(
     p: &Project,
     routed_nets: &BTreeSet<Id>,
     track_floor: &BTreeMap<Id, usize>,
+    foreign_open_allowed: &BTreeMap<Id, usize>,
 ) -> bool {
-    if airwires(p)
-        .into_iter()
-        .any(|w| !routed_nets.contains(&w.net))
-    {
-        return false;
+    let mut foreign = BTreeSet::new();
+    for w in airwires(p) {
+        if !routed_nets.contains(&w.net) {
+            foreign.insert(w.net);
+        }
+    }
+    let current = open_counts(p, &foreign);
+    for (net, &allowed) in foreign_open_allowed {
+        if current.get(net).copied().unwrap_or(0) != allowed {
+            return false;
+        }
+    }
+    for (net, &open) in &current {
+        if open > foreign_open_allowed.get(net).copied().unwrap_or(0) {
+            return false;
+        }
     }
     for (net, &before) in track_floor {
         let after = p.board.tracks.iter().filter(|t| t.net == *net).count();
@@ -609,6 +632,8 @@ fn reroute_indices_for_trial(
 /// # Rules
 /// - Keeps a change only when total routed length plus via cost falls and no
 ///   new check error appears.
+/// - Rips only vias recorded on routed steps for the trial nets; other vias on
+///   those nets, such as stitching grids, stay.
 /// - Trial order depends only on `seed` and the routed connection count.
 /// - Stops after `max_attempts` trials even when improvement is still possible.
 ///
@@ -653,6 +678,7 @@ fn improve_routed(
     let mut best_track_length = routed_track_length(p, routed);
     let max_tries = opts.max_attempts.min(candidates.len() as u32 * 16);
     let routed_nets: BTreeSet<Id> = routed.iter().map(|r| r.conn.net).collect();
+    let foreign_open_allowed = foreign_open_baseline(p, &routed_nets);
     let trial_mode = match opts.mode {
         Mode::OctilinearShove => Mode::Octilinear,
         m => m,
@@ -678,9 +704,9 @@ fn improve_routed(
                 rip_tracks.insert(t.id);
             }
         }
-        for v in &p.board.vias {
-            if trial_nets.contains(&v.net) && !opts.protected_vias.contains(&v.id) {
-                rip_vias.insert(v.id);
+        for step in routed.iter() {
+            if trial_nets.contains(&step.conn.net) {
+                rip_vias.extend(step.vias.iter().copied());
             }
         }
         remove_copper(
@@ -725,7 +751,14 @@ fn improve_routed(
         if !failed && !nets_stay_routed(p, &routed_nets, opts.open_allowed) {
             failed = true;
         }
-        if !failed && !foreign_copper_intact(p, &routed_nets, opts.foreign_track_floor) {
+        if !failed
+            && !foreign_copper_intact(
+                p,
+                &routed_nets,
+                opts.foreign_track_floor,
+                &foreign_open_allowed,
+            )
+        {
             failed = true;
         }
 
@@ -1863,6 +1896,49 @@ mod tests {
         Ok(())
     }
 
+    /// Pad positions for R1 through R3 after `board.sync`, which replaces pads from the library.
+    fn apply_detour_pad_layout(s: &mut Session) -> Result<(), Error> {
+        let r1 = s
+            .project
+            .component_by_reference("R1")
+            .ok_or_else(|| Error::Invalid("R1".into()))?
+            .id;
+        let r2 = s
+            .project
+            .component_by_reference("R2")
+            .ok_or_else(|| Error::Invalid("R2".into()))?
+            .id;
+        let r3 = s
+            .project
+            .component_by_reference("R3")
+            .ok_or_else(|| Error::Invalid("R3".into()))?
+            .id;
+        for f in s.project.board.footprints.iter_mut() {
+            if f.component != r1 && f.component != r2 && f.component != r3 {
+                continue;
+            }
+            f.position = Point::new(0.0, 0.0);
+            for pad in &mut f.pads {
+                match (f.component, pad.number.as_str()) {
+                    (c, "1") if c == r1 => pad.offset = Point::new(8.0, -20.0),
+                    (c, "2") if c == r1 => pad.offset = Point::new(52.0, -20.0),
+                    (c, "1") if c == r2 => {
+                        pad.offset = Point::new(30.0, -14.0);
+                        pad.diameter = 2.5;
+                    }
+                    (c, "2") if c == r2 => {
+                        pad.offset = Point::new(30.0, -26.0);
+                        pad.diameter = 2.5;
+                    }
+                    (c, "1") if c == r3 => pad.offset = Point::new(42.0, -20.0),
+                    (c, "2") if c == r3 => pad.offset = Point::new(48.0, -20.0),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Two nets across a blocking pad: the fixed net order can leave a long first route
     /// that the improvement pass shortens by ripping both connections and reversing order.
     fn detour_auto_route_fixture() -> Result<Session, Error> {
@@ -1897,37 +1973,27 @@ mod tests {
         )?;
 
         s.execute("board.sync", json!({}), None)?;
-        let r1 = s
-            .project
-            .component_by_reference("R1")
-            .ok_or_else(|| Error::Invalid("R1".into()))?
-            .id;
-        let r2 = s
-            .project
-            .component_by_reference("R2")
-            .ok_or_else(|| Error::Invalid("R2".into()))?
-            .id;
-        for f in s.project.board.footprints.iter_mut() {
-            f.position = Point::new(0.0, 0.0);
-            for pad in &mut f.pads {
-                match (f.component, pad.number.as_str()) {
-                    (c, "1") if c == r1 => pad.offset = Point::new(8.0, -20.0),
-                    (c, "2") if c == r1 => pad.offset = Point::new(52.0, -20.0),
-                    (c, "1") if c == r2 => {
-                        pad.offset = Point::new(30.0, -14.0);
-                        pad.diameter = 2.5;
-                    }
-                    (c, "2") if c == r2 => {
-                        pad.offset = Point::new(30.0, -26.0);
-                        pad.diameter = 2.5;
-                    }
-                    (c, "1") if c == r3 => pad.offset = Point::new(42.0, -20.0),
-                    (c, "2") if c == r3 => pad.offset = Point::new(48.0, -20.0),
-                    _ => {}
-                }
-            }
-        }
+        apply_detour_pad_layout(&mut s)?;
         Ok(s)
+    }
+
+    /// [`detour_auto_route_fixture`] plus a third net that stays outside auto-route scope.
+    fn detour_fixture_with_open_foreign_net() -> Result<(Session, Id, Id, Id), Error> {
+        let mut s = detour_auto_route_fixture()?;
+        let n_long = net_named(&s, "N_LONG")?;
+        let n_block = net_named(&s, "N_BLOCK")?;
+        let r = s.execute("net.create", json!({"name":"N_OPEN"}), None)?;
+        let n_open = r["result"]["id"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("n_open".into()))?;
+        place_resistor_pair(&mut s, "R4", n_open, 5.0, 35.0)?;
+        s.execute("board.sync", json!({}), None)?;
+        apply_detour_pad_layout(&mut s)?;
+        assert!(
+            airwires(&s.project).iter().any(|w| w.net == n_open),
+            "fixture must include a foreign net that is still open"
+        );
+        Ok((s, n_long, n_block, n_open))
     }
 
     /// Long net already routed with several segments; another net already has copper.
@@ -1996,6 +2062,62 @@ mod tests {
         assert!(
             len_with + 0.5 < len_without,
             "improvement should shorten the detour: {len_with} vs {len_without}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn improvement_on_one_net_works_while_other_nets_stay_open() -> Result<(), Error> {
+        let (mut without, n_long, n_block, _n_open) = detour_fixture_with_open_foreign_net()?;
+        let copper_base = total_board_copper_length(&without);
+        let out_without = without.execute(
+            "route.auto",
+            json!({
+                "scope":"net",
+                "nets":[n_long, n_block],
+                "improve":false,
+                "mode":"octilinear",
+                "seed":1
+            }),
+            None,
+        )?;
+        let len_without = total_board_copper_length(&without) - copper_base;
+        assert!(
+            out_without["result"]["failed"]
+                .as_array()
+                .is_some_and(|f| f.is_empty()),
+            "scoped auto-route without improvement must route every targeted net"
+        );
+        assert!(
+            len_without > 1.0,
+            "scoped auto-route without improvement must lay copper: {len_without}"
+        );
+
+        let (mut with, n_long, n_block, n_open) = detour_fixture_with_open_foreign_net()?;
+        let copper_base = total_board_copper_length(&with);
+        let out_with = with.execute(
+            "route.auto",
+            json!({
+                "scope":"net",
+                "nets":[n_long, n_block],
+                "improve":true,
+                "mode":"octilinear",
+                "seed":1,
+                "max_improvement_attempts":128
+            }),
+            None,
+        )?;
+        let len_with = total_board_copper_length(&with) - copper_base;
+        let kept = out_with["result"]["improvements_kept"]
+            .as_u64()
+            .unwrap_or(0);
+        assert!(
+            airwires(&with.project).iter().any(|w| w.net == n_open),
+            "a foreign net outside the scoped auto-route must stay open"
+        );
+        assert!(
+            kept > 0 || len_with + 0.5 < len_without,
+            "open foreign nets must not block improvement on scoped routes: kept={kept} len {len_with} vs {len_without}"
         );
         Ok(())
     }
@@ -2444,6 +2566,60 @@ mod tests {
         assert!(
             airwires(&s.project).iter().all(|w| w.net != net),
             "both pads must stay connected"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn route_auto_improve_with_keep_existing_false_keeps_stitching_vias() -> Result<(), Error> {
+        let mut s = detour_auto_route_fixture()?;
+        // A via smaller than the pad it sits in adds no open connection and no obstacle,
+        // so the detour and its improvement are those of the bare fixture. Both nets get
+        // one, so whichever net a kept trial re-routes has a via to lose.
+        for (net, reference) in [("N_LONG", "R1"), ("N_BLOCK", "R2")] {
+            let net = net_named(&s, net)?;
+            let position = pin_one(&s, reference)?;
+            s.execute(
+                "via.place",
+                json!({
+                    "net":net,
+                    "position":{"x":position.x,"y":position.y},
+                    "diameter":0.8,
+                    "drill":0.4
+                }),
+                None,
+            )?;
+        }
+        let vias_before = serde_json::to_string(&s.project.board.vias)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let r = s.execute(
+            "route.auto",
+            json!({
+                "scope":"board",
+                "keep_existing":false,
+                "improve":true,
+                "mode":"octilinear",
+                "seed":1,
+                "max_improvement_attempts":128
+            }),
+            None,
+        )?;
+        let kept = r["result"]["improvements_kept"]
+            .as_u64()
+            .ok_or_else(|| Error::Invalid("improvements_kept missing".into()))?;
+        assert!(
+            kept > 0,
+            "a rejected trial restores the board, so at least one trial must be kept"
+        );
+        assert_eq!(
+            serde_json::to_string(&s.project.board.vias)
+                .map_err(|e| Error::Invalid(e.to_string()))?,
+            vias_before,
+            "the stitching vias on both nets must survive a kept trial"
+        );
+        assert!(
+            airwires(&s.project).is_empty(),
+            "every connection must be routed after auto"
         );
         Ok(())
     }

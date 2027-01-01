@@ -57,7 +57,7 @@ A skipped job does not fail it.
 | 3 | Build (Linux x86_64) | `cargo build --release --locked -p pcbcraft -p pcbcraft-cli` | The desktop app and CLI link. Runs on `main`, in the merge queue and on manual dispatch. Uploads `linux-x86_64` |
 | 3 | Build (Windows x86_64) | `cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p pcbcraft -p pcbcraft-cli` | Cross-compiled on a Linux runner. Runs on `main`, in the merge queue and on manual dispatch, after the unit tests pass. Uploads `windows-x86_64` |
 | 4 | E2E shard 1, 2 | `cargo xtask e2e --shard k/n` | The `ui-egui` `a_newcomer_*` stories and the walk of every page, with cargo-nextest (see below) |
-| 4 | E2E | `cargo xtask e2e --gate` | Every shard passed, and the control coverage gate over their logs |
+| 4 | E2E | `cargo xtask e2e --gate` | Every shard passed, slow E2E tests within half of their nextest caps, and the control coverage gate over their logs |
 | - | Site | the `npm run` checks in `site/` | Contrast, features, changelog reader, docs map, Astro check, build, links, content security policy, and a browser accessibility check |
 | - | CI result | none | The single required check |
 
@@ -187,7 +187,7 @@ its own `cargo xtask` command:
 
 ### Each test runs once
 
-The `ui-egui` stories (`a_newcomer_*`, `e2e_audit_walk` and the check of the real configuration folders) run in the E2E jobs only. The unit job runs every other test of the run, and `cargo xtask test` without the flag still runs everything, which is what to do before a push. The unit job writes the list of every test the run must run, and each test job writes the list of the tests its JUnit report says ran. **CI result** fails unless the lists of tests that ran, taken together, equal that list.
+The `ui-egui` stories (`a_newcomer_*`, the `e2e_audit_walk_*` shards and the configuration-folder proof tests in `e2e/config_proof.rs`) run in the E2E jobs only. The unit job runs every other test of the run, and `cargo xtask test` without the flag still runs everything, which is what to do before a push. The unit job writes the list of every test the run must run, and each test job writes the list of the tests its JUnit report says ran. **CI result** fails unless the lists of tests that ran, taken together, equal that list.
 
 ### What a pull request runs
 
@@ -254,7 +254,9 @@ change pass; add the missing test.
 ## The e2e gate
 
 `cargo xtask e2e` is the local twin of the `E2E stories and control coverage`
-job. A control id is its kind plus its label with digits folded to `#`
+job. After the shards run, the gate reads their JUnit reports and fails when a
+slow walk or configuration proof test took more than half of its nextest slow
+timeout (issue #2504). A control id is its kind plus its label with digits folded to `#`
 (`button:Add pad`), or `icon:<id>` for tool-strip icons. The stories log the
 controls they press or type into; a walk of every page logs the controls it
 paints and hovers each one for a tooltip. A control must show a tooltip and be
@@ -298,7 +300,8 @@ lines. The tracker is `wdunn001/pcbcraft`.
   older than 7 days exits non-zero so the owner notices.
 - The Status data workflow runs on push to `main`, on `workflow_dispatch` from `main`,
   and on the schedule `23 */6 * * *`. A push to `main` refreshes the cache. The deploy
-  job publishes that commit after CI succeeds. A scheduled run deploys only when CI for
+  job publishes that commit after CI succeeds. On non-push events the step that decides
+  deploy queries completed CI workflow runs for that commit; that query is outside `cargo xtask status-data --refresh`. A scheduled run deploys only when CI for
   that commit succeeded and `status.json` changed, ignoring `generated_at`, or the
   snapshot is older than 24 hours. A manual run deploys only from `main` after CI
   succeeded. Status data and CD share the `cd` concurrency group. The deploy job also

@@ -11,7 +11,8 @@
 //! # Dependencies
 //! - crates/library/src/resistor_network_generator.rs
 //! - crates/library/src/bridge_generator.rs
-//! - crates/engine/src/authoring.rs for `part.place`
+//! - crates/engine/src/authoring.rs
+//! - `part.place`
 //! - crates/ui-egui/src/library_dock.rs
 //!
 //! # Do not

@@ -231,6 +231,7 @@ fn a_newcomer_adds_missing_usb_parts_in_one_undo_step() -> Result<(), String> {
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
     let ctx = egui::Context::default();
+    app.route_layer = pcbcraft_doc::Layer::Back;
     usb_connections(&ctx, &mut app);
     open_dialog(&ctx, &mut app)?;
     authoring::tests::tap(&ctx, &mut app, "USB 2.0 FS")?;
@@ -257,6 +258,20 @@ fn a_newcomer_adds_missing_usb_parts_in_one_undo_step() -> Result<(), String> {
                 .contains("series_resistor:USB_D-"),
         "both series resistor rows were recorded as placed"
     );
+    for component in app.project.components.iter().skip(parts_before) {
+        let footprint = app
+            .project
+            .board
+            .footprints
+            .iter()
+            .find(|f| f.component == component.id)
+            .ok_or("each added part should reach the board")?;
+        assert_eq!(
+            footprint.board_side(),
+            pcbcraft_doc::Layer::Back,
+            "bottom-layer adoption flips added footprints onto the bottom"
+        );
+    }
     app.tool_call("undo", json!({}));
     assert_eq!(
         app.project.components.len(),

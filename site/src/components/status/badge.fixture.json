@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-30T12:00:00Z",
+  "stale": false,
+  "source": {
+    "api_requests": 0,
+    "last_green_ci": null,
+    "latest_release": null,
+    "main_sha": "728d9f432f4e10bf293511fc1f3eddc8f284dc55",
+    "repo": "wdunn001/pcbcraft"
+  },
+  "counts": {
+    "features_by_proof": {
+      "tested": 2
+    },
+    "issues_by_state": {
+      "built": 2
+    }
+  },
+  "features": [
+    {
+      "area": "schematic",
+      "ci": null,
+      "commands": [],
+      "id": "schematic-wires-and-buses",
+      "issues": [],
+      "listed_status": "browser",
+      "mcp_tools": [],
+      "merges": [],
+      "missing_tests": [],
+      "proof": "tested",
+      "state": "built",
+      "tests": [],
+      "title": "Wires and buses",
+      "maturity": "beta",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-1"
+      }
+    },
+    {
+      "area": "schematic",
+      "ci": null,
+      "commands": [],
+      "id": "schematic-pages-and-hierarchy-ports",
+      "issues": [],
+      "listed_status": "browser",
+      "mcp_tools": [],
+      "merges": [],
+      "missing_tests": [],
+      "proof": "tested",
+      "state": "built",
+      "tests": [],
+      "title": "Pages and hierarchy ports",
+      "maturity": "stable",
+      "platforms": {
+        "desktop": "tier-1",
+        "browser": "tier-1"
+      }
+    }
+  ],
+  "roadmap": [],
+  "issues": [],
+  "warnings": [],
+  "timeline": []
+}
