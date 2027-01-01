@@ -27,8 +27,18 @@ use super::select;
 use super::status_item;
 use super::tab_bar::{self, TabItem, TabSize};
 use crate::fonts;
-use crate::theme::{CanvasColors, Tokens};
+use crate::theme::{CanvasColors, SPACE, Tokens};
 use egui::{Color32, Sense, Stroke, Vec2};
+
+/// Width of one colour tile on the swatch page.
+const SWATCH_TILE_WIDTH: f32 = 96.0;
+
+/// How many swatches `swatch_rows` lays out on one line.
+const SWATCHES_PER_ROW: usize = 9;
+
+/// Minimum viewport width so a full row of nine swatches is not clipped.
+pub const SWATCH_ROW_MIN_WIDTH: f32 =
+    SWATCHES_PER_ROW as f32 * SWATCH_TILE_WIDTH + (SWATCHES_PER_ROW as f32 - 1.0) * SPACE[1];
 
 /// Which gallery page to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +123,7 @@ impl GalleryState {
 
 fn swatch(ui: &mut egui::Ui, t: &Tokens, name: &str, color: Color32) {
     ui.vertical(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 40.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(SWATCH_TILE_WIDTH, 40.0), Sense::hover());
         ui.painter().rect_filled(rect, 4.0, color);
         ui.painter().rect_stroke(
             rect,
@@ -504,7 +514,15 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         TabItem::new("Manufacture", "Make fabrication files"),
     ];
     ui.allocate_ui(Vec2::new(520.0, 40.0), |ui| {
-        tab_bar::tab_bar(ui, "nav", &mut state.tab[0], &nav, TabSize::Nav, None);
+        let mut pick = None;
+        tab_bar::tab_bar(
+            ui,
+            "nav",
+            &mut state.tab[0],
+            &nav,
+            TabSize::Nav,
+            tab_bar::TabBarExtras::minimal(&mut pick),
+        );
     });
     let aside = [
         TabItem {
@@ -517,7 +535,15 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         },
     ];
     ui.allocate_ui(Vec2::new(320.0, 40.0), |ui| {
-        tab_bar::tab_bar(ui, "aside", &mut state.tab[1], &aside, TabSize::Aside, None);
+        let mut pick = None;
+        tab_bar::tab_bar(
+            ui,
+            "aside",
+            &mut state.tab[1],
+            &aside,
+            TabSize::Aside,
+            tab_bar::TabBarExtras::minimal(&mut pick),
+        );
     });
     let sheet = [
         TabItem {
@@ -531,7 +557,15 @@ pub fn tabs(ui: &mut egui::Ui, state: &mut GalleryState) {
         },
     ];
     ui.allocate_ui(Vec2::new(420.0, 36.0), |ui| {
-        tab_bar::tab_bar(ui, "sheet", &mut state.tab[2], &sheet, TabSize::Sheet, None);
+        let mut pick = None;
+        tab_bar::tab_bar(
+            ui,
+            "sheet",
+            &mut state.tab[2],
+            &sheet,
+            TabSize::Sheet,
+            tab_bar::TabBarExtras::minimal(&mut pick),
+        );
     });
     if state.frames == 2 {
         let id = tab_bar::tab_id(ui, "aside", 0);

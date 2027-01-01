@@ -1,5 +1,6 @@
 //! Stories for the secondary tool bar under the tab nav on each work area.
 use super::super::*;
+use super::export::confirm_fabrication_export_if_blocked;
 use super::layers::pcb_app;
 use super::support::*;
 use crate::selection::Selection;
@@ -16,10 +17,45 @@ fn sample_app() -> (egui::Context, App) {
     (ctx, app)
 }
 
+fn showcase_on_main() -> Result<(egui::Context, App), String> {
+    let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+    let mut app = App::create(shared, Preferences::default(), None, None);
+    app.refresh();
+    app.home_open = true;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Showcase board")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    authoring::tests::tap(&ctx, &mut app, "Schematic")?;
+    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    Ok((ctx, app))
+}
+
 fn tool_bar_rect(ctx: &egui::Context) -> Result<egui::Rect, String> {
     egui::containers::panel::PanelState::load(ctx, egui::Id::new("tool-bar"))
         .map(|s| s.outer_rect)
         .ok_or_else(|| "the secondary tool bar panel is missing".to_string())
+}
+
+/// Clip rect of tool-hint caption text on the secondary strip.
+fn tool_strip_hint_clip_rect(
+    ctx: &egui::Context,
+    app: &mut App,
+    needle: &str,
+) -> Result<egui::Rect, String> {
+    let output = frame(ctx, app, vec![], egui::Modifiers::NONE);
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape
+            && text.pos.y < TOOL_BAR_BOTTOM
+            && text.galley.text().contains(needle)
+        {
+            return Ok(shape.clip_rect);
+        }
+    }
+    Err(format!(
+        "no tool strip hint contains {needle:?}: {}",
+        painted(ctx, app)
+    ))
 }
 
 fn paints_on_tool_strip(ctx: &egui::Context, app: &mut App, needle: &str) -> Result<bool, String> {
@@ -68,11 +104,21 @@ fn toolbar_control_enabled(
     }))
 }
 
+/// Accessible names of the controls on the tool bar.
 fn toolbar_control_names(ctx: &egui::Context, app: &mut App) -> Result<Vec<String>, String> {
     let bar = tool_bar_rect(ctx)?;
+    control_names_in(ctx, app, bar)
+}
+
+/// Accessible names of the controls whose centre lies inside `area`.
+fn control_names_in(
+    ctx: &egui::Context,
+    app: &mut App,
+    area: egui::Rect,
+) -> Result<Vec<String>, String> {
     let out = frame(ctx, app, vec![], egui::Modifiers::NONE);
     let Some(update) = &out.platform_output.accesskit_update else {
-        return Err("no accessibility tree for the tool bar".to_string());
+        return Err("the window has no accessibility tree".to_string());
     };
     let mut names = Vec::new();
     for (_, node) in &update.nodes {
@@ -82,8 +128,8 @@ fn toolbar_control_names(ctx: &egui::Context, app: &mut App) -> Result<Vec<Strin
         let Some(b) = node.bounds() else {
             continue;
         };
-        let center_y = ((b.y0 + b.y1) / 2.0) as f32;
-        if center_y < bar.top() || center_y > bar.bottom() {
+        let center = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        if !area.contains(center) {
             continue;
         }
         if let Some(name) = node.label()
@@ -160,18 +206,43 @@ fn files_tab_shows_correct_tools() -> Result<(), String> {
 fn three_d_tab_shows_correct_tools() -> Result<(), String> {
     let (ctx, mut app) = sample_app();
     app.change_tab(Tab::Board3d);
-    frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let names = toolbar_control_names(&ctx, &mut app)?;
+    // The floating controls are placed on the viewport of the frame before.
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+    }
+    let on_bar = toolbar_control_names(&ctx, &mut app)?;
     for want in [
-        t!("workspace.turn.tip"),
-        t!("board.board3d.top_view.tip"),
-        t!("workspace.front.tip"),
-        t!("workspace.side.tip"),
-        t!("board.board3d.reset_view.tip"),
+        t!("board.board3d.show_parts"),
+        t!("board.board3d.show_silk"),
+        t!("board.board3d.show_copper"),
+        t!("board.board3d.show_mask"),
+        t!("board.board3d.part_marking"),
     ] {
         assert!(
-            names.contains(&want),
-            "the 3D tool bar has a button named {want}: {names:?}"
+            on_bar.contains(&want),
+            "the 3D tool bar has a control named {want}: {on_bar:?}"
+        );
+    }
+    // The view controls float on the board view and are not repeated on the bar.
+    let viewport = app.view3d.rect;
+    let on_view = control_names_in(&ctx, &mut app, viewport)?;
+    for want in [
+        t!("board.board3d.view_angle"),
+        t!("workspace.turn"),
+        t!("board.canvas.zoom_out"),
+        t!("board.canvas.zoom_in"),
+        t!("board.board3d.fit_view"),
+    ] {
+        // The angle switch adds its position to its name: "3D view, 1 of 4".
+        let numbered = format!("{want}, ");
+        let named = |name: &String| *name == want || name.starts_with(&numbered);
+        assert!(
+            on_view.iter().any(named),
+            "the 3D view has a control named {want}: {on_view:?}"
+        );
+        assert!(
+            !on_bar.iter().any(named),
+            "{want} is on the 3D view, not on the tool bar: {on_bar:?}"
         );
     }
     Ok(())
@@ -220,6 +291,12 @@ fn a_newcomer_runs_and_exports_an_output_and_it_stays_picked() -> Result<(), Str
         tap_strip(&ctx, &mut app, &format!("button:{label}"))?;
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
         assert!(
+            app.fabrication_export_confirm.open && !folder.exists(),
+            "{label} asks about the open nets before it writes anything: {}",
+            app.message
+        );
+        confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
+        assert!(
             std::fs::read_dir(&folder).is_ok_and(|mut files| files.next().is_some()),
             "{label} writes the file into the make folder: {}",
             app.message
@@ -244,6 +321,7 @@ fn a_newcomer_generates_all_files_and_keeps_the_picked_output() -> Result<(), St
     let (ctx, mut app, folder, want) = manufacture_app("all")?;
     app.select_subject(want.clone());
     tap_strip(&ctx, &mut app, "button:Generate all")?;
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     // One frame writes the file; the next would pick up a changed selection.
     for _ in 0..2 {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
@@ -399,7 +477,7 @@ fn toolbar_buttons_have_accessible_names() -> Result<(), String> {
         "Preview",
     ] {
         assert!(
-            names.iter().any(|n| n == want),
+            names.iter().any(|name| name == want),
             "{want} is named for screen readers: {names:?}"
         );
     }
@@ -426,6 +504,134 @@ fn toolbar_buttons_have_accessible_names() -> Result<(), String> {
         "no unnamed buttons sit on the Manufacture tool bar"
     );
     Ok(())
+}
+
+#[test]
+fn a_newcomer_picks_pseudo_rtl_and_the_layout_tool_row_mirrors_to_the_right() -> Result<(), String>
+{
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let (ctx, mut app) = sample_app();
+    app.change_tab(Tab::Pcb);
+    let size = egui::Vec2::new(1280.0, 900.0);
+    for _ in 0..3 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let bar = tool_bar_rect(&ctx)?;
+    let ltr_select =
+        control_center_within(&ctx, &mut app, "icon:tool-select", 0.0, TOOL_BAR_BOTTOM)?;
+    let ltr_route = control_center_within(&ctx, &mut app, "icon:tool-route", 0.0, TOOL_BAR_BOTTOM)?;
+    assert!(
+        ltr_select.x < ltr_route.x,
+        "in English Select sits left of Route: {:?} vs {:?}",
+        ltr_select,
+        ltr_route
+    );
+    let ltr_start_gap = ltr_select.x - bar.left();
+    let ltr_end_gap = bar.right() - ltr_select.x;
+    assert!(
+        ltr_start_gap < ltr_end_gap,
+        "in English the tool row grows from the left: start gap {ltr_start_gap} vs end gap {ltr_end_gap}"
+    );
+
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+    for _ in 0..3 {
+        frame_at(&ctx, &mut app, size, vec![], egui::Modifiers::NONE);
+    }
+    let bar = tool_bar_rect(&ctx)?;
+    let rtl_select =
+        control_center_within(&ctx, &mut app, "icon:tool-select", 0.0, TOOL_BAR_BOTTOM)?;
+    let rtl_route = control_center_within(&ctx, &mut app, "icon:tool-route", 0.0, TOOL_BAR_BOTTOM)?;
+    assert!(
+        rtl_select.x > rtl_route.x,
+        "in pseudo RTL Select sits right of Route: {:?} vs {:?}",
+        rtl_select,
+        rtl_route
+    );
+    let rtl_start_gap = bar.right() - rtl_select.x;
+    let rtl_end_gap = rtl_select.x - bar.left();
+    assert!(
+        rtl_start_gap < rtl_end_gap,
+        "in pseudo RTL the tool row grows from the right: start gap {rtl_start_gap} vs end gap {rtl_end_gap}"
+    );
+
+    tap_strip(&ctx, &mut app, "icon:tool-move")?;
+    assert!(
+        matches!(app.tool, Tool::Move),
+        "Move must be active for the strip hint"
+    );
+    let hint = tool_strip_hint_clip_rect(&ctx, &mut app, "drop the selected")?;
+    let tools: Vec<egui::Rect> = super::audit::controls(&ctx, &app)
+        .into_iter()
+        .filter(|c| {
+            c.rect.center().y < TOOL_BAR_BOTTOM
+                && c.id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("icon:tool-"))
+        })
+        .map(|c| c.rect)
+        .collect();
+    assert!(
+        !tools.is_empty(),
+        "expected toolbar tool buttons on the strip"
+    );
+    for tool in tools {
+        assert!(
+            !hint.intersects(tool),
+            "the Move hint must not cover toolbar tools: hint {hint:?} vs {tool:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_on_main_in_pseudo_rtl_the_tool_hint_leaves_room_for_open_all_pages()
+-> Result<(), String> {
+    use pcbcraft_text::FIXTURE_RTL_TAG;
+
+    let (ctx, mut app) = showcase_on_main()?;
+    assert_eq!(app.schematic_page(), 0, "the showcase opens on Main");
+    assert!(app.main_is_grouping(), "Main groups named pages");
+
+    app.set_language(&ctx, FIXTURE_RTL_TAG);
+    // Every helper below draws its own frames, so the narrow size must hold for all of them.
+    REPLAY_SCREEN.with(|cell| cell.set(Some((640.0, 900.0))));
+    let result = (|| {
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
+        }
+        tap_strip(&ctx, &mut app, "icon:tool-move")?;
+        assert!(
+            matches!(app.tool, Tool::Move),
+            "Move must be active for the strip hint"
+        );
+        assert!(
+            paints_on_tool_strip(&ctx, &mut app, "More")?,
+            "a narrow window must overflow tools into More"
+        );
+        let hint = tool_strip_hint_clip_rect(&ctx, &mut app, "drop the selected")?;
+        let open_all: Vec<egui::Rect> = interactive_rects(&ctx, &mut app)
+            .into_iter()
+            .filter(|(name, rect)| {
+                rect.center().y < TOOL_BAR_BOTTOM && name.contains("Open all pages")
+            })
+            .map(|(_, rect)| rect)
+            .collect();
+        assert!(
+            !open_all.is_empty(),
+            "Open all pages must sit on the tool bar: {}",
+            painted(&ctx, &mut app)
+        );
+        for control in open_all {
+            assert!(
+                !hint.intersects(control),
+                "the Move hint must not cover Open all pages: hint {hint:?} vs {control:?}"
+            );
+        }
+        Ok(())
+    })();
+    REPLAY_SCREEN.with(|cell| cell.set(None));
+    result
 }
 
 #[test]

@@ -10,10 +10,11 @@
 //! - crates/geom/src/lib.rs
 //! - crates/rules/src/lib.rs
 mod drag;
+pub(crate) mod method;
 mod shove;
 pub(crate) mod walk;
 
-use super::{PadRef, pad};
+use super::{PadRef, pad, pad_hint};
 use crate::Error;
 use pcbcraft_doc::{Cutout, Id, Layer, Project};
 use pcbcraft_geom::Point;
@@ -68,6 +69,17 @@ pub(crate) enum Endpoint {
     Point(Point),
 }
 
+impl Endpoint {
+    /// Where this end is, roughly: enough to pick the nearest of several pads
+    /// at the other end.
+    fn hint(&self, p: &Project) -> Option<Point> {
+        match self {
+            Endpoint::Pad(r) => pad_hint(p, r),
+            Endpoint::Point(point) => Some(*point),
+        }
+    }
+}
+
 /// Resolve both ends and the net being routed. Pads supply their net; a bare
 /// point needs `net` in the command.
 pub(crate) fn resolve(
@@ -81,10 +93,11 @@ pub(crate) fn resolve(
         || Error::Invalid("route requires distinct pads on the same net and a valid width".into());
     let mut nets = vec![];
     let mut points = vec![];
-    for e in [from, to] {
+    for (e, other) in [(from, to), (to, from)] {
         match e {
             Endpoint::Pad(r) => {
-                let (point, n) = pad(p, r, layer)?;
+                let toward = points.first().copied().or_else(|| other.hint(p));
+                let (point, n) = pad(p, r, layer, toward)?;
                 points.push(point);
                 nets.push(n);
             }
@@ -134,7 +147,7 @@ pub(crate) fn resolve_between_layers(
     let mut nets = vec![];
     let start = match from {
         Endpoint::Pad(r) => {
-            let (point, n) = pad(p, r, start_layer)?;
+            let (point, n) = pad(p, r, start_layer, to.hint(p))?;
             nets.push(n);
             point
         }
@@ -152,7 +165,7 @@ pub(crate) fn resolve_between_layers(
     };
     let end = match to {
         Endpoint::Pad(r) => {
-            let (point, n) = pad(p, r, end_layer)?;
+            let (point, n) = pad(p, r, end_layer, Some(start))?;
             nets.push(n);
             point
         }
@@ -387,6 +400,11 @@ fn mode_name(mode: Mode) -> &'static str {
         Mode::Octilinear => "octilinear",
         Mode::OctilinearShove => "octilinear_shove",
     }
+}
+
+/// Snake-case mode name for command schemas and results.
+pub(crate) fn command_mode_name(mode: Mode) -> &'static str {
+    mode_name(mode)
 }
 
 #[cfg(test)]

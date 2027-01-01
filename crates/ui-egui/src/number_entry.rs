@@ -44,6 +44,25 @@ pub fn localized_active(drag: egui::DragValue<'_>, places: usize) -> egui::DragV
     localized(drag, &pcbcraft_text::active_number_tag(), places)
 }
 
+/// Whether Escape ended the edit of the field behind `response` this frame.
+///
+/// Why: egui ends a drag and drops focus on Escape, so `drag_stopped` and `lost_focus`
+/// answer true on that frame, just as they do when the person accepts the value.
+///
+/// # Rules
+/// Ask before committing; when true, drop the draft and issue no command. It holds for
+/// that one frame. egui does not resume the drag, so there is nothing to remember.
+///
+/// # Do not
+/// Keep a cancelled flag across frames: it would swallow the next edit.
+pub(crate) fn edit_cancelled(ui: &egui::Ui, response: &egui::Response) -> bool {
+    // A drag that stops while the button is still down was cancelled, even when a
+    // dialog has already taken the Escape key press.
+    ui.input(|i| {
+        i.key_pressed(egui::Key::Escape) || (response.drag_stopped() && i.pointer.primary_down())
+    })
+}
+
 /// Read a number typed in a text box, or the plain refusal message.
 ///
 /// # Rules

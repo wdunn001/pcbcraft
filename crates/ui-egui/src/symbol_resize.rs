@@ -79,6 +79,7 @@ impl App {
         id: Id,
         camera: Camera,
         rect: egui::Rect,
+        ctx: &egui::Context,
     ) -> Option<(Component, [egui::Pos2; 4])> {
         self.symbol_body_half(id)?;
         let sheet = self.sheet_view();
@@ -90,7 +91,7 @@ impl App {
                 crate::page_scope::in_view(&self.project, self.schematic_page(), v.sheet)
                     && v.library_symbol.as_ref().map(|s| s.unit).unwrap_or(1) == self.selected_unit
             })?;
-        let (_, outline) = canvas::symbol_outline(&view, camera, rect);
+        let (_, outline) = canvas::symbol_outline(&view, camera, rect, &self.project, ctx);
         let corners = [
             outline.left_top(),
             outline.right_top(),
@@ -106,9 +107,10 @@ impl App {
         screen: egui::Pos2,
         camera: Camera,
         rect: egui::Rect,
+        ctx: &egui::Context,
     ) -> Option<(Component, egui::Pos2)> {
         let id = self.selected?;
-        let (view, corners) = self.symbol_handles(id, camera, rect)?;
+        let (view, corners) = self.symbol_handles(id, camera, rect, ctx)?;
         corners
             .into_iter()
             .find(|corner| corner.distance(screen) <= GRAB_PX)
@@ -140,7 +142,7 @@ impl App {
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(id) = self.selected
         {
-            self.symbol_resize_press(id, press.unwrap_or(pos), camera, rect);
+            self.symbol_resize_press(id, press.unwrap_or(pos), camera, rect, &response.ctx);
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
             self.symbol_resize_release(pos);
@@ -160,7 +162,7 @@ impl App {
         let Some(hover) = response.hover_pos() else {
             return;
         };
-        if let Some((view, corner)) = self.symbol_handle_at(hover, camera, rect) {
+        if let Some((view, corner)) = self.symbol_handle_at(hover, camera, rect, &response.ctx) {
             let slant = (corner.x - camera.screen(view.position, rect).x)
                 * (corner.y - camera.screen(view.position, rect).y);
             response.ctx.set_cursor_icon(if slant >= 0.0 {
@@ -186,16 +188,20 @@ impl App {
         at: Point,
         camera: Camera,
         rect: egui::Rect,
+        ctx: &egui::Context,
     ) {
         let Some(half) = self.symbol_body_half(id) else {
             return;
         };
-        let Some((view, corner)) = self.symbol_handles(id, camera, rect).and_then(|(v, c)| {
-            let screen = camera.screen(at, rect);
-            c.into_iter()
-                .find(|k| k.distance(screen) <= GRAB_PX)
-                .map(|k| (v, k))
-        }) else {
+        let Some((view, corner)) = self
+            .symbol_handles(id, camera, rect, ctx)
+            .and_then(|(v, c)| {
+                let screen = camera.screen(at, rect);
+                c.into_iter()
+                    .find(|k| k.distance(screen) <= GRAB_PX)
+                    .map(|k| (v, k))
+            })
+        else {
             return;
         };
         let grabbed = camera.world(corner, rect);
@@ -237,6 +243,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::fonts;
+
+    /// A context that can measure text: egui loads installed fonts on its first pass.
+    fn test_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        fonts::install(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+        output.textures_delta.clear();
+        ctx
+    }
 
     /// A part placed from a library symbol, selected, on the schematic.
     fn placed() -> Result<(App, Id), String> {
@@ -273,16 +289,17 @@ mod tests {
     #[test]
     fn a_corner_drag_resizes_the_body() -> Result<(), String> {
         let (mut app, id) = placed()?;
+        let ctx = test_ctx();
         let (camera, rect) = (app.schematic, app.canvas_rect);
         let before = app.symbol_body_half(id).ok_or("the part draws a body")?;
         // Grab the corner square that is painted, drop it further out.
         let (_, corners) = app
-            .symbol_handles(id, camera, rect)
+            .symbol_handles(id, camera, rect, &ctx)
             .ok_or("the part shows handles")?;
         let grabbed = camera.world(corners[2], rect);
         let dropped = Point::new(grabbed.x + 10.0, grabbed.y + 5.0);
         app.symbol_resize = None;
-        app.symbol_resize_press(id, grabbed, camera, rect);
+        app.symbol_resize_press(id, grabbed, camera, rect, &ctx);
         assert!(app.symbol_resize_active(), "the corner was grabbed");
         app.symbol_resize_release(dropped);
         let after = app
@@ -298,6 +315,7 @@ mod tests {
     #[test]
     fn a_drag_away_from_a_corner_is_not_a_resize() -> Result<(), String> {
         let (mut app, id) = placed()?;
+        let ctx = test_ctx();
         let (camera, rect) = (app.schematic, app.canvas_rect);
         let centre = app
             .project
@@ -309,6 +327,7 @@ mod tests {
             Point::new(centre.x + 400.0, centre.y + 400.0),
             camera,
             rect,
+            &ctx,
         );
         assert!(
             !app.symbol_resize_active(),

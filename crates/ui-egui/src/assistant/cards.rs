@@ -9,13 +9,19 @@
 //! Do not: change the design from here; return a `Pressed` and let the pane act.
 
 use super::{steps, text};
+use crate::a11y::Named;
 use crate::fonts;
 use crate::theme::{self, RADIUS_CARD, Tokens};
 use crate::ui_kit::button::{self, Size};
 use crate::ui_kit::chip::{BadgeKind, badge};
 use crate::ui_kit::icons;
-use pcbcraft_assistant::{Item, StepState, Suggestion, ToolStatus};
+use pcbcraft_assistant::{Item, PermissionOption, StepState, Suggestion, ToolStatus};
 use pcbcraft_text::t;
+
+fn web_source(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
 
 /// What the user pressed on a card.
 pub(super) enum Pressed {
@@ -29,6 +35,12 @@ pub(super) enum Pressed {
     ToggleRun(u64),
     /// Show or hide the name of every changed object.
     ToggleList,
+    /// Send, edit or remove the waiting message at this place in the conversation.
+    QueuedNow(usize),
+    QueuedEdit(usize),
+    QueuedRemove(usize),
+    /// Answer the agent's own question with one of its options.
+    Permission(u64, String),
     /// A next-step card: ask for this.
     Pick(String),
 }
@@ -38,7 +50,17 @@ pub(super) enum Pressed {
 pub(super) struct View {
     pub(super) muted: egui::Color32,
     pub(super) undo_live: bool,
+    /// The item's place in the conversation.
+    pub(super) at: usize,
     pub(super) list_all: bool,
+}
+
+/// Whether the item is a question waiting for the user (drawn below the conversation).
+pub(super) fn waits(item: &Item) -> bool {
+    matches!(
+        item,
+        Item::Approval { answer: None, .. } | Item::Permission { answer: None, .. }
+    )
 }
 
 /// Draw one transcript item.
@@ -54,7 +76,7 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             None
         }
         Item::Assistant { text } => {
-            ui.add(egui::Label::new(text.as_str()).wrap());
+            super::markdown_view::show(ui, view.at, text);
             None
         }
         Item::Thought { text } => {
@@ -70,13 +92,19 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
             ..
         } => {
             let word = match status {
-                Some(ToolStatus::Completed) => "done",
-                Some(ToolStatus::Failed) => "failed",
-                Some(ToolStatus::InProgress) => "running",
-                _ => "waiting",
+                Some(ToolStatus::Completed) => t!("assistant.tool.done"),
+                Some(ToolStatus::Failed) => t!("assistant.tool.failed"),
+                Some(ToolStatus::InProgress) => t!("assistant.tool.running"),
+                _ => t!("assistant.tool.waiting"),
             };
-            let response =
-                ui.label(crate::fonts::caption(format!("{title}  ·  {word}")).color(muted));
+            let response = ui.label(
+                crate::fonts::caption(t!(
+                    "assistant.tool.line",
+                    title = title.as_str(),
+                    status = word.as_str()
+                ))
+                .color(muted),
+            );
             if let Some(c) = content {
                 response.on_hover_text(c.chars().take(400).collect::<String>());
             }
@@ -84,17 +112,16 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         }
         Item::Plan(entries) => {
             for (step, state) in entries {
-                ui.label(crate::fonts::caption(format!("{state}: {step}")).color(muted));
+                ui.label(crate::fonts::caption(format!("{0}: {1}", state, step)).color(muted));
             }
             None
         }
-        Item::Permission { title, answer, .. } => {
-            ui.label(format!(
-                "{title}: {}",
-                answer.as_deref().unwrap_or("waiting")
-            ));
-            None
-        }
+        Item::Permission {
+            key,
+            title,
+            options,
+            answer,
+        } => permission(ui, *key, title, options, answer.as_deref()),
         Item::Approval {
             id,
             title,
@@ -105,16 +132,33 @@ pub(super) fn item(ui: &mut egui::Ui, item: &Item, view: &View) -> Option<Presse
         // Steps are drawn together by `run`, suggestions by `suggestions`.
         Item::Step { .. } | Item::Suggestions(_) => None,
         Item::Sources(links) => {
+            ui.label(crate::fonts::caption(t!("assistant.sources")).color(muted));
             for (i, link) in links.iter().enumerate() {
-                ui.label(format!("Source {}: {}", i + 1, link.title));
+                ui.label(t!(
+                    "assistant.source_line",
+                    index = i + 1,
+                    title = link.title.as_str()
+                ));
+                if web_source(&link.source) {
+                    let label = text::open_source(i + 1);
+                    let response = ui.add(
+                        egui::Button::new(crate::fonts::text(crate::fonts::Role::Body, &label))
+                            .frame(false),
+                    );
+                    let clicked = response.clicked();
+                    response.named(&label).on_hover_text(&link.source);
+                    if clicked {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(link.source.clone()));
+                    }
+                } else if !link.source.is_empty() {
+                    ui.label(link.source.as_str());
+                }
             }
             None
         }
-        Item::Queued { text } => {
-            ui.label(crate::fonts::caption(format!("Queued: {text}")).color(muted))
-                .on_hover_text(text::queued_tip());
-            None
-        }
+        // Drawn above the message box, with its buttons.
+        Item::Queued { .. } => None,
         Item::Note { text, error } => {
             let color = if *error {
                 egui::Color32::LIGHT_RED
@@ -286,6 +330,70 @@ fn step_row(ui: &mut egui::Ui, t: &Tokens, step: &Item) {
                 .on_hover_text(text::step_commands_tip());
         });
     }
+}
+
+/// The agent asks before it runs something of its own: its words and its options.
+fn permission(
+    ui: &mut egui::Ui,
+    key: u64,
+    title: &str,
+    options: &[PermissionOption],
+    answer: Option<&str>,
+) -> Option<Pressed> {
+    let t = theme::tokens(ui.ctx());
+    let mut pressed = None;
+    frame(&t).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let answered = answer.map(|a| (a, BadgeKind::Neutral));
+        caption(ui, &t, &text::permission_caption(), answered);
+        ui.add(egui::Label::new(fonts::mono(title)).wrap());
+        if answer.is_some() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            // Allowing once comes first and stands out; the agent's other choices follow.
+            let mut order: Vec<&PermissionOption> = options.iter().collect();
+            order.sort_by_key(|o| match o.kind.as_str() {
+                "allow_once" => 0,
+                "allow_always" => 1,
+                _ => 2,
+            });
+            for option in order {
+                let clicked = match option.kind.as_str() {
+                    "allow_once" => button::primary_button(
+                        ui,
+                        None,
+                        &option.name,
+                        &text::permission_once_tip(),
+                        Size::Normal,
+                        true,
+                    ),
+                    "allow_always" => button::secondary_button(
+                        ui,
+                        None,
+                        &option.name,
+                        &text::permission_always_tip(),
+                        Size::Normal,
+                        true,
+                    ),
+                    _ => button::ghost_button(
+                        ui,
+                        None,
+                        &option.name,
+                        &text::permission_deny_tip(),
+                        Size::Normal,
+                        true,
+                    ),
+                }
+                .clicked();
+                if clicked {
+                    pressed = Some(Pressed::Permission(key, option.id.clone()));
+                }
+            }
+        });
+    });
+    pressed
 }
 
 /// The review card for a waiting change, or its collapsed line once answered.

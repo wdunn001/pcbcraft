@@ -124,6 +124,9 @@ impl Part {
         for n in &self.layout_notes {
             text(n)?;
         }
+        if let Some(circuit) = &self.circuit {
+            circuit.validate().map_err(|why| bad(&why))?;
+        }
         for a in &self.attribution {
             text(a)?;
         }

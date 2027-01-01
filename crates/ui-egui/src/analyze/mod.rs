@@ -14,6 +14,7 @@
 //! disabled and its tooltip says why.
 //!
 //! # Dependencies
+//! - crates/ui-egui/src/toolbar.rs (`toolbar_more_overflow`, `toolbar_more_reserve_width`)
 //! - crates/ui-egui/src/workspace.rs (`Workspace`, `AnalyzeWorkspace`)
 //! - crates/ui-egui/src/finding_set.rs (`FindingSet`, `Row`, `Loudness`)
 //! - crates/ui-egui/src/analyze/checks.rs (the Checks page)
@@ -30,11 +31,10 @@
 use super::*;
 use crate::fonts;
 use crate::theme;
+use crate::toolbar::{toolbar_more_overflow, toolbar_more_reserve_width};
 use crate::ui_kit::button::{
     self, Kind, Look, Size, ghost_button, primary_button, secondary_button,
 };
-use crate::ui_kit::icons as kit_icons;
-use egui::{Rect, Sense, Vec2, pos2};
 
 mod checks;
 mod eye_diagram;
@@ -377,14 +377,7 @@ impl App {
             }
         }
         let t = theme::tokens(ui.ctx());
-        let more_label = t!("toolbar.more");
-        let more_look = Look {
-            kind: Kind::Ghost,
-            size: Size::Normal,
-            icon: None,
-            label: &more_label,
-        };
-        let more_w = button::measure(ui, &more_look).x + 16.0 + 8.0;
+        let more_w = toolbar_more_reserve_width(ui);
         let avail = ui.available_width() - Self::PAGE_GUTTER;
         const GROUP_GAP: f32 = 8.0;
         let tool_width = |ui: &egui::Ui, label: &str, divider: bool| {
@@ -433,29 +426,7 @@ impl App {
             }
             if shown < tools.len() {
                 let rest = &tools[shown..];
-                let look = Look {
-                    kind: Kind::Ghost,
-                    size: Size::Normal,
-                    icon: None,
-                    label: &more_label,
-                };
-                let size = button::measure(ui, &look) + Vec2::new(16.0, 0.0);
-                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-                let state = if resp.hovered() {
-                    button::State::Hover
-                } else {
-                    button::State::Rest
-                };
-                button::paint_button(ui, rect, &look, state, &t);
-                let chev = Rect::from_center_size(
-                    pos2(rect.max.x - 14.0, rect.center().y),
-                    Vec2::splat(16.0),
-                );
-                (kit_icons::CHEVRON_DOWN.0)(ui.painter(), chev, t.muted);
-                crate::a11y::name_control(&resp, &more_label, None);
-                let resp = resp.on_hover_text(t!("toolbar.more.tip"));
-                egui::Popup::menu(&resp).show(|ui| {
-                    ui.set_min_width(200.0);
+                toolbar_more_overflow(ui, &t, |ui| {
                     for (name, enabled, _) in rest {
                         let label = pcbcraft_text::lookup(&format!("analyze.tool.{name}"), &[]);
                         let tip_key = if *enabled {

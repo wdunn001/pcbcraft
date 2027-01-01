@@ -6,7 +6,8 @@
 //! replies are read up to [`MAX_REPLY`] bytes; error text never includes request headers.
 //! Do not: log a request, a header or a key.
 
-use pcbcraft_assistant::{HttpFn, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore};
+use pcbcraft_assistant::{HttpFn, HttpRequest, HttpResponse, KeptIn, Key, ModelKeyStore, Pixels};
+use pcbcraft_ui_egui::Copied;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +24,28 @@ pub fn host() -> pcbcraft_ui_egui::Host {
         http: Some(http()),
         transport: None,
         keys: Some(Arc::new(Keychain)),
+        clipboard: Some(Arc::new(copied)),
     }
+}
+
+/// The files or the picture on the system's clipboard.
+fn copied() -> Copied {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else {
+        return Copied::default();
+    };
+    let files = clipboard.get().file_list().unwrap_or_default();
+    let picture = if files.is_empty() {
+        clipboard.get_image().ok().and_then(|picture| {
+            Some(Pixels {
+                width: picture.width.try_into().ok()?,
+                height: picture.height.try_into().ok()?,
+                rgba: picture.bytes.into_owned(),
+            })
+        })
+    } else {
+        None
+    };
+    Copied { files, picture }
 }
 
 fn http() -> HttpFn {

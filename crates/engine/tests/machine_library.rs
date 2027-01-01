@@ -6,8 +6,43 @@
 //! # Dependencies
 //! - crates/engine/src/machines.rs
 //! - crates/engine/src/user_config.rs (a private folder per test)
+use pcbcraft_doc::{ViaRivet, WorkArea};
 use pcbcraft_engine::{Session, user_config::UserConfig};
 use serde_json::{Value, json};
+
+fn laser_with_rivets_on_disk(folder: &std::path::Path, id: &str) -> Result<(), String> {
+    let mut profile = pcbcraft_io::blank_machine("laser_galvo", id, "Shop laser")?;
+    profile.work_area = WorkArea {
+        x: 150.0,
+        y: 150.0,
+        ..Default::default()
+    };
+    profile.laser.via_rivet = Some("M0.9x2.5".into());
+    profile.laser.rivet = vec![ViaRivet {
+        name: "M0.9x2.5".into(),
+        barrel_mm: 0.9,
+        length_mm: 2.5,
+        head_mm: None,
+        pad_mm: Some(1.8),
+    }];
+    profile.validate().map_err(|e| e.to_string())?;
+    let machines = folder.join("machines");
+    std::fs::create_dir_all(&machines).map_err(|e| e.to_string())?;
+    std::fs::write(
+        machines.join(format!("{id}.toml")),
+        pcbcraft_io::machine_profile_to_toml(&profile)?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn laser_rivet_rows_in_toml(path: &std::path::Path) -> Result<usize, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Ok(text
+        .lines()
+        .filter(|l| l.starts_with("[[laser.rivet]]"))
+        .count())
+}
 
 fn session(tag: &str) -> (Session, std::path::PathBuf) {
     let folder =
@@ -382,6 +417,98 @@ fn reflow_oven_profiles_can_be_added_listed_and_removed() -> Result<(), String> 
         !profiles2.iter().any(|p| p["name"] == "Standard SAC305"),
         "the removed profile is gone"
     );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn adding_a_user_laser_moves_rivets_to_the_board_instead_of_dropping_them() -> Result<(), String> {
+    let (mut s, folder) = session("laser-rivets-add");
+    laser_with_rivets_on_disk(&folder, "shop-laser")?;
+    run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    assert_eq!(
+        s.project.board.layer_connection.rivet.len(),
+        1,
+        "the rivet list moved onto the board"
+    );
+    assert_eq!(
+        s.project.board.layer_connection.via_rivet.as_deref(),
+        Some("M0.9x2.5")
+    );
+    let on_project = s
+        .project
+        .machine_profiles
+        .iter()
+        .find(|m| m.id == "shop-laser")
+        .ok_or("the laser is on the project")?;
+    assert!(
+        on_project.laser.rivet.is_empty() && on_project.laser.via_rivet.is_none(),
+        "the project copy does not keep rivets on the machine"
+    );
+    assert_eq!(
+        laser_rivet_rows_in_toml(&folder.join("machines").join("shop-laser.toml"))?,
+        1,
+        "the folder file was untouched"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn a_refused_add_with_keep_in_my_machines_leaves_the_library_file_unchanged() -> Result<(), String>
+{
+    let (mut s, folder) = session("laser-rivets-refused-add");
+    laser_with_rivets_on_disk(&folder, "shop-laser")?;
+    let path = folder.join("machines").join("shop-laser.toml");
+    run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    let before = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let refusal = run(
+        &mut s,
+        "machine.add",
+        json!({
+            "preset": "commarker-b6-mopa",
+            "id": "shop-laser",
+            "keep_in_my_machines": true,
+            "add_to_project": true
+        }),
+    )
+    .err()
+    .ok_or("duplicate id on the project is refused")?;
+    assert!(
+        refusal.contains("already exists"),
+        "the refusal names the duplicate: {refusal}"
+    );
+    let after = std::fs::read(&path).map_err(|e| e.to_string())?;
+    assert_eq!(
+        before, after,
+        "the library file stayed byte-for-byte the same"
+    );
+    let _ = std::fs::remove_dir_all(folder);
+    Ok(())
+}
+
+#[test]
+fn saving_a_project_laser_to_the_library_keeps_rivet_rows_on_disk() -> Result<(), String> {
+    let (mut s, folder) = session("laser-rivets-save");
+    laser_with_rivets_on_disk(&folder, "shop-laser")?;
+    run(&mut s, "machine.add", json!({"preset": "shop-laser"}))?;
+    assert_eq!(
+        laser_rivet_rows_in_toml(&folder.join("machines").join("shop-laser.toml"))?,
+        1,
+        "adding did not strip the library file"
+    );
+    run(&mut s, "machine.library_save", json!({"id": "shop-laser"}))?;
+    assert_eq!(
+        laser_rivet_rows_in_toml(&folder.join("machines").join("shop-laser.toml"))?,
+        1,
+        "save kept the rivet rows"
+    );
+    let back = pcbcraft_io::machine_profile_from_toml(
+        &std::fs::read_to_string(folder.join("machines").join("shop-laser.toml"))
+            .map_err(|e| e.to_string())?,
+    )?;
+    assert_eq!(back.laser.rivet.len(), 1);
+    assert_eq!(back.laser.via_rivet.as_deref(), Some("M0.9x2.5"));
     let _ = std::fs::remove_dir_all(folder);
     Ok(())
 }

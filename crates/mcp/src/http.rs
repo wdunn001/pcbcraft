@@ -13,7 +13,10 @@
 //!
 //! # Do not
 //! Do not write the token to stdout or a log line, skip the token, or make a remote bind implicit.
-use crate::{DocumentHub, MAX_MESSAGE, SUPPORTED_VERSIONS, handle_rpc, loopback, rpc_error};
+use crate::{
+    DocumentHub, MAX_MESSAGE, SUPPORTED_VERSIONS, ToolSet, handle_rpc, loopback,
+    repeated_key_reply, rpc_error,
+};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -44,6 +47,8 @@ const CANCELLED: i64 = -32800;
 pub struct HttpOptions {
     /// The bearer token every request must present.
     pub token: String,
+    /// Which tools are listed.
+    pub tools: ToolSet,
     /// Lifts the loopback-only `Host` check; the bind itself is decided by `bind_http_with`.
     pub allow_remote: bool,
     /// Extra exact `Origin` values that pass besides loopback origins.
@@ -55,6 +60,7 @@ impl HttpOptions {
     pub fn loopback(token: &str) -> Self {
         Self {
             token: token.to_string(),
+            tools: ToolSet::All,
             allow_remote: false,
             allow_origins: vec![],
         }
@@ -95,6 +101,12 @@ impl Server {
             turn: Mutex::new(()),
             connections: AtomicUsize::new(0),
         }
+    }
+
+    /// Answer one message with the listed tools.
+    fn answer(&self, message: Value) -> Option<Value> {
+        let tools = self.options.tools;
+        tools.answer(message, |m| handle_rpc(&self.hub, m, None, None))
     }
 
     /// Hold the tool-call turn, so tests can queue a call behind a busy one.
@@ -453,7 +465,7 @@ fn run_call(
                     return;
                 }
                 let _ = sender.send(Work::Progress(1, "running"));
-                let _ = sender.send(Work::Done(handle_rpc(&server.hub, message, None, None)));
+                let _ = sender.send(Work::Done(server.answer(message)));
             })
     };
     drop(sender);
@@ -567,9 +579,14 @@ fn dispatch(
     }
     let wants_stream = head.header("accept").is_some_and(accepts_stream);
     if method == "tools/call" && message.get("id").is_some() {
+        // The body parsed as JSON above, so it is UTF-8.
+        let text = std::str::from_utf8(body).unwrap_or_default();
+        if let Some(refused) = repeated_key_reply(text, &message) {
+            return Some(reply(200, "OK", Some(refused)));
+        }
         return run_call(server, stream, message, session, wants_stream);
     }
-    match handle_rpc(&server.hub, message, None, None) {
+    match server.answer(message) {
         Some(result) => {
             let mut out = reply(200, "OK", None);
             if method == "initialize" && result.get("result").is_some() {

@@ -1,6 +1,6 @@
 //! SPICE raw result files: operating point, transient and AC fixtures.
 
-use pcbcraft_io::{SpiceRawSample, read_spice_raw};
+use pcbcraft_io::{MAX_QUOTED_ERROR_LINE_BYTES, SpiceRawSample, read_spice_raw};
 
 fn load(name: &str) -> Result<Vec<u8>, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -124,12 +124,136 @@ fn an_ac_sweep_reads_complex_values() -> Result<(), String> {
     Ok(())
 }
 
+fn mixed_line_ending_binary_bytes() -> Result<Vec<u8>, String> {
+    let bytes = load("op_point_binary.raw")?;
+    let marker = b"\nBinary:\n";
+    let at = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .ok_or("the binary fixture has no Binary marker")?;
+    let mut mixed = bytes[..at].to_vec();
+    mixed.extend_from_slice(b"\nBinary:\r\n");
+    mixed.extend_from_slice(&bytes[at + marker.len()..]);
+    Ok(mixed)
+}
+
+#[test]
+fn mixed_crlf_binary_marker_starts_payload_after_final_lf() -> Result<(), String> {
+    let mixed = mixed_line_ending_binary_bytes()?;
+    let needle = b"\nBinary:\r\n";
+    let at = mixed
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .ok_or("the mixed file has no Binary marker")?;
+    let payload_start = at + needle.len();
+    if mixed.len() < payload_start + 8 {
+        return Err("the mixed file has no binary payload".to_string());
+    }
+    // First f64 in the op point fixture is v(1) at 5.0; misaligned payload would not match.
+    let plot = read_spice_raw(&mixed)?;
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!(
+            "payload at offset {payload_start} gave v(1) = {v1}, expected 5.0"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_crlf_binary_marker_reads_expected_f64_values() -> Result<(), String> {
+    let mixed = mixed_line_ending_binary_bytes()?;
+    assert_plot_matches(&mixed, "Operating Point", false)?;
+    let plot = read_spice_raw(&mixed)?;
+    if plot.point_count() != 1 {
+        return Err("the mixed-ending binary file should hold one point".to_string());
+    }
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    let v2 = real(plot.column("v(2)").ok_or("v(2)")?[0])?;
+    let i1 = real(plot.column("i(v1)").ok_or("i(v1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) in the mixed-ending binary file is {v1}"));
+    }
+    if (v2 - 10.0 / 3.0).abs() > 1e-12 {
+        return Err(format!("v(2) in the mixed-ending binary file is {v2}"));
+    }
+    if (i1 - 5.0 / 3000.0).abs() > 1e-15 {
+        return Err(format!("i(v1) in the mixed-ending binary file is {i1}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_short_file_with_a_huge_point_count_is_refused() -> Result<(), String> {
+    use pcbcraft_io::MAX_POINTS;
+    let n_points = MAX_POINTS;
+    let text = format!(
+        "Title: generated\nPlotname: Transient Analysis\nFlags: real forward\nNo. Variables: 1\nNo. Points: {n_points}\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n"
+    );
+    match read_spice_raw(text.as_bytes()) {
+        Err(msg) if msg.contains("needs at least") => Ok(()),
+        Err(msg) => Err(format!("expected early Values line refusal, got: {msg}")),
+        Ok(_) => Err("a huge point count with one Values line was accepted".to_string()),
+    }
+}
+
+#[test]
+fn a_crlf_binary_header_reads_back() -> Result<(), String> {
+    let bytes = load("op_point_binary.raw")?;
+    let marker = b"\nBinary:\n";
+    let at = bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .ok_or("the binary fixture has no Binary marker")?;
+    let header_end = at + marker.len();
+    let header = &bytes[..header_end];
+    let payload = &bytes[header_end..];
+    let header_crlf: Vec<u8> = header
+        .iter()
+        .flat_map(|b| {
+            if *b == b'\n' {
+                b"\r\n"
+            } else {
+                std::slice::from_ref(b)
+            }
+        })
+        .copied()
+        .collect();
+    let mut crlf = header_crlf;
+    crlf.extend_from_slice(payload);
+    assert_plot_matches(&crlf, "Operating Point", false)?;
+    let plot = read_spice_raw(&crlf)?;
+    if plot.point_count() != 1 {
+        return Err("the CRLF binary file should hold one point".to_string());
+    }
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) in the CRLF binary file is {v1}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_truncated_file_is_refused() -> Result<(), String> {
     let mut bytes = load("tran_values.raw")?;
     bytes.truncate(bytes.len() / 2);
     if read_spice_raw(&bytes).is_ok() {
         return Err("a truncated file was accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_variable_index_out_of_order_or_repeated_is_refused() -> Result<(), String> {
+    let bytes = load("op_point_values.raw")?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "fixture is not utf8")?;
+    let out_of_order = text.replace("\t0\tv(1)\tvoltage", "\t1\tv(1)\tvoltage");
+    if read_spice_raw(out_of_order.as_bytes()).is_ok() {
+        return Err("an out of order variable index was accepted".to_string());
+    }
+    let repeated = text.replace("\t1\tv(2)\tvoltage", "\t0\tv(2)\tvoltage");
+    if read_spice_raw(repeated.as_bytes()).is_ok() {
+        return Err("a repeated variable index was accepted".to_string());
     }
     Ok(())
 }
@@ -167,6 +291,225 @@ fn a_large_ascii_values_section_reads_back() -> Result<(), String> {
     let last = real(time[n_points - 1])?;
     if (last - (n_points - 1) as f64).abs() > 1e-12 {
         return Err("the last time sample does not match".to_string());
+    }
+    Ok(())
+}
+
+fn append_second_plot_ascii(base: &[u8]) -> Vec<u8> {
+    let mut out = base.to_vec();
+    out.extend_from_slice(
+        b"Title: second plot\nPlotname: Second\nFlags: real\nNo. Variables: 1\nNo. Points: 1\nVariables:\n\t0\ttime\ttime\nValues:\n0\t0.0\n",
+    );
+    out
+}
+
+fn ascii_fixture_with_indented_line_after_last_point(extra_line: &str) -> Result<Vec<u8>, String> {
+    let mut text = std::str::from_utf8(&load("op_point_values.raw")?)
+        .map_err(|_| "fixture is not utf8")?
+        .to_string();
+    text.push('\n');
+    text.push_str(extra_line);
+    Ok(text.into_bytes())
+}
+
+#[test]
+fn an_indented_title_after_the_last_ascii_point_is_refused() -> Result<(), String> {
+    let bytes = ascii_fixture_with_indented_line_after_last_point(" Title: trailing")?;
+    if read_spice_raw(&bytes).is_ok() {
+        return Err("an indented Title line after the last point was accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_indented_plotname_after_the_last_ascii_point_is_refused() -> Result<(), String> {
+    let bytes = ascii_fixture_with_indented_line_after_last_point(" Plotname: trailing")?;
+    if read_spice_raw(&bytes).is_ok() {
+        return Err("an indented Plotname line after the last point was accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_indented_date_after_the_last_ascii_point_is_refused() -> Result<(), String> {
+    let bytes =
+        ascii_fixture_with_indented_line_after_last_point(" Date: Mon Jan 1 00:00:00 2026")?;
+    if read_spice_raw(&bytes).is_ok() {
+        return Err("an indented Date line after the last point was accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_ascii_plot_is_ignored() -> Result<(), String> {
+    let bytes = append_second_plot_ascii(&load("op_point_values.raw")?);
+    let plot = read_spice_raw(&bytes)?;
+    assert_plot_matches(&bytes, "Operating Point", false)?;
+    let v1 = real(plot.column("v(1)").ok_or("v(1)")?[0])?;
+    if (v1 - 5.0).abs() > 1e-12 {
+        return Err(format!("v(1) is {v1} after a second plot suffix"));
+    }
+    Ok(())
+}
+
+#[test]
+fn extra_binary_bytes_without_a_plot_header_are_refused() -> Result<(), String> {
+    let mut bytes = load("op_point_binary.raw")?;
+    bytes.extend_from_slice(b"\x00\x00junk");
+    if read_spice_raw(&bytes).is_ok() {
+        return Err("extra binary bytes without a plot header were accepted".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_second_binary_plot_is_ignored() -> Result<(), String> {
+    let mut bytes = load("op_point_binary.raw")?;
+    bytes.extend_from_slice(b"Title: trailing\nPlotname: Second\n");
+    let plot = read_spice_raw(&bytes)?;
+    assert_plot_matches(&bytes, "Operating Point", false)?;
+    if plot.point_count() != 1 {
+        return Err("the first binary plot should still have one point".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn non_integer_variable_index_error_includes_the_offending_line() -> Result<(), String> {
+    let bad_line = "\tbad\tv(1)\tvoltage";
+    let text = format!(
+        "\
+Title: generated\n\
+Plotname: Transient Analysis\n\
+Flags: real forward\n\
+No. Variables: 2\n\
+No. Points: 1\n\
+Variables:\n\
+\t0\ttime\ttime\n\
+{bad_line}\n\
+Values:\n\
+0\t0.0\n\
+\t1.0\n"
+    );
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("expected parse to fail for a non-integer variable index".into()),
+    };
+    if !err.contains(bad_line) {
+        return Err(format!(
+            "expected the bad variable line in the error, got: {err}"
+        ));
+    }
+    if !err.contains("a variable index is not an integer") {
+        return Err(format!(
+            "expected the index message in the error, got: {err}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn variable_line_with_no_name_error_includes_the_offending_line() -> Result<(), String> {
+    let bad_line = "\t0";
+    let text = format!(
+        "\
+Title: generated\n\
+Plotname: Transient Analysis\n\
+Flags: real forward\n\
+No. Variables: 1\n\
+No. Points: 1\n\
+Variables:\n\
+{bad_line}\n\
+Values:\n\
+0\t0.0\n"
+    );
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("expected parse to fail for a variable line with no name".into()),
+    };
+    if !err.contains(bad_line) {
+        return Err(format!(
+            "expected the bad variable line in the error, got: {err}"
+        ));
+    }
+    if !err.contains("a variable line has no name") {
+        return Err(format!(
+            "expected the no-name message in the error, got: {err}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_binary_marker_inside_variables_names_the_bad_line() -> Result<(), String> {
+    let text = "\
+Title: generated\n\
+Plotname: Transient Analysis\n\
+Flags: real forward\n\
+No. Variables: 2\n\
+No. Points: 1\n\
+Variables:\n\
+\t0\ttime\ttime\n\
+Binary: misplaced\n\
+Values:\n\
+0\t0.0\n\
+\t1.0\n";
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => return Err("expected parse to fail for a Binary marker in Variables".into()),
+    };
+    if !err.contains("Binary: misplaced") {
+        return Err(format!(
+            "expected the bad variable line in the error, got: {err}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn very_long_variables_line_keeps_error_message_short() -> Result<(), String> {
+    let pad = "p".repeat(50_000);
+    let text = format!(
+        "\
+Title: generated\n\
+Plotname: Transient Analysis\n\
+Flags: real forward\n\
+No. Variables: 2\n\
+No. Points: 1\n\
+Variables:\n\
+\t0\ttime\ttime\n\
+Binary: {pad}\n\
+Values:\n\
+0\t0.0\n\
+\t1.0\n"
+    );
+    let err = match read_spice_raw(text.as_bytes()) {
+        Err(e) => e,
+        Ok(_) => {
+            return Err("expected parse to fail for a Binary marker in Variables".into());
+        }
+    };
+    let prefix = "the variable line is not valid: ";
+    let quoted = err
+        .strip_prefix(prefix)
+        .ok_or_else(|| format!("expected a variable line error, got: {err}"))?;
+    if quoted.len() > MAX_QUOTED_ERROR_LINE_BYTES {
+        return Err(format!(
+            "quoted line is {} bytes, above the {MAX_QUOTED_ERROR_LINE_BYTES} byte cap",
+            quoted.len()
+        ));
+    }
+    if !quoted.contains("(shortened)") {
+        return Err(format!(
+            "expected a shortened marker in the quoted line, got: {quoted}"
+        ));
+    }
+    if err.len() > prefix.len() + MAX_QUOTED_ERROR_LINE_BYTES {
+        return Err(format!(
+            "full error is {} bytes, expected at most {}",
+            err.len(),
+            prefix.len() + MAX_QUOTED_ERROR_LINE_BYTES
+        ));
     }
     Ok(())
 }

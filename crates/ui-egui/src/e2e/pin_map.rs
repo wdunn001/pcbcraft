@@ -1,6 +1,6 @@
 //! Stories for the MCU pin function table, pin map export and conflict fixes.
 use super::super::*;
-use super::export::{file_export, in_format_list};
+use super::export::{confirm_fabrication_export_if_blocked, file_export, in_format_list};
 use super::support::*;
 use pcbcraft_doc::{Component, EmbeddedFile, Net, Pin, Project};
 use pcbcraft_geom::Point;
@@ -99,9 +99,7 @@ fn a_newcomer_exports_the_pin_map_of_the_board() -> Result<(), String> {
         frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
     }
     authoring::tests::tap(&ctx, &mut app, "Export")?;
-    for _ in 0..4 {
-        frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    }
+    confirm_fabrication_export_if_blocked(&ctx, &mut app)?;
     assert!(
         !app.message.to_lowercase().contains("error"),
         "the export completes without an error: {}",

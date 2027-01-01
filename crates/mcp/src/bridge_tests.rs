@@ -31,6 +31,28 @@ fn tool_by_name(name: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("no tool named {name}"))
 }
 
+/// Send one line exactly as written and read the reply; [`forward`] would drop repeated keys.
+pub(crate) fn send_line(address: &str, line: &str) -> Result<Value, String> {
+    let mut stream = TcpStream::connect(address).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let reply = read_message(&mut std::io::BufReader::new(stream))?;
+    serde_json::from_str(&reply.ok_or("closed without a reply")?).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_repeated_part_parameter_is_refused_on_the_control_bridge() -> Result<(), String> {
+    let hub = DocumentHub::new(Session::default(), None)?;
+    let address = free_loopback_port()?;
+    start_bridge(hub, &address)?;
+    let reply = send_line(&address, crate::protocol_tests::REPEATED_CALL)?;
+    crate::protocol_tests::check_refused(&reply)
+}
+
 #[test]
 fn forward_refuses_addresses_that_are_not_literal_loopback() -> Result<(), String> {
     let request = json!({"jsonrpc":"2.0","id":1,"method":"ping"});
@@ -115,15 +137,20 @@ fn the_bridge_returns_parse_error_when_the_client_sends_invalid_json() -> Result
 #[test]
 fn forward_fails_when_nothing_is_listening_on_the_loopback_port() -> Result<(), String> {
     let address = free_loopback_port()?;
-    assert!(
-        forward(
-            &address,
-            &json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
-            None
-        )
-        .is_err(),
-        "closed port {address}"
-    );
+    let started = pcbcraft_clock::instant_now();
+    // A tool call may wait minutes for its answer, but not for the connection.
+    for method in ["ping", "tools/call"] {
+        assert!(
+            forward(
+                &address,
+                &json!({"jsonrpc":"2.0","id":1,"method":method}),
+                None
+            )
+            .is_err(),
+            "closed port {address}"
+        );
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
     Ok(())
 }
 

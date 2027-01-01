@@ -9,18 +9,19 @@
 //! derived copper that could go stale.
 //!
 //! Every step is bounded: a zone may carry [`MAX_OUTLINE_VERTICES`] vertices
-//! and a layer may carry [`MAX_FILL_ITEMS`] copper items before the fill
-//! refuses with a plain error rather than grinding on a pathological board.
+//! and a zone may have [`MAX_FILL_ITEMS`] copper items within reach before the
+//! fill refuses with a plain error rather than grinding on a pathological
+//! board. Copper too far away to change the pour is not counted.
 
 use crate::{
-    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, RuleArea, ZoneConnect, ZonePour,
+    CopperZone, Footprint, Id, Keepout, Layer, Pad, Project, ZoneConnect, ZonePour, keepout_shapes,
 };
 use pcbcraft_geom::poly::{self, Piece, Region, Ring};
 use pcbcraft_geom::{Point, polygon_area};
 
 /// Most vertices a poured outline may carry before the fill gives up.
 pub const MAX_OUTLINE_VERTICES: usize = 256;
-/// Most copper items the fill considers on one copper layer.
+/// Most copper items the fill considers for one zone.
 pub const MAX_FILL_ITEMS: usize = 2048;
 /// Fewest spokes a pad needs for the pour to count as connected to it.
 const MIN_SPOKES: usize = 2;
@@ -121,7 +122,12 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     let Some(outline) = ring(&zone.outline) else {
         return Ok(fill);
     };
-    let items = items(project, layer)?;
+    let mut items = items(project, layer)?;
+    // A small board keeps every item. Past the limit, only the copper that can
+    // change this pour counts, so copies on a panel do not add up.
+    if items.len() > MAX_FILL_ITEMS {
+        items = within_reach(project, zone, &settings, &outline, items);
+    }
     if items.len() > MAX_FILL_ITEMS {
         return Err(format!(
             "zone {} sits on a layer with more than {MAX_FILL_ITEMS} copper items to pour around",
@@ -137,6 +143,47 @@ pub fn zone_fill(project: &Project, zone: &CopperZone) -> Result<ZoneFill, Strin
     Ok(done)
 }
 
+/// The items close enough to `outline` to change the pour: each one's bounding
+/// box, grown by the clearance or relief gap it would be given, meets the box of
+/// the outline.
+fn within_reach(
+    project: &Project,
+    zone: &CopperZone,
+    settings: &ZonePour,
+    outline: &Ring,
+    mut items: Vec<Item>,
+) -> Vec<Item> {
+    let (low, high) = bounds(outline.iter());
+    let layer = zone.layer;
+    items.retain(|item| {
+        let grow = project
+            .required_clearance_at(zone.net, item.net, item.at, item.at, layer, layer)
+            .max(settings.relief_gap);
+        let (min, max) = bounds(item.piece.iter().flatten());
+        min.x - grow <= high.x
+            && max.x + grow >= low.x
+            && min.y - grow <= high.y
+            && max.y + grow >= low.y
+    });
+    items
+}
+
+/// Lowest and highest corner of the box around `points`.
+fn bounds<'a>(points: impl Iterator<Item = &'a Point>) -> (Point, Point) {
+    points.fold(
+        (
+            Point::new(f64::INFINITY, f64::INFINITY),
+            Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ),
+        |(min, max), p| {
+            (
+                Point::new(min.x.min(p.x), min.y.min(p.y)),
+                Point::new(max.x.max(p.x), max.y.max(p.y)),
+            )
+        },
+    )
+}
+
 /// Pour one zone from scratch: everything `zone_fill` does after it has looked in the memo.
 fn pour(
     project: &Project,
@@ -150,12 +197,10 @@ fn pour(
 
     // Keepouts go first: subtracting them after the knockouts leaves ragged
     // copper along their edges.
-    let keepouts: Vec<Piece> = project
-        .board
-        .rule_areas
+    let keepouts: Vec<Piece> = keepout_shapes(project)
         .iter()
-        .filter(|area| keepout_blocks(area, KeepoutKind::Zones, layer, zone.net))
-        .map(|area| rectangle(area.keepout_rect()))
+        .filter(|area| area.blocks(KeepoutKind::Zones, layer, zone.net))
+        .filter_map(|area| Some(vec![ring(&area.outline)?]))
         .collect();
     let mut copper = poly::difference(&[vec![outline]], &keepouts);
 
@@ -357,7 +402,9 @@ fn pour(
 /// # Do not
 /// - Read a new input in `pour` without adding it to `key`.
 mod memo {
-    use super::{CopperZone, Item, Kind, Project, Ring, ZoneFill, ZonePour, board_piece};
+    use super::{
+        CopperZone, Item, Kind, Project, Ring, ZoneFill, ZonePour, board_piece, keepout_shapes,
+    };
     use pcbcraft_geom::Point;
     use std::collections::VecDeque;
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -429,6 +476,7 @@ mod memo {
         let mut print = Fingerprint::new();
         print.text(&serde_json::to_string(zone).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.rule_areas).unwrap_or_default());
+        print.text(&serde_json::to_string(&keepout_shapes(project)).unwrap_or_default());
         print.text(&serde_json::to_string(&project.board.cutouts).unwrap_or_default());
         print.number(project.board.clearance);
         print.number(min_width);
@@ -560,14 +608,6 @@ pub fn default_pour_min_width(project: &Project) -> f64 {
     }
 }
 
-/// True when a keepout area forbids one kind of copper on a layer for a net.
-pub fn keepout_blocks(area: &RuleArea, kind: KeepoutKind, layer: Layer, net: Id) -> bool {
-    let Some(keepout) = area.active_keepout() else {
-        return false;
-    };
-    keepout.forbids(kind) && area.keepout_applies(layer, net)
-}
-
 /// The copper kinds a keepout can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeepoutKind {
@@ -615,14 +655,26 @@ fn items(project: &Project, layer: Layer) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
     for footprint in &project.board.footprints {
         for (id, pad, rotation, at, piece) in pad_items(footprint) {
-            if !pad_exports_on_layer(project, footprint, &pad, layer) {
+            if pad_exports_on_layer(project, footprint, &pad, layer) {
+                items.push(Item {
+                    id,
+                    net: pad.net.unwrap_or(0),
+                    kind: Kind::Pad,
+                    piece,
+                    at,
+                    rotation,
+                });
                 continue;
             }
+            let Some(barrel) = pad_barrel_piece(footprint, &pad) else {
+                continue;
+            };
+            // The land is off this layer but the plated barrel still spans it.
             items.push(Item {
                 id,
                 net: pad.net.unwrap_or(0),
                 kind: Kind::Pad,
-                piece,
+                piece: barrel,
                 at,
                 rotation,
             });
@@ -741,6 +793,57 @@ fn distance_point_segment(at: Point, start: Point, end: Point) -> f64 {
     at.distance(Point::new(start.x + t * dx, start.y + t * dy))
 }
 
+fn angle_on_arc(arc: pcbcraft_geom::Arc, angle: f64) -> bool {
+    let wrap = |a: f64| {
+        let mut a = a % (2.0 * std::f64::consts::PI);
+        if a < 0.0 {
+            a += 2.0 * std::f64::consts::PI;
+        }
+        a
+    };
+    let a0 = arc.start_angle;
+    let ccw = wrap(arc.start_angle + arc.sweep - a0);
+    let on = wrap(angle - a0);
+    if arc.sweep >= 0.0 {
+        on <= ccw + 1e-9
+    } else {
+        on >= ccw - 1e-9
+    }
+}
+
+fn distance_point_arc(at: Point, arc: pcbcraft_geom::Arc) -> f64 {
+    let angle = (at.y - arc.center.y).atan2(at.x - arc.center.x);
+    if angle_on_arc(arc, angle) {
+        (at.distance(arc.center) - arc.radius).abs()
+    } else {
+        at.distance(arc.point_at(0.0))
+            .min(at.distance(arc.point_at(1.0)))
+    }
+}
+
+fn zone_copper_piece(zone: &CopperZone) -> Option<Region> {
+    let outline = ring(&zone.outline)?;
+    let mut copper: Region = vec![vec![outline]];
+    for cut in &zone.cutouts {
+        if let Some(cut_ring) = ring(cut) {
+            copper = poly::difference(&copper, &[vec![cut_ring]]);
+        }
+    }
+    Some(copper)
+}
+
+/// True when a disc at `at` with `radius` overlaps the zone fill.
+fn pad_disc_overlaps_zone(at: Point, radius: f64, zone: &CopperZone) -> bool {
+    if radius <= 0.0 || !radius.is_finite() {
+        return point_in_zone(at, zone);
+    }
+    let Some(zone_piece) = zone_copper_piece(zone) else {
+        return false;
+    };
+    let pad = poly::capsule(at, at, radius);
+    !poly::intersect(std::slice::from_ref(&pad), &zone_piece).is_empty()
+}
+
 /// Whether a plated pad or via is tied to copper on `layer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlatedConnectKind {
@@ -763,7 +866,12 @@ pub fn plated_item_connected_on_layer(
         .iter()
         .filter(|t| t.layer == layer && t.net == net)
     {
-        if distance_point_segment(at, track.start, track.end) <= reach + track.width / 2.0 {
+        let limit = reach + track.width / 2.0;
+        let close = match track.curve() {
+            None => distance_point_segment(at, track.start, track.end) <= limit,
+            Some(arc) => distance_point_arc(at, arc) <= limit,
+        };
+        if close {
             return true;
         }
     }
@@ -781,7 +889,7 @@ pub fn plated_item_connected_on_layer(
         if connect == ZoneConnect::None {
             continue;
         }
-        if point_in_zone(at, zone) {
+        if pad_disc_overlaps_zone(at, contact_radius, zone) {
             return true;
         }
     }
@@ -794,6 +902,60 @@ pub fn plated_item_connected_on_layer(
             continue;
         }
         if at.distance(via.position) <= reach + via.diameter / 2.0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a through-hole pad ties to same-net copper on `layer` using its outline.
+fn plated_pad_connected_on_layer(
+    project: &Project,
+    footprint: &Footprint,
+    pad: &Pad,
+    layer: Layer,
+) -> bool {
+    let net = pad.net.unwrap_or(0);
+    let Some(pad_piece) = piece_of(&pad.outline_points(), |point| footprint.place(point)) else {
+        return false;
+    };
+    let pad_ref = std::slice::from_ref(&pad_piece);
+    let margin = pad.outline_error() + LAYER_CONNECT_EPS;
+    for track in project
+        .board
+        .tracks
+        .iter()
+        .filter(|t| t.layer == layer && t.net == net)
+    {
+        let track_piece = poly::capsule(track.start, track.end, track.width / 2.0 + margin);
+        if !poly::intersect(pad_ref, std::slice::from_ref(&track_piece)).is_empty() {
+            return true;
+        }
+    }
+    for zone in project
+        .board
+        .zones
+        .iter()
+        .filter(|z| z.layer == layer && z.net == net && z.filled)
+    {
+        if zone.pour_settings().pad_connect == ZoneConnect::None {
+            continue;
+        }
+        let Some(outline) = ring(&zone.outline) else {
+            continue;
+        };
+        let mut zone_piece = vec![outline];
+        zone_piece.extend(zone.cutouts.iter().filter_map(|cutout| ring(cutout)));
+        if !poly::intersect(pad_ref, std::slice::from_ref(&zone_piece)).is_empty() {
+            return true;
+        }
+    }
+    for via in project.board.vias.iter().filter(|v| v.net == net) {
+        if !project.via_span_layers(via).contains(&layer) {
+            continue;
+        }
+        let via_piece = poly::circle(via.position, via.diameter / 2.0 + margin);
+        if !poly::intersect(pad_ref, std::slice::from_ref(&via_piece)).is_empty() {
             return true;
         }
     }
@@ -824,15 +986,7 @@ pub fn pad_exports_on_layer(
     if net == 0 {
         return false;
     }
-    let at = footprint.pad_world_position(pad);
-    plated_item_connected_on_layer(
-        project,
-        net,
-        at,
-        pad.contact_radius(),
-        layer,
-        PlatedConnectKind::Pad,
-    )
+    plated_pad_connected_on_layer(project, footprint, pad, layer)
 }
 
 /// Whether a pad has copper on `layer` of this board: a through-hole pad on
@@ -861,6 +1015,18 @@ fn pad_reaches(project: &Project, footprint: &Footprint, pad: &Pad, layer: Layer
     face == layer
 }
 
+/// Drill-sized copper for a plated pad when the land is omitted on a layer.
+fn pad_barrel_piece(footprint: &Footprint, pad: &Pad) -> Option<Piece> {
+    let hole = pad.drill_capsule().filter(|h| h.plated && h.radius > 0.0)?;
+    let start = footprint.place(hole.start);
+    let end = footprint.place(hole.end);
+    Some(if start.distance(end) < 1e-9 {
+        poly::circle(start, hole.radius)
+    } else {
+        poly::capsule(start, end, hole.radius)
+    })
+}
+
 /// A footprint's pads as world-space copper, with the combined part and pad
 /// rotation that thermal spokes line up with.
 fn pad_items(footprint: &Footprint) -> Vec<(Id, Pad, f64, Point, Piece)> {
@@ -869,25 +1035,12 @@ fn pad_items(footprint: &Footprint) -> Vec<(Id, Pad, f64, Point, Piece)> {
         let Some(piece) = piece_of(&pad.outline_points(), |point| footprint.place(point)) else {
             continue;
         };
-        let at = footprint
-            .pad_position(&pad.number)
-            .unwrap_or_else(|| centroid(&piece));
+        let at = footprint.pad_world_position(pad);
         let rotation =
             footprint.rotation + pad.geometry.as_ref().map(|g| g.rotation).unwrap_or(0.0);
         result.push((footprint.id, pad.clone(), rotation, at, piece));
     }
     result
-}
-
-fn centroid(piece: &Piece) -> Point {
-    let points = piece.first().map(Vec::as_slice).unwrap_or(&[]);
-    if points.is_empty() {
-        return Point::default();
-    }
-    let sum = points
-        .iter()
-        .fold(Point::default(), |sum, point| sum.offset(*point));
-    Point::new(sum.x / points.len() as f64, sum.y / points.len() as f64)
 }
 
 fn piece_of(points: &[Point], map: impl Fn(Point) -> Point) -> Option<Piece> {
@@ -931,52 +1084,14 @@ fn board_piece(project: &Project) -> Piece {
     ]]
 }
 
-/// A rule area rectangle as a piece.
-fn rectangle(region: crate::RuleRegion) -> Piece {
-    let corners = region.axis_corners();
-    vec![vec![
-        corners[0], corners[1], corners[2], corners[3], corners[0],
-    ]]
-}
-
-fn rule_area_keepout_piece(project: &Project, area: &RuleArea) -> Option<Piece> {
-    area.active_keepout()?;
-    let region = area.keepout_rect();
-    let corners = region.axis_corners();
-    let ring: Ring = if let Some(reference) = area.footprint_ref.as_deref() {
-        let component = project.component_by_reference(reference)?;
-        let footprint = project
-            .board
-            .footprints
-            .iter()
-            .find(|f| f.component == component.id)?;
-        corners
-            .iter()
-            .map(|corner| footprint.place(*corner))
-            .collect()
-    } else {
-        corners.to_vec()
-    };
-    if ring.len() < 3 {
-        return None;
-    }
-    Some(vec![{
-        let mut closed = ring;
-        if closed.first() != closed.last()
-            && let Some(first) = closed.first().copied()
-        {
-            closed.push(first);
-        }
-        closed
-    }])
-}
-
 /// One object that enters a keepout area.
 #[derive(Clone, Copy, Debug)]
 pub struct KeepoutHit {
-    /// The rule area that forbids it.
+    /// The rule area that forbids it, or the footprint that carries the area.
     pub area: Id,
-    /// The track, via, pad or zone that entered.
+    /// True when `area` is a footprint.
+    pub carried: bool,
+    /// The track, via or pad that entered.
     pub object: Id,
     /// Net the object carries.
     pub net: Id,
@@ -996,54 +1111,41 @@ impl KeepoutKind {
     }
 }
 
-/// Every track, via, pad and zone that enters a keepout area, on every copper
-/// layer of the board. One hit per object and area, so a via that crosses on
+/// Every track, via and pad that enters a keepout area, on every copper layer of
+/// the board. One hit per object and area, so a via that crosses on
 /// several layers is reported once.
 pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
     let mut hits: Vec<KeepoutHit> = Vec::new();
+    let areas = keepout_shapes(project);
+    if areas.is_empty() {
+        return Ok(hits);
+    }
     for layer in project.copper_layers() {
         let items = items(project, layer)?;
-        for area in &project.board.rule_areas {
-            let Some(keepout) = area.active_keepout() else {
+        for area in areas.iter().filter(|a| a.layers.contains(&layer)) {
+            let Some(outline) = ring(&area.outline) else {
                 continue;
             };
-            if area.layer.is_some_and(|only| only != layer) {
-                continue;
-            }
-            let Some(rect) = rule_area_keepout_piece(project, area) else {
-                continue;
-            };
-            // An area bound to a part keeps other copper away from that part; the
-            // part's own pads are what it surrounds.
-            let own_footprint = area
-                .footprint_ref
-                .as_deref()
-                .and_then(|reference| project.component_by_reference(reference))
-                .and_then(|component| {
-                    project
-                        .board
-                        .footprints
-                        .iter()
-                        .find(|f| f.component == component.id)
-                })
-                .map(|f| f.id);
+            let piece: Piece = vec![outline];
             for item in &items {
-                if item.kind == Kind::Pad && Some(item.id) == own_footprint {
+                // The part's own pads are what its area surrounds.
+                if item.kind == Kind::Pad && Some(item.id) == area.owner {
                     continue;
                 }
                 let kind = match item.kind {
                     Kind::Pad => KeepoutKind::Pads,
                     Kind::Via => KeepoutKind::Vias,
                     Kind::Track => KeepoutKind::Tracks,
-                    Kind::Zone => KeepoutKind::Zones,
-                    Kind::Hole => continue,
+                    // A pour never enters: `pour` cuts the area out of it, so an outline
+                    // drawn across a keepout, such as a ground plane, is no fault.
+                    Kind::Zone | Kind::Hole => continue,
                 };
-                if !keepout.forbids(kind) || !area.keepout_applies(layer, item.net) {
+                if !area.blocks(kind, layer, item.net) {
                     continue;
                 }
                 if poly::intersect(
                     std::slice::from_ref(&item.piece),
-                    std::slice::from_ref(&rect),
+                    std::slice::from_ref(&piece),
                 )
                 .is_empty()
                 {
@@ -1057,6 +1159,7 @@ pub fn keepout_hits(project: &Project) -> Result<Vec<KeepoutHit>, String> {
                 }
                 hits.push(KeepoutHit {
                     area: area.id,
+                    carried: area.carried,
                     object: item.id,
                     net: item.net,
                     kind,

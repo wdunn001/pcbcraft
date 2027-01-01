@@ -10,6 +10,7 @@
 use crate::builtin_part::land::footprint_for_package;
 use crate::builtin_part::parse::{PackagePin, PackageVariant, PartFile};
 use crate::pin_kind::pin_electrical_type_for_kind;
+use crate::pin_pad_map::{PadRole, PinPadMap, auto_fill};
 use crate::{FootprintDefinition, Graphic, SymbolDefinition, SymbolPin, UnitGraphic};
 use pcbcraft_geom::Point;
 
@@ -102,6 +103,54 @@ fn symbol_for_package(
     Ok(symbol)
 }
 
+/// Build the pin pad map for validation, marking exposed pads as thermal.
+pub fn pin_pad_map_for(symbol: &SymbolDefinition, footprint: &FootprintDefinition) -> PinPadMap {
+    let mut map = auto_fill(symbol, footprint);
+    let labels = crate::pin_pad_map::footprint_pad_labels(footprint);
+    for (pad, label) in footprint.pads.iter().zip(labels.iter()) {
+        if pad.number == "EP" {
+            map.set_pad_role(label, PadRole::Thermal);
+        }
+    }
+    map
+}
+
+/// Returns true when every file pin has a matching pad and the map validates.
+pub fn builtin_part_pin_pad_valid(file: &PartFile, package_id: &str) -> Result<(), String> {
+    let generated = generate_builtin_part(file, package_id)?;
+    let pad_numbers: std::collections::BTreeSet<_> = generated
+        .footprint
+        .pads
+        .iter()
+        .map(|p| p.number.as_str())
+        .collect();
+    let pkg = file
+        .package
+        .iter()
+        .find(|p| p.id == package_id)
+        .ok_or_else(|| format!("unknown package {package_id}"))?;
+    for pin in &pkg.pin {
+        if !pad_numbers.contains(pin.number.as_str()) {
+            return Err(format!(
+                "pin {} has no pad on package {package_id}",
+                pin.number
+            ));
+        }
+    }
+    let map = pin_pad_map_for(&generated.symbol, &generated.footprint);
+    let findings =
+        crate::pin_pad_map::validate_pin_pad_map(&generated.symbol, &generated.footprint, &map);
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(findings
+            .into_iter()
+            .map(|f| f.message)
+            .collect::<Vec<_>>()
+            .join("; "))
+    }
+}
+
 /// The keywords a placed symbol carries, ending with its kind.
 ///
 /// # Rules
@@ -110,6 +159,8 @@ fn symbol_keywords(file: &PartFile) -> String {
     let kind = match file.part.dock_category.as_str() {
         "ic_mcu" => "microcontroller",
         "ic_regulator" => "regulator",
+        "ic_logic" => "logic",
+        "connector" => "connector",
         _ => "",
     };
     [file.part.keywords.as_str(), file.part.mpn.as_str(), kind]

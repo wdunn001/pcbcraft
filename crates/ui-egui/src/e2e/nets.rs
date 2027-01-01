@@ -246,6 +246,11 @@ fn a_newcomer_hardens_the_junctions_for_the_etcher() -> Result<(), String> {
 }
 #[test]
 fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
+    assert_eq!(
+        pcbcraft_text::format_length_mm(0.127, "mm"),
+        "0.127 mm",
+        "mil-grade widths need a third decimal in millimetres"
+    );
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
@@ -268,7 +273,11 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
     app.select(Some(track));
     let ctx = egui::Context::default();
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let usual = format!("{width:.3} mm · the usual width for Power");
+    let usual = t!(
+        "schematic.object_detail_rows.width_mm_the_usual_width",
+        width = pcbcraft_text::format_length_mm(width, &app.project.unit),
+        name = "Power"
+    );
     assert!(
         paints_text(&ctx, &mut app, &usual)?,
         "the properties panel should say the width came from the net class ({usual}): {}",
@@ -279,17 +288,25 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"id": track, "width": width + 0.1}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let own = format!(
-        "{:.3} mm · chosen for this wire, not the usual {:.3} mm for Power",
-        width + 0.1,
-        width
+    let own = t!(
+        "schematic.object_detail_rows.width_mm_chosen_for_this",
+        width = pcbcraft_text::format_length_mm(width + 0.1, &app.project.unit),
+        width2 = pcbcraft_text::format_length_mm(width, &app.project.unit),
+        name = "Power"
     );
     assert!(
         paints_text(&ctx, &mut app, &own)?,
         "after widening one wire the panel should say it is no longer the class default ({own}): {}",
         app.message
     );
-    let equal = "0.200 mm · the board's usual gap, Power asks no more".to_string();
+    let equal = t!(
+        "schematic.object_detail_rows.value_mm_source",
+        value = pcbcraft_text::format_length_mm(0.2, &app.project.unit),
+        source = t!(
+            "schematic.object_detail_rows.the_board_s_usual_gap",
+            name = "Power"
+        )
+    );
     assert!(
         paints_text(&ctx, &mut app, &equal)?,
         "a class that asks no more than the board should say the gap is the board's ({equal}): {}",
@@ -307,7 +324,14 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"class": class_id, "clearance": 0.35}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let usual_gap = "0.350 mm · the usual gap for Power".to_string();
+    let usual_gap = t!(
+        "schematic.object_detail_rows.value_mm_source",
+        value = pcbcraft_text::format_length_mm(0.35, &app.project.unit),
+        source = t!(
+            "schematic.object_detail_rows.the_usual_gap_for_name",
+            name = "Power"
+        )
+    );
     assert!(
         paints_text(&ctx, &mut app, &usual_gap)?,
         "a stricter class should own the gap note ({usual_gap}): {}",
@@ -325,7 +349,11 @@ fn a_newcomer_learns_where_a_wire_s_size_comes_from() -> Result<(), String> {
         json!({"net_a": net, "net_b": other_id, "clearance": 0.5}),
     );
     frame(&ctx, &mut app, vec![], egui::Modifiers::NONE);
-    let special = format!("0.500 mm away from {other_name}");
+    let special = t!(
+        "schematic.object_detail_rows.clearance_mm_away_from_v1",
+        clearance = pcbcraft_text::format_length_mm(0.5, &app.project.unit),
+        v1 = other_name.as_str()
+    );
     assert!(
         paints_text(&ctx, &mut app, &special)?,
         "a rule between two named nets should be listed beside the wire ({special}): {}",
@@ -819,28 +847,42 @@ fn a_newcomer_sets_a_net_private_and_a_same_named_net_on_another_page_stays_apar
         "toggling Private marks the net private: {}",
         app.message
     );
+    assert!(
+        paints_text(&ctx, &mut app, "Private")?,
+        "toggling Private keeps the net selected in Properties"
+    );
     app.session
         .lock()
         .map_err(|_| "session is busy".to_owned())?
         .undo()
         .map_err(|e| e.to_string())?;
     app.refresh();
+    let restored = app
+        .project
+        .nets
+        .iter()
+        .find(|n| n.id == sig_id)
+        .ok_or("the net still exists after undo")?;
     assert!(
-        !app.project
-            .nets
-            .iter()
-            .find(|n| n.id == sig_id)
-            .is_some_and(|n| n.private),
+        !restored.private,
         "one undo restores the public net after toggling Private"
+    );
+    let r1_pin = app
+        .project
+        .components
+        .iter()
+        .find(|c| c.id == r1)
+        .and_then(|c| c.pins.iter().find(|p| p.number == "1"))
+        .ok_or("R1 pin 1 should exist")?;
+    assert_eq!(
+        r1_pin.net,
+        Some(sig_id),
+        "R1 pin 1 stays on the net after undo"
     );
     app.tool_call("net.set_private", json!({"id": sig_id, "private": true}));
     assert!(
         paints_text(&ctx, &mut app, "private")?,
         "the tree and net list mark the private net"
-    );
-    assert!(
-        paints_text(&ctx, &mut app, "Private")?,
-        "toggling Private keeps the net selected in Properties"
     );
 
     // Placing a same-named label on Page 1 must create a separate public net.
@@ -995,18 +1037,100 @@ fn a_newcomer_sets_a_net_public_again_and_it_joins_by_name() -> Result<(), Strin
 
 #[test]
 fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> {
-    let mut old_project = pcbcraft_doc::Project::default();
-    old_project.nets.push(pcbcraft_doc::Net {
-        id: 1,
-        name: "VCC".into(),
-        ..Default::default()
-    });
-    old_project.nets.push(pcbcraft_doc::Net {
-        id: 2,
-        name: "SIG".into(),
-        ..Default::default()
-    });
-    let mut value = serde_json::to_value(&old_project).map_err(|e| e.to_string())?;
+    let mut build_session = pcbcraft_engine::Session::default();
+    let add_resistor = |s: &mut pcbcraft_engine::Session,
+                        reference: &str,
+                        x: f64,
+                        y: f64|
+     -> Result<pcbcraft_doc::Id, String> {
+        s.execute(
+            "component.add",
+            json!({
+                "kind": "resistor",
+                "reference": reference,
+                "value": "1k",
+                "position": {"x": x, "y": y}
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+        s.project
+            .components
+            .iter()
+            .find(|c| c.reference == reference)
+            .map(|c| c.id)
+            .ok_or_else(|| format!("{reference} should exist"))
+    };
+    let r1 = add_resistor(&mut build_session, "R1", 20.0, 20.0)?;
+    let r2 = add_resistor(&mut build_session, "R2", 40.0, 20.0)?;
+    for name in ["VCC", "SIG"] {
+        build_session
+            .execute("net.create", json!({"name": name}), None)
+            .map_err(|e| e.to_string())?;
+    }
+    let net_id = |p: &pcbcraft_doc::Project, name: &str| -> Result<pcbcraft_doc::Id, String> {
+        p.nets
+            .iter()
+            .find(|n| n.name == name)
+            .map(|n| n.id)
+            .ok_or_else(|| format!("{name} should exist"))
+    };
+    let vcc = net_id(&build_session.project, "VCC")?;
+    let sig = net_id(&build_session.project, "SIG")?;
+    build_session
+        .execute(
+            "wire.connect",
+            json!({
+                "net": vcc,
+                "from": {"component": r1, "pin": "1"},
+                "to": {"component": r2, "pin": "1"}
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    build_session
+        .execute(
+            "wire.connect",
+            json!({
+                "net": sig,
+                "from": {"component": r1, "pin": "2"},
+                "to": {"component": r2, "pin": "2"}
+            }),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    let pins_on = |p: &pcbcraft_doc::Project, name: &str| -> usize {
+        let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
+            return 0;
+        };
+        p.components
+            .iter()
+            .flat_map(|c| c.pins.iter())
+            .filter(|pin| pin.net == Some(id))
+            .count()
+    };
+    let wires_on = |p: &pcbcraft_doc::Project, name: &str| -> usize {
+        let Some(id) = p.nets.iter().find(|n| n.name == name).map(|n| n.id) else {
+            return 0;
+        };
+        p.wires.iter().filter(|w| w.net == id).count()
+    };
+    let expected = [
+        (
+            "VCC",
+            pins_on(&build_session.project, "VCC"),
+            wires_on(&build_session.project, "VCC"),
+        ),
+        (
+            "SIG",
+            pins_on(&build_session.project, "SIG"),
+            wires_on(&build_session.project, "SIG"),
+        ),
+    ];
+    assert_eq!(expected[0], ("VCC", 2, 1));
+    assert_eq!(expected[1], ("SIG", 2, 1));
+
+    let mut value = serde_json::to_value(&build_session.project).map_err(|e| e.to_string())?;
     if let Some(nets) = value.get_mut("nets").and_then(|v| v.as_array_mut()) {
         for n in nets {
             if let Some(obj) = n.as_object_mut() {
@@ -1029,5 +1153,17 @@ fn a_newcomer_opens_an_older_design_and_nothing_changes() -> Result<(), String> 
         session.project.nets.iter().all(|n| !n.private),
         "older nets without a private field open as public"
     );
+    for (name, pin_count, wire_count) in expected {
+        assert_eq!(
+            pins_on(&session.project, name),
+            pin_count,
+            "pin connections on {name} survive opening an older design"
+        );
+        assert_eq!(
+            wires_on(&session.project, name),
+            wire_count,
+            "wire connections on {name} survive opening an older design"
+        );
+    }
     Ok(())
 }
