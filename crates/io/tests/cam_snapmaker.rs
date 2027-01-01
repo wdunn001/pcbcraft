@@ -457,6 +457,40 @@ fn spindle_rpm_above_max_clamps_to_p100_without_s_word() -> Result<(), String> {
 }
 
 #[test]
+fn m03_spindle_start_applies_speed_check_and_writes_same_spindle_line_as_m3() -> Result<(), String>
+{
+    let s = settings(A350T)?;
+    let with_m3 = snapmaker_finalize("M3 S18000\nG0 X1 Y1\nM5\n", &s)?;
+    let with_m03 = snapmaker_finalize("M03 S18000\nG0 X1 Y1\nM5\n", &s)?;
+    assert!(with_m3.contains("M3 P100\n"));
+    assert_eq!(with_m3, with_m03);
+    Ok(())
+}
+
+#[test]
+fn m03_without_speed_is_refused_like_m3_without_speed() -> Result<(), String> {
+    let s = settings(A350T)?;
+    let m3 = snapmaker_finalize("M3\nG0 X1 Y1\n", &s)
+        .err()
+        .ok_or("expected refusal")?;
+    let m03 = snapmaker_finalize("M03\nG0 X1 Y1\n", &s)
+        .err()
+        .ok_or("expected refusal")?;
+    assert_eq!(m3, m03);
+    assert!(m3.contains("has no speed"));
+    Ok(())
+}
+
+#[test]
+fn snapmaker_finalize_accepts_gcode_that_starts_spindle_with_m03_only() -> Result<(), String> {
+    let s = settings(A350T)?;
+    let out = snapmaker_finalize("M03 S9000\nG0 X1 Y1\nM5\n", &s)?;
+    assert!(out.contains("M3 P50\n"));
+    assert!(!out.contains("never starts the spindle"));
+    Ok(())
+}
+
+#[test]
 fn snapmaker_refuses_arcs_and_tool_changes() -> Result<(), String> {
     let s = settings(A350T)?;
     assert!(snapmaker_finalize("G2 X1 Y1 I1 J0\n", &s).is_err());

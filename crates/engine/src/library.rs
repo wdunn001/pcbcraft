@@ -1388,6 +1388,27 @@ pub fn read_tool(config: &UserConfig, name: &str, args: &Value) -> Result<Value,
                 json!({"definition":definition,"kind":"footprint","path":text("path")?,"source_truncated":truncated}),
             )
         }
+        "library.builtin.generate" => {
+            let package_id = match args.get("package_id") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_str().ok_or("package_id must be a string")?),
+            };
+            let part = if let Some(listing) = args.get("listing") {
+                let listing: PartListing =
+                    serde_json::from_value(listing.clone()).map_err(|e| format!("listing: {e}"))?;
+                pcbcraft_library::generate_builtin_from_listing(&listing)?
+            } else {
+                let part_id = text("part_id")?;
+                pcbcraft_library::generate_builtin_catalog_part(part_id, package_id)?
+            };
+            Ok(json!({
+                "mpn": part.mpn,
+                "package_id": part.package_id,
+                "footprint": part.footprint,
+                "symbol": part.symbol,
+                "datasheet_url": part.datasheet_url,
+            }))
+        }
         "library.connector.generate" => {
             let series = text("series_id")?;
             let positions = args

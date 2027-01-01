@@ -100,6 +100,20 @@ fn positive_number(params: &Value, key: &str) -> Result<Option<f64>, String> {
     }
 }
 
+fn outline_tabs(params: &Value) -> Result<u64, String> {
+    const ERR: &str = "tabs must be 0 to 16";
+    match params.get("tabs") {
+        None | Some(Value::Null) => Ok(4),
+        Some(v) => {
+            let n = v.as_f64().ok_or_else(|| ERR.to_string())?;
+            if !n.is_finite() || n < 0.0 || n > 16.0 || n.fract() != 0.0 {
+                return Err(ERR.into());
+            }
+            Ok(n as u64)
+        }
+    }
+}
+
 fn lookup(p: &Project, params: &Value) -> Result<(MachineProfile, SnapmakerSettings), String> {
     let id = text(params, "profile_id")?;
     let profile = pcbcraft_io::resolve_machine_profile(&p.machine_profiles, &[], id)
@@ -234,10 +248,7 @@ pub(super) fn run(p: &Project, command: &str, params: &Value) -> Result<Value, S
                 ));
             }
             percent_checked(resolved.spindle_percent, &s)?;
-            let tabs = params.get("tabs").and_then(Value::as_u64).unwrap_or(4);
-            if tabs > 16 {
-                return Err("tabs must be 0 to 16".into());
-            }
+            let tabs = outline_tabs(params)?;
             let options = OutlineOptions {
                 tool: drill_mill_tool(&profile, &resolved, 1, Some(&s))?,
                 pass_depth_mm: pass,
@@ -273,6 +284,12 @@ mod tests {
             None,
         )?;
         Ok(s)
+    }
+
+    fn first_file_body(out: &Value) -> Result<&str, Error> {
+        out["result"]["files"][0]["body"]
+            .as_str()
+            .ok_or_else(|| Error::Invalid("no file".into()))
     }
 
     const A350T: &str = "snapmaker-2-a350t-200w-cnc";
@@ -362,6 +379,22 @@ mod tests {
     }
 
     #[test]
+    fn refused_tab_values_return_error_without_file() -> Result<(), Error> {
+        let mut s = Session::default();
+        let before = s.revision;
+        for tabs in [json!(4.5), json!(-1), json!("6")] {
+            let refused = s.execute(
+                "cam.snapmaker_outline",
+                json!({"profile_id":A350T,"tool_id":"iso-0.2","tabs":tabs}),
+                None,
+            );
+            assert!(refused.is_err_and(|e| e.to_string().contains("tabs must be 0 to 16")));
+        }
+        assert_eq!(s.revision, before);
+        Ok(())
+    }
+
+    #[test]
     fn cam_snapmaker_drill_on_board_with_no_holes_says_no_holes() -> Result<(), Error> {
         let mut s = Session::default();
         s.project.board.width = 40.0;
@@ -381,6 +414,49 @@ mod tests {
         assert!(msg.contains("no holes to drill"), "{msg}");
         assert!(!msg.contains("never starts the spindle"), "{msg}");
         assert_eq!(s.revision, before);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_or_null_tabs_defaults_to_four_tabs() -> Result<(), Error> {
+        let mut s = Session::default();
+        let explicit = s.execute(
+            "cam.snapmaker_outline",
+            json!({"profile_id":A350T,"tool_id":"iso-0.2","tabs":4}),
+            None,
+        )?;
+        let missing = s.execute(
+            "cam.snapmaker_outline",
+            json!({"profile_id":A350T,"tool_id":"iso-0.2"}),
+            None,
+        )?;
+        let null_tabs = s.execute(
+            "cam.snapmaker_outline",
+            json!({"profile_id":A350T,"tool_id":"iso-0.2","tabs":null}),
+            None,
+        )?;
+        assert_eq!(first_file_body(&missing)?, first_file_body(&explicit)?);
+        assert_eq!(first_file_body(&null_tabs)?, first_file_body(&explicit)?);
+        Ok(())
+    }
+
+    #[test]
+    fn whole_number_tabs_from_zero_to_sixteen_still_work() -> Result<(), Error> {
+        let mut s = Session::default();
+        let zero = s.execute(
+            "cam.snapmaker_outline",
+            json!({"profile_id":A350T,"tool_id":"iso-0.2","tabs":0}),
+            None,
+        )?;
+        let sixteen = s.execute(
+            "cam.snapmaker_outline",
+            json!({"profile_id":A350T,"tool_id":"iso-0.2","tabs":16}),
+            None,
+        )?;
+        let z_body = first_file_body(&zero)?;
+        let s_body = first_file_body(&sixteen)?;
+        assert_ne!(z_body, s_body);
+        assert!(z_body.starts_with(";Header Start\n"));
         Ok(())
     }
 

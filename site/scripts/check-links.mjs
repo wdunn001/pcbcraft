@@ -16,7 +16,11 @@ import {
   selectDownloads,
   unlistedDownloads,
 } from '../src/lib/release-downloads.js';
-import { astroDocRedirects } from './doc-redirects.mjs';
+import {
+  astroDocRedirectDistRel,
+  astroDocRedirectPublicPath,
+  astroDocRedirects,
+} from './doc-redirects.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..');
@@ -44,16 +48,16 @@ export function shouldSkipLinkTarget(link) {
   return false;
 }
 
-/** Maps a built HTML file to the site path of that page (pathname with trailing slash). */
+/** Maps a built HTML file to the browser URL used when resolving relative links. */
 export function distFileToPagePath(file, distDir, basePath) {
   const distRoot = distDir.replace(/\\/g, '/').replace(/\/$/, '');
   const html = file.replace(/\\/g, '/');
   const prefix = `${distRoot}/`;
   if (!html.startsWith(prefix)) throw new Error('html file is not under dist');
   let rel = html.slice(prefix.length);
-  if (rel.endsWith('/index.html')) rel = rel.slice(0, -'index.html'.length);
-  else if (rel.endsWith('.html')) rel = `${rel.slice(0, -'.html'.length)}/`;
-  else if (rel && !rel.endsWith('/')) rel = `${rel}/`;
+  if (rel === 'index.html') rel = '';
+  else if (rel.endsWith('/index.html')) rel = rel.slice(0, -'index.html'.length);
+  else if (rel && !rel.endsWith('/') && !rel.endsWith('.html')) rel = `${rel}/`;
   if (basePath === '/') return `/${rel}`;
   return `${basePath}${rel}`.replace(/\/{2,}/g, '/');
 }
@@ -64,6 +68,21 @@ export function resolveInternalPath(pagePath, link) {
   const resolved = new URL(link, origin);
   if (resolved.origin !== 'http://linkgate.local') return null;
   return resolved.pathname;
+}
+
+/** Decodes percent-encoding in each pathname segment for filesystem lookup. */
+export function decodePathnameSegments(pathname) {
+  const parts = pathname.split('/');
+  return parts.map((seg) => (seg === '' ? seg : decodeURIComponent(seg))).join('/');
+}
+
+/** Returns a decoded pathname, or null when percent-encoding is invalid. */
+export function tryDecodePathname(pathname) {
+  try {
+    return decodePathnameSegments(pathname);
+  } catch {
+    return null;
+  }
 }
 
 /** True when a dist-relative path points at a file or a directory index in dist/. */
@@ -105,6 +124,12 @@ export function collectLinkProblems(distDir, basePath) {
         }
         rel = sitePath.slice(basePath.length);
       }
+      const decodedPath = tryDecodePathname(sitePath);
+      if (decodedPath === null) {
+        problems.push(`${file}: ${link} has invalid percent-encoding`);
+        continue;
+      }
+      rel = decodedPath.slice(basePath.length);
       checked++;
       if (!distRelExists(distDir, rel)) problems.push(`${file}: ${link} not found in dist`);
     }
@@ -148,6 +173,10 @@ function distPage(sitePath) {
   return target.endsWith('.html') ? target : join(target, 'index.html');
 }
 
+function distPageFromRedirectSource(sourceKey) {
+  return join(dist, astroDocRedirectDistRel(base, sourceKey));
+}
+
 function withLinkFixture(build, fn) {
   const root = mkdtempSync(join(tmpdir(), 'linkgate-'));
   const distDir = join(root, 'dist');
@@ -173,6 +202,70 @@ test('relative_link_on_docs_index_resolves_against_that_page_in_built_site', () 
   );
 });
 
+test('relative_link_in_foo_html_resolves_like_from_foo_html_root_base', () => {
+  const distDir = join(tmpdir(), 'linkgate-map');
+  assert.equal(distFileToPagePath(join(distDir, 'foo.html'), distDir, '/'), '/foo.html');
+  assert.equal(resolveInternalPath('/foo.html', 'bar.html'), '/bar.html');
+  assert.equal(resolveInternalPath('/foo.html', 'dir/baz.html'), '/dir/baz.html');
+});
+
+test('relative_link_in_foo_html_resolves_like_from_foo_html_non_root_base', () => {
+  const distDir = join(tmpdir(), 'linkgate-map');
+  const basePath = '/pcbcraft/';
+  assert.equal(distFileToPagePath(join(distDir, 'foo.html'), distDir, basePath), '/pcbcraft/foo.html');
+  assert.equal(resolveInternalPath('/pcbcraft/foo.html', 'bar.html'), '/pcbcraft/bar.html');
+});
+
+function withNonIndexPageFixture(fn, basePath) {
+  withLinkFixture((distDir) => {
+    mkdirSync(distDir, { recursive: true });
+    writeFileSync(join(distDir, 'foo.html'), '<a href="bar.html">ok</a>');
+    writeFileSync(join(distDir, 'bar.html'), '<p>bar</p>');
+  }, (distDir) => fn(distDir, basePath));
+}
+
+test('relative_link_to_existing_file_on_non_index_page_passes_both_bases', () => {
+  for (const basePath of ['/', '/pcbcraft/']) {
+    withNonIndexPageFixture((distDir, base) => {
+      const { problems } = collectLinkProblems(distDir, base);
+      assert.deepEqual(problems, [], basePath);
+    }, basePath);
+  }
+});
+
+test('relative_link_to_missing_file_on_non_index_page_fails_both_bases', () => {
+  for (const basePath of ['/', '/pcbcraft/']) {
+    withLinkFixture(
+      (distDir) => {
+        mkdirSync(join(distDir, 'foo'), { recursive: true });
+        writeFileSync(join(distDir, 'foo.html'), '<a href="missing.html">bad</a>');
+        writeFileSync(join(distDir, 'foo', 'missing.html'), '<p>decoy</p>');
+      },
+      (distDir) => {
+        const { problems } = collectLinkProblems(distDir, basePath);
+        assert.equal(problems.length, 1, basePath);
+        assert.match(problems[0], /missing\.html/);
+      },
+    );
+  }
+});
+
+test('relative_links_in_index_html_still_resolve_as_before', () => {
+  const distDir = join(tmpdir(), 'linkgate-map');
+  assert.equal(distFileToPagePath(join(distDir, 'docs', 'index.html'), distDir, '/'), '/docs/');
+  assert.equal(distFileToPagePath(join(distDir, 'index.html'), distDir, '/'), '/');
+  withLinkFixture(
+    (d) => {
+      mkdirSync(join(d, 'docs', 'child'), { recursive: true });
+      writeFileSync(join(d, 'docs', 'index.html'), '<a href="child/">Child</a>');
+      writeFileSync(join(d, 'docs', 'child', 'index.html'), '<p>c</p>');
+    },
+    (d) => {
+      assert.deepEqual(collectLinkProblems(d, '/').problems, []);
+    },
+  );
+});
+
 test('external_mailto_and_fragment_links_still_skip_file_existence_check', () => {
   withLinkFixture(
     (distDir) => {
@@ -185,6 +278,65 @@ test('external_mailto_and_fragment_links_still_skip_file_existence_check', () =>
     (distDir) => {
       const { problems } = collectLinkProblems(distDir, '/');
       assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('relative_link_with_space_in_filename_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="has space.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('relative_link_with_non_ascii_filename_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="caf\u00e9.html">x</a>');
+      writeFileSync(join(distDir, 'docs', 'caf\u00e9.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('encoded_root_absolute_link_to_existing_file_passes', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'assets'), { recursive: true });
+      writeFileSync(join(distDir, 'assets', 'index.html'), '<a href="/assets/has%20space.html">x</a>');
+      writeFileSync(join(distDir, 'assets', 'has space.html'), '<p>ok</p>');
+    },
+    (distDir) => {
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.deepEqual(problems, []);
+    },
+  );
+});
+
+test('malformed_percent_sequence_reports_problem_without_crashing', () => {
+  withLinkFixture(
+    (distDir) => {
+      mkdirSync(join(distDir, 'docs'), { recursive: true });
+      writeFileSync(join(distDir, 'docs', 'index.html'), '<a href="/docs/bad%ZZ.html">x</a>');
+    },
+    (distDir) => {
+      const indexHtml = join(distDir, 'docs', 'index.html');
+      const { problems } = collectLinkProblems(distDir, '/');
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], new RegExp(indexHtml.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(problems[0], /invalid percent-encoding/);
+      assert.match(problems[0], /bad%ZZ\.html/);
     },
   );
 });
@@ -204,11 +356,11 @@ test('missing_docs_index_card_target_fails_npm_run_test_links_and_names_page_and
     },
   );
 });
-
 test('each_doc_redirect_has_a_page_that_points_at_the_new_url', () => {
   const redirects = astroDocRedirects(base);
-  for (const [from, to] of Object.entries(redirects)) {
-    const source = distPage(from);
+  for (const [sourceKey, to] of Object.entries(redirects)) {
+    const from = astroDocRedirectPublicPath(base, sourceKey);
+    const source = distPageFromRedirectSource(sourceKey);
     const dest = distPage(to);
     assert.ok(existsSync(dest), `redirect target missing: ${to}`);
     assert.ok(existsSync(source), `redirect source missing: ${from}`);

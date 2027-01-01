@@ -204,8 +204,7 @@ fn find_endsec_token(data: &str) -> Option<usize> {
             continue;
         }
         if bytes_eq_ascii_ci(bytes, index, MARKER) {
-            let mut tail = index + MARKER.len();
-            tail = skip_step_whitespace(bytes, tail);
+            let tail = skip_step_whitespace_and_block_comments(bytes, index + MARKER.len());
             if tail < bytes.len() && bytes[tail] == b';' {
                 return Some(index);
             }
@@ -225,7 +224,9 @@ fn bytes_eq_ascii_ci(bytes: &[u8], index: usize, word: &[u8]) -> bool {
         .all(|(left, right)| left.eq_ignore_ascii_case(right))
 }
 
-/// Removes `/* */` segments that sit outside quoted strings in one DATA record.
+/// Removes `/* */` segments outside quoted strings in one DATA record.
+///
+/// Each removed segment becomes one ASCII space so tokens on either side stay separate.
 fn strip_block_comments_outside_strings(record: &str) -> String {
     let bytes = record.as_bytes();
     let mut out = Vec::with_capacity(record.len());
@@ -251,6 +252,7 @@ fn strip_block_comments_outside_strings(record: &str) -> String {
             while index < bytes.len() {
                 if bytes[index] == b'*' && index + 1 < bytes.len() && bytes[index + 1] == b'/' {
                     index += 2;
+                    out.push(b' ');
                     break;
                 }
                 index += 1;
@@ -345,8 +347,12 @@ fn rewrite_refs(body: &str, map: &BTreeMap<u32, u32>) -> String {
                 }
             }
         }
-        out.push(bytes[index] as char);
-        index += 1;
+        let Some(ch) = body[index..].chars().next() else {
+            index += 1;
+            continue;
+        };
+        out.push(ch);
+        index += ch.len_utf8();
     }
     out
 }
@@ -760,6 +766,26 @@ fn skip_step_whitespace(bytes: &[u8], mut index: usize) -> usize {
     index
 }
 
+/// Whitespace and `/* */` segments between `ENDSEC` and its closing semicolon.
+fn skip_step_whitespace_and_block_comments(bytes: &[u8], mut index: usize) -> usize {
+    loop {
+        index = skip_step_whitespace(bytes, index);
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+            index += 2;
+            while index + 1 < bytes.len() {
+                if bytes[index] == b'*' && bytes[index + 1] == b'/' {
+                    index += 2;
+                    break;
+                }
+                index += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    index
+}
+
 fn skip_step_quoted_string(body: &str, mut index: usize) -> Result<usize, String> {
     let bytes = body.as_bytes();
     index = skip_step_whitespace(bytes, index);
@@ -984,6 +1010,24 @@ mod tests {
     }
 
     #[test]
+    fn block_comment_between_entity_refs_keeps_separator_space() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=SHAPE_REPRESENTATION('',(#2/*between*/#3));\n#2=CARTESIAN_POINT('',(0,0,0));\n#3=DIRECTION('',(0,0,1));",
+        ))?;
+        let rep = exchange
+            .entities
+            .iter()
+            .find(|(id, _)| *id == 1)
+            .map(|(_, body)| body.as_str())
+            .ok_or("shape representation missing")?;
+        assert!(
+            rep.contains("(#2 #3)"),
+            "removing a block comment must not join entity refs: {rep}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn comparison_test_handles_crlf_line_endings() -> Result<(), String> {
         let raw_lf = read_fixture("wrapped_vendor.step")?;
         let raw_crlf = raw_lf.replace("\n", "\r\n");
@@ -1019,10 +1063,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_renumber_keeps_non_ascii_in_product_names() -> Result<(), String> {
+        let exchange = parse_exchange(&minimal_exchange(
+            "#1=PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#2));\n#2=APPLICATION_CONTEXT('core');",
+        ))?;
+        let compact = compact_renumber(exchange, 100);
+        let product = compact
+            .entities
+            .iter()
+            .find(|(_, body)| body.starts_with("PRODUCT("))
+            .map(|(_, body)| body.as_str())
+            .ok_or("product missing")?;
+        assert_eq!(
+            product,
+            "PRODUCT('Résistance 10Ω','Résistance 10Ω','',(#101))"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn comment_after_last_record_before_endsec_is_ignored() -> Result<(), String> {
         let exchange = parse_exchange(&minimal_exchange(
             "#1=PRODUCT('n','n','',(#2));\n#2=APPLICATION_CONTEXT('core');\n/* end of data */",
         ))?;
+        assert_eq!(exchange.entities.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn comment_before_endsec_semicolon_is_allowed() -> Result<(), String> {
+        let text = "ISO-10303-21;\nDATA;\n#1=PRODUCT('n','n','',(#2));\n#2=APPLICATION_CONTEXT('core');\nENDSEC /* end of data section */;\n#3=APPLICATION_CONTEXT('after');\n"
+            .to_string();
+        let exchange = parse_exchange(&text)?;
         assert_eq!(exchange.entities.len(), 2);
         Ok(())
     }

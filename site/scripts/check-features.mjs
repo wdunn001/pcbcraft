@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseFeatures } from '../src/lib/features-core.js';
-import { badgeLabelsForFeature } from '../src/lib/status-core.js';
+import { featureId, parseFeatures } from '../src/lib/features-core.js';
+import { badgeLabelsForFeature, featureForStatusBadge, loadStatusData } from '../src/lib/status-core.js';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const yaml = readFileSync(here('../src/data/features.yaml'), 'utf8');
@@ -13,6 +13,12 @@ const opts = { dataDir: here('../src/data/'), repoRoot: here('../../') };
 
 test('every_feature_has_evidence', () => {
   assert.ok(parseFeatures(yaml, opts).length > 0);
+});
+
+test('every_feature_lists_issues', () => {
+  const list = parseFeatures(yaml, opts);
+  const bare = list.filter((e) => !Array.isArray(e.issues) || e.issues.length === 0).map((e) => e.name);
+  assert.deepEqual(bare, [], `features missing issues: ${bare.join(', ')}`);
 });
 
 test('a_feature_without_evidence_fails_the_build', () => {
@@ -25,15 +31,39 @@ test('a_feature_that_names_another_tool_fails', () => {
   assert.throws(() => parseFeatures(bad, opts), /names another tool/);
 });
 
+const eachControlInTurn = /\b(each|every)\s+control\s+in\s+turn\b/i;
+
 test('guided_tours_summary_matches_spotlight_story_scope', () => {
   const list = parseFeatures(yaml, opts);
   const entry = list.find((e) => e.area === 'access' && e.name === 'Guided tours');
   assert.ok(entry, 'Guided tours entry should exist');
   assert.doesNotMatch(
     entry.summary,
-    /each control in turn/i,
+    eachControlInTurn,
     'one spotlight story does not prove every step highlights a control',
   );
+  assert.doesNotMatch(
+    entry.summary,
+    /step target/i,
+    'public copy should not use tour step internals',
+  );
+  assert.match(
+    entry.summary,
+    /highlight the control it describes/i,
+    'the card should be described in user-facing terms',
+  );
+});
+
+test('guided_tours_summary_rejects_every_control_in_turn', () => {
+  const summary = 'A tour steps through every control in turn.';
+  assert.match(summary, eachControlInTurn);
+  assert.throws(() => {
+    assert.doesNotMatch(
+      summary,
+      eachControlInTurn,
+      'one spotlight story does not prove every step highlights a control',
+    );
+  }, /one spotlight story/);
 });
 
 const designClaimWithoutBrowserStory = (summary) => `- area: assistant
@@ -94,6 +124,15 @@ test('net_class_decoupling_limit_doc_matches_the_field', () => {
   assert.ok(
     !text.includes('follow the project default shown beside the field'),
     'page-layouts should not say the project default stays beside the field after a class limit is set',
+  );
+});
+
+test('an_unknown_feature_id_fails_the_build', () => {
+  const listed = new Set(parseFeatures(yaml, opts).map(featureId));
+  const data = loadStatusData();
+  assert.throws(
+    () => featureForStatusBadge(data, 'not-a-real-feature-id', listed),
+    /unknown feature id/,
   );
 });
 

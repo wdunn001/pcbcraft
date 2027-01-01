@@ -501,6 +501,11 @@ fn nozzle_problems(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
 }
 
 fn assign_feeders(pp: &PickPlaceSection, plan: &mut PlacementPlan) {
+    // A profile that lists no feeder banks says nothing about them, so there is
+    // no shortage to report and no number to check.
+    if pp.feeders.is_empty() {
+        return;
+    }
     let in_bank = |n: u32| pp.feeders.iter().any(|b| n >= b.first && n <= b.last);
     let mut used: BTreeSet<u32> = pp.feeder_map.iter().map(|r| r.feeder_no).collect();
     for part in plan.parts.iter().filter(|q| !q.skip) {

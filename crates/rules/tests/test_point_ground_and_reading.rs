@@ -114,6 +114,89 @@ fn test_point_without_nearby_ground_reports_finding() -> T {
 }
 
 #[test]
+fn no_ground_net_test_point_without_nonzero_net_pad_emits_no_testpoint_ground_finding() -> T {
+    let mut p = Project::default();
+    p.board.width = 40.0;
+    p.board.height = 30.0;
+    p.nets.push(Net {
+        id: 2,
+        name: "SIG".into(),
+        ..Default::default()
+    });
+    p.components.push(Component {
+        id: 10,
+        reference: "TP1".into(),
+        value: "TP".into(),
+        kind: "test_point".into(),
+        position: Point::new(10.0, 10.0),
+        rotation: 0.0,
+        pins: vec![pcbcraft_doc::Pin {
+            number: "1".into(),
+            name: "1".into(),
+            offset: Point::default(),
+            net: None,
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: vec![],
+        }],
+        units: vec![],
+        library_symbol: None,
+        library_footprint: None,
+        fields: vec![],
+        sheet: 0,
+        compliance: Default::default(),
+        part: None,
+        sourcing: Default::default(),
+        instance: Default::default(),
+        prototype: Default::default(),
+        include_in_bom: true,
+        include_in_placement: true,
+    });
+    p.board.footprints.push(Footprint {
+        id: 20,
+        component: 10,
+        position: Point::new(10.0, 10.0),
+        rotation: 0.0,
+        locked: None,
+        side: None,
+        pads: vec![Pad {
+            number: "1".into(),
+            offset: Point::default(),
+            diameter: 1.2,
+            net: None,
+            castellated: None,
+            geometry: None,
+        }],
+        preserved: Default::default(),
+    });
+    p.validate()?;
+    assert!(findings_code(&p, GROUND_CODE).is_empty());
+    Ok(())
+}
+
+#[test]
+fn no_ground_net_test_point_with_nonzero_net_pad_emits_could_not_run_testpoint_ground_finding() -> T
+{
+    let mut p = board_with_test_point(None)?;
+    let gnd = p
+        .nets
+        .iter_mut()
+        .find(|n| n.id == 1)
+        .ok_or("fixture net GND missing")?;
+    gnd.name = "PWR".into();
+    p.validate()?;
+    let found = findings_code(&p, GROUND_CODE);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].message.contains("could not run"),
+        "{}",
+        found[0].message
+    );
+    Ok(())
+}
+
+#[test]
 fn test_point_ground_check_reports_when_no_ground_net_is_named() -> T {
     let mut p = board_with_test_point(None)?;
     let gnd = p

@@ -785,6 +785,7 @@ mod tests {
     use super::*;
     use crate::layers::{FabLayer, ShapePolarity};
     use pcbcraft_doc::{CopperZone, Footprint, Layer, Net, Pad, Project, Track, zone_fill};
+    use pcbcraft_geom::point_in_polygon;
 
     fn path_d_attribute(line: &str) -> Option<&str> {
         let start = line.find(" d=\"")? + 4;
@@ -1619,31 +1620,99 @@ mod tests {
 
     #[test]
     fn a_poured_zone_keeps_a_copper_island_inside_a_hole() -> Result<(), String> {
-        let mut p = pour_with_foreign_track()?;
-        p.board.zones[0].outline = vec![
-            Point::new(1.0, 1.0),
-            Point::new(39.0, 1.0),
-            Point::new(39.0, 29.0),
-            Point::new(1.0, 29.0),
-            Point::new(1.0, 1.0),
+        let hole = vec![
+            Point::new(27.0, 8.0),
+            Point::new(39.0, 8.0),
+            Point::new(39.0, 22.0),
+            Point::new(27.0, 22.0),
+            Point::new(27.0, 8.0),
         ];
+        let mut p = Project::default();
+        p.board.width = 40.0;
+        p.board.height = 30.0;
+        p.nets.push(Net {
+            id: 1,
+            name: "GND".into(),
+            ..Default::default()
+        });
+        p.nets.push(Net {
+            id: 2,
+            name: "SIG".into(),
+            ..Default::default()
+        });
+        let mut inner = CopperZone {
+            id: 10,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(29.0, 11.0),
+                Point::new(37.0, 11.0),
+                Point::new(37.0, 19.0),
+                Point::new(29.0, 19.0),
+                Point::new(29.0, 11.0),
+            ],
+            cutouts: vec![],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: Some(pcbcraft_doc::ZonePour {
+                islands: pcbcraft_doc::ZoneIslands::Keep,
+                ..Default::default()
+            }),
+        };
+        inner.outline = vec![
+            Point::new(30.0, 12.0),
+            Point::new(36.0, 12.0),
+            Point::new(36.0, 18.0),
+            Point::new(30.0, 18.0),
+            Point::new(30.0, 12.0),
+        ];
+        p.board.zones.push(inner);
+        p.board.zones.push(CopperZone {
+            id: 11,
+            net: 1,
+            layer: Layer::Front,
+            outline: vec![
+                Point::new(0.0, 0.0),
+                Point::new(40.0, 0.0),
+                Point::new(40.0, 30.0),
+                Point::new(0.0, 30.0),
+                Point::new(0.0, 0.0),
+            ],
+            cutouts: vec![hole.clone()],
+            filled: true,
+            kind: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+            pour: None,
+        });
+        p.board.tracks.push(Track {
+            id: 30,
+            net: 2,
+            start: Point::new(30.0, 15.0),
+            end: Point::new(36.0, 15.0),
+            width: 0.5,
+            layer: Layer::Front,
+            arc: None,
+            preserved: pcbcraft_doc::PreservedSource::default(),
+        });
         p.board.tracks.push(Track {
             id: 31,
             net: 2,
-            start: Point::new(33.0, 0.0),
-            end: Point::new(33.0, 30.0),
+            start: Point::new(35.0, 8.0),
+            end: Point::new(35.0, 22.0),
             width: 1.0,
             layer: Layer::Front,
             arc: None,
             preserved: pcbcraft_doc::PreservedSource::default(),
         });
-        p.board.zones[0].pour = Some(pcbcraft_doc::ZonePour {
-            islands: pcbcraft_doc::ZoneIslands::Keep,
-            ..Default::default()
-        });
         p.validate()?;
-        let fill = zone_fill(&p, &p.board.zones[0])?;
-        let island = Point::new(36.0, 15.0);
+        let inner = &p.board.zones[0];
+        let fill = zone_fill(&p, inner)?;
+        let island = Point::new(31.5, 16.5);
+        assert!(
+            point_in_polygon(island, &hole),
+            "the island sits inside the host zone cutout hole"
+        );
         assert!(fill.contains(island), "the island stays part of the pour");
         let opts = base_opts(FabLayer::CopperTop);
         let raster = layer_raster(&p, &opts)?;
@@ -1653,6 +1722,11 @@ mod tests {
         assert!(
             pixel_at_board(&img, &p, &opts, island) < 128,
             "the island renders as copper"
+        );
+        let hole_bare = Point::new(28.0, 10.0);
+        assert!(
+            pixel_at_board(&img, &p, &opts, hole_bare) >= 128,
+            "the host zone cutout stays bare away from the inner pour"
         );
         let svg = raster_svg(&p, &opts)?;
         assert!(
@@ -1664,6 +1738,10 @@ mod tests {
             pixel_at_board(&img, &p, &opts, island) < 128,
             svg_export_copper_at(&shapes, &p, &opts, island),
             "the island matches between PNG and SVG export"
+        );
+        assert!(
+            !svg_export_copper_at(&shapes, &p, &opts, hole_bare),
+            "the host zone cutout stays bare in SVG export away from the inner pour"
         );
         Ok(())
     }
@@ -1678,13 +1756,33 @@ mod tests {
             .filter(|s| matches!(s, Shape::Polygon(_, _)))
             .count();
         assert_eq!(polys, 1, "one pad polygon and no pour regions");
-        let raster_a = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
-        let raster_b = layer_raster(&p, &base_opts(FabLayer::CopperTop))?;
-        assert_eq!(raster_a.width, raster_b.width);
-        match (raster_a.pixels, raster_b.pixels) {
-            (RasterPixels::Grey(a), RasterPixels::Grey(b)) => assert_eq!(a.as_raw(), b.as_raw()),
-            _ => return Err("expected grey".into()),
-        }
+        let opts = base_opts(FabLayer::CopperTop);
+        let raster = layer_raster(&p, &opts)?;
+        let RasterPixels::Grey(img) = raster.pixels else {
+            return Err("expected grey".into());
+        };
+        let (min_x, max_x) = count_ink_run(&img);
+        let width = max_x.saturating_sub(min_x) + 1;
+        assert!(
+            (393..=395).contains(&width),
+            "pad width in pixels was {width}"
+        );
+        let fp = &p.board.footprints[0];
+        let pad = &fp.pads[0];
+        assert!(
+            pixel_at_board(&img, &p, &opts, fp.pad_world_position(pad)) < 128,
+            "the pad centre renders as copper"
+        );
+        assert!(
+            pixel_at_board(&img, &p, &opts, Point::new(2.0, 2.0)) >= 128,
+            "areas away from the pad stay clear"
+        );
+        let dark = img.pixels().filter(|px| px.0[0] < 128).count() as u64;
+        let total = u64::from(img.width()) * u64::from(img.height());
+        assert!(
+            dark * 20 < total,
+            "copper should cover only the pad, not a pour"
+        );
         Ok(())
     }
 

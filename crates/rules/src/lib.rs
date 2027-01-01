@@ -492,8 +492,36 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
             hole,
             cutouts: vec![],
         };
-        // One pad per copper layer in the via's span; it conducts nowhere else.
+        // One pad per copper layer in the via's span; back-drilled layers carry
+        // no land, matching pour and Gerber export.
         for layer in project.via_span_layers(v) {
+            let conducts = project.via_conducting_layers(v).contains(&layer);
+            if !conducts {
+                if let Some(spec) = project.effective_backdrill(v) {
+                    let radius = spec.diameter / 2.0;
+                    if radius > 0.0 {
+                        let keepout = Copper {
+                            id: v.id,
+                            net: v.net,
+                            start: v.position,
+                            end: v.position,
+                            radius,
+                            contact_radius: radius,
+                            conservative: false,
+                            outline: None,
+                            outline_error: 0.0,
+                            layer,
+                            pad: false,
+                            clearance: None,
+                            bridge: None,
+                            hole: None,
+                            cutouts: vec![],
+                        };
+                        result.push(keepout);
+                    }
+                }
+                continue;
+            }
             if project.remove_unused_inner_pads_enabled()
                 && !project.copper_layer_is_end(layer)
                 && !pcbcraft_doc::fill::plated_item_connected_on_layer(
@@ -507,7 +535,7 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
             {
                 if let Some(h) = item.hole.as_ref()
                     && h.radius > 0.0
-                    && project.via_conducting_layers(v).contains(&layer)
+                    && conducts
                 {
                     let mut barrel = item.clone();
                     barrel.layer = layer;
@@ -520,6 +548,9 @@ pub(crate) fn copper(project: &Project) -> Vec<Copper> {
                     barrel.outline_error = 0.0;
                     result.push(barrel);
                 }
+                continue;
+            }
+            if !conducts {
                 continue;
             }
             let mut pad = item.clone();
@@ -882,6 +913,14 @@ fn touching(a: &Copper, b: &Copper) -> bool {
         && !b.hole.as_ref().is_some_and(|hole| hole_contains(hole, a))
 }
 pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
+    // A pour with knockouts is measured to its edges, so copper standing in a
+    // knockout is as far away as the knockout keeps it.
+    if let (Some(outline), false) = (&a.outline, a.cutouts.is_empty()) {
+        return pour_gap(outline, a, b);
+    }
+    if let (Some(outline), false) = (&b.outline, b.cutouts.is_empty()) {
+        return pour_gap(outline, b, a);
+    }
     match (&a.outline, &b.outline) {
         (Some(a_points), Some(b_points)) => {
             let mut distance = f64::INFINITY;
@@ -906,6 +945,81 @@ pub(crate) fn gap(a: &Copper, b: &Copper) -> f64 {
         }
         (None, None) => segment_distance(a.start, a.end, b.start, b.end) - a.radius - b.radius,
     }
+}
+/// The edges of a ring, the one from its last point back to its first included.
+fn ring_edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| (*a, *b))
+}
+/// Whether `point` lies inside the closed ring.
+fn in_ring(point: Point, ring: &[Point]) -> bool {
+    ring_edges(ring).fold(false, |within, (a, b)| {
+        let crosses = (a.y > point.y) != (b.y > point.y)
+            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x;
+        within != crosses
+    })
+}
+/// Distance between the copper of a pour piece with knockouts and `other`,
+/// negative or zero when they meet.
+fn pour_gap(outline: &[Point], pour: &Copper, other: &Copper) -> f64 {
+    let on_copper =
+        |p: Point| in_ring(p, outline) && !pour.cutouts.iter().any(|hole| in_ring(p, hole));
+    let rings = || std::iter::once(outline).chain(pour.cutouts.iter().map(Vec::as_slice));
+    // Copper that starts inside a knockout can only meet the pour at the edge of
+    // that knockout, so the other rings need no measuring. Copper that reaches
+    // out of the knockout crosses that same edge.
+    let first = match &other.outline {
+        Some(points) => points.first().copied(),
+        None => Some(other.start),
+    };
+    let around = first
+        .and_then(|p| pour.cutouts.iter().find(|hole| in_ring(p, hole)))
+        .map(Vec::as_slice);
+    let near = || {
+        around
+            .into_iter()
+            .chain(rings().filter(move |_| around.is_none()))
+    };
+    // The smallest distance from any of those edges to the segment `a` to `b`.
+    let nearest = |a: Point, b: Point, best: f64| {
+        near().flat_map(ring_edges).fold(best, |best, (c, d)| {
+            // An edge whose box is already further off than the best cannot win.
+            let apart = (c.x.min(d.x) - a.x.max(b.x))
+                .max(a.x.min(b.x) - c.x.max(d.x))
+                .max(c.y.min(d.y) - a.y.max(b.y))
+                .max(a.y.min(b.y) - c.y.max(d.y));
+            if apart >= best {
+                best
+            } else {
+                best.min(segment_distance(c, d, a, b))
+            }
+        })
+    };
+    let Some(points) = &other.outline else {
+        let middle = Point::new(
+            (other.start.x + other.end.x) / 2.0,
+            (other.start.y + other.end.y) / 2.0,
+        );
+        let met = around.is_none() && [other.start, middle, other.end].into_iter().any(on_copper);
+        let centre = if met {
+            0.0
+        } else {
+            nearest(other.start, other.end, f64::INFINITY)
+        };
+        return centre - other.radius - pour.outline_error;
+    };
+    let errors = pour.outline_error + other.outline_error;
+    let on_other =
+        |p: Point| in_ring(p, points) && !other.cutouts.iter().any(|hole| in_ring(p, hole));
+    if points.iter().any(|p| on_copper(*p)) || near().flatten().any(|p| on_other(*p)) {
+        return -errors;
+    }
+    let others = std::iter::once(points.as_slice()).chain(other.cutouts.iter().map(Vec::as_slice));
+    others
+        .flat_map(ring_edges)
+        .fold(f64::INFINITY, |best, (a, b)| nearest(a, b, best))
+        - errors
 }
 fn inside(point: Point, points: &[Point]) -> bool {
     let mut result = false;
@@ -2092,6 +2206,30 @@ fn panel_findings(project: &Project) -> Vec<Finding> {
     result
 }
 
+/// True when `item` is the back-drill routing keep-out on a drilled-out layer.
+fn is_backdrill_keepout(project: &Project, item: &Copper) -> bool {
+    if item.pad || item.bridge.is_some() || item.outline.is_some() {
+        return false;
+    }
+    let Some(via) = project.board.vias.iter().find(|v| v.id == item.id) else {
+        return false;
+    };
+    if project.via_conducting_layers(via).contains(&item.layer) {
+        return false;
+    }
+    let Some(spec) = project.effective_backdrill(via) else {
+        return false;
+    };
+    project.backdrilled_layers(via, &spec).contains(&item.layer)
+}
+
+/// Poured copper may cover a back-drilled via land in fabrication; do not
+/// report a short against the DRC keep-out that only guards routing.
+fn skip_backdrill_pour_pair(project: &Project, a: &Copper, b: &Copper) -> bool {
+    let pour = |c: &Copper| c.outline.is_some() && !c.pad;
+    (pour(a) && is_backdrill_keepout(project, b)) || (pour(b) && is_backdrill_keepout(project, a))
+}
+
 /// Clearance, board edge and cutout findings for the copper in `items`. When
 /// `only` is set, just the findings that involve one of those object ids.
 fn copper_findings(
@@ -2115,6 +2253,9 @@ fn copper_findings(
             if a.bridge.is_some() && a.bridge == b.bridge {
                 // A declared net tie's own pads touch on purpose; the pair is
                 // the bridge, never a short.
+                continue;
+            }
+            if skip_backdrill_pour_pair(project, a, b) {
                 continue;
             }
             if (a.net != b.net || a.net == 0) && a.layer == b.layer {
@@ -2524,9 +2665,7 @@ pub fn drc(project: &Project) -> Vec<Finding> {
             });
         }
     }
-    if testpoint::probe_check_requested(project) {
-        result.extend(testpoint::coverage_findings(project));
-    }
+    result.extend(testpoint::coverage_findings(project));
     result.extend(testpoint::ground_findings(project));
     result.extend(testpoint::expected_reading_format_findings(project));
     if !project.rule_disabled("net_too_long") {
@@ -7035,6 +7174,10 @@ mod tests {
     fn a_back_drilled_via_under_a_foreign_filled_inner_pour_reports_no_short() -> Result<(), String>
     {
         let mut p = six_layer_project();
+        p.board.rules = Some(pcbcraft_doc::FabRules {
+            remove_unused_inner_pads: Some(false),
+            ..Default::default()
+        });
         p.board.width = 40.0;
         p.board.height = 40.0;
         let via_id = 30;
@@ -7072,7 +7215,9 @@ mod tests {
         p.validate()?;
         let items = copper(&p);
         assert!(
-            !items.iter().any(|c| c.id == via_id && c.layer == plane),
+            !items
+                .iter()
+                .any(|c| c.id == via_id && c.layer == plane && c.pad),
             "a back-drilled layer should not get via rule copper"
         );
         let findings = drc(&p);
@@ -7729,6 +7874,46 @@ mod pour_tests {
             hole: None,
             cutouts,
         }
+    }
+
+    #[test]
+    fn spacing_to_a_pour_is_measured_around_its_knockouts() {
+        let square = |from: f64, to: f64| {
+            vec![
+                Point::new(from, from),
+                Point::new(to, from),
+                Point::new(to, to),
+                Point::new(from, to),
+            ]
+        };
+        let pour = solid_zone_copper(square(0.0, 20.0), vec![square(8.0, 12.0)]);
+        let dot = |x: f64| Copper {
+            id: 11,
+            net: 2,
+            start: Point::new(x, 10.0),
+            end: Point::new(x, 10.0),
+            radius: 0.5,
+            contact_radius: 0.5,
+            conservative: false,
+            outline: None,
+            outline_error: 0.0,
+            layer: Layer::Front,
+            pad: false,
+            clearance: None,
+            bridge: None,
+            hole: None,
+            cutouts: vec![],
+        };
+        assert!((gap(&pour, &dot(10.0)) - 1.5).abs() < 1e-9, "centred");
+        assert!((gap(&dot(11.4), &pour) - 0.1).abs() < 1e-9, "near an edge");
+        assert!(gap(&pour, &dot(4.0)) < 0.0, "on the copper");
+        let pad = |from: f64, to: f64| Copper {
+            outline: Some(square(from, to)),
+            radius: 0.0,
+            ..dot(10.0)
+        };
+        assert!((gap(&pour, &pad(9.0, 11.0)) - 1.0).abs() < 1e-9, "a pad");
+        assert!(gap(&pour, &pad(7.0, 9.0)) <= 0.0, "a pad over the edge");
     }
 
     #[test]

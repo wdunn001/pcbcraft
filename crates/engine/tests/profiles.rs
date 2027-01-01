@@ -1,3 +1,4 @@
+use pcbcraft_doc::MAX_EMBEDDED_TOML;
 use pcbcraft_engine::{Command, Error, Session, user_config::UserConfig};
 use pcbcraft_io::{interface_profile_from_toml, interface_profile_to_toml};
 use serde_json::{Value, json};
@@ -22,6 +23,22 @@ name = "Lab"
 clearance = 0.2
 width = 0.2
 patterns = ["LAB_*"]
+"#;
+
+const TX_PAIR_PROFILE: &str = r#"
+schema = 1
+
+[profile]
+id = "lab-test-tx-pair"
+name = "Lab TX pair"
+category = "test"
+summary = "Differential pair with short leg names for prefix matching tests."
+
+[[pair]]
+name = "TX"
+net_p = "TXP"
+net_n = "TXN"
+gap = 0.2
 "#;
 
 fn missing() -> Error {
@@ -422,6 +439,68 @@ fn profile_apply_limits_override_is_one_undo_step() -> Result<(), Error> {
 }
 
 #[test]
+fn prefixed_nets_and_nets_override_show_pair_in_preview() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    let plan = s.profile_preview(&json!({
+        "id": "lab-test-tx-pair",
+        "nets_override": ["BUS_TXP", "BUS_TXN"],
+    }))?;
+    let pairs = plan["pairs"].as_array().ok_or_else(missing)?;
+    assert_eq!(
+        pairs.len(),
+        1,
+        "prefixed board nets still preview the TX differential pair"
+    );
+    assert!(
+        pairs[0]["missing"].as_array().is_some_and(|m| m.is_empty()),
+        "both prefixed legs resolve on the board"
+    );
+    Ok(())
+}
+
+#[test]
+fn prefixed_nets_and_nets_override_create_pair_on_apply() -> Result<(), Error> {
+    let mut s = Session::default();
+    s.execute("rules.profile_add", json!({"toml": TX_PAIR_PROFILE}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXP"}), None)?;
+    s.execute("net.create", json!({"name":"BUS_TXN"}), None)?;
+    s.execute(
+        "rules.profile_apply",
+        json!({
+            "id": "lab-test-tx-pair",
+            "nets_override": ["BUS_TXP", "BUS_TXN"],
+        }),
+        None,
+    )?;
+    assert_eq!(
+        s.project.board.diff_pairs.len(),
+        1,
+        "apply must create the pair when legs match prefixed net names"
+    );
+    let txp = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXP")
+        .ok_or_else(missing)?
+        .id;
+    let txn = s
+        .project
+        .nets
+        .iter()
+        .find(|n| n.name == "BUS_TXN")
+        .ok_or_else(missing)?
+        .id;
+    let pair = &s.project.board.diff_pairs[0];
+    assert_eq!(pair.net_p, txp);
+    assert_eq!(pair.net_n, txn);
+    Ok(())
+}
+
+#[test]
 fn profile_preview_lists_usb_dp_pair_when_only_aliases_exist() -> Result<(), Error> {
     let mut s = Session::default();
     s.execute("net.create", json!({"name":"USB_DP"}), None)?;
@@ -741,6 +820,41 @@ fn adding_a_duplicate_collection_is_refused() -> Result<(), Error> {
         err.to_string().contains("already"),
         "unexpected error: {err}"
     );
+    Ok(())
+}
+
+#[test]
+fn profile_add_stated_limit_matches_library_validation() -> Result<(), Error> {
+    let spec = pcbcraft_engine::commands()
+        .into_iter()
+        .find(|c| c.id == "rules.profile_add")
+        .ok_or_else(|| Error::Invalid("rules.profile_add missing from catalog".into()))?;
+    let max = spec.input_schema["properties"]["toml"]["maxLength"]
+        .as_u64()
+        .ok_or_else(|| Error::Invalid("toml maxLength missing from schema".into()))?;
+    if max as usize != MAX_EMBEDDED_TOML {
+        return Err(Error::Invalid(format!(
+            "schema maxLength {max} does not match MAX_EMBEDDED_TOML {MAX_EMBEDDED_TOML}"
+        )));
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_profile_add_text_is_refused_before_parse() -> Result<(), Error> {
+    let mut s = Session::default();
+    let before = s.project.library.interface_profiles.len();
+    let huge = "x".repeat(MAX_EMBEDDED_TOML + 1);
+    let err = match s.execute("rules.profile_add", json!({"toml": huge}), None) {
+        Ok(_) => return Err(Error::Invalid("oversized profile should fail".into())),
+        Err(e) => e,
+    };
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&MAX_EMBEDDED_TOML.to_string()),
+        "unexpected error: {msg}"
+    );
+    assert_eq!(s.project.library.interface_profiles.len(), before);
     Ok(())
 }
 

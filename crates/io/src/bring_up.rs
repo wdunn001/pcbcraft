@@ -580,6 +580,69 @@ mod tests {
         p
     }
 
+    fn divider_with_600r_inductor_on_vin_to_mid() -> Project {
+        let mut p = divider_with_source();
+        p.components.retain(|c| c.reference != "R1");
+        p.components.push(Component {
+            id: 15,
+            reference: "L1".into(),
+            value: "600R".into(),
+            kind: "inductor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![
+                Pin {
+                    number: "1".into(),
+                    name: "1".into(),
+                    offset: Point::default(),
+                    net: Some(3),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+                Pin {
+                    number: "2".into(),
+                    name: "2".into(),
+                    offset: Point::default(),
+                    net: Some(2),
+                    electrical_type: "passive".into(),
+                    direction: None,
+                    unit: 1,
+                    appearances: Default::default(),
+                },
+            ],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "L".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    #[test]
+    fn dc_readouts_still_solve_when_an_inductor_value_is_600r() -> Result<(), String> {
+        let p = divider_with_600r_inductor_on_vin_to_mid();
+        p.validate()?;
+        let csv = bring_up_plan_csv(&p)?;
+        assert!(
+            csv.contains("rail,VIN,10.000,dc solution,"),
+            "VIN keeps dc solution volts with a 600R inductor: {csv}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn ferrite_without_readable_l_bring_up_matches_si_dc_volts() -> Result<(), String> {
         let p = crate::schematic_sim::ferrite_divider_project();

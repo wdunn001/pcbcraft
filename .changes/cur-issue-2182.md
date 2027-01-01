@@ -3,6 +3,6 @@ type: fix
 area: rules
 issues: [2182]
 user_visible: true
-docs: [docs/guide/en/reference/checks.md]
-summary: The layer change check now has a catalog title instead of fallback text.
+docs: n/a: only the release note summary wording changes; the checks reference already lists check.layer_change
+summary: The English layer change title is still Layer change; other languages can show a translated title from the check.layer_change catalog entry.
 ---

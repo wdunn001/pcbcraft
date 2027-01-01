@@ -368,8 +368,8 @@ pub use spice_netlist::{TranCard, spice_number, write_spice_netlist};
 /// # Dependencies
 /// - crates/io/src/spice_raw.rs
 pub use spice_raw::{
-    MAX_HEADER_LINES, MAX_POINTS, MAX_RAW_BYTES, MAX_VARIABLES, SpiceRawPlot, SpiceRawSample,
-    SpiceRawVariable, read_spice_raw,
+    MAX_HEADER_LINES, MAX_POINTS, MAX_QUOTED_ERROR_LINE_BYTES, MAX_RAW_BYTES, MAX_VARIABLES,
+    SpiceRawPlot, SpiceRawSample, SpiceRawVariable, read_spice_raw,
 };
 pub use starter_models::{cache_subdir, materialize, resolve_path};
 pub use stencil::{
@@ -434,18 +434,23 @@ pub fn load_text_for_open(text: &str) -> Result<Project, String> {
     Ok(project)
 }
 /// Read a text file at the given path, enforcing the 8 MiB size limit.
+/// # Rules
+/// - Reads raw bytes up to the limit plus one, rejects by byte length, then checks UTF-8.
+///
 /// # Do not
 /// - Call with paths to binary files
 pub fn read_text(path: &Path) -> Result<String, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if text.len() as u64 > MAX_FILE_BYTES {
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err("project exceeds 8 MiB".into());
     }
-    Ok(text)
+    std::str::from_utf8(&bytes)
+        .map(|text| text.to_owned())
+        .map_err(|e| e.to_string())
 }
 /// Read a binary file at the given path, enforcing the 8 MiB size limit.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
@@ -485,9 +490,9 @@ pub fn atomic_write(_path: &Path, _bytes: &[u8]) -> Result<(), String> {
 }
 /// Save a project to a JSON file at the given path.
 ///
-/// When `previous_path` names another file and the new path sits in a different folder, the
-/// `companion-cad` tree beside the old design is copied beside the new one so folder-relative
-/// companion model paths keep working.
+/// When `previous_path` names another file and the new path sits in a different folder, each
+/// referenced companion model file and its STEP sidecars are copied beside the new design so
+/// folder-relative companion model paths keep working.
 /// # Rules
 /// - Validates the project before saving
 /// - Uses atomic write to prevent corruption
@@ -864,8 +869,9 @@ pub fn archive_project(bytes: &[u8]) -> Result<Project, String> {
     }
     let design = design.ok_or_else(|| "archive holds no design.json".to_string())?;
     let text = std::str::from_utf8(design).map_err(|_| "design.json is not UTF-8".to_string())?;
-    let project =
+    let mut project =
         migrate::parse_project(text).map_err(|e| format!("design.json is invalid: {e}"))?;
+    project.prune_variant_component_refs();
     project
         .validate()
         .map_err(|e| format!("archived design is invalid: {e}"))?;
@@ -1903,6 +1909,7 @@ pub fn hpgl_plot(p: &Project, view: &str) -> Result<String, String> {
 /// dependency.
 pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     p.validate()?;
+    fab_layers::ensure_odb_features_stems_distinct(p)?;
     const MAX_FEATURES: usize = 100_000;
     const MAX_SYMBOLS: usize = 256;
     const MAX_COMPONENTS: usize = 5_000;
@@ -2190,6 +2197,22 @@ pub fn odb_package(p: &Project) -> Result<Vec<u8>, String> {
     for v in &p.board.vias {
         let name = symbol(format!("C{}", um(v.diameter)), v.diameter, v.diameter, true)?;
         for layer in p.via_span_layers(v) {
+            if !p.via_conducting_layers(v).contains(&layer) {
+                continue;
+            }
+            if p.remove_unused_inner_pads_enabled()
+                && !p.copper_layer_is_end(layer)
+                && !pcbcraft_doc::fill::plated_item_connected_on_layer(
+                    p,
+                    v.net,
+                    v.position,
+                    v.diameter / 2.0,
+                    layer,
+                    pcbcraft_doc::fill::PlatedConnectKind::Via,
+                )
+            {
+                continue;
+            }
             let flip = fab_layers::copper_mirror_for_fabrication(p, layer);
             let file = copper_feat(&mut copper_feats, p, layer)?;
             file.symbol(&name, mirror(v.position.x, flip), v.position.y, 0.0)?;
@@ -4678,6 +4701,22 @@ fn gerber_files_core(
         let d = (v.diameter * 1_000.0).round() as u64;
         let ap = Ap::Via(d.max(1));
         for layer in p.via_span_layers(v) {
+            if !p.via_conducting_layers(v).contains(&layer) {
+                continue;
+            }
+            if p.remove_unused_inner_pads_enabled()
+                && !p.copper_layer_is_end(layer)
+                && !pcbcraft_doc::fill::plated_item_connected_on_layer(
+                    p,
+                    v.net,
+                    v.position,
+                    v.diameter / 2.0,
+                    layer,
+                    pcbcraft_doc::fill::PlatedConnectKind::Via,
+                )
+            {
+                continue;
+            }
             let index = usize::from(layer.index()).min(bottom);
             let code = copper[index].code(ap.clone())?;
             copper[index].flash(code, v.position.x, v.position.y)?;
@@ -4819,6 +4858,8 @@ fn gerber_files_core(
     for (name, text) in assembly_profiles::gerber_component_layers(p, None)? {
         files.insert(name, text);
     }
+    let stack_masks = gerber_fidelity::mask_stack_gerber_files_at(p, creation)?;
+    let skip_fab_masks = gerber_fidelity::fab_soldermask_keys_superseded_by_stack(p);
     let extras = fab_export::gerber_files_at(p, creation)?;
     for key in [
         "pcb-F.Mask.gbr",
@@ -4829,6 +4870,9 @@ fn gerber_files_core(
         "pcb-NPTH.drl",
         "pcb-Rout.drl",
     ] {
+        if skip_fab_masks.contains(&key) {
+            continue;
+        }
         if let Some(text) = extras.get(key) {
             files.insert(key.to_string(), text.clone());
         }
@@ -4844,7 +4888,7 @@ fn gerber_files_core(
     if !files.contains_key("pcb-Plated.drl") {
         files.insert("pcb-Plated.drl".into(), plated_drill);
     }
-    for (name, text) in gerber_fidelity::mask_stack_gerber_files_at(p, creation)? {
+    for (name, text) in stack_masks {
         files.insert(name, text);
     }
     if gerber_fidelity::board_needs_viafill(p) {
@@ -5221,15 +5265,7 @@ pub fn bom_rows_grouped(
         let mpn = c.bom_value("MPN");
         let distributor_pn = c.bom_value("Distributor PN");
         let property_values: Vec<String> = keys.iter().map(|key| c.bom_value(key)).collect();
-        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id))
-            || c.fields.iter().any(|f| {
-                let name = f.key.to_lowercase();
-                (name == "dnp" || name == "exclude from bom")
-                    && matches!(
-                        f.value.trim().to_lowercase().as_str(),
-                        "yes" | "y" | "true" | "x" | "dnp" | "1"
-                    )
-            });
+        let is_dnp = variant.is_some_and(|v| v.dnp.contains(&c.id)) || c.field_marks_left_off();
         let apart = if group {
             if is_dnp {
                 variant
@@ -6346,7 +6382,10 @@ pub fn stackup_text(p: &Project) -> Result<String, String> {
             let label = fab_layers::copper_fabrication_label(p, layer);
             let name = p.layer_name(layer);
             let function = fab_layers::copper_gerber_file_function(p, layer);
-            out.push_str(&format!("{position},{label},{name},{function}\n"));
+            out.push_str(&format!(
+                "{position},{label},{name},{}\n",
+                csv_cell(&function)
+            ));
         }
     }
     if let Some(m) = &p.board.machining {
@@ -10647,6 +10686,85 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn oversized_non_ascii_temp_path(suffix: &str) -> Result<std::path::PathBuf, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "pcbcraft-io-oversized-{suffix}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("payload.txt"))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_oversized_file_with_split_multibyte(path: &Path) -> Result<(), String> {
+        let mut bytes = vec![b'a'; MAX_FILE_BYTES as usize - 1];
+        bytes.extend_from_slice(&[0xe2, 0x82, 0xac]);
+        bytes.push(b'z');
+        std::fs::write(path, &bytes).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn oversized_non_ascii_cut_returns_size_limit_not_utf8() -> Result<(), String> {
+        let path = oversized_non_ascii_temp_path("limit")?;
+        write_oversized_file_with_split_multibyte(&path)?;
+        let err = read_text(&path).err().ok_or("oversized file should fail")?;
+        assert_eq!(
+            err, "project exceeds 8 MiB",
+            "size limit must win over UTF-8 decode: {err}"
+        );
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn within_limit_invalid_utf8_still_returns_utf8_error() -> Result<(), String> {
+        let path = oversized_non_ascii_temp_path("utf8")?;
+        std::fs::write(&path, [0xff, 0xfe]).map_err(|e| e.to_string())?;
+        let err = read_text(&path).err().ok_or("invalid UTF-8 should fail")?;
+        assert_ne!(
+            err, "project exceeds 8 MiB",
+            "small invalid UTF-8 is not a size error: {err}"
+        );
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn oversized_multi_byte_across_cut_is_regression_covered() -> Result<(), String> {
+        use std::io::Read;
+        let path = oversized_non_ascii_temp_path("split")?;
+        write_oversized_file_with_split_multibyte(&path)?;
+        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut probe = Vec::new();
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut probe)
+            .map_err(|e| e.to_string())?;
+        assert!(
+            std::str::from_utf8(&probe).is_err(),
+            "the limit-plus-one cut should split a multibyte character"
+        );
+        let err = read_text(&path)
+            .err()
+            .ok_or("oversized split multibyte file should fail")?;
+        assert_eq!(err, "project exceeds 8 MiB", "got: {err}");
+        let parent = path
+            .parent()
+            .ok_or("temp path should have a parent directory")?;
+        let _ = std::fs::remove_dir_all(parent);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn read_bytes_round_trips_binary_data() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("pcbcraft-io-bytes-{}", std::process::id()));
@@ -11546,6 +11664,17 @@ mod tests {
             in1.contains(".Line 0.250000"),
             "the inner plane track is written in the in1_cu feature file"
         );
+        for other in ["f_cu", "in2_cu", "b_cu"] {
+            let text = String::from_utf8(
+                stored_zip_entry(&package, &format!("{prefix}/features/{other}"))
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|_| format!("{other} features are not UTF-8"))?;
+            assert!(
+                !text.contains(".Line 0.250000"),
+                "the inner plane track must only appear in the in1_cu feature file, not {other}"
+            );
+        }
         Ok(())
     }
 
@@ -11683,6 +11812,101 @@ mod tests {
     }
 
     #[test]
+    fn odb_package_places_back_mounted_surface_pads_on_bottom_copper_only() -> Result<(), String> {
+        let smd_pad = pcbcraft_doc::Pad {
+            number: "1".into(),
+            offset: Point::new(0.0, 0.0),
+            diameter: 1.0,
+            net: None,
+            castellated: None,
+            geometry: Some(pcbcraft_library::FootprintPad {
+                number: "1".into(),
+                pad_type: "smd".into(),
+                shape: "rect".into(),
+                position: Point::new(0.0, 0.0),
+                rotation: 0.0,
+                size: Point::new(1.0, 1.0),
+                layers: vec!["F.Cu".into()],
+                drill: None,
+                roundrect_ratio: None,
+                chamfer: None,
+                polygon: vec![],
+                raw_source: String::new(),
+            }),
+        };
+        let mut project = Project::default();
+        project.components.push(pcbcraft_doc::Component {
+            id: 1,
+            reference: "U1".into(),
+            value: "part".into(),
+            kind: "ic".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![],
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sheet: Default::default(),
+            sourcing: Default::default(),
+        });
+        project.board.footprints.push(pcbcraft_doc::Footprint {
+            id: 2,
+            component: 1,
+            position: Point::new(5.0, 5.0),
+            rotation: 0.0,
+            locked: None,
+            side: Some(pcbcraft_doc::Layer::Back),
+            pads: vec![smd_pad],
+            preserved: Default::default(),
+        });
+        crate::test_support::embed_pad_geometry(&mut project);
+        project.validate()?;
+        let package = odb_package(&project)?;
+        validate_odb_package(&package)?;
+        let names = stored_zip_entry_names(&package)?;
+        let prefix = names[0]
+            .split('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .ok_or("ODB package has no job folder")?;
+        let top = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/top"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "top copper features are not UTF-8")?;
+        let bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/features/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom copper features are not UTF-8")?;
+        let comps_bottom = String::from_utf8(
+            stored_zip_entry(&package, &format!("{prefix}/components/bottom"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "bottom components file is not UTF-8")?;
+        assert!(
+            bottom.contains(".Symbol S1000x1000"),
+            "the back-mounted pad lands in bottom copper features"
+        );
+        assert!(
+            !top.contains(".Symbol S1000x1000"),
+            "top copper must not plot a back-mounted surface pad"
+        );
+        assert!(
+            comps_bottom.contains(".Component \"U1\""),
+            "back-mounted parts list under components/bottom"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn four_layer_ipc2581_lists_copper_layers_and_stackup_section() -> Result<(), String> {
         let project = four_layer_sig_gnd_fixture()?;
         let ipc = ipc2581_text(&project)?;
@@ -11703,8 +11927,8 @@ mod tests {
         let project = four_layer_sig_gnd_fixture()?;
         let stackup = stackup_text(&project)?;
         assert!(stackup.contains("POSITION,LABEL,NAME,GERBER_FUNCTION"));
-        assert!(stackup.contains("2,Inner 1,In1.Cu,Copper,L2,Inr,Plane"));
-        assert!(stackup.contains("4,Bottom,B.Cu,Copper,L4,Bot"));
+        assert!(stackup.contains("2,Inner 1,In1.Cu,\"Copper,L2,Inr,Plane\""));
+        assert!(stackup.contains("4,Bottom,B.Cu,\"Copper,L4,Bot\""));
         Ok(())
     }
 
