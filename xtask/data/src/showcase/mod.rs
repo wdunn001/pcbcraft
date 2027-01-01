@@ -523,7 +523,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
     // Loading a file adopts free-form MPN and manufacturer fields into the typed record and
     // records one output per output job entry, so the generated project already holds both and
     // a save, load and save round trip is stable.
-    pcbcraft_io::migrate_loaded_project(&mut g.s.project)?;
+    pcbcraft_io::migrate_loaded_project(&mut g.s.project, None)?;
     Ok(())
 }
 

@@ -62,8 +62,41 @@ impl Default for PolarCapState {
     }
 }
 
-fn decades() -> std::ops::RangeInclusive<i32> {
-    -9..=-3
+/// Largest chip tantalum capacitance listed in the dock (cases A to D, typical catalog).
+const TANTALUM_DOCK_MAX_F: f64 = 470e-6;
+
+/// Capacitance decades offered on the value row for one polar capacitor kind.
+fn decades(kind: PolarCapKind) -> std::ops::RangeInclusive<i32> {
+    match kind {
+        PolarCapKind::Electrolytic => -9..=-3,
+        PolarCapKind::Tantalum => -9..=-4,
+    }
+}
+
+/// Whether a capacitance appears on the value row for one polar capacitor kind.
+fn value_row_offers(kind: PolarCapKind, value_f: f64) -> bool {
+    match kind {
+        PolarCapKind::Electrolytic => true,
+        PolarCapKind::Tantalum => value_f <= TANTALUM_DOCK_MAX_F,
+    }
+}
+
+/// Every selectable capacitance for a kind across series and decades.
+#[cfg(test)]
+fn offered_capacitances(kind: PolarCapKind) -> Vec<f64> {
+    let mut out = Vec::new();
+    for exp in decades(kind) {
+        for (series, _) in SERIES {
+            for v in decade_values(series, exp) {
+                if value_row_offers(kind, v) {
+                    out.push(v);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.total_cmp(b));
+    out.dedup_by(|a, b| (*a / *b - 1.0).abs() < 1e-9);
+    out
 }
 
 fn query_has_cap_word(q: &str) -> bool {
@@ -250,7 +283,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.range")).color(muted));
-                for exp in decades() {
+                for exp in decades(kind) {
                     let low = 10f64.powi(exp);
                     let text = value_text(PassiveKind::Capacitor, low);
                     let tip = t!(
@@ -266,6 +299,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.passive.value_label")).color(muted));
                 for v in decade_values(state.series, state.exp) {
+                    if !value_row_offers(kind, v) {
+                        continue;
+                    }
                     let text = value_text(PassiveKind::Capacitor, v);
                     let tip = t!("library.dock.passive.value.tip", value = text);
                     let on = (state.value / v - 1.0).abs() < 1e-9;
@@ -514,6 +550,71 @@ mod tests {
         assert_eq!(found.len(), 2, "10uF cap");
         assert!(found.contains(&PolarCapKind::Electrolytic));
         assert!(found.contains(&PolarCapKind::Tantalum));
+    }
+
+    #[test]
+    fn each_capacitor_kind_has_its_own_value_range_in_the_dock() {
+        let electrolytic = decades(PolarCapKind::Electrolytic);
+        let tantalum = decades(PolarCapKind::Tantalum);
+        assert_ne!(*electrolytic.end(), *tantalum.end());
+        assert!(electrolytic.contains(&-3));
+        assert!(tantalum.contains(&-4));
+        assert!(!tantalum.contains(&-3));
+    }
+
+    #[test]
+    fn tantalum_card_does_not_offer_unrealistic_values_for_cases_a_to_d() {
+        let values = offered_capacitances(PolarCapKind::Tantalum);
+        let hundred_uf = 1e-4;
+        assert!(
+            values.iter().any(|v| (*v / hundred_uf - 1.0).abs() < 1e-9),
+            "tantalum should list 100 uF"
+        );
+        assert!(
+            values.iter().all(|v| *v <= TANTALUM_DOCK_MAX_F + 1e-12),
+            "tantalum must not list above the dock maximum"
+        );
+        assert!(
+            values.iter().all(|v| *v < 1e-3),
+            "tantalum must stay below 1000 uF"
+        );
+        let five_sixty_uf = 560e-6;
+        assert!(
+            !values
+                .iter()
+                .any(|v| (*v / five_sixty_uf - 1.0).abs() < 1e-9),
+            "tantalum must not list E12 values above the dock maximum"
+        );
+    }
+
+    #[test]
+    fn electrolytic_card_still_offers_1000_uf_and_up() {
+        let values = offered_capacitances(PolarCapKind::Electrolytic);
+        let thousand_uf = 1e-3;
+        assert!(
+            values.iter().any(|v| (*v / thousand_uf - 1.0).abs() < 1e-9),
+            "electrolytic should list 1000 uF"
+        );
+        assert!(
+            values.iter().any(|v| *v > thousand_uf),
+            "electrolytic should list values above 1000 uF"
+        );
+    }
+
+    #[test]
+    fn offered_capacitance_range_is_checked_for_each_kind() {
+        for kind in [PolarCapKind::Electrolytic, PolarCapKind::Tantalum] {
+            let list = offered_capacitances(kind);
+            assert!(!list.is_empty(), "{kind:?} should offer values");
+            for exp in decades(kind) {
+                let low = 10f64.powi(exp);
+                let high = low * 10.0;
+                assert!(
+                    list.iter().any(|v| *v >= low && *v < high),
+                    "{kind:?} should offer a value in decade 10^{exp}"
+                );
+            }
+        }
     }
 
     #[test]

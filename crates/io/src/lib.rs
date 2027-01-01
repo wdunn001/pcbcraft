@@ -429,8 +429,9 @@ pub fn load_for_open(path: &Path) -> Result<Project, String> {
 pub fn load_text_for_open(text: &str) -> Result<Project, String> {
     // The document model reads copper layer names against the stackup itself
     // (legacy files without the naming marker keep their index-derived names).
+    let source_version = migrate::file_version_in_json(text)?;
     let mut project = migrate::parse_project(text)?;
-    migrate_loaded_project(&mut project)?;
+    migrate_loaded_project(&mut project, Some(source_version))?;
     Ok(project)
 }
 /// Read a text file at the given path, enforcing the 8 MiB size limit.
@@ -585,9 +586,7 @@ pub fn open_document(bytes: &[u8], filename_hint: &str) -> Result<OpenKind, Stri
             return Ok(OpenKind::Symbols(symbols));
         }
         "zip" => {
-            let mut project = archive_project(bytes)?;
-            migrate_loaded_project(&mut project)?;
-            project.validate()?;
+            let project = archive_project(bytes)?;
             return Ok(OpenKind::Project(Box::new(project)));
         }
         _ => {}
@@ -600,16 +599,16 @@ pub fn open_document(bytes: &[u8], filename_hint: &str) -> Result<OpenKind, Stri
             file.library.validate()?;
             return Ok(OpenKind::Library(Box::new(file.library)));
         }
-        if let Ok(mut project) = migrate::parse_project(text)
-            && migrate_loaded_project(&mut project).is_ok()
+        if let Ok(source_version) = migrate::file_version_in_json(text)
+            && let Ok(mut project) = migrate::parse_project(text)
+            && migrate_loaded_project(&mut project, Some(source_version)).is_ok()
             && project.validate().is_ok()
         {
             return Ok(OpenKind::Project(Box::new(project)));
         }
     }
     if bytes.starts_with(b"PK\x03\x04")
-        && let Ok(mut project) = archive_project(bytes)
-        && migrate_loaded_project(&mut project).is_ok()
+        && let Ok(project) = archive_project(bytes)
         && project.validate().is_ok()
     {
         return Ok(OpenKind::Project(Box::new(project)));
@@ -869,9 +868,13 @@ pub fn archive_project(bytes: &[u8]) -> Result<Project, String> {
     }
     let design = design.ok_or_else(|| "archive holds no design.json".to_string())?;
     let text = std::str::from_utf8(design).map_err(|_| "design.json is not UTF-8".to_string())?;
+    let source_version =
+        migrate::file_version_in_json(text).map_err(|e| format!("design.json is invalid: {e}"))?;
     let mut project =
         migrate::parse_project(text).map_err(|e| format!("design.json is invalid: {e}"))?;
-    project.prune_variant_component_refs();
+    // This also drops stale variant entries, which validation would refuse.
+    migrate_loaded_project(&mut project, Some(source_version))
+        .map_err(|e| format!("design.json is invalid: {e}"))?;
     project
         .validate()
         .map_err(|e| format!("archived design is invalid: {e}"))?;

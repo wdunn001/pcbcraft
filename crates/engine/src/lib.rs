@@ -44863,6 +44863,7 @@ mod tests {
         }];
         let tmp = output_job_temp("legacy-pdf-fab")?;
         let path = tmp.path().join("project.json");
+        project.version = 3;
         pcbcraft_io::save(&project, &path).map_err(Error::Invalid)?;
         let loaded = pcbcraft_io::load(&path).map_err(Error::Invalid)?;
         assert_eq!(
@@ -50760,7 +50761,7 @@ mod tests {
         let text = serde_json::to_string(&s.project).map_err(|e| Error::Invalid(e.to_string()))?;
         let mut back: pcbcraft_doc::Project =
             serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))?;
-        pcbcraft_io::migrate_loaded_project(&mut back).map_err(Error::Invalid)?;
+        pcbcraft_io::migrate_loaded_project(&mut back, None).map_err(Error::Invalid)?;
         assert_eq!(back.rivet_via_size(), Some((1.8, 0.95)));
         assert!(back.machine_profiles[0].laser.via_rivet.is_none());
         Ok(())

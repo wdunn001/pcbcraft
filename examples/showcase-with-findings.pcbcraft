@@ -43672,6 +43672,6 @@
       "note": "No sensors fitted; the input capacitor drops to a smaller package."
     }
   ],
-  "version": 4,
+  "version": 5,
   "wires": []
 }

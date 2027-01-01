@@ -2265,7 +2265,7 @@ pub struct Layer(u8);
 
 /// The design file format version this build writes. The migration chain in
 /// the io crate reads older ones up to this.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// Maximum copper layers the document model supports.
 pub const MAX_COPPER_LAYERS: u8 = 32;
@@ -3251,12 +3251,16 @@ impl Project {
     ///   other kinds are untouched.
     /// - A record whose path was edited away from `board.pdf` stays `fab_drawing`
     ///   and does not stand in for `pdf`.
+    /// - Intentional records on format 5 files are preserved; readers call this
+    ///   only when the file still records format 4 or older.
     ///
     /// # Dependencies
+    /// - `crates/io/src/migrate.rs` `parse_project` calls this on load.
     /// - `crates/io/src/generate.rs` `migrate_loaded_project` calls this on load.
     ///
     /// # Do not
     /// - Rewrite records the user attached to a `fab_drawing` job kind alone.
+    /// - Run on a format 5 file.
     pub fn migrate_legacy_pdf_fab_drawing_artifacts(&mut self) {
         let pdf_jobs: std::collections::HashSet<String> = self
             .output_jobs

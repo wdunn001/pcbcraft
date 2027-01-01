@@ -1,6 +1,6 @@
 {
   "format": "pcbcraft",
-  "version": 4,
+  "version": 5,
   "layer_naming": "stackup",
   "name": "LED indicator",
   "unit": "mm",
