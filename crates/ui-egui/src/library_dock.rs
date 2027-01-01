@@ -2961,6 +2961,9 @@ impl App {
                 action = Some(CardAction::Arm);
             }
         }
+        if let Some(pill) = record_badge_pill {
+            over_button |= ui.rect_contains_pointer(pill);
+        }
         if !over_button {
             let row = response.clone();
             let _ = match card {

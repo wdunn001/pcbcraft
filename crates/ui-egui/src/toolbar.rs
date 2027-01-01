@@ -80,15 +80,6 @@ const PAD: f32 = 10.0;
 const ICON_GAP: f32 = 6.0;
 const GROUP_GAP: f32 = 8.0;
 
-/// Whether a group divider is painted immediately before this item in bar order.
-fn toolbar_divider_before(rtl: bool, starts_group: bool, index: usize) -> bool {
-    !rtl && starts_group && index > 0
-}
-
-/// Whether a divider follows this item when the bar order was reversed for RTL.
-fn toolbar_divider_after(rtl: bool, starts_group: bool, index: usize, shown: usize) -> bool {
-    rtl && starts_group && index + 1 < shown
-}
 /// Cap for the tool hint on the strip right so the row still fits at 1440 wide.
 const TOOLBAR_HINT_MAX: f32 = 220.0;
 
@@ -948,7 +939,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.add_space(Self::PAGE_GUTTER - 8.0);
             for (i, item) in items.iter().take(shown).enumerate() {
-                if toolbar_divider_before(self.shell_rtl, item.divider, i) {
+                if item.divider && i > 0 {
                     Self::toolbar_divider(ui, &t);
                 }
                 let r = self.toolbar_button(ui, item);
@@ -976,9 +967,6 @@ impl App {
                             row.named(&entry.label);
                         }
                     });
-                }
-                if toolbar_divider_after(self.shell_rtl, item.divider, i, shown) {
-                    Self::toolbar_divider(ui, &t);
                 }
             }
             if shown < items.len() {
@@ -1115,27 +1103,6 @@ impl App {
                 self.keepout_options(ui, t);
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{toolbar_divider_after, toolbar_divider_before};
-
-    #[test]
-    fn in_ltr_a_group_divider_is_painted_before_the_first_tool_in_the_group() {
-        assert!(toolbar_divider_before(false, true, 2));
-        assert!(!toolbar_divider_before(false, true, 0));
-        assert!(!toolbar_divider_before(false, false, 2));
-        assert!(!toolbar_divider_after(false, true, 2, 5));
-    }
-
-    #[test]
-    fn in_rtl_a_group_divider_is_painted_after_the_first_tool_in_the_group() {
-        assert!(toolbar_divider_after(true, true, 2, 5));
-        assert!(!toolbar_divider_after(true, true, 4, 5));
-        assert!(!toolbar_divider_before(true, true, 2));
-        assert!(!toolbar_divider_after(true, false, 2, 5));
     }
 }
 
