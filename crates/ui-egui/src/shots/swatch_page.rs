@@ -22,8 +22,6 @@ mod tests {
         1400.0,
     );
     const FONT_WARMUP_ID: &str = "swatch-shot-fonts-installed";
-    /// Matches `gallery` swatch tile width and height.
-    const SWATCH_TILE_WIDTH: f32 = 96.0;
     const SWATCH_TILE_HEIGHT: u32 = 40;
     /// Viewport width that used to clip the ninth tile in the first row.
     const CLIPPED_VIEWPORT_WIDTH: f32 = 920.0;
@@ -92,8 +90,10 @@ mod tests {
     /// Horizontal pixel range of the ninth tile in the first swatch row.
     fn ninth_swatch_horizontal_range() -> (u32, u32) {
         let gap = theme::SPACE[1];
-        let left = PANEL_INNER_MARGIN + 8.0 * (SWATCH_TILE_WIDTH + gap);
-        let right = left + SWATCH_TILE_WIDTH;
+        let tile = gallery::SWATCH_TILE_WIDTH;
+        let index = (gallery::SWATCHES_PER_ROW - 1) as f32;
+        let left = PANEL_INNER_MARGIN + index * (tile + gap);
+        let right = left + tile;
         (left.floor() as u32, right.ceil() as u32)
     }
 
