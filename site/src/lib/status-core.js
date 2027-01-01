@@ -38,6 +38,12 @@ export function badgeLabelsForFeature(feature) {
   };
 }
 
+/** Pill labels in display order: delivery state, maturity level, then tested proof. */
+export function badgePillLabelsOrdered(feature) {
+  const labels = badgeLabelsForFeature(feature);
+  return [labels.state, labels.maturity, labels.proof].filter((label) => label !== null);
+}
+
 /**
  * Snapshot row for a status badge. Listed ids come from features.yaml; a listed id not yet in
  * the snapshot is undefined and draws no pills. An id that is not listed fails the build.

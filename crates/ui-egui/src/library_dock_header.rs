@@ -233,7 +233,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(fonts::caption(t!("library.dock.header.positions")).color(muted));
-                for n in [4u32, 6, 8, 10, 16, 20, 40] {
+                for n in [2u32, 3, 4, 5, 6, 8, 10, 16, 20, 40] {
                     if !(POSITIONS_PER_ROW_MIN..=POSITIONS_PER_ROW_MAX).contains(&n) {
                         continue;
                     }

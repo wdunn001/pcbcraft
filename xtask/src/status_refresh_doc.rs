@@ -1,7 +1,8 @@
 //! Keeps the Status data section of `docs/ci.md` aligned with `fetch_snapshot`.
 //!
 //! # Rules
-//! - Every GitHub list path on a cold refresh must be named in `docs/ci.md`.
+//! - `check_all` requires prose phrases in the Status data section of `docs/ci.md`.
+//! - `fetch_snapshot_covers_documented_paths` requires each `REFRESH_PATH_NEEDLES` fragment inside `fetch_snapshot` in `xtask/src/status_data.rs`.
 //! - The doc must say issues and pulls are paged separately.
 //! - The Status data workflow bullet must say non-push deploy decisions query CI runs
 //!   outside `cargo xtask status-data --refresh`.
@@ -302,6 +303,75 @@ fn strip_comments(text: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn module_header_rules_text() -> String {
+        let src = include_str!("status_refresh_doc.rs");
+        let mut in_rules = false;
+        let mut lines = Vec::new();
+        for line in src.lines() {
+            let t = line.trim();
+            if t == "//! # Rules" {
+                in_rules = true;
+                continue;
+            }
+            if in_rules {
+                if t.starts_with("//! # ") {
+                    break;
+                }
+                if let Some(rest) = t.strip_prefix("//! ") {
+                    lines.push(rest.to_string());
+                }
+            }
+        }
+        lines.join("\n")
+    }
+
+    #[test]
+    fn header_rules_say_doc_is_checked_for_phrases() {
+        let rules = module_header_rules_text();
+        assert!(
+            rules.contains("docs/ci.md") && rules.contains("prose phrases"),
+            "{rules}"
+        );
+        assert!(
+            rules.contains("check_all"),
+            "header must name the function that checks the doc: {rules}"
+        );
+    }
+
+    #[test]
+    fn header_rules_say_source_is_checked_for_path_fragments() {
+        let rules = module_header_rules_text();
+        assert!(
+            rules.contains("xtask/src/status_data.rs")
+                && rules.contains("path")
+                && rules.contains("REFRESH_PATH_NEEDLES"),
+            "{rules}"
+        );
+        assert!(
+            rules.contains("fetch_snapshot"),
+            "header must say fetch_snapshot holds the path fragments: {rules}"
+        );
+    }
+
+    #[test]
+    fn header_matches_what_run_enforces() {
+        let rules = module_header_rules_text();
+        assert!(
+            !rules.contains("Every GitHub list path"),
+            "header must not claim every API path is named in the doc: {rules}"
+        );
+        let src = include_str!("status_refresh_doc.rs");
+        assert!(
+            src.contains("check_all(&docs)")
+                && src.contains("fetch_snapshot_covers_documented_paths"),
+            "run must call both checks the header describes"
+        );
+        assert!(
+            rules.contains("fetch_snapshot_covers_documented_paths"),
+            "header must name the source path check: {rules}"
+        );
+    }
 
     const SAMPLE_SECTION: &str = r#"
 - Offline by default. `--refresh` rewrites the snapshot with one GitHub API request per 100

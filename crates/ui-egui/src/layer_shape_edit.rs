@@ -423,4 +423,55 @@ mod tests {
         assert!(mid_for_radius(a, b, 4.0, true).is_none());
         assert!(mid_for_radius(a, b, 10.0, true).is_some());
     }
+
+    /// Removing the top corner leaves a simple triangle under the engine area
+    /// floor while the doc layer accepts the edit.
+    #[test]
+    fn removing_a_corner_returns_false_when_the_commit_is_rejected() -> Result<(), String> {
+        let expected = pts(&[(0.0, 0.0), (10.0, 0.0), (5.0, 0.001), (5.0, 5.0)]);
+        let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
+        let mut app = App::create(shared, Preferences::default(), None, None);
+        app.refresh();
+        let revision_before = app.revision;
+        app.run(
+            "board.set_outline",
+            json!({"points": [
+                {"x": 0.0, "y": 0.0},
+                {"x": 10.0, "y": 0.0},
+                {"x": 5.0, "y": 0.001},
+                {"x": 5.0, "y": 5.0}
+            ], "keep_position": true}),
+        );
+        assert_ne!(
+            app.revision, revision_before,
+            "the setup outline was accepted"
+        );
+        let outline = app.project.board.outline.clone();
+        assert_eq!(
+            outline.as_ref().ok_or("outline")?,
+            &expected,
+            "the board has the setup quadrilateral"
+        );
+        let revision = app.revision;
+        assert!(
+            pcbcraft_doc::remove_corner(
+                outline.as_ref().ok_or("outline")?,
+                &app.project.board.outline_arcs,
+                3,
+            )
+            .is_ok(),
+            "the doc layer accepts removing the top corner"
+        );
+        assert!(
+            !app.shape_remove_corner(3),
+            "commit refusal returns false: {}",
+            app.message
+        );
+        assert_eq!(
+            app.project.board.outline, outline,
+            "the outline is unchanged"
+        );
+        assert_eq!(app.revision, revision, "the revision is unchanged");
+        Ok(())
+    }
 }

@@ -1294,6 +1294,22 @@ fn available_claim_needs_built_or_released() {
     assert!(check_doc(yaml, &doc).is_err_and(|err| {
         err.contains("feature `access-planned-dialog` claims available but state is in-progress")
     }));
+    let awaiting_yaml = "- area: sim\n  id: sim-dc-solver\n  name: DC solver\n  summary: x\n  status: browser\n  claim: available\n  issues: [596]\n  evidence: [command:layer.record]\n";
+    let awaiting_doc = generate(
+        &snapshot(),
+        awaiting_yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        feature(&awaiting_doc, "DC solver")["state"],
+        "awaiting-test"
+    );
+    assert!(check_doc(awaiting_yaml, &awaiting_doc).is_err_and(|err| {
+        err.contains("feature `sim-dc-solver` claims available but state is awaiting-test")
+    }));
     let available = "- area: layout\n  id: layout-layer-record\n  name: Layer record\n  summary: x\n  status: browser\n  claim: available\n  issues: [642]\n  evidence: [command:layer.record]\n";
     assert_eq!(feature(&doc, "Layer record")["state"], "built");
     assert!(check_doc(available, &doc).is_ok());
@@ -1337,6 +1353,45 @@ fn feature_state_skips_epic_issues_for_least_advanced() {
         feature(&doc, "Epic skip")["state"],
         "built",
         "a counted epic would pull state down to planned"
+    );
+}
+
+#[test]
+fn feature_linked_only_to_epics_is_unlinked() {
+    let mut snap = snapshot();
+    if let Some(list) = snap["issues"].as_array_mut() {
+        list.push(json!({
+            "number": 9200,
+            "title": "Epic only one",
+            "url": "https://example.com/9200",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:open`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+        list.push(json!({
+            "number": 9201,
+            "title": "Epic only two",
+            "url": "https://example.com/9201",
+            "state": "open",
+            "tags_line": "**Tags:** `kind:epic` `status:ready`",
+            "migrated_from": null,
+            "depends_line": ""
+        }));
+    }
+    let yaml = "- area: test\n  id: epic-only\n  name: Epic only\n  summary: x\n  status: browser\n  issues: [9200, 9201]\n  evidence: [command:layer.record]\n";
+    let doc = generate(
+        &snap,
+        yaml,
+        &load("ROADMAP.md"),
+        &scan_tests(&dir().join("repo")),
+        false,
+    )
+    .unwrap_or(Value::Null);
+    assert_eq!(
+        feature(&doc, "Epic only")["state"],
+        "unlinked",
+        "epic-linked issues alone must not set feature state"
     );
 }
 

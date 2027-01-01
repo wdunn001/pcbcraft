@@ -170,6 +170,8 @@ pub(crate) struct Dock {
     reveal: u8,
     /// Symbol and footprint file import: the dialog and the files dropped on the window.
     pub(crate) drop: crate::library_drop::DropState,
+    /// Latest part service link click, anywhere in the window; used for the next archive import.
+    pub(crate) part_service_pick: Option<crate::part_service_ui::PartServicePick>,
     /// Folders to read instead of the user's installed ones (tests).
     pub(crate) roots: Option<Vec<std::path::PathBuf>>,
     sent: String,
@@ -199,6 +201,8 @@ pub(crate) struct Dock {
     /// Last successful `library.import_online` parameters per open-library sku.
     pub(crate) online_import_params: BTreeMap<String, Value>,
     pub(super) online_update: crate::library_online_update::OnlineUpdateState,
+    /// Long source line for one part record card (stories only; empty in release).
+    pub(crate) part_record_card_source_for_test: BTreeMap<Id, String>,
 }
 
 /// What the cards draw.
@@ -290,6 +294,7 @@ impl Default for Dock {
             test_point: Default::default(),
             reveal: 0,
             drop: Default::default(),
+            part_service_pick: None,
             roots: None,
             sent: String::new(),
             wanted: String::new(),
@@ -311,6 +316,7 @@ impl Default for Dock {
             import_conflict: None,
             online_import_params: BTreeMap::new(),
             online_update: Default::default(),
+            part_record_card_source_for_test: BTreeMap::new(),
         }
     }
 }
@@ -679,7 +685,10 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                 let part = parts.iter().find(|p| p.id == *id);
                 let source_ref = id.to_string();
                 let mpn = part.map(|p| p.mpn.as_str()).unwrap_or("");
-                let description = part.map(|p| p.category.as_str()).unwrap_or("");
+                // The rank reads the description and never the maker, so the maker goes in here.
+                let description = part
+                    .map(|p| format!("{} {}", p.category, p.manufacturer))
+                    .unwrap_or_default();
                 let package = part.map(|p| p.footprint.as_str()).unwrap_or("");
                 found_for(
                     &CardFacts {
@@ -688,9 +697,9 @@ fn ranked(query: &str, cards: Vec<Entry>, parts: &[pcbcraft_library::Part]) -> V
                         source_ref: &source_ref,
                         mpn,
                         // A named maker would merge the shop's card into this one, and a
-                        // record's card cannot place the part. The rank never reads the maker.
+                        // record's card cannot place the part.
                         manufacturer: "",
-                        description,
+                        description: description.trim(),
                         package,
                     },
                     None,
@@ -1216,7 +1225,13 @@ impl App {
             self.dock_empty_state(ui, &text);
         }
         // Under the cards, so the links never push a result out of the dock.
-        crate::part_service_ui::links(ui, self.part_search.trim(), self.muted(), None);
+        crate::part_service_ui::links(
+            ui,
+            self.part_search.trim(),
+            self.muted(),
+            &mut self.dock.part_service_pick,
+            None,
+        );
         self.dock_library_notices(ui);
     }
 
@@ -2189,10 +2204,16 @@ impl App {
                     .copied()
                     .collect::<Vec<_>>()
                     .join(" \u{b7} ");
+                let source = self
+                    .dock
+                    .part_record_card_source_for_test
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| t!("part.record.card.source"));
                 CardFacts {
                     name: part.mpn.clone(),
                     what: part.manufacturer.clone(),
-                    source: t!("part.record.card.source"),
+                    source,
                     meta,
                     licence: None,
                     outside: false,
@@ -3244,6 +3265,18 @@ impl App {
         let title_height = title.size().y;
         painter.galley(egui::pos2(text_left, y), title, Color32::WHITE);
         y += title_height + 2.0;
+        let caption_font = crate::fonts::Role::Caption.font();
+        let record_verification = badge_tip.is_some() && !imported && !outside;
+        // Decided before any line under the title is laid out, because a pill on a line of its
+        // own leaves the manufacturer and the source one row each on the fixed height card.
+        let record_pill_wraps = record_verification
+            && badge.is_some_and(|(label, ink)| {
+                let pill = painter.layout_no_wrap(label.to_owned(), caption_font.clone(), ink);
+                let full =
+                    painter.layout(source.to_owned(), caption_font.clone(), accent, text_width);
+                let beside = text_left + full.size().x + 6.0;
+                beside + pill.size().x + 8.0 >= rect.right() - 6.0
+            });
         if !what.is_empty() {
             let mut job = egui::text::LayoutJob::simple(
                 what.to_owned(),
@@ -3252,7 +3285,8 @@ impl App {
                 text_width,
             );
             // The Imported badge may need a line of its own, so its card keeps one for it.
-            job.wrap.max_rows = if imported { 1 } else { 2 };
+            // A part record card does the same once its verification pill has to wrap.
+            job.wrap.max_rows = if imported || record_pill_wraps { 1 } else { 2 };
             job.wrap.break_anywhere = false;
             job.wrap.overflow_character = Some('\u{2026}');
             let galley = painter.layout_job(job);
@@ -3260,12 +3294,14 @@ impl App {
             painter.galley(egui::pos2(text_left, y), galley, Color32::WHITE);
             y += h + 2.0;
         }
-        let source_galley = painter.layout(
-            source.to_owned(),
-            crate::fonts::Role::Caption.font(),
-            accent,
-            text_width,
-        );
+        let mut source_job =
+            egui::text::LayoutJob::simple(source.to_owned(), caption_font, accent, text_width);
+        if record_pill_wraps {
+            source_job.wrap.max_rows = 1;
+            source_job.wrap.break_anywhere = false;
+            source_job.wrap.overflow_character = Some('\u{2026}');
+        }
+        let source_galley = painter.layout_job(source_job);
         let mut line_height = source_galley.size().y;
         let source_width = source_galley.size().x;
         painter.galley(egui::pos2(text_left, y), source_galley, Color32::WHITE);
@@ -3288,15 +3324,16 @@ impl App {
         if let Some((label, ink, stroke)) = pill_text {
             let badge = painter.layout_no_wrap(label, crate::fonts::Role::Caption.font(), ink);
             let beside = text_left + source_width + 6.0;
-            let fits = beside + badge.size().x + 8.0 < rect.right() - 6.0;
+            let fits = !record_pill_wraps && beside + badge.size().x + 8.0 < rect.right() - 6.0;
             let left = if fits { beside } else { text_left };
             // An open library card names its source and licence, which fills the line at the
             // default dock width. The Imported badge then goes under it instead of vanishing.
-            if !fits && imported {
+            // A part record verification pill uses the same wrap when the source line is full.
+            if !fits && (imported || record_verification) {
                 y += line_height + 2.0;
                 line_height = badge.size().y + 1.0;
             }
-            if fits || imported {
+            if fits || imported || record_verification {
                 let pill = Rect::from_min_size(
                     egui::pos2(left, y - 1.0),
                     badge.size() + egui::vec2(8.0, 2.0),
@@ -3308,7 +3345,7 @@ impl App {
                     egui::StrokeKind::Inside,
                 );
                 painter.galley(pill.min + egui::vec2(4.0, 1.0), badge, Color32::WHITE);
-                if badge_tip.is_some() && !imported && !outside {
+                if record_verification {
                     record_badge_pill = Some(pill);
                 }
             }
@@ -4030,6 +4067,14 @@ impl App {
         self.dock.online.len() >= 8 || self.frames >= 900
     }
 
+    /// Test hook: paint a long source line on one part record card.
+    #[cfg(test)]
+    pub(crate) fn set_part_record_card_source_for_test(&mut self, id: Id, source: String) {
+        self.dock
+            .part_record_card_source_for_test
+            .insert(id, source);
+    }
+
     /// Test hook: place an online part the way a card pick does.
     #[cfg(test)]
     pub(crate) fn place_online_for_test(
@@ -4548,6 +4593,17 @@ mod ranked_record_tests {
     }
 
     #[test]
+    fn typed_search_ranks_part_records_by_maker() {
+        let parts = vec![
+            stub_part(1, "PART-A", "WidgetCo", "resistor"),
+            stub_part(2, "PART-B", "Acme Semiconductors", "microcontroller"),
+        ];
+        let cards = vec![Entry::Part(Card::Record(1)), Entry::Part(Card::Record(2))];
+        let ordered = ranked("acme", cards, &parts);
+        assert_eq!(record_id(&ordered[0]), Some(2));
+    }
+
+    #[test]
     fn a_part_record_does_not_hide_the_distributor_card_of_the_same_part() {
         let parts = vec![stub_part(1, "NE555", "Texas Instruments", "timer")];
         let offer = PartResult {
@@ -4574,9 +4630,7 @@ mod ranked_record_tests {
         assert_eq!(ordered.len(), 2, "both cards stay in the list");
         assert_eq!(record_id(&ordered[0]), Some(1), "the record comes first");
         assert!(
-            ordered
-                .iter()
-                .any(|e| matches!(e, Entry::Part(Card::Online(..)))),
+            matches!(ordered[1], Entry::Part(Card::Online(..))),
             "the distributor's card can still be picked to place the part again"
         );
     }

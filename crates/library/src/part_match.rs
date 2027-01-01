@@ -34,7 +34,7 @@ pub struct Wanted {
 }
 
 /// One ranked name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ranked {
     /// Library the name is in.
     pub library: String,
@@ -45,7 +45,7 @@ pub struct Ranked {
 }
 
 /// The ranking, best first, and whether the first one may be preselected.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ranking {
     /// Best first, at most [`MAX_CANDIDATES`].
     pub candidates: Vec<Ranked>,

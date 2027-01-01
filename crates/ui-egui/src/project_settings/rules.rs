@@ -364,12 +364,6 @@ impl App {
                 if at != before {
                     let mut next = conn.clone();
                     next.method = methods[at].clone();
-                    if next.method != LayerConnectionMethod::Rivet {
-                        next.rivet.clear();
-                        next.via_rivet = None;
-                        next.rivet_clearance_mm = None;
-                        next.rivet_flare_mm = None;
-                    }
                     self.push_layer_connection(next);
                     return;
                 }

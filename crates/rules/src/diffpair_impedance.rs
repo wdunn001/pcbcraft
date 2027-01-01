@@ -1,7 +1,7 @@
 //! Differential-pair impedance target checks from edge-coupled microstrip estimates.
 use crate::Finding;
 use crate::FindingMarkers;
-use pcbcraft_doc::{DiffPair, Id, Layer, Project};
+use pcbcraft_doc::{DiffPair, Id, Layer, Project, Track};
 use pcbcraft_geom::impedance as imp;
 use std::collections::BTreeMap;
 
@@ -48,6 +48,31 @@ fn estimate_diff_ohm(p: &Project, width: f64, gap: f64, layer: Layer) -> Option<
 fn outside_tolerance(estimated: f64, target: f64, tolerance: f64) -> bool {
     let band = target * tolerance;
     (estimated - target).abs() > band + 1e-6
+}
+
+fn net_routed_length(tracks: &[Track], net: Id) -> f64 {
+    tracks
+        .iter()
+        .filter(|t| t.net == net)
+        .map(Track::length)
+        .sum()
+}
+
+fn pair_routed_length(project: &Project, pair: &DiffPair) -> f64 {
+    let tracks = &project.board.tracks;
+    net_routed_length(tracks, pair.net_p).max(net_routed_length(tracks, pair.net_n))
+}
+
+/// Routed length, trace width and dielectric height for eye estimates on `pair`.
+pub fn routed_channel_dims(project: &Project, pair: &DiffPair) -> Option<(f64, f64, f64)> {
+    let layer = dominant_layer(project, pair.net_p, pair.net_n)?;
+    let width = routed_width_on_layer(project, pair.net_p, pair.net_n, layer)?;
+    let (height, _) = dielectric_for(project, layer);
+    let length = pair_routed_length(project, pair);
+    if length < 1e-6 || width <= 0.0 || !height.is_finite() || height <= 0.0 {
+        return None;
+    }
+    Some((length, width, height))
 }
 
 /// Routed width and differential impedance the check judges `pair` by.
@@ -158,6 +183,19 @@ mod tests {
     fn pair_at_target_width_passes() {
         let p = usb_pair_project(1.6);
         assert!(findings(&p).is_empty());
+    }
+
+    #[test]
+    fn routed_channel_dims_match_the_usb_fixture() -> Result<(), String> {
+        let p = usb_pair_project(1.6);
+        let pair = &p.board.diff_pairs[0];
+        let Some((length, width, height)) = routed_channel_dims(&p, pair) else {
+            return Err("routed usb pair should yield dims".into());
+        };
+        assert!((length - 10.0).abs() < 1e-6);
+        assert!((width - 1.6).abs() < 1e-6);
+        assert!((height - 1.6).abs() < 1e-6);
+        Ok(())
     }
 
     #[test]

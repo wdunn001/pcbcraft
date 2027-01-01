@@ -153,6 +153,30 @@ fn a_newcomer_makes_a_socket_from_its_card_and_places_it_on_the_schematic() -> R
     Ok(())
 }
 
+#[test]
+fn a_newcomer_makes_short_pin_header_strips_from_the_position_chips_and_places_them_on_the_schematic()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Pin header generator")?;
+    for positions in [2u32, 3, 5] {
+        press_named(&ctx, &mut app, &format!("Button {positions}"))?;
+        assert!(
+            paints_text_tall(
+                &ctx,
+                &mut app,
+                &format!("Makes GEN-HDR-254-1x{positions}-linear, pinout Linear 1 to N")
+            )?,
+            "the form shows the row count chosen on the chip row"
+        );
+        let before = app.project.components.len();
+        tap_id(&ctx, &mut app, "button:Place on schematic")?;
+        settle(&ctx, &mut app);
+        assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+        undo(&mut app)?;
+    }
+    Ok(())
+}
+
 fn press_named(ctx: &egui::Context, app: &mut App, name: &str) -> Result<(), String> {
     tap_named_holding(ctx, app, name, egui::Modifiers::NONE)?;
     settle(ctx, app);
