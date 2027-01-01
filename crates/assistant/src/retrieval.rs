@@ -242,6 +242,11 @@ pub fn system_note_offered() -> &'static str {
     "Use search_knowledge for standards, component and manufacturing questions and name the sources you used."
 }
 
+/// The activity line after a knowledge search finishes (never includes the query).
+pub fn activity_title(count: usize) -> String {
+    format!("searched knowledge ({count} results)")
+}
+
 fn format_outcome(body: &Value) -> SearchOutcome {
     let failed = body
         .get("isError")
@@ -633,25 +638,47 @@ mod tests {
     #[test]
     fn the_session_id_header_is_echoed_on_later_calls() {
         let list = json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search_knowledge"}]}});
-        let (http, _, _) = scripted(vec![
+        let captured: Arc<Mutex<Vec<HttpRequest>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = captured.clone();
+        let (inner, _, _) = scripted(vec![
             init_ok(Some("sess-1")),
             ok_json(json!({})),
             ok_json(list),
         ]);
+        let http: HttpFn = Arc::new(move |req: &HttpRequest| {
+            if let Ok(mut g) = log.lock() {
+                g.push(req.clone());
+            }
+            inner(req)
+        });
         let outcome = test_retrieval(&http, "http://127.0.0.1/mcp", None);
         assert!(outcome.is_ok());
+        let later = lock(&captured);
+        let echoed = later
+            .iter()
+            .filter(|r| {
+                r.headers
+                    .iter()
+                    .any(|(k, v)| k == "Mcp-Session-Id" && v == "sess-1")
+            })
+            .count();
+        assert!(
+            echoed >= 2,
+            "initialized follow-up and tools/list must echo the session id, saw {echoed}"
+        );
     }
 
     #[test]
     fn an_sse_wrapped_reply_is_read_like_a_json_one() {
         let inner = json!({"jsonrpc":"2.0","id":1,"result":{"tools":[]}});
+        let plain = decode_body(inner.to_string().as_bytes());
         let sse = format!("event: message\ndata: {inner}\n\n");
-        let v = decode_body(sse.as_bytes());
-        assert!(v.is_ok());
+        let wrapped = decode_body(sse.as_bytes());
+        assert_eq!(plain, wrapped);
     }
 
     #[test]
-    fn no_retrieval_configured_means_no_tool_in_the_list_and_no_request() {
+    fn no_retrieval_configured_means_no_tool_in_the_list_and_no_request() -> Result<(), String> {
         let mut tools: Vec<Value> = Vec::new();
         let cfg = crate::api::ApiConfig {
             protocol: crate::api::Protocol::OpenAi,
@@ -663,8 +690,43 @@ mod tests {
         };
         append_model_tool(&mut tools, &cfg);
         assert!(tools.is_empty());
-        let http = CountingHttp::new(Ok(HttpResponse::ok(b"{}".to_vec()))).http();
-        assert!(test_retrieval(&http, "", None).is_err());
+        let http = CountingHttp::new(Ok(HttpResponse::ok(
+            br#"{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#
+                .to_vec(),
+        )));
+        let (tx, rx) = std::sync::mpsc::channel::<crate::turn::ToolRequest>();
+        std::thread::spawn(move || while rx.recv().is_ok() {});
+        let ctx = crate::backend::StartContext {
+            work_dir: std::path::PathBuf::new(),
+            tools: Some(tx),
+        };
+        use crate::backend::{ChatBackend, Event, PromptPart};
+        let mut backend = crate::api::ApiBackend::start(cfg, ctx, http.http())?;
+        crate::wait_tests::wait_until("the model list on startup", || {
+            for _ in backend.poll() {}
+            http.calls() >= 1
+        })?;
+        let before = http.calls();
+        backend.prompt(&[PromptPart::Text("hi".into())]);
+        loop {
+            let mut ended = false;
+            for e in backend.poll() {
+                if matches!(e, Event::TurnEnded { .. }) {
+                    ended = true;
+                }
+            }
+            if ended {
+                break;
+            }
+        }
+        assert_eq!(
+            http.calls(),
+            before + 1,
+            "one chat request during the turn, none to a retrieval server"
+        );
+        let probe = CountingHttp::new(Ok(HttpResponse::ok(b"{}".to_vec()))).http();
+        assert!(test_retrieval(&probe, "", None).is_err());
+        Ok(())
     }
 
     use crate::CountingHttp;

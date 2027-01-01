@@ -64,6 +64,7 @@ fn placed_board() -> Result<Project, String> {
         raw_source: String::new(),
         unsupported: vec![],
         box_body: Default::default(),
+        source: None,
         retained: Default::default(),
     };
     p.components.push(Component {

@@ -11,6 +11,7 @@
 use super::draft::{Cited, DraftFamily, PackageField as F, PartDraft, Section, Span};
 use super::sheet::SheetText;
 use super::{draft_footprint, draft_symbol, land, symbol, uses_maker_land};
+use crate::circuit::LayoutRule;
 use crate::footprint_check::FindingSeverity;
 use crate::{PinKind, check_footprint, check_symbol};
 use std::collections::BTreeSet;
@@ -43,6 +44,8 @@ pub struct Issue {
     pub field: Option<F>,
     /// Row of the pin table it is about.
     pub pin: Option<usize>,
+    /// Support part of the circuit it is about, by its id.
+    pub support: Option<String>,
     /// Plain sentence.
     pub message: String,
 }
@@ -57,6 +60,7 @@ impl Issues {
             section,
             field: None,
             pin: None,
+            support: None,
             message,
         });
     }
@@ -65,6 +69,13 @@ impl Issues {
         self.add(code, level, field.section(), message);
         if let Some(last) = self.0.last_mut() {
             last.field = Some(field);
+        }
+    }
+
+    fn on_support(&mut self, code: &'static str, id: &str, message: String) {
+        self.add(code, IssueLevel::Block, Section::Circuit, message);
+        if let Some(last) = self.0.last_mut() {
+            last.support = Some(id.to_owned());
         }
     }
 
@@ -106,6 +117,109 @@ impl Issues {
             IssueLevel::Block
         };
         Some(("not_on_page", level, text))
+    }
+}
+
+fn check_circuit(draft: &PartDraft, text: &SheetText, out: &mut Issues) {
+    let Some(circuit) = &draft.circuit else {
+        return;
+    };
+    if draft.circuit_left_out > 0 {
+        out.add(
+            "circuit_rows",
+            IssueLevel::Warn,
+            Section::Circuit,
+            format!(
+                "{} rows of the answer had no usable page or value and were left out. Compare the circuit with the drawing.",
+                draft.circuit_left_out
+            ),
+        );
+    }
+    let block = |out: &mut Issues, code: &'static str, message: String| {
+        out.add(code, IssueLevel::Block, Section::Circuit, message);
+    };
+    if let Err(why) = circuit.validate() {
+        block(
+            out,
+            "circuit",
+            format!("The circuit does not work out: {why}."),
+        );
+    }
+    let pages = draft.sheet.pages;
+    let pin = |name: &str| {
+        draft
+            .pins
+            .iter()
+            .any(|p| p.number == name || p.name.eq_ignore_ascii_case(name))
+    };
+    for part in &circuit.parts {
+        for end in [&part.from, &part.to] {
+            if !end.starts_with('#') && !pin(end) {
+                block(
+                    out,
+                    "circuit_pin",
+                    format!("{} goes to {end}, which is not a pin.", part.label),
+                );
+            }
+        }
+        if part.page > pages {
+            block(
+                out,
+                "page_missing",
+                format!(
+                    "{} names page {}, the datasheet has {pages}.",
+                    part.label, part.page
+                ),
+            );
+        } else if text.has_words(part.page, &part.quote) != Some(true)
+            && !draft.circuit_seen.contains(&part.id)
+        {
+            out.on_support(
+                "not_on_page",
+                &part.id,
+                format!(
+                    "The words for {} are not in the text of page {}.",
+                    part.label.to_lowercase(),
+                    part.page
+                ),
+            );
+        }
+    }
+    for input in &circuit.inputs {
+        let Some(page) = input.page else { continue };
+        if text.has_numbers(page, &Span::exact(input.value)) != Some(true) {
+            block(
+                out,
+                "not_on_page",
+                format!(
+                    "{} {} is not in the text of page {page}.",
+                    input.label, input.value
+                ),
+            );
+        }
+    }
+    for rule in &circuit.layout {
+        let (names, page): (Vec<&String>, u32) = match rule {
+            LayoutRule::Near { pin, page, .. } => (vec![pin], *page),
+            LayoutRule::Kelvin { pins, page, .. } | LayoutRule::Matched { pins, page, .. } => {
+                (pins.iter().collect(), *page)
+            }
+            LayoutRule::KeepClear { page, .. } => (vec![], *page),
+        };
+        if let Some(name) = names.into_iter().find(|n| !pin(n)) {
+            block(
+                out,
+                "circuit_pin",
+                format!("A layout rule names {name}, which is not a pin."),
+            );
+        }
+        if page > pages {
+            block(
+                out,
+                "page_missing",
+                format!("A layout rule names page {page}, the datasheet has {pages}."),
+            );
+        }
     }
 }
 
@@ -473,6 +587,7 @@ pub fn check(draft: &PartDraft, text: &SheetText) -> Vec<Issue> {
     let mut out = Issues(Vec::new());
     check_pins(draft, text, &mut out);
     check_sizes(draft, text, &mut out);
+    check_circuit(draft, text, &mut out);
     if let Some(family) = draft.package.family.found().copied() {
         check_fit(draft, family, &mut out);
         let incomplete = out.0.iter().any(|i| i.code == "missing");

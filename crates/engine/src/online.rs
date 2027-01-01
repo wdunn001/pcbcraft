@@ -4,6 +4,8 @@
 //! # Rules
 //! - Both commands run inside one `Session::batch` step; one undo reverts all.
 //! - A name held by different content is refused unless `on_conflict` allows it.
+//! - A stored symbol whose footprint link works is never linked to a footprint of another
+//!   name unless `on_conflict` allows it.
 //! - A pad and pin number mismatch fails the whole command and changes nothing.
 //!
 //! # Dependencies
@@ -402,22 +404,8 @@ fn import(
         fp.validate().map_err(|e| Error::Invalid(e.to_string()))?;
     }
 
-    let mut write_symbol = false;
-    match p.library.symbols.iter().find(|s| s.name == symbol.name) {
-        None => write_symbol = true,
-        Some(e) if *e == symbol => {}
-        Some(_) => match on_conflict {
-            Conflict::Refuse => return Err(refusal("symbol", &symbol.name)),
-            Conflict::Replace => write_symbol = true,
-            Conflict::KeepBoth => {
-                symbol.name = free_name(&symbol.name, |n| {
-                    p.library.symbols.iter().any(|s| s.name == n)
-                })?;
-                write_symbol = true;
-            }
-        },
-    }
     let mut write_footprint = false;
+    let mut footprint_renamed = false;
     if let Some(fp) = footprint.as_mut() {
         match p.library.footprints.iter().find(|f| f.name == fp.name) {
             None => write_footprint = true,
@@ -430,9 +418,40 @@ fn import(
                         p.library.footprints.iter().any(|f| f.name == n)
                     })?;
                     write_footprint = true;
+                    footprint_renamed = true;
                 }
             },
         }
+    }
+    let as_sent = symbol.clone();
+    if let Some(fp) = &footprint {
+        symbol.footprint = fp.name.clone();
+    }
+    let mut write_symbol = false;
+    match p.library.symbols.iter().find(|s| s.name == symbol.name) {
+        None => write_symbol = true,
+        Some(e) if symbols_same_for_import(e, &symbol) => {}
+        // Only the link differs, and it leads nowhere or its footprint was just stored anew.
+        Some(e)
+            if symbols_same_modulo_footprint_link(e, &symbol)
+                && (footprint_renamed || !footprint_link_held(p, e)) =>
+        {
+            write_symbol = true;
+        }
+        // The symbol is the stored one, sent with another footprint: its own link stays.
+        Some(e) if on_conflict != Conflict::Replace && symbols_same_for_import(e, &as_sent) => {
+            symbol = e.clone();
+        }
+        Some(_) => match on_conflict {
+            Conflict::Refuse => return Err(refusal("symbol", &symbol.name)),
+            Conflict::Replace => write_symbol = true,
+            Conflict::KeepBoth => {
+                symbol.name = free_name(&symbol.name, |n| {
+                    p.library.symbols.iter().any(|s| s.name == n)
+                })?;
+                write_symbol = true;
+            }
+        },
     }
     if write_symbol {
         upsert_symbol(p, symbol.clone());
@@ -478,10 +497,49 @@ fn same_upstream_file(a: &str, b: &str) -> bool {
 }
 
 fn refusal(what: &str, name: &str) -> Error {
-    Error::Invalid(format!(
-        "a different {what} named {name} is already in the project library; \
-         choose replace to overwrite it or keep_both to add this one under a new name"
-    ))
+    Error::ImportNameConflict {
+        what: what.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// True when two symbols match for import, including when only the linked
+/// footprint field differs by a library prefix.
+fn symbols_same_for_import(stored: &SymbolDefinition, incoming: &SymbolDefinition) -> bool {
+    if stored == incoming {
+        return true;
+    }
+    let mut a = stored.clone();
+    let mut b = incoming.clone();
+    a.footprint = bare_footprint_field_name(&a.footprint).to_owned();
+    b.footprint = bare_footprint_field_name(&b.footprint).to_owned();
+    a == b
+}
+
+fn bare_footprint_field_name(field: &str) -> &str {
+    let trimmed = field.trim();
+    trimmed
+        .split_once(':')
+        .map(|(_, name)| name.trim())
+        .unwrap_or(trimmed)
+}
+
+/// True when the footprint a stored symbol links to is in the project library.
+fn footprint_link_held(p: &Project, stored: &SymbolDefinition) -> bool {
+    let name = bare_footprint_field_name(&stored.footprint);
+    p.library.footprints.iter().any(|f| f.name == name)
+}
+
+/// True when every field but the linked footprint name matches.
+fn symbols_same_modulo_footprint_link(
+    stored: &SymbolDefinition,
+    incoming: &SymbolDefinition,
+) -> bool {
+    let mut a = stored.clone();
+    let mut b = incoming.clone();
+    a.footprint.clear();
+    b.footprint.clear();
+    a == b
 }
 
 /// First `name_2`, `name_3`, ... that is not taken.

@@ -1,4 +1,5 @@
 //! Whole-library turns must swing pin and pad facings through half revolutions (#885).
+//! Symbol mirrors must turn pin facings the same way as single-pin mirror (#2168).
 use pcbcraft_engine::{Error, Session};
 use pcbcraft_geom::Point;
 use serde_json::json;
@@ -34,6 +35,11 @@ fn pad_at(x: f64, y: f64, rotation: f64) -> serde_json::Value {
 }
 
 fn mini_symbol() -> Result<Session, Error> {
+    mini_symbol_with_pins([pin_at(2.0, 0.0, 30.0)])
+}
+
+fn mini_symbol_with_pins<const N: usize>(pins: [serde_json::Value; N]) -> Result<Session, Error> {
+    let pins: Vec<serde_json::Value> = pins.into_iter().collect();
     let mut s = Session::default();
     s.execute(
         "library.symbol.upsert",
@@ -44,7 +50,7 @@ fn mini_symbol() -> Result<Session, Error> {
             "description": "",
             "keywords": "",
             "footprint": "",
-            "pins": [pin_at(2.0, 0.0, 30.0)],
+            "pins": pins,
             "graphics": [],
             "raw_source": "",
             "unsupported": []
@@ -92,6 +98,22 @@ fn near_degrees(got: f64, want: f64) -> Result<(), Error> {
 fn near_point(got: Point, want: Point) -> Result<(), Error> {
     near(got.x, want.x)?;
     near(got.y, want.y)?;
+    Ok(())
+}
+
+#[test]
+fn a_symbol_mirror_moves_a_left_facing_pin_to_the_right_side() -> Result<(), Error> {
+    let mut s = mini_symbol_with_pins([pin_at(-2.0, 0.0, 180.0)])?;
+    s.execute(
+        "library.symbol.mirror",
+        json!({"name": "TurnProbe", "axis": "y"}),
+        None,
+    )?;
+    let pin = &s.project.library.symbols[0].pins[0];
+    near_point(pin.position, Point::new(2.0, 0.0))
+        .map_err(|e| Error::Invalid(format!("mirrored pin position: {e}")))?;
+    near_degrees(pin.angle, 0.0)
+        .map_err(|e| Error::Invalid(format!("mirrored pin faces right: {e}")))?;
     Ok(())
 }
 

@@ -75,6 +75,9 @@ pub(crate) fn found_for(facts: &CardFacts<'_>, result: Option<&PartResult>) -> F
 
 /// Indexes of `found` in display order, repeats removed. An empty `query`
 /// returns every index in the order given.
+///
+/// A saved part record still shows distributor cards that were folded into it
+/// so a person can open the place dialog from the shop row.
 pub(crate) fn order(query: &str, found: Vec<Found>) -> Vec<usize> {
     if query.trim().is_empty() {
         return (0..found.len()).collect();
@@ -83,10 +86,28 @@ pub(crate) fn order(query: &str, found: Vec<Found>) -> Vec<usize> {
         .iter()
         .map(|f| pcbcraft_library::listing_search::stable_id(&f.listing))
         .collect();
-    merge(query, 0, found)
+    let distributor: Vec<bool> = found
         .iter()
-        .filter_map(|hit| ids.iter().position(|id| *id == hit.id))
-        .collect()
+        .map(|f| f.listing.source == ListingSource::Distributor)
+        .collect();
+    let mut order = Vec::new();
+    for hit in merge(query, 0, found) {
+        if let Some(i) = ids.iter().position(|id| *id == hit.id) {
+            order.push(i);
+        }
+        if hit.listing.source_id != "part-record" {
+            continue;
+        }
+        for alt in &hit.also_in {
+            let Some(i) = ids.iter().position(|id| id == alt) else {
+                continue;
+            };
+            if distributor[i] {
+                order.push(i);
+            }
+        }
+    }
+    order
 }
 
 #[cfg(test)]
@@ -121,5 +142,59 @@ mod tests {
             vec![2, 0, 1],
             "exact name, then names that start with it, then the rest"
         );
+    }
+
+    fn shop(source_id: &str, mpn: &str, sku: &str) -> Found {
+        found_for(
+            &CardFacts {
+                source: ListingSource::Distributor,
+                source_id,
+                source_ref: sku,
+                mpn,
+                manufacturer: "Texas Instruments",
+                description: "",
+                package: "",
+            },
+            None,
+        )
+    }
+
+    fn part_record(mpn: &str, record_id: &str) -> Found {
+        found_for(
+            &CardFacts {
+                source: ListingSource::Project,
+                source_id: "part-record",
+                source_ref: record_id,
+                mpn,
+                manufacturer: "Texas Instruments",
+                description: "",
+                package: "SOT-23-5",
+            },
+            None,
+        )
+    }
+
+    #[test]
+    fn a_saved_part_record_keeps_its_distributor_card_right_after_it() {
+        let mpn = "INA180A1IDBVR";
+        let cards = vec![
+            shop("Mouser", mpn, "595-INA180A1IDBVR"),
+            part_record(mpn, "42"),
+        ];
+        assert_eq!(
+            order(mpn, cards),
+            vec![1, 0],
+            "the record stays first and the shop row is not dropped"
+        );
+    }
+
+    #[test]
+    fn two_shop_sources_for_one_part_still_merge_to_one_row_without_a_record() {
+        let mpn = "CRCW060310K0FKEA";
+        let cards = vec![
+            shop("Mouser", mpn, "71-CRCW060310K0FKEA"),
+            shop("DigiKey", mpn, "311-10.0KFRCT-ND"),
+        ];
+        assert_eq!(order(mpn, cards).len(), 1, "unrelated repeats stay folded");
     }
 }

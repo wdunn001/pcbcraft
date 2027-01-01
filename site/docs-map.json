@@ -1,47 +1,9 @@
 {
   "sections": {
-    "use": "Using PCBCraft",
     "connect": "Connect and extend",
-    "reference": "Reference",
     "contributing": "Contributing"
   },
   "pages": {
-    "capabilities.md": {
-      "section": "use"
-    },
-    "page-layouts.md": {
-      "section": "use"
-    },
-    "library-tab.md": {
-      "section": "use"
-    },
-    "tool-modifiers.md": {
-      "section": "use"
-    },
-    "layout.md": {
-      "section": "use"
-    },
-    "part-sourcing.md": {
-      "section": "use"
-    },
-    "passive-series.md": {
-      "section": "reference"
-    },
-    "tooltips.md": {
-      "section": "use"
-    },
-    "accessibility.md": {
-      "section": "use"
-    },
-    "accessibility-wcag.md": {
-      "section": "use"
-    },
-    "localization.md": {
-      "section": "use"
-    },
-    "fiber-laser.md": {
-      "section": "use"
-    },
     "mcp.md": {
       "section": "connect"
     },
@@ -54,55 +16,8 @@
     "firmware-target-plugin.md": {
       "section": "connect"
     },
-    "architecture.md": {
-      "section": "reference"
-    },
-    "platform-providers.md": {
-      "section": "reference"
-    },
-    "validation.md": {
-      "section": "reference"
-    },
     "ci.md": {
       "section": "contributing"
-    },
-    "craft-launcher.md": {
-      "section": "contributing"
-    },
-    "releasing.md": {
-      "section": "contributing"
-    },
-    "testing-standard.md": {
-      "section": "contributing"
-    },
-    "doc-standard.md": {
-      "section": "contributing"
-    },
-    "TAGGING.md": {
-      "section": "contributing"
-    },
-    "design-system.md": {
-      "section": "contributing"
-    },
-    "agents/README.md": {
-      "section": "contributing",
-      "slug": "agent-briefs"
-    },
-    "agents/worker.md": {
-      "section": "contributing",
-      "slug": "agent-worker"
-    },
-    "agents/reviewer.md": {
-      "section": "contributing",
-      "slug": "agent-reviewer"
-    },
-    "agents/researcher.md": {
-      "section": "contributing",
-      "slug": "agent-researcher"
-    },
-    "agents/enricher.md": {
-      "section": "contributing",
-      "slug": "agent-enricher"
     }
   },
   "siteLinks": {
@@ -110,13 +25,14 @@
   },
   "excluded": {
     "README.md": "The site's documentation index lists the pages, so the repository index would repeat it.",
-    "getting-started.md": "The site has its own getting started guide under Guide, written for the browser app.",
+    "getting-started.md": "The user guide has its own getting started page, written for a new user.",
     "kicad-libraries.md": "The wording names another design tool and needs fixing before the page is published.",
     "adr-0001-simulation.md": "A decision record for the simulation work. It is not mapped until the feature ships.",
     "adr-0002-hitl-serial-usb.md": "A decision record for hardware in the loop transports. It is not mapped until the feature ships.",
     "assistant.md": "Describes assistant work that is still being designed.",
     "assistant-backends.md": "Wire format notes for assistant work that is still being designed.",
     "design/assistant-shared-core.md": "Where the shared assistant core should live: vendored PCBCraft crate, new craft-assistant in craft-libs, or craft-ai-core. Owner decision pending on #59.",
+    "design/topological-routing.md": "A design note for work that is not built. It is not published until the feature ships.",
     "design/plugin-system.md": "A design note for maintainers. The plugins page already covers what a user needs.",
     "mcp-conformance.md": "A test report for maintainers. The connection pages already cover what a user needs.",
     "part-search-index.md": "Describes the tag and vector data format, which a maintainer edits.",
@@ -127,12 +43,38 @@
     "samtec-first-slice-spot-check.md": "A drawing spot-check record for maintainers.",
     "sharing/static-registry.md": "Describes a sharing registry that has not shipped.",
     "step-reader-spike.md": "The result of a short comparison spike for maintainers.",
-    "vendor-handoff.md": "Describes an optional module that has no user guide yet."
+    "vendor-handoff.md": "Describes an optional module that has no user guide yet.",
+    "capabilities.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "page-layouts.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "library-tab.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "tool-modifiers.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "layout.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "part-sourcing.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "passive-series.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "tooltips.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "accessibility.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "accessibility-wcag.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "localization.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "fiber-laser.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "architecture.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "platform-providers.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "validation.md": "Repository reference for maintainers. The user guide in docs/guide/en/ covers what a user needs.",
+    "craft-launcher.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "releasing.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "testing-standard.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "doc-standard.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "TAGGING.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "design-system.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "agents/README.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "agents/worker.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "agents/reviewer.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "agents/researcher.md": "Developer and project process page. It stays in the repository and is not user help.",
+    "agents/enricher.md": "Developer and project process page. It stays in the repository and is not user help."
   },
   "excludedPatterns": {
     "adr-*.md": "Decision records for work that has not shipped. They are not published until the feature ships.",
-    "guide/en/*/*.md": "Repository English guide pages for guide-check. The site guide is separate until this tree is published.",
-    "guide/en/*.toml": "The English guide index for guide-check. It is not a Starlight page until the tree is published.",
-    "shots/*.toml": "Shot id catalog for guide-check in CI. It is not synced to the website docs section."
+    "guide/en/*/*.md": "The user guide. sync-docs.mjs publishes it from its own index, not through this map.",
+    "guide/en/*.toml": "The order of the user guide pages. It is read by the publish step and is not a page.",
+    "shots/*.toml": "Picture ids of the user guide, checked by guide-check. It is not a page."
   }
 }

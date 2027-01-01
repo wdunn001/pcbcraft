@@ -1,0 +1,75 @@
+```json
+{
+ "label": "Module-38",
+ "family": {
+  "value": "module",
+  "words": "module",
+  "page": 11
+ },
+ "pin_count": {
+  "value": 38,
+  "page": 11
+ },
+ "sides": {
+  "value": [
+   14,
+   10,
+   14,
+   0
+  ],
+  "page": 10
+ },
+ "package": {
+  "pitch": {
+   "nom": 1.27,
+   "page": 43
+  },
+  "body_x": {
+   "nom": 18.0,
+   "page": 43
+  },
+  "body_y": {
+   "nom": 25.5,
+   "page": 43
+  },
+  "height": {
+   "nom": 3.1,
+   "page": 40
+  }
+ },
+ "land": {
+  "pad_length": {
+   "nom": 1.5,
+   "page": 43
+  },
+  "pad_width": {
+   "nom": 0.9,
+   "page": 43
+  },
+  "overhang": {
+   "nom": 0.5,
+   "page": 43
+  },
+  "first_pad": {
+   "nom": 7.49,
+   "page": 43
+  },
+  "exposed_x": {
+   "nom": 3.7,
+   "page": 43
+  },
+  "exposed_y": {
+   "nom": 3.7,
+   "page": 43
+  },
+  "exposed_left": {
+   "nom": 7.5,
+   "page": 43
+  },
+  "exposed_bottom": {
+   "nom": 10.29,
+   "page": 43
+  }
+ }
+}
+```

@@ -107,6 +107,36 @@ opt-level = 3
 opt-level = 2
 [profile.dev.package.faer]
 opt-level = 2
+# Every story lays out and rasterises text from a fresh window, and the walk of every page
+# draws thousands of frames. These crates do that work: the toolkit, then its font stack.
+[profile.dev.package.egui]
+opt-level = 2
+[profile.dev.package.epaint]
+opt-level = 2
+[profile.dev.package.emath]
+opt-level = 2
+[profile.dev.package.ecolor]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.read-fonts]
+opt-level = 2
+[profile.dev.package.font-types]
+opt-level = 2
+[profile.dev.package.harfrust]
+opt-level = 2
+[profile.dev.package.glifo]
+opt-level = 2
+[profile.dev.package.vello_common]
+opt-level = 2
+[profile.dev.package.vello_cpu]
+opt-level = 2
+[profile.dev.package.fearless_simd]
+opt-level = 2
+[profile.dev.package.kurbo]
+opt-level = 2
+[profile.dev.package.peniko]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

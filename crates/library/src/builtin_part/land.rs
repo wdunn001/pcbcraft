@@ -9,13 +9,12 @@
 //!
 //! # Dependencies
 //! - crates/library/src/builtin_part/parse.rs
-//! - crates/library/src/footprint_check.rs
 //! - crates/library/src/footprint_generate.rs
 //! - crates/library/src/footprint_generate/leaded.rs
 use crate::builtin_part::parse::{CitedHole, CitedPad, LandStyle, PackageVariant};
-use crate::footprint_check::expand_courtyard_to_fit;
 use crate::footprint_generate::{
-    LandPatternDensity, base_footprint, bounds_from_pads, smd_roundrect, th_pad, th_pad_sized,
+    LandPatternDensity, base_footprint, bounds_from_pads, expand_courtyard_to_fit, smd_roundrect,
+    th_pad, th_pad_sized,
 };
 use crate::{FootprintDefinition, FootprintPad, Graphic};
 use pcbcraft_geom::Point;
@@ -146,8 +145,23 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
             pads = upright(pads);
         }
         LandStyle::Quad => {
-            let thermal = positive(land.tab_width_mm) && positive(land.tab_length_mm);
-            let perimeter = if thermal {
+            // `thermal_size_mm` names the exposed pad `EP`; the tab sizes give it the last number.
+            let square = land.thermal_size_mm;
+            let tab = positive(land.tab_width_mm) && positive(land.tab_length_mm);
+            if square != 0.0 && (tab || !positive(square)) {
+                return Err(format!(
+                    "package {} has an invalid thermal pad size",
+                    pkg.id
+                ));
+            }
+            let exposed = if square > 0.0 {
+                Some(("EP".to_owned(), square, square))
+            } else if tab {
+                Some((count.to_string(), land.tab_width_mm, land.tab_length_mm))
+            } else {
+                None
+            };
+            let perimeter = if exposed.is_some() {
                 if count < 5 || count % 4 != 1 {
                     return wrong_count();
                 }
@@ -167,8 +181,8 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                     _ => smd(i + 1, -along, -off, wide, long),
                 });
             }
-            if thermal {
-                pads.push(smd(count, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
+            if let Some((number, w, h)) = exposed {
+                pads.push(smd_roundrect(&number, 0.0, 0.0, w, h, CORNER));
             }
         }
         LandStyle::ModuleU => {
@@ -215,7 +229,13 @@ fn pads_for_package(pkg: &PackageVariant) -> Result<Vec<FootprintPad>, String> {
                 number += 1;
             }
             if thermal {
-                pads.push(smd(number, 0.0, 0.0, land.tab_width_mm, land.tab_length_mm));
+                pads.push(smd(
+                    number,
+                    land.tab_x_mm,
+                    land.tab_y_mm,
+                    land.tab_width_mm,
+                    land.tab_length_mm,
+                ));
             }
         }
         LandStyle::Sot223 => {
@@ -391,7 +411,7 @@ fn mark_pin_one(footprint: &mut FootprintDefinition, style: LandStyle, body_l: f
             let size = first.size;
             Point::new(at.x - size.x / 2.0 - MARK_GAP, at.y)
         }
-        LandStyle::Dip | LandStyle::Dual | LandStyle::Cited => {
+        LandStyle::Dip | LandStyle::Dual | LandStyle::Cited | LandStyle::Single => {
             let top = (first.position.y - first.size.y / 2.0).min(-body_w / 2.0);
             Point::new(-(body_l / 2.0 + MARK_GAP), top - MARK_GAP)
         }

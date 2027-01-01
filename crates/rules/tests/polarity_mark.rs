@@ -222,6 +222,56 @@ fn an_unmarked_ceramic_capacitor_is_not_reported() -> T {
 }
 
 #[test]
+fn an_unpolarized_capacitor_footprint_text_is_not_reported() -> T {
+    let def = FootprintDefinition {
+        name: "C".into(),
+        description: "Unpolarized capacitor".into(),
+        keywords: "capacitor".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let p = fixture_board("capacitor", "C1", def)?;
+    assert!(polarity_codes(&p).is_empty(), "{:?}", polarity_codes(&p));
+    Ok(())
+}
+
+#[test]
+fn a_non_polar_electrolytic_capacitor_footprint_text_is_not_reported() -> T {
+    let def = FootprintDefinition {
+        name: "C".into(),
+        description: "Capacitor".into(),
+        keywords: "non-polar electrolytic".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let p = fixture_board("capacitor", "C1", def)?;
+    assert!(polarity_codes(&p).is_empty(), "{:?}", polarity_codes(&p));
+    Ok(())
+}
+
+#[test]
+fn an_unmarked_electrolytic_capacitor_footprint_text_is_reported() -> T {
+    let def = FootprintDefinition {
+        name: "C".into(),
+        description: "Electrolytic capacitor".into(),
+        keywords: "capacitor".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline()],
+        ..Default::default()
+    };
+    let p = fixture_board("capacitor", "C1", def)?;
+    assert_eq!(
+        polarity_codes(&p),
+        vec!["polarity_mark_missing"],
+        "{:?}",
+        polarity_codes(&p)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_visible_mark_beside_an_outline_segment_on_a_pad_is_not_hidden() -> T {
     let def = FootprintDefinition {
         name: "D".into(),
@@ -348,6 +398,104 @@ fn a_u_shaped_diode_silk_with_a_cathode_bar_passes() -> T {
     };
     let p = fixture_board("diode", "D1", def)?;
     assert!(polarity_codes(&p).is_empty(), "{:?}", polarity_codes(&p));
+    Ok(())
+}
+
+fn cathode_filled_triangle(outside_x: f64) -> Graphic {
+    Graphic::Polyline {
+        points: vec![
+            Point::new(outside_x, -0.35),
+            Point::new(outside_x, 0.35),
+            Point::new(outside_x - 0.35, 0.0),
+        ],
+        width: 0.1,
+        fill: "solid".into(),
+        layer: SILK.into(),
+    }
+}
+
+#[test]
+fn a_filled_silk_triangle_counts_as_a_polarity_mark() -> T {
+    let def = FootprintDefinition {
+        name: "D".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline(), cathode_filled_triangle(-1.6)],
+        ..Default::default()
+    };
+    let p = fixture_board("diode", "D1", def)?;
+    assert!(polarity_codes(&p).is_empty(), "{:?}", polarity_codes(&p));
+    Ok(())
+}
+
+#[test]
+fn a_filled_silk_polygon_counts_as_a_polarity_mark() -> T {
+    let def = FootprintDefinition {
+        name: "D".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![
+            fab_outline(),
+            Graphic::Polyline {
+                points: vec![
+                    Point::new(-1.6, -0.2),
+                    Point::new(-1.35, 0.0),
+                    Point::new(-1.6, 0.2),
+                    Point::new(-1.85, 0.0),
+                ],
+                width: 0.1,
+                fill: "solid".into(),
+                layer: SILK.into(),
+            },
+        ],
+        ..Default::default()
+    };
+    let p = fixture_board("diode", "D1", def)?;
+    assert!(polarity_codes(&p).is_empty(), "{:?}", polarity_codes(&p));
+    Ok(())
+}
+
+#[test]
+fn a_filled_silk_triangle_hidden_under_a_pad_is_reported() -> T {
+    let def = FootprintDefinition {
+        name: "D".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![fab_outline(), cathode_filled_triangle(-0.8)],
+        ..Default::default()
+    };
+    let p = fixture_board("diode", "D1", def)?;
+    assert!(
+        polarity_codes(&p).contains(&"polarity_mark_under_pad"),
+        "{:?}",
+        polarity_codes(&p)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_filled_silk_triangle_hidden_under_the_body_is_reported() -> T {
+    let def = FootprintDefinition {
+        name: "D".into(),
+        pads: vec![smd_pad("1", -0.8, 0.0), smd_pad("2", 0.8, 0.0)],
+        graphics: vec![
+            fab_outline(),
+            Graphic::Polyline {
+                points: vec![
+                    Point::new(-0.35, -0.25),
+                    Point::new(-0.35, 0.25),
+                    Point::new(0.0, 0.0),
+                ],
+                width: 0.1,
+                fill: "solid".into(),
+                layer: SILK.into(),
+            },
+        ],
+        ..Default::default()
+    };
+    let p = fixture_board("diode", "D1", def)?;
+    assert!(
+        polarity_codes(&p).contains(&"polarity_mark_under_body"),
+        "{:?}",
+        polarity_codes(&p)
+    );
     Ok(())
 }
 
