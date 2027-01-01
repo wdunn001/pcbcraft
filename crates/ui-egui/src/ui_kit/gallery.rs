@@ -1397,7 +1397,11 @@ mod tests {
         let mut per_row_literals = 0usize;
         for line in src.lines() {
             let trimmed = line.trim();
-            if trimmed.starts_with("const SWATCHES_PER_ROW") {
+            let after_visibility = trimmed
+                .strip_prefix("pub(crate) ")
+                .or_else(|| trimmed.strip_prefix("pub "))
+                .unwrap_or(trimmed);
+            if after_visibility.starts_with("const SWATCHES_PER_ROW") {
                 per_row_literals += 1;
             }
             if trimmed.contains(".chunks(")
