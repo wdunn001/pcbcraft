@@ -2078,7 +2078,8 @@ impl App {
         if !over_star {
             response.clone().on_hover_text(tip);
         }
-        if !over_star && response.clicked() {
+        // Only a pointer click on the star is kept from the row; Enter and Space still toggle it.
+        if response.clicked() && !(over_star && response.clicked_by(egui::PointerButton::Primary)) {
             self.dock.reveal = if open { 0 } else { REVEAL_FRAMES };
             match entry {
                 Entry::Series(row) => self.dock_series_toggle(&row.id),
