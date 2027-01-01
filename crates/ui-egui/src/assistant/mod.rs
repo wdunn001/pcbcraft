@@ -1422,7 +1422,15 @@ impl App {
         let dry = session
             .dry_run(&commands, expected)
             .map_err(|e| e.to_string())?;
-        let line = pcbcraft_assistant::summary_text(&dry.summary, session.revision);
+        let mut line = pcbcraft_assistant::summary_text(&dry.summary, session.revision);
+        if let Some(rules) =
+            pcbcraft_assistant::tool_rules_edit_detail(&request.name, &request.args, &session)
+        {
+            if !line.is_empty() {
+                line.push('\n');
+            }
+            line.push_str(&rules);
+        }
         Ok((line, Some(dry.summary)))
     }
 

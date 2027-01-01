@@ -174,12 +174,14 @@ The commands the engine accepts. The command line and the assistant server use t
 | `drawing_frame.set` | Record the project drawing frame: enable flag, page size, zone labels, logo text and title-block field rows | `enabled` (optional), `fields` (optional), `logo_text` (optional), `page_size` (optional), `show_zones` (optional) |
 | `drill.chart` | Report the board's drilled holes grouped by size: every drilled via and through-hole pad counted per round diameter or oval width and height, with the board thickness |  |
 | `dxf.import` | Import a DXF drawing from disk as board graphics (lines, arcs, circles, polylines and text); with use_outline a closed Edge polyline also traces the board outline and the whole drawing shifts to the first quadrant | `path` (optional), `text` (optional), `use_outline` (optional) |
+| `emc.risks` | Ranked EMC risks from layout estimates and fast-net checks; changes nothing in the project |  |
 | `enclosure.import` | Import an enclosure STEP file for its bounding box and named datums, optionally with a glTF or OBJ mesh path for the picture; one undo step | `mesh_path` (optional), `path`, `transform` (optional) |
 | `enclosure.remove` | Remove the imported enclosure and the datums it created |  |
 | `enclosure.set_transform` | Set the row-major 4x4 transform applied to the enclosure body in millimetres | `transform` |
 | `enclosure.show` | Read the enclosure reference record and any scan notice from the last import |  |
 | `erc.matrix_reset` | Restore the default pin-type connection matrix, clearing every override |  |
 | `erc.matrix_set` | Set one cell of the pin-type connection matrix used by ERC | `level`, `type_a`, `type_b` |
+| `eye.set_settings` | Set which differential pair and bit rate the Eye diagram page uses; give diff_pair_id, bit_rate_hz, or both | `bit_rate_hz` (optional), `diff_pair_id` (optional) |
 | `file.attach` | Attach a text file to the project (licence note, datasheet excerpt); attaching an existing name replaces its contents, at most 32 files of 256 KiB each | `data`, `name` |
 | `file.attach_binary` | Attach a PNG picture to the project as base64 text, given either as data or as the path of a file on disk; attaching an existing name replaces it. PNG only, at most 4096 pixels per side, about 2 MiB, no animation and no 16-bit depth; at most 8 binary files | `data` (optional), `name`, `path` (optional) |
 | `file.remove` | Detach an attached text file by name | `name` |

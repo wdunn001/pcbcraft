@@ -24,6 +24,7 @@ mod datasheet_annotations;
 mod datasheet_extract;
 pub mod design_document;
 mod dry_run;
+mod eye;
 mod finding_set;
 #[cfg(feature = "plugin-firmware-target")]
 mod firmware_plugin;
@@ -3254,6 +3255,11 @@ pub fn commands() -> Vec<CommandSpec> {
             schema(json!({}), &[]),
         ),
         (
+            "emc.risks",
+            "Ranked EMC risks from layout estimates and fast-net checks; changes nothing in the project",
+            schema(json!({}), &[]),
+        ),
+        (
             "cam.isolation",
             "Generate isolation milling G-code for one copper side without editing the project; returns named file bodies, a time estimate and toolpath gap findings",
             schema(
@@ -3306,6 +3312,7 @@ pub fn commands() -> Vec<CommandSpec> {
         .chain(tuning::commands())
         .chain(sim::commands())
         .chain(sim_tran::commands())
+        .chain(eye::commands())
         .chain(probe::commands())
         .chain(scope_cmd::commands())
         .chain(scope_probe::commands())
@@ -12507,9 +12514,16 @@ fn bring_up_preview(p: &Project) -> Result<Value, String> {
     Ok(json!({"findings": findings}))
 }
 
+fn emc_risks_preview(p: &Project) -> Result<Value, String> {
+    p.validate()?;
+    let risks = pcbcraft_rules::emc_risks(p);
+    Ok(json!({"count": risks.len(), "risks": risks}))
+}
+
 fn run_read_only(p: &Project, command: &str, params: &Value) -> Result<Value, Error> {
     match command {
         "bring_up.preview" => bring_up_preview(p).map_err(Error::Invalid),
+        "emc.risks" => emc_risks_preview(p).map_err(Error::Invalid),
         "cam.isolation" => cam_isolation(p, params).map_err(Error::Invalid),
         "cam.isolation_paths" => cam_isolation_paths(p, params).map_err(Error::Invalid),
         "sim.dc" => sim::run_read(p, params),
@@ -12775,12 +12789,16 @@ fn run_command(
         || command == "sim.dc"
         || command == "sim.tran"
         || command == "bring_up.preview"
+        || command == "emc.risks"
         || probe::handles_read(command)
         || scope_cmd::handles_read(command)
         || publication::handles(command)
         || firmware_plugin_handles(command)
     {
         return run_read_only(p, command, params);
+    }
+    if let Some(result) = eye::run(p, next, command, params) {
+        return result;
     }
     if let Some(result) = probe::run(p, next, command, params) {
         return result;
@@ -23620,6 +23638,12 @@ fn run_command_part_18(
             p.board.diff_pairs.retain(|d| d.id != a.id);
             if p.board.diff_pairs.len() == before {
                 return Err(missing());
+            }
+            if p.eye_diagram.diff_pair_id == Some(a.id) {
+                p.eye_diagram.diff_pair_id = None;
+                if p.eye_diagram.is_empty() {
+                    p.eye_diagram = Default::default();
+                }
             }
             Ok(json!({"id": a.id}))
         }

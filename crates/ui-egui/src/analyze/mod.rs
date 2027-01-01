@@ -37,6 +37,7 @@ use crate::ui_kit::button::{
 };
 
 mod checks;
+mod emc_risks;
 mod eye_diagram;
 pub(crate) mod net_classes;
 mod pending;
@@ -72,6 +73,8 @@ pub(crate) enum Page {
     Pending,
     /// Folded eye with a teaching mask.
     EyeDiagram,
+    /// Ranked EMC risks from layout estimates.
+    EmcRisks,
 }
 
 /// One row of the left aside.
@@ -89,6 +92,8 @@ pub(crate) enum Entry {
     ReturnPath,
     /// Crosstalk analysis.
     Crosstalk,
+    /// Ranked EMC risks.
+    EmcRisks,
     /// Reflections and levels.
     Reflections,
     /// Eye diagram.
@@ -149,6 +154,7 @@ const GROUPS: [Group; 6] = [
             Entry::ImpedanceTargets,
             Entry::ReturnPath,
             Entry::Crosstalk,
+            Entry::EmcRisks,
             Entry::Reflections,
             Entry::EyeDiagram,
         ],
@@ -188,6 +194,7 @@ impl Entry {
             Entry::ImpedanceTargets => "analyze.entry.impedance_targets",
             Entry::ReturnPath => "analyze.entry.return_path",
             Entry::Crosstalk => "analyze.entry.crosstalk",
+            Entry::EmcRisks => "analyze.entry.emc_risks",
             Entry::Reflections => "analyze.entry.reflections",
             Entry::EyeDiagram => "analyze.entry.eye_diagram",
             Entry::Rails => "analyze.entry.rails",
@@ -234,6 +241,7 @@ impl Entry {
             Entry::RuleSets => Page::RuleSets,
             Entry::Reflections => Page::Reflections,
             Entry::EyeDiagram => Page::EyeDiagram,
+            Entry::EmcRisks => Page::EmcRisks,
             Entry::PdnImpedance | Entry::LoadStep => Page::Pdn,
             Entry::Uart | Entry::Spi | Entry::I2c | Entry::Can | Entry::Scope => Page::Scope,
             Entry::Firmware => Page::Firmware,
@@ -265,6 +273,8 @@ pub(crate) struct State {
     pub(crate) class: usize,
     /// Eye diagram fields and the last estimate.
     pub(crate) eye: eye_diagram::EyeState,
+    /// Index of the picked EMC risk row.
+    pub(crate) emc_row: usize,
     /// Plain sentence after a remove when nets went back to the project rules.
     pub(crate) class_notice: Option<String>,
     /// Revision when `class_notice` was set; cleared when the revision moves.
@@ -280,6 +290,7 @@ impl Default for State {
             shown: None,
             class: 0,
             eye: eye_diagram::EyeState::default(),
+            emc_row: 0,
             class_notice: None,
             class_notice_revision: None,
         }
@@ -629,6 +640,7 @@ impl App {
                         Page::NetClasses => self.analyze_classes_center(ui),
                         Page::RuleSets => self.analyze_rule_sets_center(ui),
                         Page::EyeDiagram => self.analyze_eye_center(ui),
+                        Page::EmcRisks => self.analyze_emc_center(ui),
                         page => {
                             if page == Page::Scope {
                                 self.analyze_probes_card(ui);
@@ -651,6 +663,7 @@ impl App {
                     Page::NetClasses => self.analyze_classes_properties(ui),
                     Page::RuleSets => self.analyze_rule_sets_properties(ui),
                     Page::EyeDiagram => self.analyze_eye_properties(ui),
+                    Page::EmcRisks => self.analyze_emc_properties(ui),
                     page => self.analyze_pending_properties(ui, page),
                 }
             });

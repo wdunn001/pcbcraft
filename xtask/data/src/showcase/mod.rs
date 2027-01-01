@@ -511,6 +511,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
         g.cmd("pins.set_all_no_connect", json!({"component": id}))?;
     }
     let made = schematic::draw(g, &sheet_ids)?;
+    schematic::drop_stale_pin_labels(g)?;
     schematic::check_pages(g, &sheet_ids, &made)?;
     let wiring = pcbcraft_doc::schematic_wiring_breaks(&g.s.project);
     if !wiring.is_empty() {

@@ -27,6 +27,7 @@ mod component_kind;
 mod constraint;
 mod drawing_frame;
 mod export_trade;
+mod eye_diagram;
 mod fab;
 mod interface_profile;
 mod layer_connection;
@@ -96,6 +97,9 @@ pub use drawing_frame::{
     sheet_page_numbers,
 };
 pub use export_trade::{ExportTradeSettings, MAX_HTS_PREFIX, MAX_TARIFF_ROWS, TariffExposureRow};
+pub use eye_diagram::{
+    EYE_DIAGRAM_MAX_BIT_RATE_HZ, EYE_DIAGRAM_MIN_BIT_RATE_HZ, EyeDiagramSettings,
+};
 pub use fab::{ClassPairRule, FAB_PRESET_NAMES, FabPreset, FabRules, fab_preset, fab_preset_list};
 pub use interface_profile::*;
 pub use layer_connection::{LayerConnection, LayerConnectionMethod};
@@ -4943,6 +4947,9 @@ pub struct Project {
     /// until the designer changes them.
     #[serde(default, skip_serializing_if = "DecouplingRule::is_default")]
     pub decoupling: DecouplingRule,
+    /// Differential pair and bit rate chosen for the Eye diagram page.
+    #[serde(default, skip_serializing_if = "EyeDiagramSettings::is_empty")]
+    pub eye_diagram: EyeDiagramSettings,
     /// Named numeric values commands may reference by name instead of
     /// retyping a number, keyed by name and carried with the saved design.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -5399,6 +5406,7 @@ impl Default for Project {
             reference_images: vec![],
             meta: Default::default(),
             decoupling: DecouplingRule::default(),
+            eye_diagram: EyeDiagramSettings::default(),
             parameters: Default::default(),
             bindings: vec![],
             constraints: vec![],
@@ -6887,6 +6895,8 @@ impl Project {
         self.validate_compliance_mutes()?;
         self.validate_assumptions()?;
         self.validate_probes()?;
+        let pair_ids: Vec<Id> = self.board.diff_pairs.iter().map(|p| p.id).collect();
+        self.eye_diagram.validate(&pair_ids)?;
         if self
             .components
             .iter()

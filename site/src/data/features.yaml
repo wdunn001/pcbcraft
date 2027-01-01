@@ -294,6 +294,12 @@
   issues: [1799]
   evidence: [test:a_newcomer_finds_the_sources_page_in_the_library_tab, test:a_newcomer_adds_a_folder_sees_its_counts_switches_it_and_removes_it]
 - area: libraries
+  name: Shared part libraries
+  summary: Look in shared git libraries of finished parts when you place a distributor part, and write a part you made from its datasheet for one of them.
+  status: available
+  issues: [1799]
+  evidence: [test:a_newcomer_places_a_part_from_the_shared_library_after_comparing_it, test:a_newcomer_adds_and_removes_a_shared_library, test:a_newcomer_writes_a_part_of_their_own_for_a_shared_library, test:a_newcomer_without_a_connection_still_finds_parts_read_before]
+- area: libraries
   name: Publish and install libraries
   summary: MCP tools publish a library item into a registry folder with verified file hashes and install it from there. There is no panel for it yet.
   status: desktop

@@ -25,8 +25,11 @@ pub mod compliance;
 mod courtyard;
 mod decoupling;
 pub use decoupling::is_ground_name;
+pub use edit_preview::{is_rules_edit_command, preview_lines, preview_text};
 mod diffpair_impedance;
 mod drill;
+mod edit_preview;
+mod emc;
 mod extremes;
 mod eye_diagram;
 mod finding_markers;
@@ -75,13 +78,14 @@ pub use compliance::{
 };
 
 pub use courtyard::{CourtyardPair, courtyard_pairs};
+pub use emc::{EmcRisk, emc_risks};
 pub use extremes::{smallest_copper_gap, smallest_mask_web};
 pub use eye_diagram::{
     EYE_PANEL_DEFAULT_BIT_RATE_HZ, EYE_PANEL_DEFAULT_CHANNEL_LENGTH_MM,
     EYE_PANEL_DEFAULT_DIELECTRIC_MM, EYE_PANEL_DEFAULT_PRBS_ORDER,
-    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeEstimateInput, EyeEstimateOutput, EyeMask,
-    eye_estimate, eye_input_from_controls, eye_input_from_default_panel,
-    usb_high_speed_teaching_mask,
+    EYE_PANEL_DEFAULT_TRACE_WIDTH_MM, EyeDensity, EyeDesignChannel, EyeEstimateInput,
+    EyeEstimateOutput, EyeMask, eye_design_channel, eye_estimate, eye_input_from_controls,
+    eye_input_from_default_panel, usb_high_speed_teaching_mask,
 };
 /// Optional overlay points on signal-integrity [`Finding`] values.
 pub use finding_markers::FindingMarkers;

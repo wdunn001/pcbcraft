@@ -132,6 +132,7 @@ mod schematic_labels;
 mod schematic_new_page;
 mod schematic_page_scope;
 mod schematic_pages;
+mod schematic_pin_net_labels;
 mod schematic_power_port_move;
 mod schematic_selection_outline;
 mod schematic_symbols;

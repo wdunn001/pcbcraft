@@ -779,9 +779,241 @@ pub(super) fn longest_run(path: &[Point]) -> Option<(Point, Point)> {
         .map(|w| (w[0], w[1]))
 }
 
-/// Where a net label sits on a wire: the point and whether the run is
-/// horizontal. `fraction` is how far along the run, so a supply symbol and
-/// its wire label never land on the same spot.
+fn longest_segment(segments: &[(Point, Point)]) -> Option<(Point, Point)> {
+    let len = |a: Point, b: Point| a.distance(b);
+    let horizontal = |a: Point, b: Point| (a.y - b.y).abs() < 1e-6;
+    segments
+        .iter()
+        .filter(|(a, b)| horizontal(*a, *b))
+        .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
+        .or_else(|| {
+            segments
+                .iter()
+                .max_by(|a, b| len(a.0, a.1).total_cmp(&len(b.0, b.1)))
+        })
+        .copied()
+}
+
+/// Length below which a path segment is treated as empty.
+const MIN_RUN_MM: f64 = 1e-6;
+/// Orthogonal paths leave pins through a short stub about this long.
+const PIN_STUB_MM: f64 = 3.0;
+/// One schematic grid step in millimetres.
+const SCHEMATIC_GRID_MM: f64 = 2.54;
+/// Two-point wires up to this length paint no net name (matches showcase audit).
+const SHORT_WIRE_NO_NAME_MM: f64 = 7.0 * SCHEMATIC_GRID_MM;
+
+fn segment_len(a: Point, b: Point) -> f64 {
+    a.distance(b)
+}
+
+fn pin_stub_segment(a: Point, b: Point) -> bool {
+    let l = segment_len(a, b);
+    MIN_RUN_MM < l && l <= PIN_STUB_MM + 0.5
+}
+
+/// The run of a wire where its net name is painted.
+///
+/// Pin stubs are the first and last segments of the orthogonal path; the name
+/// sits on a longer interior run so it does not sit on the pin number.
+///
+/// # Rules
+/// - One interior run when both end segments look like pin stubs.
+/// - Otherwise the longest meaningful horizontal run, else the longest run.
+pub(crate) fn net_label_run(path: &[Point]) -> Option<(Point, Point)> {
+    if path.len() < 2 {
+        return None;
+    }
+    let segments: Vec<(Point, Point)> = path.windows(2).map(|w| (w[0], w[1])).collect();
+    let meaningful: Vec<(Point, Point)> = segments
+        .iter()
+        .copied()
+        .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
+        .collect();
+    if meaningful.is_empty() {
+        return None;
+    }
+    let pick_from = if segments.len() > 2
+        && pin_stub_segment(segments[0].0, segments[0].1)
+        && pin_stub_segment(
+            segments[segments.len() - 1].0,
+            segments[segments.len() - 1].1,
+        ) {
+        segments[1..segments.len() - 1]
+            .iter()
+            .copied()
+            .filter(|(a, b)| segment_len(*a, *b) > MIN_RUN_MM)
+            .collect::<Vec<_>>()
+    } else {
+        meaningful.clone()
+    };
+    longest_segment(&pick_from).or_else(|| longest_segment(&meaningful))
+}
+
+/// Whether the canvas paints a net name on this wire, matching showcase audit.
+///
+/// # Rules
+/// - Skips short two-point stubs, nets that already have a placed label, and
+///   drawn supply or port continuation stubs.
+pub(crate) fn schematic_wire_paints_net_name(
+    p: &Project,
+    page: Id,
+    net: u64,
+    path: &[Point],
+    drawn: bool,
+    supply_net: bool,
+) -> bool {
+    if path.len() < 2 {
+        return false;
+    }
+    if path.len() == 2 && segment_len(path[0], path[1]) <= SHORT_WIRE_NO_NAME_MM {
+        return false;
+    }
+    if p.labels.iter().any(|l| {
+        l.kind == "label" && l.net == net && crate::page_scope::object_in_view(p, page, l.id)
+    }) {
+        return false;
+    }
+    if drawn && supply_net {
+        return false;
+    }
+    if drawn && p.ports.iter().any(|q| q.sheet == page && q.net == net) {
+        return false;
+    }
+    true
+}
+
+/// Gap in points between an upright run and the name to its right.
+const UPRIGHT_NAME_GAP: f32 = 7.0;
+
+/// The screen box of a net name on a wire, or `None` when no run has room for it.
+///
+/// # Rules
+/// - The run `net_label_run` picks comes first, then the other runs in order.
+/// - The name is no longer than its run and covers none of the boxes in `numbers`.
+/// - Upright or level is judged on screen, so a turned view keeps the name beside the wire.
+pub(super) fn wire_name_box(
+    path: &[Point],
+    camera: Camera,
+    rect: Rect,
+    size: Vec2,
+    fraction: f32,
+    numbers: &[Rect],
+) -> Option<Rect> {
+    let preferred = net_label_run(path)?;
+    std::iter::once(preferred)
+        .chain(path.windows(2).map(|w| (w[0], w[1])))
+        .find_map(|run| {
+            let (start, end) = (camera.screen(run.0, rect), camera.screen(run.1, rect));
+            let along = end - start;
+            let length = along.length();
+            let upright = along.x.abs() < along.y.abs();
+            let extent = if upright { size.y } else { size.x };
+            if length <= extent {
+                return None;
+            }
+            let half = extent / 2.0;
+            let centre = (length * fraction).clamp(half, length - half);
+            let spot = start + along * (centre / length);
+            let name = if upright {
+                Align2::LEFT_CENTER.anchor_size(spot + Vec2::new(UPRIGHT_NAME_GAP, 0.0), size)
+            } else {
+                Align2::CENTER_BOTTOM.anchor_size(spot, size)
+            };
+            (!numbers.iter().any(|n| n.intersects(name))).then_some(name)
+        })
+}
+
+/// The words a net label shows on the sheet.
+pub(crate) fn label_text(p: &Project, l: &pcbcraft_doc::Label) -> String {
+    match l.kind.as_str() {
+        "global" => format!("{{{}}}", p.net_name(l.net)),
+        "hierarchical" => format!("/{}", p.net_name(l.net)),
+        "bus" => l.text.clone(),
+        _ => p.net_name(l.net).to_string(),
+    }
+}
+
+/// Label and pin share a spot within this many millimetres.
+const LABEL_ON_PIN_MM: f64 = 0.05;
+/// Room a label on a pin leaves for the pin number, which grows with the zoom.
+const LABEL_OFF_PIN_MM: f64 = 2.54;
+/// Further room in points, for the fixed offset and the smallest size of a pin number.
+const LABEL_OFF_PIN_POINTS: f64 = 16.0;
+/// Width of one fixed-width character as a share of its point size.
+const CHAR_WIDTH: f64 = 0.6;
+
+/// Where a net label is painted: the end of the text nearest its pin, the far end and the alignment.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LabelSpot {
+    pub at: Point,
+    pub end: Point,
+    pub anchor: Align2,
+}
+
+/// Where a schematic net label is painted and picked.
+///
+/// # Rules
+/// - A label on a pin starts clear of the pin number and its text grows away from the pin,
+///   so a longer name never reaches back to the number.
+/// - Any other label stands on its own position.
+pub(crate) fn label_spot(p: &Project, l: &pcbcraft_doc::Label, camera: Camera) -> LabelSpot {
+    use pcbcraft_doc::PinRef;
+    let own = LabelSpot {
+        at: l.position,
+        end: l.position,
+        anchor: Align2::CENTER_BOTTOM,
+    };
+    if !matches!(l.kind.as_str(), "label" | "global" | "hierarchical") {
+        return own;
+    }
+    let zoom = f64::from(camera.zoom.max(f32::EPSILON));
+    for c in &p.components {
+        for pin in &c.pins {
+            if pin.net != Some(l.net) {
+                continue;
+            }
+            let Some(at) = c.pin_position(&pin.number) else {
+                continue;
+            };
+            if at.distance(l.position) >= LABEL_ON_PIN_MM {
+                continue;
+            }
+            let r = PinRef {
+                component: c.id,
+                pin: pin.number.clone(),
+                unit: None,
+            };
+            let Some(out) = pin_outward(p, &r) else {
+                continue;
+            };
+            let (right, down) = camera.turn(out.x, out.y);
+            let level = right.abs() > down.abs();
+            let anchor = match (level, right > 0.0, down > 0.0) {
+                (true, true, _) => Align2::LEFT_BOTTOM,
+                (true, false, _) => Align2::RIGHT_BOTTOM,
+                (false, _, true) => Align2::CENTER_TOP,
+                (false, _, false) => Align2::CENTER_BOTTOM,
+            };
+            let letter = f64::from(role_font(TextRole::NetName, camera.zoom).size) / zoom;
+            let length = if level {
+                label_text(p, l).chars().count() as f64 * CHAR_WIDTH * letter
+            } else {
+                letter
+            };
+            let near = LABEL_OFF_PIN_MM + LABEL_OFF_PIN_POINTS / zoom;
+            let outward = |by: f64| Point::new(at.x + out.x * by, at.y + out.y * by);
+            return LabelSpot {
+                at: outward(near),
+                end: outward(near + length),
+                anchor,
+            };
+        }
+    }
+    own
+}
+
+/// The point `fraction` of the way along a run.
 pub(super) fn run_point(run: (Point, Point), fraction: f64) -> Point {
     Point::new(
         run.0.x + (run.1.x - run.0.x) * fraction,
@@ -1035,9 +1267,10 @@ pub(super) fn hit_outlines(
             HitKind::NetLabel
         };
         let half = if kind == HitKind::Junction { 6.0 } else { 14.0 };
+        let spot = label_spot(p, l, camera);
         out.push(HitOutline {
             kind,
-            bounds: dot(l.position, half),
+            bounds: dot(spot.at, half).union(dot(spot.end, half)),
         });
     }
     out
@@ -1163,6 +1396,85 @@ mod tests {
             }
         }
         Ok((block, texts))
+    }
+
+    #[test]
+    fn net_label_run_uses_the_horizontal_run_for_facing_pins_at_one_height() -> Result<(), String> {
+        let a = Point::new(10.0, 20.0);
+        let b = Point::new(50.0, 20.0);
+        let mid = (a.x + b.x) / 2.0;
+        let path = [a, Point::new(mid, a.y), Point::new(mid, b.y), b];
+        let run = net_label_run(&path).ok_or("a straight wire has a label run")?;
+        let len = |p: Point, q: Point| p.distance(q);
+        assert!(
+            (run.0.y - run.1.y).abs() < 1e-6,
+            "the label run is horizontal: {run:?}"
+        );
+        assert!(
+            len(run.0, run.1) > 5.0,
+            "the label run spans the wire, not a point: {run:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn net_label_run_skips_the_short_stub_at_each_pin() -> Result<(), String> {
+        let pin_a = Point::new(10.0, 20.0);
+        let stub_a = Point::new(13.0, 20.0);
+        let bend = Point::new(13.0, 40.0);
+        let stub_b = Point::new(50.0, 40.0);
+        let pin_b = Point::new(53.0, 40.0);
+        let path = [pin_a, stub_a, bend, stub_b, pin_b];
+        let run = net_label_run(&path).ok_or("a bent wire has an interior run")?;
+        let len = |a: Point, b: Point| a.distance(b);
+        assert!(
+            len(run.0, run.1) > 3.5,
+            "the label run is the trunk, not a pin stub: {:?}",
+            run
+        );
+        assert!(
+            (run.0.y - run.1.y).abs() < 1e-6 || (run.0.x - run.1.x).abs() > 10.0,
+            "the chosen run should span the long segment: {:?}",
+            run
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_wire_name_never_hangs_past_its_run_or_covers_a_pin_number() -> Result<(), String> {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0));
+        let camera = Camera {
+            mirror: false,
+            turns: 0,
+            up: false,
+            center: Point::new(0.0, 0.0),
+            zoom: 10.0,
+        };
+        let bent = [
+            Point::new(0.0, 0.0),
+            Point::new(5.08, 0.0),
+            Point::new(5.08, 5.08),
+        ];
+        let name = Vec2::new(60.0, 24.0);
+        let beside = wire_name_box(&bent, camera, rect, name, 0.5, &[])
+            .ok_or("the upright leg has room for the height of the name")?;
+        assert!(
+            beside.left() > camera.screen(bent[1], rect).x,
+            "a name wider than the level leg goes beside the upright leg: {beside:?}"
+        );
+        assert_eq!(
+            wire_name_box(&bent, camera, rect, name, 0.5, &[beside]),
+            None,
+            "with a pin number there, the short wire shows no name"
+        );
+        let straight = [Point::new(0.0, 0.0), Point::new(20.0, 0.0)];
+        let on_run = wire_name_box(&straight, camera, rect, name, 0.9, &[])
+            .ok_or("a long straight wire shows its name")?;
+        assert!(
+            on_run.right() <= camera.screen(straight[1], rect).x + 0.01,
+            "the name stops at the end of the run: {on_run:?}"
+        );
+        Ok(())
     }
 
     #[test]

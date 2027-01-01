@@ -1104,6 +1104,13 @@ fn diff_project_scalar_fields(changes: &mut Vec<DesignChange>, old: &Project, ne
     );
     push_object0_field(
         changes,
+        "eye_diagram",
+        "eye diagram",
+        &old.eye_diagram,
+        &new.eye_diagram,
+    );
+    push_object0_field(
+        changes,
         "parameters",
         "parameters",
         &old.parameters,

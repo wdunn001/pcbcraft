@@ -1747,6 +1747,8 @@ mod tests {
             "almofadas",
             "buraco",
             "buracos",
+            "solucionador",
+            "solucionadores",
         ];
         for (key, value) in parse(PORTUGUESE_PT_BR).0 {
             // A letter pair after a hyphen is a Portuguese pronoun, as in `conectá-los`.
@@ -1757,6 +1759,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn unnatural_wording_and_bad_terms_are_fixed_in_pt_br_txt() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("mixed_line.net_sentence"),
+            "A rede {name} se conecta aqui"
+        );
+        let board = portuguese.get("empty.board");
+        assert!(
+            board.contains("peças na placa"),
+            "empty.board should describe parts on the board: {board}"
+        );
+        assert!(
+            !board.contains("encapsulamentos na placa"),
+            "empty.board should not say encapsulamentos on the board: {board}"
+        );
+        for key in ["analyze.pdn.curve.message", "analyze.pdn.step.message"] {
+            let value = portuguese.get(key);
+            assert!(
+                value.contains("solver"),
+                "pt-BR.txt key {key} should keep the solver loanword: {value}"
+            );
+        }
+        assert_eq!(
+            portuguese.get("settings.settings_tab.drill_map"),
+            "Mapa de furação"
+        );
+    }
+
+    #[test]
+    fn brazilian_portuguese_decoupling_limit_strings_use_domain_terms() {
+        let portuguese = Catalog::english().with_language("pt-BR", PORTUGUESE_PT_BR);
+        assert_eq!(
+            portuguese.get("rules.fab.decoupling_limit"),
+            "Limite de distância de desacoplamento"
+        );
+        let tip = portuguese.get("rules.fab.decoupling_limit.tip");
+        assert!(
+            tip.contains("alimentação") && tip.contains("capacitor"),
+            "pt-BR.txt decoupling_limit.tip should name power pin and capacitor: {tip}"
+        );
+        let clear_tip = portuguese.get("rules.fab.decoupling_limit.clear.tip");
+        assert!(
+            clear_tip.contains("desacoplamento"),
+            "pt-BR.txt decoupling_limit.clear.tip should name decoupling: {clear_tip}"
+        );
     }
 
     #[test]

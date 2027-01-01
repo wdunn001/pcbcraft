@@ -5,6 +5,7 @@
 
 use super::*;
 use egui::Pos2;
+use std::collections::BTreeSet;
 
 /// The most objects one selection may hold; matches the clipboard command.
 pub(super) const MAX_SELECTED: usize = 64;
@@ -194,7 +195,14 @@ impl App {
                 .labels
                 .iter()
                 .find(|l| l.id == id)
-                .map(|l| around(l.position, 1.5))
+                .map(|l| {
+                    let spot = canvas::sheet::label_spot(p, l, self.schematic);
+                    let (a, b) = (around(spot.at, 1.5), around(spot.end, 1.5));
+                    (
+                        Point::new(a.0.x.min(b.0.x), a.0.y.min(b.0.y)),
+                        Point::new(a.1.x.max(b.1.x), a.1.y.max(b.1.y)),
+                    )
+                })
                 .or_else(|| {
                     p.ports
                         .iter()
@@ -644,10 +652,11 @@ impl App {
             })
             .count();
         let moved = nudged + following_moved;
+        let selected_wires: BTreeSet<Id> = wire_before.iter().map(|(id, _)| *id).collect();
         let expanded = self.with_group_members(self.selection());
         let non_wires = expanded
             .iter()
-            .filter(|id| !self.follows_selection(**id))
+            .filter(|id| !selected_wires.contains(id) && !self.follows_selection(**id))
             .count();
         // A selected wire that did not slide is not part of the move report.
         let asked = non_wires + following_moved;

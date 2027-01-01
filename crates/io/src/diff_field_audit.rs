@@ -337,6 +337,7 @@ pub(crate) fn tweak_compared_project_field(
             project.meta.insert("audit".into(), "1".into());
         }
         "decoupling" => project.decoupling.max_distance_mm += 1.0,
+        "eye_diagram" => project.eye_diagram.bit_rate_hz = Some(1.0e9),
         "parameters" => {
             project.parameters.insert(
                 "p".into(),

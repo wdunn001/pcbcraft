@@ -3956,6 +3956,7 @@ dependencies = [
  "pcbcraft-clock",
  "pcbcraft-engine",
  "pcbcraft-mcp",
+ "pcbcraft-rules",
  "serde",
  "serde_json",
 ]
