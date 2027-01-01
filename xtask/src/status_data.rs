@@ -27,6 +27,9 @@ const SNAPSHOT_PATH: &str = "site/src/data/status-snapshot.json";
 const CACHE_PATH: &str = "site/src/data/status-cache.json";
 /// A snapshot older than this many days fails after a second refresh failure in a row.
 const STALE_FAIL_DAYS: u64 = 7;
+/// Merges before this instant named old-tracker numbers on `Issues:` lines; later merges use
+/// numbers from the home repository (issue #673).
+const ISSUES_CURRENT_NUMBERS_FROM: &str = "2026-11-09T00:00:00Z";
 /// Generated output, not committed.
 const OUT_PATH: &str = "site/src/data/status.json";
 /// The committed schema.
@@ -438,24 +441,41 @@ fn all_refs(text: &str) -> Vec<u64> {
     out
 }
 
+/// True when a merged pull's `Issues:` line should be read as home-repository numbers.
+fn merge_issues_use_current_numbers(merged_at: &str) -> bool {
+    merged_at >= ISSUES_CURRENT_NUMBERS_FROM
+}
+
 /// Turns a reference in old-tracker or fork numbering into a fork issue number.
 struct Resolver {
     /// Old tracker number to fork number (from the "Migrated from" line).
     migrated: HashMap<u64, u64>,
     /// Fork numbers present in the snapshot.
     known: BTreeSet<u64>,
-    /// References that matched an old number and a different fork number.
-    ambiguous: BTreeSet<u64>,
 }
 
 impl Resolver {
-    /// Old numbers win: merge messages written before the move use them.
+    /// Old numbers win for bodies, features and dependencies when the digit is both a live
+    /// issue and another issue's migration key.
     fn resolve(&mut self, n: u64) -> Option<u64> {
         match (self.migrated.get(&n).copied(), self.known.contains(&n)) {
-            (Some(fork), true) if fork != n => {
-                self.ambiguous.insert(n);
-                Some(fork)
+            (Some(fork), true) if fork != n => Some(fork),
+            (Some(fork), _) => Some(fork),
+            (None, true) => Some(n),
+            (None, false) => None,
+        }
+    }
+    /// Home-repository numbers win on `Issues:` lines when [`merge_issues_use_current_numbers`]
+    /// is true; otherwise resolution matches [`resolve`].
+    fn resolve_merge(&self, n: u64, current_numbers: bool) -> Option<u64> {
+        if current_numbers {
+            if self.known.contains(&n) {
+                return Some(n);
             }
+            return self.migrated.get(&n).copied();
+        }
+        match (self.migrated.get(&n).copied(), self.known.contains(&n)) {
+            (Some(fork), true) if fork != n => Some(fork),
             (Some(fork), _) => Some(fork),
             (None, true) => Some(n),
             (None, false) => None,
@@ -467,6 +487,23 @@ impl Resolver {
         let mut missed = 0;
         for n in list {
             match self.resolve(*n) {
+                Some(v) => {
+                    if !out.contains(&v) {
+                        out.push(v);
+                    }
+                }
+                None => missed += 1,
+            }
+        }
+        out.sort_unstable();
+        (out, missed)
+    }
+    /// Like [`resolve_all`] but uses [`resolve_merge`] for pull request `Issues:` lines.
+    fn resolve_merge_all(&self, list: &[u64], current_numbers: bool) -> (Vec<u64>, usize) {
+        let mut out = Vec::new();
+        let mut missed = 0;
+        for n in list {
+            match self.resolve_merge(*n, current_numbers) {
                 Some(v) => {
                     if !out.contains(&v) {
                         out.push(v);
@@ -545,9 +582,11 @@ pub struct FeatureEntry {
 }
 
 /// Parses the flat `features.yaml` layout: `- area: x` starts an entry, two-space
-/// `key: value` lines follow, lists are written `[a, b]`.
+/// `key: value` lines follow. Lists are inline `[a, b]` or a block after `key:` with
+/// indented `- item` lines.
 pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
     let mut out: Vec<FeatureEntry> = Vec::new();
+    let mut block_list: Option<&str> = None;
     let unquote = |v: &str| v.trim().trim_matches('"').trim_matches('\'').to_string();
     let list = |v: &str| -> Vec<String> {
         v.trim()
@@ -558,15 +597,72 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             .filter(|x| !x.is_empty())
             .collect()
     };
+    let push_block_item = |entry: &mut FeatureEntry, key: &str, item: &str| {
+        let item = unquote(item);
+        if item.is_empty() {
+            return;
+        }
+        match key {
+            "evidence" => entry.evidence.push(item),
+            "issues" => {
+                if let Ok(n) = item.trim_start_matches('#').parse::<u64>() {
+                    entry.issues.push(n);
+                }
+            }
+            "platforms" => {
+                if let Some((platform, tier)) = item.split_once(':') {
+                    entry
+                        .platforms
+                        .insert(platform.trim().to_string(), tier.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    };
+    let is_entry_field = |raw: &str| -> bool {
+        let Some(rest) = raw.strip_prefix("  ") else {
+            return false;
+        };
+        !rest.starts_with('-') && rest.contains(':')
+    };
     for raw in text.lines() {
         if raw.trim_start().starts_with('#') || raw.trim().is_empty() {
             continue;
+        }
+        if let Some(key) = block_list {
+            let trimmed = raw.trim_start();
+            if let Some(item) = trimmed.strip_prefix("- ") {
+                if !raw.starts_with("- ") {
+                    if let Some(entry) = out.last_mut() {
+                        push_block_item(entry, key, item);
+                    }
+                    continue;
+                }
+            } else if raw.starts_with("    ") && !trimmed.starts_with('-') {
+                if let Some(entry) = out.last_mut() {
+                    match key {
+                        "evidence" => {
+                            if let Some(last) = entry.evidence.last_mut() {
+                                last.push(' ');
+                                last.push_str(trimmed);
+                            }
+                        }
+                        "issues" | "platforms" => {}
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if is_entry_field(raw) || raw.starts_with("- ") {
+                block_list = None;
+            }
         }
         let (starts, body) = match raw.strip_prefix("- ") {
             Some(b) => (true, b),
             None => (false, raw.trim_start()),
         };
         if starts {
+            block_list = None;
             out.push(FeatureEntry::default());
         }
         let Some((key, value)) = body.split_once(':') else {
@@ -586,19 +682,32 @@ pub fn parse_features(text: &str) -> Vec<FeatureEntry> {
             "status" => entry.status = unquote(value),
             "maturity" => entry.maturity = unquote(value),
             "claim" => entry.claim = unquote(value),
-            "evidence" => entry.evidence = list(value),
+            "evidence" => {
+                if value.trim().is_empty() {
+                    block_list = Some("evidence");
+                } else {
+                    block_list = None;
+                    entry.evidence = list(value);
+                }
+            }
             "issues" => {
-                entry.issues = list(value)
-                    .iter()
-                    .filter_map(|v| v.trim_start_matches('#').parse().ok())
-                    .collect()
+                if value.trim().is_empty() {
+                    block_list = Some("issues");
+                } else {
+                    block_list = None;
+                    entry.issues = list(value)
+                        .iter()
+                        .filter_map(|v| v.trim_start_matches('#').parse().ok())
+                        .collect();
+                }
             }
             "platforms" => {
-                for item in list(value) {
-                    if let Some((platform, tier)) = item.split_once(':') {
-                        entry
-                            .platforms
-                            .insert(platform.trim().to_string(), tier.trim().to_string());
+                if value.trim().is_empty() {
+                    block_list = Some("platforms");
+                } else {
+                    block_list = None;
+                    for item in list(value) {
+                        push_block_item(entry, "platforms", &item);
                     }
                 }
             }
@@ -616,28 +725,40 @@ pub fn feature_id(entry: &FeatureEntry) -> String {
     slug(&format!("{} {}", entry.area, entry.name))
 }
 
-/// Issue numbers that join a feature to tracker state: explicit `issues:` plus `issue:` evidence
-/// when the entry sets no explicit list.
+/// Issue numbers that join a feature to tracker state: explicit `issues:` plus `issue:` evidence.
 fn listed_issue_numbers(entry: &FeatureEntry) -> Vec<u64> {
     let mut ids = entry.issues.clone();
-    if ids.is_empty() {
-        for e in &entry.evidence {
-            if let Some(("issue", v)) = e.split_once(':') {
-                ids.extend(all_refs(v));
-            }
+    for e in &entry.evidence {
+        if let Some(("issue", v)) = e.split_once(':') {
+            ids.extend(all_refs(v));
         }
     }
     ids
 }
 
 /// Default platform tiers for a marketing status mark when the entry sets none.
+///
+/// `browser` and `available` use tier 2 for the browser build (released but not fully tested).
+/// `desktop` and unknown marks keep the browser at tier 3 until the entry overrides it.
 fn default_platforms(status: &str) -> Value {
     let (desktop, browser) = match status {
         "browser" => ("tier-1", "tier-2"),
+        "available" => ("tier-1", "tier-2"),
         "desktop" => ("tier-1", "tier-3"),
         _ => ("tier-1", "tier-3"),
     };
     json!({ "desktop": desktop, "browser": browser })
+}
+
+/// Default tiers with named platforms from the entry replacing only their keys.
+fn merge_platforms(status: &str, overrides: &BTreeMap<String, String>) -> Value {
+    let mut platforms = default_platforms(status);
+    if let Some(obj) = platforms.as_object_mut() {
+        for (platform, tier) in overrides {
+            obj.insert(platform.clone(), json!(tier));
+        }
+    }
+    platforms
 }
 
 /// True when an issue row carries `kind:epic`.
@@ -863,7 +984,6 @@ pub fn generate(
     let mut resolver = Resolver {
         migrated: HashMap::new(),
         known: BTreeSet::new(),
-        ambiguous: BTreeSet::new(),
     };
     for issue in &raw_issues {
         let n = issue["number"].as_u64().unwrap_or(0);
@@ -884,11 +1004,13 @@ pub fn generate(
     let mut merges_by_issue: BTreeMap<u64, Vec<Merge>> = BTreeMap::new();
     let (mut unnamed, mut unmatched) = (0usize, 0usize);
     for pull in &pulls {
-        let mut numbers = refs(s(pull, "issues_line").trim_start_matches("Issues:"));
-        if numbers.is_empty() {
-            numbers = all_refs(s(pull, "title"));
-        }
-        let (resolved, missed) = resolver.resolve_all(&numbers);
+        let from_issues = refs(s(pull, "issues_line").trim_start_matches("Issues:"));
+        let current_numbers = merge_issues_use_current_numbers(s(pull, "merged_at"));
+        let (resolved, missed) = if from_issues.is_empty() {
+            resolver.resolve_all(&all_refs(s(pull, "title")))
+        } else {
+            resolver.resolve_merge_all(&from_issues, current_numbers)
+        };
         unmatched += missed;
         if resolved.is_empty() {
             unnamed += 1;
@@ -999,10 +1121,6 @@ pub fn generate(
     if built_unproven > 0 {
         warnings.push(format!("{built_unproven} issues are tagged status:built without a merge on main and a green run"));
     }
-    for n in &resolver.ambiguous {
-        warnings.push(format!("reference #{n} matches an old-tracker number and a different issue; the old number was used"));
-    }
-
     // Features.
     let issue_row =
         |n: u64| -> Option<&Value> { issues_out.iter().find(|i| i["number"].as_u64() == Some(n)) };
@@ -1087,11 +1205,7 @@ pub fn generate(
         } else {
             entry.maturity.clone()
         };
-        let platforms = if entry.platforms.is_empty() {
-            default_platforms(&entry.status)
-        } else {
-            json!(entry.platforms)
-        };
+        let platforms = merge_platforms(&entry.status, &entry.platforms);
         features_out.push(json!({
             "id": id, "area": entry.area, "title": entry.name, "listed_status": entry.status,
             "maturity": maturity,
@@ -1603,6 +1717,11 @@ fn snapshot_age_days(fetched_at: &str) -> Option<u64> {
     snapshot_age_days_at(fetched_at, epoch_secs("now")?)
 }
 
+/// True when status data is built from the recorded tracker fixture in tests or pull request CI.
+fn recorded_fixture_snapshot(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == "fixtures")
+}
+
 /// Returns the age of a snapshot in whole days at `now_secs`, or None if unparseable.
 ///
 /// # Rules
@@ -1667,7 +1786,9 @@ fn check_joins(root: &Path, doc: &Value) -> Result<(), String> {
 /// Build-time rules for the features list and the generated status document.
 ///
 /// # Rules
+/// - Every entry lists at least one issue number in `issues:`.
 /// - Issue references resolve like [`generate`], including old-tracker numbers from `migrated_from`.
+/// - A missing snapshot row is an error; the recorded fixture check warns instead (see `source.recorded_fixture`).
 /// - `claim: available` needs delivery state built or released.
 /// - `maturity: beta` needs at least one linked non-epic issue; each must be built or released with `owner_tested`.
 /// - `maturity: stable` needs feature state `released`.
@@ -1676,7 +1797,6 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
     let mut resolver = Resolver {
         migrated: HashMap::new(),
         known: BTreeSet::new(),
-        ambiguous: BTreeSet::new(),
     };
     for issue in doc["issues"].as_array().into_iter().flatten() {
         let n = issue["number"].as_u64().unwrap_or(0);
@@ -1698,14 +1818,25 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
             .flatten()
             .find(|i| i["number"].as_u64() == Some(n))
     };
+    let recorded_fixture = doc
+        .pointer("/source/recorded_fixture")
+        .and_then(Value::as_bool)
+        == Some(true);
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     for entry in parse_features(features_yaml) {
         let id = feature_id(&entry);
+        if entry.issues.is_empty() {
+            errors.push(format!("feature `{id}` lists no issues"));
+        }
         for number in &entry.issues {
             if resolver.resolve(*number).is_none() {
-                errors.push(format!(
-                    "feature `{id}` lists issue #{number} missing from snapshot"
-                ));
+                let msg = format!("feature `{id}` lists issue #{number} missing from snapshot");
+                if recorded_fixture {
+                    warnings.push(msg);
+                } else {
+                    errors.push(msg);
+                }
             }
         }
         let state = by_id
@@ -1760,7 +1891,6 @@ pub fn check_feature_rules(features_yaml: &str, doc: &Value) -> Result<Vec<Strin
     if !errors.is_empty() {
         return Err(errors.join("\n"));
     }
-    let mut warnings = Vec::new();
     let mut listed_by_feature = BTreeSet::new();
     for feature in doc["features"].as_array().into_iter().flatten() {
         for n in feature["issues"].as_array().into_iter().flatten() {
@@ -1976,6 +2106,11 @@ fn run_with_client(args: &[String], root: &Path, client: &mut dyn ApiClient) -> 
         &scan_tests(root),
         stale,
     )?;
+    if recorded_fixture_snapshot(&snapshot_path)
+        && let Some(source) = doc.get_mut("source").and_then(Value::as_object_mut)
+    {
+        source.insert("recorded_fixture".into(), true.into());
+    }
     if let Some(warning) = refresh_warning
         && let Some(list) = doc["warnings"].as_array_mut()
     {

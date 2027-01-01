@@ -17,6 +17,7 @@ const THROUGH: Id = 12;
 const TOP_PART: Id = 20;
 const THRU_PART: Id = 21;
 const BOTTOM_PART: Id = 22;
+const ISOLATED_TH: Id = 23;
 
 fn layer(index: u8) -> Result<Layer, String> {
     Layer::from_index(index)
@@ -171,6 +172,50 @@ fn on(project: &Project, index: u8) -> Result<Vec<Id>, String> {
     ))
 }
 
+/// Six copper layers with unused inner pad removal on (the default for six
+/// layers) and one unconnected through-hole pad.
+fn board_with_inner_pad_removal() -> Result<Project, String> {
+    let mut p = Project::default();
+    for (id, name) in [(1, "BLIND"), (2, "BURIED"), (7, "ISO"), (9, "POUR")] {
+        p.nets.push(Net {
+            id,
+            name: name.into(),
+            ..Default::default()
+        });
+    }
+    p.board.layer_records = ["F.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "B.Cu"]
+        .iter()
+        .map(|name| copper(name))
+        .collect();
+    p.board
+        .footprints
+        .push(part(ISOLATED_TH, 7, 40.0, true, None));
+    p.board.zones.push(square(35, 9, 2)?);
+    Ok(p)
+}
+
+#[test]
+fn a_removed_inner_pad_still_lists_its_barrel_for_the_pour() -> Result<(), String> {
+    let p = board_with_inner_pad_removal()?;
+    assert!(
+        on(&p, 2)?.contains(&ISOLATED_TH),
+        "L3 pour still sees the plated barrel when the land is removed"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_removed_inner_pad_still_gets_clearance_from_a_foreign_pour() -> Result<(), String> {
+    let p = board_with_inner_pad_removal()?;
+    let zone = p.board.zones[0].clone();
+    let fill = zone_fill(&p, &zone)?;
+    assert!(
+        !fill.contains(Point::new(40.0, 30.0)),
+        "foreign pour clears the drill even when the inner land is omitted"
+    );
+    Ok(())
+}
+
 #[test]
 fn six_layer_fixture_lists_the_right_obstacles_on_every_layer() -> Result<(), String> {
     let p = board()?;
@@ -305,5 +350,63 @@ fn keepout_hits_cover_inner_layers() -> Result<(), String> {
     let hits = keepout_hits(&p)?;
     let hit: Vec<Id> = sorted(hits.iter().map(|hit| hit.object).collect());
     assert_eq!(hit, vec![BURIED, THROUGH]);
+    Ok(())
+}
+
+/// A six-layer board with one ground pour from (0, 0) to (20, 20), `near` vias
+/// inside it and `far` vias a long way to its right.
+fn pour_with_vias(near: u64, far: u64) -> Result<(Project, CopperZone), String> {
+    let mut project = Project::default();
+    project.board.width = 2000.0;
+    project.board.height = 100.0;
+    for (n, id) in (0..near).zip(1_000..) {
+        let mut one = via(id, 2, 2.0 + (n % 16) as f64, None, None)?;
+        one.position.y = 2.0 + (n / 16 % 16) as f64;
+        project.board.vias.push(one);
+    }
+    for (n, id) in (0..far).zip(100_000..) {
+        let mut one = via(id, 2, 100.0 + (n % 1000) as f64, None, None)?;
+        one.position.y = 2.0 + (n / 1000) as f64;
+        project.board.vias.push(one);
+    }
+    let zone = CopperZone {
+        id: 1,
+        net: 1,
+        layer: Layer::Front,
+        outline: vec![
+            Point::new(0.0, 0.0),
+            Point::new(20.0, 0.0),
+            Point::new(20.0, 20.0),
+            Point::new(0.0, 20.0),
+        ],
+        cutouts: Vec::new(),
+        filled: true,
+        kind: None,
+        preserved: pcbcraft_doc::PreservedSource::default(),
+        pour: None,
+    };
+    project.board.zones.push(zone.clone());
+    Ok((project, zone))
+}
+
+#[test]
+fn copper_out_of_reach_does_not_count_against_the_pour_limit() -> Result<(), String> {
+    let (alone, zone) = pour_with_vias(100, 0)?;
+    let (crowded, _) = pour_with_vias(100, 3_000)?;
+    let expected = zone_fill(&alone, &zone)?;
+    let filled = zone_fill(&crowded, &zone)?;
+    assert!(expected.area() > 100.0, "the pour has copper");
+    assert_eq!(filled.pieces, expected.pieces);
+    Ok(())
+}
+
+#[test]
+fn too_much_copper_within_reach_is_still_refused() -> Result<(), String> {
+    let (project, zone) = pour_with_vias(2_100, 0)?;
+    let refused = zone_fill(&project, &zone).err().unwrap_or_default();
+    assert!(
+        refused.contains("more than 2048 copper items"),
+        "refused with: {refused:?}"
+    );
     Ok(())
 }

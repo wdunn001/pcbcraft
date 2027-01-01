@@ -209,8 +209,10 @@ pub fn attempt_verbose(g: &mut Gen, steps: Vec<(&str, Value)>, label: &str) -> b
 pub const SIGNAL: f64 = 0.2;
 pub const VIA: f64 = 0.45;
 pub const DRILL: f64 = 0.2;
+/// The narrowest slot between two pieces of one net that can still be etched.
+const SLOT: f64 = 0.13;
 
-fn net_id(g: &Gen, name: &str) -> Res<u64> {
+pub fn net_id(g: &Gen, name: &str) -> Res<u64> {
     g.nets
         .get(name)
         .copied()
@@ -292,6 +294,14 @@ pub fn stub_why_margin(g: &Gen, net: u64, from: Point, via: Point, margin: f64) 
             let c = f.pad_world_position(pad);
             let r = pad.bounding_radius();
             if pad.net == Some(net) {
+                // Same-net copper must overlap or keep the fabrication spacing:
+                // a narrower slot cannot be etched.
+                let slot = |gap: f64| gap > 1e-6 && gap < SLOT;
+                if slot(seg_to_pad(from, via, f, pad) - SIGNAL / 2.0)
+                    || slot(seg_to_pad(via, via, f, pad) - VIA / 2.0)
+                {
+                    return Some(format!("line {}", line!()));
+                }
                 if c.distance(from) > 0.01 && c.distance(via) - r - VIA / 2.0 < 0.1 {
                     return Some(format!("line {}", line!()));
                 }
@@ -466,19 +476,22 @@ pub fn plane_vias(
 pub fn build(g: &mut Gen) -> Res<()> {
     g.cmd("board.resize", json!({"width": WIDTH, "height": HEIGHT}))?;
     g.cmd("board.set_outline", json!({"points": ring(0.0)}))?;
-    for (name, kind, t) in [
-        ("F.Cu", "copper", 0.035),
-        ("Prepreg 1", "prepreg", 0.2104),
-        ("In1.Cu", "copper", 0.0152),
-        ("Core", "core", 1.065),
-        ("In2.Cu", "copper", 0.0152),
-        ("Prepreg 2", "prepreg", 0.2104),
-        ("B.Cu", "copper", 0.035),
+    // A four layer build on thin prepreg: the outer layers sit 0.1 mm above the
+    // planes, which is what brings the USB pair to 90 ohm at its routed width.
+    for (name, kind, t, dk) in [
+        ("F.Cu", "copper", 0.035, None),
+        ("Prepreg 1", "prepreg", 0.0994, Some(4.1)),
+        ("In1.Cu", "copper", 0.0152, None),
+        ("Core", "core", 1.265, Some(4.6)),
+        ("In2.Cu", "copper", 0.0152, None),
+        ("Prepreg 2", "prepreg", 0.0994, Some(4.1)),
+        ("B.Cu", "copper", 0.035, None),
     ] {
-        g.cmd(
-            "board.set_layer_record",
-            json!({"name": name, "kind": kind, "thickness": t}),
-        )?;
+        let mut row = json!({"name": name, "kind": kind, "thickness": t});
+        if let Some(dk) = dk {
+            row["dk"] = json!(dk);
+        }
+        g.cmd("board.set_layer_record", row)?;
     }
     g.cmd(
         "board.set_copper_layer_role",
@@ -539,6 +552,7 @@ pub fn build(g: &mut Gen) -> Res<()> {
     super::finish::artwork(g)?;
     super::finish::cap_vias_in_pads(g)?;
     super::finish::builds(g)?;
+    super::finish::manufacture(g)?;
     super::finish::battery_testpoint_ground(g)?;
     super::finish::decoupling_ground_vias(g)?;
     report(g);

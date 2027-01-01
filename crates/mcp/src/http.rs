@@ -14,7 +14,8 @@
 //! # Do not
 //! Do not write the token to stdout or a log line, skip the token, or make a remote bind implicit.
 use crate::{
-    DocumentHub, MAX_MESSAGE, SUPPORTED_VERSIONS, ToolSet, handle_rpc, loopback, rpc_error,
+    DocumentHub, MAX_MESSAGE, SUPPORTED_VERSIONS, ToolSet, handle_rpc, loopback,
+    repeated_key_reply, rpc_error,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -578,6 +579,11 @@ fn dispatch(
     }
     let wants_stream = head.header("accept").is_some_and(accepts_stream);
     if method == "tools/call" && message.get("id").is_some() {
+        // The body parsed as JSON above, so it is UTF-8.
+        let text = std::str::from_utf8(body).unwrap_or_default();
+        if let Some(refused) = repeated_key_reply(text, &message) {
+            return Some(reply(200, "OK", Some(refused)));
+        }
         return run_call(server, stream, message, session, wants_stream);
     }
     match server.answer(message) {

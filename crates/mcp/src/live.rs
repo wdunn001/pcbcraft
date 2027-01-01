@@ -22,7 +22,7 @@ use crate::gated_bridge::{UNAUTHORIZED, same_secret, strip_token};
 use crate::{
     DocumentHub, SharedSession, ToolSet, error_result, forward, forward_within, handle_rpc,
 };
-use crate::{read_message, rpc_error, serve_with};
+use crate::{read_message, repeated_key_reply, rpc_error, serve_with};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -229,7 +229,7 @@ fn answer_one(mut stream: &TcpStream, channel: &Channel) -> Result<(), String> {
         return Ok(());
     };
     let reply = match serde_json::from_str::<Value>(&line) {
-        Ok(request) => channel.handle(request),
+        Ok(request) => channel.handle(&line, request),
         Err(_) => Some(rpc_error(Value::Null, -32700, "parse error")),
     };
     if let Some(reply) = reply {
@@ -243,7 +243,8 @@ fn answer_one(mut stream: &TcpStream, channel: &Channel) -> Result<(), String> {
 }
 
 impl Channel {
-    fn handle(&self, request: Value) -> Option<Value> {
+    /// Answer `request`, which was parsed from `line`.
+    fn handle(&self, line: &str, request: Value) -> Option<Value> {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let (token, request) = strip_token(request);
         if !token.is_some_and(|t| same_secret(&t, &self.token)) {
@@ -252,6 +253,9 @@ impl Channel {
         // Turned off between the connection and the request: nothing may run any more.
         if self.stop.load(Ordering::SeqCst) {
             return Some(rpc_error(id, -32603, "the window stopped accepting agents"));
+        }
+        if let Some(refused) = repeated_key_reply(line, &request) {
+            return Some(refused);
         }
         let call = request.get("method").and_then(Value::as_str) == Some("tools/call");
         let name = request.pointer("/params/name").and_then(Value::as_str);

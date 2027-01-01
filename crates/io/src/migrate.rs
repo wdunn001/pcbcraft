@@ -121,7 +121,8 @@ pub(crate) fn parse_project(text: &str) -> Result<Project, String> {
     Ok(project)
 }
 
-/// Read a design from its file text: migrate, deserialise, then validate.
+/// Read a design from its file text: migrate, deserialise, prune stale variant
+/// entries, then validate.
 ///
 /// This is the one place that turns text into a `Project`, so a new entry point
 /// gets the migration chain by calling it.
@@ -129,6 +130,7 @@ pub fn read_project(text: &str) -> Result<Project, String> {
     let mut project = parse_project(text)?;
     project.adopt_legacy_page_titles();
     project.record_schematic_pages();
+    project.prune_variant_component_refs();
     project.validate()?;
     Ok(project)
 }

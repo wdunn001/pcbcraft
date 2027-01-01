@@ -440,6 +440,9 @@ impl PartSource for ServerSource {
     }
     /// The `Symbol` and `Footprint` names for one part, when the server holds them.
     fn attributes(&self, mpn: &str) -> BTreeMap<String, String> {
+        if matches!(self.kind, ServerKind::InvenTree) {
+            return BTreeMap::new();
+        }
         self.fetch(mpn)
             .and_then(|part| self.names(&part.sku))
             .unwrap_or_default()

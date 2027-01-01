@@ -31,7 +31,7 @@ pub const WEB_HOSTS: &[&str] = &["api.digikey.com", "api.mouser.com"];
 pub const KEEP_GOOD: Duration = Duration::from_secs(60);
 /// How long a failed or refused reply is kept.
 pub const KEEP_FAILED: Duration = Duration::from_secs(10);
-/// How long to wait for the first byte of a reply before counting it as failed.
+/// How long to wait for a full reply, headers and body, before counting it as failed.
 pub const REQUEST_LIMIT: Duration = Duration::from_secs(30);
 /// Plain error when no reply arrives within [`REQUEST_LIMIT`].
 pub const REQUEST_TIMEOUT_MSG: &str = "The distributor did not answer in time.";
@@ -84,9 +84,9 @@ struct Kept {
 }
 
 impl Kept {
-    fn expired(&self, pending_limit: Duration, keep_failed: Duration) -> bool {
+    fn expired(&self, _pending_limit: Duration, keep_failed: Duration) -> bool {
         match &self.reply {
-            None => self.started.elapsed() > pending_limit,
+            None => false,
             Some((reply, at)) => {
                 let good = reply.as_ref().is_ok_and(|r| (200..300).contains(&r.status));
                 at.elapsed() > if good { KEEP_GOOD } else { keep_failed }
@@ -264,5 +264,29 @@ impl HttpClient for WebHttp {
 
     fn pending_served(&self) -> u64 {
         self.pending_served.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http_client::get;
+
+    /// A pending entry past the limit must survive `retain` until `settle_pending` runs.
+    #[test]
+    fn a_pending_entry_past_the_limit_is_not_dropped_as_expired() -> Result<(), String> {
+        let limit = Duration::from_millis(200);
+        let started = pcbcraft_clock::instant_now()
+            .checked_sub(limit + Duration::from_millis(50))
+            .ok_or_else(|| "the clock went backwards".to_string())?;
+        let kept = Kept {
+            request: get("https://api.digikey.com/x"),
+            started,
+            reply: None,
+        };
+        if kept.expired(limit, KEEP_FAILED) {
+            return Err("retain must not drop a pending entry before settle_pending runs".into());
+        }
+        Ok(())
     }
 }
