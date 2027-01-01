@@ -5,7 +5,8 @@
 //! comes from `Session::profile_preview`, and Apply runs `rules.profile_apply`, so
 //! the whole profile is one undo step.
 //! Local rules: a value is drawn as a default when the profile names no document
-//! for it. All wording is in the text catalog (`rules.profile.*`).
+//! for it. All wording is in the text catalog (`rules.profile.*`). While the picker
+//! list is open, built-in and user folder profiles are read once until it closes.
 //!
 //! # Dependencies
 //! - crates/engine/src/profiles.rs (`profile_list`, `profile_read`, `profile_apply`)
@@ -23,8 +24,11 @@ pub(crate) enum Picker {
     /// Only the Add profile button shows.
     #[default]
     Closed,
-    /// The built-in profiles, with the reason the last choice could not be read.
-    List(Option<String>),
+    /// Built-in and user profiles already listed, with the last read error if any.
+    List {
+        note: Option<String>,
+        profiles: Value,
+    },
     /// What one profile would add.
     Preview(Box<Preview>),
 }
@@ -110,13 +114,33 @@ impl App {
             .lock()
             .map_err(|_| t!("dialogs.run.session_unavailable"))
             .and_then(|session| session.profile_preview(&source).map_err(|e| e.to_string()));
-        self.profile_picker = match read {
-            Ok(plan) => Picker::Preview(Box::new(Preview {
-                source,
-                revision: self.revision,
-                plan,
-            })),
-            Err(reason) => Picker::List(Some(reason)),
+        match read {
+            Ok(plan) => {
+                self.profile_picker = Picker::Preview(Box::new(Preview {
+                    source,
+                    revision: self.revision,
+                    plan,
+                }));
+            }
+            Err(reason) => self.open_profile_list(Some(reason)),
+        }
+    }
+
+    fn fetch_profile_list(&self) -> Value {
+        #[cfg(test)]
+        PROFILE_LIST_READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.session
+            .lock()
+            .map(|session| {
+                pcbcraft_engine::profiles::profile_list(&session.project, &session.config)
+            })
+            .unwrap_or_else(|_| json!({"profiles": [], "skipped": []}))
+    }
+
+    fn open_profile_list(&mut self, note: Option<String>) {
+        self.profile_picker = Picker::List {
+            note,
+            profiles: self.fetch_profile_list(),
         };
     }
 
@@ -134,12 +158,17 @@ impl App {
                 )
                 .clicked()
                 {
-                    self.profile_picker = Picker::List(None);
+                    self.open_profile_list(None);
                 }
             }
-            Picker::List(note) => {
-                self.profile_picker = Picker::List(note.clone());
-                ui.group(|ui| self.profile_list_ui(ui, note.as_deref()));
+            Picker::List { note, profiles } => {
+                let note = note.clone();
+                let profiles = profiles.clone();
+                self.profile_picker = Picker::List {
+                    note: note.clone(),
+                    profiles: profiles.clone(),
+                };
+                ui.group(|ui| self.profile_list_ui(ui, note.as_deref(), &profiles));
             }
             Picker::Preview(preview) => {
                 if preview.revision == self.revision {
@@ -156,7 +185,7 @@ impl App {
         }
     }
 
-    fn profile_list_ui(&mut self, ui: &mut egui::Ui, note: Option<&str>) {
+    fn profile_list_ui(&mut self, ui: &mut egui::Ui, note: Option<&str>, list: &Value) {
         ui.horizontal_wrapped(|ui| {
             if button::ghost_button(
                 ui,
@@ -190,14 +219,7 @@ impl App {
         if let Some(note) = note {
             ui.colored_label(ui.visuals().error_fg_color, note);
         }
-        let list = self
-            .session
-            .lock()
-            .map(|session| {
-                pcbcraft_engine::profiles::profile_list(&session.project, &session.config)
-            })
-            .unwrap_or_else(|_| json!({"profiles": []}));
-        for profile in rows(&list, "profiles") {
+        for profile in rows(list, "profiles") {
             let name = text(profile, "name");
             if button::secondary_button(
                 ui,
@@ -212,6 +234,24 @@ impl App {
                 self.preview_profile(json!({"id": text(profile, "id")}));
             }
             ui.label(crate::fonts::caption(text(profile, "summary")).color(self.muted()));
+        }
+        let skipped = rows(list, "skipped");
+        if !skipped.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                crate::fonts::caption(t!("rules.profile.skipped.heading")).color(self.muted()),
+            )
+            .on_hover_text(t!("rules.profile.skipped.heading.tip"));
+            for line in skipped {
+                let Some(line) = line.as_str() else {
+                    continue;
+                };
+                let (name, reason) = line.split_once(": ").unwrap_or((line, ""));
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    t!("rules.profile.skipped.row", name = name, reason = reason),
+                );
+            }
         }
     }
 
@@ -325,8 +365,21 @@ impl App {
             )
             .clicked()
             {
-                self.profile_picker = Picker::List(None);
+                self.open_profile_list(None);
             }
         });
     }
+}
+
+#[cfg(test)]
+static PROFILE_LIST_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_profile_list_reads_for_test() {
+    PROFILE_LIST_READS.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn profile_list_reads_for_test() -> usize {
+    PROFILE_LIST_READS.load(std::sync::atomic::Ordering::SeqCst)
 }

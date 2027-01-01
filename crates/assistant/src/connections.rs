@@ -113,15 +113,20 @@ pub fn key_id(connection_id: &str) -> String {
     format!("connection:{connection_id}")
 }
 
-/// The settings the API backend starts with for `connection` and its key.
-pub fn config_for(connection: &Connection, key: Option<String>, system_note: String) -> ApiConfig {
+/// The settings the API backend starts with for `connection`, its key and optional retrieval.
+pub fn config_for(
+    connection: &Connection,
+    key: Option<String>,
+    system_note: String,
+    retrieval: Option<crate::retrieval::Retrieval>,
+) -> ApiConfig {
     ApiConfig {
         protocol: connection.protocol,
         base_url: connection.base_url.clone(),
         model: connection.model.clone(),
         key,
         system_note,
-        retrieval: None,
+        retrieval,
     }
 }
 

@@ -1,94 +1,813 @@
-# Guide shot ids. docs/shots/guide.scenes takes each one.
-
-[[shot]]
-id = "start-screen"
+# Scripted UI shots. Guide ids stay listed for docs/shots/guide.scenes; legacy ids are captured by the runner.
 
 [[shot]]
 id = "start-tabs"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 940.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+guide = false
+orphan = true
+
+[[shot]]
+id = "start-screen"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "first-parts"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "first-wired"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "first-unrouted"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "first-routed"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "export-gerber"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "window"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "sch-selected"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "layout-sample"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "board-shape"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "layout-more"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "board-3d"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "checks-results"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "checks-rules"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "settings-rules"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "probe-card"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "analyze-scope"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "library-tab"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "library-part"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "machines"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "files-tab"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "files-import"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "files-export"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "make-files"
-
-[[shot]]
-id = "manufacture"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "bom-preview"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "laser"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "mill-commands"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "prefs"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
 
 [[shot]]
 id = "prefs-keys"
+group = "guide"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1440.0, 900.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+orphan = true
+guide = false
+
+[[shot]]
+id = "schematic"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "schematic"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.schematic"
+guide = false
+orphan = true
+
+[[shot]]
+id = "schematic-tree"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "schematic"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ left = "layers" }]
+alt_key = "docks.workbench_tabs.schematic"
+guide = false
+orphan = true
+
+[[shot]]
+id = "schematic-light"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "schematic"
+theme = "light"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.schematic"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-sheet"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ sheet = true }]
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-library"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ left = "library" }]
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-search"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ left = "library" }, { search = "resistor" }]
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-online"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ left = "library" }, { search = "LQFP-64" }]
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-silk"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+target = "silk"
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "layout-part-menu"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+select = "R1"
+context_menu = true
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "files"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "files"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.files"
+guide = false
+orphan = true
+
+[[shot]]
+id = "library"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "library"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.libraries"
+guide = false
+orphan = true
+
+[[shot]]
+id = "library-sources"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "library"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+show = "library-sources"
+alt_key = "docks.workbench_tabs.libraries"
+guide = false
+orphan = true
+
+[[shot]]
+id = "preferences-libraries"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+show = "preferences-libraries"
+alt_key = "prefs.tab.libraries"
+guide = false
+orphan = true
+
+[[shot]]
+id = "manufacture"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "plots"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+show = "export-dialog"
+alt_key = "docks.workbench_tabs.manufacture"
+guide = false
+orphan = true
+
+[[shot]]
+id = "rules-dialog"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+show = "settings-rules"
+alt_key = "docks.workbench_tabs.rules"
+guide = false
+orphan = true
+
+[[shot]]
+id = "symbol-editor"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "symbol-editor"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.libraries"
+guide = false
+orphan = true
+
+[[shot]]
+id = "footprint-editor"
+group = "legacy"
+project = "sample"
+sample = true
+tab = "footprint-editor"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.libraries"
+guide = false
+orphan = true
+
+[[shot]]
+id = "showcase-layout"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true
+
+[[shot]]
+id = "3d"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "3d"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = [{ left = "layers" }]
+alt_key = "docks.workbench_tabs.3d_view"
+guide = false
+orphan = true
+
+[[shot]]
+id = "showcase-schematic"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "schematic"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.schematic"
+guide = false
+orphan = true
+
+[[shot]]
+id = "showcase-schematic-probes"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "schematic"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+select = "page:Power"
+alt_key = "docks.workbench_tabs.schematic"
+guide = false
+orphan = true
+
+[[shot]]
+id = "showcase-analyze"
+group = "legacy"
+project = "examples/showcase.pcbcraft"
+tab = "analyze"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+select = "analyze:scope"
+alt_key = "docks.workbench_tabs.analyze"
+guide = false
+orphan = true
+
+[[shot]]
+id = "dual-amplifier-layout"
+group = "legacy"
+project = "examples/dual-amplifier.pcbcraft"
+tab = "pcb"
+theme = "dark"
+scale = 1
+lang = "en"
+size = [1920.0, 1240.0]
+steps = []
+alt_key = "docks.workbench_tabs.layout"
+guide = false
+orphan = true

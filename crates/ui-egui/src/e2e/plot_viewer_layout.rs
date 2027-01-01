@@ -1,12 +1,30 @@
-//! Plot viewer layout at wide and reflow widths (issue #1363).
+//! Plot viewer layout at reflow, medium and wide widths (issues #1363, #1545).
 
 use super::super::*;
-use super::support::{frame, frame_at, paints_text, scrolled_to_at_size};
+use super::support::{frame, frame_at, paints_text, replay_frame, scrolled_to_at_size};
 
 const REFLOW: egui::Vec2 = egui::Vec2::new(320.0, 640.0);
+/// Narrow width with extra height: stacked layout used to grow the canvas with the window.
+const NARROW_TALL: egui::Vec2 = egui::Vec2::new(320.0, 1200.0);
 const REFLOW_SCROLL_X: f32 = REFLOW.x / 2.0;
+/// Stacked layout caps the canvas at this height (see `plot_viewer.rs`).
+const STACKED_CANVAS_MAX_HEIGHT: f32 = 280.0;
+/// Apertures should sit just below the canvas, not far down the scroll area.
+const APERTURES_BELOW_CANVAS_TOL: f32 = 48.0;
 const WIDE: egui::Vec2 = egui::Vec2::new(1280.0, 800.0);
+/// Tall enough that the headings of every column are on screen without scrolling.
+const MEDIUM: egui::Vec2 = egui::Vec2::new(680.0, 1200.0);
 const LOAD_ROW_Y_TOL: f32 = 5.0;
+const COLUMN_HEADING_Y_TOL: f32 = 8.0;
+/// Headings in one column share a left edge, give or take rounding.
+const COLUMN_LEFT_TOL: f32 = 1.0;
+/// Side-by-side layout capped the canvas at this width before issue #1545.
+const OLD_CANVAS_MAX_WIDTH: f32 = 560.0;
+/// Side-by-side layout used a fixed canvas height before issue #1545.
+const OLD_CANVAS_HEIGHT: f32 = 180.0;
+const APERTURE_COLUMN_MIN: f32 = 120.0;
+/// Narrow reserved-column layout kept the canvas below this width at 1280 points (issue #1545).
+const REGRESSION_CANVAS_MAX: f32 = 320.0;
 
 /// Gerber without layer metadata so the viewer shows the filename guess hint.
 const GUESS_HINT_GERBER: &str =
@@ -30,13 +48,26 @@ fn settled_at(ctx: &egui::Context, app: &mut App, size: egui::Vec2) -> egui::Ful
     out
 }
 
-fn text_top(output: &egui::FullOutput, exact: &str) -> Option<f32> {
+fn heading_clip(output: &egui::FullOutput, exact: &str) -> Option<egui::Rect> {
     output.shapes.iter().find_map(|shape| {
         let egui::Shape::Text(t) = &shape.shape else {
             return None;
         };
-        (t.galley.text() == exact && shape.clip_rect.contains(t.pos)).then_some(t.pos.y)
+        (t.galley.text() == exact && shape.clip_rect.contains(t.pos)).then_some(shape.clip_rect)
     })
+}
+
+fn text_pos(output: &egui::FullOutput, exact: &str) -> Option<egui::Pos2> {
+    output.shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(t) = &shape.shape else {
+            return None;
+        };
+        (t.galley.text() == exact && shape.clip_rect.contains(t.pos)).then_some(t.pos)
+    })
+}
+
+fn text_top(output: &egui::FullOutput, exact: &str) -> Option<f32> {
+    text_pos(output, exact).map(|pos| pos.y)
 }
 
 fn spilled_text(output: &egui::FullOutput, width: f32) -> Vec<String> {
@@ -57,6 +88,11 @@ fn spilled_text(output: &egui::FullOutput, width: f32) -> Vec<String> {
     spilled
 }
 
+fn widget_rect(ctx: &egui::Context, id: egui::Id) -> Option<egui::Rect> {
+    ctx.read_response(id)
+        .and_then(|response| response.rect.is_finite().then_some(response.rect))
+}
+
 fn horizontal_centre_delta(output: &egui::FullOutput, needle: &str) -> Option<f32> {
     output.shapes.iter().find_map(|shape| {
         let egui::Shape::Text(t) = &shape.shape else {
@@ -74,6 +110,16 @@ fn horizontal_centre_delta(output: &egui::FullOutput, needle: &str) -> Option<f3
 fn write_hint_plot(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("layer.gbr"), GUESS_HINT_GERBER).map_err(|e| e.to_string())
+}
+
+/// A plot folder without layer metadata for stories that load from disk.
+///
+/// The returned guard owns the directory and deletes it on drop, including when
+/// a story returns an error or fails an assertion.
+fn hint_plot_tempdir() -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_hint_plot(dir.path())?;
+    Ok(dir)
 }
 
 fn load_plot_folder(
@@ -141,10 +187,8 @@ fn a_newcomer_fits_the_empty_plot_viewer_at_three_hundred_twenty_points() -> Res
 #[test]
 fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = std::env::temp_dir().join(format!("pcbcraft-plot-layout-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    write_hint_plot(&dir)?;
-    load_plot_folder(&ctx, &mut app, &dir)?;
+    let dir = hint_plot_tempdir()?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
     assert!(
         paints_text(&ctx, &mut app, "Layers")?,
         "a loaded package should show the layer list: {}",
@@ -168,7 +212,122 @@ fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Resu
         scrolled_to_at_size(&ctx, &mut app, "Drill tools", REFLOW_SCROLL_X, REFLOW)?,
         "the drill tools heading should be visible at 320 points"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// A newcomer reads the apertures beside the plot at a medium window width.
+#[test]
+fn a_newcomer_reads_the_apertures_beside_the_plot_at_a_medium_width() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = hint_plot_tempdir()?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    let out = settled_at(&ctx, &mut app, MEDIUM);
+    let layers_y = text_top(&out, "Layers")
+        .ok_or("the layer list heading should be visible at a medium width")?;
+    let apertures = text_pos(&out, "Apertures")
+        .ok_or("the apertures heading should be visible at a medium width")?;
+    let drill_tools = text_pos(&out, "Drill tools")
+        .ok_or("the drill tools heading should be visible at a medium width")?;
+    assert!(
+        (layers_y - apertures.y).abs() < COLUMN_HEADING_Y_TOL,
+        "Layers and Apertures should sit on one row at a medium width: Layers at {layers_y}, Apertures at {}",
+        apertures.y
+    );
+    assert!(
+        drill_tools.y > apertures.y + COLUMN_HEADING_Y_TOL
+            && (drill_tools.x - apertures.x).abs() <= COLUMN_LEFT_TOL,
+        "Drill tools should sit below Apertures in the same column: Apertures at {apertures:?}, Drill tools at {drill_tools:?}"
+    );
+    let clip = heading_clip(&out, "Apertures")
+        .ok_or("the apertures heading should sit inside the plot panel clip at a medium width")?;
+    let panel = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-panel")))
+        .ok_or("the loaded plot panel should register a layout rect at a medium width")?;
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the plot canvas should register a layout rect at a medium width")?;
+    let column = widget_rect(
+        &ctx,
+        egui::Id::new(("manufacture", "plot-apertures-column")),
+    )
+    .ok_or("the apertures column should register a layout rect at a medium width")?;
+    assert!(
+        column.min.x >= canvas.max.x - 1.0,
+        "the apertures column should start beside the canvas, not under it: canvas right {}, column left {}",
+        canvas.max.x,
+        column.min.x
+    );
+    assert!(
+        column.max.x <= panel.max.x.min(clip.max.x) + 1.0,
+        "the apertures column should stay inside the plot panel: column right {}, panel content right {}, visible right {}",
+        column.max.x,
+        panel.max.x,
+        clip.max.x
+    );
+    assert!(
+        column.width() >= APERTURE_COLUMN_MIN,
+        "the apertures column should stay wide enough to read: width {}",
+        column.width()
+    );
+    Ok(())
+}
+
+/// A newcomer at a narrow, tall window keeps the apertures heading near the plot canvas.
+#[test]
+fn narrow_tall_window_places_apertures_heading_for_layout_test() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    write_hint_plot(dir.path())?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    let out = settled_at(&ctx, &mut app, NARROW_TALL);
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("the stacked plot canvas should register a layout rect at a narrow, tall window")?;
+    let apertures_y = text_top(&out, "Apertures")
+        .ok_or("the apertures heading should be on screen at a narrow, tall window")?;
+    assert!(
+        canvas.height() >= OLD_CANVAS_HEIGHT,
+        "the stacked canvas should respect the 180 point minimum: height {}",
+        canvas.height()
+    );
+    assert!(
+        canvas.height() <= STACKED_CANVAS_MAX_HEIGHT + 1.0,
+        "the stacked canvas should not grow past its cap on a tall window: height {}",
+        canvas.height()
+    );
+    assert!(
+        apertures_y <= canvas.max.y + APERTURES_BELOW_CANVAS_TOL,
+        "the apertures heading should sit just below the canvas, not far down the page: canvas bottom {:.0}, apertures at {apertures_y:.0}",
+        canvas.max.y
+    );
+    Ok(())
+}
+
+/// A newcomer sees a larger plot canvas on a large window.
+#[test]
+fn a_newcomer_sees_a_larger_plot_on_a_large_window() -> Result<(), String> {
+    let (ctx, mut app) = fresh_plot_tab();
+    let dir = hint_plot_tempdir()?;
+    // Open at the size under test first: the asides remember the width of the window they first
+    // showed in, and loading runs in a wider window that would leave them too wide for this one.
+    // `replay_frame` keeps this size for the font pass too; `frame_at` runs that pass wider.
+    replay_frame(&ctx, &mut app, WIDE.x, WIDE.y, |_| {});
+    load_plot_folder(&ctx, &mut app, dir.path())?;
+    settled_at(&ctx, &mut app, WIDE);
+    let canvas = widget_rect(&ctx, egui::Id::new(("manufacture", "plot-canvas")))
+        .ok_or("a loaded plot viewer should register the plot canvas rect on a large window")?;
+    assert!(
+        canvas.width() > REGRESSION_CANVAS_MAX,
+        "the plot canvas should use the width left after the layers column on a large window: width {}",
+        canvas.width()
+    );
+    assert!(
+        canvas.width() <= OLD_CANVAS_MAX_WIDTH,
+        "the plot canvas should stay within the side-by-side width cap: width {}",
+        canvas.width()
+    );
+    assert!(
+        canvas.height() > OLD_CANVAS_HEIGHT,
+        "the plot canvas should grow taller than the old fixed height on a large window: height {}",
+        canvas.height()
+    );
     Ok(())
 }
 
@@ -176,10 +335,8 @@ fn a_newcomer_fits_a_loaded_plot_viewer_at_three_hundred_twenty_points() -> Resu
 #[test]
 fn a_newcomer_sees_the_plot_load_hint_wrap_at_three_hundred_twenty_points() -> Result<(), String> {
     let (ctx, mut app) = fresh_plot_tab();
-    let dir = std::env::temp_dir().join(format!("pcbcraft-plot-hint-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    write_hint_plot(&dir)?;
-    load_plot_folder(&ctx, &mut app, &dir)?;
+    let dir = hint_plot_tempdir()?;
+    load_plot_folder(&ctx, &mut app, dir.path())?;
     let hint = "This file set does not describe itself with layer metadata; names were guessed from filenames.";
     assert!(
         scrolled_to_at_size(&ctx, &mut app, hint, REFLOW_SCROLL_X, REFLOW)?,
@@ -191,6 +348,5 @@ fn a_newcomer_sees_the_plot_load_hint_wrap_at_three_hundred_twenty_points() -> R
         spills.is_empty(),
         "the load hint should wrap inside 320 points: {spills:?}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

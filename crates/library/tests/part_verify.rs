@@ -166,6 +166,96 @@ fn soic8_verify_happy_path() -> Result<(), String> {
 }
 
 #[test]
+fn soic16_pad_measured_package_key_still_verifies() -> Result<(), String> {
+    let p = LandPatternParams {
+        name: "SOIC16".into(),
+        description: String::new(),
+        keywords: String::new(),
+        pitch: 1.27,
+        pin_count: 16,
+        body_length: 10.3,
+        body_width: 7.5,
+        row_spacing: 0.0,
+        lead_width: 0.0,
+        pad_length: 0.0,
+        lead_diameter: 0.0,
+        grid_rows: 0,
+        grid_cols: 0,
+        thermal_size: 0.0,
+        pad_number: String::new(),
+    };
+    let footprint = generate_footprint("soic", LandPatternDensity::Nominal, &p)?;
+    let measured = pcbcraft_library::PackageKey::from_footprint(&footprint)?;
+    // The width saved parts already carry for this footprint: the distance between the pad rows.
+    const STORED_WIDTH_MM: f64 = 9.7;
+    assert!(
+        (measured.body_width_mm - STORED_WIDTH_MM).abs() < 0.01,
+        "pad-measured body width changed: {}",
+        measured.body_width_mm
+    );
+    let symbol = pcbcraft_library::SymbolDefinition {
+        name: "U16".into(),
+        reference: "U".into(),
+        value: "TEST".into(),
+        description: String::new(),
+        keywords: String::new(),
+        footprint: footprint.name.clone(),
+        set: String::new(),
+        pins: (1..=16)
+            .map(|n| pcbcraft_library::SymbolPin {
+                number: n.to_string(),
+                name: format!("P{n}"),
+                position: pcbcraft_geom::Point::new(0.0, 0.0),
+                angle: 0.0,
+                length: 2.54,
+                electrical_type: "passive".into(),
+                unit: 1,
+                body_style: 1,
+                graphical_style: "line".into(),
+                visible: true,
+            })
+            .collect(),
+        graphics: vec![],
+        extends: None,
+        raw_source: String::new(),
+        unsupported: vec![],
+        retained: vec![],
+    };
+    let (mut part, _) = part_from_library_bundle(
+        1,
+        symbol.clone(),
+        footprint.clone(),
+        "TestMfg",
+        "TEST-SOIC16",
+        "https://example.com/ds.pdf",
+        vec![],
+    )?;
+    part.mpn_source = pcbcraft_library::MpnSource::Library;
+    part.package_key = measured.clone();
+    part.package_key.body_width_mm = STORED_WIDTH_MM;
+    part.pins = (1..=16)
+        .map(|n| PinSpec {
+            number: n.to_string(),
+            name: format!("P{n}"),
+            pads: vec![n.to_string()],
+            kind: PinKind::Passive,
+            library_type: "passive".into(),
+            unit: None,
+        })
+        .collect();
+    part.model3d = Some(Model3dRef::Parametric {
+        body: ParamBody::from_key(&part.package_key, "ic"),
+    });
+    let ctx = VerifyContext {
+        symbol: Some(&symbol),
+        footprint: Some(&footprint),
+    };
+    let (v, messages) = verify_part(&part, ctx);
+    assert!(v.checks.package_key_match, "messages: {messages:?}");
+    Ok(())
+}
+
+#[test]
 fn missing_pad_fails_symbol_match() -> Result<(), String> {
     let p = LandPatternParams {
         name: "SOIC8".into(),

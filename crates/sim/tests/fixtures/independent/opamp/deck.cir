@@ -1,0 +1,10 @@
+* Rewritten op amp gain, independent reference deck
+.include opamp_plain.lib
+VP p 0 12
+VN n 0 -12
+VIN in 0 0.1
+X1 in fb p n out OPXT358
+RF out fb 9k
+RG fb 0 1k
+RL out 0 10k
+.end

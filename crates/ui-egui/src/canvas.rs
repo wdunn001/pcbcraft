@@ -420,10 +420,9 @@ pub(crate) fn selection_bounds(project: &Project, id: Id) -> Option<(Point, Poin
         let mut lo = f.position;
         let mut hi = f.position;
         for pad in &f.pads {
-            if let Some(pos) = f.pad_position(&pad.number) {
-                lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
-                hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
-            }
+            let pos = f.pad_world_position(pad);
+            lo = Point::new(lo.x.min(pos.x), lo.y.min(pos.y));
+            hi = Point::new(hi.x.max(pos.x), hi.y.max(pos.y));
         }
         let pad = 1.0;
         return Some((
@@ -525,10 +524,9 @@ fn board_net_bounds(project: &Project, net_id: Id) -> Option<(Point, Point)> {
             if pad.net != Some(net_id) {
                 continue;
             }
-            if let Some(pos) = fp.pad_position(&pad.number) {
-                let reach = pad.diameter * 0.5;
-                acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
-            }
+            let pos = fp.pad_world_position(pad);
+            let reach = pad.diameter * 0.5;
+            acc = merge_world_bounds(acc, Some(pad_bounds(pos, reach)));
         }
     }
     acc
@@ -1205,6 +1203,7 @@ impl App {
         let cursor = response.hover_pos().map(|p| camera.world(p, rect));
         self.cursor = cursor;
         self.gesture_frame(ui, held, response.hovered(), cursor, camera.zoom);
+        self.hover_pin(ui, &response, cursor.map(|at| (at, camera.zoom)));
         if let Some(icon) = space_pan_cursor {
             ui.ctx().set_cursor_icon(icon);
         }
@@ -1527,6 +1526,7 @@ impl App {
                 _ => {}
             }
         }
+        self.paint_lit_pins(&painter, rect, camera);
         self.paint_route_drag(ui, &painter, rect, camera, cursor);
         self.paint_canvas_refusal(&painter, rect, camera, cursor);
         self.paint_layer_shapes(&painter, rect, camera, &self.project);
@@ -1546,10 +1546,14 @@ impl App {
         {
             self.sheet_shape_start = Some(camera.world(p, rect));
         }
-        if response.drag_started_by(egui::PointerButton::Primary)
-            && let Some(pos) = cursor
-        {
-            self.begin_route_drag(pos, camera.zoom);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            let pos = ui
+                .input(|i| i.pointer.press_origin())
+                .map(|p| camera.world(p, rect))
+                .or(cursor);
+            if let Some(pos) = pos {
+                self.begin_route_drag(pos, camera.zoom);
+            }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary)
             && self.route_drag.active()
@@ -1628,13 +1632,16 @@ impl App {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && matches!(self.tool, Tool::Cutout) {
             self.cutout_ui.clear();
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.edit.press.is_some() {
-            self.press_cancel();
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.cancel_canvas_pointer_drag();
         }
         if response.clicked() {
             self.canvas_menu = None;
             if let Some(pos) = cursor {
                 self.click_dispatch(pos, camera.zoom, held);
+                if ui.input(|i| i.modifiers.is_none()) {
+                    self.focus_pin_at(pos, camera.zoom);
+                }
             }
         }
         if response.double_clicked()
@@ -2203,7 +2210,8 @@ impl App {
             let f = self.project.footprint(fp)?;
             let mut on_partner = f.pads.iter().filter(|p| p.net == Some(partner));
             let first = on_partner.next()?;
-            if on_partner.next().is_some() {
+            // Several pads of one pin are still one partner.
+            if on_partner.any(|p| p.number != first.number) {
                 return None;
             }
             Some(first.number.clone())
@@ -2218,13 +2226,20 @@ impl App {
             .iter()
             .filter(|f| self.part_pads_shown(f))
         {
-            for pad in &f.pads {
-                if f.pad_position(&pad.number).is_some_and(|p| {
-                    p.distance(pos) * (zoom as f64)
-                        < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64
-                }) {
-                    return Some((f.id, pad.number.clone()));
-                }
+            // The nearest of the pads in reach: the pads of a split ground
+            // pad lie closer together than the reach of a click.
+            let reach = |pad: &&pcbcraft_doc::Pad| {
+                let gap = f.pad_world_position(pad).distance(pos);
+                (gap * (zoom as f64) < (pad.diameter as f32 * zoom / 2.0 + 8.0) as f64)
+                    .then_some(gap)
+            };
+            let nearest = f
+                .pads
+                .iter()
+                .filter_map(|pad| Some((reach(&pad)?, pad)))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, pad)) = nearest {
+                return Some((f.id, pad.number.clone()));
             }
         }
         None
@@ -3031,7 +3046,13 @@ impl App {
             sheet::paint_selection(painter, outline, &sc);
         }
     }
-    fn paint_board(&self, painter: &egui::Painter, rect: Rect, camera: Camera, p: &Project) {
+    pub(crate) fn paint_board(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        camera: Camera,
+        p: &Project,
+    ) {
         let art = self.art();
         let sub_on = |layer: pcbcraft_doc::Layer, sub: crate::layer_visibility::SubLayer| {
             self.board_sub_effective_on_layer(layer, sub)
@@ -3183,6 +3204,8 @@ impl App {
                 _ => groups.push((k, vec![(t.start, t.end)])),
             }
         }
+        let mut net_cues: Vec<(Pos2, String, f32)> = Vec::new();
+        let mut pad_labels: Vec<pad_info::PadLabel> = Vec::new();
         for ((layer, net, width), segs) in &groups {
             let colour = self
                 .copper(Some(*net), self.copper_layer_base(*layer))
@@ -3191,9 +3214,38 @@ impl App {
                 (f64::from_bits(*width) as f32 * camera.zoom).max(1.0),
                 colour,
             );
+            let cue = crate::theme::colour_digit_cue(*net);
+            let mut best_len = 0.0f64;
+            let mut anchor_world: Option<Point> = None;
+            for (start, end) in segs.iter().copied() {
+                let dx = end.x - start.x;
+                let dy = end.y - start.y;
+                let len = dx.hypot(dy);
+                if len > best_len {
+                    best_len = len;
+                    anchor_world =
+                        Some(Point::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5));
+                }
+            }
+            if let Some(world) = anchor_world {
+                let alpha = f32::from(colour.a()) / 255.0;
+                if alpha > 0.0 {
+                    net_cues.push((camera.screen(world, rect), cue, alpha));
+                }
+            }
             for run in crate::track_runs::assemble(segs) {
                 let points: Vec<Pos2> = run.iter().map(|q| camera.screen(*q, rect)).collect();
-                painter.add(egui::Shape::line(points, stroke));
+                if *layer == Layer::Front {
+                    painter.add(egui::Shape::line(points, stroke));
+                } else if p.is_bottom(*layer) {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 4.0, 3.0) {
+                        painter.add(shape);
+                    }
+                } else {
+                    for shape in egui::Shape::dashed_line(&points, stroke, 2.0, 5.0) {
+                        painter.add(shape);
+                    }
+                }
             }
         }
         for t in &ordered {
@@ -3402,28 +3454,28 @@ impl App {
             }
             for pad in f.pads.iter().filter(|_| self.part_pads_shown(f)) {
                 {
-                    let pos = f.pad_world_position(pad);
-                    let center = camera.screen(pos, rect);
                     let mechanical = is_mechanical_pad(pad);
+                    let outline: Vec<Pos2> = pad
+                        .outline_points()
+                        .into_iter()
+                        .map(|p| camera.screen(f.place(p), rect))
+                        .collect();
                     if !mechanical {
-                        let outline: Vec<Pos2> = pad
-                            .outline_points()
-                            .into_iter()
-                            .map(|p| camera.screen(f.place(p), rect))
-                            .collect();
                         painter.add(pad_shape(
-                            outline,
+                            outline.clone(),
                             pad.outline_is_convex(),
                             self.copper(pad.net, self.copper_layer_base(mount))
                                 .linear_multiply(pad_alpha * lit),
                         ));
                     }
-                    let hole = pad.drill_outline_points();
-                    if !hole.is_empty() {
+                    let hole_outline: Vec<Pos2> = pad
+                        .drill_outline_points()
+                        .into_iter()
+                        .map(|p| camera.screen(f.place(p), rect))
+                        .collect();
+                    if !hole_outline.is_empty() {
                         painter.add(egui::Shape::convex_polygon(
-                            hole.into_iter()
-                                .map(|p| camera.screen(f.place(p), rect))
-                                .collect(),
+                            hole_outline.clone(),
                             art.bg,
                             if mechanical {
                                 Stroke::new(1.0, color)
@@ -3432,47 +3484,18 @@ impl App {
                             },
                         ));
                     }
-                    if self.preferences.pad_labels != PadLabels::Off {
-                        let label = match self.preferences.pad_labels {
-                            PadLabels::Net => p.net_name(pad.net.unwrap_or_default()).to_string(),
-                            _ => pad.number.clone(),
-                        };
-                        if !label.is_empty() {
-                            if pad.geometry.as_ref().is_some_and(|g| g.drill.is_some()) {
-                                // The drill hole fills the middle, so the
-                                // number sits beside the pad.
-                                // outline_points carries the pad offset, so
-                                // its own x extent measures from the part
-                                // origin rather than from this pad. Reading it
-                                // as a half width put every label a whole part
-                                // width away from the pad it names. The pad
-                                // offset comes back off here, and the part
-                                // rotation goes on, so the reach is the pad's
-                                // half width along the screen x axis.
-                                let reach = pad.outline_points().iter().fold(0.0f64, |m, q| {
-                                    m.max(
-                                        f.turn(Point::new(q.x - pad.offset.x, q.y - pad.offset.y))
-                                            .x
-                                            .abs(),
-                                    )
-                                }) as f32
-                                    * camera.zoom;
-                                painter.text(
-                                    center + Vec2::new(reach + 4.0, 0.0),
-                                    Align2::LEFT_CENTER,
-                                    label,
-                                    role_font(TextRole::PadLabel, camera.zoom),
-                                    art.silk,
-                                );
-                            } else {
-                                painter.text(
-                                    center,
-                                    Align2::CENTER_CENTER,
-                                    label,
-                                    role_font(TextRole::PadLabel, camera.zoom),
-                                    art.on_copper,
-                                );
-                            }
+                    if self.preferences.pad_labels != PadLabels::Off && !pad.number.is_empty() {
+                        // A drilled pad carries its label over the hole.
+                        let drilled = !hole_outline.is_empty();
+                        let room = if drilled { &hole_outline } else { &outline };
+                        let info = pad_info::pin_info(p, f.component, &pad.number, pad.net);
+                        if let Some(room) = pad_info::PadBox::of(room) {
+                            pad_labels.push(pad_info::PadLabel {
+                                room,
+                                parts: self.pad_label_parts(&info),
+                                color: if drilled { art.silk } else { art.on_copper },
+                                near: (f.board_side() == Layer::Front) != camera.mirror,
+                            });
                         }
                     }
                 }
@@ -3532,6 +3555,7 @@ impl App {
                 art.text.linear_multiply(silk_fade * lit),
             );
         }
+        pad_info::paint_pad_labels(painter, pad_labels, camera.zoom);
         for t in p.board.texts.iter().filter(|t| {
             sub_on(t.layer, crate::layer_visibility::SubLayer::Text)
                 && sub_on(t.layer, crate::layer_visibility::SubLayer::Silk)
@@ -3554,6 +3578,25 @@ impl App {
         self.draw_user_layers(painter, rect, camera, p);
         self.paint_board_graphics(painter, rect, camera, p);
         self.paint_rule_areas(painter, rect, camera, p);
+        for (at, cue, alpha) in net_cues {
+            if alpha <= 0.0 {
+                continue;
+            }
+            let font = crate::fonts::Role::Caption.font();
+            let ink = self.muted().linear_multiply(alpha);
+            let galley = painter.layout_no_wrap(cue, font, ink);
+            let pad = 2.0;
+            let bg =
+                egui::Rect::from_center_size(at, galley.size() + egui::vec2(pad * 2.0, pad * 2.0));
+            painter.rect_filled(bg, 2.0, self.surface().linear_multiply(alpha));
+            painter.galley(
+                egui::Align2::CENTER_CENTER
+                    .anchor_size(at, galley.size())
+                    .min,
+                galley,
+                ink,
+            );
+        }
         if self.board_edge_shown() {
             self.paint_board_dimensions(painter, rect, camera, p);
         }
@@ -3881,8 +3924,8 @@ mod library_render_tests {
             "pad numbers show in number mode: {numbers:?}"
         );
         assert!(
-            !numbers.iter().any(|t| t == "SPOT"),
-            "nets stay hidden in number mode"
+            numbers.iter().any(|t| t == "SPOT"),
+            "a pad with room in number mode also names its net: {numbers:?}"
         );
         app.preferences.pad_labels = PadLabels::Net;
         let nets = labels(&app);

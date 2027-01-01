@@ -109,6 +109,19 @@ fn a_newcomer_reconnects_a_wire_end() -> Result<(), String> {
         "both pins should share the same net: {}",
         app.message
     );
+    let net_id = src_pin_net.ok_or("connection should have a net id")?;
+    let pins_on_net = app
+        .project
+        .components
+        .iter()
+        .flat_map(|c| c.pins.iter())
+        .filter(|p| p.net == Some(net_id))
+        .count();
+    assert_eq!(
+        pins_on_net, 2,
+        "the net list should name only the two pins the wire joins: {}",
+        app.message
+    );
 
     Ok(())
 }

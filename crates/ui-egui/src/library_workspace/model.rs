@@ -1,7 +1,8 @@
 //! Shows a part model on a small board and edits its alignment.
 //!
 //! # Rules
-//! - Draw with `board3d::viewport` over a one-part project from the footprint.
+//! - Draw with `board3d::viewport` over a one-part project from the footprint, with the
+//!   same view-only gold outline edge and soft ground shadow as Layout 3D.
 //! - Edit offset, rotation and scale with `library.footprint.set_model_transform`.
 //! - A project-library footprint can be edited here. A read-only library footprint stays read-only unless `allow_library_footprint_edits` is on.
 //! - Keep the transform on reimport.

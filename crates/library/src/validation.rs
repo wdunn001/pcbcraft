@@ -249,6 +249,21 @@ impl FootprintDefinition {
                     ));
                 }
             }
+            if rules.keepouts.len() > crate::MAX_FOOTPRINT_KEEPOUTS {
+                return Err(bad("a footprint carries at most 64 keepout areas"));
+            }
+            for keepout in &rules.keepouts {
+                text(&keepout.name)?;
+                for layer in &keepout.layers {
+                    text(layer)?;
+                }
+                if keepout.layers.is_empty() || keepout.layers.len() > 64 {
+                    return Err(bad("a footprint keepout needs 1 to 64 layers"));
+                }
+                if let Some(problem) = keepout_outline_error(&keepout.outline) {
+                    return Err(bad(problem));
+                }
+            }
         }
         if let Some(body) = &self.box_body {
             for value in [body.width, body.depth, body.height] {
@@ -257,6 +272,14 @@ impl FootprintDefinition {
                         "footprint box body size must be finite and between 0.05 and 100 mm",
                     ));
                 }
+            }
+        }
+        if let Some(source) = &self.source {
+            text(&source.document)?;
+            if let Some(page) = source.page
+                && !(1..=10_000).contains(&page)
+            {
+                return Err(bad("footprint source page must be from 1 to 10000"));
             }
         }
         if self.name.is_empty() || self.pads.len() > 20_000 || self.graphics.len() > 20_000 {
@@ -360,6 +383,21 @@ impl FootprintDefinition {
         }
         Ok(())
     }
+}
+
+/// Why a footprint keepout outline is unusable, or `None` when it is a bounded
+/// simple polygon.
+pub fn keepout_outline_error(outline: &[Point]) -> Option<&'static str> {
+    if outline.len() < 3 || outline.len() > crate::MAX_KEEPOUT_VERTICES {
+        return Some("a footprint keepout needs 3 to 1024 corners");
+    }
+    if !outline.iter().all(|p| p.valid()) {
+        return Some("footprint keepout corners must be finite and in range");
+    }
+    if !pcbcraft_geom::polygon_is_simple(outline) {
+        return Some("a footprint keepout outline must not cross itself and needs an area");
+    }
+    None
 }
 
 /// Why a custom pad polygon is unusable, or `None` when it is a bounded simple

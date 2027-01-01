@@ -24,7 +24,7 @@ pub mod prbs;
 pub mod spacing;
 pub mod utilities;
 
-pub use glossary::{GlossaryHit, TERMS, Term, search_glossary, term_by_id};
+pub use glossary::{GlossaryHit, TERMS, Term, list_glossary, search_glossary, term_by_id};
 
 /// Why a calculator refused its inputs.
 #[derive(Debug, Clone, PartialEq)]

@@ -51,7 +51,7 @@ A skipped job does not fail it.
 | 1 | Lint | `cargo update --workspace --locked`, then `cargo xtask lint` (add `--json` for a per-step result array), then on pull requests `cargo xtask changeset require` | No committed conflict markers, a current `Cargo.lock`, every workflow file parses and every `needs:` names a job, the CI/CD pipeline contract (`ci-contract`, issue #41), rustfmt, workspace lint policy, crate dependency layers, the documentation standard (`docs check`), the English user guide (`guide-check`), the text catalog (`strings check`), and tooltip text (`tooltips --strict` over the UI crate and the catalog; exemptions in `crates/ui-egui/tooltip-exemptions.txt`). Then the change file rule (see below) |
 | 1 | Clippy | `cargo xtask clippy` | Clippy with `-D warnings` on all targets |
 | 1 | Licenses and advisories | `cargo xtask deny` | `deny.toml`: licence allow list, RustSec advisories, yanked crates, unknown sources. On pull requests only when dependencies, the policy or `ci.yml` change |
-| 2 | Unit tests | `cargo xtask test --without-stories` | The tests of this run with cargo-nextest (profile `ci`, JUnit report uploaded) except the `ui-egui` stories, which the E2E job runs; doctests, the standalone `examples/datasheet-spike` harness (issue #368), and `pcbcraft-ui-egui` shot harness tests (`--features shots`, `WGPU_BACKEND=vulkan`, one test thread), including the user guide test `shots::docs` |
+| 2 | Unit tests | `cargo xtask test --without-stories` | The tests of this run with cargo-nextest (profile `ci`, JUnit report uploaded) except the `ui-egui` stories, which the E2E job runs; doctests, the standalone `examples/datasheet-spike` harness (issue #368), and when `Plan::runs_shots_harness` in `xtask/src/ci_select.rs` is true, `pcbcraft-ui-egui` shot harness tests (`--features shots`, `WGPU_BACKEND=vulkan`, one test thread), including `shots::docs` |
 | 3 | Check (wasm) | `cargo xtask wasm-check`, `cargo xtask wasm-deps` | The browser crates check for wasm32, wasm clippy blocks `std::time` clocks; the portable crates pass `cargo check` for wasm32 and the shared library revision is reported |
 | 3 | Build (wasm) | `cargo xtask wasm-bundle`, `cargo xtask sim-wasm` | A simulation transient runs as wasm under node. Trunk release build with hashed file names, without wasm-opt (see below), then the headless first-frame smoke. Uploads `web-dist` |
 | 3 | Build (Linux x86_64) | `cargo build --release --locked -p pcbcraft -p pcbcraft-cli` | The desktop app and CLI link. Runs on `main`, in the merge queue and on manual dispatch. Uploads `linux-x86_64` |
@@ -195,7 +195,8 @@ Runs of `main`, the merge queue and manual dispatch run every test and every job
 
 | Changed path | What runs |
 | --- | --- |
-| Documentation | No Rust job |
+| Documentation except `docs/guide/` and `docs/shots/` | No Rust job |
+| `docs/guide/` or `docs/shots/` | The unit job and shot harness (`Plan::guide`). No stories unless something else selects them |
 | A manifest, the lock file, `.github/`, `.config/`, `xtask/`, `vendor/`, `examples/`, `assets/`, any path outside a package and `site/` | Everything |
 | The `doc`, `geom`, `clock` or `text` crate | Everything |
 | Another crate or app | Its tests and those of every package that depends on it. Every story when the app depends on it |
@@ -285,8 +286,9 @@ lines. The tracker is `wdunn001/pcbcraft`.
 
 - Offline by default. It reads a cached snapshot, `site/src/data/status-snapshot.json`
   (not committed). `--refresh` rewrites the snapshot with one GitHub API request per 100
-  issues and pulls on a cold cache, plus one request each for workflow runs and releases
-  (`GITHUB_TOKEN` is used when set). `--no-network` refuses `--refresh` and reads git
+  issues and pulls on a cold cache (issues and pulls are paged separately, so each list
+  needs at least one request), plus one request each for workflow runs, releases and the
+  `main` branch (`GITHUB_TOKEN` is used when set). `--no-network` refuses `--refresh` and reads git
   plus the cached snapshot only.
 - A warm cache in `site/src/data/status-cache.json` sends `If-None-Match`; a 304 does not
   count against the rate limit. After the first full pass the generator also sends
@@ -303,8 +305,11 @@ lines. The tracker is `wdunn001/pcbcraft`.
   runs `cargo xtask status-data --refresh` before the site build.
 - The Site job on a pull request runs `cargo xtask status-data --check` against a file
   built from the recorded fixture, so the pull request does not need the network.
-  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, missing
-  linked issues, maturity and `claim: available` rules, and warns on built issues no feature lists.
+  `--check` validates `site/src/data/status.schema.json`, the `features.yaml` joins, empty
+  issue lists, missing linked issues, maturity and `claim: available` rules, and warns on
+  built issues no feature lists. Output built from the recorded fixture sets
+  `source.recorded_fixture`, so a missing snapshot issue warns there and still errors on a
+  live refresh.
 - Each refresh writes a job summary: counted requests, `x-ratelimit-remaining`, warning
   count, and the stale flag.
 - Merge evidence comes from `git log --first-parent` of the checkout. Issue numbers
@@ -332,13 +337,27 @@ lines. The tracker is `wdunn001/pcbcraft`.
 
 ## Seeing UI changes
 
-The nightly workflow captures the desktop UI; to do it locally:
+The nightly job runs `cargo xtask screenshots` under Xvfb and uploads the captures as the
+`screenshots` artifact. Locally, `cargo xtask screenshots --out target/screenshots` builds the
+app with the `shots` feature and renders every entry of `docs/shots/catalog.toml` outside the
+`guide` group. It needs a Vulkan driver but no display. It writes the PNG files and
+`shots.json` to the output folder and updates `docs/shots/hashes.toml`. With `--window` it
+captures the three views in `WINDOW_SMOKE` in `xtask/src/lib.rs` from a real window, which
+needs a display (`--sheet PAGE` opens the schematic view at that page).
 
-`cargo xtask screenshots --out target/screenshots`
+Site product images use a different path. After `npm ci` in `site/`, run
+`site/scripts/reshoot.sh` from anywhere. It renders every shot in `site/shots.json`
+headlessly (`render_the_shot_catalog` in the shot harness, `WGPU_BACKEND=vulkan`, default
+output `target/site-shots`), then runs `site/scripts/make-screens.mjs --captures` with
+`--site-only` to rebuild `site/src/assets/screens/` using the crops in
+`site/src/data/screens.json`. Pass `NAME,NAME` to render only those shots. Each shot uses a
+fresh settings folder and the default dark theme.
 
-The site images come from the same captures. Run `xvfb-run -a -s "-screen 0 1920x1240x24" cargo xtask screenshots --bin target/release/pcbcraft --out target/shots`, then `cd site && npm ci && node scripts/make-screens.mjs --captures ../target/shots`. The crops are listed in `site/src/data/screens.json` and `site/src/data/guide-shots.json`; each run starts the app with an empty settings folder so the dark default theme and the standard layout are used.
-
-Views are listed in `VIEWS` in xtask/src/main.rs.
+User guide images use the same captures and `site/src/data/guide-shots.json`; every
+`source` name there is listed in `site/shots.json`, so `reshoot.sh` output has them all.
+That script runs `make-screens.mjs` with `--site-only`, which skips `site/src/assets/guide/`.
+To refresh the guide crops too, run `node site/scripts/make-screens.mjs --captures DIR`
+without `--site-only` (for example `DIR=target/site-shots` after `reshoot.sh`).
 
 ## Nightly (`nightly.yml`)
 
@@ -438,7 +457,7 @@ matches the workspace version in Cargo.toml. The workflow builds, from clean sta
   - `pcbcraft-<tag>-linux-<arch>.AppImage` and `.AppImage.zsync`
   - `pcbcraft-<tag>-linux-<arch>.deb` and `.rpm`
   - `pcbcraft-<tag>-linux-<arch>.flatpak` and `.snap`
-- Windows x86_64: `pcbcraft-<tag>-windows-x86_64.msi`, `-windows-x86_64-portable.zip`, the standalone `PCBCraft-<tag>-windows-x86_64.exe` and the legacy `-windows-x86_64.zip` (loose exes)
+- Windows x86_64: `pcbcraft-<tag>-windows-x86_64.msi`, `-windows-x86_64-portable.zip` and the legacy `-windows-x86_64.zip` (loose exes)
 - `pcbcraft-<tag>-macos-universal.tar.gz` and `.dmg` (Apple silicon and Intel)
 - `pcbcraft-<tag>-web.zip` (trunk build of apps/pcbcraft-web)
 - `pcbcraft-<tag>-source.tar.gz` and `-source-vendored.tar.gz` (complete source, MIT OR Apache-2.0)
@@ -449,12 +468,19 @@ Tagged archives also get version-less copies (for example `pcbcraft-linux-x86_64
 `releases/latest/download/<name>` links keep working. AppImage zsync metadata points at the
 version-less `.AppImage.zsync` on the latest release.
 
+The website Download page links only files that exist. `npm run build` in `site/` first runs
+`scripts/fetch-releases.mjs`, which writes the release list to `src/data/releases.json`. With a
+published stable release the page uses the version-less latest links. Without one it offers the
+newest nightly, marked as untested. The site shows a new release from its next build. Deploy jobs
+set `RELEASES_REQUIRED=1`, so a failed read stops the deploy. `npm run test:links` fails when the
+page lists a file the release does not have.
+
 Everything lands in a DRAFT GitHub Release. A maintainer reviews and publishes
 it by hand; nothing publishes automatically. Release notes list commit subjects
 since the previous tag.
 
 The nightly and release workflows share `build-dist.yml`, so a nightly run
-proves the release packaging works. Each Linux package job installs or starts what it built and runs `--help`: the AppImage directly, the `.deb` on the runner, the `.rpm` in a Fedora container and the Flatpak bundle after a per-user install. Linux packaging is in `packaging/linux/package.sh`; macOS and the legacy Windows zip use `.github/scripts/package.sh`. Windows MSI and portable zip use `packaging/windows/package.ps1` with WiX sources in `assets/platforms/windows/`. Linux installers are built in `packaging/linux/package.sh` (called from the Linux matrix jobs in `build-dist.yml`). Flatpak and Snap repackage the FHS tarball via `packaging/linux/flatpak-bundle.sh` and `packaging/linux/snap-pack.sh`. Legacy flat Linux tarballs, Windows zip, macOS bundles, and the web zip still come from `.github/scripts/package.sh`.
+proves the release packaging works. Each Linux package job installs or starts what it built and runs `--help`: the AppImage directly, the `.deb` on the runner, the `.rpm` in a Fedora container and the Flatpak bundle after a per-user install. Every desktop package is then unpacked by `.github/scripts/check-helpers.sh`, which fails the job when `pcbcraft-cli` is not beside the app. Linux packaging is in `packaging/linux/package.sh`; macOS and the legacy Windows zip use `.github/scripts/package.sh`. Windows MSI and portable zip use `packaging/windows/package.ps1` with WiX sources in `assets/platforms/windows/`. Linux installers are built in `packaging/linux/package.sh` (called from the Linux matrix jobs in `build-dist.yml`). Flatpak and Snap repackage the FHS tarball via `packaging/linux/flatpak-bundle.sh` and `packaging/linux/snap-pack.sh`. Legacy flat Linux tarballs, Windows zip, macOS bundles, and the web zip still come from `.github/scripts/package.sh`.
 
 ### Signing
 

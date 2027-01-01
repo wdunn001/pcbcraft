@@ -1,0 +1,17 @@
+simulator_name=reference circuit simulator
+simulator_release=47
+command=reference simulator batch deck with tight and default option blocks
+deck_sha256=8e3db5bab0ac8247b3584eac6f80790caba5e857adbc40c2226ad6c8e3975c81
+numbers_sha256=de480e965c37825c84d2d5e60b6e65f7da2796bb678f926fd7db4dcb98fc7bd3
+kind=both
+tight_reltol=1e-6
+node.out=1.000078
+spread.out=1.0000000000000001e-15
+tran.node=out
+tran.time_at=1m
+tran.step=10u
+tran.end=2m
+tran.swing=1.1000000000000001
+tran.curve=linear
+value=1.0000800000000001
+spread=1.0000000000000001e-15

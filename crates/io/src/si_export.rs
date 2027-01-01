@@ -11,7 +11,7 @@
 //! # Do not
 //! - Name other design tools in user-facing strings.
 
-use crate::schematic_sim::build_schematic_netlist;
+use crate::schematic_sim::build_schematic_netlist_for_dc;
 use pcbcraft_doc::{Id, Layer, Project};
 use pcbcraft_geom::impedance as imp;
 use pcbcraft_sim::solve_dc;
@@ -192,7 +192,7 @@ pub fn si_net_results_csv(p: &Project) -> Result<String, String> {
     };
     let rows = impedance_rows(p)?;
     let mut dc_by_net: BTreeMap<Id, f64> = BTreeMap::new();
-    if let Ok(built) = build_schematic_netlist(p)
+    if let Ok(built) = build_schematic_netlist_for_dc(p)
         && let Ok(solution) = solve_dc(&built.net)
     {
         for (net_id, node) in &built.node_by_net {
@@ -283,6 +283,139 @@ mod tests {
     use super::*;
     use pcbcraft_doc::Project;
 
+    fn divider_with_600r_inductor_on_vin_to_mid() -> Project {
+        use pcbcraft_doc::{Component, ComponentField, Id, Net, Pin, Project};
+        use pcbcraft_geom::Point;
+
+        let pin = |number: &str, net: Id| Pin {
+            number: number.into(),
+            name: number.into(),
+            offset: Point::default(),
+            net: Some(net),
+            electrical_type: "passive".into(),
+            direction: None,
+            unit: 1,
+            appearances: Default::default(),
+        };
+        let mut p = Project {
+            name: "divider".into(),
+            nets: vec![
+                Net {
+                    id: 1,
+                    name: "GND".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 2,
+                    name: "MID".into(),
+                    ..Default::default()
+                },
+                Net {
+                    id: 3,
+                    name: "VIN".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Project::default()
+        };
+        p.components.push(Component {
+            id: 10,
+            reference: "V1".into(),
+            value: "10V".into(),
+            kind: "library".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pin("1", 3), pin("2", 1)],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![
+                ComponentField {
+                    key: "sim.model".into(),
+                    value: "V".into(),
+                },
+                ComponentField {
+                    key: "sim.value".into(),
+                    value: "10".into(),
+                },
+            ],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p.components.push(Component {
+            id: 15,
+            reference: "L1".into(),
+            value: "600R".into(),
+            kind: "inductor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pin("1", 3), pin("2", 2)],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "L".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p.components.push(Component {
+            id: 12,
+            reference: "R2".into(),
+            value: "1k".into(),
+            kind: "resistor".into(),
+            position: Point::default(),
+            rotation: 0.0,
+            pins: vec![pin("1", 2), pin("2", 1)],
+            units: vec![],
+            library_symbol: None,
+            library_footprint: None,
+            fields: vec![ComponentField {
+                key: "sim.model".into(),
+                value: "R".into(),
+            }],
+            sheet: 0,
+            compliance: Default::default(),
+            include_in_bom: true,
+            include_in_placement: true,
+            instance: Default::default(),
+            part: None,
+            prototype: Default::default(),
+            sourcing: Default::default(),
+        });
+        p
+    }
+
+    #[test]
+    fn si_results_keep_dc_volts_when_an_inductor_value_is_600r() -> Result<(), String> {
+        let p = divider_with_600r_inductor_on_vin_to_mid();
+        p.validate()?;
+        let csv = si_net_results_csv(&p)?;
+        let vin_row = csv
+            .lines()
+            .find(|row| row.starts_with("VIN,"))
+            .ok_or("wanted a VIN row in si results")?;
+        if !vin_row.contains(",10.000,") {
+            return Err(format!(
+                "wanted 10.000 V in DC_VOLTS for VIN with a 600R inductor, row: {vin_row}"
+            ));
+        }
+        Ok(())
+    }
+
     #[test]
     fn impedance_table_lists_every_net() -> Result<(), String> {
         let p = Project::default();
@@ -298,5 +431,19 @@ mod tests {
         let p = Project::default();
         let err = touchstone_text(&p).err().unwrap_or_default();
         assert!(err.contains("touchstone.s2p"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn ferrite_without_readable_l_si_net_results_csv_includes_dc_volts() -> Result<(), String> {
+        let p = crate::schematic_sim::ferrite_divider_project();
+        let csv = si_net_results_csv(&p)?;
+        let vin = csv
+            .lines()
+            .find(|line| line.starts_with("VIN,"))
+            .ok_or_else(|| format!("missing VIN row: {csv}"))?;
+        if !vin.contains(",10.000,") {
+            return Err(format!("VIN should show 10 V DC: {vin}"));
+        }
+        Ok(())
     }
 }

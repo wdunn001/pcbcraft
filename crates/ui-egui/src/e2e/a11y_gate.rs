@@ -198,10 +198,23 @@ fn check_focus_order(
     violations
 }
 
+/// The same agents to install on every computer, so the counts do not follow what it has.
+pub(crate) fn no_agent() -> pcbcraft_assistant::AcpDetection {
+    let missing = |id, name, install| pcbcraft_assistant::AcpMissing { id, name, install };
+    pcbcraft_assistant::AcpDetection {
+        missing: vec![
+            missing("example", "Example agent", "npm install -g example-agent"),
+            missing("second", "Second agent", "npm install -g second-agent"),
+        ],
+        ..Default::default()
+    }
+}
+
 pub(crate) fn practice() -> (egui::Context, App) {
     let shared = pcbcraft_mcp::shared(pcbcraft_engine::Session::default());
     let mut app = App::create(shared, Preferences::default(), None, None);
     app.refresh();
+    app.assistant.agent_detection = Some(no_agent());
     app.tool_call("sample_design", json!({}));
     let ctx = egui::Context::default();
     ctx.enable_accesskit();

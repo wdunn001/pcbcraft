@@ -103,3 +103,52 @@ fn a_newcomer_makes_a_chip_tantalum_from_its_card_and_places_it() -> Result<(), 
     );
     Ok(())
 }
+
+#[test]
+fn a_newcomer_makes_a_1000_microfarad_electrolytic_from_its_card_and_places_it()
+-> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
+    press(&ctx, &mut app, "Button 1000 uF")?;
+    let made = generate_electrolytic(1000e-6, "16 V", "P2.5", "positive_pad_1")?;
+    let value_label = app.dock.polar_cap.value_label();
+    assert!(
+        paints_text_tall(
+            &ctx,
+            &mut app,
+            &format!(
+                "Makes {}, {}, {}",
+                made.generic_name, value_label, made.voltage_rating
+            )
+        )?,
+        "the form shows the generic name, value and voltage"
+    );
+    let before = app.project.components.len();
+    tap_id(&ctx, &mut app, "button:Place on schematic")?;
+    settle(&ctx, &mut app);
+    assert_eq!(app.project.components.len(), before + 1, "{}", app.message);
+    Ok(())
+}
+
+#[test]
+fn a_newcomer_sees_electrolytic_body_size_before_placing() -> Result<(), String> {
+    let (ctx, mut app) = dock();
+    open_card(&ctx, &mut app, "Electrolytic capacitor generator")?;
+    press(&ctx, &mut app, "Button 1000 uF")?;
+    let (_, body_l, body_w) = pcbcraft_library::electrolytic_land_dims(1000e-6, "16 V", "P2.5")?;
+    let length = if (body_l.fract()).abs() < 1e-6 {
+        format!("{body_l:.0}")
+    } else {
+        format!("{body_l:.1}")
+    };
+    let width = if (body_w.fract()).abs() < 1e-6 {
+        format!("{body_w:.0}")
+    } else {
+        format!("{body_w:.1}")
+    };
+    assert!(
+        paints_text_tall(&ctx, &mut app, &format!("Body {length} x {width} mm"),)?,
+        "the form shows land body size before Place"
+    );
+    Ok(())
+}
