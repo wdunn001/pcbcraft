@@ -800,7 +800,10 @@ mod tests {
             });
         });
         let why = outcome
-            .and_then(|r| r.err())
+            .and_then(|r| match r {
+                DecouplingLimitCommit::Refused(why) => Some(why),
+                _ => None,
+            })
             .ok_or("typing 60 in the field must refuse, not commit 50 mm")?;
         assert!(
             why.contains("0.100") && why.contains("50.000"),
